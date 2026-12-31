@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import Darwin
 internal import Encoding
 public import Foundation
@@ -11,7 +12,7 @@ internal import System
 extension ProcessInstance {
     public struct RunningCode: Equatable, Sendable {
         public let identifier: String?
-        public let status: SecCodeStatus
+        public let status: SecCodeStatus?
         public let location: URL
     }
 }
@@ -30,10 +31,7 @@ extension ProcessInstance {
         do throws(ApplicationError) {
             return try withTask { task throws(ApplicationError) in
                 try ApplicationError.catching(SecTaskValidateForRequirement(task: task, requirement: requirement)) { (error: any Error) in
-                    switch error {
-                    case ConstraintError.taskIsNoLongerValid: .system(.noSuchProcess)
-                    case let failure: ApplicationError(security: failure)
-                    }
+                    if case ConstraintError.taskIsNoLongerValid = error { .system(.noSuchProcess) } else { ApplicationError(security: error) }
                 }
             }
         } catch .system(.noSuchProcess) { return false }
@@ -47,15 +45,18 @@ extension ProcessInstance {
             let information: CFDictionary = try copy { unsafe SecCodeCopySigningInformation(running, SecCSFlags(rawValue: kSecCSDynamicInformation), $0) }
             let location: CFURL = try copy { unsafe SecCodeCopyPath(running, [], $0) }
             let identifier = try obtain { unsafe SecTaskCopySigningIdentifier(task, $0) }
-            return RunningCode(
-                identifier: identifier as String?, status: SecCodeStatus(rawValue: (information as? [String: Any])?[kSecCodeInfoStatus as String] as? UInt32 ?? 0), location: location as URL)
+            let status = try (information as? [String: Any])?[kSecCodeInfoStatus as String].map { value throws(ApplicationError) in try ApplicationError.require(value as? UInt32, or: .invalidData) }
+            return RunningCode(identifier: identifier as String?, status: status.map(SecCodeStatus.init(rawValue:)), location: location as URL)
         }
     }
 
     public func codeSignature() async throws(ApplicationError) -> CodeSignature? { try await withCode { code, _ throws(ApplicationError) in try CodeSignature(reading: Self.onDisk(code)) } }
 
     @discardableResult public func validateCode(flags: SecCSFlags = .strictValidate) async throws(ApplicationError) -> CodeSignature {
-        try await withCode { code, _ throws(ApplicationError) in try CodeSignature(validated: Self.onDisk(code), reported { unsafe SecCodeCheckValidityWithErrors(code, flags, nil, $0) }) }
+        try await withCode { code, _ throws(ApplicationError) in
+            let validity = reported { unsafe SecCodeCheckValidityWithErrors(code, flags, nil, $0) }
+            return try CodeSignature(validated: Self.onDisk(code), validity, flags: flags)
+        }
     }
 
     public func runsInstalledCode() async throws(ApplicationError) -> Bool {
@@ -69,19 +70,22 @@ extension ProcessInstance {
     }
 
     public func satisfies(_ requirement: OnDiskCodeRequirement, flags: SecCSFlags = .strictValidate) async throws(ApplicationError) -> Bool {
+        try await matching { code in SecCodeCheckValidityWithOnDiskRequirement(code: code, flags: flags, requirement: requirement) }
+    }
+
+    public func satisfies(_ requirement: ProcessCodeRequirement, flags: SecCSFlags) async throws(ApplicationError) -> Bool {
+        try await matching { code in SecCodeCheckValidityWithProcessRequirement(code: code, flags: flags, requirement: requirement) }
+    }
+
+    private func matching(_ validate: @Sendable (SecCode) -> ValidationResult) async throws(ApplicationError) -> Bool {
         do throws(ApplicationError) {
-            return try await withCode { code, _ throws(ApplicationError) in try SecCodeCheckValidityWithOnDiskRequirement(code: code, flags: flags, requirement: requirement).isMatched }
+            return try await withCode { code, _ throws(ApplicationError) in try validate(code).isMatched }
         } catch .system(.noSuchProcess) { return false }
     }
 
     private static func onDisk(_ code: SecCode) throws(ApplicationError) -> SecStaticCode { try copy { unsafe SecCodeCopyStaticCode(code, [], $0) } }
 
-    private static func task(_ token: audit_token_t) throws(ApplicationError) -> SecTask {
-        switch SecTaskCreateWithAuditToken(nil, token) {
-        case let task?: task
-        case nil: throw .system(.noMemory)
-        }
-    }
+    private static func task(_ token: audit_token_t) throws(ApplicationError) -> SecTask { try ApplicationError.require(SecTaskCreateWithAuditToken(nil, token), or: .system(.noMemory)) }
 
     private func withTask<Value>(_ body: (SecTask) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
         try withToken { token throws(ApplicationError) in try body(Self.task(token)) }
@@ -97,14 +101,8 @@ extension ProcessInstance {
     }
 
     private func withToken<Value>(_ body: (audit_token_t) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
-        try read(exited: ApplicationError.system(.noSuchProcess)) { () throws(ApplicationError) in
-            try body(
-                ApplicationError.catching(auditToken()) { (error: ProcessError) in
-                    switch error {
-                    case .system(.noSuchProcess): .system(.noSuchProcess)
-                    default: .process(error)
-                    }
-                })
+        try read(mapping: ApplicationError.system) { () throws(ApplicationError) in
+            try body(ApplicationError.catching(auditToken()) { (error: ProcessError) in error[case: \.system].map(ApplicationError.system) ?? .process(error) })
         }
     }
 }

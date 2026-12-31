@@ -21,14 +21,14 @@ public enum StepStatus: Hashable, CaseIterable, Sendable {
     }
 }
 
-public enum StepTimePlacement: Hashable, Sendable {
-    case below
-    case inline
-    case leading(width: CGFloat)
-}
-
 public enum StepProgressLayout: Hashable, Sendable {
-    case vertical(timePlacement: StepTimePlacement = .below)
+    public enum TimePlacement: Hashable, Sendable {
+        case below
+        case inline
+        case leading(width: CGFloat)
+    }
+
+    case vertical(timePlacement: TimePlacement = .below)
     case horizontal
 }
 
@@ -92,18 +92,23 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
                     offset == 0
                         ? nil
                         : Rectangle().fill(theme.colors[connection(at: offset - 1)]).frame(minWidth: theme.spacing.sm, maxWidth: .infinity).frame(height: connectorThickness).accessibilityHidden(true)
-                    mark(state, for: step).accessibilityHidden(false).accessibilityRepresentation { content(step).accessibilityValue(readout(of: state, at: offset)) }
+                    mark(state, for: step).accessibilityHidden(false).accessibilityRepresentation {
+                        VStack {
+                            content(step)
+                            stamp(step)
+                        }.accessibilityElement(children: .combine).accessibilityValue(readout(of: state, at: offset))
+                    }
                 }
             }
             steps.first { status($0) == .current }.map { content($0).font(theme.typography.caption).accessibilityHidden(true) }
         }
     }
 
-    private func timeline(timePlacement: StepTimePlacement) -> some View {
+    private func timeline(timePlacement: StepProgressLayout.TimePlacement) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) { ForEach(steps.enumerated(), id: \.element.id) { offset, step in row(step, timePlacement: timePlacement, offset: offset) } }
     }
 
-    private func row(_ step: Steps.Element, timePlacement: StepTimePlacement, offset: Int) -> some View {
+    private func row(_ step: Steps.Element, timePlacement: StepProgressLayout.TimePlacement, offset: Int) -> some View {
         let state = status(step)
         let (spacing, inset) = (theme.spacing.item, theme.spacing.xs)
         let stacked = AnyLayout(VStackLayout(alignment: .leading, spacing: theme.spacing.xxs))

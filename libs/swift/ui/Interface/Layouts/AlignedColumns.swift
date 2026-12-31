@@ -2,6 +2,20 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum ColumnWidth: Hashable, Sendable {
+    case fitted
+    case filling
+    case shared(minimum: CGFloat = 0, priority: Double = 0)
+
+    fileprivate func limits(sharing ideal: CGFloat?) -> (minimum: CGFloat?, maximum: CGFloat?, priority: Double) {
+        switch self {
+        case .fitted: (ideal, ideal, 0)
+        case .filling: (ideal, .infinity, 0)
+        case .shared(let minimum, let priority): (minimum, ideal.map { ideal in max(ideal, minimum) }, priority)
+        }
+    }
+}
+
 private enum ColumnWidthsKey: PreferenceKey {
     static let defaultValue: [Int: CGFloat] = [:]
 
@@ -16,12 +30,6 @@ private struct AlignedColumns: ViewModifier {
     }
 }
 
-public enum ColumnWidth: Hashable, Sendable {
-    case fitted
-    case filling
-    case shared(minimum: CGFloat = 0, priority: Double = 0)
-}
-
 private struct AlignedColumn: ViewModifier {
     @Environment(\.columnWidths) private var widths
 
@@ -30,32 +38,10 @@ private struct AlignedColumn: ViewModifier {
     let width: ColumnWidth
 
     func body(content: Content) -> some View {
-        let alignment = Alignment(horizontal: alignment, vertical: .center)
-        switch (widths, width) {
-        case (nil, _): content
-        case (let widths?, .filling): content.frame(minWidth: widths[column], maxWidth: .infinity, alignment: alignment)
-        case (let widths?, .fitted): content.fixedSize(horizontal: true, vertical: false).background { ColumnProbe(column: column) }.frame(width: widths[column], alignment: alignment)
-        case (let widths?, .shared(let minimum, let priority)):
-            IdealWidthProbe {
-                content
-                ColumnProbe(column: column)
-            }.frame(minWidth: minimum, maxWidth: widths[column].map { ideal in max(ideal, minimum) }, alignment: alignment).layoutPriority(priority)
-        }
-    }
-}
-
-private struct ColumnProbe: View {
-    let column: Int
-
-    var body: some View { GeometryReader { proxy in Color.clear.preference(key: ColumnWidthsKey.self, value: [column: proxy.size.width]) }.allowsHitTesting(false).accessibilityHidden(true) }
-}
-
-private struct IdealWidthProbe: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { subviews.first?.sizeThatFits(proposal) ?? .zero }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        let ideal = subviews.first?.sizeThatFits(.unspecified).width ?? 0
-        zip(subviews, [bounds.size, CGSize(width: ideal, height: 0)]).forEach { subview, size in subview.place(at: bounds.origin, proposal: ProposedViewSize(size)) }
+        let limits = widths.map { widths in width.limits(sharing: widths[column]) }
+        content.fixedSize(horizontal: widths != nil && width == .fitted, vertical: false).reportsIdealWidth { ideal in
+            Color.clear.preference(key: ColumnWidthsKey.self, value: width == .filling ? [:] : [column: ideal])
+        }.frame(minWidth: limits?.minimum, maxWidth: limits?.maximum, alignment: Alignment(horizontal: alignment, vertical: .center)).layoutPriority(limits?.priority ?? 0)
     }
 }
 

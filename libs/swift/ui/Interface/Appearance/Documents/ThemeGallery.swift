@@ -11,37 +11,51 @@ internal import UniformTypeIdentifiers
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor private final class GalleryChanges {
-    final class Undo {
-        var next: ThemeStore.Change?
+    @MainActor private final class Undo {
+        private var next: ThemeStore.Change?
 
         init(_ change: ThemeStore.Change) { next = change }
-    }
 
-    private var pending: Task<Void, Never>?
-
-    func submit(_ work: @escaping @MainActor () async -> Void) {
-        pending = Task { [pending] in
-            await pending?.value
-            await work()
+        func step(in store: ThemeStore) async throws(InterfaceError) {
+            switch next.take() {
+            case let change?: next = try await store.apply(change)
+            case nil: ()
+            }
         }
     }
 
-    func register(_ undo: Undo, named action: LocalizedStringResource, in store: ThemeStore, with manager: UndoManager?, failure: Binding<InterfaceError?>) {
+    private let worker: Worker<@MainActor () async -> Void>
+
+    init() { worker = Worker { work in await work() } }
+
+    func submit(_ work: @escaping @MainActor () async throws(InterfaceError) -> Void, report: @escaping @MainActor (InterfaceError?) -> Void) {
+        worker.yield {
+            do throws(InterfaceError) {
+                try await work()
+                report(nil)
+            } catch { report(error) }
+            extendLifetime(self)
+        }
+    }
+
+    func apply(_ change: ThemeStore.Change, named action: LocalizedStringResource, in store: ThemeStore, with manager: UndoManager?, report: @escaping @MainActor (InterfaceError?) -> Void) {
+        submit(
+            { () async throws(InterfaceError) in
+                let inverse = try await store.apply(change)
+                self.register(Undo(inverse), named: action, in: store, with: manager, report: report)
+            }, report: report)
+    }
+
+    private func register(_ undo: Undo, named action: LocalizedStringResource, in store: ThemeStore, with manager: UndoManager?, report: @escaping @MainActor (InterfaceError?) -> Void) {
         manager?.registerUndo(withTarget: undo) { [weak manager] _ in
-            self.submit {
-                switch undo.next.take() {
-                case let change?:
-                    do throws(InterfaceError) {
-                        undo.next = try await store.apply(change)
-                        failure.wrappedValue = nil
-                    } catch {
+            self.submit(
+                { () async throws(InterfaceError) in
+                    do throws(InterfaceError) { try await undo.step(in: store) } catch {
                         manager?.removeAllActions(withTarget: undo)
-                        failure.wrappedValue = error
+                        throw error
                     }
-                case nil: break
-                }
-            }
-            self.register(undo, named: action, in: store, with: manager, failure: failure)
+                }, report: report)
+            self.register(undo, named: action, in: store, with: manager, report: report)
         }
         manager?.setActionName(action)
     }
@@ -53,9 +67,9 @@ public struct ThemeGallery<Preview: View>: View {
 
     @Binding private var selection: UUID?
     @State private var changes = GalleryChanges()
-    @State private var library: (store: ThemeStore, catalog: ThemeStore.Catalog)?
-    @State private var versions: [UUID: [(date: Date?, document: ThemeDocument)]] = [:]
-    @State private var failure: InterfaceError?
+    @State private var loaded: (store: ThemeStore, catalog: ThemeStore.Catalog)?
+    @State private var versions: [UUID: (store: ObjectIdentifier, entry: ThemeStore.Entry, earlier: [(date: Date?, document: ThemeDocument)])] = [:]
+    @State private var refusals: [ObjectIdentifier?: InterfaceError] = [:]
     @State private var renamed: (entry: ThemeStore.Entry, name: String)?
     @State private var exported: ThemeDocument.Resolved?
     @State private var isExporting = false
@@ -80,8 +94,12 @@ public struct ThemeGallery<Preview: View>: View {
         self.preview = preview()
     }
 
+    private var identity: ObjectIdentifier? { store.map(ObjectIdentifier.init) }
+
+    private var library: (store: ThemeStore, catalog: ThemeStore.Catalog)? { loaded.flatMap { $0.store === store ? $0 : nil } }
+
     public var body: some View {
-        let identity = store.map(ObjectIdentifier.init)
+        let identity = identity
         let stored = library?.catalog.themes ?? [:]
         let order = [KeyPathComparator(\ThemeDocument.Resolved.document.name, comparator: .localizedStandard), KeyPathComparator(\.document.id.uuidString)]
         let given = themes.filter { item in stored[item.document.id] == nil }
@@ -89,18 +107,18 @@ public struct ThemeGallery<Preview: View>: View {
         let column = GridItem(.adaptive(minimum: minimumCardWidth ?? theme.panels.dialogWidth.lowerBound), spacing: theme.spacing.md)
         return VStack(alignment: .leading, spacing: theme.spacing.md) {
             LazyVGrid(columns: [column], alignment: .leading, spacing: theme.spacing.md) { ForEach(chain(given, saved), id: \.document.id) { item in card(item) } }
-            failure.map { failure in Text(verbatim: failure.localizedDescription).textRole(.callout).foregroundStyle(.theme(.secondary)) }
+            refusals[identity].map { failure in Text(verbatim: failure.localizedDescription).textRole(.callout).foregroundStyle(.theme(.secondary)) }
             library.map { library in footer(library.store, catalog: library.catalog) }
         }.dropDestination(for: URL.self, isEnabled: store != nil) { files, _ in add(files) }.fileExporter(isPresented: $isExporting, item: exported, defaultFilename: exported?.document.name) {
-            result in failure = exported.flatMap { item in result[case: \.failure].map { error in InterfaceError.encoding(item.document.id, error) } }
-        }.onChange(of: identity) { (versions, renamed, failure) = ([:], nil, nil) }.task(id: identity) {
-            library = nil
+            result in refusals[identity] = exported.flatMap { item in result[case: \.failure].map { error in InterfaceError.encoding(item.document.id, error) } }
+        }.onChange(of: identity) { (versions, renamed, refusals) = ([:], nil, [:]) }.task(id: identity) {
+            loaded = nil
             do throws(InterfaceError) {
                 try await store?.updates().forEach { catalog throws(InterfaceError) in
                     try InterfaceError.checkCancellation()
-                    library = store.map { ($0, catalog) }
+                    loaded = store.map { ($0, catalog) }
                 }
-            } catch { failure = Task.isCancelled ? failure : error }
+            } catch { refusals[identity] = Task.isCancelled ? refusals[identity] : error }
         }
     }
 
@@ -127,8 +145,8 @@ public struct ThemeGallery<Preview: View>: View {
             switch (library?.store, entry) {
             case (let store?, let entry?):
                 let earlier = await store.versions(of: entry)
-                versions[id] = Task.isCancelled ? versions[id] : earlier
-            default: versions[id] = nil
+                versions[id] = Task.isCancelled ? versions[id] : (ObjectIdentifier(store), entry, earlier)
+            case (_, _): versions[id] = nil
             }
         }
     }
@@ -159,7 +177,8 @@ public struct ThemeGallery<Preview: View>: View {
     }
 
     private func earlierVersions(of entry: ThemeStore.Entry, in store: ThemeStore) -> some View {
-        let versions = versions[entry.document.id] ?? []
+        let held = versions[entry.document.id].flatMap { $0.store == ObjectIdentifier(store) && $0.entry == entry ? $0.earlier : nil }
+        let versions = held ?? []
         return Menu(LocalizedStringResource("Earlier Versions", bundle: .module)) {
             ForEach(versions.enumerated(), id: \.offset) { _, version in
                 Button {
@@ -185,21 +204,14 @@ public struct ThemeGallery<Preview: View>: View {
         }.fileImporter(isPresented: $isImporting, allowedContentTypes: [.json, DesignTokens.contentType], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let files): add(files)
-            case .failure(let error): failure = .file(store.directory, FileError(error))
+            case .failure(let error): refusals[identity] = .file(store.directory, FileError(error))
             }
         }
     }
 
     // --- [CHANGES]
 
-    private func perform(_ work: @escaping @MainActor () async throws(InterfaceError) -> Void) {
-        changes.submit {
-            do throws(InterfaceError) {
-                try await work()
-                failure = nil
-            } catch { failure = error }
-        }
-    }
+    private func perform(_ work: @escaping @MainActor () async throws(InterfaceError) -> Void) { changes.submit(work) { [identity] error in refusals[identity] = error } }
 
     private func add(_ files: [URL]) { perform { () async throws(InterfaceError) in _ = try await store?.add(contentsOf: files) } }
 
@@ -209,15 +221,12 @@ public struct ThemeGallery<Preview: View>: View {
             var document = editing.entry.document
             document.name = editing.name
             perform(.save(document, replacing: editing.entry), named: LocalizedStringResource("Rename", bundle: .module), in: library.store)
-        default: break
+        default: ()
         }
         renamed = nil
     }
 
     private func perform(_ change: ThemeStore.Change, named action: LocalizedStringResource, in store: ThemeStore) {
-        perform { () async throws(InterfaceError) in
-            let inverse = try await store.apply(change)
-            changes.register(.init(inverse), named: action, in: store, with: undoManager, failure: $failure)
-        }
+        changes.apply(change, named: action, in: store, with: undoManager) { error in refusals[ObjectIdentifier(store)] = error }
     }
 }

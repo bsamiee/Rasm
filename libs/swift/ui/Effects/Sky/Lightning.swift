@@ -53,13 +53,16 @@ public import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (block, refusals) = block(in: frame.bounds.size, at: frame.context.time)
-        let colors = authoredColors.map { color in color.displayP3(in: frame.context) }
+        let colors = authoredColors.map { color in color.resolved(in: frame.context) }
         let head = MemoryLayout<effect_lightning_drawing>.size
-        return block.count < head
-            ? .unchanged
-            : EffectDraw(
-                block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: RecordRows(bytes: Data(block.dropFirst(head))), colors: colors,
+        return switch block.count {
+        case 0 where way.isEmpty: .unchanged
+        case ..<head: EffectDraw.unchanged.refused(by: .refused(.init(.unfit, at: "way", stating: "No lightning runs along these stations. Each names a parent before it, and the way has a length")))
+        case _:
+            EffectDraw(
+                block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: RecordRows(bytes: Data(block.dropFirst(head))), palette: colors,
                 refusals: refusals)
+        }
     }
 
     private func block(in size: CGSize, at time: Double) -> (bytes: [UInt8], refusals: [RenderingError.Refusal]) {
@@ -97,7 +100,11 @@ public import SwiftUI
         unsafe bolt = bolt.held
         let bytes = way.withUnsafeBufferPointer { places in
             unsafe bolt.way = places.baseAddress
-            return unsafe [UInt8](unsafeUninitializedCapacity: effect_lightning_write(&bolt, nil, 0)) { bytes, count in count = unsafe effect_lightning_write(&bolt, bytes.baseAddress, bytes.count) }
+            let size = unsafe effect_lightning_write(&bolt, nil, 0)
+            return unsafe [UInt8](unsafeUninitializedCapacity: size) { bytes, count in
+                let written = unsafe effect_lightning_write(&bolt, bytes.baseAddress, size)
+                count = written == size ? size : 0
+            }
         }
         return (bytes, refusals)
     }

@@ -54,7 +54,7 @@ auto panels(Extent extent, std::int64_t columns, float roughness, float rib) -> 
         .plan =
             {effect_layer_plan,
                 Page{.regions = std::views::indices(across * across) | std::views::transform(panel) | std::ranges::to<std::vector>(), .lamps = {lamp(0.3F, 12), lamp(0.8F, 4)}},
-                [roughness, rib](const Page& held) {
+                [roughness, rib, size](const Page& held) {
                     auto material = shading_surface_properties_dielectric;
                     material.roughness = 0.05F;
                     material.transmission = {0.9F, 0.97F, 0.94F, 1};
@@ -78,7 +78,7 @@ auto panels(Extent extent, std::int64_t columns, float roughness, float rib) -> 
                                         .regions = static_cast<std::uint32_t>(held.regions.size())},
                                 .regions = held.regions.data(),
                                 .lamps = held.lamps.data()},
-                        .pixel = pixel,
+                        .size = {size.x, size.y},
                         .reads = 24,
                         .across = shading_texture_wrap_clamp,
                         .down = shading_texture_wrap_clamp

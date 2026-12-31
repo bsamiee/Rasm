@@ -267,7 +267,7 @@ typedef struct SUBJECT(relief) material_rolled_face {
 #endif
 } material_rolled_face;
 
-typedef enum material_placing : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_placing : uint32_t {
     material_placing_mixed MEANING("Held apart by the binder, as many as the volume says"),
     material_placing_poured MEANING("Poured and left, each resting on others"),
     material_placing_vibrated MEANING("Vibrated in a wet binder, where large ones sink from the top"),
@@ -374,7 +374,7 @@ private:
 #endif
 } material_packing;
 
-typedef enum material_grain_color : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_grain_color : uint32_t {
     material_grain_color_own MEANING("The color its substance states"),
     material_grain_color_host MEANING("That of the matter it lies in, tinted. One whose body states no hardness is a lump of that matter and keeps its pores and its hardness")
 } material_grain_color;

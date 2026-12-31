@@ -9,25 +9,45 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct JSONFileTests {
-    @Test func aFileHoldsNothingBeforeItIsWrittenAndAfterItIsRemoved() throws {
-        let file = JSONFile<[Int]>(try TemporaryFolder.current.url.appending(component: "journal.json"))
+    private let url: URL
+
+    init() throws { url = try TemporaryFolder.current.url.appending(component: "journal.json") }
+
+    @Test func readsWhatItWroteUntilItsFileIsRemoved() throws {
+        let file = JSONFile<[Int]>(url)
         let absent = try file.read()
         try file.write([1, 2])
         let written = try file.read()
-        try file.remove()
+        expectNoDifference(try [file.remove(), file.remove()], [true, false])
         expectNoDifference([absent, written, try file.read()], [nil, [1, 2], nil])
     }
 
-    @Test func aTornFileIsAFailureThatNamesIt() throws {
-        let path = try TemporaryFolder.current.path.appending("journal.json")
-        try Data("[1, 2".utf8).write(to: path.url)
-        let failure = #expect(throws: FileError.self) { try JSONFile<[Int]>(path.url).read() }
-        expectNoDifference(failure?[case: \.decoding]?.at, path)
+    @Test(arguments: ["", "[1, 2"]) func aTornFileIsAFailureThatNamesIt(contents: String) throws {
+        try Data(contents.utf8).write(to: url)
+        let failure = #expect(throws: FileError.self) { try JSONFile<[Int]>(url).read() }
+        expectNoDifference(failure?[case: \.decoding]?.at, FilePath(url))
     }
 
-    @Test func removingSaysWhetherAFileWasThere() throws {
-        let file = JSONFile<[Int]>(try TemporaryFolder.current.url.appending(component: "journal.json"))
-        try file.write([1])
-        expectNoDifference(try [file.remove(), file.remove()], [true, false])
+    @Test func aStoredNullIsAValue() throws {
+        try Data("null".utf8).write(to: url)
+        #expect(try JSONFile<Int?>(url).read() == .some(nil))
+    }
+
+    @Test func refusesAFolderAndAURLThatNamesNoFile() throws {
+        let folder = #expect(throws: FileError.self) { try JSONFile<Int>(url.deletingLastPathComponent()).read() }
+        #expect(folder?.is(\.decoding) == false)
+        let remote = try #require(URL(string: "https://example.invalid/status.json"))
+        let failure = #expect(throws: FileError.self) { try JSONFile<Int>(remote).read() }
+        expectNoDifference(failure?[case: \.invalidPath], remote)
+    }
+
+    @Test func usesBothSuppliedCoders() throws {
+        let (encoder, decoder) = (JSONEncoder(), JSONDecoder())
+        encoder.dateEncodingStrategy = .secondsSince1970
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        let file = JSONFile<Date>(url, encoder: encoder, decoder: decoder)
+        try file.write(Date(timeIntervalSince1970: 7_000))
+        expectNoDifference(try String(contentsOf: url, encoding: .utf8), "7000")
+        expectNoDifference(try file.read(), Date(timeIntervalSince1970: 7))
     }
 }

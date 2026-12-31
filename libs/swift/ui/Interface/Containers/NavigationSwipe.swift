@@ -1,6 +1,7 @@
 private import AppKit
 public import CoreFoundation
 internal import Desktop
+internal import Foundation
 internal import Pointer
 public import SwiftUI
 
@@ -28,8 +29,14 @@ struct NavigationSwipe: Equatable {
     }
 }
 
-private struct NavigationSwipeModifier: ViewModifier {
-    let distance: CGFloat
+struct NavigationSwipeTarget: Equatable {
+    var mount: UUID?
+    var pages: [ObjectIdentifier] = []
+}
+
+struct NavigationSwipeModifier: ViewModifier {
+    var distance: CGFloat = 200
+    let target: NavigationSwipeTarget?
     let canStep: @MainActor (NavigationDirection) -> Bool
     let step: @MainActor (NavigationDirection) -> Void
 
@@ -40,23 +47,24 @@ private struct NavigationSwipeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shown = motionPolicy.permitsMotion ? swipe?.offset ?? 0 : 0
-        content.offset(x: layoutDirection == .leftToRight ? shown : -shown).onRoutedWheel(receive)
+        content.offset(x: layoutDirection == .leftToRight ? shown : -shown).onRoutedWheel(receive).onChange(of: target) { settle() }
     }
 
     private func receive(_ delivery: WheelDelivery) -> Bool {
         switch (delivery, swipe) {
+        case (.packet(let wheel, _, _, _), _) where wheel.timing.stage == .impulse: return false
         case (.packet(let wheel, let native, _, .some), _):
-            let isOffered = NSEvent.isSwipeTrackingFromScrollEventsEnabled && wheel.timing.stage != .impulse && !Self.scrolls(under: native, by: wheel.delta.dx)
+            let isOffered = target != nil && NSEvent.isSwipeTrackingFromScrollEventsEnabled && !Self.scrolls(under: native, by: wheel.delta.dx)
             swipe = isOffered ? NavigationSwipe.starting(wheel.delta, over: distance, layoutDirection: layoutDirection, canStep: canStep) : nil
             return swipe != nil
         case (.packet(let wheel, _, _, nil), let current?):
             let moved = current.moved(by: wheel.delta.dx)
-            switch (wheel.timing.stage, moved.completes) {
-            case (.gesture(.began), _), (.gesture(.changed), _): swipe = moved
-            case (.gesture(.ended), true) where canStep(moved.direction):
+            switch wheel.timing.stage {
+            case .gesture(.began), .gesture(.changed): swipe = moved
+            case .gesture(.ended) where moved.completes && canStep(moved.direction):
                 swipe = nil
                 step(moved.direction)
-            case (.gesture(.ended), false), (_, _): settle()
+            default: settle()
             }
             return true
         case (.packet, nil): return false
@@ -73,17 +81,19 @@ private struct NavigationSwipeModifier: ViewModifier {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension NSScrollView {
     fileprivate func hasContent(toward distance: CGFloat) -> Bool {
-        let (visible, document) = (documentVisibleRect, documentView?.frame ?? .zero)
-        return distance > 0 ? visible.minX > document.minX + 1 : visible.maxX < document.maxX - 1
+        let clip = contentView
+        let start = clip.constrainBoundsRect(clip.bounds)
+        let next = clip.constrainBoundsRect(start.offsetBy(dx: distance > 0 ? -start.width : start.width, dy: 0))
+        return distance > 0 ? next.minX < start.minX : distance < 0 && next.minX > start.minX
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension View {
     public func swipeNavigation(over distance: CGFloat = 200, canStep: @escaping @MainActor (NavigationDirection) -> Bool, step: @escaping @MainActor (NavigationDirection) -> Void) -> some View {
-        modifier(NavigationSwipeModifier(distance: distance, canStep: canStep, step: step))
+        modifier(NavigationSwipeModifier(distance: distance, target: NavigationSwipeTarget(), canStep: canStep, step: step))
     }
 }

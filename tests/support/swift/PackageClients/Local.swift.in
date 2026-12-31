@@ -1,0 +1,15 @@
+// --- [PACKAGE_CLIENTS] -----------------------------------------------------------------
+
+let localCoatings = @LOCAL@
+let coatingRendering = @RENDERING@
+let coatingSettings: [SwiftSetting] = [.unsafeFlags(["-Xcc", cDialect])] + (coatingRendering ? [.define("HAS_RENDERING")] : []) + [.define("PRESETS_CoatLayout")]
+package.products += coatingRendering ? [.library(name: testSupport.name, targets: [testSupport.name])] : []
+package.products += localCoatings ? [.library(name: "Coatings", targets: ["Coatings", "CoatLayout"])] : []
+package.targets += localCoatings ? [
+    .target(
+        name: "CoatLayout", dependencies: ["ParametersLayout", .target(name: nativeHeaders.name)], exclude: ["studio/coat.json"], publicHeadersPath: ".",
+        cxxSettings: layoutSettings, plugins: ["PresetsPlugin"]),
+    .target(
+        name: "Coatings", dependencies: ["CoatLayout", "ParametersLayout", .target(name: coatingRendering ? "Rendering" : nativeHeaders.name)],
+        swiftSettings: coatingSettings, plugins: ["PresetsPlugin"])
+] : []

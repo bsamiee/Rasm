@@ -12,7 +12,7 @@ internal import UniformTypeIdentifiers
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let codes = (0..<256).map { step in UInt16(255 * step + 97) }
+private let codes: [UInt16] = (0..<254).map { step in UInt16(255 * step + 97) } + [65_534, 65_535]
 
 private func texels<Value: BitwiseCopyable>(_ value: (UInt16) -> Value) -> Data {
     let row = codes.flatMap { code in [value(code), value(code), value(code), value(.max)] }
@@ -32,15 +32,17 @@ private func tellsWhere(_ file: Data) -> Bool {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .temporaryFolder) struct ImageSourceTests {
-    @Test(arguments: [UTType.png, .jpeg, .tiff]) func aCropOfAReducedPictureHoldsNoPixelBesideIt(type: UTType) async throws {
+    @Test(arguments: [UTType.png, .jpeg, .tiff], [(0, 85), (256, 255)] as [(Int, UInt8)]) func aCropOfAReducedPictureIsMeasuredFromItsTopAndHoldsNoPixelBesideIt(
+        type: UTType, half: (top: Int, level: UInt8)
+    ) async throws {
         let quarters = Raster<SIMD4<UInt8>>(width: 1_024, height: 512) { x, y in
             let level: UInt8 = (x < 512 ? 0 : 85) + (y < 256 ? 0 : 170)
             return SIMD4(level, level, level, 255)
         }
         let source = try ImageSource.data(quarters.image().encoded(as: .init(type: type, quality: 1)))
         let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
-        let topRight = try await source.decode(longestSide: 32, in: CGRect(x: 512, y: 256, width: 512, height: 256), colorSpace: space)
-        try Raster(topRight, in: CGColorSpace.displayP3).expect(matches: Raster(width: 32, height: 16) { _, _ in SIMD4(85, 85, 85, 255) }, within: 4)
+        let right = try await source.decode(longestSide: 32, in: CGRect(x: 512, y: half.top, width: 512, height: 256), colorSpace: space)
+        try Raster(right, in: CGColorSpace.displayP3).expect(matches: Raster(width: 32, height: 16) { _, _ in SIMD4(half.level, half.level, half.level, 255) }, within: 4)
     }
 
     @Test(
@@ -61,6 +63,7 @@ private func tellsWhere(_ file: Data) -> Bool {
         let expected = codes.map { code in SIMD4(SIMD3(repeating: Float(code) / 65_535), 1) }
         let read = try await shown(image, in: space)
         expectNoDifference(zip(read, expected).map { pixel, level in pixel.snapped(to: level, within: 3 / 65_535) }, expected)
+        #expect(read[254].x < read[255].x, "The last two codes share a half")
     }
 
     @Test func anHDRPictureIsSharedWithItsHighlightsAndColorsAndWithoutItsPlace() async throws {

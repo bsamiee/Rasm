@@ -5,6 +5,19 @@
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+#define kIOPSAccessoryType "Accessory Source"
+#define kIOPSAccessoryCategoryKey "Accessory Category"
+#define kIOPSAccessoryIdentifierKey "Accessory Identifier"
+#define kIOPSGroupIdentifierKey "Group Identifier"
+#define kIOPSPartIdentifierKey "Part Identifier"
+#define kIOPSPartNameKey "Part Name"
+#define kIOPSCombinedPartsKey "Combined Parts"
+#define kIOPSAccNotifyAttach "com.apple.system.accpowersources.attach"
+#define kIOPSAccNotifyTimeRemaining "com.apple.system.accpowersources.timeremaining"
+#define kIOPSAccNotifyPowerSource "com.apple.system.accpowersources.source"
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum [[clang::enum_extensibility(closed)]] iops_source_scope : int {

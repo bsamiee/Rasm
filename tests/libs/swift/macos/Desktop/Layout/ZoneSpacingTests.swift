@@ -8,11 +8,9 @@ internal import Testing
 
 struct ZoneSpacingTests {
     private static let area = CGRect(x: 0, y: 0, width: 1000, height: 1000)
-    private static let wideTop = GridZoneModel(rowsPercents: [0.5, 0.5], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 0], [1, 2]])
+    private static let wideTop = GridZoneModel(rowWeights: [0.5, 0.5], columnWeights: [0.5, 0.5], cellZones: [[0, 0], [1, 2]])
 
-    private func rects(_ kind: ZoneLayoutKind) -> [CGRect] {
-        ZoneLayout(name: "Zones", kind: kind, showSpacing: false).resolvedZoneRects(in: Self.area).map { rect in rect.pixelAligned(scale: 1_000) }
-    }
+    private func rects(_ kind: ZoneLayoutKind) -> [CGRect] { ZoneLayout(name: "Zones", kind: kind, spacing: 0).resolved(in: Self.area).rects.map { rect in rect.pixelAligned(scale: 1_000) } }
 
     private func expectWhole(_ zones: [CGRect], line: UInt = #line, column: UInt = #column) {
         let overlapping = zones.indices.flatMap { first in
@@ -31,19 +29,18 @@ struct ZoneSpacingTests {
 
     @Test func layoutSpacingOverridesEveryGeometryAndLegacyDefaultsRemainUsable() {
         let bounds = CGRect(x: 100, y: 200, width: 600, height: 400)
-        let grid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
+        let grid = GridZoneModel(rowWeights: [1], columnWeights: [0.5, 0.5], cellZones: [[0, 1]])
         let canvas = CanvasZoneModel(referenceSize: bounds.size, zones: [CGRect(x: 0, y: 0, width: 300, height: 400), CGRect(x: 300, y: 0, width: 300, height: 400)])
         let fullRects = [CGRect(x: 100, y: 200, width: 300, height: 400), CGRect(x: 400, y: 200, width: 300, height: 400)]
-        [ZoneLayoutKind.grid(grid), .canvas(canvas), .columns(count: 2)].forEach { kind in
-            expectNoDifference(ZoneLayout(name: "No gap", kind: kind, showSpacing: false, spacing: 99).resolvedZoneRects(in: bounds), fullRects)
+        [ZoneLayoutKind.grid(grid), .canvas(canvas), .columns(count: 2)].forEach { kind in expectNoDifference(ZoneLayout(name: "No gap", kind: kind, spacing: 0).resolved(in: bounds).rects, fullRects)
         }
 
         let customGrid = ZoneLayout(name: "Gap", kind: .grid(grid), spacing: 20)
-        expectNoDifference(customGrid.resolvedZoneRects(in: bounds), [CGRect(x: 120, y: 220, width: 270, height: 360), CGRect(x: 410, y: 220, width: 270, height: 360)])
+        expectNoDifference(customGrid.resolved(in: bounds).rects, [CGRect(x: 120, y: 220, width: 270, height: 360), CGRect(x: 410, y: 220, width: 270, height: 360)])
         let legacyColumns = ZoneLayout(name: "Legacy", kind: .columns(count: 2), spacing: 20)
-        expectNoDifference(legacyColumns.resolvedZoneRects(in: bounds), customGrid.resolvedZoneRects(in: bounds))
+        expectNoDifference(legacyColumns.resolved(in: bounds).rects, customGrid.resolved(in: bounds).rects)
         let customCanvas = ZoneLayout(name: "Canvas", kind: .canvas(canvas), spacing: 20)
-        expectNoDifference(customCanvas.resolvedZoneRects(in: bounds), [CGRect(x: 110, y: 210, width: 280, height: 380), CGRect(x: 410, y: 210, width: 280, height: 380)])
+        expectNoDifference(customCanvas.resolved(in: bounds).rects, [CGRect(x: 110, y: 210, width: 280, height: 380), CGRect(x: 410, y: 210, width: 280, height: 380)])
     }
 
     // --- [PRIORITY]
@@ -65,7 +62,7 @@ struct ZoneSpacingTests {
         let bounds = CGRect(x: 30, y: 50, width: 1000, height: 800)
         let cascade = ZoneLayout(name: "Focus", kind: .focus(count: 4, offset: 40))
         expectNoDifference(
-            cascade.resolvedZoneRects(in: bounds),
+            cascade.resolved(in: bounds).rects,
             [
                 CGRect(x: 130, y: 150, width: 400, height: 320), CGRect(x: 170, y: 190, width: 400, height: 320), CGRect(x: 210, y: 230, width: 400, height: 320),
                 CGRect(x: 250, y: 270, width: 400, height: 320)
@@ -122,18 +119,17 @@ struct ZoneSpacingTests {
     // --- [LIMITS]
 
     @Test func excessiveSpacingPreservesZoneIndicesAndSparseIDsCanBeSplitWithoutOverflow() {
-        let grid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.1, 0.9], cellChildMap: [[0, 1]])
+        let grid = GridZoneModel(rowWeights: [1], columnWeights: [0.1, 0.9], cellZones: [[0, 1]])
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
         let layout = ZoneLayout(name: "Oversized spacing", kind: .grid(grid), spacing: 200)
-        let rects = layout.resolvedZoneRects(in: bounds)
-        expectNoDifference(rects.count, 2)
-        expectNoDifference(rects[0].width, 0)
-        expectNoDifference(layout.zones(at: CGPoint(x: 250, y: 100), in: bounds, sensitivityRadius: 0), [1])
+        let resolved = layout.resolved(in: bounds)
+        expectNoDifference(resolved.rects.count, 2)
+        expectNoDifference(resolved.rects[0].width, 0)
+        expectNoDifference(resolved.zones(at: CGPoint(x: 250, y: 100), sensitivityRadius: 0), [1])
 
-        let sparse = GridZoneModel(rowsPercents: [1], columnsPercents: [1], cellChildMap: [[Int.max]])
+        let sparse = GridZoneModel(rowWeights: [1], columnWeights: [1], cellZones: [[Int.max]])
         let split = sparse.splittingCell(0, along: .horizontal, fraction: 0.5)
         expectNoDifference(
-            ZoneLayout(name: "Sparse split", kind: .grid(split), showSpacing: false).resolvedZoneRects(in: bounds),
-            [CGRect(x: 0, y: 0, width: 200, height: 200), CGRect(x: 200, y: 0, width: 200, height: 200)])
+            ZoneLayout(name: "Sparse split", kind: .grid(split), spacing: 0).resolved(in: bounds).rects, [CGRect(x: 0, y: 0, width: 200, height: 200), CGRect(x: 200, y: 0, width: 200, height: 200)])
     }
 }

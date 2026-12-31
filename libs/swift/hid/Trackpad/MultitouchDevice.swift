@@ -1,10 +1,12 @@
+internal import Algorithms
 public import AppKit
-internal import Concurrency
 internal import CoreHID
+internal import Encoding
+package import HIDDevices
 internal import IOKit
+internal import IOKit.hid
 internal import MacOSSPI
 internal import MemberwiseInit
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,6 +19,11 @@ internal import Synchronization
     }
 
     public struct Haptic: Hashable, Codable, Sendable {
+        public enum Outcome: Equatable, Sendable {
+            case actuated
+            case fallbackScheduled(after: TrackpadError)
+        }
+
         public static let generic = Self(fallback: .generic)
         public static let alignment = Self()
         public static let levelChange = Self(actuationID: 6, fallback: .levelChange)
@@ -35,92 +42,14 @@ internal import Synchronization
             get { pattern.flatMap(NSHapticFeedbackManager.FeedbackPattern.init(rawValue:)) }
             set { pattern = newValue?.rawValue }
         }
-    }
 
-    public final class Subscription: Sendable {
-        private let stream: Mutex<Stream?>
-
-        fileprivate init(_ stream: Stream) { self.stream = Mutex(stream) }
-
-        deinit { cancel() }
-
-        public func cancel() { stream.withLock { stream in stream.take() }?.retire() }
-    }
-
-    private struct Frames: AsyncSequence, Sendable {
-        struct AsyncIterator: AsyncIteratorProtocol {
-            var frames: AsyncStream<Frame>.Iterator
-            let finish: @Sendable () -> Void
-
-            mutating func next(isolation actor: isolated (any Actor)?) async -> Frame? {
-                switch await frames.next(isolation: actor) {
-                case let frame? where !Task.isCancelled: return frame
-                case let result:
-                    finish()
-                    return result
-                }
-            }
-        }
-
-        let stream: AsyncStream<Frame>
-        let finish: @Sendable () -> Void
-
-        func makeAsyncIterator() -> AsyncIterator { AsyncIterator(frames: stream.makeAsyncIterator(), finish: finish) }
-    }
-
-    fileprivate final class Stream: Sendable {
-        private static let subscribers = CallbackRegistry<(deviceID: UInt64, deliver: @Sendable (Frame) -> Void)>()
-        private static let callback: @convention(c) (MTDevice, UnsafePointer<mt_touch>?, Int32, Double, UInt64, UnsafeMutableRawPointer?) -> Int32 = { _, touches, count, timestamp, number, context in
-            switch unsafe subscribers[context] {
-            case let subscriber?: unsafe Frame(of: subscriber.deviceID, touches: touches, count: count, timestamp: timestamp, number: number).map(subscriber.deliver)
-            case nil: ()
-            }
-            return 0
-        }
-
-        private let id: UInt64
-        private let native: MTDevice
-        private let registration: CallbackRegistry<(deviceID: UInt64, deliver: @Sendable (Frame) -> Void)>.Registration
-        private let hasStopped = Mutex(false)
-
-        init(of device: MultitouchDevice, _ deliver: @escaping @Sendable (Frame) -> Void) throws(TrackpadError) {
-            let native = try device.opened()
-            let registration =
-                switch native.isRunning {
-                case true: throw TrackpadError.alreadyStreaming
-                case false: Self.subscribers.register((device.id, deliver))
-                }
-            (id, self.native, self.registration) =
-                switch unsafe native.register(Self.callback, context: registration.context) {
-                case true: (device.id, native, registration)
-                case false: throw TrackpadError.registrationFailed
-                }
-        }
-
-        func start() -> Int32 { native.start(mode: 0) }
-
-        func close() -> Bool {
-            let stopped = hasStopped.withLock { stopped in
-                let status = stopped ? KERN_SUCCESS : native.stop()
-                stopped = status == KERN_SUCCESS || status == kIOReturnNotOpen && !native.isRunning
-                return stopped
-            }
-            return unsafe stopped && native.unregister(Self.callback)
-        }
-
-        func retire() {
-            registration.cancel()
-            let isClosed = close()
-            MultitouchDevice.claims.withLock { claims in claims[id] = isClosed ? nil : .closing(self) }
+        static func play(open: () -> Int32, actuate: () -> Int32, close: () -> Int32) throws(TrackpadError) {
+            let opened = open()
+            try TrackpadError.require(opened == KERN_SUCCESS, .actuatorOpenFailed(opened))
+            let (performed, closed) = (actuate(), close())
+            try TrackpadError([performed == KERN_SUCCESS ? nil : .actuationFailed(performed), closed == KERN_SUCCESS ? nil : .actuatorCloseFailed(closed)])?.raise()
         }
     }
-
-    private enum Claim: Sendable {
-        case streaming
-        case closing(Stream)
-    }
-
-    private static let claims = Mutex<[UInt64: Claim]>([:])
 
     public let id: UInt64
     @Init(default: nil) public let registryID: UInt64?
@@ -130,140 +59,83 @@ internal import Synchronization
 
     // --- [DISCOVERY]
 
-    public static func changes() async -> some AsyncSequence<Void, any Error> & Sendable {
-        let manager = HIDDeviceManager()
-        return await manager.monitorNotifications(matchingCriteria: [.init(primaryUsage: .genericDesktop(.mouse)), .init(deviceUsages: [.digitizers(.touchPad)])]).map { [manager] _ in
-            withExtendedLifetime(manager) {}
-        }
+    package static func discovery() async -> HIDDiscovery {
+        await HIDDiscovery(matching: [.init(primaryUsage: .genericDesktop(.mouse)), .init(deviceUsages: [.digitizers(.touchPad)])])
     }
 
+    public static func changes() async -> some AsyncSequence<Void, any Error> & Sendable { await discovery().map { _ in () } }
+
     public static func attached() throws(TrackpadError) -> [Self] {
-        switch MTDevice.isAvailable() ? MTDevice.copyList() as? [MTDevice] : nil {
-        case let devices?: devices.compactMap(Self.init)
-        case nil: throw TrackpadError.unavailable
-        }
+        try TrackpadError.require(MTDevice.canList(), .unavailable)
+        return try TrackpadError.require(MTDevice.copyList() as? [MTDevice], or: .listingFailed).compactMap(Self.init)
     }
 
     private init?(_ device: MTDevice) {
         var id: UInt64 = 0
         switch unsafe (device.getDeviceID(&id), id) {
         case (KERN_SUCCESS, 1...):
-            self = withExtendedLifetime(device) {
-                let identifiers = device.service.identifiers
-                return Self(id: id, registryID: identifiers.device, senderID: identifiers.sender, isBuiltIn: device.isBuiltIn, supportsForce: device.supportsForce)
-            }
+            let (registryID, senderID) = device.identifiers
+            self.init(id: id, registryID: registryID, senderID: senderID, isBuiltIn: device.isBuiltIn, supportsForce: device.supportsForce)
         default: return nil
         }
     }
 
-    fileprivate func opened() throws(TrackpadError) -> MTDevice {
-        try handle(isAvailable: MTDevice.isAvailable()) { id in
-            MTDevice(deviceID: id).flatMap { device in registryID == nil || withExtendedLifetime(device) { device.service.registryID } == registryID ? device : nil }
-        }
+    // --- [ACCESS]
+
+    func opened() throws(TrackpadError) -> (device: MTDevice, senderID: UInt64?) {
+        try TrackpadError.require(MTDevice.canOpen() && (registryID == nil || MTDevice.canReadService()), .unavailable)
+        let device = try TrackpadError.require(MTDevice(deviceID: id), or: .deviceNotFound(id))
+        let identifiers = device.identifiers
+        try TrackpadError.require(registryID == nil || registryID == identifiers.registryID, .deviceNotFound(id))
+        return (device, identifiers.senderID)
     }
 
-    private func handle<Handle>(isAvailable: Bool, _ create: (UInt64) -> Handle?) throws(TrackpadError) -> Handle {
-        switch isAvailable ? create(id) : nil {
-        case let handle?: handle
-        case nil: throw isAvailable ? TrackpadError.deviceNotFound(id) : .unavailable
-        }
-    }
-
-    // --- [FRAMES]
-
-    public func subscribe(_ deliver: @escaping @Sendable (Frame) -> Void) throws(TrackpadError) -> Subscription {
-        switch Self.claims.withLock({ claims in claims.updateValue(.streaming, forKey: id) }) {
-        case .streaming: throw TrackpadError.alreadyStreaming
-        case .closing(let stream) where !stream.close():
-            Self.claims.withLock { claims in claims[id] = .closing(stream) }
-            throw TrackpadError.closePending
-        case .closing, nil: ()
-        }
-        let stream = Result { () throws(TrackpadError) in try Stream(of: self, deliver) }
-        switch stream.map({ stream in (Subscription(stream), stream.start()) }) {
-        case .success((let subscription, KERN_SUCCESS)): return subscription
-        case .success((let subscription, let status)):
-            subscription.cancel()
-            throw TrackpadError.startFailed(status)
-        case .failure(let failure):
-            Self.claims.withLock { claims in claims[id] = nil }
-            throw failure
-        }
-    }
-
-    public func frames(bufferingPolicy: AsyncStream<Frame>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(TrackpadError) -> some AsyncSequence<Frame, Never> & Sendable {
-        let (frames, continuation) = AsyncStream.makeStream(of: Frame.self, bufferingPolicy: bufferingPolicy)
-        let subscription = try subscribe { frame in continuation.yield(frame) }
-        return Frames(stream: frames) {
-            continuation.finish()
-            subscription.cancel()
-        }
+    public func surfaceDimensions() throws(TrackpadError) -> (widthMillimeters: Double?, heightMillimeters: Double?) {
+        let spans = try opened().device.surfaceDimensions
+        func millimeters(_ key: String) -> Double? { (spans?[key] as? Int32).flatMap { word in word > 0 ? Double(word) / 65_536 : nil } }
+        return (millimeters(kIOHIDWidthKey), millimeters(kIOHIDHeightKey))
     }
 
     // --- [HAPTICS]
 
-    public func actuate(_ haptic: Haptic = .alignment) throws(TrackpadError) {
-        let playback = Result { () throws(TrackpadError) in
-            let actuator = try handle(isAvailable: MTActuator.isAvailable()) { id in MTActuator(deviceID: id) }
-            try Self.requireSuccess(actuator.open())
-            let performed = actuator.actuate(haptic.actuationID, flags: haptic.flags, intensity: haptic.intensity, duration: haptic.duration)
-            let closed = actuator.close()
-            try Self.requireSuccess(performed)
-            return closed
-        }
-        switch (playback, haptic.fallback) {
-        case (.success(KERN_SUCCESS), _): return
-        case (.success(let status), _): throw TrackpadError.actuatorCloseFailed(status)
-        case (.failure, let pattern?): Task { @MainActor in NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
-        case (.failure(let failure), nil): throw failure
-        }
-    }
-
-    private static func requireSuccess(_ status: Int32) throws(TrackpadError) {
-        switch status {
-        case KERN_SUCCESS: ()
-        default: throw .actuationFailed(status)
-        }
-    }
-}
-
-extension MultitouchDevice.Frame {
-    fileprivate init?(of deviceID: UInt64, touches: UnsafePointer<mt_touch>?, count: Int32, timestamp: Double, number: UInt64) {
-        switch unsafe (count, timestamp, touches) {
-        case (0, 0..<Double(Int64.max), _): self.init(deviceID: deviceID, contacts: [], timestamp: .seconds(timestamp), number: number)
-        case (1..., 0..<Double(Int64.max), let touches?):
-            unsafe self.init(deviceID: deviceID, contacts: UnsafeBufferPointer(start: touches, count: Int(count)).map(MultitouchContact.init), timestamp: .seconds(timestamp), number: number)
-        default: return nil
+    @discardableResult public func actuate(_ haptic: Haptic = .alignment, allowingFallback: @escaping @Sendable () -> Bool = { true }) throws(TrackpadError) -> Haptic.Outcome {
+        do throws(TrackpadError) {
+            try TrackpadError.require(MTActuator.isAvailable(), .unavailable)
+            let verified = try registryID == nil ? nil : opened().device
+            defer { extendLifetime(verified) }
+            let actuator = try TrackpadError.require(MTActuator(deviceID: id), or: .deviceNotFound(id))
+            try Haptic.play(
+                open: { actuator.open() }, actuate: { actuator.actuate(haptic.actuationID, flags: haptic.flags, intensity: haptic.intensity, duration: haptic.duration) },
+                close: { actuator.close() })
+            return .actuated
+        } catch {
+            switch (error, haptic.fallback) {
+            case (.actuatorCloseFailed, _), (_, nil): throw error
+            case (_, let pattern?):
+                Task { @MainActor in (allowingFallback() ? NSHapticFeedbackManager.defaultPerformer : nil)?.perform(pattern, performanceTime: .now) }
+                return .fallbackScheduled(after: error)
+            }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension io_registry_entry_t {
-    fileprivate var registryID: UInt64? {
-        var id: UInt64 = 0
-        return unsafe IORegistryEntryGetRegistryEntryID(self, &id) == KERN_SUCCESS ? id : nil
-    }
+extension MTDevice {
+    private var registryEntry: RegistryEntry { RegistryEntry(MTDevice.canReadService() ? service : IO_OBJECT_NULL) }
 
-    fileprivate var identifiers: (device: UInt64?, sender: UInt64?) {
-        let id = registryID
-        return (id, isEventService ? id : ancestorSenderID)
-    }
-
-    private var ancestorSenderID: UInt64? {
-        var iterator = io_iterator_t()
-        switch unsafe IORegistryEntryCreateIterator(self, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents), &iterator) {
-        case KERN_SUCCESS:
-            defer { IOObjectRelease(iterator) }
-            var senders = sequence(state: iterator) { iterator in IOIteratorNext(iterator) }.lazy.prefix { entry in entry != IO_OBJECT_NULL }.compactMap { entry -> UInt64? in
-                defer { IOObjectRelease(entry) }
-                return entry.isEventService ? entry.registryID : nil
-            }.makeIterator()
-            return senders.next()
-        default: return nil
+    fileprivate var identifiers: (registryID: UInt64?, senderID: UInt64?) {
+        withExtendedLifetime(self) { device in
+            let entry = device.registryEntry
+            return (entry.id, entry.senderID)
         }
     }
 
-    private var isEventService: Bool { unsafe IOObjectConformsTo(self, "IOHIDEventService") != 0 }
+    fileprivate var surfaceDimensions: [String: Any]? {
+        withExtendedLifetime(self) { device in device.registryEntry.property(kIOHIDSurfaceDimensionsKey) as? [String: Any] }
+    }
+}
+
+extension RegistryEntry {
+    fileprivate var senderID: UInt64? { conforms(to: "IOHIDEventService") ? id : parents { parent in parent.senderID }?.firstNonNil(\.self) }
 }

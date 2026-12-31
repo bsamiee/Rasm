@@ -58,6 +58,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "MaterialsMetalTests",
+        "name": "MaterialsMetalTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "RenderingMetalTests",
         "name": "RenderingMetalTests"
       }
@@ -67,6 +74,13 @@
         "containerPath": "container:../..",
         "identifier": "VectorMetalTests",
         "name": "VectorMetalTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "ViewportMetalTests",
+        "name": "ViewportMetalTests"
       }
     },
     {

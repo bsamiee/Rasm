@@ -1,5 +1,4 @@
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 public import Desktop
@@ -62,6 +61,7 @@ extension WindowControlRequest {
         self =
             switch (url.scheme?.lowercased() == scheme.lowercased(), verb, path.first) {
             case (false, _, _): throw .unsupportedScheme(expected: scheme, actual: url.scheme)
+            case (true, .query, _) where path.count > 1, (true, _, _) where path.count > 3: throw .invalidURL(url.absoluteString)
             case (true, .query, let kind): try (kind ?? fields["kind"]).map { text throws(WindowControlError) in .query(kind: try .decoded(from: .string(text))) } ?? .query()
             case (true, _, .some): try .execute(command: WindowCommand(path: path, fields: stated), target: WindowTarget(text: fields["target"]), modifiers: Self.modifiers(fields["modifiers"]))
             case (true, .execute, nil), (true, .command, nil):
@@ -94,7 +94,8 @@ extension WindowControlRequest {
 extension WindowController {
     public nonisolated func handle(_ request: WindowControlRequest, timeout: Duration? = nil, clock: some Clock<Duration> = SuspendingClock()) async throws(WindowControlError) -> WindowControlReply {
         let dispatch: @Sendable () async throws(WindowControlError) -> WindowControlReply = { () async throws(WindowControlError) in
-            switch request {
+            try WindowControlError.checkCancellation()
+            return switch request {
             case .execute(let command, let target, let modifiers): .executed(summary: try await self.execute(command, target: target, modifiers: modifiers))
             case .query(let kind), .observe(let kind): await kind.reply(for: self.snapshot)
             }
@@ -105,10 +106,7 @@ extension WindowController {
             case let limit?: try await Task.withDeadline(in: limit, clock: clock, dispatch)
             case nil: try await dispatch()
             }
-        return switch reply {
-        case let reply?: reply
-        case nil: throw WindowControlError.requestTimedOut
-        }
+        return try WindowControlError.require(reply, or: .requestTimedOut)
     }
 
     public nonisolated func serve(
@@ -149,33 +147,42 @@ extension WindowCommand {
     private static func decoded(_ path: [String], stating stated: [String: JSONValue], spelled fields: [String: String]) throws(WindowControlError) -> Self {
         let steps = path.map(JSONValue.string)
         let tags = Dictionary(uniqueKeysWithValues: zip(["_tag", "action"], steps))
-        let object =
-            switch steps.dropFirst(2).first {
-            case let kind?: tags.merging(["by": .object(stated.merging(["_tag": kind]) { _, kind in kind })]) { tag, _ in tag }
-            case nil: tags.merging(stated) { tag, _ in tag }
-            }
-        switch Result(catching: { () throws(WindowControlError) -> Self in try .decoded(from: .object(object)) }) {
-        case .success(let command): return command
-        case .failure(let failure):
-            let name: String? =
-                switch failure[case: \.malformedRequest] {
-                case .typeMismatch(let type, let context)? where type == String.self: context.codingPath.last?.stringValue
-                default: nil
+        let object: [String: JSONValue]
+        switch steps.dropFirst(2).first {
+        case let kind?:
+            let action = stated.filter { $0.key != "name" }.merging(["_tag": kind]) { _, kind in kind }
+            let frame: [String: JSONValue?] = ["by": .object(action), "name": stated["name"]]
+            object = tags.merging(frame.compactMapValues(\.self)) { tag, _ in tag }
+        case nil: object = tags.merging(stated) { tag, _ in tag }
+        }
+        do throws(WindowControlError) {
+            return try .decoded(from: .object(object))
+        } catch {
+            let retry: (String, JSONValue)? = switch error {
+            case .malformedRequest(.typeMismatch(let type, let context)) where type == String.self:
+                context.codingPath.last.flatMap { key in
+                    let name = key.stringValue
+                    let owner = path.count == 3 && name != "name" ? ["by"] : []
+                    let literal = fields[name].map(JSONValue.string)
+                    return literal != stated[name] && context.codingPath.dropLast().map(\.stringValue) == owner ? literal.map { (name, $0) } : nil
                 }
-            switch name.flatMap({ name in fields[name].map { text in (name: name, text: JSONValue.string(text)) } }) {
-            case let field? where stated[field.name] != field.text: return try decoded(path, stating: stated.merging([field.name: field.text]) { _, text in text }, spelled: fields)
-            case .some, nil: throw failure
+            default: nil
             }
+            let (name, literal) = try WindowControlError.require(retry, or: error)
+            return try decoded(path, stating: stated.merging([name: literal]) { _, replacement in replacement }, spelled: fields)
         }
     }
 }
 
-extension JSONValue { fileprivate init(fragment text: String) { self = Result { try JSONDecoder().decode(Self.self, from: Data(text.utf8)) }[case: \.success] ?? .string(text) } }
+extension JSONValue { fileprivate init(fragment text: String) { self = (try? JSONDecoder().decode(Self.self, from: Data(text.utf8))) ?? .string(text) } }
 
 extension Decodable {
     fileprivate static func decoded(from value: JSONValue) throws(WindowControlError) -> Self {
-        do { return try JSONDecoder().decode(Self.self, from: JSONEncoder().encode(value)) } catch let error as DecodingError { throw .malformedRequest(error) } catch {
-            throw WindowControlError(error)
+        do throws(CodingError) { return try value.decoded(as: Self.self) } catch {
+            switch error.originalError {
+            case let fault as DecodingError: throw .malformedRequest(fault)
+            case let cause: throw WindowControlError(cause)
+            }
         }
     }
 }
@@ -183,7 +190,7 @@ extension Decodable {
 extension WindowTarget {
     public init(text: String?) throws(WindowControlError) {
         let text = text ?? ""
-        let parts = text.wholeMatch(of: /([^:]*)(?::([^,]*)(?:,(.*))?)?/)?.output
+        let parts = text.wholeMatch(of: /([^:]*)(?::([^,:]*)(?:,([^,:]*))?)?/)?.output
         let target: Self? =
             switch (parts?.1.lowercased(), parts?.2, parts?.3) {
             case ("focused", nil, nil), ("", nil, nil): .focused
@@ -193,11 +200,7 @@ extension WindowTarget {
             case ("cursor", let x?, let y?): finite(x).flatMap { x in finite(y).map { y in .underCursor(point: CGPoint(x: x, y: y)) } }
             default: nil
             }
-        self =
-            switch target {
-            case let target?: target
-            case nil: throw WindowControlError.unknownTarget(text)
-            }
+        self = try WindowControlError.require(target, or: .unknownTarget(text))
     }
 }
 

@@ -169,6 +169,23 @@ static_assert(__builtin_offsetof(effect_scrim, softening) == 32U && __builtin_of
 static_assert(__builtin_offsetof(effect_loupe, onset) == 48U && __builtin_offsetof(effect_loupe_lens, zoom) == 24U);
 static_assert(__builtin_offsetof(effect_level, lengths) == 44U && __builtin_offsetof(effect_level, colors) == 96U);
 
+// --- [PRESETS]
+
+PRESET(effect_orb, voice) = {
+    .opacity = {0.68F, 0.96F},
+    .frequency = 2.0F,
+    .turbulence = 1.0F,
+    .emission = 1.0F,
+    .ribbon_gain = 1.0F,
+    .halo_gain = 1.0F,
+    .resting = 0.35F,
+    .haze = 0.2F,
+    .sheet = 0.18F,
+    .swirl = 1.4F,
+    .depth = 1.6F,
+    .seed = 71U
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
@@ -280,9 +297,8 @@ template <typename Tap>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto magnified(const thread effect_loupe& record, const thread effect_loupe_lens& lens, const Shape_contour outline, const Layer_site<Layer> at) -> float4 {
     const Site site = at.site;
-    const float pixel = site.pixel;
     const float2 local = site.local();
-    const float2 texel = record.pictured != 0U ? site.extent() / metal::max(site.image.size(), 1.0F) : float2(pixel);
+    const float2 texel = record.pictured != 0U ? site.extent() / metal::max(site.image.size(), 1.0F) : site.pitch;
     const auto pictured = [&](const float2 place) {
         const float2 within = metal::saturate(0.5F + metal::min(place, site.bounds.zw - place) / texel);
         return within.x * within.y * site.image.sample(place / site.extent());
@@ -294,7 +310,11 @@ template <typename Layer>
     const float share = depth * depth * (3.0F - 2.0F * depth);
     const float2 bend = safe_div(6.0F * depth * (depth - 1.0F), lens.bezel) * outline.slope;
     const float scale = metal::mix(1.0F, shrunk, share);
-    const float2 footprint = metal::max(float2(metal::length(float2(scale, 0.0F) + moved.x * bend), metal::length(float2(0.0F, scale) + moved.y * bend)) * pixel / texel, FLT_EPSILON);
+    const float2 aside = float2(scale, 0.0F) + moved.x * bend;
+    const float2 below = float2(0.0F, scale) + moved.y * bend;
+    const float2 rates = metal::max(float2(metal::length(aside), metal::length(below)), FLT_EPSILON);
+    const float2 widths(metal::length(aside * site.pitch), metal::length(below * site.pitch));
+    const float2 footprint = metal::max(widths / texel, FLT_EPSILON);
     const float2 grid = (local + share * moved) / texel;
     const float2 seam = metal::rint(grid);
     const float squared = smootherstep(record.onset[0], record.onset[1], lens.zoom);
@@ -302,11 +322,13 @@ template <typename Layer>
     const auto smooth = [&] { return sharp_cubic(tap, grid); };
     const float4 seen = squared >= 1.0F ? squares() : squared > 0.0F ? metal::mix(smooth(), squares(), squared) : smooth();
     const auto ruled = [&] {
-        const float2 apart = metal::abs(grid - seam) / footprint * pixel;
+        const float2 spans = texel / rates;
+        const float2 pixel = widths / rates;
+        const float2 apart = metal::abs(grid - seam) * spans;
         const float2 cell = metal::floor(float2(lens.center) / texel) + float2(lens.marked) + 0.5F;
-        const float2 from = (metal::abs(grid - cell) - 0.5F) / footprint * pixel;
-        const float line = outline_coverage(metal::min(apart.x, apart.y), record.line, pixel);
-        const float frame = outline_coverage(metal::max(from.x, from.y), 2.0F * record.line, pixel);
+        const float2 from = (metal::abs(grid - cell) - 0.5F) * spans;
+        const float line = outline_coverage(metal::min(apart.x, apart.y), record.line, apart.x < apart.y ? pixel.x : pixel.y);
+        const float frame = outline_coverage(metal::max(from.x, from.y), 2.0F * record.line, from.x > from.y ? pixel.x : pixel.y);
         return squared * source_over(premultiply(record.grid, line), premultiply(record.mark, frame));
     };
     const float4 content = source_over(premultiply(record.backing), site.linear(seen));
@@ -321,8 +343,8 @@ template <typename Layer>
     };
 
     const Site site = at.site;
-    const device effect_loupe_lens* const lenses = site.items<effect_loupe_lens>();
-    const device auto* const regions = reinterpret_cast<const device effect_layer_region*>(lenses + record.lenses);
+    const auto lenses = site.items<effect_loupe_lens>();
+    const device auto* const regions = site.items<effect_layer_region, effect_loupe_lens>(record.lenses).first;
     const auto over = [&](const uint index, const Shown held) {
         const effect_loupe_lens lens = lenses[record.lenses - 1U - index];
         const Layer_mark mark = Layer_mark::of(site, lens.shape, regions + lens.first_region);
@@ -347,7 +369,7 @@ template <typename Layer>
     const auto body = [&](const float depth) { return at.blended(0U, record.colors, depth); };
     const auto moving = [&] {
         const float2 lengths(record.lengths);
-        const float span = metal::max(surface.ends[1] - surface.ends[0], at.pixel);
+        const float span = metal::max(surface.ends[1] - surface.ends[0], at.pixel());
         const float across = metal::dot(local, sideways) - surface.ends[0];
         const float room = metal::min(surface.height - surface.top, below);
         const float amplitude = metal::min(record.amplitude, 0.5F * room);
@@ -368,10 +390,10 @@ template <typename Layer>
         const float near = above(lengths, float2(record.phase), amplitude);
         const float far = above(lengths.yx, float2(record.back_phase), record.back[0] * amplitude);
         const float4 color = body((fallen - surface.height) / below);
-        const float glow = record.crest * record.rim.a * metal::exp(metal::min(near, 0.0F) / metal::max(amplitude + meniscus, at.pixel));
-        const float4 lit = float4(color.rgb + color.a * glow * record.rim.rgb, color.a) * shape_coverage(near, at.pixel);
-        const float4 behind = body(0.0F) * (record.back[1] * shape_coverage(far, at.pixel));
-        return source_over(source_over(behind, lit), premultiply(record.rim, outline_coverage(near, record.width, at.pixel)));
+        const float glow = record.crest * record.rim.a * metal::exp(metal::min(near, 0.0F) / metal::max(amplitude + meniscus, at.pixel()));
+        const float4 lit = float4(color.rgb + color.a * glow * record.rim.rgb, color.a) * shape_coverage(near, at.pixel());
+        const float4 behind = body(0.0F) * (record.back[1] * shape_coverage(far, at.pixel()));
+        return source_over(source_over(behind, lit), premultiply(record.rim, outline_coverage(near, record.width, at.pixel())));
     };
     const auto filled = [&] { return surface.height > surface.top ? moving() : body((fallen - surface.top) / below); };
     return inside > 0.0F ? overlaid(at, inside * filled()) : at.color;
@@ -395,20 +417,20 @@ template <typename Layer>
     const auto travelled = [&] {
         constexpr float whole = 1.0F / float(HALF_EPSILON);
         const Pictures pictures{at};
-        const Transition_location place{.uv = at.uv(), .extent = at.extent(), .pixel = float2(at.pixel)};
+        const Transition_location place{.uv = at.uv(), .extent = at.extent(), .pixel = at.pitch};
         const auto field = Wipe_field<Pictures>::of(record.wipe, record.seed, place, pictures);
         const auto arrival = [&](const float2 beside) { return field(place.beside(beside)); };
         const float apart = record.progress - arrival(float2(0.0F));
-        const float steepness = metal::length(central_difference(arrival, float2(0.0F), 0.5F)) / at.pixel;
+        const float steepness = metal::length(central_difference(arrival, float2(0.0F), 0.5F) / at.pitch);
         return record.progress >= 2.0F ? whole : safe_div(apart, steepness, metal::copysign(whole, apart));
     };
     const auto marked = [&] {
         const float passed = travelled();
-        const float inner = metal::min(record.width * (1.0F - record.feather), record.width - 0.5F * at.pixel);
-        const float crest = metal::saturate(2.0F * record.width / at.pixel) * (1.0F - metal::smoothstep(inner, metal::max(record.width, inner + at.pixel), metal::abs(passed)));
+        const float inner = metal::min(record.width * (1.0F - record.feather), record.width - 0.5F * at.pixel());
+        const float crest = metal::saturate(2.0F * record.width / at.pixel()) * (1.0F - metal::smoothstep(inner, metal::max(record.width, inner + at.pixel()), metal::abs(passed)));
         const float edge = record.pictured != 0U && crest > 0.0F ? at.image.sample(at.uv()).r : 0.0F;
         const float glow = record.glow[0] > 0.0F ? record.glow[1] * record.crest.a * metal::exp(-metal::max(passed, 0.0F) / record.glow[0]) : 0.0F;
-        const float left = passed > 0.0F && record.wake > 0.0F ? metal::exp(-passed / record.wake) * metal::smoothstep(0.0F, metal::max(record.width, at.pixel), passed) : 0.0F;
+        const float left = passed > 0.0F && record.wake > 0.0F ? metal::exp(-passed / record.wake) * metal::smoothstep(0.0F, metal::max(record.width, at.pixel()), passed) : 0.0F;
         const auto wake = [&] {
             const auto keyed = [&] {
                 const uint2 texel = uint2(metal::clamp(at.uv() * at.image.size(), 0.0F, metal::max(at.image.size() - 1.0F, 0.0F)));
@@ -418,11 +440,11 @@ template <typename Layer>
             const auto ruled = [&] {
                 const float2 local = at.local();
                 const float2 apart = metal::abs(local - record.grid * metal::rint(local / record.grid));
-                return record.guides * outline_coverage(metal::min(apart.x, apart.y), at.pixel, at.pixel);
+                return record.guides * outline_coverage(metal::min(apart.x, apart.y), at.pixel(), at.pixel());
             };
             return left * source_over(premultiply(record.tint, record.pictured != 0U ? keyed() : 0.0F), premultiply(record.crest, record.grid > 0.0F ? ruled() : 0.0F));
         };
-        const float4 body = premultiply(float4(record.fill.rgb + glow * record.crest.rgb, record.fill.a), shape_coverage(-passed, at.pixel));
+        const float4 body = premultiply(float4(record.fill.rgb + glow * record.crest.rgb, record.fill.a), shape_coverage(-passed, at.pixel()));
         return source_over(source_over(body, left > 0.0F ? wake() : float4(0.0F)), premultiply(record.crest, metal::saturate(crest * (record.base + edge))));
     };
     return inside > 0.0F ? overlaid(at, inside * marked()) : at.color;
@@ -439,7 +461,7 @@ template <typename Layer>
         const float left = 1.0F - metal::smoothstep(0.0F, 1.0F, share);
         return left > 0.0F ? metal::powr(left, record.falloff) : 0.0F;
     };
-    const float outside = 1.0F - (measured ? falling(distance / metal::max(record.feather, site.pixel)) : site.color.a);
+    const float outside = 1.0F - (measured ? falling(distance / metal::max(record.feather, site.pixel())) : site.color.a);
     const float lit = measured && record.width > 0.0F && distance > 0.0F ? falling(distance / record.width) : 0.0F;
     const auto shaded = [&] {
         const float4 content = record.softening > 0.0F ? at.soft(site.position, metal::float2x2(outside * record.softening)) : site.linear(site.color);
@@ -452,11 +474,11 @@ template <typename Layer>
 // --- [ACTIVITY]
 
 [[gnu::always_inline]] static inline auto drawn(const thread effect_orb& record, const Site at) -> float4 {
-    const float radius = metal::max(at.pixel, 0.5F * at.side() - record.rim);
+    const float radius = metal::max(at.pixel(), 0.5F * at.side() - record.rim);
     const float2 place = at.centered() / radius;
     const float distance = (metal::length(place) - 1.0F) * radius;
-    const float coverage = shape_coverage(distance, at.pixel);
-    const float halo = record.color.a * record.halo_gain * (record.resting + record.level) * (1.0F - coverage) * blurred_coverage(metal::max(distance, 0.0F), metal::max(record.rim, at.pixel));
+    const float coverage = shape_coverage(distance, at.pixel());
+    const float halo = record.color.a * record.halo_gain * (record.resting + record.level) * (1.0F - coverage) * blurred_coverage(metal::max(distance, 0.0F), metal::max(record.rim, at.pixel()));
     const auto body = [&] {
         const float facing = metal::sqrt(metal::max(1.0F - metal::length_squared(place), 0.0F));
         const float step = 2.0F * facing / float(effect_orb_steps);

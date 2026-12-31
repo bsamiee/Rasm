@@ -1,5 +1,8 @@
+internal import Algorithms
 public import AppKit
-public import SwiftUI
+internal import Foundation
+public import Observation
+internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,31 +34,77 @@ public enum WindowEvent: Equatable, Sendable {
     case applicationDeactivated
     case screenParametersChanged
     case activeSpaceChanged
+
+    func reveals(_ state: WindowState) -> Bool {
+        switch self {
+        case .becameKey, .becameMain: true
+        case .changedOcclusion, .deminiaturized, .stateChanged: state.visibility.isEffectivelyVisible
+        default: false
+        }
+    }
+
+    fileprivate var reachesEveryWindow: Bool {
+        switch self {
+        case .applicationActivated, .willResignActive, .applicationDeactivated, .screenParametersChanged, .activeSpaceChanged: true
+        default: false
+        }
+    }
 }
 
 @MainActor package final class WindowObservation {
     let observer: WindowObserver
+    private let id = UUID()
+    private let handle: @MainActor (WindowEvent, WindowState) -> Void
 
     init(_ observer: WindowObserver, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) {
         self.observer = observer
-        observer.handlers[ObjectIdentifier(self)] = handle
+        self.handle = handle
+        observer.handlers[id] = { [weak self] event, state in self?.handle(event, state) }
     }
 
     package convenience init(for window: NSWindow, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) { self.init(WindowObserver.observing(window), handle) }
 
-    isolated deinit { observer.handlers[ObjectIdentifier(self)] = nil }
+    isolated deinit { observer.handlers[id] = nil }
 }
 
 @MainActor @Observable @dynamicMemberLookup public final class WindowObserver {
+    private enum Phase {
+        case open
+        case closed
+
+        func admitting(_ event: WindowEvent?, from current: WindowState, to updated: WindowState) -> Self? {
+            switch (self, event) {
+            case (_, nil) where current == updated: nil
+            case (_, let event?) where event.reachesEveryWindow && current.isParked && updated.isParked: nil
+            case (.open, .willClose?): .closed
+            case (.open, _): .open
+            case (.closed, let event?) where event.reveals(updated): .open
+            case (.closed, nil) where updated.isVisible: .open
+            case (.closed, _): nil
+            }
+        }
+    }
+
+    private struct Report {
+        let differs: (WindowState, WindowState) -> Bool
+        let notify: @MainActor (WindowObserver) -> Void
+    }
+
+    private struct ContentFrame {
+        weak var view: NSView?
+        let token: NotificationCenter.ObservationToken
+    }
+
     private static let registry = NSMapTable<NSWindow, WindowObserver>.weakToWeakObjects()
 
     public private(set) weak var window: NSWindow?
     @ObservationIgnored public private(set) var currentState: WindowState
-    @ObservationIgnored private var reports: [PartialKeyPath<WindowState>: @MainActor (WindowObserver, WindowState) -> Void] = [:]
+    @ObservationIgnored private var reports: [PartialKeyPath<WindowState>: Report] = [:]
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
-    @ObservationIgnored private var contentFrameObservation: NotificationCenter.ObservationToken?
-    @ObservationIgnored private weak var observedContentView: NSView?
-    @ObservationIgnored fileprivate var handlers: [ObjectIdentifier: @MainActor (WindowEvent, WindowState) -> Void] = [:]
+    @ObservationIgnored private var contentFrame: ContentFrame?
+    @ObservationIgnored fileprivate var handlers: OrderedDictionary<UUID, @MainActor (WindowEvent, WindowState) -> Void> = [:]
+    @ObservationIgnored private var phase = Phase.open
+    @ObservationIgnored private var delivery = UUID()
 
     public init(state: WindowState) { currentState = state }
 
@@ -63,10 +112,7 @@ public enum WindowEvent: Equatable, Sendable {
 
     public subscript<Value: Equatable & SendableMetatype>(dynamicMember fact: KeyPath<WindowState, Value>) -> Value {
         reports[fact] =
-            reports[fact] ?? { observer, previous in
-                let changed = observer.currentState[keyPath: fact] == previous[keyPath: fact] ? nil : observer
-                changed?.withMutation(keyPath: \.[dynamicMember: fact]) {}
-            }
+            reports[fact] ?? Report(differs: { previous, next in previous[keyPath: fact] != next[keyPath: fact] }, notify: { observer in observer.withMutation(keyPath: \.[dynamicMember: fact]) {} })
         access(keyPath: \.[dynamicMember: fact])
         return currentState[keyPath: fact]
     }
@@ -114,162 +160,40 @@ public enum WindowEvent: Equatable, Sendable {
             trackContentView(of: window)
             return WindowState(window: window)
         }
-        switch updated {
-        case let state? where !isParkedRedundant(event: event, updated: state): receive(event, state: state)
-        default: break
-        }
-    }
-
-    private func isParkedRedundant(event: WindowEvent?, updated: WindowState) -> Bool {
-        let staysParked = !currentState.isVisible && !currentState.isMiniaturized && !updated.isVisible && !updated.isMiniaturized
-        return switch (staysParked, event) {
-        case (true, .applicationActivated), (true, .willResignActive), (true, .applicationDeactivated), (true, .screenParametersChanged), (true, .activeSpaceChanged): true
-        default: false
-        }
+        receive(event, state: updated ?? currentState)
     }
 
     private func trackContentView(of window: NSWindow) {
         let content = window.contentView
-        switch observedContentView {
-        case let previous where previous === content: break
-        default:
-            observedContentView = content
-            contentFrameObservation = content.map { view in
+        contentFrame =
+            contentFrame?.view === content
+            ? contentFrame
+            : content.map { view in
                 view.postsFrameChangedNotifications = true
-                return NotificationCenter.default.addObserver(of: view, for: NSView.FrameDidChangeMessage.self) { [weak self] _ in self?.synchronize() }
+                return ContentFrame(view: view, token: NotificationCenter.default.addObserver(of: view, for: NSView.FrameDidChangeMessage.self) { [weak self] _ in self?.synchronize() })
             }
-        }
     }
 
     func receive(_ event: WindowEvent?, state updated: WindowState) {
-        let changed = currentState != updated
-        apply(updated)
-        event.map { emit($0, state: updated) }
-        switch event {
-        case .willClose: apply(.detached)
-        case _ where changed && currentState == updated: emit(.stateChanged(updated), state: updated)
-        default: break
+        switch phase.admitting(event, from: currentState, to: updated) {
+        case let next?:
+            phase = next
+            deliver(event, updated)
+        case nil: ()
         }
+    }
+
+    private func deliver(_ event: WindowEvent?, _ updated: WindowState) {
+        let turn = UUID()
+        let change: WindowEvent? = currentState == updated || event == .willClose ? nil : .stateChanged(updated)
+        delivery = turn
+        apply(updated)
+        product([event, change].compacted(), handlers.keys).lazy.prefix { _ in self.delivery == turn }.forEach { event, id in handlers[id]?(event, updated) }
+        apply(delivery == turn && phase == .closed ? .detached : currentState)
     }
 
     private func apply(_ updated: WindowState) {
         let previous = exchange(&currentState, with: updated)
-        reports.values.forEach { report in report(self, previous) }
-    }
-
-    private func emit(_ event: WindowEvent, state: WindowState) { handlers.values.forEach { handler in handler(event, state) } }
-}
-
-@MainActor @Observable private final class WindowAttachment {
-    private(set) var observation: WindowObservation?
-    @ObservationIgnored var onChange: (@MainActor (NSWindow?) -> Void)?
-    @ObservationIgnored var onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
-    @ObservationIgnored private var attachment: Task<Void, Never>?
-    @ObservationIgnored private weak var pendingWindow: NSWindow?
-    @ObservationIgnored private weak var shown: NSWindow?
-
-    func schedule(_ window: NSWindow?) {
-        pendingWindow = window
-        attachment = attachment ?? Task { @MainActor [weak self] in self?.attach() }
-    }
-
-    private func attach() {
-        attachment = nil
-        let window = pendingWindow.take()
-        let next = window.map(WindowObserver.observing)
-        switch observation?.observer {
-        case let current where current === next: break
-        default:
-            observation = next.map { observer in WindowObservation(observer) { [weak self] event, state in self?.receive(event, state: state) } }
-            show(window)
-        }
-    }
-
-    private func receive(_ event: WindowEvent, state: WindowState) {
-        onEvent?(event, state)
-        switch (event, shown) {
-        case (.willClose, .some): show(nil)
-        case (.becameKey, nil),
-            (.changedOcclusion, nil) where state.isVisible && !state.isOccluded:
-            show(observation?.observer.window)
-        default: ()
-        }
-    }
-
-    private func show(_ window: NSWindow?) {
-        shown = window
-        onChange?(window)
-    }
-}
-
-private struct WindowAttachmentView: NSViewRepresentable {
-    final class Host: NSView {
-        weak var attachment: WindowAttachment?
-
-        override var intrinsicContentSize: NSSize { .zero }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            unsafe attachment?.schedule(window)
-        }
-    }
-
-    let attachment: WindowAttachment
-    let onChange: (@MainActor (NSWindow?) -> Void)?
-    let onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
-
-    func makeNSView(context _: Context) -> Host {
-        let host = Host()
-        host.isHidden = true
-        host.attachment = attachment
-        return host
-    }
-
-    func updateNSView(_: Host, context _: Context) {
-        attachment.onChange = onChange
-        attachment.onEvent = onEvent
-    }
-
-    static func dismantleNSView(_ view: Host, coordinator _: ()) {
-        view.attachment?.schedule(nil)
-        view.attachment = nil
-    }
-}
-
-struct WindowActivity: ViewModifier {
-    let observer: WindowObserver?
-
-    func body(content: Content) -> some View { content.renderActivity(observer?.visibility.isEffectivelyVisible == false ? .paused : .active) }
-}
-
-private struct WindowObserverModifier: ViewModifier {
-    let chrome: WindowChromeConfiguration?
-    let onChange: (@MainActor (NSWindow?) -> Void)?
-    let onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
-
-    @State private var attachment = WindowAttachment()
-
-    func body(content: Content) -> some View {
-        let observer = attachment.observation?.observer
-        return content.environment(\.windowObserver, observer).modifier(WindowActivity(observer: observer)).background {
-            WindowAttachmentView(attachment: attachment, onChange: onChange, onEvent: onEvent).allowsHitTesting(false).accessibilityHidden(true)
-        }.onChange(of: chrome) { _, next in
-            switch (next, observer?.window) {
-            case (let configuration?, let window?): configuration.apply(to: window)
-            default: break
-            }
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func observeWindow(onEvent: (@MainActor (WindowEvent, WindowState) -> Void)? = nil, onChange: (@MainActor (NSWindow?) -> Void)? = nil) -> some View {
-        modifier(WindowObserverModifier(chrome: nil, onChange: onChange, onEvent: onEvent))
-    }
-
-    public func windowChrome(_ configuration: WindowChromeConfiguration) -> some View {
-        modifier(WindowObserverModifier(chrome: configuration, onChange: { $0.map { configuration.apply(to: $0) } }, onEvent: nil))
+        reports.values.filter { $0.differs(previous, updated) }.forEach { $0.notify(self) }
     }
 }

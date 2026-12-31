@@ -20,7 +20,7 @@ typedef struct mesh_raster {
     packed_float2 corner MEANING("Texture coordinates under the lower left corner, whole numbers for one tile of several");
     uint32_t width;
     uint32_t height;
-    uint32_t reach PARAMETER(parameter_unit_pixel, 0, 1024, "Texels past the border of a chart that show the surface where it goes on, in every plane read from the atlas") USUAL(0, 32);
+    uint32_t reach PARAMETER(parameter_unit_pixel, 0, 32767, "Texels past the border of a chart that show the surface where it goes on, in every plane read from the atlas") USUAL(0, 32);
 } mesh_raster;
 
 typedef struct mesh_continuation {

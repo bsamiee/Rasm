@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include "graphics/shading/kernel.h"
 #include "stages.hxx"
 #include "steps.hxx"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 

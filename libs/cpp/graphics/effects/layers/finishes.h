@@ -188,7 +188,7 @@ struct Layer_finish {
         constexpr float sharpest = 0x1p-16F;
         const thread effect_layer_foil& foil = record.foil;
         const float2 place = (site.local() - float2(foil.center)) / foil.span;
-        const auto grooves = rotation(math_tau * (foil.turn + turned(foil.relief, place, site.pixel / foil.span, foil.seed)));
+        const auto grooves = rotation(math_tau * (foil.turn + turned(foil.relief, place, site.pixel() / foil.span, foil.seed)));
         const shading_spectrum_samples visible = shading_spectrum_samples_visible;
         const float daylight = observed(visible, shading_spectrum_daylight_d65).received.y;
         const float2 hues = metal::saturate(float2(foil.hues));
@@ -239,7 +239,7 @@ struct Layer_finish {
         };
         const auto rays = collected<effect_layer_most_lamps>([&](const uint index) { return index < count ? reflected(index) : Reflection{}; });
         const float side = site.side();
-        const float pixel = site.pixel / side;
+        const float pixel = site.pixel() / side;
         const auto spiked = rotation(flake.spike_angle);
         const float spread = flake.spike * flake.glint > 0.0F ? flake.spike_reach : 0.0F;
         const auto read = elements.scatter(__builtin_offsetof(effect_layer_finish, flakes), site.middle(), float2(side));

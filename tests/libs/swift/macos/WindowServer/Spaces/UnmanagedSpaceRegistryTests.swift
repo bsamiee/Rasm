@@ -1,0 +1,224 @@
+internal import CasePathsCore
+internal import CoreGraphics
+internal import CustomDump
+internal import Encoding
+internal import Fixtures
+internal import Foundation
+internal import IdentifiedCollections
+internal import MacOSSPI
+internal import Processes
+internal import Synchronization
+internal import Tagged
+internal import TestSupport
+internal import Testing
+
+@testable internal import WindowServer
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+private let frame = display.insetBy(dx: 100, dy: 100)
+
+private final class Desktop: Sendable {
+    struct State: Sendable {
+        var frames: [CGWindowID: CGRect] = [77: frame, 88: frame]
+        var spaces: [CGWindowID: [SpaceRecord.ID]] = [77: [5], 88: [5]]
+        var created: [ParkedWindowEntry.ParkingSpace] = []
+        var destroyed: [SpaceRecord.ID] = []
+        var ended: Set<Int32> = []
+        var creation = CGError.success
+        var change = CGError.success
+        var lingers = false
+    }
+
+    let state = Mutex(State())
+
+    func client(session: Int32 = 1) -> UnmanagedSpaceClient {
+        UnmanagedSpaceClient(
+            session: { session }, hasExited: { [self] identity in state.withLock { $0.ended.contains(identity.session) } },
+            window: { [self] id in
+                let shown = state.withLock { $0.frames[id] }
+                return shown.map { frame in .init(identity: .init(session: session, process: ProcessInstance(pid: 23, started: 456), connection: 42), frame: frame) }
+            }, membership: { [self] id, _ in state.withLock { $0.spaces[id] } },
+            spaceExists: { [self] id, _ in state.withLock { held in held.created.contains { $0.id == id } && (held.lingers || !held.destroyed.contains(id)) } },
+            owns: { [self] space in state.withLock { $0.created.contains(space) } },
+            create: { [self] _ throws(WindowServerError) in
+                try state.withLock { held throws(WindowServerError) in
+                    try WindowServerError.check(held.creation)
+                    let space = ParkedWindowEntry.ParkingSpace(id: .init(rawValue: 900 + UInt64(held.created.count)), token: UUID(), bridged: false)
+                    held.created.append(space)
+                    return space
+                }
+            },
+            destroy: { [self] space throws(WindowServerError) in
+                try state.withLock { held throws(WindowServerError) in
+                    try WindowServerError.require(!held.spaces.values.contains { $0.contains(space.id) }, .refused)
+                    held.destroyed.append(space.id)
+                }
+            },
+            change: { [self] id, space, _ throws(WindowServerError) in
+                try state.withLock { held throws(WindowServerError) in
+                    try WindowServerError.checkSubmission(held.change)
+                    held.spaces[id] = [space]
+                }
+            }, frame: { [self] id, _ in state.withLock { $0.frames[id] } },
+            write: { [self] id, _, frame in
+                state.withLock { $0.frames[id] = frame }
+                return frame
+            }, now: { .testEpoch }, isManaged: { id in id == 5 })
+    }
+
+    func registry(_ policy: ParkPolicy = .automatic(), session: Int32 = 1) throws -> UnmanagedSpaceRegistry {
+        try UnmanagedSpaceRegistry(client: client(session: session), policy: policy, stateDirectory: TemporaryFolder.current.path)
+    }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@Suite(.temporaryFolder) struct UnmanagedSpaceRegistryTests {
+    private let desktop = Desktop()
+
+    // --- [PARKING]
+
+    @Test func aSpaceIsRemovedOnceItsLastWindowLeaves() async throws {
+        let registry = try desktop.registry()
+        let first = try await registry.park(windowID: 77, displayBounds: display)
+        let second = try await registry.park(windowID: 88, displayBounds: display)
+        expectNoDifference(first.placement, second.placement)
+        let returned = try await registry.unpark(windowID: 77)?.id
+        expectNoDifference(returned, 77)
+        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [900]])
+        expectNoDifference(desktop.state.withLock(\.destroyed), [])
+        let again = try await registry.park(windowID: 77, displayBounds: display).placement
+        expectNoDifference(again, first.placement)
+        try await registry.shutdown()
+        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+        expectNoDifference(desktop.state.withLock(\.destroyed), [900])
+    }
+
+    @Test func eachStepIsWrittenDownBeforeItsEffect() async throws {
+        let journal = try TemporaryFolder.current.url.appending(component: "spaces-journal.json")
+        let phases = Recorded<[String]>()
+        @Sendable func record() {
+            let entries = (try? JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: journal)))?.array ?? []
+            phases.append(entries.flatMap { entry in Array((entry["phase"]?.object ?? [:]).keys) })
+        }
+        var client = desktop.client()
+        let (change, destroy) = (client.change, client.destroy)
+        client.change = { id, space, membership throws(WindowServerError) in
+            record()
+            try change(id, space, membership)
+        }
+        client.destroy = { space throws(WindowServerError) in
+            record()
+            try destroy(space)
+        }
+        let registry = try UnmanagedSpaceRegistry(client: client, stateDirectory: TemporaryFolder.current.path)
+        _ = try await registry.park(windowID: 77, displayBounds: display)
+        try await registry.shutdown()
+        expectNoDifference(phases.elements, [["parking"], ["restoring"], ["cleanupPending"]])
+    }
+
+    @Test func aRefusedMoveLeavesTheWindowAndRemovesItsEmptySpace() async throws {
+        let registry = try desktop.registry()
+        desktop.state.withLock { $0.change = .illegalArgument }
+        await #expect(throws: WindowServerError(CGError.illegalArgument)) { try await registry.park(windowID: 77, displayBounds: display) }
+        try await registry.shutdown()
+        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+        expectNoDifference(desktop.state.withLock(\.destroyed), [900])
+    }
+
+    @Test func aWindowNoSpaceCanHoldShowsThePointsAskedForUntilItReturns() async throws {
+        let registry = try desktop.registry(.automatic(peek: 2))
+        desktop.state.withLock { $0.creation = .notImplemented }
+        let corner = CGRect(x: 1438, y: 898, width: 1240, height: 700)
+        let parked = try await registry.park(windowID: 77, displayBounds: display).placement
+        expectNoDifference(parked, .offscreen(frame: corner))
+        expectNoDifference(desktop.state.withLock(\.frames), [77: corner, 88: frame])
+        try await registry.shutdown()
+        expectNoDifference(desktop.state.withLock(\.frames), [77: frame, 88: frame])
+    }
+
+    // --- [RETURN]
+
+    @Test func aWindowThatCannotComeBackStaysParkedUntilItCan() async throws {
+        let registry = try desktop.registry()
+        _ = try await registry.park(windowID: 77, displayBounds: display)
+        desktop.state.withLock { $0.change = .illegalArgument }
+        await #expect(throws: WindowServerError.recoveryPending([WindowServerError(CGError.illegalArgument)])) { try await registry.recoverPendingJournal() }
+        expectNoDifference(desktop.state.withLock(\.destroyed), [])
+        desktop.state.withLock { $0.change = .success }
+        let recovered = try await registry.recoverPendingJournal().map(\.id)
+        expectNoDifference(recovered, [77])
+        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+        expectNoDifference(desktop.state.withLock(\.destroyed), [900])
+    }
+
+    @Test func aSpaceSlowToGoIsNotRemovedTwice() async throws {
+        let registry = try desktop.registry()
+        _ = try await registry.park(windowID: 77, displayBounds: display)
+        desktop.state.withLock { $0.lingers = true }
+        await #expect(throws: WindowServerError.recoveryPending([.unansweredMayHaveRun])) { try await registry.shutdown() }
+        desktop.state.withLock { $0.lingers = false }
+        try await registry.shutdown()
+        expectNoDifference(desktop.state.withLock(\.destroyed), [900])
+    }
+
+    // --- [RELAUNCH]
+
+    @Test func aRelaunchBringsBackWhatTheLastRunParked() async throws {
+        let earlier = try desktop.registry()
+        _ = try await earlier.park(windowID: 77, displayBounds: display)
+        let recovered = try await desktop.registry().recoverPendingJournal().map(\.id)
+        expectNoDifference(recovered, [77])
+        expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+        expectNoDifference(desktop.state.withLock(\.destroyed), [900])
+        withExtendedLifetime(earlier) {}
+    }
+
+    @Test func aJournalNobodyCanReadIsReportedOnceAndStopsNoLaterParking() async throws {
+        let registry = try desktop.registry()
+        try Data(#"[{"id": 77, "placement": {"space": {"id": 900}}}]"#.utf8).write(to: TemporaryFolder.current.url.appending(component: "spaces-journal.json"))
+        let refusal = await #expect(throws: WindowServerError.self) { try await registry.recoverPendingJournal() }
+        expectNoDifference(refusal?.is(\.recoveryPending), true)
+        let parked = try await registry.park(windowID: 77, displayBounds: display).id
+        expectNoDifference(parked, 77)
+    }
+
+    // --- [LOGIN_SESSIONS]
+
+    private func loggingOut(ended: Bool = true, survives: Bool = false, _ body: (UnmanagedSpaceRegistry) async throws -> Void) async throws {
+        let earlier = try desktop.registry()
+        _ = try await earlier.park(windowID: 77, displayBounds: display)
+        desktop.state.withLock { held in
+            (held.spaces[77], held.ended) = ([5], ended ? [1] : [])
+            held.created = survives ? held.created : []
+        }
+        try await body(desktop.registry(session: 2))
+        withExtendedLifetime(earlier) {}
+    }
+
+    @Test(arguments: [(false, []), (true, [900])] as [(Bool, [SpaceRecord.ID])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(
+        survives: Bool, destroyed: [SpaceRecord.ID]
+    ) async throws {
+        try await loggingOut(survives: survives) { registry in
+            let recovered = try await registry.recoverPendingJournal()
+            expectNoDifference(recovered, [])
+            expectNoDifference(desktop.state.withLock(\.destroyed), destroyed)
+        }
+    }
+
+    @Test func aWindowOfAProcessThatStillRunsInAnotherLoginStaysPending() async throws {
+        try await loggingOut(ended: false) { registry in await #expect(throws: WindowServerError.recoveryPending([.refused])) { try await registry.recoverPendingJournal() } }
+    }
+
+    @Test func aNumberThatAnEndedProcessLeftParkedCanBeParkedAgain() async throws {
+        try await loggingOut { registry in
+            let parked = try await registry.park(windowID: 77, displayBounds: display)
+            let owned = try #require(desktop.state.withLock(\.created).first)
+            expectNoDifference(parked.placement, .space(owned, restore: 5))
+            try await registry.shutdown()
+            expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
+        }
+    }
+}

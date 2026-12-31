@@ -18,47 +18,27 @@ private final class SupplementalCommandTarget: NSResponder {
 
     private weak var window: NSWindow?
     private var registrations: OrderedDictionary<ObjectIdentifier, Registration> = [:]
-    private var observation: WindowObservation?
     private var isResolving = false
 
     private init(window: NSWindow) {
         self.window = window
         super.init()
-        observation = WindowObservation(for: window) { [weak self] event, _ in
-            switch event {
-            case .willClose: self?.close()
-            default: break
-            }
-        }
+        unsafe nextResponder = window.nextResponder
+        unsafe window.nextResponder = self
     }
 
     required init?(coder _: NSCoder) { nil }
 
-    isolated deinit { close() }
+    isolated deinit {
+        let predecessor = window.flatMap { sequence(first: $0 as NSResponder) { unsafe $0.nextResponder }.first { (unsafe $0.nextResponder) === self } }
+        unsafe predecessor?.nextResponder = nextResponder
+    }
 
     static func mounted(in window: NSWindow) -> SupplementalCommandTarget { window.registered(in: windows, creating: Self.init(window:)) }
 
-    func register(_ registration: Registration) {
-        registration.view.map { view in
-            registrations[ObjectIdentifier(view)] = registration
-            window.map(install(in:))
-        }
-    }
+    func register(_ registration: Registration, for view: NSView) { registrations[ObjectIdentifier(view)] = registration }
 
-    private func install(in window: NSWindow) {
-        let insertion = predecessor(in: window) == nil ? window : nil
-        insertion.map { window in
-            unsafe nextResponder = window.nextResponder
-            unsafe window.nextResponder = self
-        }
-    }
-
-    private func predecessor(in window: NSWindow) -> NSResponder? { sequence(first: window as NSResponder) { unsafe $0.nextResponder }.first { (unsafe $0.nextResponder) === self } }
-
-    func unregister(_ view: NSView) {
-        registrations.removeValue(forKey: ObjectIdentifier(view))
-        (registrations.isEmpty ? close : nil)?()
-    }
+    func unregister(_ view: NSView) { registrations.removeValue(forKey: ObjectIdentifier(view)) }
 
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? { resolveTarget(for: action, sender: sender) ?? super.supplementalTarget(forAction: action, sender: sender) }
 
@@ -86,27 +66,15 @@ private final class SupplementalCommandTarget: NSResponder {
         default: return nil
         }
     }
-
-    private func close() {
-        window.map { window in
-            unsafe predecessor(in: window)?.nextResponder = nextResponder
-            (Self.windows.object(forKey: window) === self ? window : nil).map(Self.windows.removeObject(forKey:))
-        }
-        unsafe nextResponder = nil
-        window = nil
-        observation = nil
-        registrations.removeAll()
-    }
 }
 
 @MainActor private final class SupplementalAttachment {
     private var target: SupplementalCommandTarget?
 
-    func attach(_ view: NSView, to window: NSWindow?, as registration: SupplementalCommandTarget.Registration?) {
-        let proposed = registration.flatMap { _ in window.map(SupplementalCommandTarget.mounted(in:)) }
-        (target === proposed ? nil : target)?.unregister(view)
-        target = proposed
-        registration.map { proposed?.register($0) }
+    func attach(_ view: NSView, to window: NSWindow?, as registration: SupplementalCommandTarget.Registration) {
+        target?.unregister(view)
+        target = window.map(SupplementalCommandTarget.mounted(in:))
+        target?.register(registration, for: view)
     }
 }
 
@@ -121,7 +89,7 @@ private struct SupplementalTargetScope: ViewModifier {
     func body(content: Content) -> some View {
         let overlayID = overlays?.parent(overlayPresentation)
         content.windowAnchor { [attachment, center, scopeDepth, resolve] view, window in
-            attachment.attach(view, to: window, as: scopeDepth.map { depth in .init(view: view, center: center, overlayID: overlayID, depth: depth, resolve: resolve) })
+            attachment.attach(view, to: scopeDepth == nil ? nil : window, as: .init(view: view, center: center, overlayID: overlayID, depth: scopeDepth ?? 0, resolve: resolve))
         }
     }
 }

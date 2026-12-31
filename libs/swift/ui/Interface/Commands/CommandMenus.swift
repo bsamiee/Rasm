@@ -1,11 +1,14 @@
 internal import Algorithms
+internal import CasePathsCore
+internal import Concurrency
 internal import Foundation
 internal import Logging
-internal import OrderedCollections
 public import SwiftUI
 public import Tagged
 
-// --- [MENUS] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [MENUS]
 
 public struct CommandMenus: Commands {
     struct Entry: Identifiable {
@@ -55,7 +58,7 @@ public struct CommandMenus: Commands {
             center.groups.map { group in
                 let commands = group.ids.compactMap { id in routing.owner(of: id) === center ? center.inventory[id] : nil }
                 let entries = commands.map { command in Entry(command: command, center: center, shortcut: routing.available(center.inventory.shortcut(for: command), in: center)) }
-                return Menu(title: group.title, placement: group.placement, entries: entries)
+                return Menu(title: group.title, placement: center.placement(of: group), entries: entries)
             }
         }
         let live = Dictionary(offered.flatMap(\.entries).map { entry in (entry.id, entry) }, uniquingKeysWith: { first, _ in first })
@@ -70,12 +73,9 @@ public struct CommandMenus: Commands {
         let further = offered.map { section in
             Menu(title: section.title, placement: section.placement, entries: section.entries.filter { entry in declared[entry.id] == nil && !searched.contains(entry.id) })
         }
-        let all = standing + further
-        let titles = all.map(\.title)
-        let grouped = OrderedDictionary(grouping: all.enumerated()) { entry in titles.firstIndex(of: entry.element.title) ?? entry.offset }
-        return grouped.values.compactMap { sections in
-            let entries = sections.flatMap(\.element.entries).uniqued(on: \.id)
-            return entries.isEmpty ? nil : sections.first.map { first in Menu(title: first.element.title, placement: first.element.placement, entries: entries) }
+        return (standing + further).groupedByFirst { first, other in first.placement.isMenu && other.placement.isMenu && first.title == other.title }.compactMap { sections in
+            let entries = sections.flatMap(\.entries).uniqued(on: \.id)
+            return entries.isEmpty ? nil : Menu(title: sections[0].title, placement: sections[0].placement, entries: entries)
         }
     }
 }
@@ -106,18 +106,32 @@ private struct MenuItem: View {
     @ContentBuilder private var item: some View {
         switch entry.center {
         case let center?: CommandControl(command: entry.command, center: center, isMenu: true)
-        case nil:
-            let command = entry.command
-            Button(role: command.role) {
-                Task { do { try await command.perform() } catch { commandLogger.error("\(String(localized: command.title)) failed: \(error.localizedDescription)") } }
-            } label: {
-                CommandLabel(command: command)
-            }.disabled(!command.canPerform)
+        case nil: StandingItem(command: entry.command)
         }
     }
 }
 
-// --- [BUTTONS] -------------------------------------------------------------------------
+private struct StandingItem: View {
+    let command: Command
+    @State private var run = ActionRun()
+
+    var body: some View {
+        Button(role: command.role) {
+            run.start { _ async throws(any Error) in
+                try await command.perform()
+            } onCompletion: { outcome in
+                switch outcome {
+                case .failure(let failure)?: commandLogger.error("\(String(localized: command.title)) failed: \(failure.localizedDescription)")
+                case .success?, nil: ()
+                }
+            }
+        } label: {
+            CommandLabel(command: command)
+        }.disabled(!command.canPerform || run.isRunning)
+    }
+}
+
+// --- [BUTTONS]
 
 struct CommandLabel: View {
     let command: Command
@@ -128,7 +142,7 @@ struct CommandLabel: View {
             Label {
                 Text(command.title)
             } icon: {
-                SystemSymbol(symbol).resolved
+                SystemSymbol(symbol).resolved.image
             }
         case nil: Text(command.title)
         }
@@ -162,15 +176,10 @@ private struct CommandControl: View {
         let route = center.routes[id]
         let canSubmit = center.canSubmit(id) && center.allowsWindowRoute(id)
         let execution = center.execution(for: id)
-        let value: Text? =
-            switch execution {
-            case .running: Text(.inProgress)
-            case .idle, .succeeded, .failed: nil
-            }
+        let value = execution.is(\.running) ? Text(.inProgress) : nil
         let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
         let button = Button(role: presentation.role) {
-            let current = center.routes[id] == route && (!isMenu || KeyWindowCommands.shared.owner(of: id) === center) ? center : nil
-            current?.run(id)
+            center.run(id, along: isMenu && KeyWindowCommands.shared.owner(of: id) !== center ? nil : route)
         } label: {
             CommandLabel(command: command)
         }.disabled(!canSubmit).environment(\.actionExecution, execution).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).accessibilityHint(

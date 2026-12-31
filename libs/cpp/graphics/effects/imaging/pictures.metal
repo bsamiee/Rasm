@@ -1,6 +1,9 @@
 #include "camera.h"
 #include "film.h"
 #include "graphics/effects/effect.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "pictures.h"
 #include "warping.h"
 
@@ -35,3 +38,14 @@ INSTANTIATE_EFFECT(effect_warp);
 INSTANTIATE_EFFECT(effect_ripples);
 INSTANTIATE_EFFECT(effect_sort);
 INSTANTIATE_EFFECT(effect_emboss);
+
+// --- [LABELS]
+
+[[kernel]] void effect_labels_placed(
+    metal::texture2d<uint, metal::access::write> destination [[texture(0)]], metal::texture2d<uint, metal::access::read> source [[texture(1)]], constant float4& scene [[buffer(0)]]) {
+    const uint2 at = grid_position();
+    const uint2 extent = texture_extent(source);
+    const float2 point = graphics::shading::sample_position(at) + scene.xy;
+    const uint2 texel = uint2(metal::clamp(point * float2(extent) / scene.zw, float2(0.0F), float2(extent - 1U)));
+    destination.write(source.read(texel), at);
+}

@@ -41,6 +41,18 @@ struct DesignTokensTests {
         expectNoDifference(read["d.own"]?.value, .integer(1))
     }
 
+    @Test func aThemeNamesEveryTokenOfACircle() throws {
+        let read = try tokens(##"{"a":{"$value":"{b}"},"b":{"$value":"{c}"},"c":{"$value":"{a}"},"dark":{"surface":{"$type":"color","$value":"#102030"}}}"##)
+        let error = #expect(throws: CodingError.self) { try ThemeDocument(read, name: "Circle", identifier: identifier) }
+        let named: [String] = (error?[case: \.decoding]).map { (failure: DecodingError) -> [String] in
+            switch failure {
+            case .dataCorrupted(let context): context.debugDescription.split(separator: ": ").last?.components(separatedBy: ", ") ?? []
+            default: []
+            }
+        } ?? []
+        expectNoDifference(named, ["a", "b", "c"])
+    }
+
     @Test func groupsThatMultiplyEachOtherAreRefused() {
         let doubling = (1...20).map { level in #""g\#(level)":{"a":{"$extends":"{g\#(level - 1)}"},"b":{"$extends":"{g\#(level - 1)}"}}"# }.joined(separator: ",")
         #expect(throws: DecodingError.self) { try tokens(#"{"g0":{"x":{"$value":1}},\#(doubling)}"#) }

@@ -1,28 +1,9 @@
-internal import Concurrency
 package import CoreGraphics
 @unsafe @preconcurrency package import CoreImage
 internal import Dispatch
+internal import Encoding
 internal import Foundation
-@unsafe @preconcurrency package import Metal
 package import Rendering
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum ImagingContextCache {
-    static let renders = FrameSchedule(depth: 3, limit: .seconds(10), access: .process)
-    static let displayP3 = context(.extendedLinearDisplayP3)
-    private static let deepDisplayP3 = context(.extendedLinearDisplayP3, format: .RGBAf)
-
-    static func displayP3(for layout: BitmapLayout) -> CIContext { layout.needsFullPrecision ? deepDisplayP3 : displayP3 }
-
-    private static func context(_ space: PixelColorSpace, format: CIFormat = .RGBAh) -> CIContext {
-        let options: [CIContextOption: Any?] = [
-            .workingColorSpace: space.cgColorSpace, .workingFormat: format.rawValue, .cacheIntermediates: false, .useSoftwareRenderer: MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true,
-            .outputPremultiplied: true
-        ]
-        return CIContext(options: options.compactMapValues { $0 })
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,6 +24,13 @@ extension CGSize {
 }
 
 extension CGRect {
+    func selecting(_ topLeftRegion: CGRect?) -> CGRect {
+        topLeftRegion.map { region in
+            let local = region.hasFinitePixels ? region.intersection(CGRect(origin: .zero, size: size)).integral : .null
+            return local.hasFinitePixels ? CGRect(x: minX + local.minX, y: maxY - local.maxY, width: local.width, height: local.height) : .null
+        } ?? self
+    }
+
     var hasFinitePixels: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
 
     package func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
@@ -69,16 +57,36 @@ extension CIImage {
 
 // --- [RENDERING]
 
+extension CIRenderDestination {
+    func store(in space: CGColorSpace?, alpha: CIRenderDestinationAlphaMode) { (colorSpace, alphaMode, isFlipped) = (space, alpha, true) }
+}
+
 extension CIContext {
+    func rows(
+        upTo most: Int, of image: CIImage, format: CIFormat, within memory: PixelBudget = .memory, configure: (CIRenderDestination) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> Int {
+        let (region, width, height) = try image.extent.finitePixelExtent()
+        let (rows, stride) = (min(most, height), width * (try RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters))))
+        let bytes = UnsafeMutableRawPointer.allocate(byteCount: rows * stride, alignment: MemoryLayout<SIMD4<Float>>.alignment)
+        defer { unsafe bytes.deallocate() }
+        let destination = unsafe CIRenderDestination(bitmapData: bytes, width: width, height: rows, bytesPerRow: stride, format: format)
+        try configure(destination)
+        let strip = CGRect(x: region.minX, y: region.maxY - CGFloat(rows), width: region.width, height: CGFloat(rows))
+        let megabytes = (try? estimateRender(image, from: strip, to: destination, at: .zero))?.plannedPeakMemory ?? 0
+        return max(1, min(rows, Int(clamping: Int128(rows) * Int128(memory.bytes) / Int128(max(1, megabytes * 1_000_000)))))
+    }
+
     func samples<Sample: BitwiseCopyable & Sendable>(
-        _: Sample.Type, perPixel count: Int = 1, of image: CIImage, in bounds: CGRect, format: CIFormat, within memory: PixelBudget = .memory,
+        _: Sample.Type, perPixel count: Int = 1, of image: CIImage, in bounds: CGRect, format: CIFormat, within memory: PixelBudget = .memory, holding held: Reservation? = nil,
         configure: @escaping @Sendable (CIRenderDestination) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> [Sample] {
         let (region, width, height) = try bounds.finitePixelExtent()
         let stride = count * MemoryLayout<Sample>.stride
-        try memory.admit(width: width, height: height, bytesPerPixel: stride)
-        return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
-            try RenderingError.bridging(as: RenderingError.renderFailed) {
+        try RenderingError.require(format.bytesPerPixel == stride, .parameters)
+        let reservation = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: stride), unless: held)
+        return try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
+            defer { extendLifetime(reservation) }
+            return try RenderingError.bridging(as: RenderingError.renderFailed) {
                 try unsafe [Sample](unsafeUninitializedCapacity: width * height * count) { samples, initialized in
                     let destination = unsafe CIRenderDestination(
                         bitmapData: UnsafeMutableRawPointer(samples.baseAddress.unsafelyUnwrapped), width: width, height: height, bytesPerRow: width * stride, format: format)
@@ -93,62 +101,19 @@ extension CIContext {
     package func floatPixels(
         of image: CIImage, in bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied
     ) async throws(RenderingError) -> [SIMD4<Float>] {
-        try await samples(SIMD4<Float>.self, of: image, in: bounds, format: .RGBAf) { destination in
-            destination.alphaMode = alphaMode
-            destination.colorSpace = colorSpace
-            destination.isFlipped = true
-        }
+        try await samples(SIMD4<Float>.self, of: image, in: bounds, format: .RGBAf) { destination in destination.store(in: colorSpace, alpha: alphaMode) }
     }
 
     package func cgImage(
-        of image: CIImage, in bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace?, calculatesHDRStats: Bool = false, within memory: PixelBudget = .memory
+        of image: CIImage, in bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace?, calculatesHDRStats: Bool = false, within memory: PixelBudget = .memory, holding held: Reservation? = nil
     ) async throws(RenderingError) -> CGImage {
         let (_, width, height) = try bounds.finitePixelExtent()
-        try memory.admit(width: width, height: height, bytesPerPixel: format.bytesPerPixel)
-        return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
-            switch createCGImage(image, from: bounds, format: format, colorSpace: colorSpace, deferred: false, calculateHDRStats: calculatesHDRStats) {
-            case let rendered?: rendered
-            case nil: throw .renderFailed(nil)
-            }
-        }
-    }
-
-    package func render(
-        _ image: CIImage, to texture: any MTLTexture, bounds: CGRect?, on queue: any MTLCommandQueue, configure: (CIRenderDestination) throws(RenderingError) -> Void
-    ) async throws(RenderingError) {
-        try RenderingError.require(texture.device === queue.device, .sameDevice)
-        try RenderingError.require(texture.textureType == .type2D, .textureType(.type2D))
-        try RenderingError.require(!texture.isFramebufferOnly && texture.storageMode != .memoryless, .parameters)
-        let target = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
-        let region = bounds ?? (image.extent.hasFinitePixels ? CGRect(origin: image.extent.integral.origin, size: target.size) : target)
-        let source = try region.finitePixelExtent().integral
-        try RenderingError.require(source.width <= target.width && source.height <= target.height, .region)
-        try await ImagingContextCache.renders.run { finish throws(RenderingError) in
-            let commands =
-                switch queue.makeCommandBuffer() {
-                case let buffer?: buffer
-                case nil: throw RenderingError.renderFailed(nil)
-                }
-            let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: commands)
-            try configure(destination)
-            _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try startTask(toRender: image, from: source, to: destination, at: .zero) }
-            commands.addCompletedHandler { [self] commands in
-                withExtendedLifetime((self, queue, image, texture)) { finish(.init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?)) }
-            }
-            commands.commit()
-        }
-        try RenderingError.checkCancellation()
-    }
-}
-
-extension CIFormat {
-    fileprivate var bytesPerPixel: Int {
-        switch self {
-        case .RGBAf: 16
-        case .RGBAh, .RGBA16, .LAf, .RGf: 8
-        case .LA8, .L16, .Lh, .RG8, .R16, .Rh: 2
-        case .L8, .A8, .R8: 1
-        default: 4
+        let bytesPerPixel = try RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters))
+        let reservation = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: bytesPerPixel), unless: held)
+        return try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
+            defer { extendLifetime(reservation) }
+            let rendered = createCGImage(image, from: bounds, format: format, colorSpace: colorSpace, deferred: false, calculateHDRStats: calculatesHDRStats)
+            return try RenderingError.require(rendered, or: .renderFailed(nil))
         }
     }
 }

@@ -4,7 +4,9 @@ internal import ConcurrencyExtras
 private import Containers
 public import Foundation
 internal import IdentifiedCollections
+public import Keyboard
 internal import MemberwiseInit
+internal import Observation
 internal import OrderedCollections
 internal import Search
 public import SwiftUI
@@ -19,7 +21,7 @@ public enum CommandShortcut: Hashable, Sendable {
 
     public static func key(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> Self { .keyboard(KeyboardShortcut(key, modifiers: modifiers)) }
 
-    fileprivate var chord: Self {
+    var chord: Self {
         switch self {
         case .keyboard(let shortcut): .key(shortcut.key, modifiers: shortcut.modifiers)
         case .physical: self
@@ -85,9 +87,9 @@ public enum CommandShortcut: Hashable, Sendable {
         return command
     }
 
-    func targeting(_ target: some Hashable & Sendable) -> Self {
+    public func targeting<Target: Hashable & Sendable>(_ target: Target) -> Self {
         var command = self
-        command.target = ConcurrencyExtras.AnyHashableSendable(target)
+        command.target = ConcurrencyExtras.AnyHashableSendable(Tagged<Self, Target>(rawValue: target))
         return command
     }
 
@@ -106,6 +108,13 @@ public enum CommandPlacement: Sendable {
     case before(CommandGroupPlacement)
     case after(CommandGroupPlacement)
     case replacing(CommandGroupPlacement)
+
+    var isMenu: Bool {
+        switch self {
+        case .menu: true
+        case .before, .after, .replacing: false
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct CommandScope: Hashable, Sendable {
@@ -153,17 +162,16 @@ final class CommandInventory: Sendable {
     struct Section: Sendable {
         let title: LocalizedStringResource
         let ids: [Command.ID]
-        var placement = CommandPlacement.menu
+        var source: Namespace.ID?
         var scope = CommandScope()
     }
 
     let commands: IdentifiedArrayOf<Command>
     private let bindings: [CommandShortcut: (id: Command.ID, rank: (Int, Int))]
     let collisions: [ShortcutCollision]
-    private let searchIndexes: Mutex<BoundedCache<Locale, SearchIndex<Command>>>
+    private let searchIndexes: Mutex<BoundedCache<Locale, SearchIndex<Command.ID>>>
 
-    init(_ commands: [Command], shortcuts: [Command.ID: [CommandShortcut]] = [:], cachedLocales: Int = 4) {
-        searchIndexes = Mutex(BoundedCache(capacity: cachedLocales))
+    init(_ commands: [Command], shortcuts: [Command.ID: [CommandShortcut]] = [:], cachedLocales: Int = 4, reusing previous: CommandInventory? = nil) {
         let stating = commands.lazy.map { command in
             var command = command
             command.shortcuts = shortcuts[command.id] ?? command.shortcuts
@@ -171,6 +179,10 @@ final class CommandInventory: Sendable {
         }
         let index = IdentifiedArray(stating, uniquingIDsWith: { _, latest in latest })
         self.commands = index
+        let isSearchedAlike =
+            previous?.commands.elementsEqual(index) { held, command in held.id == command.id && held.title == command.title && held.subtitle == command.subtitle && held.keywords == command.keywords }
+            == true
+        searchIndexes = Mutex((isSearchedAlike ? previous?.searchIndexes.withLock(\.self) : nil) ?? BoundedCache(capacity: cachedLocales))
 
         let stated = index.enumerated().flatMap { (ordinal: Int, command: Command) -> [(shortcut: CommandShortcut, id: Command.ID, rank: (Int, Int))] in
             command.presentation.shortcuts.enumerated().map { (position: Int, shortcut: CommandShortcut) in (shortcut: shortcut.chord, id: command.id, rank: (min(position, 1), ordinal)) }
@@ -189,9 +201,13 @@ final class CommandInventory: Sendable {
     // --- [BINDINGS]
 
     func command(matching shortcut: PhysicalShortcut, requiringSideGain side: NSEvent.ModifierFlags?) -> Command? {
-        let held = shortcut.matchModifiers.lazy.filter { flags in side.map { !flags.isDisjoint(with: $0) } ?? true }.compactMap { PhysicalShortcut(keyCodes: shortcut.keyCodes, modifiers: $0) }
-        let matches = held.compactMap { candidate in self.bindings[.physical(candidate)].map { binding in (id: binding.id, rank: (binding.rank.0, -candidate.specificity, binding.rank.1)) } }
-        return matches.min { left, right in left.rank < right.rank }.flatMap { self[$0.id] }
+        let gained = shortcut.matchModifiers.filter { flags in side.map { side in !flags.isDisjoint(with: side) } ?? true }
+        let held: [PhysicalShortcut] = gained.compactMap { flags in PhysicalShortcut(keyCodes: shortcut.keyCodes, modifiers: flags) }
+        let matches: [(id: Command.ID, rank: (Int, Int, Int))] = held.compactMap { candidate -> (id: Command.ID, rank: (Int, Int, Int))? in
+            bindings[.physical(candidate)].map { binding in (binding.id, (binding.rank.0, -candidate.specificity, binding.rank.1)) }
+        }
+        let best: (id: Command.ID, rank: (Int, Int, Int))? = matches.min { left, right in left.rank < right.rank }
+        return best.flatMap { match in self[match.id] }
     }
 
     func command(runBy shortcut: CommandShortcut) -> Command? { bindings[shortcut.chord].flatMap { self[$0.id] } }
@@ -211,40 +227,62 @@ final class CommandInventory: Sendable {
 
     func results(
         for query: String, in sections: [Section], recent: [Command.ID] = [], recentLimit: Int = 0, locale: Locale = .current, including: (Command) -> Bool = { _ in true }
-    ) -> (scope: Character?, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])]) {
+    ) -> (scope: Character?, matcher: SearchMatcher, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])]) {
         let scope = query.first.flatMap { first in sections.contains { $0.scope.prefix == first } ? first : nil }
         let terms = scope == nil ? query : String(query.dropFirst().drop(while: \.isWhitespace))
         let searched = sections.filter { section in scope == nil || section.scope.prefix == scope }
         let listed = searched.map { section in section.ids.compactMap { commands[id: $0] }.filter(including) }
         let owners = Dictionary(listed.enumerated().lazy.flatMap { owner, commands in commands.lazy.map { ($0.id, owner) } }, uniquingKeysWith: { first, _ in first })
-        let isAtRest = SearchMatcher(terms, locale: locale).isEmpty
-        let recents = OrderedSet(recent.lazy.filter { owners[$0] != nil }.uniqued().prefix(isAtRest && scope == nil ? max(0, recentLimit) : 0))
-        let found: [(owner: Int, commands: [Command])] =
-            switch isAtRest {
-            case true:
-                searched.indices.filter { owner in scope != nil || searched[owner].scope.listsAtRest }.map { owner in (owner, listed[owner].filter { command in !recents.contains(command.id) }) }
-            case false: ranked(terms, among: owners, locale: locale)
-            }
+        let matcher = SearchMatcher(terms, locale: locale)
+        let recents = matcher.isEmpty && scope == nil ? recentIDs(recent.lazy.filter { owners[$0] != nil }, limit: recentLimit) : []
+        let found =
+            matcher.isEmpty
+            ? searched.indices.filter { scope != nil || searched[$0].scope.listsAtRest }.map { owner in (owner: owner, commands: listed[owner].filter { !recents.contains($0.id) }) }
+            : ranked(matcher, among: owners, locale: locale)
         let groups = found.map { owner, commands in
             let limit = scope == nil ? searched[owner].scope.limit : nil
             return (title: searched[owner].title, commands: Array(commands.prefix(max(0, limit ?? commands.count))))
         }
         let latest = (title: LocalizedStringResource.recent, commands: recents.compactMap { commands[id: $0] })
-        return (scope, terms, ([latest] + groups).filter { group in !group.commands.isEmpty })
+        return (scope, matcher, terms, ([latest] + groups).filter { group in !group.commands.isEmpty })
     }
 
-    private func ranked(_ terms: String, among owners: [Command.ID: Int], locale: Locale) -> [(owner: Int, commands: [Command])] {
-        let index = searchIndexes.value(forKey: locale) { SearchIndex(commands, locale: locale) { command in command.candidate(in: locale) } }
-        let found = index.ranked(terms) { command in owners[command.id] != nil }
-        let grouped = OrderedDictionary(grouping: found) { command in owners[command.id] }
-        return grouped.compactMap { owner, commands in owner.map { owner in (owner, commands) } }
+    private func ranked(_ matcher: SearchMatcher, among owners: [Command.ID: Int], locale: Locale) -> [(owner: Int, commands: [Command])] {
+        let index = searchIndexes.value(forKey: locale) { SearchIndex(commands.ids, locale: locale) { id in commands[id: id]?.candidate(in: locale) } }
+        let found = index.ranked(matcher) { owners[$0] != nil } ?? []
+        return OrderedDictionary(grouping: found) { owners[$0] }.compactMap { owner, ids in owner.map { owner in (owner, ids.compactMap { commands[id: $0] }) } }
     }
 
-    func recording(_ id: Command.ID, in recent: [Command.ID], limit: Int) -> [Command.ID] {
-        Array(chain(CollectionOfOne(id), recent).lazy.filter { self[$0]?.presentation.recordsRecent == true }.uniqued().prefix(max(0, limit)))
+    private func recentIDs(_ ids: some Sequence<Command.ID>, limit: Int) -> OrderedSet<Command.ID> {
+        OrderedSet(ids.lazy.filter { self[$0]?.presentation.recordsRecent == true }.uniqued().prefix(max(0, limit)))
+    }
+
+    func recording(_ id: Command.ID, in recent: [Command.ID], limit: Int) -> [Command.ID] { Array(recentIDs(chain(CollectionOfOne(id), recent), limit: limit)) }
+}
+
+@MainActor @Observable final class RecentCommands {
+    private(set) var ids: [Command.ID]
+    @ObservationIgnored private let store: (key: String, defaults: UserDefaults)?
+
+    init(key: String?, in defaults: UserDefaults) {
+        store = key.map { key in (key, defaults) }
+        ids = key.flatMap(defaults.stringArray(forKey:))?.map(Command.ID.init(rawValue:)) ?? []
+    }
+
+    func isKept(under key: String?, in defaults: UserDefaults) -> Bool { store?.key == key && (store == nil || store?.defaults === defaults) }
+
+    func replace(with next: [Command.ID]) {
+        ids = next
+        store?.defaults.set(next.map(\.rawValue), forKey: store?.key ?? "")
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Array {
+    func groupedByFirst(matching isAlike: (Element, Element) -> Bool) -> [[Element]] {
+        OrderedDictionary(grouping: enumerated()) { offset, element in firstIndex { first in isAlike(first, element) } ?? offset }.values.map { group in group.map(\.element) }
+    }
+}
 
 extension Tagged<Command, String> { public static var palette: Self { "interface.commands.palette" } }

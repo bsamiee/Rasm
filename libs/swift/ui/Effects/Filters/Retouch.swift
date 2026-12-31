@@ -31,7 +31,7 @@ internal import ShadingLayout
 
     @Init(label: "_") public var holes: Holes
     public var donors: [Donor] = []
-    public var repair: imaging_picture_repair = .init(donors: [])
+    public var repair: imaging_picture_repair = .init(matching: nil)
     public var source: Following? = nil
     public var flow: imaging_flow = .footage
     public var span: EffectLength = .share(1.0 / 1080)
@@ -39,8 +39,8 @@ internal import ShadingLayout
 }
 
 extension Retouch {
-    public static let dust = Self(.defects(), repair: .init(donors: [], matching: .init(within: 22)))
-    public static let film = Self(.defects(betweenFrames: true), donors: [.frame(-1), .frame(1)], repair: .init(donors: [], grain: .init(amount: 1)))
+    public static let dust = Self(.defects(), repair: .init(matching: .init(within: 22)))
+    public static let film = Self(.defects(betweenFrames: true), donors: [.frame(-1), .frame(1)], repair: .init(matching: nil, grain: .init(amount: 1)))
 
     public var drivers: EffectDriver {
         let masks = [source, marking].compactMap(\.self).map { mask in Varying(1, follows: mask).drivers }
@@ -60,7 +60,19 @@ extension Retouch {
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         let scale = scale(in: frame)
         let sought: [RenderingError.Refusal] = search?.scaled(by: scale).refusals ?? []
-        return filling(by: scale).refusals + flow.refusals + sought
+        return filling(by: scale).refusals + flow.refusals + sought + excess
+    }
+
+    private var excess: [RenderingError.Refusal] {
+        let farthest = 0x1p16
+        let crowded = RenderingError.Refusal.count(donors.count, within: 0...max(0, Int(imaging_repair_most_donors) - Int(repair.searches)), at: "donors")
+        let astray = donors.enumerated().compactMap { index, donor -> RenderingError.Refusal? in
+            switch donor {
+            case .frame(let offset) where Double(offset).magnitude > farthest: .init(Double(offset), outside: -farthest...farthest, at: "donors[\(index)]", titled: "The frame of a donor")
+            case .frame, .place, .picture: nil
+            }
+        }
+        return astray + [crowded].compactMap(\.self)
     }
 
     private var marking: Following? {
@@ -84,7 +96,7 @@ extension Retouch {
         }
     }
 
-    private func scale(in frame: EffectFrame) -> Float { Float(frame.points(span) / Double(frame.context.pixelLength)) }
+    private func scale(in frame: EffectFrame) -> Float { Float(frame.pixels(span)) }
 
     private func filling(by scale: Float) -> imaging_picture_repair {
         let spot = search.map { search in isCompared ? 0 : 2 * (search.spots + search.growth) } ?? 0
@@ -108,12 +120,14 @@ extension Retouch {
     }
 
     private var ahead: Int { max(offsets.max() ?? 0, 0) }
-    private var behind: Int { max(-(offsets.min() ?? 0), 0) }
+    private var behind: Int { Int(clamping: min(offsets.min() ?? 0, 0).magnitude) }
     private var lead: Double { Double(ahead) / clock.stepsPerSecond }
 
     // --- [TEXTURES]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try RenderingError.require(count: Int(repair.searches), within: 0...1, at: "repair.searches", of: "searches")
+        try RenderingError.require(none: excess)
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
         let scale = scale(in: frame)
         let filling = filling(by: scale).held
@@ -123,9 +137,10 @@ extension Retouch {
             try offsets.isEmpty
             ? (Shot(picture: light, holes: holes(of: light, by: search, textures, in: working, into: &graph)), [:]) : shots(of: light, by: search, textures, in: working, into: &graph)
 
+        let spread = filling.with { spread in (spread.searches, spread.grain.amount) = (0, 0) }
         func filled(_ shot: Shot) throws(RenderingError) -> any MTLTexture {
             let around = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Retouch.Around")
-            try graph.encode(filling.taking([], matching: false).plan(of: shot.picture, marked: shot.holes, into: around))
+            try graph.encode(try spread.taking([]).plan(of: shot.picture, marked: shot.holes, into: around))
             return around
         }
 
@@ -158,7 +173,7 @@ extension Retouch {
         let allowed = try source.map { mask throws(RenderingError) in try graph.picture(of: mask, over: textures.with { held in held.source = shown.picture }, in: working) }
         let repaired = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Retouched")
         let seeded = filling.with { filling in filling.search.seed &+= UInt32(truncatingIfNeeded: shown.number) }
-        try graph.encode(seeded.taking(given.map(\.record)).plan(of: shown.picture, marked: marks, from: given.map { donor in (donor.picture, donor.motion) }, within: allowed, into: repaired))
+        try graph.encode(try seeded.taking(given.map(\.record)).plan(of: shown.picture, marked: marks, from: given.map { donor in (donor.picture, donor.motion) }, within: allowed, into: repaired))
         try showing(shown.picture, as: encoding, textures, in: frame, into: &graph).mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in
             try textures.present(repaired, as: encoding, in: frame, into: &graph)
         }
@@ -223,15 +238,6 @@ extension imaging_defects {
         with { defects in
             defects.search.light = light.map { weights in imaging_light_weights(weights) } ?? search.light
             (defects.search.reach, defects.spots, defects.growth) = (scale * search.reach, scale * spots, scale * growth)
-        }
-    }
-}
-
-extension imaging_picture_repair {
-    fileprivate func taking(_ donors: [imaging_repair_donor], matching isMatching: Bool = true) -> Self {
-        with { taken in
-            (taken.repair.donors, taken.repair.donor) = (UInt32(clamping: donors.count), (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
-            (taken.searches, taken.grain.amount) = isMatching ? (searches, grain.amount) : (0, 0)
         }
     }
 }

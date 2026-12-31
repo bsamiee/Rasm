@@ -29,6 +29,24 @@ private struct Refusal: StatusCode {
     var name: String { "refused" }
 }
 
+private struct Tied: Hashable, CustomStringConvertible, Sendable {
+    let id: Int
+
+    var description: String { "same" }
+}
+
+@DomainError private enum LabeledAggregate: Equatable {
+    case first
+    case second
+    case aggregate(causes: [Self])
+}
+
+@DomainError private enum UnlabeledAggregate: AggregateError, Equatable {
+    case first
+    case second
+    case aggregate(_ failures: [Self])
+}
+
 private struct DebuggedFailure: CustomNSError, LocalizedError {
     var errorDescription: String? { "refused" }
     var errorUserInfo: [String: Any] { [NSDebugDescriptionErrorKey: "by policy"] }
@@ -60,6 +78,7 @@ private final class CountedText: CustomStringConvertible, Sendable {
     case grouped((String, PlainFailure))
     case nested([[Int?]])
     case titled(Set<String>)
+    case tied(Set<Tied>)
     case sized([String: Int])
     case unavailable(Resource)
     case counted(CountedText)
@@ -151,6 +170,7 @@ private let roomyFailures = failures.reduce(into: [String: PlainFailure](minimum
 private let comparedErrors: [(SampleError, SampleError, Bool)] = [
     (.notOnConsole, .notOnConsole, true), (.notOnConsole, .cancelled, false), (.pair(1, "a"), .pair(1, "a"), true), (.pair(1, "a"), .pair(1, "b"), false), (.bounded(1, nil), .bounded(1, nil), true),
     (.bounded(1, nil), .bounded(nil, 1), false), (.titled(["a", "b"]), .titled(["b", "a"]), true), (.titled(["a, b"]), .titled(["a", "b"]), false),
+    (.tied([Tied(id: 1), Tied(id: 2)]), .tied([Tied(id: 2), Tied(id: 1)]), true), (.tied([Tied(id: 1)]), .tied([Tied(id: 2)]), false),
     (.caused(NSError(domain: "Test", code: 1)), .caused(NSError(domain: "Test", code: 1)), true), (.caused(NSError(domain: "Test", code: 1)), .caused(NSError(domain: "Test", code: 2)), false),
     (.caused(CodedFailure(code: 1)), .caused(CodedFailure(code: 2)), false), (.caused(CodedFailure(code: 1)), .caused(CodedFailure(code: 1)), true),
     (.opaque(Opaque(value: 1)), .opaque(Opaque(value: 1)), true), (.opaque(Opaque(value: 1)), .opaque(Opaque(value: 2)), false), (.failed(failures), .failed(roomyFailures), true),
@@ -231,12 +251,23 @@ struct DomainErrorTests {
         expectNoDifference(error.localizedDescription, "refused")
     }
 
+    @Test func describesPayloadsThroughCaseDescriptionAndDistinguishesAggregateSemantics() {
+        expectNoDifference(Resource.commandQueue.description, "command queue")
+        expectNoDifference(Resource.texture(width: 3, height: 4).description, "texture 3, 4")
+        let labeled = LabeledAggregate.aggregate(causes: [.first, .second])
+        let unlabeled = UnlabeledAggregate.aggregate([.first, .second])
+        expectNoDifference(labeled.reason.values, ["first\nsecond"])
+        expectNoDifference(unlabeled.reason.values, ["first", "second"])
+        expectNoDifference(unlabeled.errors, [.first, .second])
+        #expect(ErrorReason("aggregate", [[SampleError.notOnConsole]]) != ErrorReason("aggregate", aggregating: [SampleError.notOnConsole]))
+    }
+
     @Test(arguments: [(CancellationError(), .cancelled), (SampleError.pair(1, "a"), .pair(1, "a")), (cause, .caused(cause))] as [(any Error, SampleError)])
     private func classifiesForeignErrorsAndKeepsItsOwn(thrown: any Error, expected: SampleError) { #expect(throws: expected) { try SampleError.catching { () throws -> Int in throw thrown } } }
 }
 
 struct ErrorCauseTests {
-    @Test func walksCausesBreadthFirstAndEndsACycleAtItsAncestor() {
+    @Test func walksCausesBreadthFirstAndEndsACycleAtItsAncestor() throws {
         let tooDeep = NSError(domain: "Test", code: 100)
         let shared = NSError(domain: "Test", code: 99, userInfo: [NSUnderlyingErrorKey: tooDeep])
         let left = NSError(domain: "Test", code: 20, userInfo: [NSUnderlyingErrorKey: shared])
@@ -251,6 +282,12 @@ struct ErrorCauseTests {
         second.setUnderlying(first)
         defer { first.setUnderlying(nil) }
         expectNoDifference(first.causes(maximumDepth: 8).map { found in (found.error as AnyObject) === first }, [true, false])
+
+        let sibling = MultiCauseError(causes: [shared, shared], code: 5)
+        expectNoDifference(sibling.causes(maximumDepth: 1).map { found in (found.error as NSError).code }, [5, 99, 99])
+        expectNoDifference(
+            try json(EncodedError(sibling, causes: .nested, maximumDepth: 1)),
+            #"{"cause":{"message":"The operation couldn’t be completed. (Test error 99.)","name":"NSError"},"message":"The operation couldn’t be completed. (Test error 5.)","name":"\#(String(reflecting: MultiCauseError.self))"}"#)
     }
 
     @Test(.timeLimit(.minutes(1))) func endsWithTheLastCauseWhateverItsDepth() { expectNoDifference(NSError(domain: "Test", code: 1).causes(maximumDepth: .max).count, 1) }

@@ -42,7 +42,7 @@ internal import ShadingLayout
 
     var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
 
-    var effects: [any Effect] { [layer] + (picture?.effects ?? []) }
+    fileprivate var effects: [any Effect] { [layer] + (picture?.effects ?? []) }
 
     fileprivate var readsContent: Bool { layer.beside.picture?.source == .content || picture?.readsContent == true }
 
@@ -98,9 +98,19 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
 
     fileprivate var effects: [any Effect] {
         switch self {
-        case .picture: []
+        case .picture(let picture): [FieldPreview(.picture(picture))]
         case .sheet(let groups): groups.flatMap(\.effects)
-        case .change(let transition, let leaving, let arriving, _, _): [transition.effect] + leaving.effects + (arriving?.effects ?? [])
+        case .change(let transition, let leaving, let arriving, let progress, _): [transition.effect(at: progress)] + leaving.effects + (arriving?.effects ?? [])
+        }
+    }
+
+    fileprivate func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        switch self {
+        case .picture: return effects.flatMap { effect in effect.refusals(in: frame) }
+        case .sheet(let groups): return RegionSheet(groups: groups).refusals(in: frame)
+        case .change(let transition, let leaving, let arriving, let progress, let place):
+            let own: [RenderingError.Refusal] = transition.effect(at: progress).refusals(in: place.map(frame.placing) ?? frame)
+            return own + leaving.refusals(in: frame) + (arriving?.refusals(in: frame) ?? [])
         }
     }
 
@@ -122,29 +132,26 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
     }
 
     fileprivate func drawn(over size: CGSize, in frame: EffectFrame, by textures: EffectTextures, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let (context, form) = (frame.context, shading_color_pixel(space: frame.context.destination))
-        let pixels = SIMD2(Int((size.width / context.pixelLength).rounded(.up)), Int((size.height / context.pixelLength).rounded(.up)))
-        func blank(_ extent: SIMD2<Int>, _ graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-            try graph.effectTexture(like: textures.destination, size: pointwiseMax(extent, .one), label: "Effects.RegionPicture", usage: [.shaderRead, .shaderWrite, .renderTarget])
+        let form = shading_color_pixel(space: frame.context.destination)
+        func page(_ extent: SIMD2<Int>, _ graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+            try graph.effectTexture(like: textures.destination, size: extent, label: "Effects.RegionPicture", usage: [.shaderRead, .shaderWrite, .renderTarget])
         }
+        func shown(_ page: any MTLTexture, layer: CGRect? = nil) -> EffectFrame { EffectFrame(covering: page, showing: size, layer: layer, context: frame.context, budget: frame.budget) }
         switch self {
-        case .picture(let picture):
-            switch try graph.texture(of: picture, as: form, over: textures, in: frame) {
-            case let texture?: return texture
-            case nil: throw .unmet(.requiredInput)
-            }
+        case .picture(let picture): return try graph.opened(picture, as: form, over: textures, in: frame)
         case .sheet(let groups):
-            let page = try blank(pixels, &graph)
-            let shown = EffectFrame(covering: page, showing: size, context: context, budget: frame.budget)
-            try RegionSheet(groups: groups).encode(EffectTextures(destination: page, session: textures.session), in: shown, into: &graph)
+            let page = try page(frame.texels(covering: size), &graph)
+            try RegionSheet(groups: groups).encode(textures.with { held in held.destination = page }, over: nil, in: shown(page), into: &graph)
             return page
         case .change(let transition, let leaving, let arriving, let progress, let place):
-            let first = try leaving.drawn(over: place?.size ?? size, in: frame, by: textures, into: &graph)
-            let second = try arriving.map { picture throws(RenderingError) in try picture.drawn(over: place?.size ?? size, in: frame, by: textures, into: &graph) }
-            let most = [second].compactMap(\.self).reduce(SIMD2(first.width, first.height)) { most, picture in pointwiseMax(most, SIMD2(picture.width, picture.height)) }
-            let page = try blank(place == nil ? most : pixels, &graph)
-            let shown = EffectFrame(covering: page, showing: size, layer: place, context: context, budget: frame.budget)
-            try transition.encode(from: first, progress: progress, into: page, graph: &graph, to: second, pixels: (form, form, form), in: shown)
+            func side(_ picture: Self, _ index: Int, _ graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+                try picture.drawn(over: place?.size ?? size, in: frame, by: textures.with { held in held.session = textures.session.instance(index) }, into: &graph)
+            }
+            let first = try side(leaving, 0, &graph)
+            let second = try arriving.map { arriving throws(RenderingError) in try side(arriving, 1, &graph) }
+            let most: SIMD2<Int> = pointwiseMax(first.extent, second?.extent ?? .one)
+            let page = try page(place == nil ? most : frame.texels(covering: size), &graph)
+            try transition.encode(from: first, progress: progress, into: page, graph: &graph, to: second, pixels: (form, form, form), in: shown(page, layer: place), session: textures.session)
             return page
         }
     }
@@ -155,8 +162,20 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         let group: RegionGroup
         let picture: (any MTLTexture)?
         let beside: (any MTLTexture)?
+    }
 
-        var textures: [any MTLTexture] { [picture, beside].compactMap(\.self) }
+    private struct Run {
+        var groups: [Placed] = []
+        var pictures: [any MTLTexture] = []
+        var numbers: [ObjectIdentifier: UInt32] = [:]
+
+        func adding(_ placed: Placed) -> Self {
+            let fresh = [placed.picture, placed.beside].compactMap(\.self).uniqued(on: ObjectIdentifier.init).filter { picture in numbers[ObjectIdentifier(picture)] == nil }
+            return Self(
+                groups: groups + [placed], pictures: pictures + fresh, numbers: numbers.merging(zip(fresh.map(ObjectIdentifier.init), UInt32(pictures.count + 1)...)) { held, _ in held })
+        }
+
+        func number(_ picture: (any MTLTexture)?) -> UInt32 { picture.flatMap { picture in numbers[ObjectIdentifier(picture)] } ?? 0 }
     }
 
     public var groups: [RegionGroup]
@@ -166,64 +185,60 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
     public var withoutTransparency: Self { Self(groups: groups.enumerated().map { index, group in group.solid(over: groups.prefix(index).contains { below in below.covers(group) }) }) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        groups.flatMap { group in group.unplaced + group.layer.refusals(in: EffectFrame(bounds: group.frame, context: frame.context, budget: frame.budget)) }
+        groups.flatMap { group -> [RenderingError.Refusal] in
+            let own = frame.placing(group.frame)
+            let parts: [[RenderingError.Refusal]] = [group.unplaced, group.layer.refusals(in: own), group.picture?.refusals(in: own) ?? []]
+            return Array(parts.joined())
+        }
     }
 
     public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { groups.contains(where: \.readsContent) ? .whole : .zero }
 
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let target = textures.destination
-        switch textures.source {
-        case let source? where source !== target: try graph.encode(ImagePresentation(blend: .disabled).passes(source, into: target))
-        case .some, nil: ()
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, over: textures.source, in: frame, into: &graph) }
+
+    fileprivate func encode(_ textures: EffectTextures, over background: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let placed: [Placed] = try groups.enumerated().filter(\.element.isDrawable).map { index, group throws(RenderingError) -> Placed in
+            let (beside, own) = (group.layer.beside, frame.placing(group.frame))
+            try RenderingError.require(none: group.unplaced)
+            try beside.refusal?.raise()
+            let read = textures.with { held in held.session = textures.session.instance(index) }
+            let picture = try group.picture.map { picture throws(RenderingError) in try picture.drawn(over: group.frame.size, in: own, by: read, into: &graph) }
+            return Placed(group: group, picture: picture, beside: try graph.texture(of: beside.picture, over: read, in: own))
         }
-        let placed = try groups.filter(\.isDrawable).map { group throws(RenderingError) -> Placed in
-            let beside = group.layer.beside
-            switch (group.unplaced.first, beside.refusal) {
-            case (let refusal?, _): throw .refused(refusal)
-            case (nil, let refusal?): throw refusal
-            case (nil, nil): ()
-            }
-            let picture = try group.picture.map { picture throws(RenderingError) in try picture.drawn(over: group.frame.size, in: frame, by: textures, into: &graph) }
-            let own = EffectFrame(bounds: group.frame, context: frame.context, budget: frame.budget)
-            return Placed(group: group, picture: picture, beside: try graph.texture(of: beside.picture, over: textures, in: own))
+        let runs: [Run] = placed.reduce(into: []) { runs, placed in
+            let joined = (runs.last ?? Run()).adding(placed)
+            let fits: Bool = joined.pictures.count <= Int(effect_layer_most_pictures)
+            let kept: [Run] = fits ? runs.dropLast() : runs
+            runs = kept + [fits ? joined : Run().adding(placed)]
         }
-        let counted = placed.reductions((run: 0, held: Set<ObjectIdentifier>())) { state, group in
-            let own = Set(group.textures.map { picture in ObjectIdentifier(picture) })
-            let joined = state.held.union(own)
-            return joined.count <= Int(effect_layer_most_pictures) ? (run: state.run, held: joined) : (run: state.run + 1, held: own)
+        switch background {
+        case let background?: try graph.transferEffect(background, into: textures.destination, context: frame.context)
+        case nil where runs.isEmpty: try graph.clearEffect(textures.destination)
+        case nil: break
         }
-        let runs = Array(zip(placed, counted.dropFirst())).chunked { left, right in left.1.run == right.1.run }.map { run in run.map(\.0) }
-        switch (textures.source, runs.isEmpty) {
-        case (nil, true): try graph.renderPass(descriptor: .color(target, load: .clear), label: "Effects.Clear") { _ in }
-        default: ()
-        }
-        _ = try runs.enumerated().map { index, run throws(RenderingError) in try graph.encode(Self.plan(of: run, onto: target, isCleared: index == 0 && textures.source == nil, in: frame)) }
+        try runs.enumerated().forEach { index, run throws(RenderingError) in try graph.encode(try Self.plan(of: run, onto: textures.destination, isCleared: index == 0 && background == nil, in: frame)) }
     }
 
-    private static func plan(of groups: [Placed], onto target: any MTLTexture, isCleared: Bool, in frame: EffectFrame) -> Pass.Plan {
+    private static func plan(of run: Run, onto target: any MTLTexture, isCleared: Bool, in frame: EffectFrame) throws(RenderingError) -> Pass.Plan {
         nonisolated(unsafe) let arena = RecordArena()
-        let (context, whole) = (frame.context, frame.canvas ?? frame.bounds)
-        let corner = CGSize(width: frame.bounds.minX - whole.minX, height: frame.bounds.minY - whole.minY)
-        let pictures = Array(groups.flatMap(\.textures).uniqued { picture in ObjectIdentifier(picture) })
-        func number(_ picture: (any MTLTexture)?) -> UInt32 { picture.flatMap { held in pictures.firstIndex { place in place === held } }.map { index in UInt32(index + 1) } ?? 0 }
-        let placed = unsafe groups.map { drawn in
-            let (group, own) = (drawn.group, EffectFrame(bounds: drawn.group.frame, context: context, budget: frame.budget))
-            let (place, backing) = (group.frame.offsetBy(dx: corner.width, dy: corner.height), group.layer.surface?.backing ?? LayerBacking())
+        let whole = frame.canvas ?? frame.bounds
+        let placed = try unsafe run.groups.map { drawn throws(RenderingError) -> effect_layer_placed in
+            let (group, own) = (drawn.group, frame.placing(drawn.group.frame))
+            let (place, backing) = (own.bounds.offsetBy(dx: -whole.minX, dy: -whole.minY), group.layer.surface?.backing ?? LayerBacking())
+            let (layer, _, refusals) = unsafe group.layer.lowered(in: own, storing: target.pixelFormat, by: arena)
+            try RenderingError.require(none: refusals.filter { refusal in refusal.reason == .invalid })
             return unsafe effect_layer_placed(
-                rectangle: SIMD4(Float(place.minX), Float(place.minY), Float(place.width), Float(place.height)),
-                layer: UnsafePointer(arena.list([group.layer.lowered(in: own, storing: target.pixelFormat, by: arena).layer]).unsafelyUnwrapped), opacity: Float(group.opacity.unit),
-                picture: number(drawn.picture), beside: number(drawn.beside), across: backing.across, down: backing.down)
+                rectangle: SIMD4(Float(place.minX), Float(place.minY), Float(place.width), Float(place.height)), layer: UnsafePointer(arena.list([layer]).unsafelyUnwrapped),
+                opacity: Float(group.opacity.unitClamped), picture: run.number(drawn.picture), beside: run.number(drawn.beside), across: backing.across, down: backing.down)
         }
         nonisolated(unsafe) let sheet = unsafe effect_layer_sheet(
-            groups: arena.list(placed), group_count: placed.count, pixel: Float(context.pixelLength), encoding: context.destination.stored(in: target.pixelFormat).displayEncoding,
-            cleared: isCleared ? 1 : 0, reserved: 0)
-        let reading = pictures.enumerated().compactMap { index, picture in
-            effect_layer_sheet_role(rawValue: effect_layer_sheet_role.pictures.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(picture))) }
+            groups: arena.list(placed), group_count: placed.count, size: packed_float2(whole.size), encoding: frame.context.destination.stored(in: target.pixelFormat).displayEncoding,
+            cleared: isCleared ? 1 : 0)
+        let pictures = try run.pictures.enumerated().map { index, picture throws(RenderingError) -> (Pass.Plan.Role, Pass.Plan.Resource?) in
+            (try Pass.Plan.Role(effect_layer_sheet_role.pictures, offset: index), .texture(picture))
         }
         return Pass.Plan(
-            size: SIMD2(target.width, target.height), reading: Dictionary(uniqueKeysWithValues: reading), writing: [effect_layer_sheet_role.target: .texture(target)],
-            library: .bundle(EffectLibrary.bundle)
+            size: target.extent, reading: Dictionary(uniqueKeysWithValues: pictures), writing: [Pass.Plan.Role(effect_layer_sheet_role.target): .texture(target)], library: EffectLibrary.planLibrary
         ) { request, storage, bytes, refusal in
             unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: sheet) { sheet in unsafe effect_layer_sheet_plan(sheet, request, storage, bytes, refusal) } }
         }
@@ -233,13 +248,13 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LayerStyle {
-    fileprivate var fillsRegion: Bool { line == nil && style.side == effect_layer_style_side_over }
+    fileprivate var fillsRegion: Bool { line == nil && style.side == effect_layer_style_side.over }
 
     fileprivate var solid: Self { with { style in style.line?.line.opacity = line.map { line in line.line.opacity.replacing(with: 1, where: line.line.opacity .> 0) } ?? .zero } }
 }
 
 extension PairedTransition {
-    fileprivate var effect: any Effect { frame(at: 0) }
+    fileprivate func effect(at progress: Double) -> any Effect { frame(at: progress) }
 
     fileprivate func matches(_ other: any PairedTransition) -> Bool { self == other as? Self }
 }

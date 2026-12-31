@@ -6,6 +6,6 @@ public import Rendering
 
 extension imaging_sky {
     public func plan(of picture: any MTLTexture, matte: (any MTLTexture)? = nil, profile: (any MTLTexture)? = nil, into role: imaging_sky_role = .sky, _ target: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_sky_plan, self, size: SIMD2(picture.width, picture.height), sampling: [.picture: picture, .matte: matte, .profile: profile], writing: [role: target])
+        Pass.Plan(unsafe imaging_sky_plan, self, size: picture.extent, sampling: [.picture: picture, .matte: matte, .profile: profile], writing: [role: target])
     }
 }

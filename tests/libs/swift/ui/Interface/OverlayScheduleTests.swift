@@ -27,8 +27,10 @@ private final class Stage {
         return effects
     }
 
-    func show(_ overlay: Overlay, replacing previous: Overlay.Presentation.ID? = nil, parent: Overlay.Presentation.ID? = nil) -> Overlay.Presentation.ID {
-        let request = OverlaySchedule.Request(overlay, replaces: previous, parent: parent)
+    func show(
+        _ overlay: Overlay, replacing previous: Overlay.Presentation.ID? = nil, parent: Overlay.Presentation.ID? = nil, holdsAutomaticTimeout: Bool? = nil
+    ) -> Overlay.Presentation.ID {
+        let request = OverlaySchedule.Request(overlay, replaces: previous, parent: parent, holdsAutomaticTimeout: holdsAutomaticTimeout)
         send(.submit(request))
         send(.presented(request.id))
         return request.id
@@ -146,6 +148,25 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect(stage.phase(low) == .presented)
     stage.advance(by: .milliseconds(1))
     #expect(stage.phase(low) == .dismissing(.timedOut))
+}
+
+@Test func noticeWaitsForItsReaderWhereItsTimeIsAutomaticAlone() {
+    let stage = Stage()
+    let automatic = stage.show(overlay(Overlay.Lane(id: "automatic")) { $0.timeout = .seconds(4) }, holdsAutomaticTimeout: true)
+    let stated = stage.show(overlay(Overlay.Lane(id: "stated")) { $0.timeout = .seconds(4) })
+    stage.send(.automaticTimeoutHeld(automatic, false))
+    stage.advance(by: .seconds(1))
+    stage.send(.automaticTimeoutHeld(automatic, true))
+    stage.advance(by: .seconds(3))
+    #expect(stage.phase(stated) == .dismissing(.timedOut))
+    stage.send(.removed(stated))
+    stage.advance(by: .seconds(7))
+    #expect(stage.phase(automatic) == .presented)
+    stage.send(.automaticTimeoutHeld(automatic, false))
+    stage.advance(by: .milliseconds(2_999))
+    #expect(stage.phase(automatic) == .presented)
+    stage.advance(by: .milliseconds(1))
+    #expect(stage.phase(automatic) == .dismissing(.timedOut))
 }
 
 @Test func renewedMessageStaysItsWholeTimeFromThen() {
@@ -327,7 +348,7 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
 @Test func higherBandLiesAboveWhateverCameFirst() {
     let stage = Stage()
     let ids = [Overlay.Lane.notch, .toast, .dialog, .floating].map { stage.show(overlay($0)) }
-    #expect(stage.schedule.ordered.map(\.id) == ids.reversed())
+    #expect(stage.schedule.entries.map(\.id) == ids.reversed())
 }
 
 @Test func modalCoversStrangersAndNothingItOpened() {
@@ -443,15 +464,15 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     let stage = Stage()
     let notice = OverlaySchedule.Request(Overlay(.hud) { ($0.lane.arrival, $0.announcement) = (.postponesWeaker, "Saved") })
     let urgent = OverlaySchedule.Request(Overlay(.hud) { ($0.lane.arrival, $0.priority) = (.postponesWeaker, 1) })
-    func announcements(_ inputs: [OverlaySchedule.Input]) -> [AttributedString] {
+    func announcements(_ inputs: [OverlaySchedule.Input]) -> [Overlay.Presentation.ID] {
         inputs.flatMap(stage.send).compactMap { effect in
             switch effect {
-            case .announce(let text): text
+            case .announce(let id): id
             case .announceEscape, .confirmClose, .publish: nil
             }
         }
     }
-    #expect(announcements([.submit(notice), .presented(notice.id)]) == ["Saved"])
+    #expect(announcements([.submit(notice), .presented(notice.id)]) == [notice.id])
     #expect(announcements([.submit(urgent), .presented(urgent.id), .removed(notice.id)]).isEmpty)
     #expect(stage.phases(notice.id, urgent.id) == [.queued, .presented])
     #expect(announcements([.withdraw(urgent.id, animated: true), .presented(notice.id)]).isEmpty)
@@ -465,8 +486,8 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     stage.send(.submit(.init(id: toast, Overlay(.toast) { $0.announcement = "Saved" })))
     let covered = stage.send(.presented(toast))
     let uncovered = stage.send(.dismiss(dialog, .programmatic, animated: true))
-    #expect(!covered.contains(.announce("Saved")))
-    #expect(uncovered.contains(.announce("Saved")))
+    #expect(!covered.contains(.announce(toast)))
+    #expect(uncovered.contains(.announce(toast)))
 }
 
 // --- [DISMISSAL]

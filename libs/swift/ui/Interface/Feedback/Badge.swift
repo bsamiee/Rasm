@@ -90,9 +90,8 @@ private struct BadgeSurface<Content: View>: View {
             case .outline: (nil, nil, preferred, color, true)
             case .glass: (nil, .control(isInteractive: false), preferred, colors.borderSubtle, false)
             }
-        let backdrop = style.fill ?? colors.surface
         let (textColor, markColor) = isEnabled ? (style.ink, color) : (colors.disabled, colors.disabled)
-        let markInk = colors.foreground(markColor, on: backdrop, requirement: .ui)
+        let markInk = colors.foreground(markColor, on: style.fill, requirement: .ui)
 
         HStack(spacing: spacing.xs) {
             switch (showsStatusDot, differentiateWithoutColor ? symbol : nil) {
@@ -101,7 +100,7 @@ private struct BadgeSurface<Content: View>: View {
             case (false, nil): EmptyView()
             }
             content()
-        }.font(fonts.font(for: metrics.role)).lineLimit(1).foregroundStyle(colors.foreground(textColor, on: backdrop)).padding(.horizontal, metrics.horizontal).padding(.vertical, metrics.vertical)
+        }.font(fonts.font(for: metrics.role)).lineLimit(1).foregroundStyle(colors.foreground(textColor, on: style.fill)).padding(.horizontal, metrics.horizontal).padding(.vertical, metrics.vertical)
             .background {
                 style.fill.map { fill in shape.fill(fill) }
                 style.glass.map { tier in SwiftUI.Color.clear.surface(tier, in: shape) }
@@ -150,8 +149,8 @@ public struct BadgeToggleStyle: ToggleStyle {
         Button {
             configuration.isOn.toggle()
         } label: {
-            BadgeSurface(tone: tone, tint: tint, appearance: appearance, isSelected: configuration.isOn) { configuration.label }
-        }.buttonStyle(.plain).accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+            BadgeSurface(tone: tone, tint: tint, appearance: appearance, isSelected: configuration.isOn || configuration.isMixed) { configuration.label }
+        }.buttonStyle(.plain).accessibilityRepresentation { Toggle(configuration).toggleStyle(.automatic) }
     }
 }
 

@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import MemberwiseInit
 internal import QuartzCore
 public import SwiftUI
@@ -25,7 +26,10 @@ nonisolated struct LayerPlacement: GeometryEffect {
         lens.m34 = -1 / max(spread.eyeDistance, 1)
         let turned = CATransform3DRotate(CATransform3DRotate(lens, spread.pitch.radians, 1, 0, 0), spread.yaw.radians, 0, 1, 0)
         let placed = CATransform3DTranslate(turned, -size.width / 2, -size.height / 2, level * spread.distance)
-        return ProjectionTransform(CATransform3DConcat(placed, CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0)))
+        let projection = ProjectionTransform(CATransform3DConcat(placed, CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0)))
+        let coefficients = [projection.m11, projection.m12, projection.m13, projection.m21, projection.m22, projection.m23, projection.m31, projection.m32, projection.m33]
+        let depths = product([0, size.width], [0, size.height]).lazy.map { x, y in x * projection.m13 + y * projection.m23 + projection.m33 }
+        return coefficients.allSatisfy(\.isFinite) && depths.allSatisfy { depth in depth > 0 } ? projection : ProjectionTransform()
     }
 }
 

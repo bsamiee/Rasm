@@ -23,7 +23,7 @@ internal import MemberwiseInit
     public func frame(in bounds: CGRect, policy: StashPolicy = StashPolicy()) -> CGRect {
         let extent = restoredFrame.facing(edge).width
         let peek = isRevealed ? extent : min(extent, max(1, min(peekWidth ?? policy.peekWidth, bounds.facing(edge).width * policy.maxPeekFraction)))
-        return CGRect(origin: restoredFrame.clamped(to: bounds).origin, size: restoredFrame.size).parked(beyond: edge, of: bounds, peek: peek)
+        return CGRect(origin: restoredFrame.clamped(to: bounds).origin, size: restoredFrame.size).moved(beyond: edge, of: bounds, peek: peek)
     }
 
     public func isHovered(at cursor: CGPoint, in bounds: CGRect, policy: StashPolicy = StashPolicy()) -> Bool {

@@ -36,7 +36,7 @@ public struct Field: Hashable, Sendable {
 
     public init(_ design: some FieldDesign) { node = Node(design.field(over: .one).record, design: design) }
 
-    public init<Record: FieldRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members)) }
+    public init<Record: FieldRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members, storage: Record.storage)) }
 
     package var record: AuthoredRecord { node.record }
     var design: (any FieldDesign)? { node.design }
@@ -74,11 +74,25 @@ extension Field {
         across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp, through: shading_texture_wrap = .clamp, sampling: field_sampling = .linear, layer: Float = 0,
         unit: parameter_unit = parameter_unit_one, scale: Float = 1, offset: Float = 0, lanes: Range<Int> = 0..<4, weight: Int? = nil, isStaggered: Bool = false, time: Double = 0
     ) -> Self {
-        unsafe Self(
-            field_picture(
-                picture: .init(), place: place, extent: packed_float3(extent), sides: (across, down, through), fit: fit, sampling: sampling, texel: .zero, layer: layer, unit: unit, scale: scale,
-                offset: offset, first: UInt32(lanes.lowerBound), lanes: UInt32(lanes.count), weight: weight.map { lane in UInt32(lane + 1) } ?? 0, staggered: isStaggered ? 1 : 0, time: Float(time)),
-            .picture(picture, at: \.picture))
+        let width = lanes.upperBound.subtractingReportingOverflow(lanes.lowerBound)
+        let first = (0...3).contains(lanes.lowerBound) ? UInt32(exactly: lanes.lowerBound) : nil
+        let count = !width.overflow && (0...4).contains(width.partialValue) ? UInt32(exactly: width.partialValue) : nil
+        let channel = weight.map { lane in (0...3).contains(lane) ? UInt32(exactly: lane + 1) : nil } ?? 0
+        let record = unsafe field_picture(
+            picture: .init(), place: place, extent: packed_float3(extent), sides: (across, down, through), fit: fit, sampling: sampling, texel: .zero, layer: layer, unit: unit, scale: scale,
+            offset: offset, first: first ?? 0, lanes: count ?? 0, weight: channel ?? 0, staggered: isStaggered ? 1 : 0, time: Float(time))
+        let body = unsafe AuthoredRecord(record, [.picture(picture, at: \.picture)], storage: field_picture.storage)
+        func refused(_ name: String, _ value: Int128, through last: Double) -> Self {
+            let refusal = RenderingError.Refusal(
+                .outside(0...last), at: "\(body.name).\(name)", value: Double(exactly: value), stating: "The picture's \(name) is \(value), outside 0 through \(Int(last))")
+            return Self(body.adding(.init(offset: -1, .refused(refusal))))
+        }
+        switch (first, count, channel) {
+        case (nil, _, _): return refused("first", Int128(lanes.lowerBound), through: 3)
+        case (_, nil, _): return refused("lanes", Int128(lanes.upperBound) - Int128(lanes.lowerBound), through: 4)
+        case (_, _, nil): return refused("weight", Int128(weight ?? 0), through: 3)
+        default: return Self(body)
+        }
     }
 
     public static func shape(

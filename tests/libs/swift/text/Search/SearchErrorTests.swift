@@ -33,20 +33,42 @@ struct SearchErrorTests {
 
     @Test(
         arguments: [
-            ([7], "7", ["c"], .success(7)), ([], "9", ["a", "b"], .failure(SearchError(subject: "window", reason: .missing, query: "9", candidates: ["a", "b"]))),
-            ([7, 8], nil, ["c"], .failure(SearchError(subject: "window", reason: .ambiguous, query: nil, candidates: ["#7", "#8"])))
-        ] as [([Int], String?, [String], Result<Int, SearchError>)]) func singlesOutOneMatch(matches: [Int], query: String?, candidates: [String], expected: Result<Int, SearchError>)
-    { expectNoDifference(SearchError.single(matches, subject: "window", query: query, candidates: candidates, named: { match in "#\(match)" }), expected) }
+            ([7], "7", ["c"], .success(7), 0), ([], "9", ["a", "b"], .failure(SearchError(subject: "window", reason: .missing, query: "9", candidates: ["a", "b"])), 1),
+            ([7, 8], nil, ["c"], .failure(SearchError(subject: "window", reason: .ambiguous, query: nil, candidates: ["#7", "#8"])), 0)
+        ] as [([Int], String?, [String], Result<Int, SearchError>, Int)]) func singlesOutOneMatch(
+        matches: [Int], query: String?, candidates: [String], expected: Result<Int, SearchError>, expectedEvaluations: Int
+    ) {
+        var evaluations = 0
+        let outcome = SearchError.single(
+            matches, subject: "window", query: query,
+            candidates: {
+                evaluations += 1
+                return candidates
+            }(), named: { match in "#\(match)" })
+        expectNoDifference(outcome, expected)
+        expectNoDifference(evaluations, expectedEvaluations)
+    }
 
     @Test(arguments: missDescriptionCases) func describesTheMissFromItsQueryAndCandidates(reason: SearchError.Reason, query: String?, candidates: [String], expected: String) {
         expectNoDifference(SearchError(subject: "window", reason: reason, query: query, candidates: candidates).errorDescription, expected)
     }
 
-    @Test func listsAsManyCandidatesAsItsHolderAllows() {
+    @Test func listsAsManyCandidatesAsItsHolderAllows() throws {
         var refusal = SearchError(subject: "window", candidates: ["a", "b", "c"])
         refusal.candidateLimit = 2
         expectNoDifference(refusal.errorDescription, "No window, candidates: a, b, and 1 more")
         refusal.candidateLimit = -1
         expectNoDifference(refusal.errorDescription, "No window, candidates: 3 more")
+
+        let hits = (1...10).map { "x\($0)" }
+        var narrowed = SearchError(subject: "window", query: "x", candidates: hits, nearestLimit: 2)
+        expectNoDifference(narrowed.errorDescription, "No window matching x, nearest: x1, x2, and 8 more")
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(narrowed))
+        expectNoDifference(encoded["candidates"], .array(hits.map(JSONValue.string)))
+
+        narrowed.nearestLimit = 0
+        expectNoDifference(narrowed.errorDescription, "No window matching x, nearest: 10 more")
+        let six = SearchError(subject: "window", query: "open", candidates: (1...6).map { "Open \($0)" }, nearestLimit: 0)
+        expectNoDifference(six.errorDescription, "No window matching open, nearest: 6 more")
     }
 }

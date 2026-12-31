@@ -1056,8 +1056,12 @@ auto scene_over(const effect_sky_place& place, const effect_sky_bodies& seen) ->
 
 SCHEDULING_PLAN(effect_sky, effect_sky_scene, scene)
 
-extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, shading_light* lights) noexcept -> std::uint32_t {
-    return drawable(*scene).transform([&] { return sight_of(*scene, medium_of(scene->air), borrowed(lights, scene->count)).count; }).value_or(0U);
+extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, shading_light* lights, std::size_t capacity) noexcept -> std::uint32_t {
+    const auto lamps = borrowed(lights, capacity);
+    return drawable(*scene)
+        .and_then([&] { return within("count", scene->count, 0U, lamps.size()); })
+        .transform([&] { return sight_of(*scene, medium_of(scene->air), lamps.first(scene->count)).count; })
+        .value_or(0U);
 }
 
 extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night) noexcept -> effect_sky_scene {

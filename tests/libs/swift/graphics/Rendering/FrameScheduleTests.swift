@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import Dispatch
 internal import Foundation
 internal import Synchronization
@@ -25,21 +26,29 @@ private final class HeldWork: Sendable {
     func end() { ended.signal() }
 }
 
+private final class Capture: Sendable {
+    private let released: Deferred<Void, Never>
+
+    init(_ released: Deferred<Void, Never>) { self.released = released }
+
+    deinit { released.resolve() }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FrameScheduleTests {
 
     // --- [SLOTS]
 
-    @Test func servesWaitersInOrderAndGivesACancelledWaitersSlotToTheNext() throws {
+    @Test func servesWaitersInOrderAndGivesACancelledWaitersSlotToTheNext() async throws {
         let frames = Frames(depth: 1)
         let slot = try #require(try frames.schedule.tryAcquire())
         let executor = ManualExecutor()
-        let served = Mutex<[Int]>([])
+        let served = Recorded<Int>()
         let waiters = (0..<3).map { index in
             Task(executorPreference: executor) {
                 let slot = try await frames.schedule.acquire()
-                served.withLock { $0.append(index) }
+                served.append(index)
                 frames.schedule.release(slot)
             }
         }
@@ -48,7 +57,8 @@ struct FrameScheduleTests {
         #expect(try frames.schedule.tryAcquire() == nil, "A slot granted to a waiter was taken from it")
         waiters[0].cancel()
         executor.runUntilIdle()
-        #expect(served.withLock { $0 } == [1, 2])
+        #expect(served.elements == [1, 2])
+        await #expect(throws: RenderingError.cancelled) { try await waiters[0].value }
         #expect(try frames.schedule.tryAcquire() == slot)
     }
 
@@ -80,16 +90,95 @@ struct FrameScheduleTests {
 
     @Test func isClosedBeforeAnybodyHearsOfTheFailure() async throws {
         let schedule = FrameSchedule(depth: 2, limit: .seconds(3), access: GPUAccess(scheduler: Time().scheduler))
-        let answers = Mutex<[Result<Int?, RenderingError>]>([])
+        let answers = Recorded<Result<Int?, RenderingError>>()
         let slots = try (0..<2).map { _ in try #require(try schedule.tryAcquire()) }
-        let ids = try slots.map { slot in try schedule.begin(on: slot, answer: { _, _ in answers.withLock { $0.append(Result { () throws(RenderingError) in try schedule.tryAcquire() }) } }) }
+        let ids = try slots.map { slot in try schedule.begin(on: slot, answer: { _, _ in answers.append(Result { () throws(RenderingError) in try schedule.tryAcquire() }) }) }
         let executor = ManualExecutor()
         let waiter = Task(executorPreference: executor) { try await schedule.acquire() }
         executor.runUntilIdle()
         ids.forEach { id in schedule.complete(id, with: .init(start: 1, end: 2, error: .gpu(3))) }
         executor.runUntilIdle()
-        #expect(answers.withLock { $0 } == [.failure(.ringFaulted(ids[0])), .failure(.ringFaulted(ids[0]))])
+        #expect(answers.elements == [.failure(.ringFaulted(ids[0])), .failure(.ringFaulted(ids[0]))])
         await #expect(throws: RenderingError.ringFaulted(ids[0])) { try await waiter.value }
+    }
+
+    // --- [RETIREMENT]
+
+    @Test(arguments: [[0, 1], [1, 0]], [nil, 4]) func retirementIsReportedOnceTheLastFrameGaveBackItsMemoryAndItsSlot(order: [Int], driver: Int?) async throws {
+        let frames = Frames(depth: 2)
+        let executor = ManualExecutor()
+        defer { executor.release() }
+        let released = Deferred<Void, Never>()
+        let seen = Recorded<[Int]>()
+        func join() -> Task<Void, any Error> {
+            Task(executorPreference: executor) {
+                try await frames.schedule.waitForRetirement()
+                let free = released.isResolved ? frames.schedule.freeSlots.sorted() : []
+                seen.append(free)
+            }
+        }
+        let earlier = try frames.send()
+        let first = join()
+        executor.runUntilIdle()
+        frames.finish(earlier)
+        executor.runUntilIdle()
+        try await first.value
+        let head = try frames.send()
+        let last = try frames.schedule.begin(
+            on: #require(try frames.schedule.tryAcquire()), answer: { _, _ in },
+            retire: { [capture = Capture(released)] in
+                executor.runUntilIdle()
+                #expect(frames.schedule.inFlightCount == 0)
+                #expect(seen.elements.count == 1)
+                extendLifetime(capture)
+            })
+        let (leaving, waiting) = (join(), join())
+        executor.runUntilIdle()
+        leaving.cancel()
+        order.forEach { index in
+            frames.finish([head, last][index], driver)
+            executor.runUntilIdle()
+        }
+        await #expect(throws: RenderingError.cancelled) { try await leaving.value }
+        try await waiting.value
+        expectNoDifference(seen.elements, [[], [0, 1]])
+    }
+
+    @Test(arguments: [(3, 0), (4, 2)]) func aDrainWaitsForTheOtherFramesOnlyWhereTheirQueueCanRunAgain(driver: Int, inFlight: Int) async throws {
+        let frames = Frames()
+        let (head, failed) = (try frames.send(), try frames.send())
+        let executor = ManualExecutor()
+        defer { executor.release() }
+        let draining = Task(executorPreference: executor) {
+            try await frames.schedule.drained()
+            return frames.schedule.inFlightCount
+        }
+        executor.runUntilIdle()
+        frames.finish(failed, driver)
+        executor.runUntilIdle()
+        frames.finish(head)
+        executor.runUntilIdle()
+        let remaining = try await draining.value
+        #expect(remaining == inFlight)
+    }
+
+    @Test func aFollowerThatEndsDuringCleanupRetiresAfterIt() throws {
+        let schedule = Frames(depth: 2).schedule
+        let slots = try (0..<2).map { _ in try #require(try schedule.tryAcquire()) }
+        let follower = Mutex<GPUCommitMetrics.ID?>(nil)
+        let turns = Recorded<String>()
+        let head = try schedule.begin(
+            on: slots[0], answer: { _, _ in },
+            retire: {
+                let ended = [follower.withLock(\.self)].compactMap(\.self)
+                ended.forEach { id in schedule.complete(id, with: .unmeasured) }
+                turns.append("head")
+            })
+        let next = try schedule.begin(on: slots[1], answer: { _, _ in }, retire: { turns.append("follower") })
+        follower.withLock { $0 = next }
+        schedule.complete(head, with: .unmeasured)
+        #expect(turns.elements == ["head", "follower"])
+        #expect(schedule.freeSlots == slots)
     }
 
     // --- [RECOVERY]
@@ -148,6 +237,42 @@ struct FrameScheduleTests {
         try (0..<3).map { _ in try frames.send() }.forEach { frames.finish($0, 3) }
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() != nil)
+    }
+
+    @Test func aHangCountsOnceBehindAFailureThatIsNone() async throws {
+        let frames = Frames()
+        let (full, invalid) = (try frames.send(), try frames.send())
+        frames.finish(full, 8)
+        frames.finish(invalid, 11)
+        try await frames.recover()
+        frames.time.advance(by: .seconds(20))
+        frames.finish(try frames.send(), 3)
+        #expect(throws: RenderingError.suspended(for: .seconds(40))) { try Frames(sharing: frames).schedule.tryAcquire() }
+    }
+
+    @Test func anyTwoOfThreeHangsKeepEveryRingAtRest() throws {
+        let first = Frames()
+        let rings = [first, Frames(sharing: first), Frames(sharing: first)]
+        let tickets = try rings.map { ring in try ring.send() }
+        zip(rings, tickets).forEach { ring, ticket in
+            ring.finish(ticket, 3)
+            first.time.advance(by: .seconds(1))
+        }
+        let fresh = Frames(sharing: first)
+        #expect(throws: RenderingError.suspended(for: .seconds(58))) { try fresh.schedule.tryAcquire() }
+        first.time.advance(by: .seconds(57))
+        #expect(throws: RenderingError.suspended(for: .seconds(1))) { try fresh.schedule.tryAcquire() }
+        first.time.advance(by: .seconds(1))
+        #expect(try fresh.schedule.tryAcquire() != nil)
+    }
+
+    @Test(arguments: [[0, 1], [1, 0]]) func aHangAndARefusalEndAlikeInEitherOrder(order: [Int]) throws {
+        let frames = Frames()
+        let tickets = [try frames.send(), try frames.send()]
+        order.forEach { index in frames.finish(tickets[index], [3, 4][index]) }
+        let refusal = RenderingError.submissionFailed(tickets[1], .gpu(4))
+        expectNoDifference(frames.record.answers, [.init(tickets[0], .submissionFailed(tickets[0], .gpu(3))), .init(tickets[1], refusal)])
+        #expect(throws: refusal) { try Frames(sharing: frames).schedule.tryAcquire() }
     }
 
     // --- [MEMORY]

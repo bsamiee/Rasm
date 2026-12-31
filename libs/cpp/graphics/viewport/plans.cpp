@@ -29,6 +29,7 @@
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -680,16 +681,17 @@ auto planned(const viewport_water_lines& water, const scheduling_request& reques
 auto planned(const viewport_hachures& strokes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto room = std::uint64_t{strokes.steps} + 1U;
     const auto capacity = std::numeric_limits<std::uint32_t>::max() / room;
-    return every(within_limits(strokes), within("count", strokes.count, 1.0, static_cast<double>(capacity))).transform([&] {
-        Plan plan{request, viewport_hachure_role_paths};
+    Plan plan{request, viewport_hachure_role_paths};
+    const auto draw = [&] {
         const auto heights = plan.required(viewport_hachure_role_heights, plan.picture());
         const auto starts = plan.required(viewport_hachure_role_starts, buffer<viewport_hachure>(strokes.count));
         const std::array written{as_role(viewport_hachure_role_paths, buffer<vector_ribbon_path>(strokes.count)), as_role(viewport_hachure_role_joints, buffer<vector_joint>(strokes.count * room))};
         plan.output({.function = "viewport_terrain_hachures", .grid = {strokes.count, 1U, 1U}, .weight = static_cast<float>(strokes.steps)},
             written,
             {.resources = {heights, starts}, .records = {Record{strokes}}, .reached = scheduling::everywhere});
-        return plan;
-    });
+        return std::move(plan);
+    };
+    return every(within_limits(strokes), within("count", strokes.count, 0U, capacity)).transform([&] { return strokes.count != 0U ? draw() : std::move(plan); });
 }
 
 auto planned(const viewport_terrain_view& view, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -808,8 +810,8 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
                 {.resources = {ordered, sampled.starts, joined.starts, samples, segments.count}, .records = {settings}});
             const auto paths =
                 contours.run({.function = "viewport_line_paths"}, as_role(viewport_drawing_role_paths, buffer<vector_ribbon_path>(lines.segments)), {.resources = {chained.contours, joined.starts}});
-            const auto steps = joined.run({.function = "vector_length_steps"}, scheduling::counts(lines.joints), {.resources = {joints}});
-            contours.update({.function = "vector_length_starts"}, steps, {.resources = {paths, joined.count}});
+            const auto steps = joined.run({.function = "vector_length_steps", .cut = scheduling_axis_flags_x}, scheduling::counts(lines.joints), {.resources = {joints}});
+            contours.update({.function = "vector_length_starts", .cut = scheduling_axis_flags_x}, steps, {.resources = {paths, joined.count}});
             plan.deliver(viewport_drawing_role_distances, vector::restarting_sums(plan, steps, lines.joints, joined.count, buffer<float>(lines.joints)));
 
             // --- [RUNS]

@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,7 @@
 #include "graphics/scheduling/queue.hxx"
 #include "steps.hxx"
 #include "surveys.hxx"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 

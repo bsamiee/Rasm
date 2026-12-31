@@ -41,6 +41,8 @@ typedef struct simulation_recording {
 [[gnu::nothrow]]
 MEANING("Transfer the textures of a caller who runs the plan. One slot for each role below measures. Reading returns retained textures") scheduling_status simulation_recording_transfer(
     METAL_OBJECT(MTL4CommandQueue) queue, const char* path, simulation_recording* record, void* _Nullable* _Nonnull textures, uint32_t reading, void* _Nullable* _Nullable error);
+
+typedef __typeof__(&simulation_recording_transfer) simulation_recording_transfer_function;
 #endif
 
 #pragma clang assume_nonnull end

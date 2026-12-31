@@ -1234,7 +1234,7 @@ public:
                 };
                 return area.lots.count == 0U && material_zone::sides_of(area) > 0U ? laid_zone() : held;
             };
-            return fold(Steps<field_rows_limit>(zones), Laid_units{}, met);
+            return fold(Steps<material_zone_stride>(zones), Laid_units{}, met);
         });
     }
 };
@@ -1394,7 +1394,7 @@ inline auto material_units::batched(const Surface_state& held) const -> Unit_ide
     const Placed_zone& zone, const uint index, const Zone_rings& rings, const uint ring, const uint number, const uint count, const uint brick) const -> Unit_place {
     const uint kind = row_named<&material_unit_kind::name>(bond.kinds, rings.kind(ring, number, count)) + 1U;
     return {
-        .address = rings.address(zone.apart(index), ring, number, count, brick),
+        .address = rings.address(ring, number, count, brick),
         .kind = kind,
         .zone = zone.numbered(index),
         .projection = row_at(bond.kinds, kind).projection + rings.zone.rings.first[ring].corbel * float(number)
@@ -1417,8 +1417,7 @@ inline auto material_units::drawn(const Unit_place& unit, const material_unit_ob
     const uint corner = elsewhere ? 0U : quoin(from, wall);
     const int3 place = corner != 0U ? int3(-1 - int(corner), from.y, from.z) : int3(from.xyz);
     const uint whose = elsewhere ? named(choice.object, instance) : corner != 0U ? 0U : object;
-    const bool zoned = from.w < 0 || (from.w > 0 && from.z != material_leaf_voussoir);
-    const uint drawer = zoned ? branch(whose, uint(from.w)) : whose;
+    const uint drawer = from.w != 0 ? branch(whose, uint(from.w)) : whose;
     const material_unit_kind kind = row_at(bond.kinds, unit.kind);
     const auto at_middle = [&](const uint index, const material_lot_rows before) {
         const device material_zone& area = zone_at(index, wall);
@@ -1429,7 +1428,7 @@ inline auto material_units::drawn(const Unit_place& unit, const material_unit_ob
         };
         return area.lots.count > 0U && material_zone::sides_of(area) > 0U ? picked() : before;
     };
-    const auto supplied = fold(Steps<field_rows_limit>(zones.count + wall.zones.count), kind.lots.count > 0U ? kind.lots : lots, at_middle);
+    const auto supplied = fold(Steps<material_zone_stride>(zones.count + wall.zones.count), kind.lots.count > 0U ? kind.lots : lots, at_middle);
     const Unit_draw found = batch(supplied, kind.name, metal::max(hashed(int4(place, as_type<int>(drawer)), seed).x, 1U), drawer, float2(place.xy), grid.period);
     return choice.lot != 0U ? with<&Unit_draw::lot>(found, choice.lot) : found;
 }
@@ -1597,7 +1596,7 @@ template <typename Distort>
                 };
                 return area.lots.count == 0U && area.panel != 0U && material_zone::sides_of(area) > 0U && enters() ? index + 1U : before;
             };
-            const uint number = fold(Steps<field_rows_limit>(coursed() ? zones.count + belongings.zones.count : 0U), 0U, panelled);
+            const uint number = fold(Steps<material_zone_stride>(coursed() ? zones.count + belongings.zones.count : 0U), 0U, panelled);
             const Laid_panel part = panel(number, belongings, still.point.xy, whole);
             const Unit_module grid = part.grid;
             const Surface_location wall = still.shifted(float3(-part.place, 0.0F));

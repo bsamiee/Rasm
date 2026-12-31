@@ -1,0 +1,79 @@
+internal import CoreGraphics
+internal import Effects
+internal import Fixtures
+internal import Foundation
+internal import Halos
+@unsafe @preconcurrency internal import Metal
+internal import Rendering
+internal import SwiftUI
+internal import TestSupport
+internal import Testing
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@Suite(.gpu, .serialized) struct HaloMetalTests {
+    private let black = SIMD4<Float16>(0, 0, 0, 1)
+    private let white = SIMD4<Float16>(repeating: 1)
+
+    @Test func theLibraryPublishesTheShaderAndItsRecordLayout() async throws {
+        let gpu = try GPU.current
+        let renderer = try Renderer(device: gpu.device)
+        let library = try renderer.pipelineLibrary(bundle: Halo.shaders)
+        let digest = try #require(Halo.shaders.digest)
+        let entries = ["Ring", "Ring_varied", "Ring_view", "Ring_view_varied", String(format: "layout_%016llx", digest)]
+        let names = Set(library.library.functionNames)
+        #expect(entries.allSatisfy(names.contains))
+
+        let pipeline = try await library.pipeline(for: ComputeRequest("Ring"))
+        let binding = try #require(pipeline.reflection?.bindings.first { $0.type == .buffer && $0.index == 1 } as? any MTLBufferBinding)
+        let record = try #require(binding.bufferStructType ?? binding.bufferPointerType?.elementStructType())
+        #expect(binding.isUsed)
+        #expect(binding.bufferDataSize == 32)
+        let members = record.members
+        #expect(members.map(\.offset) == [0, 16])
+        #expect(members.map(\.dataType) == [.float, .float4])
+    }
+
+    @MainActor @Test func aFixedRadiusCoversBothSidesOfTheCenter() async throws { try await draw(Halo(radius: 7.5, color: .white), named: "Ring_view", atFive: white) }
+
+    @MainActor @Test func theRampShortensTheRadiusOnTheLeft() async throws { try await draw(Halo(radius: 7.5, color: .white).varied, named: "Ring_view_varied", atFive: black) }
+
+    @MainActor private func draw(_ effect: some DrawnEffect, named entry: String, atFive expected: SIMD4<Float16>) async throws {
+        let gpu = try GPU.current
+        let ring = try Renderer(device: gpu.device).offscreen
+        let source = try gpu.device.texture(.rgba16, 21, 21) { _, _ in black }
+        let frame = EffectFrame(covering: source)
+        let output = try gpu.device.output(.rgba16, source.width, source.height)
+        let textures = EffectTextures(source: source, destination: output, session: ComputeEffectSession(ring: ring))
+        _ = try await ring.submit { graph throws(RenderingError) in try graph.encode(effect, textures, in: frame) }.completion()
+        let texture = try output.raster(.rgba16)
+        let pass: Shader? =
+            switch effect.inlinePass(in: frame) {
+            case .color(let shader): shader
+            case .unsupported(let reason): throw reason
+            default: nil
+            }
+        let shader = try #require(pass, "Expected the color pass for \(entry)")
+        #expect(shader.function.name == entry)
+        try await shader.compile(as: .colorEffect)
+        let view = ImageRenderer(content: Color.black.frame(width: frame.bounds.width, height: frame.bounds.height).colorEffect(shader))
+        view.scale = 1
+        view.colorMode = .extendedLinear
+        let image = try #require(view.cgImage)
+        try #require(image.width == source.width)
+        try #require(image.height == source.height)
+        let layout = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little)
+        let rendered = try CGImage.drawn(width: image.width, height: image.height, space: CGColorSpace.extendedLinearDisplayP3, layout: layout, bitsPerComponent: 16) { context in
+            context.contentToneMappingInfo = .none
+            context.draw(image, in: frame.bounds)
+        }
+        let data = try #require(rendered.dataProvider?.data as Data?)
+        try #require(data.count >= 11 * rendered.bytesPerRow)
+        [(0, black), (5, expected), (10, white), (14, white)].forEach { x, target in
+            let offset = 10 * rendered.bytesPerRow + x * MemoryLayout<SIMD4<Float16>>.stride
+            let pixel = unsafe data.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: SIMD4<Float16>.self) }
+            #expect(texture[x, 10].snapped(to: target, within: .ulpOfOne) == target, "\(entry) texture x = \(x)")
+            #expect(pixel.snapped(to: target, within: .ulpOfOne) == target, "\(entry) view x = \(x)")
+        }
+    }
+}

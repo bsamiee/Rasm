@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { realpathSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { packExecutor } from '@rasm/nx-swift/executors/pack/executor';
 import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import { test } from '@rasm/testing-nx/xcode-workspace';
-import { Array, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Predicate, Result, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -84,6 +84,30 @@ describe('inputs of Xcode targets', () => {
 });
 
 describe('hashes before and after an edit', () => {
+    it('hashes sources, entitlements and versions for their respective tasks even when a dependency excludes the entire product folder', async ({ workspace, signed, plist }) => {
+        const product = 'packages/signer/Sources/Signer';
+        const tasks = [
+            { project: 'Signer', target: 'install' },
+            { project: 'Signer', target: 'pack' },
+            { project: 'Signer', target: 'build', configuration: 'release' },
+            { project: 'Tool', target: 'pack' },
+        ];
+        const hashes = async () => {
+            const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+            return Promise.all(tasks.map((task) => workspace.hashed({ graph, ...task })));
+        };
+        workspace.write(signed);
+        const before = await hashes();
+        const changed = async (file: string, contents: string) => {
+            const after = await workspace.withEdit(join(product, file), contents, hashes);
+            return after.map((hash, index) => hash !== before[index]);
+        };
+
+        await expect(changed('main.swift', 'print("revised")\n')).resolves.toStrictEqual([true, true, true, false]);
+        await expect(changed('Signer.entitlements', plist({ 'com.apple.application-identifier': 'TEAMID1234.example.signer' }))).resolves.toStrictEqual([true, true, false, false]);
+        await expect(changed('Info.plist', plist({ CFBundleShortVersionString: '1.0.1' }))).resolves.toStrictEqual([false, true, false, false]);
+    });
+
     it.for([
         {
             case: 'a source of a build file folder holding a project another plugin infers',
@@ -186,29 +210,65 @@ describe('inputs of packages', () => {
         expect({ compiled: compiled.length, unhashed: compiled.filter((file) => !hashed(file)), foreign: hashed('packages/other/Sources/Other/main.swift') }).toStrictEqual({ compiled: 2, unhashed: [], foreign: false });
     });
 
-    it('hashes a shader folder a target excludes from compilation, the notes beside it excepted, and the files a build tool plugin names into the package using it alone', async ({ workspace, swiftpm }) => {
-        const graph = await workspace
-            .write({
-                ...swiftpm({
-                    'Package.swift':
-                        'let package = Package(name: "MetalSuite", platforms: [.macOS(.v27)], targets: [.systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector"), .target(name: "Effects", dependencies: ["VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["Metal"], plugins: ["MetalCompiler"]), .target(name: "Plain", path: "libs/swift/ui/Plain"), .plugin(name: "MetalCompiler", capability: .buildTool())])\n',
-                }),
-                'Plugins/MetalCompiler/Plugin.swift': 'import PackagePlugin\n@main struct MetalCompiler: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { _ = context.package.directoryURL.appending(path: "tools/interface.cmake"); return [] } }\n',
-                'tools/interface.cmake': 'file(SHA256 vector.h digest)\n',
-                'libs/cpp/graphics/vector/module.modulemap': 'module VectorLayout {\n    header "vector.h"\n    export *\n}\n',
-                'libs/cpp/graphics/vector/vector.h': 'struct segment { int x; };\n',
-                'libs/swift/ui/Effects/Effects.swift': 'public let effects = 1\n',
-                'libs/swift/ui/Effects/Metal/demo.metal': '#include <metal_stdlib>\n',
-                'libs/swift/ui/Effects/Metal/README.md': '# Notes\n',
-                'libs/swift/ui/Plain/Plain.swift': 'public let plain = 1\n',
-            })
-            .graph(swiftPlugin);
-        const hashed = hashedBy(graph.nodes['MetalSuite']?.data.targets?.['build']?.inputs);
+    it('hashes literal plugin paths, package shader settings and a copied resource link', async ({ workspace, swiftpm }) => {
+        workspace.write({
+            ...swiftpm({
+                'Package.swift': `let package = Package(name: "Kit", targets: [
+    .target(name: "Style", resources: [.copy("Artwork/image.svg"), .copy("Artwork/title.txt")], plugins: ["Render"]),
+    .plugin(name: "Render", capability: .buildTool())
+])
+`,
+            }),
+            'Sources/Style/Color.swift': 'public let color = 1\n',
+            'Sources/Style/Artwork/title.txt': 'Style\n',
+            '.config/metal.cfg': '-Os\n',
+            '.config/xcode/xcode.xcconfig': 'MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE\n',
+            'Plugins/Render/Render.swift': `import PackagePlugin
 
-        expect({ owners: Record.keys(Record.filter(graph.nodes, ({ data }) => hashedBy(data.targets?.['build']?.inputs)('tools/interface.cmake'))), shader: hashed('libs/swift/ui/Effects/Metal/demo.metal'), notes: hashed('libs/swift/ui/Effects/Metal/README.md') }).toStrictEqual({
-            owners: ['MetalSuite'],
-            shader: true,
-            notes: false,
+@main struct Render: BuildToolPlugin {
+    func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
+        let options = context.package.directoryURL.appending(path: "tools/options.json")
+        let catalog = context.package.directoryURL.appending(path: "tools/catalog")
+        return [.buildCommand(executable: try context.tool(named: "render").url, inputFiles: [options, catalog])]
+    }
+}
+`,
+            'tools/options.json': '{}\n',
+            'tools/catalog/subfolder/entry.json': '{}\n',
+            'tools/catalog-notes/entry.json': '{}\n',
+            'images/one.svg': '<svg/>\n',
+            'images/two.svg': '<svg/>\n',
         });
+        const icon = join(workspace.root, 'Sources/Style/Artwork/image.svg');
+        const read = async () => {
+            const task = { graph: await workspace.graph(swiftPlugin), project: 'Kit', target: 'build' };
+            const [hash, planned] = await Promise.all([workspace.hashed(task), workspace.planned(task)]);
+            return { hash, files: planned.files };
+        };
+        symlinkSync('../../../images/one.svg', icon);
+        const first = await read();
+
+        expect(first.files.filter((file) => ['images/one.svg', 'tools/options.json', 'tools/catalog/subfolder/entry.json', '.config/metal.cfg', '.config/xcode/xcode.xcconfig'].includes(file)).toSorted()).toStrictEqual([
+            '.config/metal.cfg', '.config/xcode/xcode.xcconfig', 'images/one.svg', 'tools/catalog/subfolder/entry.json', 'tools/options.json',
+        ]);
+        expect(first.files).not.toContain('tools/catalog-notes/entry.json');
+
+        unlinkSync(icon);
+        symlinkSync('../../../images/two.svg', icon);
+        const second = await read();
+
+        expect(second.hash).not.toBe(first.hash);
+        expect(second.files).toContain('images/two.svg');
+        expect(second.files).not.toContain('images/one.svg');
+
+        workspace.write({ 'images/one.svg': '<svg width="10"/>\n' });
+        const untouched = await read();
+
+        expect(untouched.hash).toBe(second.hash);
+
+        workspace.write({ 'images/two.svg': '<svg width="20"/>\n' });
+        const revised = await read();
+
+        expect(revised.hash).not.toBe(second.hash);
     });
 });

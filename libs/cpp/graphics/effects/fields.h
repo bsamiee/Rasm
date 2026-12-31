@@ -27,10 +27,10 @@ struct Effect_source {
     Content content;
     Picture picture;
     float4 bounds;
-    float pixel;
+    float2 pitch;
     bool beneath;
 
-    auto cells() const -> uint2 { return uint2(metal::max(metal::rint(bounds.zw / pixel), 1.0F)); }
+    auto cells() const -> uint2 { return uint2(metal::max(metal::rint(bounds.zw / pitch), 1.0F)); }
 
     auto get_width(const uint level = 0U) const -> uint { return beneath ? cells().x : picture.get_width(level); }
 
@@ -38,13 +38,13 @@ struct Effect_source {
 
     auto get_num_mip_levels() const -> uint { return beneath ? 1U : picture.get_num_mip_levels(); }
 
-    auto read(const uint2 texel, const uint level = 0U) const -> float4 { return beneath ? content(bounds.xy + (float2(texel) + 0.5F) * pixel) : picture.read(texel, level); }
+    auto read(const uint2 texel, const uint level = 0U) const -> float4 { return beneath ? content(bounds.xy + (float2(texel) + 0.5F) * pitch) : picture.read(texel, level); }
 };
 
 template <typename Content, typename Pictures>
 struct Effect_fields {
     float4 bounds;
-    float pixel;
+    float2 pitch;
     float time;
     float shutter;
     Field_textures textures;
@@ -55,13 +55,13 @@ struct Effect_fields {
 
     [[gnu::always_inline]] auto picture(const uint slot) const {
         const auto bound = slot != 0U ? pictures(slot - 1U) : decltype(pictures(0U)){};
-        return Effect_source<Content, decltype(pictures(0U))>{content, bound, bounds, pixel, slot == 0U};
+        return Effect_source<Content, decltype(pictures(0U))>{content, bound, bounds, pitch, slot == 0U};
     }
 
     [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site { return textures.placed(at, basis); }
 
     [[gnu::always_inline]] auto located(const float2 place) const -> Field_site {
-        return Field_site(Surface_location{float3(place - bounds.xy, 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)}, time, shutter);
+        return Field_site(Surface_location{float3(place - bounds.xy, 0.0F), float3(pitch.x, 0.0F, 0.0F), float3(0.0F, pitch.y, 0.0F)}, time, shutter);
     }
 
     template <typename Record>
@@ -81,7 +81,7 @@ struct Effect_fields {
 };
 
 template <typename Content, typename Pictures>
-Effect_fields(float4, float, float, float, Field_textures, Content, Pictures) -> Effect_fields<Content, Pictures>;
+Effect_fields(float4, float2, float, float, Field_textures, Content, Pictures) -> Effect_fields<Content, Pictures>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

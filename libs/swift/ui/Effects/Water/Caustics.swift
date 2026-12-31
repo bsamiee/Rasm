@@ -26,10 +26,10 @@ internal import simd
     public var authoredColors: [EffectColor] { [tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let side = max(Float(frame.context.pixelLength), Float(min(frame.bounds.size.width, frame.bounds.size.height)))
+        let side = Float(frame.shortSide)
         let distance = Float(max(frame.points(amplitude), 0))
         let fundamental = Float(max(scale, 0)) * 2 / side
-        let wave = simd_clamp(fundamental * frequencyRatios, .zero, SIMD4(repeating: Float(1 / frame.context.pixelLength)))
+        let wave = simd_clamp(fundamental * frequencyRatios, .zero, SIMD4(repeating: Float(1 / frame.pixelSize.width)))
         let angles = directions + direction.radians
         let across = SIMD4(Float(cos(angles.x)), Float(cos(angles.y)), Float(cos(angles.z)), Float(cos(angles.w))) * wave
         let down = SIMD4(Float(sin(angles.x)), Float(sin(angles.y)), Float(sin(angles.z)), Float(sin(angles.w))) * wave
@@ -47,6 +47,6 @@ internal import simd
         let focus = slope > 0 ? min(contrast / (1 + contrast) / slope, 1 + contrast) : 0
         let record = effect_caustics(
             across: across, down: down, phase: turns + Float(offset) * SIMD4(1, 1.37, 2.83, 5.51), distance: reach, focusing: focus, turbulence: turbulence, dispersion: dispersion, seed: seed)
-        return EffectDraw(record, colors: [tint.displayP3(in: frame.context)], reach: .square(distance))
+        return EffectDraw(record, palette: [tint.resolved(in: frame.context)], reach: .square(distance))
     }
 }

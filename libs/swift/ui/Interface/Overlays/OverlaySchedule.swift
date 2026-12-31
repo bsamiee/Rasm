@@ -62,11 +62,20 @@ extension OverlaySchedule {
         var animated = true
         fileprivate(set) var position: UInt64 = 0
         fileprivate(set) var eligibleAt: Duration = .zero
+        fileprivate var isReadingHeld = false
+        fileprivate var awaitsAnnouncement: Bool
+        fileprivate var holdsAutomaticTimeout: Bool?
 
-        init(id: Overlay.Presentation.ID = Overlay.Presentation.ID(), _ overlay: Overlay, replaces: Overlay.Presentation.ID? = nil, parent: Overlay.Presentation.ID? = nil, animated: Bool = true) {
+        init(
+            id: Overlay.Presentation.ID = Overlay.Presentation.ID(), _ overlay: Overlay, replaces: Overlay.Presentation.ID? = nil, parent: Overlay.Presentation.ID? = nil, animated: Bool = true,
+            announces: Bool = false, holdsAutomaticTimeout: Bool? = nil
+        ) {
             (self.id, self.overlay, self.replaces, self.parent, self.animated) = (id, overlay, replaces, parent, animated)
+            (awaitsAnnouncement, self.holdsAutomaticTimeout) = (announces || overlay.announcement != nil, holdsAutomaticTimeout)
             fullTime = overlay.timeout
         }
+
+        fileprivate mutating func holdTimeout(_ isHeld: Bool?) { holdsAutomaticTimeout = isHeld.flatMap { isHeld in holdsAutomaticTimeout.map { _ in isHeld } } }
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 
@@ -117,12 +126,10 @@ extension OverlaySchedule {
         fileprivate struct Presence: Equatable {
             var isPresented = false
             var isHovered = false
-            var isReadingHeld = false
             var isEscapeArmed = false
             var closing: DismissReason?
             var closesAnimated = true
             var budget: Budget?
-            var announcement: AttributedString?
         }
 
         fileprivate struct Departure: Equatable {
@@ -141,12 +148,13 @@ extension OverlaySchedule {
 
         fileprivate(set) var request: Request
         let slot: Tagged<Slot, UUID>
+        let panel: Overlay.Presentation.ID
         fileprivate var stage: Stage
         fileprivate var exposure: Exposure?
 
-        fileprivate init(_ request: Request, slot: Tagged<Slot, UUID>) {
-            (self.request, self.slot) = (request, slot)
-            stage = .live(Presence(budget: request.overlay.timeout.map(Budget.paused), announcement: request.overlay.announcement))
+        fileprivate init(_ request: Request, slot: Tagged<Slot, UUID>, panel: Overlay.Presentation.ID) {
+            (self.request, self.slot, self.panel) = (request, slot, panel)
+            stage = .live(Presence(budget: request.overlay.timeout.map(Budget.paused)))
         }
 
         var id: Overlay.Presentation.ID { request.id }
@@ -181,7 +189,7 @@ extension OverlaySchedule {
 
     fileprivate enum Group: Hashable {
         case window(Overlay.Band, UnitPoint)
-        case lane(Overlay.Lane.ID)
+        case inline(Overlay.Lane.ID)
         case panel(Overlay.Presentation.ID)
     }
 }
@@ -198,6 +206,7 @@ extension OverlaySchedule {
         case exposed(Overlay.Presentation.ID, Exposure)
         case hovered(Overlay.Presentation.ID, Bool)
         case readingHeld(Overlay.Presentation.ID, Bool)
+        case automaticTimeoutHeld(Overlay.Presentation.ID, Bool?)
         case renewed(Overlay.Presentation.ID)
         case escape(Overlay.Presentation.ID?)
         case disarm(Overlay.Presentation.ID)
@@ -216,7 +225,7 @@ extension OverlaySchedule {
 
     enum Effect: Hashable, Sendable {
         case confirmClose(Overlay.Presentation.ID, DismissReason)
-        case announce(AttributedString)
+        case announce(Overlay.Presentation.ID)
         case announceEscape
         case publish(Overlay.Event)
     }
@@ -228,14 +237,12 @@ extension OverlaySchedule {
 
 extension OverlaySchedule {
     var acceptsInput: Bool { host.exposure.acceptsInput }
-    var modal: Entry? { frontmost { $0.isLive && $0.overlay.interaction.isModal } }
+    var modal: Entry? { modal(uncovering: nil) }
     var backdropOwner: Entry? { modal ?? frontmost { $0.isLive && $0.overlay.interaction.backdrop != nil } ?? frontmost { $0.overlay.interaction.backdrop != nil } }
     var topInteractive: Entry? {
         let modal = modal?.id
         return frontmost { $0.isLive && $0.overlay.interaction.acceptsInput && !isBlocked($0.id, by: modal) }
     }
-
-    var ordered: [Entry] { entries.enumerated().sorted { first, second in depth(first) < depth(second) }.map(\.element) }
 
     var deadline: Duration? {
         let readings = entries.lazy.compactMap { $0.presence?.budget?.running }
@@ -255,12 +262,9 @@ extension OverlaySchedule {
         modal.map { modal in id != modal && entries[id: id].map { descends($0.request, from: modal) } != true } ?? false
     }
 
-    private func depth(_ item: (offset: Int, element: Entry)) -> (Overlay.Band, UInt64, Int) { (configured(item.element.overlay.lane).band, item.element.request.position, item.offset) }
+    func modal(uncovering covered: Overlay.Presentation.ID?) -> Entry? { frontmost { $0.isLive && $0.overlay.interaction.isModal && $0.id != covered } }
 
-    private func frontmost(where includes: @escaping (Entry) -> Bool) -> Entry? {
-        let candidates = entries.enumerated().lazy.filter { host.isAttached && $0.element.request.isInWindow && includes($0.element) }
-        return candidates.max { first, second in depth(first) < depth(second) }?.element
-    }
+    private func frontmost(where includes: (Entry) -> Bool) -> Entry? { host.isAttached ? entries.last { $0.request.isInWindow && includes($0) } : nil }
 
     private func descends(_ request: Request, from owner: Overlay.Presentation.ID) -> Bool {
         sequence(first: request) { $0.parent.flatMap { entries[id: $0]?.request } }.contains { $0.parent == owner }
@@ -280,11 +284,19 @@ extension OverlaySchedule {
 
     func sharesPanel(_ entry: Entry) -> Bool { !entry.request.isInWindow && configured(entry.overlay.lane).panels == .shared }
 
+    private func panel(for request: Request) -> Overlay.Presentation.ID {
+        let shares = !request.isInWindow && configured(request.overlay.lane).panels == .shared
+        let peer = entries.first { entry in
+            shares && entry.request.route == request.route && entry.overlay.placement == request.overlay.placement && entry.overlay.interaction.acceptsInput == request.overlay.interaction.acceptsInput
+        }
+        return peer?.panel ?? request.id
+    }
+
     private func group(of entry: Entry) -> Group {
         switch entry.overlay.placement {
         case .window(let point): .window(configured(entry.overlay.lane).band, point)
-        case .inline: .lane(entry.overlay.lane.id)
-        case .panel: sharesPanel(entry) ? .lane(entry.overlay.lane.id) : .panel(entry.id)
+        case .inline: .inline(entry.overlay.lane.id)
+        case .panel: .panel(entry.panel)
         }
     }
 
@@ -318,11 +330,9 @@ extension OverlaySchedule {
         time = max(time, now)
         let (top, accepted) = (topInteractive?.id, acceptsInput)
         let effects = apply(input) + settle()
-        switch top {
-        case let id? where topInteractive?.id != id || (accepted && !acceptsInput): entries[id: id]?.presence?.isEscapeArmed = false
-        default: break
-        }
-        return effects
+        let isReached = topInteractive?.id == top && (!accepted || acceptsInput)
+        let armed = top.flatMap { isReached ? nil : $0 }
+        return effects + (armed.map { disarm($0) } ?? [])
     }
 
     private mutating func apply(_ input: Input) -> [Effect] {
@@ -342,7 +352,12 @@ extension OverlaySchedule {
             entries[id: id]?.presence?.isHovered = isHovered
             return []
         case .readingHeld(let id, let isHeld):
-            entries[id: id]?.presence?.isReadingHeld = isHeld
+            entries[id: id]?.request.isReadingHeld = isHeld
+            waiting[id: id]?.isReadingHeld = isHeld
+            return []
+        case .automaticTimeoutHeld(let id, let isHeld):
+            entries[id: id]?.request.holdTimeout(isHeld)
+            waiting[id: id]?.holdTimeout(isHeld)
             return []
         case .renewed(let id):
             let fullTime = entries[id: id]?.request.fullTime ?? waiting[id: id]?.fullTime
@@ -381,6 +396,7 @@ extension OverlaySchedule {
             entries.ids.forEach { id in
                 entries[id: id]?.exposure = nil
                 entries[id: id]?.presence?.isEscapeArmed = false
+                entries[id: id]?.request.holdTimeout(true)
             }
             return [.publish(.detached)]
         case (true, true), (false, false): return []
@@ -389,7 +405,7 @@ extension OverlaySchedule {
 
     private mutating func reserve(_ reservation: Overlay.Reservation) -> [Effect] {
         reservations.updateOrAppend(reservation)
-        let outranked = ordered.filter { $0.overlay.lane.id == reservation.lane.id && $0.overlay.priority < reservation.priority }
+        let outranked = entries.filter { $0.overlay.lane.id == reservation.lane.id && $0.overlay.priority < reservation.priority }
         return outranked.flatMap { depart($0.id, by: .init(reason: .replaced, animated: true)) } + [.publish(.reserved(reservation))]
     }
 
@@ -398,7 +414,7 @@ extension OverlaySchedule {
     private mutating func dismissAll(_ reach: Overlay.Reach, in lane: Overlay.Lane.ID?, animated: Bool) -> [Effect] {
         let includes = { (request: Request) in lane.map { $0 == request.overlay.lane.id } ?? true }
         switch reach {
-        case .frontmost: return ordered.last { $0.isLive && includes($0.request) }.map { dismiss($0.id, reason: .programmatic, animated: animated) } ?? []
+        case .frontmost: return entries.last { $0.isLive && includes($0.request) }.map { dismiss($0.id, reason: .programmatic, animated: animated) } ?? []
         case .presented, .everything:
             let queued = reach == .everything ? waiting.filter(includes).ids : []
             let shown = entries.filter { (reach == .everything || $0.isLive) && includes($0.request) }.ids
@@ -503,7 +519,6 @@ extension OverlaySchedule {
             let abandoned = abandonReplacement(of: entry)
             releaseSlot(of: entry.request, isRefilled: departure.isRefilled) { $0.entries[id: id]?.stage = .leaving(departure) }
             entries[id: id]?.request.overlay.timeout = entry.presence?.budget?.remaining(at: time)
-            entries[id: id]?.request.overlay.announcement = entry.presence?.announcement
             return orphaned + abandoned
         default: return []
         }
@@ -543,7 +558,7 @@ extension OverlaySchedule {
         refills[route] = refills[route] ?? (opens && !isRefilled && lane.refillDelay > .zero && awaitsVacancy(in: route) ? Budget.paused(lane.refillDelay).switched(on: admits(route), at: time) : nil)
     }
 
-    private var requests: [Request] { Array(chain(waiting, ordered.reversed().map(\.request))) }
+    private var requests: [Request] { Array(chain(waiting, entries.reversed().map(\.request))) }
 
     private mutating func invalidate() -> [Effect] {
         (host, isInvalidated) = (Host(), true)
@@ -610,11 +625,19 @@ extension OverlaySchedule {
     }
 
     private mutating func present(_ request: Request, in slot: Tagged<Slot, UUID>) {
+        var admitted = request
+        admitted.holdTimeout(true)
         waiting.remove(id: request.id)
-        entries.append(Entry(request, slot: slot))
+        entries.append(Entry(admitted, slot: slot, panel: panel(for: request)))
+    }
+
+    private mutating func arrange() {
+        let ranked = entries.enumerated().map { offset, entry in (entry: entry, rank: (configured(entry.overlay.lane).band, entry.request.position, offset)) }
+        entries = IdentifiedArray(uniqueElements: ranked.sorted { first, second in first.rank < second.rank }.map(\.entry))
     }
 
     private mutating func read() -> [Effect] {
+        arrange()
         let modal = modal?.id
         let live = entries.compactMap { entry in
             entry.presence.map { current in
@@ -624,16 +647,18 @@ extension OverlaySchedule {
                 return (entry, presence, exposure, group(of: entry))
             }
         }
-        let held = Set(live.compactMap { _, presence, _, group in presence.isHovered || presence.isReadingHeld ? group : nil })
-        let decks = Dictionary(grouping: ordered.filter { $0.isLive && configured($0.overlay.lane).arrangement.deck != nil }) { group(of: $0) }
+        let held = Set(live.compactMap { entry, presence, _, group in presence.isHovered || entry.request.isReadingHeld ? group : nil })
+        let decks = Dictionary(grouping: entries.filter { $0.isLive && configured($0.overlay.lane).arrangement.deck != nil }) { group(of: $0) }
         let covered = Set(decks.values.lazy.flatMap { $0.dropLast() }.map(\.id))
         return live.compactMap { entry, current, exposure, group -> Effect? in
             let isReadable = exposure.isReadable && (exposure.acceptsInput || !entry.overlay.interaction.acceptsInput) && !host.isSuspended && entry.phase == .presented
+            let isSpent = isReadable && !held.contains(group) && !covered.contains(entry.id) && entry.request.holdsAutomaticTimeout != true
+            let isAnnounced = isReadable && entry.request.awaitsAnnouncement
             var presence = current
-            presence.budget = current.budget?.switched(on: isReadable && !held.contains(group) && !covered.contains(entry.id), at: time)
-            let announcement = isReadable ? presence.announcement.take() : nil
+            presence.budget = current.budget?.switched(on: isSpent, at: time)
             entries[id: entry.id]?.presence = presence
-            return announcement.map(Effect.announce)
+            entries[id: entry.id]?.request.awaitsAnnouncement = entry.request.awaitsAnnouncement && !isAnnounced
+            return isAnnounced ? .announce(entry.id) : nil
         }
     }
 }

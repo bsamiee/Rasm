@@ -1,54 +1,76 @@
 internal import Encoding
 internal import Foundation
+internal import Logging
 internal import Observation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@Observable final class AccountModel: Identifiable, Codable {
-    private enum CodingKeys: CodingKey { case signIn, usage, usageIsStale }
-
-    nonisolated let id: UUID
-    private(set) var account: Account
-    private(set) var usage: AccountUsage?
-    private(set) var usageIsStale: Bool
+nonisolated struct AccountRecord: Equatable, Identifiable, Sendable {
+    var account: Account
+    var usage: AccountUsage?
+    var usageIsStale = false
     var signIn: SignInCause?
+
+    var id: UUID { account.id }
+    var provider: Provider { account.provider }
+
+    var knownSignInExpiry: Date? { (signIn == nil ? usage?.signInExpiresAt : nil).flatMap { expiry in expiry.timeIntervalSinceReferenceDate.isFinite ? expiry : nil } }
+}
+
+nonisolated extension AccountRecord: Codable {
+    private enum CodingKeys: CodingKey { case id, provider, signIn, usage, usageIsStale }
+
+    init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
+        let isStale = try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false
+        self = try Self(
+            account: Account(id: fields.decode(UUID.self, forKey: .id), provider: fields.decode(Provider.self, forKey: .provider), identity: AccountIdentity(from: decoder)),
+            usage: fields.decodeIfPresent(AccountUsage.Reported<AccountUsage>.self, forKey: .usage)?.value, usageIsStale: isStale || signIn != nil, signIn: signIn)
+    }
+
+    func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try account.identity.encode(to: encoder)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(provider, forKey: .provider)
+        try fields.encodeIfPresent(signIn, forKey: .signIn)
+        try fields.encodeIfPresent(usage, forKey: .usage)
+        try fields.encodeIfPresent(usage != nil && usageIsStale ? true : nil, forKey: .usageIsStale)
+    }
+}
+
+@dynamicMemberLookup @Observable final class AccountModel: Identifiable {
+    nonisolated let id: UUID
+    var record: AccountRecord
     var isActive = false
     var running: AccountOperation.Run?
-    var failure: FailureRecord? { switchFailure ?? lastFailure }
     var switchFailure: FailureRecord?
     var lastFailure: FailureRecord?
     @ObservationIgnored private var usageReadAt: Date?
 
-    init(_ account: Account, usage: AccountUsage? = nil, isStale: Bool = false, signIn: SignInCause? = nil) {
-        (id, self.account, self.usage, usageIsStale, self.signIn) = (account.id, account, usage, isStale, signIn)
-    }
+    init(_ record: AccountRecord) { (id, self.record) = (record.id, record) }
 
-    convenience init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
-        let isStale = try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false
-        try self.init(Account(from: decoder), usage: fields.decodeIfPresent(AccountUsage.Reported<AccountUsage>.self, forKey: .usage)?.value, isStale: isStale || signIn != nil, signIn: signIn)
-    }
+    subscript<Value>(dynamicMember field: KeyPath<AccountRecord, Value>) -> Value { record[keyPath: field] }
 
-    var provider: Provider { account.provider }
+    var failure: FailureRecord? { switchFailure ?? lastFailure }
     var loginStore: LoginStore { isActive ? .active : .saved(id) }
-    func isConnected(at now: Date) -> Bool { signInPresentation(at: now).cause == nil }
-    var acceptsOperation: Bool { running == nil || running?.kind == .refresh }
-    func canActivate(at now: Date) -> Bool { isConnected(at: now) && acceptsOperation && !isActive }
+    var refresh: AccountOperation.Run? { running.flatMap { run in run.kind == .refresh ? run : nil } }
+    var acceptsOperation: Bool { running == nil || refresh != nil }
 
-    var knownSignInExpiry: Date? { (signIn == nil ? usage?.signInExpiresAt : nil).flatMap { expiry in expiry.timeIntervalSinceReferenceDate.isFinite ? expiry : nil } }
+    func isConnected(at now: Date) -> Bool { signInPresentation(at: now).cause == nil }
 
     func signInPresentation(at now: Date) -> (cause: SignInCause?, expiresAt: Date?) {
-        switch knownSignInExpiry {
+        switch record.knownSignInExpiry {
         case let expiry? where expiry <= now: (.expired(expiry), nil)
-        case let expiry: (signIn, expiry)
+        case let expiry: (record.signIn, expiry)
         }
     }
 
     func update(_ current: AccountIdentity) throws(AccountError) {
-        switch account.identity.enriched(by: current) {
-        case let enriched?: account.identity = enriched
-        case nil: throw AccountError.activeAccountChanged(provider)
+        switch record.account.identity.enriched(by: current) {
+        case let enriched?: record.account.identity = enriched
+        case nil: throw AccountError.activeAccountChanged(record.provider)
         }
     }
 
@@ -56,30 +78,33 @@ internal import Observation
 
     // --- [USAGE]
 
-    func recordUsage(_ reading: AccountUsage, at now: Date) { (usage, usageIsStale, usageReadAt) = (reading.retainingWindows(from: usage), false, now) }
+    func recordUsage(_ reading: AccountUsage, at now: Date) {
+        (record.usage, record.usageIsStale) = (reading.retainingWindows(from: record.usage), false)
+        usageReadAt = now
+    }
 
     func recordRefusedUsage(_ failure: AccountError, at now: Date) -> AccountError {
         usageReadAt = now
         switch failure {
         case .usageUnavailable(let provider, let blocks, let spend) where !blocks.isEmpty || spend != nil:
-            usage = (usage ?? AccountUsage(observedAt: now)).updating(blocks: blocks, unlimitedSpend: spend)
+            record.usage = (record.usage ?? AccountUsage(observedAt: now)).updating(blocks: blocks, unlimitedSpend: spend)
             return .usageUnavailable(provider)
         default: return failure
         }
     }
 
-    func confirmUsage(_ isCurrent: Bool) { usageIsStale = usageIsStale || !isCurrent }
+    func confirmUsage(_ isCurrent: Bool) { record.usageIsStale = record.usageIsStale || !isCurrent }
 
     func recordSignIn() {
         (lastFailure, switchFailure, usageReadAt) = (nil, nil, nil)
-        usage?.signInExpiresAt = nil
-        usageIsStale = true
+        record.usage?.signInExpiresAt = nil
+        record.usageIsStale = true
     }
 
-    func currentUsage(at now: Date) -> AccountUsage? { !usageIsStale && isConnected(at: now) ? usage : nil }
+    func currentUsage(at now: Date) -> AccountUsage? { !record.usageIsStale && isConnected(at: now) ? record.usage : nil }
 
     var pendingUsage: (reset: Date?, retry: Date?) {
-        let reset = usage?.nextReset(after: usageReadAt)
+        let reset = record.usage?.nextReset(after: usageReadAt)
         switch (lastFailure, usageReadAt) {
         case (let failure?, let read?) where failure.operation == .refresh:
             let spacing = RefreshSchedule.spacing
@@ -93,22 +118,12 @@ internal import Observation
 
     func needsUsage(at now: Date, spacing: Duration = RefreshSchedule.spacing.inactive) -> Bool {
         running == nil
-            && (usageReadAt ?? usage?.observedAt).map { read in
+            && (usageReadAt ?? record.usage?.observedAt).map { read in
                 let pending = pendingUsage
                 let regular = read.addingTimeInterval((isActive ? RefreshSchedule.spacing.active : spacing) / .seconds(1))
                 let due = pending.retry ?? min(regular, pending.reset ?? regular)
                 return now < read || now >= due
             } ?? true
-    }
-
-    // --- [ENCODING]
-
-    func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try account.encode(to: encoder)
-        try fields.encodeIfPresent(signIn, forKey: .signIn)
-        try fields.encodeIfPresent(usage, forKey: .usage)
-        try fields.encodeIfPresent(usage != nil && usageIsStale ? true : nil, forKey: .usageIsStale)
     }
 }
 
@@ -130,5 +145,11 @@ struct FailureRecord {
 
     var isConfirmed: Bool { repeats >= confirming }
 
-    var isNews: Bool { repeats == confirming }
+    var level: Logger.Level {
+        switch repeats {
+        case ..<confirming: .info
+        case confirming: .error
+        default: .debug
+        }
+    }
 }

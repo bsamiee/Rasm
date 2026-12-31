@@ -1,5 +1,4 @@
 internal import Algorithms
-public import CoreGraphics
 internal import Encoding
 internal import MemberwiseInit
 public import OrderedCollections
@@ -67,14 +66,14 @@ public enum ContainerArrangement: RawRepresentable, Hashable, Codable, Sendable 
         }
     }
 
-    fileprivate var tiledAxis: LayoutAxis? {
+    var tiledAxis: LayoutAxis? {
         switch style?.kind {
         case nil, .tiles: axis
         case .accordion, .tabbed, .stacked: nil
         }
     }
 
-    fileprivate func steps(toward direction: Direction, includingTabs: Bool) -> Bool {
+    func steps(toward direction: Direction, includingTabs: Bool) -> Bool {
         switch style?.kind {
         case nil, .tiles, .accordion: axis == direction.axis
         case .tabbed: includingTabs && axis == direction.axis
@@ -121,55 +120,6 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
         }
     }
 
-    public struct Divider: Hashable, Sendable {
-        public let axis: LayoutAxis
-        fileprivate let before: TilePlacement<WindowID>
-        fileprivate let after: TilePlacement<WindowID>
-
-        public var position: Double {
-            let edges = axis.lanes.edges
-            return Double(before.bounds[keyPath: edges.far.coordinate] + after.bounds[keyPath: edges.near.coordinate]) / 2
-        }
-
-        public func edge(for id: WindowID) -> Direction? {
-            switch (before.node.contains(id), after.node.contains(id)) {
-            case (true, false): axis.lanes.edges.far
-            case (false, true): axis.lanes.edges.near
-            case (_, _): nil
-            }
-        }
-
-        fileprivate func distance(to point: CGPoint?, for window: WindowID?, touching edge: Direction?, windowFrame: CGRect?) -> Double? {
-            let (near, far) = axis.lanes.edges
-            switch (window, edge) {
-            case (_, let edge?) where edge.axis != axis: return nil
-            case (nil, _): return point.map { abs(Double($0.applying(far.outward).x) - position) } ?? 0
-            case (let id?, _):
-                let border: (side: Direction, frame: CGRect)? =
-                    switch (before.frame(of: id, touching: far), after.frame(of: id, touching: near)) {
-                    case (let frame?, nil) where edge == nil || edge == far: (far, frame)
-                    case (nil, let frame?) where edge == nil || edge == near: (near, frame)
-                    default: nil
-                    }
-                return border.map { side, projected in
-                    let span = (windowFrame ?? projected).facing(side)
-                    return point.map { point in
-                        let cursor = point.applying(side.outward)
-                        return Double(max(abs(cursor.x - span.maxX), span.minY - cursor.y, cursor.y - span.maxY))
-                    } ?? 0
-                }
-            }
-        }
-
-        func ratio(movingTo point: CGPoint, from origin: CGPoint) -> Double {
-            let forward = axis.lanes.edges.far
-            let (leading, trailing) = (before.bounds.facing(forward).width, after.bounds.facing(forward).width)
-            let travel = point.applying(forward.outward).x - origin.applying(forward.outward).x
-            let least = (min(leading, before.minimum[keyPath: axis.lanes.length]), min(trailing, after.minimum[keyPath: axis.lanes.length]))
-            return Double(min(max(least.0, leading + travel), leading + trailing - least.1) / (leading + trailing))
-        }
-    }
-
     case stack(TileStack<WindowID>)
     case container(Container)
 
@@ -179,8 +129,6 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     }
 
     static func splitRatio(_ ratio: Double) -> Double { min(max(ratio, 0.01), 0.99) }
-
-    // --- [LOOKUPS]
 
     public var windowIDs: [WindowID] {
         switch self {
@@ -222,12 +170,14 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     public func contains(_ id: WindowID) -> Bool { stack(holding: id) != nil }
 
+    // --- [NAVIGATION]
+
     public func neighbor(of id: WindowID, toward direction: Direction, includingTabs: Bool = true) -> WindowID? {
         switch self {
         case .stack: nil
         case .container(let container):
             container.children.firstIndex { child in child.node.contains(id) }.flatMap { index in
-                let next = container.arrangement.steps(toward: direction, includingTabs: includingTabs) ? index + direction.step.dx + direction.step.dy : -1
+                let next = container.arrangement.steps(toward: direction, includingTabs: includingTabs) ? index + direction.sign : -1
                 return container.children[index].node.neighbor(of: id, toward: direction, includingTabs: includingTabs) ?? container.children.element(at: next)?.node.entered(toward: direction)
             }
         }
@@ -236,60 +186,42 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
     private func entered(toward direction: Direction) -> WindowID? {
         switch self {
         case .container(let container) where container.arrangement.tiledAxis == direction.axis:
-            (direction == direction.axis.lanes.edges.far ? container.children.first : container.children.last)?.node.entered(toward: direction)
+            (direction.sign > 0 ? container.children.first : container.children.last)?.node.entered(toward: direction)
         case .container, .stack: activeWindow
         }
     }
 
-    // --- [LAYOUT]
-
-    public func frames(in bounds: CGRect, gap: Double = 0, accordionOffset: Double = 24, minimumSize: CGSize = .zero) -> [WindowID: CGRect] {
-        let placements = TilePlacement(self, window: minimumSize, gap: gap).filling(bounds, gap: gap, accordionOffset: accordionOffset).all
-        let frames = placements.lazy.flatMap { placement in placement.members.map { id in (id, placement.bounds) } }
-        return Dictionary(frames) { _, latest in latest }
-    }
-
-    public func divider(
-        at point: CGPoint? = nil, in bounds: CGRect, gap: Double = 0, accordionOffset: Double = 24, minimumSize: CGSize = .zero, tolerance: Double = 12, for window: WindowID? = nil,
-        touching edge: Direction? = nil, windowFrame: CGRect? = nil, reachFraction: Double = 0.1
-    ) -> Divider? {
-        let layout = TilePlacement(self, window: minimumSize, gap: gap).filling(bounds, gap: gap, accordionOffset: accordionOffset)
-        let candidates = layout.all.lazy.filter { placement in window != nil || point.map(placement.bounds.contains) ?? true }.flatMap { placement in
-            let reach = Double(min(placement.bounds.width, placement.bounds.height)) * reachFraction
-            return placement.dividers.compactMap { divider -> (divider: Divider, distance: Double)? in
-                switch divider.distance(to: point, for: window, touching: edge, windowFrame: windowFrame) {
-                case let distance? where distance <= tolerance && (window != nil || distance <= reach): (divider, distance)
-                default: nil
-                }
-            }
-        }
-        let nearest: (divider: Divider, distance: Double)? = candidates.reduce(nil) { best, candidate in (best?.distance ?? .infinity) < candidate.distance ? best : candidate }
-        return nearest?.divider
-    }
-
-    public func requiredSize(perWindow window: CGSize, gap: Double = 0) -> CGSize { TilePlacement(self, window: window, gap: gap).minimum }
-
     // --- [EDITING]
 
-    public func retaining(stackLimit limit: Int = .max, where includes: (WindowID) -> Bool = { _ in true }) -> Self? {
+    public func retaining(stackLimit limit: Int = .max, where includes: (WindowID) -> Bool = { _ in true }) -> Self? { pruned(to: limit, where: includes)?.joined() }
+
+    private func pruned(to limit: Int, where includes: (WindowID) -> Bool) -> Self? {
         switch self {
         case .stack(let stack):
             let retained = TileStack(stack.members.filter(includes).prefix(max(0, limit)), recent: stack.recent.elements)
             return retained.members.isEmpty ? nil : .stack(retained)
-        case .container(let container): return container.retaining { node in node.retaining(stackLimit: limit, where: includes) }
+        case .container(let container):
+            let kept = container.children.indexed().compactMap { index, child in
+                child.node.pruned(to: limit, where: includes).map { node in (distance: abs(index - container.activeIndex), child: Container.Child(node, weight: child.weight)) }
+            }
+            let active = kept.indices.min { first, second in kept[first].distance < kept[second].distance }
+            return kept.count == 1 && container.arrangement.tiledAxis != nil
+                ? kept[0].child.node : active.map { active in .container(Container(container.arrangement, children: kept.map(\.child), activeIndex: active)) }
         }
     }
 
-    func balanced() -> Self { TilePlacement(self, window: CGSize(width: 1, height: 1), gap: 0).balanced }
+    fileprivate func joined() -> Self {
+        switch self {
+        case .stack: self
+        case .container(let container): .container(container.joined())
+        }
+    }
 
     func swapping(_ first: WindowID, with second: WindowID) -> Self {
         let swap = { (id: WindowID) in id == first ? second : id == second ? first : id }
         return switch self {
         case .stack(let stack): .stack(TileStack(stack.members.map(swap), recent: stack.recent.map(swap)))
-        case .container(let container):
-            .container(
-                Container(
-                    container.arrangement, children: container.children.map { child in .init(child.node.swapping(first, with: second), weight: child.weight) }, activeIndex: container.activeIndex))
+        case .container(let container): container.rebuilt { _, child in .init(child.node.swapping(first, with: second), weight: child.weight) }
         }
     }
 
@@ -314,116 +246,93 @@ public enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     // --- [DIVIDERS]
 
-    func ratio(of divider: Divider) -> Double? {
+    func resizing(_ divider: Divider, to ratio: Double) -> Self {
+        reweighed(Dictionary(uniqueKeysWithValues: edits(of: divider, to: ratio).map { edit in (edit.path, edit.edited) }))
+    }
+
+    func restoring(_ divider: Divider, from original: Self) -> Self {
+        let current = edits(of: divider, to: 0.5)
+        let stored = Dictionary(uniqueKeysWithValues: original.edits(of: divider, to: 0.5).map { edit in (edit.path, edit.stored) })
+        return current.isEmpty || current.contains { edit in stored[edit.path] == nil } ? self : reweighed(stored)
+    }
+
+    private func edits(of divider: Divider, to ratio: Double, at path: [Int] = []) -> [(path: [Int], stored: Double, edited: Double)] {
         switch self {
-        case .stack: nil
+        case .stack: return []
         case .container(let container):
-            switch container.sides(of: divider) {
-            case (let before, let after)? where before == after: container.children[before].node.ratio(of: divider)
-            case (let before, let after)? where before < after && container.arrangement.tiledAxis == divider.axis:
-                container.children[before].weight / (container.children[before].weight + container.children[after].weight)
-            case .some, nil: nil
+            let children = container.children
+            switch (container.index(holding: divider.before), container.index(holding: divider.after)) {
+            case (let before?, let after?) where before == after: return children[before].node.edits(of: divider, to: ratio, at: path + [before])
+            case (let before?, let after?) where before < after && container.arrangement.tiledAxis == divider.axis:
+                let unit = (children[before].weight + children[after].weight).isFinite ? 1 : 0.25
+                let (leading, trailing) = (children[before].weight * unit, children[after].weight * unit)
+                let held = leading * children[before].node.share(of: divider.before, among: divider.members)
+                let change = (held + trailing * children[after].node.share(of: divider.after, among: divider.members)) * ratio - held
+                let changes = [before: change, after: -change]
+                let edited = children.indexed().filter { index, _ in unit < 1 || changes[index] != nil }.map { index, child in
+                    (path: path + [index], stored: child.weight, edited: child.weight * unit + (changes[index] ?? 0))
+                }
+                return edited + children[before].node.growing(divider.before, by: change / leading, among: divider.members, at: path + [before])
+                    + children[after].node.growing(divider.after, by: -change / trailing, among: divider.members, at: path + [after])
+            case (_, _): return []
             }
         }
     }
 
-    func resizing(_ divider: Divider, to ratio: Double) -> Self {
+    private func share(of side: Set<WindowID>, among members: Set<WindowID>) -> Double {
         switch self {
-        case .stack: return self
+        case .container(let container) where members.intersection(windowIDs) != side:
+            container.index(holding: side).map { held in container.shares(among: members)[held] * container.children[held].node.share(of: side, among: members) } ?? 1
+        case .container, .stack: 1
+        }
+    }
+
+    private func growing(_ side: Set<WindowID>, by change: Double, among members: Set<WindowID>, at path: [Int]) -> [(path: [Int], stored: Double, edited: Double)] {
+        switch self {
+        case .container(let container) where members.intersection(windowIDs) != side:
+            let shares = container.shares(among: members)
+            return container.index(holding: side).map { held in
+                container.children.indexed().filter { index, _ in shares[index] > 0 }.map { index, child in
+                    (path: path + [index], stored: child.weight, edited: child.weight * (index == held ? 1 + change / shares[held] : 1) / (1 + change))
+                } + container.children[held].node.growing(side, by: change / shares[held], among: members, at: path + [held])
+            } ?? []
+        case .container, .stack: return []
+        }
+    }
+
+    private func reweighed(_ weights: [[Int]: Double], at path: [Int] = []) -> Self {
+        switch self {
+        case .stack: self
         case .container(let container):
-            switch container.sides(of: divider) {
-            case (let before, let after)? where before == after: return .container(container.replacing(before, with: container.children[before].node.resizing(divider, to: ratio)))
-            case (let before, let after)? where before < after && container.arrangement.tiledAxis == divider.axis:
-                let total = container.children[before].weight + container.children[after].weight
-                var children = container.children
-                children[before] = .init(children[before].node, weight: total * ratio)
-                children[after] = .init(children[after].node, weight: total * (1 - ratio))
-                return .container(Container(container.arrangement, children: children, activeIndex: container.activeIndex))
-            case .some, nil: return self
+            container.rebuilt { index, child in
+                .init(child.node.reweighed(weights, at: path + [index]), weight: weights[path + [index]].map { weight in max(.leastNormalMagnitude, weight) } ?? child.weight)
             }
         }
     }
 }
 
-extension TileStack: Codable where WindowID: Codable {}
 extension TilingNode: Codable where WindowID: Codable {}
-extension TilingNode.Container: Codable where WindowID: Codable {}
-extension TilingNode.Container.Child: Codable where WindowID: Codable {}
 
-private struct TilePlacement<WindowID: Hashable & Sendable>: Hashable, Sendable {
-    let node: TilingNode<WindowID>
-    let minimum: CGSize
-    private(set) var bounds = CGRect.zero
-    private(set) var children: [Self]
-
-    init(_ node: TilingNode<WindowID>, window: CGSize, gap: Double) {
-        self.node = node
-        switch node {
-        case .stack: (minimum, children) = (window, [])
-        case .container(let container):
-            let measured = container.children.map { child in Self(child.node, window: window, gap: gap) }
-            let extent = { (axis: LayoutAxis) -> CGFloat in
-                let lengths = measured.lazy.map { child in child.minimum[keyPath: axis.lanes.length] }
-                return container.arrangement.tiledAxis == axis ? lengths.reduce(CGFloat(max(0, gap)) * CGFloat(max(0, lengths.count - 1)), +) : lengths.max() ?? 0
-            }
-            (minimum, children) = (CGSize(width: extent(.horizontal), height: extent(.vertical)), measured)
-        }
+extension TileStack: Codable where WindowID: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(fields.decode([WindowID].self, forKey: .members), recent: fields.decode(forKey: .recent))
     }
+}
 
-    var all: some Sequence<Self> {
-        sequence(state: [self]) { pending in
-            pending.popLast().map { placement in
-                pending.append(contentsOf: placement.children.reversed())
-                return placement
-            }
-        }
+extension TilingNode.Container: Codable where WindowID: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let children = try fields.decode([Child].self, forKey: .children)
+        try DecodingError.require(!children.isEmpty, .dataCorruptedError(forKey: .children, in: fields, debugDescription: "A container needs a child"))
+        try self.init(fields.decode(forKey: .arrangement), children: children, activeIndex: fields.decode(forKey: .activeIndex))
     }
+}
 
-    var members: OrderedSet<WindowID> {
-        switch node {
-        case .stack(let stack) where !bounds.isEmpty: stack.members
-        case .stack, .container: []
-        }
-    }
-
-    func frame(of id: WindowID, touching edge: Direction) -> CGRect? {
-        let visible = children.lazy.filter { !$0.bounds.isEmpty }
-        return switch node {
-        case .stack where members.contains(id): bounds
-        case .stack: nil
-        case .container(let container) where container.arrangement.steps(toward: edge, includingTabs: false):
-            (edge == edge.axis.lanes.edges.far ? visible.last : visible.first)?.frame(of: id, touching: edge)
-        case .container: visible.firstNonNil { child in child.frame(of: id, touching: edge) }
-        }
-    }
-
-    var dividers: [TilingNode<WindowID>.Divider] {
-        switch node {
-        case .stack: []
-        case .container(let container): container.arrangement.tiledAxis.map { axis in children.adjacentPairs().map { before, after in .init(axis: axis, before: before, after: after) } } ?? []
-        }
-    }
-
-    var balanced: TilingNode<WindowID> {
-        switch node {
-        case .stack: node
-        case .container(let container):
-            .container(
-                .init(
-                    container.arrangement, children: children.map { child in .init(child.balanced, weight: child.minimum[keyPath: container.arrangement.axis.lanes.length]) },
-                    activeIndex: container.activeIndex))
-        }
-    }
-
-    consuming func filling(_ bounds: CGRect, gap: Double, accordionOffset: Double) -> Self {
-        let areas: [CGRect] =
-            switch node {
-            case .stack: []
-            case .container(let container): container.areas(in: bounds, gap: gap, accordionOffset: accordionOffset, minima: children.map(\.minimum))
-            }
-        self.bounds = bounds
-        children = zip(children, areas).map { child, area in child.filling(area, gap: gap, accordionOffset: accordionOffset) }
-        return self
+extension TilingNode.Container.Child: Codable where WindowID: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(fields.decode(forKey: .node), weight: fields.decode(forKey: .weight))
     }
 }
 
@@ -445,63 +354,39 @@ extension TilingNode.Container {
     fileprivate func replacing(_ index: Int, with node: TilingNode<WindowID>) -> Self {
         var children = children
         children[index] = Child(node, weight: children[index].weight)
-        let edited = Self(arrangement, children: children, activeIndex: index)
-        return switch node {
-        case .container(let nested) where arrangement.style?.kind == .tiles && nested.arrangement.tiledAxis == arrangement.axis: edited.joined()
-        case .container, .stack: edited
-        }
+        return Self(arrangement, children: children, activeIndex: index).joined()
     }
 
-    fileprivate func sides(of divider: TilingNode<WindowID>.Divider) -> (before: Int, after: Int)? {
-        let side = { (placement: TilePlacement<WindowID>) in placement.node.activeWindow.flatMap { id in children.firstIndex { child in child.node.contains(id) } } }
-        return side(divider.before).flatMap { before in side(divider.after).map { after in (before, after) } }
+    func appending(_ node: TilingNode<WindowID>) -> Self {
+        let largest = children.lazy.map(\.weight).max() ?? 1
+        let mean = children.reduce(0) { total, child in total + child.weight / largest / Double(children.count) }
+        return Self(arrangement, children: children + [Child(node, weight: min(1, mean) * largest)], activeIndex: children.count)
     }
 
-    fileprivate func retaining(_ transform: (TilingNode<WindowID>) -> TilingNode<WindowID>?) -> TilingNode<WindowID>? {
-        let survivors = children.enumerated().compactMap { index, child in transform(child.node).map { node in (index: index, child: Child(node, weight: child.weight)) } }
-        let active = survivors.indices.min { lhs, rhs in abs(survivors[lhs].index - activeIndex) < abs(survivors[rhs].index - activeIndex) } ?? 0
-        switch (survivors.count, arrangement.tiledAxis) {
-        case (0, _): return nil
-        case (1, .some): return survivors[0].child.node
-        case (_, _):
-            let container = Self(arrangement, children: survivors.map(\.child), activeIndex: active)
-            return .container(arrangement.style?.kind == .tiles ? container.joined() : container)
-        }
+    func rebuilt(_ transform: (Int, Child) -> Child) -> TilingNode<WindowID> {
+        .container(Self(arrangement, children: children.indexed().map { index, child in transform(index, child) }, activeIndex: activeIndex))
     }
 
-    private func joined() -> Self {
-        let parts = children.map { child -> Self in
+    fileprivate func index(holding side: Set<WindowID>) -> Int? { children.firstIndex { child in side.isSubset(of: child.node.windowIDs) } }
+
+    fileprivate func shares(among members: Set<WindowID>) -> [Double] { children.map { child in members.isDisjoint(with: child.node.windowIDs) ? 0 : child.weight }.distributing(1) }
+
+    fileprivate func joined() -> Self {
+        var run: [Child] = []
+        let active = append(to: &run, joining: arrangement.style?.kind == .tiles ? arrangement.axis : nil, weights: children.map(\.weight))
+        return Self(arrangement, children: run, activeIndex: active)
+    }
+
+    private func append(to run: inout [Child], joining axis: LayoutAxis?, weights: [Double]) -> Int {
+        let positions = zip(children, weights).map { child, weight -> Int in
             switch child.node {
-            case .container(let nested) where nested.arrangement.tiledAxis == arrangement.axis:
-                let run = nested.joined()
-                let total = run.children.reduce(0) { total, part in total + part.weight }
-                return Self(arrangement, children: run.children.map { part in Child(part.node, weight: child.weight * part.weight / total) }, activeIndex: run.activeIndex)
-            case .container, .stack: return Self(arrangement, children: [child])
+            case .container(let nested) where axis != nil && nested.arrangement.tiledAxis == axis:
+                return nested.append(to: &run, joining: axis, weights: nested.children.map(\.weight).distributing(weight))
+            case .container, .stack:
+                run.append(Child(child.node.joined(), weight: weight))
+                return run.endIndex - 1
             }
         }
-        return Self(arrangement, children: parts.flatMap(\.children), activeIndex: parts.prefix(activeIndex).reduce(0) { total, part in total + part.children.count } + parts[activeIndex].activeIndex)
-    }
-
-    fileprivate func areas(in bounds: CGRect, gap: Double, accordionOffset: Double, minima: [CGSize]) -> [CGRect] {
-        let forward = arrangement.axis.lanes.edges.far
-        let along = bounds.facing(forward)
-        let (length, last) = (Double(along.width), Double(max(0, children.count - 1)))
-        let spacing = min(max(0, gap), length / max(1, last))
-        let strip = min(max(0, accordionOffset), length / max(2, (last + 1) * 2))
-        let least = minima.map { minimum in Double(minimum[keyPath: arrangement.axis.lanes.length]) }
-        let fits = least.reduce(spacing * last, +) <= length
-        let tracks: [(start: Double, length: Double)]? =
-            switch arrangement.style?.kind {
-            case nil, .tiles:
-                zip(children, least).map { child, minimum in SpanConstraint(min: fits ? minimum : 0, weight: child.weight) }.spans(in: length, gap: spacing).stacked(from: along.minX, gap: spacing)
-            case .accordion: children.indices.map { index in index == activeIndex ? length - strip * last : strip }.stacked(from: along.minX)
-            case .tabbed, .stacked: nil
-            }
-        return tracks.map { tracks in
-            tracks.indexed().map { index, track in
-                let end = index == tracks.indices.last ? along.maxX : track.start + track.length
-                return CGRect(x: track.start, y: along.minY, width: max(0, end - track.start), height: along.height).facing(forward)
-            }
-        } ?? children.map { _ in bounds }
+        return positions.element(at: activeIndex) ?? 0
     }
 }

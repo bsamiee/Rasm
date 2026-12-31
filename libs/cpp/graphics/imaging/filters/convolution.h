@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_convolution_rol
     imaging_convolution_role_picture
 } imaging_convolution_role;
 
-typedef enum imaging_convolution_lanes : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_convolution_lanes : uint32_t {
     imaging_convolution_lanes_light MEANING("Light alone, never below 0. Coverage stays that of the picture"),
     imaging_convolution_lanes_all MEANING("All four, of either sign. Coverage spreads by the mean of the three lanes of the spread")
 } imaging_convolution_lanes;

@@ -109,12 +109,14 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
     );
     const [states, read] = yield* Effect.all([Server.use((server) => Stream.runHead(server.states(TargetState.Current))), outline], { concurrency: 'unbounded' });
     const drivers = Array.countBy(Option.toArray(states).flat(), (each) => each.isTarget(watched.instance));
+    const host = yield* target.hostState([watched.instance]);
+    yield* stillLatest;
     return {
         target: watched.instance,
         launched: { ...Struct.pick(opened, ['created', 'replacedOnDisk', 'failed']), ...opened.opened.pipe(Option.bindTo('reply'), Option.getOrUndefined), otherAgents: Number.max(0, drivers - 1) },
         ...activation.pipe(Option.bindTo('activation'), Option.getOrUndefined),
         ...Result.match(read, { onFailure: (failure) => ({ unreadable: [failure] }), onSuccess: ({ tree }) => ({ tree: { ...tree, elements: InterfaceOutline.contentContainers(tree).map((element) => ({ ...element, children: [] })) } }) }),
-        ...(yield* target.hostState([watched.instance])),
+        ...host,
     } satisfies ApplicationsResult;
 }, Effect.scoped);
 
@@ -164,9 +166,14 @@ const close = Effect.fnUntraced(function* ({ application, ...options }: Applicat
 const describe = Effect.fnUntraced(function* (application: string) {
     const [client, maps, handle, { row, listed }] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle, Target.use(({ find }) => find(application))]);
     const instance = TargetState.decodeInstance(application).pipe(Option.bindTo('instance'), Option.getOrUndefined);
-    const [detail, dictionary, mapped, target] = yield* Effect.all(
+    const selected = Effect.filterOrFail(
+        client.installation({ url: row.url }),
+        (fresh) => fresh.url.href === row.url.href && fresh.identifier === row.identifier,
+        () => AutomationError.of({ _tag: 'absent' }, row.name),
+    );
+    const [detail, terms, mapped, target] = yield* Effect.all(
         [
-            Option.isSome(row.appIntents) ? Effect.succeed(Result.succeed(row)) : client.installation({ url: row.url }).pipe(AutomationError.toResult),
+            Option.isSome(row.appIntents) ? Effect.succeed(Result.succeed(row)) : AutomationError.toResult(selected),
             Option.isNone(row.drivenBy) ? client.dictionary({ url: row.url, ...instance }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone,
             maps.read(row.identifier).pipe(AutomationError.toResult),
             handle.get(TargetState.Current),
@@ -175,11 +182,12 @@ const describe = Effect.fnUntraced(function* (application: string) {
     );
     const installation = Result.getOrElse(detail, () => row);
     const instances = Result.getOrElse(listed, () => Instances.empty);
+    const dictionary = Result.isFailure(detail) && AutomationError.hasReason('absent')(detail.failure) ? Option.none() : terms;
     const openCommand = Option.flatMap(Option.flatMap(dictionary, Result.getSuccess), Struct.get('open'));
-    const scripted = Option.contains(row.scriptable, true) ? dictionary : Option.none();
+    const scripted = Option.contains(installation.scriptable, true) ? dictionary : Option.none();
     return {
         ...targetOf(target, instances),
-        installation: { ...row, appIntents: installation.appIntents },
+        installation: { ...row, ...Struct.pick(installation, ['scriptable', 'quarantine', 'appIntents']) },
         ...openCommand.pipe(Option.map(Struct.get('parameters')), Option.bindTo('openParameters'), Option.getOrUndefined),
         maps: mapped.pipe(Result.getOrElse(Record.empty<string, InterfaceMap>), Record.map(Struct.get('coverage'))),
         instances: target.matching(instances, row).matched,

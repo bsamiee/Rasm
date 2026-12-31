@@ -34,14 +34,6 @@ nonisolated extension [Environment.Key: String] {
 }
 
 nonisolated extension URL {
-    func contents() throws(AccountError) -> Data? { try AccountError.catching { try FileError.ifPresent(self) { try Data(contentsOf: self) } } }
-
-    func createDirectory(permissions: FilePermissions? = nil) throws(AccountError) {
-        try AccountError.catching {
-            try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true, attributes: permissions.map { permissions in [.posixPermissions: Int(permissions.rawValue)] })
-        }
-    }
-
     @concurrent func write(_ data: Data, permissions: FilePermissions = .ownerReadWrite) async throws(AccountError) {
         try AccountError.catching { try writeAtomically(data, permissions: permissions) }
     }

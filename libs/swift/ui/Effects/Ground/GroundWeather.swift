@@ -25,9 +25,9 @@ internal import ShadingLayout
         return [.clock, laid, amount.drivers, scene.drivers, storm.drivers]
     }
 
-    private func record(raining share: Double, at time: Double) -> effect_ground_weather_scene {
+    private func record(under storm: shading_weather_storm, at time: Double) -> effect_ground_weather_scene {
         var record = effect_ground_weather_scene()
-        (record.storm, record.time, record.ground, record.light, record.level, record.steps) = (storm.record(raining: share), time, ground, light, level, steps)
+        (record.storm, record.time, record.ground, record.light, record.level, record.steps) = (storm, time, ground, light, level, steps)
         (record.surroundings, record.encoding) = (scene.environment, shading_color_encoding())
         return record
     }
@@ -37,9 +37,9 @@ internal import ShadingLayout
         writing: [effect_ground_weather_role: Pass.Plan.Resource] = [:]
     ) throws(RenderingError) -> Pass.Plan {
         let views = try scene.views(of: size, in: frame)
-        var record = record(raining: share, at: frame.context.time).held
+        var record = record(under: try storm.record(raining: share), at: frame.context.time).held
         (record.view, record.whole, record.shelter) = (views.seen, views.whole, shelter)
-        return unsafe Pass.Plan(effect_ground_weather_plan, record, size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle))
+        return unsafe Pass.Plan(effect_ground_weather_plan, record, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary)
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
@@ -48,16 +48,20 @@ internal import ShadingLayout
             .scene: true, .depth: read.depth, .whole: read.whole, .whole_depth: read.wholeDepth, .normals: normals != nil, .sky: openness != nil, .sunlight: sunlight != nil,
             .cover: amount.follows != nil, .shelter: storm.shelter != nil, .surroundings: read.surroundings
         ]
-        let laid = [normals, openness, sunlight].contains { picture in picture?.source == .content }
+        let laid = [normals, openness, sunlight, storm.shelter?.depth].compactMap(\.self).readsContent
         let isBounded = !scene.readsContent && !laid && amount.follows?.field.readsContent != true
-        return try isBounded ? plan(size: frame.pixels, raining: amount.value, in: frame, reading: .expected(given.filter { _, isRead in isRead }.keys)).reach : .whole
+        return try isBounded ? plan(size: frame.pixels, raining: amount.value, in: frame, reading: .expected(where: given)).reach : .whole
     }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(raining: amount.value, at: frame.context.time).refusals + (amount.follows?.field.refusals ?? []) }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        let own = record(under: shading_weather_storm(), at: frame.context.time).refusals
+        return storm.refusals + own + (amount.follows?.field.refusals ?? [])
+    }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, in: frame, settling: nil, into: &graph) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, settling settled: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) {
+        try storm.admit()
         let (dry, encoding) = try textures.working(in: shading_color_encoding(), of: frame, into: &graph)
         let share = try textures.share(of: amount, in: frame, into: &graph)
         let target = try graph.effectTexture(like: dry, format: .rgba16Float, label: "Effects.GroundWeather")
@@ -67,12 +71,10 @@ internal import ShadingLayout
         let given: [effect_ground_weather_role: (any MTLTexture)?] = [
             .scene: dry, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .cover: share.picture, .shelter: shelter.depth, .surroundings: seen.surroundings
         ]
-        let fields = given.compactMapValues(\.self).merging(laid) { given, _ in given }
-        let written: [effect_ground_weather_role: (any MTLTexture)?] = [.picture: target, .settled: settled]
         let plan = try plan(
-            size: SIMD2(target.width, target.height), raining: share.value, in: frame, under: shelter.view, reading: fields.mapValues { image in .texture(image) },
-            writing: written.compactMapValues { image in image.map { image in .texture(image) } })
-        _ = try graph.encode(plan)
+            size: SIMD2(target.width, target.height), raining: share.value, in: frame, under: shelter.view, reading: .pictures(given.merging(laid) { given, _ in given }),
+            writing: .pictures([.picture: target, .settled: settled]))
+        try graph.encode(plan)
         try textures.present(target, as: encoding, in: frame, into: &graph)
     }
 }

@@ -45,19 +45,18 @@ extension Display {
             ? PaddingInsets(top: policy.outer.top + policy.externalBar, bottom: policy.outer.bottom, left: policy.outer.left + left, right: policy.outer.right + right).insetting(base) : base
     }
 
-    package func measuring(stageManagerWindows windows: [CGRect], minimumThumbnail: Double = 16, last: Double? = nil) -> Self {
+    public func measuring(stageManagerWindows windows: [CGRect], minimumThumbnail: Double = 16, last: Double? = nil) -> Self {
         let bounds = configuration.bounds
-        let thumbnails = windows.filter { window in bounds.contains(window) && min(window.width, window.height) >= minimumThumbnail }
-        let extents = thumbnails.compactMap { window -> Double? in
-            let reach: (near: Double, far: Double) =
-                switch stageManagerEdge {
-                case .right: (bounds.maxX - window.maxX, bounds.maxX - window.minX)
-                case .left, .up, .down, nil: (window.minX - bounds.minX, window.maxX - bounds.minX)
-                }
-            return reach.near < window.width && reach.far <= bounds.width / 4 ? reach.far : nil
-        }
         var measured = self
-        measured.stageManagerExtent = stageManagerEdge.flatMap { _ in extents.max() ?? last }
+        measured.stageManagerExtent = stageManagerEdge.flatMap { edge in
+            let limit = bounds.facing(edge)
+            let extents = windows.lazy.filter { window in window.isFiniteNonEmpty && bounds.contains(window) && min(window.width, window.height) >= minimumThumbnail }.compactMap {
+                window -> Double? in
+                let strip = window.facing(edge)
+                return limit.maxX - strip.maxX < strip.width && limit.maxX - strip.minX <= limit.width / 4 ? limit.maxX - strip.minX : nil
+            }
+            return extents.max() ?? last
+        }
         return measured
     }
 }

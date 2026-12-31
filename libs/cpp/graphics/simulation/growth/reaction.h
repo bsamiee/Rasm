@@ -58,7 +58,7 @@ typedef struct simulation_reaction_leg {
     uint32_t steps;
 } simulation_reaction_leg;
 
-typedef enum simulation_reaction_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_role : uint32_t {
     simulation_reaction_role_state
     MEANING("Amount that forms the marks, the substance beside it, when the front came in seconds and how far it had traveled in meters, kept from one frame to the next"),
     simulation_reaction_role_raised MEANING("Where it starts, from 0 to 1, and in a second value the ground a pulse cannot enter yet"),

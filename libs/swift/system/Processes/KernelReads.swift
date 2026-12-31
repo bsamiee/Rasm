@@ -1,0 +1,68 @@
+internal import Darwin
+internal import Encoding
+internal import Files
+internal import System
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+func checkPOSIX(_ status: Int32) throws(Errno) { try Errno.require(status == 0, Errno(rawValue: status)) }
+
+package func readKernel<Value: BitwiseCopyable, Failure: Error>(_ query: (UnsafeMutableRawBufferPointer) throws(Failure) -> Void) throws(Failure) -> Value {
+    try withUnsafeTemporaryAllocation(byteCount: MemoryLayout<Value>.size, alignment: MemoryLayout<Value>.alignment) { buffer throws(Failure) -> Value in
+        _ = unsafe buffer.initializeMemory(as: UInt8.self, repeating: 0)
+        try unsafe query(buffer)
+        return unsafe buffer.load(as: Value.self)
+    }
+}
+
+func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _: Info.Type = Info.self, argument: UInt64 = 0) throws(Errno) -> Info {
+    try Errno.require(process > 0, .noSuchProcess)
+    return try unsafe readKernel { buffer throws(Errno) in
+        let bytes = try processByteCount { unsafe proc_pidinfo(process, flavor, argument, buffer.baseAddress, Int32(buffer.count)) }
+        try Errno.require(Int(bytes) == buffer.count, bytes == 0 ? .noSuchProcess : .ioError)
+    }
+}
+
+func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
+    try unsafe listKernel(of: proc_fdinfo.self) { buffer, size throws(Errno) in try processByteCount { unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size) } }
+}
+
+func processByteCount(allowingEmpty: Bool = false, _ operation: () -> Int32) throws(Errno) -> Int32 {
+    try fileCall(retryingInterrupts: true) {
+        errno = 0
+        let bytes = operation()
+        return bytes == 0 && errno != 0 && !allowingEmpty ? -1 : bytes
+    }
+}
+
+func controlBytes(_ name: [Int32], into buffer: UnsafeMutableRawPointer?, size: Int32) throws(Errno) -> Int32 {
+    var (name, length) = (name, Int(size))
+    do throws(Errno) {
+        _ = try fileCall(retryingInterrupts: true) {
+            length = Int(size)
+            return unsafe sysctl(&name, u_int(name.count), buffer, &length, nil, 0)
+        }
+        return Int32(clamping: length)
+    } catch where error == .noMemory && size > 0 { return size }
+}
+
+func listKernel<Element>(
+    of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32
+) throws(Errno) -> [Element] {
+    let stride = MemoryLayout<Element>.stride
+    let limit = Int(Int32.max) / stride
+    try Errno.require(capacity <= limit, .overflow)
+    let size = capacity * stride
+    var written = 0
+    let listed = try unsafe [Element](unsafeUninitializedCapacity: capacity) { buffer, count throws(Errno) in
+        written = try unsafe Int(query(buffer.isEmpty ? nil : buffer.baseAddress, Int32(size)))
+        try Errno.require(written >= size || written.isMultiple(of: stride), .ioError)
+        count = written < size ? written / stride : 0
+    }
+    switch written {
+    case ..<size: return listed
+    default:
+        try Errno.require(capacity < limit && written / stride < limit, .overflow)
+        return try unsafe listKernel(of: Element.self, capacity: min(limit, max(written / stride + 1, capacity * 2)), query)
+    }
+}

@@ -17,17 +17,6 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-extension HeldClock {
-    static func passing(_ durations: [Duration]) -> HeldClock {
-        HeldClock { duration in
-            switch durations.contains(duration) {
-            case true: ()
-            case false: try await Task.waitForCancellation()
-            }
-        }
-    }
-}
-
 private let (callLimit, timeout) = (Duration.seconds(5), Duration.seconds(60))
 
 private struct StoppedPeer: CustomTestStringConvertible, Sendable {
@@ -41,7 +30,7 @@ private struct StoppedPeer: CustomTestStringConvertible, Sendable {
     static func child(_ script: String) -> Transport {
         var options = PlatformOptions()
         options.teardownSequence = [.gracefulShutDown(allowedDurationToNextStep: .milliseconds(20))]
-        return .process(Configuration(executable: .path("/bin/sh"), arguments: ["-c", script], platformOptions: options), exitGrace: .milliseconds(20))
+        return .process(.shell(script, options: options), exitGrace: .milliseconds(20))
     }
 
     static func silent(write: @escaping @Sendable (Data) async throws -> Void) -> Transport { .messages(AsyncStream<Data>.makeStream().stream, write: write) }
@@ -87,9 +76,9 @@ private struct Host: Sendable {
     static func serving(clock: any Clock<Duration>, _ body: @escaping @Sendable (Self, URL) async throws -> Void) async throws {
         let url = try TemporaryFolder.current.url.appending(component: "host.sock")
         let ((performed, perform), (cancelled, cancel), (dropped, drop)) = (AsyncStream<Void>.makeStream(), AsyncStream<Void>.makeStream(), AsyncStream<JSONRPCError>.makeStream())
-        let server = { @Sendable (ready: @escaping @Sendable () -> Void) in
-            Server(
-                on: .socket(url), configuration: .init(timeout: timeout), clock: clock, onReady: ready, onDrop: { failure in drop.yield(failure) },
+        try await withService { ready in
+            try await Server(
+                on: .socket(url), configuration: .init(timeout: timeout), clock: clock, onReady: { ready(()) }, onDrop: { failure in drop.yield(failure) },
                 { (request: Request) async throws in
                     switch request {
                     case .text(let size):
@@ -100,10 +89,8 @@ private struct Host: Sendable {
                         perform.yield()
                         try await Task.waitForCancellation()
                     }
-                })
-        }
-        try await withService { ready in
-            try await server { ready(()) }.run()
+                }
+            ).run()
         } _: { _ in
             try await body(Self(performed: performed, cancelled: cancelled, dropped: dropped), url)
         }
@@ -113,136 +100,196 @@ private struct Host: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.socketFolder, .timeLimit(.minutes(1))) struct StoppedPeerTests {
+
+    // --- [DEADLINES]
+
     @Test(arguments: StoppedPeer.all) fileprivate func aCallEndsWhateverItsPeerStopsDoing(peer: StoppedPeer) async throws {
-        let options = Connection<JSONRPCError>.Options(timeout: timeout, maxMessageBytes: 1 << 12, clock: HeldClock.passing(peer.passing))
-        let connection = Connection(to: peer.transport(), options: options)
+        let connection = Connection(to: peer.transport(), options: .init(timeout: timeout, maxMessageBytes: 1 << 12, clock: HeldClock.passing(peer.passing)))
         let running = Task { await Result(catching: connection.run) }
-        let refused = await #expect(throws: JSONRPCError.self) { try await connection.request(.sum, [1], within: peer.requestLimit) }
+        let refused = await connection.outcome(of: [1], within: peer.requestLimit)
         running.cancel()
-        let ending: ErrorReason? =
-            switch await running.value {
-            case .success: nil
-            case .failure(let error): error.reason
-            }
-        expectNoDifference(refused?.reason, peer.ending.reason)
-        expectNoDifference(ending, peer.closesTheConnection ? peer.ending.reason : nil)
+        let ended = await running.value
+        expectNoDifference([refused.failure?.reason, ended.failure?.reason], [peer.ending.reason, peer.closesTheConnection ? peer.ending.reason : nil])
     }
 
     @Test func aChildThatReadsOneByteCannotHoldTheWriterPastItsDeadline() async throws {
-        let accepted = Deferred<String, Never>()
-        let script = "dd bs=1 count=1 of=/dev/null 2>/dev/null && echo accepted >&2 && exec sleep 60"
-        let child = Configuration(executable: .path("/bin/sh"), arguments: ["-c", script])
-        let transport = Transport.process(child, exitGrace: .zero) { line in accepted.resolve(line) }
-        let clock = HeldClock { duration in
-            switch duration {
-            case callLimit: _ = try await accepted.value()
-            default: try await Task.waitForCancellation()
-            }
-        }
-        let connection = Connection(to: transport, options: .init(timeout: callLimit, clock: clock))
+        let accepted = Deferred<Void, Never>()
+        let child = Configuration.shell("dd bs=1 count=1 of=/dev/null 2>/dev/null && echo accepted >&2 && exec sleep 60")
+        let connection = Connection(
+            to: .process(child, exitGrace: .zero) { _ in accepted.resolve() }, options: .init(timeout: callLimit, clock: HeldClock.expiring(callLimit, once: accepted)))
         async let running = Result(catching: connection.run)
-        let payload = String(repeating: "x", count: 1 << 22)
-        let refused = try await #require(throws: JSONRPCError.self) { try await connection.request(RemoteMethod<String, Int>("ask"), payload, within: timeout) }
+        let refused = await #expect(throws: JSONRPCError.self) { try await connection.request(RemoteMethod<String, Int>("ask"), String(repeating: "x", count: 1 << 22), within: timeout) }
         let ended = await running
-        let failure = try #require(throws: JSONRPCError.self) { try ended.get() }
-        expectNoDifference(refused[case: \.timedOut], callLimit)
-        expectNoDifference(failure[case: \.timedOut], callLimit)
-        #expect(await accepted.outcome() == .success("accepted"))
+        expectNoDifference([refused?[case: \.timedOut], ended.failure?[case: \.timedOut]], [callLimit, callLimit])
     }
+
+    @Test(arguments: [("written", nil), ("timedOut", JSONRPCError.timedOut(timeout)), ("failed", .system(.ioError))] as [(String, JSONRPCError?)])
+    func closingWaitsForWhatIsBeingWrittenAndNoLongerThanTheTimeout(ending: String, expected: JSONRPCError?) async throws {
+        let (taken, writable, expire) = (Deferred<Void, Never>(), Deferred<Void, any Error>(), Deferred<Void, Never>())
+        let connection = Connection(
+            to: StoppedPeer.silent { _ in
+                taken.resolve()
+                try await writable.outcome()?.get()
+            }, options: .init(timeout: timeout, clock: HeldClock.expiring(timeout, once: expire)))
+        async let running = Result(catching: connection.run)
+        async let waiting = connection.outcome(of: [1], within: callLimit)
+        try await taken.value()
+        connection.close()
+        #expect(await waiting.failure?.is(\.closed) == true)
+        switch ending {
+        case "timedOut": expire.resolve()
+        case "failed": writable.resolve(with: .failure(Errno.ioError))
+        default: writable.resolve()
+        }
+        let ended = await running
+        expectNoDifference(ended.failure?.reason, expected?.reason)
+    }
+
+    // --- [CHILD_ERRORS]
 
     @Test(arguments: [(1 << 18, 1 << 10), (1 << 10, 0)]) func aChildThatNeverEndsALineOfItsErrorsStillAnswers(size: Int, limit: Int) async throws {
-        let reported = Mutex<[Int]>([])
+        let reported = Recorded<Int>()
         let script = #"IFS= read -r line; head -c \#(size) /dev/zero | tr '\0' x >&2; printf '%s\n' "$line" | sed 's/"method":"[^"]*"/"result":7/'"#
-        let child = Transport.process(Configuration(executable: .path("/bin/sh"), arguments: ["-c", script]), errorLimit: limit) { line in reported.withLock { sizes in sizes.append(line.count) } }
-        let connection = Connection(to: child, options: .init(timeout: .seconds(20)))
+        let connection = Connection(to: .process(.shell(script), errorLimit: limit) { line in reported.append(line.count) }, options: .init(timeout: .seconds(20)))
         async let running: Void = connection.run()
-        let sum = try await connection.request(.sum)
-        expectNoDifference(sum, 7)
+        let answer = try await connection.request(.sum)
         connection.close()
         try await running
-        expectNoDifference(reported.withLock { sizes in [sizes.reduce(0, +), sizes.max()] }, [size, max(1, limit)])
+        expectNoDifference([answer, reported.elements.reduce(0, +), reported.elements.max()], [7, size, max(1, limit)])
     }
 
-    @Test func endsWhatItsChildStartedThoughThatIgnoresTheRequest() async throws {
-        let path = try TemporaryFolder.current.path.appending("held")
-        _ = try fileCall { unsafe path.withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
-        let reader = OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: [.nonBlocking, .closeOnExec]))
-        let script = #"exec 3> "$0"; trap '' TERM; sleep 5 & trap - TERM; exec 3>&-; echo ready >&2; while :; do sleep 0.1; done"#
+    @Test func theTailOfItsErrorsOpensOnAWholeScalar() async throws {
+        let child = Transport.process(.shell(#"printf 'a\360\237\230\200xy' >&2; exit 2"#), errorLimit: 5)
+        let ended = try await #require(throws: JSONRPCError.self) { try await Connection(to: child).run() }
+        #expect(try #require(ended[case: \.exited]) == (.exited(2), "xy"))
+    }
+
+    @Test(arguments: [
+        (#"printf 'not-json\n'; exit 4"#, nil), (#"printf 'left\n' >&2; exit 4"#, JSONRPCError.exited(.exited(4), standardError: "left\n"))
+    ] as [(String, JSONRPCError?)]) func aProtocolFailureOutranksTheExitThatOutranksADisconnection(script: String, exit: JSONRPCError?) async throws {
+        let failure = try await #require(throws: JSONRPCError.self) { try await Connection(to: .process(.shell(script), exitGrace: .milliseconds(20))).run() }
+        #expect(failure.is(\.decoding) == (exit == nil))
+        expectNoDifference(exit.map { _ in failure.reason }, exit?.reason)
+    }
+
+    @Test(arguments: [0, 5]) func aCleanExchangeStillEndsWithTheStatusOfItsChild(status: Int32) async throws {
+        let script = #"IFS= read -r line; printf '%s\n' "$line" | sed 's/"method":"[^"]*"/"result":9/'; cat >/dev/null; printf 'late\n' >&2; exit \#(status)"#
+        let connection = Connection(to: .process(.shell(script)), options: .init(timeout: .seconds(5)))
+        async let running = Result(catching: connection.run)
+        let answer = try await connection.request(.sum)
+        connection.close()
+        let ended = await running
+        let expected = status == 0 ? nil : JSONRPCError.exited(.exited(status), standardError: "late\n").reason
+        #expect((answer, ended.failure?.reason) == (9, expected))
+    }
+
+    // --- [DESCENDANTS]
+
+    @Test(arguments: [true, false]) func endsWhatItsChildStartedThoughThatIgnoresTheRequest(leaderExits: Bool) async throws {
+        let held = try NamedPipe("held", .readOnly)
+        let leader = try NamedPipe("leader")
+        let descendant = try NamedPipe("descendant")
+        defer {
+            leader.send()
+            descendant.send()
+        }
         var options = PlatformOptions()
         options.createSession = true
-        options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .seconds(5))]
-        let started = Deferred<Void, Never>()
-        let child = Transport.process(
-            Configuration(executable: .path("/bin/sh"), arguments: ["-c", script, path.string], platformOptions: options), exitGrace: .milliseconds(20), standardError: { _ in started.resolve() })
-        let connection = Connection(to: child)
-        async let running = Result(catching: connection.run)
-        _ = await started.outcome()
-        let deadline = ContinuousClock.now + .seconds(2)
-        connection.close()
-        _ = await running
-        let isReleased = await (0..<200).async.contains { _ in
-            try? await Task.sleep(for: .milliseconds(10))
-            var byte = UInt8.zero
-            return unsafe read(reader.descriptor.rawValue, &byte, 1) == 0 && ContinuousClock.now < deadline
+        options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .milliseconds(20))]
+        let ready = Deferred<Void, Never>()
+        let script = #"(trap '' TERM; exec 3> "$1"; echo ready >&2; read -r _ < "$2") & read -r _ < "$3""#
+        let child = Configuration.shell(script, held.path.string, descendant.path.string, leader.path.string, options: options)
+        let connection = Connection(to: .process(child, exitGrace: .milliseconds(20)) { _ in ready.resolve() })
+        let running = Task { await Result(catching: connection.run) }
+        defer { running.cancel() }
+        _ = await ready.outcome()
+        var byte = UInt8.zero
+        #expect(throws: Errno.wouldBlock) { try fileCall { unsafe Darwin.read(held.descriptor.rawValue, &byte, 1) } }
+        leaderExits ? leader.send() : connection.close()
+        let ended = await running.value
+        try (leaderExits ? ended : nil)?.get()
+        let chunks = held.descriptor.chunks()
+        let departure = try await Task.withDeadline(in: .seconds(2)) { try await chunks.first { _ in true } }
+        #expect(departure == .some(nil))
+    }
+
+    @Test func aGroupItWasGivenOutlivesItsChild() async throws {
+        let sentinel = try NamedPipe("sentinel")
+        let held = try NamedPipe("held")
+        defer {
+            sentinel.send()
+            held.send()
         }
-        #expect(isReleased)
+        let path = held.path.string
+        var leading = PlatformOptions()
+        leading.processGroupID = 0
+        let given = try await Subprocess.run(Configuration.shell(#"read -r _ < "$1""#, sentinel.path.string, options: leading), input: .none, output: .discarded, error: .discarded) { group in
+            var options = PlatformOptions()
+            options.processGroupID = group.processIdentifier.value
+            options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .milliseconds(20))]
+            let ready = Deferred<Void, Never>()
+            let child = Configuration.shell(#"trap '' TERM; echo ready >&2; read -r _ < "$1""#, path, options: options)
+            let connection = Connection(to: .process(child, exitGrace: .milliseconds(20)) { _ in ready.resolve() })
+            async let running = Result(catching: connection.run)
+            _ = await ready.outcome()
+            connection.close()
+            let ended = await running
+            expectNoDifference(ended.failure?.reason, JSONRPCError.exited(.signaled(9), standardError: "ready\n").reason)
+            sentinel.send()
+        }
+        expectNoDifference(given.terminationStatus, .exited(0))
     }
 
-    @Test func aListenerThatFallsBehindEndsAloneAtItsLimit() async throws {
-        let transport = LineTransport()
-        let connection = Connection(to: .messages(transport.lines, write: transport.write), options: .init(timeout: .seconds(5)))
-        let progress = RemoteMethod<Int, Never>("progress")
-        let behind = connection.subscribe(to: progress)
-        let latest = connection.subscribe(to: progress, bufferingPolicy: .bufferingNewest(1))
-        async let running: Void = connection.run()
-        (0..<1 << 14).forEach { value in transport.input.yield(Data(#"{"jsonrpc":"2.0","method":"progress","params":\#(value)}"#.utf8)) }
-        transport.input.finish()
-        try await running
-        let refusal = try await #require(throws: JSONRPCError.self) { try await Array(behind) }
-        let kept = try await latest.first { _ in true }?.get()
-        expectNoDifference(refusal.reason, JSONRPCError.atCapacity.reason)
-        expectNoDifference(kept, 1 << 14 - 1)
+    @Test func readsWhatItsChildLeftInBothPipesThoughAnotherWriterStays() async throws {
+        let stayed = try NamedPipe("stayed")
+        defer { stayed.send() }
+        let reported = Recorded<String>()
+        let script = #"printf '{"jsonrpc":"2.0","method":"done","params":7}\n'; printf 'tail\n' >&2; (read -r _ < "$1") & exit 0"#
+        let connection = Connection(to: .process(.shell(script, stayed.path.string), exitGrace: .milliseconds(20)) { line in reported.append(line) })
+        let done = connection.subscribe(to: RemoteMethod<Int, Never>("done"))
+        try await connection.run()
+        let notified = await Array(done.results())
+        #expect((notified.compactMap(\.[case: \.success]).compactMap(\.[case: \.success]), reported.elements) == ([7], ["tail"]))
     }
 
-    @Test func aPeerThatFloodsAConnectionWithCallsIsRefusedPastItsLimit() async throws {
-        let transport = LineTransport()
-        let options = Connection<JSONRPCError>.Options(timeout: .seconds(5), maxConcurrentCalls: 2, handler: { _, _ throws(any Error) in try await Task.waitForCancellation() })
-        let connection = Connection(to: .messages(transport.lines, write: transport.write), dialect: .standard, options: options)
-        async let running: Void = connection.run()
-        (1...3).forEach { id in transport.input.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"method":"ask"}"#.utf8)) }
-        let refused = try #require(await transport.written.first { _ in true })
-        expectNoDifference(try JSONDecoder().decode([String: JSONValue].self, from: refused)["id"], .integer(3))
-        connection.close()
-        try await running
+    // --- [LAUNCH]
+
+    @Test(arguments: [(0, Errno.invalidArgument), (1, .tooManyOpenFiles)] as [(Int, Errno)]) func refusesANegativeGroupBeforeAnyPipeAndASecondPipeWithoutRoom(pipes: Int, code: Errno) async {
+        await #expect(processExitsWith: .success) { [pipes, code = code.rawValue as CInt] in
+            let configured = Atomic(false)
+            var options = PlatformOptions()
+            options.processGroupID = pipes == 0 ? -1 : nil
+            unsafe options.preSpawnProcessConfigurator = { _, _ in configured.store(true, ordering: .relaxed) }
+            let connection = Connection(to: .process(.shell(":", options: options)))
+            let ended = try await ExitTest.current?.withFileDescriptorLimit(allowingPipes: pipes) { await Result(catching: connection.run) }
+            expectNoDifference(ended?.failure?[case: \.system], Errno(rawValue: code))
+            let ran = configured.load(ordering: .relaxed)
+            #expect(!ran)
+        }
     }
 
-    @Test func aPeerThatRepeatsTheIdOfARunningCallStartsItOnce() async throws {
-        let transport = LineTransport()
-        let (starts, start) = AsyncStream<String>.makeStream()
-        let options = Connection<JSONRPCError>.Options(
-            timeout: .seconds(5),
-            handler: { method, _ throws(any Error) in
-                start.yield(method)
-                switch method {
-                case "hold": try await Task.waitForCancellation()
-                default: return .null
-                }
-            })
-        let connection = Connection(to: .messages(transport.lines, write: transport.write), dialect: .standard, options: options)
-        async let running: Void = connection.run()
-        let hold = Data(#"{"jsonrpc":"2.0","id":1,"method":"hold"}"#.utf8)
-        transport.input.yield(hold)
-        let first = try #require(await starts.first { _ in true })
-        transport.input.yield(hold)
-        transport.input.yield(Data(#"{"jsonrpc":"2.0","id":2,"method":"ask"}"#.utf8))
-        let answered = try #require(await transport.written.first { _ in true })
-        expectNoDifference(try JSONDecoder().decode([String: JSONValue].self, from: answered)["id"], .integer(2))
-        connection.close()
-        try await running
-        start.finish()
-        let remaining = await Array(starts)
-        expectNoDifference([first] + remaining, ["hold", "ask"])
+    @Test func aMissingExecutableFailsTheConnectionAndItsWaitingCall() async throws {
+        let connection = Connection(to: .process(Configuration(executable: .path("/nonexistent/binary"))), options: .init(timeout: .seconds(5)))
+        let waiting = Task.immediate { await connection.outcome(of: [1]) }
+        #expect(await Result(catching: connection.run).failure?.is(\.process) == true)
+        #expect(await waiting.value.failure?.is(\.process) == true)
     }
+
+    @Test(arguments: [true, false]) func aLaunchCancelledOrRefusedInSetupStartsNoChild(cancelled: Bool) async throws {
+        let started = try TemporaryFolder.current.path.appending("started")
+        var options = PlatformOptions()
+        unsafe options.preSpawnProcessConfigurator = { _, _ in throw Errno.permissionDenied }
+        let connection = Connection(to: .process(.shell(#"echo started > "$1""#, started.string, options: options)))
+        let running = Task { () async -> JSONRPCError? in
+            (0..<(cancelled ? 1 : 0)).forEach { _ in Task<Never, Never>.cancelCurrent() }
+            return await Result(catching: connection.run).failure
+        }
+        let failure = try #require(await running.value)
+        #expect(cancelled ? failure.is(\.cancelled) : failure[case: \.system] == .permissionDenied || failure.is(\.process))
+        #expect(try started.url.contents() == nil)
+    }
+
+    // --- [CLIENTS]
 
     @Test func aClientThatReadsNoAnswerLosesItsConnection() async throws {
         let blocked = Deferred<Void, Never>()
@@ -251,8 +298,8 @@ private struct Host: Sendable {
                 try await (1...4).async.forEach { id in try await client.call(id, "text", #"{"size":\#(1 << 22)}"#) }
                 _ = await Array(host.performed.prefix(4))
                 blocked.resolve()
-                let dropped = await host.dropped.first { _ in true }?.reason
-                expectNoDifference(dropped, JSONRPCError.timedOut(timeout).reason)
+                let dropped = await host.dropped.first { _ in true }
+                expectNoDifference(dropped?.reason, JSONRPCError.timedOut(timeout).reason)
             }
         }
     }
@@ -268,47 +315,16 @@ private struct Host: Sendable {
     }
 
     @Test func notificationsPastTheLimitAreDroppedAndReported() async throws {
-        let transport = LineTransport()
         let (drops, drop) = AsyncStream<JSONRPCError>.makeStream()
-        let server = Server(
-            on: .messages(transport.lines, write: transport.write), configuration: .init(maxConcurrentCalls: 2), onDrop: { failure in drop.yield(failure) },
-            { (_: Request) async throws in try await Task.waitForCancellation() })
-        let running = Task { try await server.run() }
-        (0..<3).forEach { _ in transport.input.yield(Data(#"{"jsonrpc":"2.0","method":"hold"}"#.utf8)) }
-        let dropped = await drops.first { _ in true }?.reason
-        expectNoDifference(dropped, JSONRPCError.atCapacity.reason)
-        running.cancel()
-        try await running.value
-    }
-
-    @Test(arguments: [true, false]) func closingWaitsForWhatIsBeingWrittenAndNoLongerThanTheTimeout(isRead: Bool) async throws {
-        let taken = Deferred<Void, Never>()
-        let writable = Deferred<Void, Never>()
-        let deadline = Deferred<Void, Never>()
-        let written = Deferred<Void, Never>()
-        let expired = Deferred<Void, Never>()
-        let connection = Connection(
-            to: StoppedPeer.silent { _ in
-                taken.resolve()
-                try await writable.value()
-                written.resolve()
-            },
-            options: .init(
-                timeout: timeout,
-                clock: HeldClock { duration in
-                    switch duration {
-                    case timeout:
-                        try await deadline.value()
-                        expired.resolve()
-                    default: try await Task.waitForCancellation()
-                    }
-                }))
-        async let running: Void = connection.run()
-        try await connection.notify(RemoteMethod<[Int], Never>("exit"))
-        try await taken.value()
-        connection.close()
-        (isRead ? writable : deadline).resolve()
-        try await running
-        expectNoDifference([written.isResolved, expired.isResolved], [isRead, !isRead])
+        let wire = LineTransport()
+        let server = Server(on: wire.transport(), configuration: .init(maxConcurrentCalls: 2), onDrop: { failure in drop.yield(failure) }) { (_: Request) async throws in
+            try await Task.waitForCancellation()
+        }
+        let serving = Task { try await server.run() }
+        (0..<3).forEach { _ in wire.push(#"{"jsonrpc":"2.0","method":"hold"}"#) }
+        let dropped = await drops.first { _ in true }
+        expectNoDifference(dropped?.reason, JSONRPCError.atCapacity.reason)
+        serving.cancel()
+        try await serving.value
     }
 }

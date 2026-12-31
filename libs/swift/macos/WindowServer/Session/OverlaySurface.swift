@@ -1,6 +1,7 @@
 public import AppKit
 public import CoreGraphics
 public import Desktop
+internal import Encoding
 internal import MacOSSPI
 public import QuartzCore
 
@@ -17,20 +18,22 @@ public enum OverlayCapability: CaseIterable, Sendable {
 
     fileprivate var isPresent: Bool {
         switch self {
-        case .windowMove: SLSTransactionMoveWindowWithGroup != nil
+        case .windowMove: unsafe SLSTransactionCreate != nil && SLSTransactionMoveWindowWithGroup != nil && SLSTransactionCommit != nil
         case .layerRim:
             hasLayerCornerRadii()
                 && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
                     CALayer.instancesRespond(to:))
         case .layerContext:
-            unsafe SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
+            unsafe SLSNewWindow != nil && SLSReleaseWindow != nil && CGSNewRegionWithRect != nil && SLSSetWindowLayerContext != nil && SLSSetWindowTags != nil
+                && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
                 && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
         case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
         case .sdfLayer: isSDFLayerAvailable()
-        case .backdrop: isBackdropLayerAvailable() && [#selector(setter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.windowServerAware)].allSatisfy(CABackdropLayer.instancesRespond(to:))
+        case .backdrop: isBackdropLayerAvailable() && [#selector(getter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.scale)].allSatisfy(CABackdropLayer.instancesRespond(to:))
         case .backdropLuminance:
-            Self.backdrop.isPresent
+            isBackdropLayerAvailable()
                 && [
+                    #selector(setter: CABackdropLayer.scale), #selector(setter: CABackdropLayer.windowServerAware),
                     #selector(setter: CABackdropLayer.enabled), #selector(setter: CABackdropLayer.groupName), #selector(setter: CABackdropLayer.allowsFilteredLuma),
                     #selector(setter: CABackdropLayer.tracksLuma), #selector(setter: CABackdropLayer.lumaUpdateRate), #selector(setter: CABackdropLayer.lumaSubrect)
                 ].allSatisfy(CABackdropLayer.instancesRespond(to:))
@@ -55,27 +58,13 @@ public enum OverlayCapability: CaseIterable, Sendable {
         let connection = try ServerTransport.connectionID(connectionID)
         let (create, release) =
             switch (unsafe SLSNewWindow, SLSReleaseWindow) {
-            case (let create?, let release?): unsafe (create, release)
+            case (let create?, let release?) where Self.capabilities.contains(.layerContext): unsafe (create, release)
             default: throw WindowServerError(CGError.notImplemented)
             }
-        let context: CAContext =
-            switch Self.capabilities.contains(.layerContext) ? CAContext(cgsConnection: UInt32(bitPattern: connection), options: nil) : nil {
-            case let context?: context
-            case nil: throw WindowServerError(CGError.cannotComplete)
-            }
+        let context = try WindowServerError.require(CAContext(cgsConnection: UInt32(bitPattern: connection), options: nil), or: .init(CGError.cannotComplete))
         var window = kCGNullWindowID
         var pendingContext: CAContext? = context
-        defer {
-            switch pendingContext {
-            case let pending?:
-                switch window {
-                case kCGNullWindowID: ()
-                default: release(connection, window)
-                }
-                pending.invalidate()
-            case nil: ()
-            }
-        }
+        defer { pendingContext.map { pending in Self.release(pending, window: window, on: connection, using: release) } }
         let region = try WindowTransaction.region(frame)
         let status = unsafe create(connection, Int32(NSWindow.BackingStoreType.buffered.rawValue), 0, 0, region, &window)
         try WindowServerError.check(status == .success && window == kCGNullWindowID ? .failure : status)
@@ -83,19 +72,18 @@ public enum OverlayCapability: CaseIterable, Sendable {
         let layer = CALayer()
         (layer.frame, layer.contentsScale, context.colorSpace, context.layer) = (CGRect(origin: .zero, size: frame.size), backingScale, colorSpace, layer)
         try WindowServerError.check(SLSSetWindowLayerContext?(connection, window, context) ?? .notImplemented)
-        switch ignoreForScreenCapture {
-        case true: try WindowServerError.check(ServerTransport.ignoreCapture(true, of: window, on: connection))
-        case false: ()
-        }
+        try WindowServerError.check(ignoreForScreenCapture ? ServerTransport.ignoreCapture(true, of: window, on: connection) : .success)
         (self.windowID, self.connectionID, self.frame, self.layer, self.context) = (window, connection, frame, layer, context)
         releaseWindow = release
         pendingContext = nil
     }
 
-    isolated deinit {
+    isolated deinit { Self.release(context, window: windowID, on: connectionID, using: releaseWindow) }
+
+    private static func release(_ context: CAContext, window: CGWindowID, on connection: Int32, using releaseWindow: (Int32, CGWindowID) -> Void) {
         context.layer = nil
         context.invalidate()
-        releaseWindow(connectionID, windowID)
+        window == kCGNullWindowID ? nil : releaseWindow(connection, window)
     }
 
     public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, alongside operations: [WindowTransactionOperation] = [], synchronous: Bool = false) throws(WindowServerError) {
@@ -114,10 +102,7 @@ public enum OverlayCapability: CaseIterable, Sendable {
     public func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(ServerTransport.ignoreCapture(ignored, of: windowID, on: connectionID)) }
 
     public func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
-        switch operations.isEmpty {
-        case true: ()
-        case false: try WindowTransaction.commit(operations, on: connectionID, synchronous: synchronous)
-        }
+        try operations.isEmpty ? nil : WindowTransaction.commit(operations, on: connectionID, synchronous: synchronous)
     }
 }
 
@@ -136,16 +121,16 @@ extension CALayer {
         return layer != nil
     }
 
-    public func keepBackdropsWithinWindow() { backdrops.forEach { backdrop in backdrop.windowServerAware = false } }
-
-    var backdrops: [CABackdropLayer] {
-        let nested = (sublayers ?? []).flatMap(\.backdrops)
-        return OverlaySurface.capabilities.contains(.backdrop) ? [self as? CABackdropLayer].compactMap(\.self) + nested : []
+    public func keepBackdropsWithinWindow() {
+        let available = isBackdropLayerAvailable() ? self : nil
+        let backdrop = available as? CABackdropLayer
+        (backdrop?.responds(to: #selector(setter: CABackdropLayer.windowServerAware)) == true ? backdrop : nil)?.windowServerAware = false
+        available?.sublayers?.forEach { $0.keepBackdropsWithinWindow() }
     }
 }
 
 extension CATransaction {
-    static func withoutActions<Value>(_ change: () -> Value) -> Value {
+    public static func withoutActions<Value>(_ change: () -> Value) -> Value {
         begin()
         setDisableActions(true)
         defer { commit() }

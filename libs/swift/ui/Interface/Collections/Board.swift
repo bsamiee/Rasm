@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Foundation
 internal import HashTreeCollections
 public import IdentifiedCollections
@@ -26,13 +27,12 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     private var locations: TreeDictionary<Card.ID, Location>
 
     public init?(_ columns: [BoardColumn<ID, Card>]) {
-        let identified = IdentifiedArray(columns, uniquingIDsWith: { first, _ in first })
         let entries = Self.locations(in: columns)
+        self.columns = IdentifiedArray(columns, uniquingIDsWith: { first, _ in first })
         locations = TreeDictionary(entries, uniquingKeysWith: { first, _ in first })
-        self.columns = identified
-        switch identified.count == columns.count && locations.count == entries.count {
-        case true: break
-        case false: return nil
+        switch (self.columns.count, locations.count) {
+        case (columns.count, entries.count): return
+        default: return nil
         }
     }
 
@@ -87,74 +87,76 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     // --- [CONTENT]
 
     public func inserting(_ cards: [Card], at destination: ReorderDifference<Card.ID, ID>.Destination) -> Self? {
-        columns[id: destination.collectionID].flatMap { column in
-            let fits = column.capacity.map { column.cards.count + cards.count <= $0 } ?? true
-            return (fits ? column.cards.receiving(cards, at: destination.position) : nil).flatMap { received in
-                var updated = columns
-                updated[id: column.id]?.cards = received
-                return Self(updated.elements)
-            }
-        }
+        let arrivals = Set(cards.lazy.map(\.id))
+        let isNew = !cards.isEmpty && arrivals.count == cards.count && arrivals.allSatisfy { locations[$0] == nil }
+        let target = isNew ? columns.index(id: destination.collectionID).flatMap { target in admits(cards.count, to: target) ? target : nil } : nil
+        return target.flatMap { target in columns[target].cards.receiving(cards, at: destination.position).map { received in replacing([target: received]) } }
     }
 
     public func removing(_ ids: Set<Card.ID>) -> Self {
+        let places = Dictionary(grouping: ids.compactMap { locations[$0] }, by: \.column)
+        var updated = replacing(places.mapKeyedValues { column, _ in columns[column].cards.filter { !ids.contains($0.id) } })
+        ids.forEach { updated.locations[$0] = nil }
+        return updated
+    }
+
+    private func admits(_ arriving: Int, to column: Int) -> Bool { arriving == 0 || columns[column].capacity.map { columns[column].cards.count + arriving <= $0 } ?? true }
+
+    private func replacing(_ rows: [Int: [Card]]) -> Self {
         var updated = self
-        updated.columns = IdentifiedArray(
-            uniqueElements: columns.map { column in
-                var kept = column
-                kept.cards.removeAll { ids.contains($0.id) }
-                return kept
-            })
-        updated.locations = TreeDictionary(uniqueKeysWithValues: Self.locations(in: updated.columns))
+        rows.forEach { column, cards in updated.columns[column].cards = cards }
+        updated.locations.merge(rows.lazy.flatMap { column, cards in cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }) { _, current in current }
         return updated
     }
 
     // --- [MOVES]
 
-    public func steps(for card: Card.ID, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> [ReorderStep<Card.ID, ID>] {
-        locations[card].map { place in
-            let cards = columns[place.column].cards
-            let beside = { (column: Int) -> ReorderDifference<Card.ID, ID>.Destination? in
-                columns.indices.contains(column) ? .init(position: columns[column].cards.dropFirst(place.row).first.map { .before($0.id) } ?? .end, collectionID: columns[column].id) : nil
-            }
-            let above = cards[..<place.row].last.map { ReorderDifference<Card.ID, ID>.Destination(position: .before($0.id), collectionID: columns[place.column].id) }
-            let below = cards.dropFirst(place.row + 1).first.map { _ in
-                ReorderDifference<Card.ID, ID>.Destination(position: cards.dropFirst(place.row + 2).first.map { .before($0.id) } ?? .end, collectionID: columns[place.column].id)
-            }
+    public func steps(for card: Card.ID, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> [ReorderStep<Card.ID, ID>] { steps(for: [card], from: card, allows: allows) }
+
+    func steps(for group: Set<Card.ID>, from card: Card.ID, allows: (Card, ID, ID) -> Bool) -> [ReorderStep<Card.ID, ID>] {
+        func place(before anchor: Card?, in column: Int) -> ReorderDifference<Card.ID, ID>.Destination { .init(position: anchor.map { .before($0.id) } ?? .end, collectionID: columns[column].id) }
+        func beside(_ column: Int, at row: Int) -> ReorderDifference<Card.ID, ID>.Destination? {
+            columns.indices.contains(column) ? place(before: columns[column].cards.dropFirst(row).first { !group.contains($0.id) }, in: column) : nil
+        }
+        return locations[card].map { origin in
+            let cards = columns[origin.column].cards
+            let rows = group.compactMap { locations[$0] }.filter { $0.column == origin.column }.map(\.row).minAndMax() ?? (origin.row, origin.row)
+            let below = cards.dropFirst(rows.max + 1)
             let steps: [(Edge, LocalizedStringResource, ReorderDifference<Card.ID, ID>.Destination?)] = [
-                (.top, .moveUp, above), (.bottom, .moveDown, below), (.leading, .moveToPreviousColumn, beside(place.column - 1)), (.trailing, .moveToNextColumn, beside(place.column + 1))
+                (.top, .moveUp, cards[..<rows.min].last.map { place(before: $0, in: origin.column) }),
+                (.bottom, .moveDown, below.first.map { _ in place(before: below.dropFirst().first, in: origin.column) }), (.leading, .moveToPreviousColumn, beside(origin.column - 1, at: origin.row)),
+                (.trailing, .moveToNextColumn, beside(origin.column + 1, at: origin.row))
             ]
-            return steps.compactMap { edge, title, destination in destination.flatMap { canMove([card], to: $0, allows: allows) ? ReorderStep(edge: edge, title: title, destination: $0) : nil } }
+            return steps.compactMap { edge, title, destination in destination.flatMap { canMove(group, to: $0, allows: allows) ? ReorderStep(edge: edge, title: title, destination: $0) : nil } }
         } ?? []
     }
 
-    public func canMove(_ ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Bool {
-        arrangement(moving: ids, to: destination, allows: allows) != nil
+    public func canMove(_ ids: some Sequence<Card.ID>, to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Bool {
+        admission(of: Set(ids), to: destination, allows: allows) != nil
     }
 
-    public func moving(_ ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Self? {
-        arrangement(moving: ids, to: destination, allows: allows).map { arranged in
-            let moving = Set(ids)
-            var updated = self
-            arranged.sources.forEach { column in updated.columns[column].cards.removeAll { moving.contains($0.id) } }
-            updated.columns[arranged.target].cards = arranged.cards
-            arranged.sources.union([arranged.target]).forEach { column in
-                updated.locations.merge(updated.columns[column].cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) }) { _, current in current }
+    public func moving(_ ids: some Sequence<Card.ID>, to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Self? {
+        let requested = Set(ids)
+        return admission(of: requested, to: destination, allows: allows).flatMap { target, places, moved in
+            columns[target].cards.receiving(moved, at: destination.position).map { received in
+                let sources = Dictionary(uniqueKeysWithValues: Set(places.lazy.map(\.column)).map { column in (column, columns[column].cards.filter { !requested.contains($0.id) }) })
+                return replacing(sources.merging([target: received]) { _, received in received })
             }
-            return updated
         }
     }
 
-    private func arrangement(moving ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool) -> (target: Int, cards: [Card], sources: Set<Int>)? {
-        let requested = Set(ids)
+    private func admission(of requested: Set<Card.ID>, to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool) -> (target: Int, places: [Location], cards: [Card])?
+    {
         let (places, moved) = ordered(requested)
-        return columns.index(id: destination.collectionID).flatMap { target in
-            let column = columns[target]
-            let arriving = places.count { $0.column != target }
-            let isKnown = !requested.isEmpty && places.count == requested.count
-            let fits = arriving == 0 || column.capacity.map { column.cards.count + arriving <= $0 } ?? true
-            let isAllowed = zip(places, moved).allSatisfy { place, card in allows(card, columns[place.column].id, column.id) }
-            return (isKnown && fits && isAllowed ? column.cards.receiving(moved, at: destination.position) : nil).map { (target, $0, Set(places.map(\.column))) }
+        let isKnown = !requested.isEmpty && places.count == requested.count
+        return (isKnown ? columns.index(id: destination.collectionID) : nil).flatMap { target in
+            let isAnchored =
+                switch destination.position {
+                case .before(let anchor): !requested.contains(anchor) && locations[anchor]?.column == target
+                case .end: true
+                }
+            let isAllowed = zip(places, moved).allSatisfy { place, card in allows(card, columns[place.column].id, columns[target].id) }
+            return isAnchored && isAllowed && admits(places.count { $0.column != target }, to: target) ? (target, places, moved) : nil
         }
     }
 }

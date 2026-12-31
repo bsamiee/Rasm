@@ -10,6 +10,7 @@ private struct MotionKeyframesModifier<Trigger: Equatable & SendableMetatype, Va
     @Environment(\.renderActivity) private var activity
     @Environment(\.configuredTheme.motion.reducedDuration) private var duration
     @Environment(\.configuredTheme.controls.inactiveOpacity) private var opacity
+    @State private var admitted = Motion.Policy.disabled
     @State private var plays = 0
     @State private var fades = 0
 
@@ -21,21 +22,15 @@ private struct MotionKeyframesModifier<Trigger: Equatable & SendableMetatype, Va
 
     func body(content: Content) -> some View {
         let mode = activity.isPaused ? .disabled : policy.limited(by: fallback)
-        let playback: Binding<Int>? =
-            switch mode {
-            case .system: $plays
-            case .reduced: $fades
-            case .disabled: nil
-            }
-        content.keyframeAnimator(initialValue: initialValue, trigger: plays) { [effect, initialValue] view, value in
-            view.visualEffect { base, proxy in effect(base, mode.permitsMotion ? value : initialValue, proxy) }
+        content.keyframeAnimator(initialValue: initialValue, trigger: plays) { [effect, initialValue, admitted] view, value in
+            view.visualEffect { base, proxy in effect(base, admitted.permitsMotion ? value : initialValue, proxy) }
         } keyframes: { value in
             keyframes(value)
-        }.keyframeAnimator(initialValue: CGFloat(1), trigger: fades) { view, value in
-            view.opacity(mode == .reduced ? Double(value) : 1)
+        }.keyframeAnimator(initialValue: CGFloat(1), trigger: fades) { [admitted] view, value in
+            view.opacity(admitted == .reduced ? Double(value) : 1)
         } keyframes: { value in
             pulseTrack(CGFloat(opacity), from: value, duration: duration, delay: 0)
-        }.onChange(of: trigger) { playback?.wrappedValue += 1 }
+        }.onChange(of: mode) { admitted = .disabled }.onChange(of: trigger) { (admitted, plays, fades) = (mode, plays + (mode == .system ? 1 : 0), fades + (mode == .reduced ? 1 : 0)) }
     }
 }
 
@@ -66,6 +61,8 @@ private struct RepeatingKeyframesModifier<Value: Sendable, Effect: VisualEffect,
 }
 
 private struct SpinModifier<Trigger: Equatable>: ViewModifier {
+    @Environment(\.motionPolicy) private var policy
+    @Environment(\.renderActivity) private var activity
     @State private var turned = 0
 
     let trigger: Trigger
@@ -75,7 +72,10 @@ private struct SpinModifier<Trigger: Equatable>: ViewModifier {
     let spring: Spring
 
     func body(content: Content) -> some View {
-        content.rotation3DEffect(.degrees(360 * Double(turned)), axis: axis, perspective: perspective).onChange(of: trigger) { withAnimation(.motion(.custom(.spring(spring)))) { turned += turns } }
+        let turns = policy.permitsMotion && !activity.isPaused ? turns : 0
+        content.rotation3DEffect(.degrees(turns == 0 ? 0 : 360 * Double(turned)), axis: axis, perspective: perspective).onChange(of: trigger) {
+            withAnimation(.motion(.custom(.spring(spring)))) { turned += turns }
+        }
     }
 }
 
@@ -151,7 +151,7 @@ extension Spring {
 
 func pressedLength(under depth: CGFloat, of height: CGFloat, limit: CGFloat) -> CGFloat {
     let length = Double(max(1, height))
-    return CGFloat(1 - RubberBand(resistance: 1.0 / 3).offset(for: Double(max(0, depth)), dimension: Double(min(1, limit)) * length) / length)
+    return CGFloat(1 - RubberBand(resistance: 1.0 / 3).offset(for: Double(max(0, depth)), dimension: Double(min(max(0, limit), 1)) * length) / length)
 }
 
 private func held(_ value: CGFloat, for delay: TimeInterval) -> some KeyframeTrackContent<CGFloat> {
@@ -167,7 +167,8 @@ func pulseTrack(_ scale: CGFloat, from current: CGFloat, duration: TimeInterval,
 }
 
 func swingTrack(from current: CGFloat, cycles: Int, duration: TimeInterval, delay: TimeInterval) -> some Keyframes<CGFloat> & SendableMetatype {
-    let swings = max(0, cycles) * 2
+    let visible = Int(exactly: ((duration.nonnegativeFinite ?? 0) * 60).rounded(.down)) ?? 0
+    let swings = min(max(0, cycles), visible) * 2
     let swingDuration = duration / Double(swings + 1)
     return KeyframeTrack {
         held(current, for: delay)
@@ -180,6 +181,6 @@ func swingTrack(from current: CGFloat, cycles: Int, duration: TimeInterval, dela
 extension CALayer {
     @MainActor public func scrub(progress: Double, duration: CFTimeInterval) {
         speed = 0
-        timeOffset = min(max(0, progress), 1) * duration
+        timeOffset = min(max(0, progress), 1) * (duration.nonnegativeFinite ?? 0)
     }
 }

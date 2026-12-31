@@ -12,6 +12,7 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/shading/fields/paths.h"
 #include "graphics/simulation/library.hxx"
 
 namespace test::simulation {
@@ -235,6 +236,33 @@ TEST_CASE_METHOD(Library, "a burner gives the heat of its fuel on coarse and fin
     CHECK_THAT(coarse_height, WithinRel(fine_height, 0.3));
 }
 
+TEST_CASE_METHOD(Library, "a fluid keeps the stroke it was given after its caller moves the places it was drawn through", "[native][gpu][simulation]") {
+    constexpr auto cells = 16U;
+    auto setting = Setting::cube(cells, 0.02F, simulation_side_closed);
+    std::array places{
+        field_waypoint{.position = {0.06F, 0.06F, 0.16F}, .width = 0.04F, .facing = {0, 0, 1}, .pressure = 1.0F, .from = field_none},
+        field_waypoint{.position = {0.06F, 0.26F, 0.16F}, .width = 0.04F, .facing = {0, 0, 1}, .pressure = 1.0F, .from = 0U}
+    };
+    const field_stroke stroke{.waypoints = {.first = places.data(), .count = places.size()}, .width = 1.0F, .reach = 0.04F, .reading = field_stroke_reading_place};
+    const field_node node{.type = field_kind_stroke, .record = &stroke};
+    setting.scene.follows = {.fields = &node, .field_count = 1U};
+    auto shape = setting.whole();
+    shape.field = 1U;
+    shape.measure = simulation_shape_measure_distance;
+    setting.sources = {given(shape, {.smoke = 1.0F}, at_once, {0.0F, forever})};
+    const Fluid kept{*this, setting};
+    kept.edit(setting);
+    std::ranges::for_each(places, [](field_waypoint& place) static { place.position.x = 0.26F; });
+
+    const auto leaning = [&](const Fluid& fluid) {
+        const auto smoke = fluid.values(frame_step, simulation_quantity_smoke);
+        return std::ranges::fold_left(std::views::indices(smoke.size()), 0.0, [&](double sum, std::size_t at) { return sum + (at % cells < cells / 2U ? -1.0 : 1.0) * double{smoke[at]}; });
+    };
+    CHECK(leaning(kept) < 0.0);
+    CHECK(leaning(Fluid{*this, setting}) > 0.0);
 }
 
+}
+
+}
 }

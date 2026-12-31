@@ -74,7 +74,7 @@ typedef struct material_region {
 typedef metal::texture2d<uint, metal::access::read> material_name_texture;
 #else
 typedef struct material_name_texture {
-    uint64_t handle;
+    uint64_t handle SLOT(gpu);
 } material_name_texture;
 #endif
 

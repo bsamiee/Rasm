@@ -12,13 +12,8 @@ extension imaging_glitch_settings {
         into torn: any MTLTexture, moves: (any MTLTexture)? = nil
     ) throws(RenderingError) -> Pass.Plan {
         let reading = try imaging_glitch_role.followed.resources(following: pictures, beside: [.picture: picture, .motion: motion])
-        let writing = [imaging_glitch_role.torn: torn, .moves: moves].resources
-        return Pass.Plan(reading: reading, writing: writing, library: .imaging) { request, storage, size, refusal in
-            unsafe fields.withUnsafeBytes { chain in
-                unsafe withUnsafePointer(to: imaging_glitch(glitch: self, fields: chain.isEmpty ? nil : chain.baseAddress, pixels: pixels)) { asked in
-                    unsafe imaging_glitch_plan(asked, request, storage, size, refusal)
-                }
-            }
+        return unsafe Pass.Plan(imaging_glitch_plan, reading: reading, writing: [imaging_glitch_role.torn: torn, .moves: moves].resources, library: .imaging) { arena in
+            unsafe imaging_glitch(glitch: self, fields: arena.chain(fields), pixels: pixels)
         }
     }
 }

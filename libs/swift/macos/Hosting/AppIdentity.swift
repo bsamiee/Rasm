@@ -1,8 +1,9 @@
+internal import Algorithms
 internal import CasePathsCore
 public import Configuration
+internal import Encoding
 public import Foundation
 internal import Logging
-internal import OrderedCollections
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,38 +41,49 @@ public struct AppIdentity: Sendable {
     }
 
     final class UnrecognizedSettings: AccessReporter {
-        private let raw: ConfigReader
-        private let state = Mutex<(reports: OrderedDictionary<String, Logging.Logger.Metadata>, logged: Int, accepted: [AbsoluteConfigKey: [String]])>(([:], 0, [:]))
+        private enum Reading: Hashable {
+            case lookup(AbsoluteConfigKey)
+            case entries(AbsoluteConfigKey)
+        }
 
-        fileprivate init(raw: ConfigReader) { self.raw = raw }
+        private let state = Mutex<(accepted: [AbsoluteConfigKey: [String]], standing: [Reading: [Logging.Logger.Metadata]], pending: [Logging.Logger.Metadata])>(([:], [:], []))
 
         func key(_ key: ConfigKey, accepting values: [String]) -> ConfigKey {
-            state.withLock { state in state.accepted[AbsoluteConfigKey(key)] = values }
+            state.withLock { held in held.accepted[AbsoluteConfigKey(key)] = values }
             return key
         }
 
         func report(_ event: AccessEvent) {
             let key = event.metadata.key
-            switch (event.providerResults.last?.result[case: \.failure], event.conversionError) {
-            case (let mismatch?, _): add(variable: key.description, value: raw.string(forKey: ConfigKey(key.components)) ?? String(describing: mismatch), accepted: [event.metadata.valueType.rawValue])
-            case (nil, let conversion?):
-                add(
-                    variable: key.description, value: raw.string(forKey: ConfigKey(key.components)) ?? String(describing: conversion),
-                    accepted: state.withLock { $0.accepted[key] } ?? [event.metadata.valueType.rawValue])
-            case (nil, nil): break
-            }
+            let supplier = event.providerResults.last
+            let rejected: String? =
+                switch supplier?.result {
+                case .failure(let failure)?: String(describing: failure)
+                case .success(let lookup)?: event.conversionError.flatMap { _ in lookup.value?.description }
+                case nil: nil
+                }
+            let accepted = state.withLock { held in held.accepted[key] } ?? [event.metadata.valueType.rawValue]
+            replace(.lookup(key), of: key, with: [rejected].compactMap(\.self), accepting: accepted, provider: supplier?.providerName)
         }
 
-        func add(variable: String, value: String, accepted: [String]) {
-            state.withLock { state in
-                state.reports[variable] = state.reports[variable] ?? ["variable": .string(variable), "value": .string(value), "accepted": .string(accepted.joined(separator: ", "))]
+        func parsed(_ key: ConfigKey, rejected entries: [String], accepting accepted: [String]) {
+            let key = AbsoluteConfigKey(key)
+            replace(.entries(key), of: key, with: Array(entries.uniqued()), accepting: accepted)
+        }
+
+        private func replace(_ reading: Reading, of key: AbsoluteConfigKey, with values: [String], accepting accepted: [String], provider: String? = nil) {
+            let fields: [String: String?] = ["variable": key.description, "accepted": accepted.joined(separator: ", "), "provider": provider]
+            let shared: Logging.Logger.Metadata = fields.compactMapValues { text in text.map(Logging.Logger.MetadataValue.string) }
+            let rejections = values.map { value in shared.merging(["value": .string(value)]) { _, value in value } }
+            state.withLock { held in
+                let standing = held.standing.updateValue(rejections, forKey: reading) ?? []
+                held.pending += rejections.filter { rejection in !standing.contains(rejection) }
             }
         }
 
         func log(to logger: Logging.Logger) {
-            state.withLock { state in state.reports.values.dropFirst(exchange(&state.logged, with: state.reports.count)) }.forEach { metadata in
-                logger.warning("Setting value unrecognized, default stands", metadata: metadata)
-            }
+            let pending = state.withLock { held in exchange(&held.pending, with: []) }
+            pending.forEach { rejection in logger.warning("Setting value unrecognized, default stands", metadata: rejection) }
         }
     }
 
@@ -90,12 +102,12 @@ public struct AppIdentity: Sendable {
         self.init(configuration: configuration, preferences: UserDefaults.standard.configValues(of: configuration.identifier), environment: ProcessInfo.processInfo.environment)
     }
 
-    package init(configuration: Configuration, preferences: [AbsoluteConfigKey: ConfigValue], environment: [String: String]) {
+    init(configuration: Configuration, preferences: [AbsoluteConfigKey: ConfigValue], environment: [String: String]) {
         let identifier = configuration.identifier
         let name = configuration.environmentPrefix
         let stored = MutableInMemoryProvider(name: identifier, initialValues: preferences)
         let providers: [any ConfigProvider] = [EnvironmentVariablesProvider(environmentVariables: environment).prefixKeys(with: [name]), stored]
-        let unrecognized = UnrecognizedSettings(raw: ConfigReader(providers: providers))
+        let unrecognized = UnrecognizedSettings()
         let settings = ConfigReader(providers: providers, accessReporter: unrecognized)
         self.identifier = identifier
         version = configuration.version
@@ -111,12 +123,16 @@ public struct AppIdentity: Sendable {
 
     var preferences: [AbsoluteConfigKey: ConfigValue] { stored.withValues { $0 } }
 
-    public func store(_ value: any Sendable?, forKey key: ConfigKey) {
-        UserDefaults.standard.set(value, forKey: key.description)
-        syncPreferences()
+    public func store(_ value: any Sendable?, forKey key: ConfigKey) throws(HostingError) {
+        try HostingError.require(identifier != UserDefaults.globalDomain, .unavailablePreferences(identifier))
+        let defaults = try HostingError.require(
+            identifier == Configuration.bundle().identifier ? UserDefaults.standard : UserDefaults(suiteName: identifier), or: .unavailablePreferences(identifier))
+        try HostingError.require(value.map { value in CFPropertyListIsValid(value as AnyObject, .binaryFormat_v1_0) } ?? true, .source(CocoaError(.propertyListWriteInvalid)))
+        defaults.set(value, forKey: key.description)
+        syncPreferences(from: defaults)
     }
 
-    func syncPreferences() { stored.withValues { values in values = UserDefaults.standard.configValues(of: identifier) } }
+    func syncPreferences(from defaults: UserDefaults = .standard) { stored.withValues { $0 = defaults.configValues(of: identifier) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -133,11 +149,11 @@ extension UserDefaults {
                     case let chunks as [Data]: .byteChunkArray(chunks.map { chunk in Array(chunk) })
                     case let date as Date: .int(date.configInt)
                     case let dates as [Date]: .intArray(dates.map(\.configInt))
-                    case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
-                    case let number as NSNumber where CFNumberIsFloatType(number): .double(number.doubleValue)
+                    case let number as NSNumber where JSONValue(number).is(\.bool): .bool(number.boolValue)
+                    case let number as NSNumber where JSONValue(number).is(\.number): .double(number.doubleValue)
                     case let number as NSNumber: .int(number.intValue)
-                    case let numbers as [NSNumber] where numbers.allSatisfy({ number in CFGetTypeID(number) == CFBooleanGetTypeID() }): .boolArray(numbers.map(\.boolValue))
-                    case let numbers as [NSNumber] where numbers.contains(where: { number in CFNumberIsFloatType(number) }): .doubleArray(numbers.map(\.doubleValue))
+                    case let numbers as [NSNumber] where numbers.allSatisfy({ number in JSONValue(number).is(\.bool) }): .boolArray(numbers.map(\.boolValue))
+                    case let numbers as [NSNumber] where numbers.contains(where: { number in JSONValue(number).is(\.number) }): .doubleArray(numbers.map(\.doubleValue))
                     case let numbers as [NSNumber]: .intArray(numbers.map(\.intValue))
                     default: nil
                     }

@@ -2,6 +2,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
+internal import Encoding
 public import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -40,9 +41,13 @@ public struct ImageFrame: Sendable {
     @discardableResult public func draw(_ picture: ImageTexture, fit: shading_picture_fit = .covering) async throws(RenderingError) -> GPUSubmission? { try await draw(picture.image(), fit: fit) }
 
     @discardableResult public func draw(bundle: ShaderBundle? = nil, @ListBuilder<Pass> _ passes: (Frame) throws(RenderingError) -> [Pass]) async throws(RenderingError) -> GPUSubmission? {
-        let renderer = try Renderer.shared(for: queue.device)
-        let program = try passes(renderer.frame(for: texture, at: time / .seconds(1), on: queue.ring))
-        return try await renderer.submit(program, on: queue.ring, bundle: bundle, label: "Imaging.Frame", pace: pace)
+        let (renderer, ring) = (try queue.renderer, queue.ring)
+        let revision = ring.historyRevision
+        let program = try passes(renderer.frame(for: texture, at: time / .seconds(1), on: ring))
+        return try await renderer.submit(program, on: ring, bundle: bundle, label: "Imaging.Frame", pace: pace) { () throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            try RenderingError.require(ring.historyRevision == revision, .cancelled)
+        }
     }
 }
 
@@ -61,11 +66,21 @@ extension ImagingQueue {
     }
 
     public func picture(_ picture: ImageTexture, width: Int, height: Int, fit: shading_picture_fit = .covering) async throws(RenderingError) -> ImageTexture {
-        let texture = picture.texture
-        let drawn = try self.picture(rendered: texture)
-        let isStored = texture.device === device && texture.width == width && texture.height == height && picture.alpha == .premultiplied
-        let isAlike = picture.orientation == drawn.orientation && picture.colorSpace?.name == drawn.colorSpace?.name
+        let picture = try local(picture)
+        let (texture, drawn) = (picture.texture, try self.picture(rendered: picture.texture))
+        let isStored = texture.width == width && texture.height == height && picture.alpha == drawn.alpha
+        let isAlike = picture.orientation == drawn.orientation && picture.colorSpace == drawn.colorSpace
         return isStored && isAlike ? picture : try await self.picture(of: picture.image(), width: width, height: height, fit: fit)
+    }
+
+    private func local(_ picture: ImageTexture) throws(RenderingError) -> ImageTexture {
+        switch picture.texture {
+        case let texture where texture.device === device: return picture
+        case let texture:
+            let surface = try RenderingError.require(texture.iosurface, or: .unmet(.sameDevice))
+            let view = try makeTexture(from: surface, pixelFormat: texture.pixelFormat, planeIndex: texture.iosurfacePlane, usage: .shaderRead)
+            return ImageTexture(view, colorSpace: picture.colorSpace, orientation: picture.orientation, alpha: picture.alpha)
+        }
     }
 
     // --- [STILLS]
@@ -88,45 +103,70 @@ extension ImagingQueue {
         let layout = layout ?? (colorContract.dynamicRange.isExtended ? .rgba16Float : .rgba8)
         let stored: PixelColorSpace = colorContract.prefersDisplayP3 ? .displayP3 : .sRGB
         let names = url.numbered(timeline.count)
+        let row = try memory.admit(width: width, height: 1, bytesPerPixel: layout.bytesPerPixel)
+        let strip = row * min(height, max(1, 4_194_304 / row))
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
-            try await write(timeline, width: width, height: height, within: memory, pace: pace, progress: progress, draw: draw) { [self] frames async throws(RenderingError) in
+            try await write(timeline, width: width, height: height, converting: strip, within: memory, pace: pace, progress: progress, draw: draw) { [self] frames async throws(RenderingError) in
+                let grant = try await memory.reserve(strip)
                 try await RasterRevision(picture(rendered: frames[0].texture)).export(
-                    to: staging.appending(component: names[frames[0].index]), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext)
+                    to: staging.appending(component: names[frames[0].index]), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext, atMost: strip,
+                    holding: grant)
             }
             return names
         }
     }
 
     func write(
-        _ timeline: ImageTimeline, width: Int, height: Int, eyes: [ImageFrame.Eye?] = [nil], within memory: PixelBudget, pace: scheduling_pace, progress: (@Sendable (Double) async -> Void)?,
-        draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?, keep: @escaping @Sendable ([ImageFrame]) async throws(RenderingError) -> Void
+        _ timeline: ImageTimeline, width: Int, height: Int, eyes: [ImageFrame.Eye?] = [nil], converting group: Int, within memory: PixelBudget, pace: scheduling_pace,
+        progress: (@Sendable (Double) async -> Void)?, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?, keep: @escaping @Sendable ([ImageFrame]) async throws(RenderingError) -> Void
     ) async throws(RenderingError) {
-        let bytes = try memory.admit(width: width, height: height, bytesPerPixel: colorContract.workingLayout.bytesPerPixel * eyes.count)
-        let depth = min(timeline.count, ring.depth.rawValue, memory.bytes / bytes)
+        let slot = try memory.admit(width: width, height: height, bytesPerPixel: colorContract.workingLayout.bytesPerPixel * eyes.count)
+        let depth = min(timeline.count, ring.depth.rawValue, (memory.bytes - group) / slot)
+        try RenderingError.require(depth > 0, .capacity(slot + group, limit: memory.bytes))
         let textures = try (0..<depth).map { _ throws(RenderingError) in try eyes.map { _ throws(RenderingError) in try makeTexture(width: width, height: height) } }
         let (free, lend) = AsyncStream<Int>.makeStream()
         let (drawn, hand) = AsyncStream<(frames: [ImageFrame], submissions: [GPUSubmission?])>.makeStream()
+        let ending = Deferred<Void, RenderingError>()
         textures.indices.forEach { index in lend.yield(index) }
-        async let kept = Result { () async throws(RenderingError) in
-            defer { lend.finish() }
-            try await drawn.forEach { frames, submissions async throws(RenderingError) in
-                try await submissions.async.forEach { submission async throws(RenderingError) in _ = try await submission?.completion() }
-                try await keep(frames)
-                lend.yield(frames[0].index + depth)
-                await progress?(Double(frames[0].index + 1) / Double(timeline.count))
+        async let kept: Void = Self.keep(drawn, returning: lend, over: timeline.count, depth: depth, ending: ending, progress: progress, keep)
+        await ending.failing { () async throws(RenderingError) in
+            defer { hand.finish() }
+            try await free.prefix(timeline.count).forEach { index async throws(RenderingError) in
+                let frames = zip(eyes, textures[index % depth]).map { eye, texture in ImageFrame(queue: self, timeline: timeline, index: index, eye: eye, texture: texture, pace: pace) }
+                var submissions: [GPUSubmission?] = []
+                try await frames.async.forEach { frame async throws(RenderingError) in
+                    try ending.result?.get()
+                    try RenderingError.checkCancellation()
+                    submissions.append(try await draw(frame))
+                }
+                hand.yield((frames, submissions))
             }
         }
-        try await free.prefix(timeline.count).forEach { index async throws(RenderingError) in
-            try RenderingError.checkCancellation()
-            let frames = zip(eyes, textures[index % depth]).map { eye, texture in ImageFrame(queue: self, timeline: timeline, index: index, eye: eye, texture: texture, pace: pace) }
-            var submissions: [GPUSubmission?] = []
-            try await frames.async.forEach { frame async throws(RenderingError) in submissions.append(try await draw(frame)) }
-            hand.yield((frames, submissions))
-        }
-        hand.finish()
-        try await kept.get()
+        await kept
+        try ending.result?.get()
         try RenderingError.checkCancellation()
     }
+
+    private static func keep(
+        _ drawn: AsyncStream<(frames: [ImageFrame], submissions: [GPUSubmission?])>, returning lend: AsyncStream<Int>.Continuation, over count: Int, depth: Int, ending: Deferred<Void, RenderingError>,
+        progress: (@Sendable (Double) async -> Void)?, _ keep: @Sendable ([ImageFrame]) async throws(RenderingError) -> Void
+    ) async {
+        defer { lend.finish() }
+        await ending.failing { () async throws(RenderingError) in
+            try await drawn.forEach { frames, submissions async throws(RenderingError) in
+                try await submissions.async.forEach { submission async throws(RenderingError) in _ = try await submission?.completion() }
+                try ending.result?.get()
+                try RenderingError.checkCancellation()
+                try await keep(frames)
+                lend.yield(frames[0].index + depth)
+                await progress?(Double(frames[0].index + 1) / Double(count))
+            }
+        }
+    }
+}
+
+extension Deferred where Success == Void {
+    fileprivate func failing(_ work: () async throws(Failure) -> Void) async { do throws(Failure) { try await work() } catch { resolve(with: .failure(error)) } }
 }
 
 extension URL {

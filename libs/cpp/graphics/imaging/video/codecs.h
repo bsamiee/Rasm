@@ -197,7 +197,7 @@ typedef struct imaging_jpeg_history {
     shading_color_pixel pixels MEANING("How the picture given and the one saved hold color. A file holds display values from 0 to 1, whatever it is handed");
 } imaging_jpeg_history;
 
-typedef enum imaging_codec_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_codec_role : uint32_t {
     imaging_codec_role_picture MEANING("Picture the encoder is given"),
     imaging_codec_role_motion MEANING("Motion of that picture"),
     imaging_codec_role_drag MEANING("Motion that moves what was shown, in place of the picture's own"),

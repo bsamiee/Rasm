@@ -26,8 +26,8 @@ internal import SwiftUI
 
     private func lines(in frame: EffectFrame, over working: PixelColorSpace = .extendedLinearSRGB) -> imaging_coherent_lines {
         imaging_coherent_lines(
-            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: frame.pixels(width), threshold: threshold,
-            softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: frame.pixels(smoothing)), origin: .init(), whole: .init())
+            ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: Float(frame.pixels(width)), threshold: threshold,
+            softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: Float(frame.pixels(smoothing))), origin: .init(), whole: .init())
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { lines(in: frame).refusals }
@@ -36,7 +36,7 @@ internal import SwiftUI
         let source = try textures.content()
         let lines = lines(in: frame, over: frame.context.working(for: source)).held
         let form = try graph.texture(laying: form?.holding(.data), over: textures, in: frame)
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+        try textures.filter(in: frame, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(lines.plan(of: input, along: form, into: output))]
         }
     }
@@ -55,25 +55,27 @@ internal import SwiftUI
         return course
     }
 
-    func passes(
+    func passes<Own>(
         _ owner: Any.Type, for key: ComputeEffectSession.Identity, of input: any MTLTexture, into output: any MTLTexture, by textures: EffectTextures, in frame: EffectFrame,
-        into graph: inout PassGraph, _ plan: (_ step: SimulationStep, _ led: [imaging_guide: any MTLTexture], _ picture: any MTLTexture, Pass.Plan.Stream?) throws(RenderingError) -> Pass.Plan
+        into graph: inout PassGraph, reading own: (EffectFrame, inout PassGraph) throws(RenderingError) -> Own,
+        _ plan: (_ step: SimulationStep, _ led: [imaging_guide: any MTLTexture], _ own: Own?, _ picture: any MTLTexture, Pass.Plan.Stream?) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> [Pass] {
-        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_guide: any MTLTexture] {
-            try graph.textures(of: pictures, over: textures, in: frame) { guide in .map(atAnySize: guide == .motion) }
+        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> (led: [imaging_guide: any MTLTexture], own: Own) {
+            (led: try graph.textures(of: pictures, over: textures, in: frame) { guide in .map(atAnySize: guide == .motion) }, own: try own(frame, &graph))
         }
-        switch pictures[.motion] {
-        case nil: return [.plan(try plan(.first, read(in: frame, &graph), output, nil))]
-        case .some:
-            let drawn = try textures.streamed(owner, for: key, like: input, by: clock, reading: read(in:_:), in: frame, into: &graph) { step, picture, stream, led, _ throws(RenderingError) in
-                try plan(step, led ?? pictures.mapValues { _ in input }, picture, stream)
-            }
-            return try ImagePresentation.copy(drawn.picture, into: output)
+        let moving = pictures[.motion].map { _ in clock }
+        return try textures.passes(owner, for: key, of: input, into: output, by: moving, reading: read(in:_:), in: frame, into: &graph) { step, given, picture, stream throws(RenderingError) in
+            try plan(step, given?.led ?? pictures.mapValues { _ in input }, given?.own, picture, stream)
         }
     }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct HatchedLines: RenderedEffect, LayerEffect, Simulated {
+    private struct Read {
+        let relief: (any MTLTexture)?
+        let grounds: [(form: (any MTLTexture)?, area: (any MTLTexture)?)]
+    }
+
     @DefaultedCodable @MemberwiseInit(.public) public struct Ground: Equatable, Sendable {
         public var form: FieldPicture? = nil
         public var area: FieldPicture? = nil
@@ -85,7 +87,7 @@ internal import SwiftUI
     public var course: imaging_course = .form()
     public var guides: RowGuides = RowGuides()
     public var grounds: [Ground] = []
-    public var relief: imaging_hatch_relief = imaging_hatch_relief_height
+    public var relief: imaging_hatch_relief = .height
     public var map: FieldPicture? = nil
     public var bend: Float = 0
     public var toning: Float = 0
@@ -103,38 +105,48 @@ internal import SwiftUI
         return (course.following == 0 || layers.isEmpty) && guides.pictures.isEmpty && grounds.isEmpty && isEven
     }
 
-    private var failure: RenderingError? { layers.count > Int(imaging_hatch_most_layers) ? .unmet(.capacity(layers.count, limit: Int(imaging_hatch_most_layers))) : isStraight ? nil : .textureInputs }
+    private var excess: RenderingError? {
+        let limits = 0...Int(imaging_hatch_most_layers)
+        let crowded: RenderingError.Refusal? = .count(layers.count, within: limits, at: "layers") ?? .count(grounds.count, within: limits, at: "grounds")
+        return crowded.map(RenderingError.refused)
+    }
 
     private func record(scale: Float = 1, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero, weights: SIMD3<Float> = .zero) -> imaging_hatching {
         imaging_hatching(ink: ink, paper: paper, luminance: .init(weights), course: course, toning: toning, bend: scale * bend, relief: relief, layers: UInt32(clamping: layers.count), seed: seed)
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        EffectDraw(record(), payload: RecordRows(layers), colors: [ink, paper].map { color in color.displayP3(in: frame.context) }, picture: map?.holding(.data), refusal: failure)
+        EffectDraw(record(), payload: RecordRows(layers), palette: [ink, paper].map { color in color.resolved(in: frame.context) }, picture: map?.holding(.data), refusal: excess ?? (isStraight ? nil : .textureInputs))
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        try isStraight
-            ? draw(in: frame).encode(textures, in: frame, into: &graph)
-            : EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, graph throws(RenderingError) in
-                let (context, working) = (frame.context, frame.context.working(for: source))
-                let scale = Float(1 / context.pixelLength)
-                let layers = layers.map(\.held).map { layer in layer.spaced(max(1, scale * layer.spacing)) }
-                let record = record(scale: scale, ink: context.light(ink, in: working), paper: context.light(paper, in: working), weights: working.gamut.luminanceWeights).held
-                let own: [imaging_hatching_role: (any MTLTexture)?] = [.picture: input, .relief: try graph.texture(laying: map?.holding(.data), over: textures, in: frame)]
-                let grounds = try grounds.map { ground throws(RenderingError) in
-                    (form: try graph.texture(laying: ground.form?.holding(.data), over: textures, in: frame), area: try graph.texture(laying: ground.area?.holding(.data), over: textures, in: frame))
-                }
-                return try guides.passes(Self.self, for: .init(input.pixelFormat, layers.map(\.spacing)), of: input, into: output, by: textures, in: frame, into: &graph) {
-                    step, led, drawing, stream throws(RenderingError) in
-                    var record = record
-                    record.course = guides.course(course, at: step)
-                    return try record.plan(of: own.compactMapValues(\.self), led: led, in: layers, over: grounds, into: drawing, on: stream, step: stream.map { _ in step.index })
-                }
+        try excess?.raise()
+        try isStraight ? draw(in: frame).encode(textures, in: frame, into: &graph) : guided(textures, in: frame, into: &graph)
+    }
+
+    private func guided(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let (context, working) = (frame.context, frame.context.working(for: try textures.content()))
+        let scale = Float(frame.pixels(1))
+        let spaced = layers.map(\.held).map { layer in layer.spaced(max(1, scale * layer.spacing)) }
+        let record = record(scale: scale, ink: context.light(ink, in: working), paper: context.light(paper, in: working), weights: working.gamut.luminanceWeights).held
+        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> Read {
+            let relief = try graph.texture(laying: map?.holding(.data), over: textures, in: frame)
+            let laid = try grounds.map { ground throws(RenderingError) -> (form: (any MTLTexture)?, area: (any MTLTexture)?) in
+                (form: try graph.texture(laying: ground.form?.holding(.data), over: textures, in: frame), area: try graph.texture(laying: ground.area?.holding(.data), over: textures, in: frame))
             }
-        return
+            return Read(relief: relief, grounds: laid)
+        }
+        try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
+            let standing = Read(relief: map.map { _ in input }, grounds: grounds.map { ground in (form: ground.form.map { _ in input }, area: ground.area.map { _ in input }) })
+            let key = ComputeEffectSession.Identity(input.pixelFormat, spaced.map(\.spacing))
+            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) { step, led, own, drawing, stream throws(RenderingError) in
+                let own = own ?? standing
+                let given: [imaging_hatching_role: (any MTLTexture)?] = [.picture: input, .relief: own.relief]
+                var guided = record
+                guided.course = guides.course(course, at: step)
+                return try guided.plan(of: given.compactMapValues(\.self), led: led, in: spaced, over: own.grounds, into: drawing, on: stream, step: stream.map { _ in step.index })
+            }
+        }
     }
 }
 
@@ -146,25 +158,10 @@ extension HatchedLines {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_guide: @retroactive CodingKeyRepresentable {}
-
 extension imaging_hatch_layer {
     fileprivate func spaced(_ spacing: Float) -> Self {
         var layer = self
         layer.spacing = spacing
         return layer
-    }
-}
-
-extension EffectFrame { fileprivate func pixels(_ length: EffectLength) -> Float { Float(points(length) / Double(context.pixelLength)) } }
-
-extension EffectContext {
-    func working(for picture: any MTLTexture) -> PixelColorSpace { destination.stored(in: picture.pixelFormat).linear }
-
-    func straight(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> { Self.convertLinearDisplayP3(color.displayP3(in: self), to: space) }
-
-    func light(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> {
-        let light = straight(color, in: space)
-        return light * SIMD4(light.w, light.w, light.w, 1)
     }
 }

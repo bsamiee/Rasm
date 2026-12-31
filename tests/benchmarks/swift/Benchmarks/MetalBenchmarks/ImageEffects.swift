@@ -91,7 +91,7 @@ extension Workload {
         Self("8-lamps") { stage in
             let lamps = (0..<8).map { index in
                 let angle = Float(index) * .pi / 4
-                return imaging_relighting_lamp(.distant(toward: SIMD3(cos(angle), sin(angle), 0.7), irradiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08), shadowDistance: 0.5, rim: 0.2)
+                return RelightingLamp(SceneLamp(.distant(toward: SIMD3(cos(angle), sin(angle), 0.7), irradiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08)), shadowDistance: 0.5, rim: 0.2)
             }
             return try Relight(depth: .texture(await stage.depths()), camera: stage.camera(), lamps: lamps, level: SIMD3(repeating: 0.35), discontinuity: 0.02, roughness: 0.4)
         }.shows(light: 0.2...6, detail: 0.2...6, changed: 0.8...1)
@@ -206,7 +206,7 @@ extension Workload {
         Self(HatchedLines.engraving(spacing: 6).with { lines in lines.bend = 0.4 }, "bent-by-light").shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
         Self("bent-by-normals") { stage in
             let normals = try await stage.picture(.rgba16) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
-            return HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, imaging_hatch_relief_normal, .texture(normals)) }
+            return HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, .normal, .texture(normals)) }
         }.shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
         Self(Painting(painting: ImagePainting(sheet: .coldPressed, media: [.watercolor], steps: [.washed])), "watercolor").shows(light: 0.5...2.03, detail: 0.02...1.5, changed: 0.95...1)
         Self(Stipple(least: 1, greatest: 4).with { stipple in (stipple.drawing.dots, stipple.drawing.rounds, stipple.drawing.seed) = (8_192, 4, 9) }, "8192-dots").shows(
@@ -227,7 +227,8 @@ extension Workload {
                 Warp.Affine(transform: CGAffineTransform(translationX: 0.01, y: 0))
             }, "3-steps"
         ).shows(light: 0.99...1.01, detail: 0.9...1.1)
-        Self(Warp.Lattice(points: Warp.Lattice.resting(columns: 8, rows: 8).points.map { point in SIMD2(1 - point.x, point.y) }, columns: 8), "64-nodes").shows(light: 0.99...1.01, detail: 0.9...1.1)
+        Self("64-nodes") { _ in Warp.Lattice(points: try Warp.Lattice.resting(columns: 8, rows: 8).points.map { point in SIMD2(1 - point.x, point.y) }, columns: 8) }.shows(
+            light: 0.99...1.01, detail: 0.9...1.1)
         Self(
             Warp(exposure: .init(shutter: imaging_shutter(seconds: 1.0 / 48, opening: 0, closing: 0, phase: 0, readout: .zero))) {
                 Warp.Shake()

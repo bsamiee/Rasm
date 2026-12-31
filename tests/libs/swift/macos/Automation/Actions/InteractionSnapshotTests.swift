@@ -102,16 +102,16 @@ struct InteractionSnapshotTests {
     }
 
     @Test(arguments: [(snapshot(resting), true), (snapshot(resting, pointer: nil), false), (snapshot(resting, pointer: .zero, motion: 8), false)])
-    func reportsPointerRepairedOnlyWhenItObservesTheOriginalPosition(settled: InteractionSnapshot, repaired: Bool) async throws {
+    func reportsPointerRepairedOnlyWhenItObservesTheOriginalPosition(settled: InteractionSnapshot, repaired: Bool) async {
         let reads = [(read: Result<InteractionSnapshot, AutomationError>.success(settled), last: true)]
-        let reported = try await snapshot(resting).disturbances([.pointer], rekeyed: false, settling: reads.async, by: target, aimed: nil, granted: [])
-        expectNoDifference(reported, [ActionStep.StepOutcome.Disturbance(invariant: .pointer, repaired: repaired)])
+        let reported = await snapshot(resting).disturbances([.pointer], rekeyed: false, settling: reads.async, by: target, aimed: nil, granted: [])
+        expectNoDifference(reported.disturbances, [ActionStep.StepOutcome.Disturbance(invariant: .pointer, repaired: repaired)])
+        expectNoDifference(reported.failure, nil)
     }
 
-    @Test(arguments: settlings) func reportsTheWindowOrderRepairedOnTheFirstReadThatShowsItRestored(
-        reads: [(read: Result<InteractionSnapshot, AutomationError>, last: Bool)], repaired: Bool
-    ) async throws {
-        let reported = try await snapshot(resting).disturbances([.windowOrder], rekeyed: false, settling: reads.async, by: target, aimed: 4, granted: [])
-        expectNoDifference(reported, [ActionStep.StepOutcome.Disturbance(invariant: .windowOrder, repaired: repaired)])
+    @Test(arguments: settlings) func reportsTheWindowOrderRepairedOnTheFirstReadThatShowsItRestored(reads: [(read: Result<InteractionSnapshot, AutomationError>, last: Bool)], repaired: Bool) async {
+        let reported = await snapshot(resting).disturbances([.windowOrder], rekeyed: false, settling: reads.async, by: target, aimed: 4, granted: [])
+        expectNoDifference(reported.disturbances, [ActionStep.StepOutcome.Disturbance(invariant: .windowOrder, repaired: repaired)])
+        expectNoDifference(reported.failure, nil)
     }
 }

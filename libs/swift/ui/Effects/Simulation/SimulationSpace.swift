@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import Encoding
+internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
@@ -61,15 +62,16 @@ extension SimulationSpace.Grid {
             origin: .init(), size: packed_float3(size), lower: (space.across.lower, space.down.lower, space.inward.lower), upper: (space.across.upper, space.down.upper, space.inward.upper))
     }
 
-    func evolve<Source: Simulated & FieldSource, Role: Hashable>(
-        _ source: Source, as id: Int, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph, raising initial: (role: Role, field: Field?, format: MTLPixelFormat),
+    func evolve<Role: Hashable>(
+        _ owner: Any.Type, as id: Int, of solver: ComputeEffectSession.Identity, by clock: SimulationClock, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph,
+        raising initial: (role: Role, field: Field?, format: MTLPixelFormat),
         reading fields: [(role: Role, field: Field?, format: MTLPixelFormat)], begins: (SimulationStep) -> Bool = { $0.index == 0 },
         plan: (SimulationStep, Pass.Plan.Stream, [Role: Pass.Plan.Resource?], Bool) -> Pass.Plan
     ) throws(RenderingError) -> Evolved<Pass.Plan.Stream> {
         let all = [initial] + fields
         let content = try textures.content(for: all.map(\.field), in: frame, into: &graph)
-        return try textures.session.solver(Source.self, as: id, of: .init(source), in: graph).evolve(
-            Source.self, for: .init(space.sides), over: extent, clock: source.clock, to: frame.context.time, into: &graph,
+        return try textures.session.solver(owner, as: id, of: solver, in: &graph).evolve(
+            owner, for: .init(space.sides), over: extent, clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, stream, [:], true) } },
             step: { stream, step, graph throws(RenderingError) in
                 let start = begins(step)
@@ -126,6 +128,17 @@ extension MTLTextureDescriptor {
 }
 
 extension EffectTextures {
+    func inked(
+        by colors: [EffectColor], opacity: CGFloat = 1, in frame: EffectFrame, label: String, into graph: inout PassGraph,
+        _ pigment: (_ inks: [SIMD4<Float>], inout PassGraph) throws(RenderingError) -> Field
+    ) throws(RenderingError) {
+        let space = frame.context.working(for: destination)
+        try lit(in: space.displayEncoding, of: frame, label: label, into: &graph) { light, picture, graph throws(RenderingError) in
+            let ink = try pigment(colors.map { color in frame.context.light(color.opacity(opacity), in: space) }, &graph)
+            try graph.write([FieldTarget(ink.covering(light), into: picture)], over: FieldBox(SIMD2(1, 1)), of: self, in: frame)
+        }
+    }
+
     func content(for fields: [Field?], in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> FieldPicture? {
         switch (source, fields.contains { field in field?.readsContent == true }) {
         case (let source?, true): .texture(try graph.lightened(source, in: frame.context), holds: .color)

@@ -1,0 +1,155 @@
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import Concurrency
+internal import CoreGraphics
+internal import CustomDump
+internal import Desktop
+internal import Foundation
+internal import Keyboard
+internal import Pointer
+internal import Tagged
+internal import TestSupport
+internal import Testing
+internal import WindowServer
+
+@testable internal import WindowControl
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@Suite(.timeLimit(.minutes(1))) struct WindowDragTests {
+    private static let window = DesktopFixtures.makeWindow(id: 77, pid: 700, frame: CGRect(x: 100, y: 100, width: 500, height: 400))
+    private static let usable = DesktopFixtures.primaryDisplay.usableBounds
+    private let double: TapDouble
+    private let router: EventTapRouter
+
+    init() throws { (double, router) = try Self.started() }
+
+    private static func started(_ policy: DragMonitorPolicy = DragMonitorPolicy()) throws -> (double: TapDouble, router: EventTapRouter) {
+        let (double, router) = try TapDouble.started(EventTapPolicy(triggerModifier: nil, drag: policy))
+        router.update { context in
+            context.windows = [window.record()]
+            context.desktop.projection.windows = [window.id: window]
+            context.desktop.projection.displays = [DesktopFixtures.primaryDisplay]
+            context.desktop.projection.surfaces = [1: ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)]
+        }
+        return (double, router)
+    }
+
+    private func drag(_ double: TapDouble? = nil, from start: CGPoint, through points: CGPoint..., flags: CGEventFlags = []) throws -> [Bool] {
+        let double = double ?? self.double
+        return try [double.deliver(.mouse(.leftMouseDown, at: start, flags: flags))] + points.map { point in try double.deliver(.mouse(.leftMouseDragged, at: point, flags: flags)) }
+    }
+
+    private func hovers(_ double: TapDouble? = nil, during work: () throws -> Void) async rethrows -> [DragHoverEvent] {
+        let events = (double ?? self.double).events
+        let stream = events.stream()
+        try work()
+        events.finish()
+        return await Array(stream).compactMap { event in event[case: \.dragHover] }
+    }
+
+    // --- [ROUTING]
+
+    @Test func aModifierDragIsKeptFromTheAppFromPressToRelease() async throws {
+        let hovers = try await hovers {
+            let routed = try drag(from: CGPoint(x: 300, y: 300), through: CGPoint(x: 330, y: 340), flags: .maskAlternate)
+            expectNoDifference(try routed + [double.deliver(.mouse(.leftMouseUp, at: CGPoint(x: 330, y: 340)))], [true, true, true])
+        }
+        expectNoDifference(hovers.map(\.phase), [.began, .changed, .ended])
+        expectNoDifference(Set(hovers.map(\.grip.kind)), [.move])
+        expectNoDifference(double.replays.elements, [])
+    }
+
+    @Test(arguments: [CGEventFlags.maskAlternate, .maskCommand]) func aClickWithTheKeysOfADragReachesTheApp(flags: CGEventFlags) async throws {
+        let hovers = try await hovers {
+            _ = try drag(from: CGPoint(x: 300, y: 300), through: CGPoint(x: 302, y: 301), flags: flags)
+            try double.deliver(.mouse(.leftMouseUp, at: CGPoint(x: 302, y: 301), flags: flags))
+        }
+        expectNoDifference(double.replays.elements, [.leftMouseDown, .leftMouseUp])
+        expectNoDifference(hovers, [])
+    }
+
+    @Test(arguments: [true, false]) func aPressReturnsToTheAppWhenItsDragIsInterrupted(bySecureInput isSecured: Bool) throws {
+        _ = try drag(from: CGPoint(x: 300, y: 300), flags: .maskAlternate)
+        router.update { context in (context.secureInputActive, context.desktop.modalLayerActive) = (isSecured, !isSecured) }
+        #expect(try !double.deliver(.mouse(.leftMouseUp, at: CGPoint(x: 300, y: 300), flags: .maskAlternate)))
+        expectNoDifference(double.replays.elements, [.leftMouseDown])
+    }
+
+    @Test func aPressWithMoreKeysThanADragAsksForIsLeftToTheApp() throws {
+        expectNoDifference(try drag(from: CGPoint(x: 300, y: 300), through: CGPoint(x: 330, y: 340), flags: [.maskAlternate, .maskShift]), [false, false])
+    }
+
+    @Test(arguments: [true, false]) func aDragFollowsTheDesktopItIsToldAboutUntilItsWindowIsOutOfReach(isGone: Bool) async throws {
+        let hovers = try await hovers {
+            _ = try drag(from: CGPoint(x: 101, y: 101), through: CGPoint(x: 130, y: 140))
+            router.update { context in context.desktop.dropZones = [1: .alongside] }
+            router.update { context in (context.windows, context.missionControlActive) = (isGone ? [] : context.windows, !isGone) }
+            _ = try drag(from: CGPoint(x: 101, y: 101), through: CGPoint(x: 160, y: 140), flags: .maskAlternate)
+        }
+        expectNoDifference(hovers.map(\.phase), [.began, .changed, .changed, .cancelled])
+        expectNoDifference(Set(hovers.map(\.grip.kind)), [.resize(edges: [.left, .up])])
+    }
+
+    @Test func speedIsThatOfTheHandAndEndsWithItsMovement() async throws {
+        let stream = double.events.stream()
+        _ = try drag(from: CGPoint(x: 300, y: 110), through: CGPoint(x: 310, y: 110))
+        try double.deliver(.mouse(.leftMouseDragged, at: CGPoint(x: 420, y: 110)), after: .milliseconds(30))
+        double.wakes.resolve()
+        let hovers = await Array(stream.compactMap { event in event[case: \.dragHover] }.prefix(4))
+        expectNoDifference(hovers.map { hover in hover.velocity.dx > 0 }, [false, false, true, false])
+        expectNoDifference(hovers.last?.cursor, CGPoint(x: 420, y: 110))
+    }
+
+    // --- [CONFIRMATION]
+
+    @Test(
+        arguments: [
+            (Self.window.record(at: Self.window.frame.offsetBy(dx: 40, dy: 20)), .ended), (Self.window.record(), .cancelled),
+            (Self.window.record(at: Self.window.frame.offsetBy(dx: -40, dy: -10)), .cancelled),
+            (DesktopFixtures.makeWindow(id: 77, pid: 701, frame: Self.window.frame.offsetBy(dx: 40, dy: 20)).record(), .cancelled), (nil, .cancelled)
+        ] as [(WindowRecord?, GesturePhase)]) func aDragOfTheSystemEndsWhereItsWindowFollowed(followed: WindowRecord?, phase: GesturePhase)
+    {
+        let ended = DragHoverEvent(grip: DragGrip(window: Self.window.record(), origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 340, y: 130), phase: .ended)
+        expectNoDifference(ended.settled(by: followed).phase, phase)
+    }
+
+    @Test(arguments: [true, false]) func aDragNearTheTopOfAWindowCountsOnceTheWindowFollows(follows: Bool) {
+        var (confirmation, reads) = (DragConfirmation(), 0)
+        let start = ContinuousClock.now
+        let steps: [(phase: GesturePhase, milliseconds: Int)] = [(.began, 0), (.changed, 1), (.changed, 10), (.changed, 40), (.changed, 50), (.ended, 60)]
+        let admitted = steps.flatMap { phase, milliseconds in
+            let hover = DragHoverEvent(grip: DragGrip(window: Self.window.record(), origin: CGPoint(x: 300, y: 110)), cursor: CGPoint(x: 500, y: 110), phase: phase)
+            return confirmation.admit(hover, at: start.advanced(by: .milliseconds(milliseconds)), askingEvery: .milliseconds(33)) {
+                reads += 1
+                return Self.window.record(at: Self.window.frame.offsetBy(dx: follows && milliseconds >= 30 ? 200 : 0, dy: 0))
+            }
+        }
+        expectNoDifference(admitted.map(\.phase), follows ? [.began, .changed, .changed, .ended] : [])
+        expectNoDifference(reads, 3)
+    }
+
+    // --- [TARGETS]
+
+    @Test(arguments: [(true, [[0], [0, 1]], Self.usable), (false, [[0], [1]], CGRect(x: 960, y: 40, width: 960, height: 1_040))] as [(Bool, [[Int]], CGRect)])
+    func aDragIntoTheNextZoneKeepsTheFirstWhereItMaySpan(spans: Bool, zones: [[Int]], frame: CGRect) async throws {
+        let (double, router) = try Self.started(DragMonitorPolicy(snapMode: .zones, enableMultiZoneSpanning: spans))
+        router.update { context in context.desktop.zones = [1: ZoneLayout(name: "Columns", kind: .columns(count: 2), spacing: 0).resolved(in: Self.usable)] }
+        let previews = try await hovers(double) { _ = try drag(double, from: CGPoint(x: 300, y: 110), through: CGPoint(x: 1_500, y: 400)) }.compactMap(\.zonePreview)
+        expectNoDifference(previews.map { preview in preview.selections.flatMap(\.indices) }, zones)
+        expectNoDifference(previews.last?.frame, frame)
+    }
+
+    @Test(arguments: [(200, false, .split(edge: .left)), (800, false, .split(edge: .right)), (500, false, .centerSwap), (500, true, .centerStack)] as [(Double, Bool, DropZone)])
+    func aDropOntoAWindowSplitsItAtASideAndTakesItsCentre(x: Double, stacks: Bool, zone: DropZone) async throws {
+        let (double, router) = try Self.started(DragMonitorPolicy(stackAtCenter: stacks))
+        let other = DesktopFixtures.makeWindow(id: 50, pid: 500, frame: CGRect(x: 0, y: 0, width: 1_000, height: 800))
+        router.update { context in
+            context.windows += [other.record()]
+            context.desktop.projection.windows[other.id] = other
+            context.desktop.dropZones = [1: .alongside]
+        }
+        let hovers = try await hovers(double) { _ = try drag(double, from: CGPoint(x: 300, y: 110), through: CGPoint(x: x, y: 400)) }
+        expectNoDifference(hovers.last?.dropTarget?.zone, zone)
+    }
+}

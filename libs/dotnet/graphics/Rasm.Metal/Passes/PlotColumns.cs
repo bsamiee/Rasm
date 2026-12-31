@@ -34,10 +34,12 @@ public sealed record PlotColumn {
         long stated = present.Fold(slots, static (room, mask) => mask.Offset < 0 ? 0L : long.Min(room, ((long)mask.Bits.Length - mask.Offset) * 8));
         long available = capacity is 0 ? stated - first : capacity <= stated && first < capacity ? capacity : 0;
         long rows = count is 0 ? available : long.Min(count, available);
-        return first < 0 || rows <= 0 ? Fault.Of(ImagingReason.NoSamples, (count, offset, stride, first, capacity)) : Scalar(default(T)).Map(scalar => new PlotColumn(new chart_column {
-            values = values.Buffer.GpuAddress + (ulong)offset, present = present.Map(static mask => mask.Bits.Buffer.GpuAddress + (ulong)mask.Offset).IfNone(0UL),
-            scalar = scalar, count = uint.CreateSaturating(rows), stride = (uint)step, first = (uint)first, capacity = (uint)capacity,
-        }, [Held(values), .. present.Map(static mask => Held(mask.Bits)).ToSeq()]));
+        return first < 0 || rows <= 0 ? Fault.Of(ImagingReason.NoSamples, (count, offset, stride, first, capacity))
+            : long.Max(rows, first + rows - 1L) > uint.MaxValue ? Fault.Of(ImagingReason.Range, (first, rows))
+            : Scalar(default(T)).Map(scalar => new PlotColumn(new chart_column {
+                values = values.Buffer.GpuAddress + (ulong)offset, present = present.Map(static mask => mask.Bits.Buffer.GpuAddress + (ulong)mask.Offset).IfNone(0UL),
+                scalar = scalar, count = (uint)rows, stride = (uint)step, first = (uint)first, capacity = (uint)capacity,
+            }, [Held(values), .. present.Map(static mask => Held(mask.Bits)).ToSeq()]));
     }
 
     internal chart_column Measured(double from = 0d) {
@@ -126,17 +128,28 @@ internal sealed class PlotTable {
     private readonly Seq<PlotResponse> _channels;
     private readonly Seq<chart_channel> _placed;
 
-    internal PlotTable(PlotScale across, PlotScale up, Seq<PlotColumns> rows, Seq<PlotResponse> others = default) {
+    private PlotTable(PlotScale across, PlotScale up, Seq<PlotColumns> rows, Seq<PlotResponse> others) {
         (_across, _up, _rows, _first) = (across, up, rows, others.Count);
         _channels = (others + rows.Bind(static row => row.Channels)).Strict();
         _placed = _channels.Offsets(0, static (at, channel) => at + channel.Response.Knots.Count, static (channel, at) => channel.Parameters(at)).Strict();
     }
+
+    internal static Fin<PlotTable> Of(PlotDrawing drawing, Seq<PlotColumns> rows, Seq<PlotResponse> others = default)
+        => Fault.Unless(rows.ForAll(static row => row.Count >= 0), ImagingReason.Range, rows.Map(static row => row.Count)).Map(_ => new PlotTable(drawing.Across, drawing.Up, rows, others));
 
     internal Seq<PlannedSource> Reached => ((_rows.Bind(static row => row.Places) + _channels.Map(static channel => channel.Column)).Bind(static column => column.Memory)
         + _channels.Choose(static channel => channel.Ranks.Map<KernelResource>(static lease => new KernelVolume.Held(lease)))).Distinct().Map(static held => new PlannedSource(held)).Strict();
 
     internal PlannedSource Knots => PlannedSource.Of(Some(_channels.Bind(static channel => channel.Response.Knots)).Filter(static knots => !knots.IsEmpty)
         .Map(static knots => KernelRows.Of([.. knots.Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })])));
+
+    internal Fin<KernelRun> Run<T, TRole>(PixelExtent size, string planner, T settings, Seq<(TRole Role, int Stride)> written, Func<TRole, nuint> bytes,
+        Seq<(TRole Role, PlannedSource Source)> read, Seq<PlannedSource> reached = default, Option<object> kept = default) where T : unmanaged where TRole : unmanaged, Enum
+        => written.Traverse(row => row.Stride is 0 ? new KernelOutput.Picture()
+                : Fault.Ensure(bytes(row.Role) / (nuint)row.Stride, static count => count is > 0 and <= int.MaxValue, ImagingReason.Range)
+                    .Map(count => (KernelOutput)new KernelOutput.Rows((int)count, row.Stride))).As()
+            .Map(outputs => (PlannedOperation.Of(planner, _ => settings, written.Map(static row => row.Role), read) with { Reached = Reached + reached, Kept = kept })
+                .Run(size, version: None, outputs));
 
     internal chart_channel Channel(int index) => _placed[index];
 

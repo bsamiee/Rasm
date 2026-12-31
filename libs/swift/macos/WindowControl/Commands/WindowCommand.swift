@@ -1,26 +1,47 @@
-internal import Algorithms
-internal import CoreGraphics
+public import CoreGraphics
 public import Desktop
 internal import Encoding
 public import Foundation
-internal import Keyboard
-internal import MemberwiseInit
-internal import Search
 public import Tagged
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [COMMANDS]
+@TaggedCodable public enum WindowTarget: Hashable, Sendable {
+    case focused
+    case window(id: WindowSnapshot.ID)
+    case instance(id: UUID)
+    case frontmost
+    case underCursor(point: CGPoint)
+    case application(bundleID: String)
+}
 
 @TaggedCodable(tag: "action") public enum SpaceSelector: Hashable, Sendable {
     case next
     case previous
     case index(slot: Int)
+
+    var nativeTarget: NativeSpaceTarget {
+        switch self {
+        case .next: .next
+        case .previous: .previous
+        case .index(let slot): .space(slot)
+        }
+    }
+
+    fileprivate var opposite: Self? {
+        switch self {
+        case .next: .previous
+        case .previous: .next
+        case .index: nil
+        }
+    }
 }
 
 public enum SystemWindowCommand: String, Hashable, Codable, Sendable, CaseIterable {
     case close
     case minimize
+    case unminimize
     case minimizeOthers
     case fullscreen
     case hide
@@ -51,15 +72,15 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     }
 
     func destination(from index: Int, count: Int, columns: Int) -> Int {
-        let size = max(1, count)
-        let stride = min(size, max(1, columns))
+        let last = max(1, count) - 1
+        let stride = min(last, max(1, columns))
         return switch self {
-        case .down: min(size - 1, index + stride)
+        case .down: index > last - stride ? last : index + stride
         case .up: max(0, index - stride)
-        case .next, .right: (index + 1) % size
-        case .previous, .left: (index + size - 1) % size
+        case .next, .right: index < last ? index + 1 : 0
+        case .previous, .left: index > 0 ? index - 1 : last
         case .first: 0
-        case .last: size - 1
+        case .last: last
         }
     }
 }
@@ -141,6 +162,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case perform(command: SystemWindowCommand)
     }
 
+    case focus(raises: Bool = true)
     case place(Placement)
     case tile(Tile)
     case strip(Strip)
@@ -150,6 +172,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     case workspace(WorkspaceCommand)
     case display(DisplaySelector)
     case space(SpaceSelector)
+    case moveToSpace(SpaceSelector)
     case system(command: SystemWindowCommand)
     case stash(edge: Direction)
     case unstash(edge: Direction)
@@ -165,12 +188,12 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case .display(.next): .display(.previous)
         case .display(.previous): .display(.next)
         case .display(.direction(let direction)): .display(.direction(direction: direction.opposite))
-        case .space(.next): .space(.previous)
-        case .space(.previous): .space(.next)
+        case .space(let selector): selector.opposite.map(Self.space)
+        case .moveToSpace(let selector): selector.opposite.map(Self.moveToSpace)
         case .stash(let edge): .unstash(edge: edge)
         case .unstash(let edge): .stash(edge: edge)
         case .paired(_, let opposite): opposite
-        case .arrange, .switcher, .zones, .workspace, .display(.index), .space(.index), .system, .cycle: nil
+        case .focus, .arrange, .switcher, .zones, .workspace, .display(.index), .system, .cycle: nil
         }
     }
 
@@ -178,7 +201,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         switch self {
         case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
         case .tile(let tile): tile.requiresTargetWindow
-        case .place, .display, .system, .stash, .cycle, .workspace(.moveWindow): true
+        case .focus, .place, .display, .moveToSpace, .system, .stash, .cycle, .workspace(.moveWindow): true
         case .strip, .arrange, .switcher, .zones, .workspace, .space, .unstash: false
         }
     }
@@ -197,6 +220,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
 
     private var traits: (title: LocalizedStringResource, symbol: String) {
         switch self {
+        case .focus: (LocalizedStringResource("Focus Window", bundle: .module), "scope")
         case .place(let placement): placement.traits
         case .tile(let tile): tile.traits
         case .strip(let strip): strip.traits
@@ -210,6 +234,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case .workspace(let command): (command.title, "square.3.layers.3d")
         case .display: (LocalizedStringResource("Move to Display", bundle: .module), "display")
         case .space: (LocalizedStringResource("Switch Space", bundle: .module), "rectangle.3.group")
+        case .moveToSpace: (LocalizedStringResource("Move Window to Space", bundle: .module), "rectangle.portrait.and.arrow.right")
         case .stash: (LocalizedStringResource("Stash Window", bundle: .module), "tray.and.arrow.down")
         case .unstash: (LocalizedStringResource("Unstash Window", bundle: .module), "tray.and.arrow.up")
         case .cycle: (LocalizedStringResource("Cycle Window Placement", bundle: .module), "arrow.triangle.2.circlepath")
@@ -304,6 +329,7 @@ extension SystemWindowCommand {
         switch self {
         case .close: (LocalizedStringResource("Close Window", bundle: .module), "xmark")
         case .minimize: (LocalizedStringResource("Minimize Window", bundle: .module), "minus")
+        case .unminimize: (LocalizedStringResource("Unminimize Window", bundle: .module), "macwindow")
         case .minimizeOthers: (LocalizedStringResource("Minimize Other Windows", bundle: .module), "minus")
         case .fullscreen: (LocalizedStringResource("Toggle Full Screen", bundle: .module), "arrow.up.left.and.arrow.down.right")
         case .hide: (LocalizedStringResource("Hide Application", bundle: .module), "minus")
@@ -338,208 +364,9 @@ extension WorkspaceCommand {
     }
 }
 
-// --- [PLACEMENTS]
-
-@DefaultedCodable @MemberwiseInit(.public) public struct GridCell: Hashable, Sendable {
-    public let columns: Int
-    public let rows: Int
-    public var column: Int = 0
-    public var row: Int = 0
-    public var columnSpan: Int = 1
-    public var rowSpan: Int = 1
-
-    public var region: CGRect { WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row, columnSpan: columnSpan, rowSpan: rowSpan) }
-
-    var opposite: Self {
-        func reflected(_ count: Int, _ index: Int, _ span: Int) -> Int { Int(clamping: Int128(count) - Int128(index) - Int128(span)) }
-        return Self(columns: columns, rows: rows, column: reflected(columns, column, columnSpan), row: reflected(rows, row, rowSpan), columnSpan: columnSpan, rowSpan: rowSpan)
-    }
-}
-
-@TaggedCodable public enum PlacementPreset: Hashable, Sendable {
-    @MemberwiseInit(.public) public struct CatalogEntry: Hashable, Sendable {
-        public let id: String
-        public let title: String
-        public let preset: PlacementPreset
-    }
-
-    case grid(cell: GridCell)
-    case maximize
-    case inset(margin: Double)
-    case maximizeAxis(axis: LayoutAxis)
-    case edgeBand(edge: Direction, fraction: Double)
-    case anchor(anchor: CustomPlacement.Anchor)
-    case reasonableSize
-    case fill
-    case scale(axis: LayoutAxis, factor: Double)
-
-    public static let catalog: [CatalogEntry] = {
-        func entry(_ id: String, _ preset: Self, title: String? = nil) -> CatalogEntry { CatalogEntry(id: id, title: title ?? id.replacingOccurrences(of: "-", with: " ").capitalized, preset: preset) }
-        func matrix(rows: [String], columns: [String], suffix: String? = nil, columnSpan: Int = 1) -> [CatalogEntry] {
-            let total = columns.count + columnSpan - 1
-            return product(rows.indexed(), columns.indexed()).map { row, column in
-                let id = [row.element, column.element, suffix].compacted().joined(separator: "-")
-                let cell = GridCell(columns: total, rows: rows.count, column: column.index, row: row.index, columnSpan: columnSpan)
-                return entry(id, .grid(cell: cell), title: suffix == nil ? "\(row.element) \(column.element) quarter".capitalized : nil)
-            }
-        }
-        func bands(_ names: [String], _ suffix: String, along axis: LayoutAxis = .horizontal, parts: Int? = nil, span: Int = 1) -> [CatalogEntry] {
-            let count = parts ?? names.count
-            let intervals = max(1, names.count - 1)
-            return names.indexed().map { index, name in
-                let start = index * (count - span)
-                let scale = start.isMultiple(of: intervals) ? 1 : intervals
-                let origin = start * scale / intervals
-                let cell =
-                    switch axis {
-                    case .horizontal: GridCell(columns: count * scale, rows: 1, column: origin, columnSpan: span * scale)
-                    case .vertical: GridCell(columns: 1, rows: count * scale, row: origin, rowSpan: span * scale)
-                    }
-                return entry("\(name)-\(suffix)", .grid(cell: cell))
-            }
-        }
-        let twoRows = ["top", "bottom"]
-        let threeRows = ["top", "middle", "bottom"]
-        let fourRows = ["top", "upper-middle", "lower-middle", "bottom"]
-        let twoCols = ["left", "right"]
-        let threeCols = ["left", "center", "right"]
-        let fourCols = ["left", "center-left", "center-right", "right"]
-        let halves =
-            bands(twoCols, "half") + bands(twoRows, "half", along: .vertical) + [
-                entry("center-half", .grid(cell: GridCell(columns: 4, rows: 1, column: 1, columnSpan: 2))),
-                entry("vertical-center-half", .grid(cell: GridCell(columns: 1, rows: 4, row: 1, rowSpan: 2)))
-            ]
-        let thirds =
-            bands(threeCols, "third") + bands(threeCols, "two-thirds", span: 2) + bands(threeRows, "third", along: .vertical) + bands(twoRows, "two-thirds", along: .vertical, parts: 3, span: 2)
-        let fourths = bands(["first", "second", "third", "last"], "fourth") + bands(threeCols, "three-fourths", parts: 4, span: 3)
-        let tiles =
-            matrix(rows: twoRows, columns: twoCols, suffix: "third", columnSpan: 2) + matrix(rows: twoRows, columns: threeCols, suffix: "sixth")
-            + matrix(rows: twoRows, columns: fourCols, suffix: "eighth") + matrix(rows: threeRows, columns: threeCols, suffix: "ninth") + matrix(rows: threeRows, columns: fourCols, suffix: "twelfth")
-            + matrix(rows: fourRows, columns: fourCols, suffix: "sixteenth")
-        let strips =
-            bands(["first", "second", "third", "fourth", "fifth", "last"], "vertical-sixth") + bands(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "last"], "vertical-eighth")
-        return halves + matrix(rows: twoRows, columns: twoCols) + thirds + fourths + tiles + strips + [
-            entry("maximize", .maximize), entry("almost-maximize", .inset(margin: 0.05)), entry("maximize-width", .maximizeAxis(axis: .horizontal)),
-            entry("maximize-height", .maximizeAxis(axis: .vertical)), entry("right-sidebar", .edgeBand(edge: .right, fraction: 0.22)), entry("center", .anchor(anchor: .center)),
-            entry("macos-center", .anchor(anchor: .macOSCenter), title: "macOS Center"), entry("reasonable-size", .reasonableSize), entry("fill", .fill, title: "Fill Empty Space"),
-            entry("double-width", .scale(axis: .horizontal, factor: 2)), entry("double-height", .scale(axis: .vertical, factor: 2)), entry("halve-width", .scale(axis: .horizontal, factor: 0.5)),
-            entry("halve-height", .scale(axis: .vertical, factor: 0.5))
-        ]
-    }()
-
-    public var command: WindowCommand { .place(.frame(by: action)) }
-
-    public var action: WindowAction {
-        switch self {
-        case .grid(let cell): return .region(rect: cell.region)
-        case .maximize: return .region(rect: WindowPlacement.gridRegion())
-        case .inset(let margin):
-            let inset = min(max(margin, 0), 0.45)
-            return .region(rect: WindowPlacement.gridRegion().insetBy(dx: inset, dy: inset))
-        case .maximizeAxis(let axis): return .maximizeAxis(axis: axis)
-        case .edgeBand(let edge, let fraction): return .region(rect: WindowPlacement.gridRegion().divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
-        case .anchor(let anchor): return .custom(placement: CustomPlacement(position: .anchor(anchor: anchor)))
-        case .reasonableSize: return .reasonableSize()
-        case .fill: return .fill(avoiding: [])
-        case .scale(let axis, let factor): return .scale(axes: [axis], factor: factor)
-        }
-    }
-}
-
-// --- [BINDINGS]
-
-@MemberwiseInit(.public) public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable, Codable, Hashable, Sendable {
-    public let trigger: Trigger
-    public let command: WindowCommand
-    public var id: UUID = UUID()
-    public var sequenceOriginID: UUID? = nil
-    public var allowsReservedShortcut: Bool = false
-
-    public init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            trigger: fields.decode(forKey: .trigger), command: fields.decode(forKey: .command), id: fields.decode(forKey: .id), sequenceOriginID: fields.decode(forKey: .sequenceOriginID),
-            allowsReservedShortcut: fields.decodeIfPresent(Bool.self, forKey: .allowsReservedShortcut) ?? false)
-    }
-}
-
-public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
-    public let bindings: [BindingLink<Trigger>]
-
-    public init(bindings: [BindingLink<Trigger>] = []) { self.bindings = bindings.uniqued(on: \.trigger) }
-
-    public init(from decoder: any Decoder) throws(any Error) { self.init(bindings: try decoder.container(keyedBy: CodingKeys.self).decode(forKey: .bindings)) }
-
-    public func adding(_ binding: BindingLink<Trigger>) -> Self { Self(bindings: bindings.filter { link in link.trigger != binding.trigger } + [binding]) }
-
-    public func removing(id: UUID) -> Self { Self(bindings: bindings.filter { link in link.id != id }) }
-
-    public func link(for trigger: Trigger) -> BindingLink<Trigger>? { bindings.first { link in link.trigger == trigger } }
-}
-
-extension BindingStore<SystemShortcut> { func link(matching pressed: SystemShortcut) -> BindingLink<SystemShortcut>? { bindings.first { link in link.trigger.matches(pressed) } } }
-
-// --- [RULES]
-
-@MemberwiseInit(.public) public struct RuleTarget: Hashable, Codable, Sendable {
-    public let appBundleID: String
-    public let title: String
-    public var role: String? = nil
-    public var subrole: String? = nil
-}
-
-public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
-    public let rawValue: String
-    private let expression: NSRegularExpression
-
-    public init?(rawValue: String) {
-        switch Result(catching: { try NSRegularExpression(pattern: rawValue, options: .useUnicodeWordBoundaries) }) {
-        case .success(let expression): (self.rawValue, self.expression) = (rawValue, expression)
-        case .failure: return nil
-        }
-    }
-
-    func matches(_ text: String?, within limit: Duration) -> Bool {
-        text.map { text in !expression.matches(in: text, range: NSRange(text.startIndex..., in: text), within: limit).found.isEmpty } ?? false
-    }
-}
-
-@MemberwiseInit(.public) public struct WindowRuleOutcome: Hashable, Codable, Sendable {
-    public var displayIndex: Int? = nil
-    public var workspaceSlot: Tagged<VirtualWorkspace, Int>? = nil
-    public var zoneIndex: Int? = nil
-    public var manageFloating: Bool? = nil
-    public var stickyAcrossSpaces: Bool? = nil
-    public var opacity: Double? = nil
-    public var scratchpadName: String? = nil
-    public var command: WindowCommand? = nil
-    public var isOneShot: Bool = false
-}
-
-@MemberwiseInit(.public) public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
-    public let outcome: WindowRuleOutcome
-    public var id: UUID = UUID()
-    public var appBundlePattern: RulePattern? = nil
-    public var titlePattern: RulePattern? = nil
-    public var rolePattern: RulePattern? = nil
-    public var subrolePattern: RulePattern? = nil
-
-    public func matches(_ target: RuleTarget, within limit: Duration = .milliseconds(50)) -> Bool {
-        let tested: [(pattern: RulePattern?, text: String?)] = [(appBundlePattern, target.appBundleID), (titlePattern, target.title), (rolePattern, target.role), (subrolePattern, target.subrole)]
-        return tested.allSatisfy { pattern, text in pattern?.matches(text, within: limit) ?? true }
-    }
-}
-
-@MemberwiseInit(.public) public struct RuleMatcher: Hashable, Codable, Sendable {
-    public var rules: [WindowRule] = []
-    public var excludedApps: Set<String> = []
-
-    public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration = .milliseconds(50)) -> [WindowRule] {
-        excludedApps.contains(target.appBundleID) ? [] : rules.filter { rule in rule.matches(target, within: limit) && previous.map { previous in rule.matches(previous, within: limit) } != true }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PlacementPreset { public var command: WindowCommand { .place(.frame(by: action)) } }
 
 extension WindowAction {
     fileprivate var opposite: Self? {

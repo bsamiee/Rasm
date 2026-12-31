@@ -6,6 +6,8 @@ public import Rendering
 
 // --- [TESSERAE]
 
+extension imaging_mosaic_role: @retroactive CodingKeyRepresentable {}
+
 extension imaging_mosaic {
     public func plan(
         of picture: any MTLTexture, led guides: [imaging_guide: any MTLTexture] = [:], reading laid: [imaging_mosaic_role: any MTLTexture] = [:], into shown: (any MTLTexture)? = nil,
@@ -17,11 +19,13 @@ extension imaging_mosaic {
         record.texels = table.map { .init(x: UInt32(clamping: $0.width - margins), y: UInt32(clamping: $0.height - margins)) } ?? texels
         let written = results.merging(shown.map { [.shown: $0] } ?? [:]) { _, target in target }
         let read = guides.roles(from: imaging_mosaic_role.guides).merging(laid) { guide, _ in guide }.merging([.picture: picture]) { _, given in given }
-        return Pass.Plan(unsafe imaging_mosaic_plan, record, size: SIMD2(picture.width, picture.height), sampling: read, writing: written, stream: stream, step: step)
+        return Pass.Plan(unsafe imaging_mosaic_plan, record, size: picture.extent, sampling: read, writing: written, stream: stream, step: step)
     }
 }
 
 // --- [CHARACTERS]
+
+extension imaging_glyph_role: @retroactive CodingKeyRepresentable {}
 
 extension imaging_glyph_page {
     public func plan(
@@ -32,6 +36,6 @@ extension imaging_glyph_page {
         record.texels = (laid[.cells] ?? laid[.choices]).map { .init(x: UInt32($0.width), y: UInt32($0.height)) } ?? texels
         let written = results.merging(shown.map { [.shown: $0] } ?? [:]) { _, target in target }
         let read = guides.roles(from: imaging_glyph_role.guides).merging(laid) { guide, _ in guide }.merging([.picture: picture, .sheet: sheet]) { _, given in given }
-        return Pass.Plan(unsafe imaging_glyph_plan, record, size: SIMD2(picture.width, picture.height), sampling: read, writing: written, stream: stream, step: step)
+        return Pass.Plan(unsafe imaging_glyph_plan, record, size: picture.extent, sampling: read, writing: written, stream: stream, step: step)
     }
 }

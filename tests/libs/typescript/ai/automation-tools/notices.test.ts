@@ -113,6 +113,22 @@ it.effect('clears a crashed target immediately and keeps its identity for the fi
     }),
 );
 
+it.effect('reports both exits of an application whose first watch was never answered, and no close from before it', () =>
+    withSupervisor(function* (settle) {
+        const { call, run, list, publish } = yield* open({ client: { watch: () => Effect.never } });
+        const happen = (sequence: number, change: InstanceEvent['change']) => Effect.andThen(publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })), settle);
+        const pending = { _tag: 'exited', termination: { _tag: 'signal', signal: 11, reportPending: true } } as const;
+        const final = { _tag: 'exited', termination: { _tag: 'signal', signal: 11 } } as const;
+        yield* run(Target.use(({ find }) => find(installation.name)));
+        yield* settle;
+        yield* happen(1, { _tag: 'closed', container: 9, kind: 'dialog' });
+        yield* happen(2, pending);
+        yield* list([Instance.make(Struct.assign(Struct.omit(instance, ['language', 'referenceScope']), { state: Instance.State.cases.exited.make({ termination: final.termination }) }))]);
+        yield* happen(3, final);
+        assert.deepStrictEqual(yield* Effect.flatMap(call('applications'), heard), [notice(pending), notice(final)]);
+    }),
+);
+
 it.effect.each([
     { ended: 'nobody here quits', quits: false, reported: true },
     { ended: 'a call here quits', quits: true, reported: false },

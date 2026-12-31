@@ -1,4 +1,4 @@
-package import AppKit
+internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 internal import Encoding
@@ -16,15 +16,15 @@ private let metadataRoles: Set<NSAccessibility.Role> = [
     .unknown, .button, .radioButton, .checkBox, .slider, .tabGroup, .textField, .staticText, .textArea, .scrollArea, .popUpButton, .menuButton, .table, .application, .group, .radioGroup, .list,
     .scrollBar, .valueIndicator, .image, .menuBar, .menuBarItem, .menu, .menuItem, .column, .row, .toolbar, .busyIndicator, .progressIndicator, .window, .drawer, .systemWide, .outline, .incrementor,
     .browser, .comboBox, .splitGroup, .splitter, .colorWell, .growArea, .sheet, .helpTag, .matte, .ruler, .rulerMarker, .link, .disclosureTriangle, .grid, .relevanceIndicator, .dateTimeAreaRole,
-    .levelIndicator, .cell, .popover, .pageRole, .headingRole, .listMarkerRole, .webAreaRole, .layoutArea, .layoutItem, .handle
+    .levelIndicator, .cell, .popover, .pageRole, .headingRole, .listMarkerRole, .webAreaRole, .layoutArea, .layoutItem, .handle, .dateField, .timeField
 ]
 private let metadataSubroles: Set<NSAccessibility.Subrole> = [
     .unknown, .closeButton, .zoomButton, .minimizeButton, .toolbarButton, .tableRow, .outlineRow, .secureTextField, .standardWindow, .dialog, .systemDialog, .floatingWindow, .systemFloatingWindow,
     .incrementArrow, .decrementArrow, .incrementPage, .decrementPage, .searchField, .textAttachment, .textLink, .timeline, .sortButton, .ratingIndicator, .contentList, .definitionList,
-    .fullScreenButton, .toggle, .switch, .descriptionList, .tabButtonSubrole, .collectionListSubrole, .sectionListSubrole, .suggestionSubrole
+    .fullScreenButton, .toggle, .switch, .descriptionList, .tabButtonSubrole, .collectionListSubrole, .sectionListSubrole, .suggestionSubrole, .applicationDialog, .applicationAlertDialog, .segment
 ]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension Hierarchy {
     public enum XMLContent: Equatable, Sendable { case all, metadata, unprotected }
@@ -32,26 +32,31 @@ extension Hierarchy {
     private struct Projection {
         let node: Node
         let depth: Int
-        let withheld: Bool
+        let isDisclosed: Bool
         let includesContent: Bool
         let fields: [ElementSnapshot<Reference>.Field]
         let edges: [Edge]
 
-        init(_ node: Node, depth: Int, content: XMLContent, includingField: (Reference, NSAccessibility.Attribute) -> Bool) {
-            let withheld = !ElementSnapshot<Reference>.canDisclose(node.fields, allowingUnspecified: content != .unprotected)
-            let includesContent = content != .metadata && !withheld
-            (self.node, self.depth, self.withheld, self.includesContent) = (node, depth, withheld, includesContent)
-            let visible = node.fields.filter { includesContent || $0.isMetadata && (!withheld || !metadataRelationships.contains($0.name)) }
-            let linked = node.edges.filter { !withheld && (includesContent || metadataRelationships.contains($0.attribute)) }
-            let admitted = OrderedSet(visible.map(\.name)).union(linked.map(\.attribute)).filter { includingField(node.id, $0) }
-            fields = visible.filter { admitted.contains($0.name) }
-            edges = linked.filter { admitted.contains($0.attribute) }
+        init(_ node: Node, depth: Int, content: XMLContent, includingField: ((Reference, Int) -> Bool)?) {
+            let isDisclosed = node.snapshot.protection.map { $0 == .success(false) } ?? (content != .unprotected)
+            let includesContent = isDisclosed && content != .metadata
+            (self.node, self.depth, self.isDisclosed, self.includesContent) = (node, depth, isDisclosed, includesContent)
+            fields = node.fields.enumerated().filter { index, field in
+                let isPermitted = includesContent || field.isMetadata && (isDisclosed || !metadataRelationships.contains(field.name))
+                return isPermitted && includingField?(node.id, index) != false
+            }.map(\.element)
+            edges = node.edges.filter { edge in isDisclosed && (includesContent || metadataRelationships.contains(edge.attribute)) && includingField?(node.id, edge.index) != false }
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Hierarchy {
 
     // --- [REACHABILITY]
 
-    private func projections(_ content: XMLContent, including: @escaping (Reference) -> Bool, includingField: @escaping (Reference, NSAccessibility.Attribute) -> Bool) -> [Projection] {
+    private func projections(_ content: XMLContent, including: @escaping (Reference) -> Bool, includingField: ((Reference, Int) -> Bool)?) -> [Projection] {
         let start = OrderedDictionary(uniqueKeysWithValues: [(root, 0)])
         return Array(
             sequence(state: (frontier: start, index: 0)) { state -> Projection? in
@@ -68,107 +73,68 @@ extension Hierarchy {
     // --- [ENCODING]
 
     public func writeXML(
-        to output: inout some TextOutputStream, content: XMLContent = .unprotected, prettyPrinted: Bool = true, file: StaticString = #fileID, line: UInt = #line
-    ) throws(AccessibilityError) { try writeXML(to: &output, content: content, prettyPrinted: prettyPrinted, including: { _ in true }, file: file, line: line) }
-
-    package func writeXML(
-        to output: inout some TextOutputStream, content: XMLContent = .unprotected, prettyPrinted: Bool = true, including: @escaping (Reference) -> Bool,
-        includingField: @escaping (Reference, NSAccessibility.Attribute) -> Bool = { _, _ in true }, file: StaticString = #fileID, line: UInt = #line
+        to output: inout some TextOutputStream, content: XMLContent = .unprotected, prettyPrinted: Bool = true, including: @escaping (Reference) -> Bool = { _ in true },
+        includingField: ((Reference, Int) -> Bool)? = nil, file: StaticString = #fileID, line: UInt = #line
     ) throws(AccessibilityError) {
         do throws(AccessibilityError) {
-            let selected =
-                switch root {
-                case let root where including(root): projections(content, including: including, includingField: includingField)
-                default: throw AccessibilityError.absent
-                }
+            try AccessibilityError.require(including(root), .absent)
+            let selected = projections(content, including: including, includingField: includingField)
             let linked = selected.lazy.flatMap(\.edges).flatMap(\.elements)
             let referenced = selected.lazy.flatMap(\.fields).flatMap { field -> [Reference] in field.observation.projected?.references ?? [] }
             let identifiers = OrderedSet(selected.lazy.map(\.node.id)).union(linked.filter(including)).union(referenced.filter(including))
             let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-            let (options, separator): (XMLNode.Options, String) =
-                switch prettyPrinted {
-                case true: (.nodePrettyPrint, "\n")
-                case false: ([], "")
-                }
-            let reported =
-                switch content {
-                case .all where selected.count == nodes.count: visited
-                default: selected.count
-                }
+            let separator = prettyPrinted ? "\n" : ""
+            let reported = content == .all && selected.count == nodes.count ? visited : selected.count
             let origin = identifiers.firstIndex(of: root).map { " root=\"\($0)\"" } ?? ""
             output.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\(separator)<hierarchy\(origin) visited=\"\(reported)\">")
             limits.forEach { output.write(separator + Self.xml("limit", attributes: ["kind": $0.rawValue]).xmlString) }
             try AccessibilityError.catching {
                 try selected.enumerated().forEach { index, projection throws(AccessibilityError) in
-                    let node = projection.node
-                    let attributes = try projection.fields.map { field throws(AccessibilityError) in
-                        try Self.xml(field, identifiers: identifiers, encoder: encoder, truncating: node.stringTruncationRequested.contains(field.name))
-                    }
-                    let relationships = projection.edges.map { edge in
-                        let observed = node.fields.first { $0.name == edge.attribute }?.observation.projected
-                        let links = edge.references.enumerated().map { position, reference -> XMLElement in
-                            let link: [String: String] =
-                                switch reference.flatMap(identifiers.firstIndex(of:)) {
-                                case let id? where id < selected.count: ["id": String(id)]
-                                case let id?: ["id": String(id), "state": "unresolved"]
-                                case nil where reference == nil: edge.slot(position, in: observed)
-                                case nil: ["state": "unresolved"]
-                                }
-                            return Self.xml("reference", attributes: link)
-                        }
-                        return Self.xml("relationship", attributes: ["name": edge.attribute.rawValue], count: edge.count, offset: edge.offset, children: links)
-                    }
-                    let names = node.metadata.actions?[case: \.success] ?? []
-                    let details: (actions: [NSAccessibility.Action], parameters: [NSAccessibility.ParameterizedAttribute]) =
-                        switch (projection.includesContent, projection.withheld) {
-                        case (true, _): (names, node.metadata.parameterizedAttributeNames?[case: \.success] ?? [])
-                        case (false, false): (names.filter(metadataActions.contains), [])
-                        case (false, true): ([], [])
-                        }
-                    let actions = details.actions.sorted { left, right in left.rawValue < right.rawValue }.map { name in
-                        let (attributes, description): ([String: String], String?) =
-                            switch (projection.includesContent, node.metadata.descriptions?[name]) {
-                            case (true, .failure(let error)?): (["name": name.rawValue, "descriptionError": String(describing: error)], nil)
-                            case (true, .success(nil)?): (["name": name.rawValue, "descriptionState": "absent"], nil)
-                            case (true, .success(let value?)?): (["name": name.rawValue, "descriptionState": "value"], value)
-                            default: (["name": name.rawValue], nil)
-                            }
-                        return Self.xml("action", attributes: attributes, text: description)
-                    }
-                    let parameters = details.parameters.sorted { left, right in left.rawValue < right.rawValue }.map { name in Self.xml("parameterizedAttribute", attributes: ["name": name.rawValue]) }
-                    let failures: [(String?, AccessibilityError?)] = [
-                        (nil, node.error), ("actions", node.metadata.actions?[case: \.failure]), ("parameterizedAttributes", node.metadata.parameterizedAttributeNames?[case: \.failure])
-                    ]
-                    let reasons = failures.compactMap { operation, failure in
-                        failure.map { error in
-                            let detail: String? =
-                                switch projection.includesContent {
-                                case true: String(describing: error)
-                                case false: nil
-                                }
-                            let code = error.cause[case: \.accessibility].map { String($0.errorCode) }
-                            return Self.xml("error", attributes: ["operation": operation, "code": code].compactMapValues(\.self), text: detail)
-                        }
-                    }
-                    let limits = node.limits.map { Self.xml("limit", attributes: ["kind": $0.rawValue]) }
-                    let parts: [[XMLElement]] = [limits, reasons, attributes, relationships, actions, parameters]
-                    var identity = ["id": String(index), "depth": String(projection.depth), "source": node.source.rawValue]
-                    switch projection.includesContent {
-                    case true:
-                        identity["actionCount"] = (node.metadata.actions?[case: \.success]).map { String($0.count) }
-                        identity["parameterizedAttributeCount"] = (node.metadata.parameterizedAttributeNames?[case: \.success]).map { String($0.count) }
-                    case false: break
-                    }
-                    let element = Self.xml("element", attributes: identity, children: parts.flatMap { $0 })
-                    output.write(separator + element.xmlString(options: options))
+                    let element = try Self.xml(projection, at: index, among: selected.count, identifiers: identifiers, encoder: encoder)
+                    output.write(separator + element.xmlString(options: prettyPrinted ? .nodePrettyPrint : []))
                 }
             }
             output.write(separator + "</hierarchy>")
         } catch { throw error.located(file: file, line: line) }
     }
 
+    private static func xml(_ projection: Projection, at index: Int, among count: Int, identifiers: OrderedSet<Reference>, encoder: JSONEncoder) throws(AccessibilityError) -> XMLElement {
+        let (node, metadata) = (projection.node, projection.node.metadata)
+        let attributes = try projection.fields.map { field throws(AccessibilityError) in
+            try xml(field, identifiers: identifiers, encoder: encoder, truncating: node.stringTruncationRequested.contains(field.name))
+        }
+        let relationships = projection.edges.map { edge in
+            let links = edge.references.enumerated().map { position, reference in
+                let identifier = reference.flatMap(identifiers.firstIndex(of:))
+                let state = identifier.map { $0 < count ? [:] : ["state": "unresolved"] } ?? (reference == nil ? edge.slot(position) : ["state": "unresolved"])
+                return xml("reference", attributes: state.merging(identifier.map { ["id": String($0)] } ?? [:]) { _, id in id })
+            }
+            return xml("relationship", attributes: ["name": edge.attribute.rawValue], count: edge.count, offset: edge.offset, children: links)
+        }
+        let names = (metadata.actions?[case: \.success] ?? []).filter { projection.isDisclosed && (projection.includesContent || metadataActions.contains($0)) }
+        let actions = names.sorted { left, right in left.rawValue < right.rawValue }.map { name in
+            let description = projection.includesContent ? metadata.descriptions?[name] : nil
+            let state: [String: String?] = [
+                "name": name.rawValue, "descriptionError": description?[case: \.failure].map(String.init(describing:)),
+                "descriptionState": description?[case: \.success].map { $0 == nil ? "absent" : "value" }
+            ]
+            return xml("action", attributes: state.compactMapValues(\.self), text: description?[case: \.success].flatMap(\.self))
+        }
+        let failures: [(operation: String?, error: AccessibilityError?)] = [
+            (nil, node.error), ("actions", metadata.actions?[case: \.failure]), ("attributeNames", metadata.attributeNames?[case: \.failure]),
+            ("parameterizedAttributes", metadata.parameterizedAttributeNames?[case: \.failure]), ("rowCount", metadata.rowCount?[case: \.failure]), ("window", metadata.window?[case: \.failure])
+        ]
+        let errors = failures.compactMap { operation, error in
+            error.map { xml("error", attributes: ["operation": operation, "code": $0.code].compactMapValues(\.self), text: projection.includesContent ? String(describing: $0) : nil) }
+        }
+        let limits = node.limits.map { xml("limit", attributes: ["kind": $0.rawValue]) }
+        let identity = ["id": String(index), "depth": String(projection.depth), "source": node.source.rawValue]
+        let details = projection.includesContent ? metadata.xml : (attributes: [:], children: [])
+        return xml("element", attributes: identity.merging(details.attributes) { first, _ in first }, children: limits + errors + attributes + relationships + actions + details.children)
+    }
+
     private static func xml(_ field: ElementSnapshot<Reference>.Field, identifiers: OrderedSet<Reference>, encoder: JSONEncoder, truncating: Bool) throws(AccessibilityError) -> XMLElement {
-        let (details, payload): ([String: String], String?) =
+        let (state, payload): ([String: String], String?) =
             switch field.observation.resolving(identifiers.firstIndex(of:)) {
             case .value(let projected):
                 switch projected.xmlState {
@@ -181,45 +147,46 @@ extension Hierarchy {
             case .null: (["state": "null"], nil)
             case .missing: (["state": "missing"], nil)
             }
-        var attributes = details
-        attributes["name"] = field.name.rawValue
-        switch truncating {
-        case true: attributes["truncateStrings"] = String(truncating)
-        case false: break
-        }
-        return xml("attribute", attributes: attributes, count: field.count, offset: field.offset, text: payload)
+        let failed = field.referenceErrors.keys.sorted().map(String.init).joined(separator: " ")
+        let facts: [String: String?] = [
+            "name": field.name.rawValue, "truncateStrings": truncating ? "true" : nil, "truncated": field.truncated ? "true" : nil, "errorCode": field.error?.code,
+            "countErrorCode": field.countError?.code, "failedReferences": failed.isEmpty ? nil : failed
+        ]
+        return xml("attribute", attributes: state.merging(facts.compactMapValues(\.self)) { _, fact in fact }, count: field.count, offset: field.offset, text: payload)
     }
 
     private static func xml(_ name: String, attributes: [String: String] = [:], count: Int? = nil, offset: Int = 0, text: String? = nil, children: [XMLElement] = []) -> XMLElement {
-        var fields = attributes
-        fields["count"] = count.map(String.init)
-        fields["offset"] =
-            switch offset {
-            case 0: nil
-            default: String(offset)
-            }
-        let encoded = text?.xmlRepresentation(allowing: .xmlText)
-        let encodedAttributes =
-            fields.flatMap { key, value -> [(String, String)] in
-                let entry = value.xmlRepresentation(allowing: .xmlAttribute)
-                return [(key, entry.text)] + (entry.encoding.map { [(key + "Encoding", $0)] } ?? [])
-            } + (encoded?.encoding.map { [("textEncoding", $0)] } ?? [])
-        let element = XMLElement(name: name)
-        element.attributes = encodedAttributes.sorted { left, right in left.0 < right.0 }.compactMap { XMLNode.attribute(withName: $0.0, stringValue: $0.1) as? XMLNode }
-        let payload = encoded.flatMap { XMLNode.text(withStringValue: $0.text) as? XMLNode }
-        element.setChildren((payload.map { [$0] } ?? []) + children)
-        return element
+        let facts = ["count": count, "offset": offset == 0 ? nil : offset].compactMapValues { $0.map(String.init) }
+        return XMLElement(name, attributes: attributes.merging(facts) { _, fact in fact }, text: text, children: children)
     }
 }
 
-extension Hierarchy.Edge {
-    fileprivate func slot(_ position: Int, in observed: AttributeValue<Reference>?) -> [String: String] {
-        let member: AttributeValue<Reference>? =
-            switch observed {
-            case .list(let items)? where items.indices.contains(position): items[position]
-            case .list?: nil
-            default: observed
+extension ElementMetadata {
+    fileprivate var xml: (attributes: [String: String], children: [XMLElement]) {
+        let totals: [String: Int?] = [
+            "actionCount": actions?[case: \.success]?.count, "parameterizedAttributeCount": parameterizedAttributeNames?[case: \.success]?.count, "rowCount": rowCount?[case: \.success],
+            "window": window?[case: \.success].flatMap(\.self).map(Int.init)
+        ]
+        let names = (attributeNames?[case: \.success] ?? []).map { ("attributeName", $0.rawValue) }
+        let parameters = (parameterizedAttributeNames?[case: \.success] ?? []).map { ("parameterizedAttribute", $0.rawValue) }
+        func measured<Value>(_ kind: String, _ results: [NSAccessibility.Attribute: Result<Value, AccessibilityError>]) -> [XMLElement] {
+            results.sorted { left, right in left.key.rawValue < right.key.rawValue }.map { name, result in
+                let facts: [String: String?] = ["name": name.rawValue, "value": result[case: \.success].map { "\($0)" }, "code": result[case: \.failure]?.code]
+                return XMLElement(kind, attributes: facts.compactMapValues(\.self))
             }
+        }
+        let listed = (names + parameters).sorted { left, right in left < right }.map { kind, name in XMLElement(kind, attributes: ["name": name]) }
+        return (totals.compactMapValues { $0.map(String.init) }, listed + measured("attributeCount", counts) + measured("settable", writability))
+    }
+}
+
+extension AccessibilityError { fileprivate var code: String? { cause[case: \.accessibility].map { String($0.errorCode) } } }
+
+extension Hierarchy.Edge {
+    fileprivate func slot(_ position: Int) -> [String: String] {
+        let observed = field.observation.projected
+        let items = observed?.list
+        let member = items.map { $0.indices.contains(position) ? $0[position] : nil } ?? observed
         return switch member {
         case nil, .element?: ["state": "unresolved"]
         case .record? where attribute == .sections: ["state": "unresolved"]
@@ -253,6 +220,21 @@ extension ElementSnapshot.Field {
         case (_, .value(let value)): known && value.xmlState != nil
         default: known
         }
+    }
+}
+
+extension XMLElement {
+    fileprivate convenience init(_ name: String, attributes fields: [String: String], text: String? = nil, children: [XMLElement] = []) {
+        self.init(name: name)
+        let encoded = text?.xmlRepresentation(allowing: .xmlText)
+        let encodedFields = fields.flatMap { key, value -> [(String, String)] in
+            let entry = value.xmlRepresentation(allowing: .xmlAttribute)
+            return [(key, entry.text)] + (entry.encoding.map { [(key + "Encoding", $0)] } ?? [])
+        }
+        attributes = (encodedFields + (encoded?.encoding.map { [("textEncoding", $0)] } ?? [])).sorted { left, right in left.0 < right.0 }.compactMap { name, value in
+            XMLNode.attribute(withName: name, stringValue: value) as? XMLNode
+        }
+        setChildren((encoded.flatMap { XMLNode.text(withStringValue: $0.text) as? XMLNode }.map { [$0] } ?? []) + children)
     }
 }
 

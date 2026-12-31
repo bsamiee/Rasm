@@ -310,7 +310,7 @@ struct Opening {
 
 struct Submission {
     scheduling_pace pace{};
-    id<NSObject> _Nullable retained{};
+    std::span<const std::shared_ptr<const void>> retained{};
     const std::uint32_t* _Nullable cancelled{};
     double* _Nullable share{};
     std::uint64_t memory{};

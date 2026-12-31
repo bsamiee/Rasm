@@ -1,4 +1,6 @@
 internal import CustomDump
+internal import Host
+internal import TestSupport
 internal import Testing
 
 @testable internal import Effects
@@ -11,25 +13,51 @@ struct SurfaceRetentionTests {
     }
 
     @Test func aHiddenSurfaceReturnsItsMemoryHoweverOftenItsValueChanges() {
-        let hiddenAtFirst = Self.turn(.empty, shown: false)
-        let shown = Self.turn(hiddenAtFirst, shown: true)
-        let hidden = Self.turn(shown, shown: false)
-        let hiddenStill = Self.turn(hidden, shown: false)
-        let rested = hiddenStill.settled(isMemoryShort: false)
-        let updated = Self.turn(rested, shown: false)
-        let short = updated.settled(isMemoryShort: true)
-        let updatedAgain = Self.turn(short, shown: false)
-        expectNoDifference(
-            [hiddenAtFirst, shown, hidden, hiddenStill, rested, updated, short, updatedAgain], [.empty, .held, .leaving(.seconds(10)), .leaving(.seconds(10)), .rested, .rested, .empty, .empty])
-        expectNoDifference([rested, updatedAgain].map { left in Self.turn(left, shown: true) }, [.held, .held])
-    }
-
-    @Test(arguments: [true, false]) func aWaitThatEndsAfterTheSurfaceCameBackTakesNothing(isMemoryShort: Bool) {
-        let back = Self.turn(.leaving(.seconds(10)), shown: true)
-        expectNoDifference([back, SurfaceRetention.empty].map { left in left.settled(isMemoryShort: isMemoryShort) }, [.held, .empty])
+        let hidden: [SurfaceRetention] = [.leaving(.seconds(10)), .rested, .empty]
+        expectNoDifference(Self.turn(.held, shown: false), .leaving(.seconds(10)))
+        expectNoDifference(hidden.map { left in Self.turn(left, shown: false) }, hidden)
+        expectNoDifference(hidden.map { left in Self.turn(left, shown: true) }, [.held, .held, .held])
     }
 
     @Test(arguments: [(true, nil, .held), (false, .seconds(10), .empty), (false, nil, .empty)] as [(Bool, Duration?, SurfaceRetention)]) func onlyABudgetWithoutShadersTakesWhatACallerKeeps(
         permitted: Bool, rest: Duration?, next: SurfaceRetention
     ) { expectNoDifference(Self.turn(.held, shown: false, permitted: permitted, for: rest), next) }
+
+    // --- [WAIT]
+
+    @MainActor @Test(.timeLimit(.minutes(1))) func pressureDuringARestEmptiesTheSurfaceAtOnce() async {
+        let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
+        [MemoryPressure.normal, .critical, .normal].forEach { level in report.yield(level) }
+        var settled: [SurfaceRetention] = []
+        await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock.stopped, pressure: pressure) { next in settled.append(next) }
+        expectNoDifference(settled, [.empty])
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1))) func pressureAfterARestStillEmptiesTheSurface() async {
+        let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
+        var settled: [SurfaceRetention] = []
+        await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock(), pressure: pressure) { next in
+            settled.append(next)
+            [MemoryPressure.critical, .normal].forEach { level in report.yield(level) }
+        }
+        expectNoDifference(settled, [.rested, .empty])
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1))) func aRestRunsItsTimeOnceNoPressureCanCome() async {
+        let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
+        report.finish()
+        var settled: [SurfaceRetention] = []
+        await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock(), pressure: pressure) { next in settled.append(next) }
+        expectNoDifference(settled, [.rested])
+    }
+
+    @MainActor @Test(.timeLimit(.minutes(1))) func aWaitThatEndsAfterTheSurfaceCameBackTakesNothing() async {
+        let (pressure, report) = AsyncStream<MemoryPressure>.makeStream()
+        var settled: [SurfaceRetention] = []
+        let waiting = Task { @MainActor in await SurfaceRetention.wait(for: .seconds(10), clock: HeldClock(), pressure: pressure) { next in settled.append(next) } }
+        waiting.cancel()
+        report.yield(.critical)
+        await waiting.value
+        expectNoDifference(settled, [])
+    }
 }

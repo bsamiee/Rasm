@@ -257,10 +257,10 @@ describe('InterfaceOutline.press', () => {
         'opens what stands before a remembered control, then presses it by the route that last worked',
         Effect.fnUntraced(function* () {
             const internedLocators = yield* Ref.make<readonly (readonly string[])[]>([]);
-            const steps = yield* outline.press('Settings > Width', { to: '12 mm', intern: (locators) => Ref.update(internedLocators, Array.append(locators)).pipe(Effect.as(HashMap.make(['width', 88]))) });
+            const steps = yield* outline.press('Settings > Width', { intern: (locators) => Ref.update(internedLocators, Array.append(locators)).pipe(Effect.as(HashMap.make(['width', 88]))) });
             assert.deepStrictEqual(steps.map(Struct.get('step')), [
                 { _tag: 'press', at: 11 },
-                { _tag: 'press', at: 88, to: '12 mm', from: 'window' },
+                { _tag: 'press', at: 88, from: 'window' },
             ]);
             assert.deepStrictEqual(yield* Ref.get(internedLocators), [['width']]);
             assert.deepStrictEqual(steps.map(Struct.get('proving')), [Option.some({ address: { container: 'main', control: 'preferences' } }), Option.some({ address: { container: 'dialog', control: 'width' } })]);
@@ -288,3 +288,45 @@ it.effect(
         assert.deepStrictEqual([node.live, locatorOf(node.element)], [true, 'eye']);
     }),
 );
+
+it.each([{ cause: { _tag: 'application' } }, { cause: { _tag: 'container', ref: 2 } }] as const)('reaches every control once where a read of the $cause._tag turns the nesting of two containers around', ({ cause }) => {
+    const eye = control(3, 'eye', { text: 'Visibility' });
+    const draw = control(4, 'draw', { text: 'Draw' });
+    const outward = container(1, 'main', { title: 'Canvas', children: [draw, container(2, 'layers', { title: 'Layers', children: [eye] })] });
+    const inward = container(2, 'layers', { title: 'Layers', children: [eye, container(1, 'main', { title: 'Canvas', children: [draw] })] });
+    const turned = index([]).merge({ sequence: 5, elements: [outward] }, { _tag: 'application' }).merge({ sequence: 6, elements: [inward] }, cause);
+    assert.deepStrictEqual(
+        turned.tree.elements.map(({ ref }) => ref),
+        [2],
+    );
+    assert.deepStrictEqual(
+        turned.nodes.map(({ element }) => element.ref),
+        [2, 3, 1, 4],
+    );
+});
+
+it.effect(
+    'admits from a page read before a close what that close did not name, and keeps the facts of the newest close',
+    Effect.fnUntraced(function* () {
+        const main = container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] });
+        const layers = container(3, 'layers', { title: 'Layers', children: [control(4, 'eye', { text: 'Visibility' })] });
+        const closed = index([]).merge({ sequence: 5, elements: [main] }, { _tag: 'application' }).close({ sequence: 9, ref: 1, facts: ['closed'] });
+        const paged = closed.merge({ sequence: 7, elements: [main, layers] }, { _tag: 'application' }).close({ sequence: 6, ref: 1, facts: ['closed earlier'] });
+        assert.deepStrictEqual(
+            paged.nodes.map(({ element }) => element.ref),
+            [3, 4],
+        );
+        const refusal = yield* Effect.flip(resolveNode(paged, 2));
+        assertInstanceOf(refusal, AutomationError);
+        assert.deepStrictEqual([refusal.reason._tag, refusal.values], ['notOpen', ['window Canvas 1', 'closed']]);
+    }),
+);
+
+it('names a list missing rows as read in part, however many another list of its window holds', () => {
+    const rows = (first: number, count: number) => Array.makeBy(count, (row) => control(first + row, `row-${first + row}`, { text: `Row ${row + 1}`, kind: 'row' }));
+    const outline = index([container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total: 3, children: rows(11, 1) }), control(20, 'swatches', { text: 'Swatches', kind: 'collection', total: 2, children: rows(21, 4) })] })]);
+    assert.deepStrictEqual(
+        outline.partialCollections().map(({ ref, total }) => [ref, total]),
+        [[10, 3]],
+    );
+});

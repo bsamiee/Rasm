@@ -45,4 +45,14 @@ internal import simd
         #expect(slopes.allSatisfy { slope in abs(slope - 0.001) < 0.0002 })
         #expect(abs(moved[32, 16] - (1_000 + 0.001 * 31.7)) < 0.0002)
     }
+
+    @Test func latticeAdmits4096CellsAndRefusesOneMoreRow() throws {
+        let frame = EffectFrame(size: CGSize(width: 64, height: 64))
+        let maxLandings = try Warp.Lattice.resting(columns: 65, rows: 65)
+        #expect(maxLandings.maps(in: frame).count == 1)
+        var maxSources = maxLandings
+        maxSources.nodes = .sources
+        #expect(maxSources.maps(in: frame).count == 1)
+        #expect(throws: RenderingError.self) { try Warp.Lattice.resting(columns: 66, rows: 65) }
+    }
 }

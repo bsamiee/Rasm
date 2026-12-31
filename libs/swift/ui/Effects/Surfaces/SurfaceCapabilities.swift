@@ -1,4 +1,5 @@
 public import AppKit
+internal import Color
 internal import Containers
 public import Imaging
 public import Interface
@@ -13,6 +14,7 @@ public enum SurfaceFallback: Equatable, Hashable, Sendable {
     case metal4Unavailable
     case standardDynamicRange
     case reducedPrecisionIntermediate
+    case drawablePixels(PixelContract)
     case clampedFrameRate(maximumHz: Int)
 }
 
@@ -36,26 +38,38 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     public var supportsMetal4: Bool = true
     public var maximumFramesPerSecond: Int = 60
     public var potentialHeadroom: Float = 1
+    public var currentHeadroom: Float? = nil
+    public var referenceHeadroom: Float = 0
 
     @MainActor public init(device: any MTLDevice, screen: NSScreen?) {
         self.init(
             supportsMetal4: device.supportsFamily(.metal4), maximumFramesPerSecond: max(1, screen?.maximumFramesPerSecond ?? 60),
-            potentialHeadroom: Float(max(1, screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1)))
+            potentialHeadroom: Float(max(1, screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1)),
+            currentHeadroom: Float(max(1, screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1)),
+            referenceHeadroom: Float(max(0, screen?.maximumReferenceExtendedDynamicRangeColorComponentValue ?? 0)))
     }
 
     public var supportsExtendedDynamicRange: Bool { potentialHeadroom > 1 }
 
-    public func resolvedPixels(for requested: PixelContract, isOpaque: Bool = false) -> PixelContract {
-        let range: DynamicRangeMode =
-            switch (requested.dynamicRange, supportsExtendedDynamicRange) {
-            case (.edr(let headroom), true): .edr(headroom: min(max(1.0, headroom), potentialHeadroom))
-            case (.edr, false), (.sdr, _): .sdr
+    public func resolvedPixels(for requested: PixelContract, isOpaque: Bool = false, toneMapping: MetalSurfaceConfiguration.ToneMapping = .off) -> PixelContract {
+        let extended = requested.dynamicRange.isExtended && supportsExtendedDynamicRange
+        let peak = extended ? min(requested.dynamicRange.effectiveHeadroom, potentialHeadroom) : 1
+        let range: DynamicRangeMode = extended ? .edr(headroom: peak) : .sdr
+        let space = requested.drawableColorSpace
+        let format = requested.drawablePixelFormat
+        let linear = space == space.linear || extended && toneMapping != .off
+        let (storage, tag): (MTLPixelFormat, PixelColorSpace) =
+            switch format {
+            case .rgba16Float where requested.dynamicRange.isExtended && !extended && isOpaque && toneMapping == .off:
+                (.bgr10a2Unorm, requested.prefersDisplayP3 ? .displayP3 : .sRGB)
+            case .bgr10_xr, .bgr10_xr_srgb, .bgra10_xr, .bgra10_xr_srgb:
+                format.xrPixels(peak: peak, space: space, linear: linear, isOpaque: isOpaque)
+            case .bgra8Unorm_srgb where !extended && linear: (.bgra8Unorm, space)
+            case .bgra8Unorm, .bgra8Unorm_srgb, .rgb10a2Unorm, .bgr10a2Unorm:
+                extended ? (.rgba16Float, space.linear) : (format, space)
+            default: (.rgba16Float, extended ? space.linear : space)
             }
-        return switch (requested.drawablePixelFormat, requested.dynamicRange.isExtended && !range.isExtended && isOpaque) {
-        case (.rgba16Float, true): PixelContract(dynamicRange: range, prefersDisplayP3: requested.prefersDisplayP3, isOpaque: isOpaque)
-        case (.rgba32Float, _): PixelContract(drawablePixelFormat: .rgba16Float, colorSpace: requested.drawableColorSpace, dynamicRange: range)
-        case (let format, _): PixelContract(drawablePixelFormat: format, colorSpace: requested.drawableColorSpace, dynamicRange: range)
-        }
+        return PixelContract(drawablePixelFormat: storage, colorSpace: tag, dynamicRange: range, isDeep: requested.isDeep)
     }
 
     public func preferredDynamicRange(for requested: PixelContract, preference: CALayer.DynamicRange?, budget: EffectBudget, isFocused: Bool = true) -> CALayer.DynamicRange {
@@ -67,7 +81,9 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     }
 
     public func resolvedHeadroom(for requested: PixelContract, dynamicRange: CALayer.DynamicRange) -> CGFloat {
-        dynamicRange == .standard ? 1 : CGFloat(min(requested.dynamicRange.effectiveHeadroom, potentialHeadroom))
+        let display = min(potentialHeadroom, currentHeadroom ?? potentialHeadroom)
+        let limit = referenceHeadroom > 0 ? min(display, referenceHeadroom) : display
+        return dynamicRange == .standard ? 1 : CGFloat(max(1, min(requested.dynamicRange.effectiveHeadroom, limit)))
     }
 
     public func resolvedFrameRateRange(for configuration: MetalSurfaceConfiguration, renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
@@ -76,18 +92,43 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
 
     func resolved(_ configuration: MetalSurfaceConfiguration, budget: EffectBudget, isFocused: Bool, enlarges: Bool) -> MetalSurfaceConfiguration {
         configuration.with { shown in
-            shown.pixels = resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque && configuration.toneMapping == .off)
+            shown.pixels = resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
             shown.dynamicRangePreference = preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
+            shown.toneMapping = shown.dynamicRangePreference == .standard || referenceHeadroom > 0 || !CAEDRMetadata.isAvailable ? .off : configuration.toneMapping
             shown.upscaling = enlarges ? configuration.upscaling : .compositor
             shown.drawableAccess = shown.upscaling == .spatial ? .shaderReadWrite : configuration.drawableAccess
         }
     }
 
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {
-        [
-            supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, configuration.pixels.dynamicRange.isExtended && !supportsExtendedDynamicRange ? .standardDynamicRange : nil,
-            configuration.pixels.drawablePixelFormat == .rgba32Float ? .reducedPrecisionIntermediate : nil,
+        let requested = configuration.pixels
+        let pixels = resolvedPixels(for: requested, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
+        let standard = requested.dynamicRange.isExtended && !pixels.dynamicRange.isExtended
+        let substitution: SurfaceFallback? =
+            switch requested.drawablePixelFormat {
+            case .rgba32Float: .reducedPrecisionIntermediate
+            case .rgba16Float where standard && pixels.drawablePixelFormat == .bgr10a2Unorm: nil
+            case let format: format == pixels.drawablePixelFormat && requested.drawableColorSpace == pixels.drawableColorSpace ? nil : .drawablePixels(pixels)
+            }
+        return [
+            supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, standard ? .standardDynamicRange : nil, substitution,
             configuration.preferredFrameRateRange.maximum > Float(maximumFramesPerSecond) ? .clampedFrameRate(maximumHz: maximumFramesPerSecond) : nil
         ].compactMap(\.self)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLPixelFormat {
+    fileprivate func xrPixels(peak: Float, space: PixelColorSpace, linear: Bool, isOpaque: Bool) -> (MTLPixelFormat, PixelColorSpace) {
+        let encoded = appliesSRGBTransfer && !linear && space.linear == .extendedLinearSRGB
+        let ceiling = (1023.0 - 384) / 510
+        let limit = encoded ? Gamut.sRGB.decode(SIMD3(repeating: ceiling)).x : ceiling
+        let opaque = isOpaque && !hasAlpha
+        return switch (Double(peak) <= limit, encoded) {
+        case (false, _): (.rgba16Float, space.linear)
+        case (true, true): (opaque ? .bgr10_xr_srgb : .bgra10_xr_srgb, .extendedSRGB)
+        case (true, false): (opaque ? .bgr10_xr : .bgra10_xr, space.linear)
+        }
     }
 }

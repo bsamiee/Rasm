@@ -8,36 +8,6 @@ public import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@TaggedCodable public enum ProportionalSize: Hashable, Sendable {
-    case fraction(ratio: Double)
-    case points(value: Double)
-    case fillRemaining
-
-    func resolved(in available: Double, ratios: ClosedRange<Double>) -> Double? {
-        switch self {
-        case .fraction(let ratio): available * min(max(ratio, ratios.lowerBound), ratios.upperBound)
-        case .points(let value): value
-        case .fillRemaining: nil
-        }
-    }
-}
-
-public struct SpanConstraint: Hashable, Sendable {
-    public let preferred: Double?
-    public let min: Double
-    public let max: Double
-    public let weight: Double
-
-    public init(preferred: Double? = nil, min: Double = 100, max: Double = .infinity, weight: Double = 1) {
-        self.preferred = preferred.flatMap { value in value.isFinite ? value : nil }
-        self.min = min.isFinite ? Swift.max(0, min) : 0
-        self.max = max.isNaN ? .infinity : Swift.max(self.min, max)
-        self.weight = weight.isFinite ? Swift.max(.leastNormalMagnitude, weight) : 1
-    }
-
-    fileprivate func span(at level: Double) -> Double { Swift.min(Swift.max(level * weight, min), max) }
-}
-
 @MemberwiseInit(.public) public struct StripViewport: Hashable, Sendable {
     @Init(default: 0) public let activeColumnIndex: Int
     @Init(default: 0.0) public let offset: Double
@@ -71,9 +41,20 @@ public struct StripColumn<WindowID: Hashable & Sendable>: Hashable, Identifiable
     public var activeMember: WindowID? { heights.keys.element(at: activeMemberIndex) }
 
     fileprivate func retaining(_ includes: (WindowID) -> Bool) -> Self? {
-        let kept = heights.filter { entry in includes(entry.key) }
-        let active = activeMember.flatMap(kept.index(forKey:)) ?? kept.keys.clampedIndex(members.prefix(max(0, activeMemberIndex)).count(where: kept.keys.contains))
+        let kept = heights.elements.omitting { entry in !includes(entry.key) }.map { entries in OrderedDictionary(uniqueKeysWithValues: entries) } ?? heights
+        let active = activeMember.flatMap(kept.index(forKey:)) ?? kept.keys.clampedIndex(members.prefix(activeMemberIndex).count(where: kept.keys.contains))
         return kept.isEmpty ? nil : Self(id: id, style: style, width: width, heights: kept, activeMemberIndex: active)
+    }
+
+    fileprivate func rows(in extent: StripExtent) -> [(start: Double, length: Double)] {
+        switch style {
+        case .tabbed: heights.map { _ in (start: 0, length: max(1, extent.breadth)) }
+        case .normal:
+            heights.values.map { height in
+                let preferred = height.resolved(in: extent.breadth, ratios: extent.policy.memberHeightRatios).map { length in max(1, length) }
+                return SpanConstraint(preferred: preferred, min: extent.policy.minimumMemberHeight, max: extent.breadth)
+            }.spans(in: extent.breadth, gap: extent.gap).stacked(gap: extent.gap)
+        }
     }
 
     fileprivate mutating func activate(_ member: WindowID, height: ProportionalSize, at index: Int) { activeMemberIndex = heights.updateValue(height, forKey: member, insertingAt: index).index }
@@ -98,8 +79,8 @@ private struct StripExtent: Hashable, Sendable {
     var axis: LayoutAxis { policy.axis ?? LayoutAxis(splitting: CGRect(origin: .zero, size: size)) }
     var gap: Double { max(0, policy.gap ?? 0) }
     var columnGap: Double { max(0, policy.columnGap ?? gap) }
-    var length: Double { size[keyPath: axis.lanes.length] }
-    var breadth: Double { size[keyPath: axis.opposite.lanes.length] }
+    var length: Double { size[keyPath: axis.length] }
+    var breadth: Double { size[keyPath: axis.opposite.length] }
 }
 
 public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable {
@@ -110,9 +91,27 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public struct Geometry: Equatable, Sendable {
-        fileprivate let extent: StripExtent
-        fileprivate let columns: IdentifiedArrayOf<StripColumn<WindowID>>
-        fileprivate let frames: [WindowID: CGRect]
+        private let extent: StripExtent
+        private let columns: IdentifiedArrayOf<StripColumn<WindowID>>
+        private let frames: [WindowID: CGRect]
+        package let tracks: [(start: Double, length: Double)]
+
+        fileprivate init(_ strip: StripWorkspace) {
+            let (extent, tracks) = (strip.extent, strip.tracks)
+            (self.extent, columns, self.tracks) = (extent, strip.columns, tracks)
+            frames = zip(strip.columns, tracks).reduce(into: [:]) { frames, placed in
+                let (column, track) = placed
+                zip(column.members, column.rows(in: extent)).forEach { member, row in
+                    frames[member] = CGRect(x: track.start, y: row.start, width: track.length, height: row.length).facing(extent.axis.edges.far)
+                }
+            }
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.solves(rhs.columns, in: rhs.extent) }
+
+        fileprivate func solves(_ columns: IdentifiedArrayOf<StripColumn<WindowID>>, in extent: StripExtent) -> Bool {
+            self.extent == extent && self.columns.elementsEqual(columns) { solved, column in solved.width == column.width && solved.style == column.style && solved.heights == column.heights }
+        }
 
         public func frames(from origin: CGPoint = .zero, at offset: Double) -> [WindowID: CGRect] {
             let (dx, dy) = extent.axis == .horizontal ? (origin.x - offset, origin.y) : (origin.x, origin.y - offset)
@@ -173,26 +172,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
             }.stacked(gap: extent.columnGap)
     }
 
-    public func geometry(reusing solved: Geometry? = nil) -> Geometry {
-        switch solved {
-        case let solved? where solved.extent == extent && solved.columns.elementsEqual(columns) { old, new in old.width == new.width && old.style == new.style && old.heights == new.heights }:
-            return solved
-        case .some, nil:
-            let (far, breadth) = (axis.lanes.edges.far, extent.breadth)
-            let placed = zip(columns, tracks).flatMap { (column: StripColumn<WindowID>, track: (start: Double, length: Double)) -> [(WindowID, CGRect)] in
-                let rows: [(start: Double, length: Double)] =
-                    switch column.style {
-                    case .tabbed: column.members.map { _ in (start: 0, length: max(1, breadth)) }
-                    case .normal:
-                        column.heights.values.map { height in
-                            SpanConstraint(preferred: height.resolved(in: breadth, ratios: extent.policy.memberHeightRatios).map { max(1, $0) }, min: extent.policy.minimumMemberHeight, max: breadth)
-                        }.spans(in: breadth, gap: extent.gap).stacked(gap: extent.gap)
-                    }
-                return zip(column.members, rows).map { member, row in (member, CGRect(x: track.start, y: row.start, width: track.length, height: row.length).facing(far)) }
-            }
-            return Geometry(extent: extent, columns: columns, frames: Dictionary(placed) { _, last in last })
-        }
-    }
+    public func geometry(reusing solved: Geometry? = nil) -> Geometry { solved.flatMap { solved in solved.solves(columns, in: extent) ? solved : nil } ?? Geometry(self) }
 
     public func frames(from origin: CGPoint = .zero) -> [WindowID: CGRect] { geometry().frames(from: origin, at: viewport.offset) }
 
@@ -239,8 +219,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func neighbor(of member: WindowID? = nil, toward direction: Direction) -> WindowID? {
         (member ?? activeMember).flatMap(location).flatMap { location in
-            let step = direction.step.dx + direction.step.dy
-            return direction.axis == axis ? columns.element(at: location.column + step)?.activeMember : columns[location.column].heights.keys.element(at: location.member + step)
+            direction.axis == axis
+                ? columns.element(at: location.column + direction.sign)?.activeMember : columns[location.column].heights.keys.element(at: location.member + direction.sign)
         }
     }
 
@@ -263,7 +243,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public func insertingColumn(_ column: StripColumn<WindowID>, at index: Int? = nil) -> Self {
-        rearranging(activating: column.id) { columns in columns.insert(column, at: min(max(index ?? viewport.activeColumnIndex + 1, 0), columns.count)) }
+        columns[id: column.id] == nil
+            ? rearranging(activating: column.id) { columns in columns.insert(column, at: min(max(index ?? viewport.activeColumnIndex + 1, 0), columns.count)) } : self
     }
 
     public func movingActiveColumn(by offset: Int) -> Self {
@@ -275,9 +256,11 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     // --- [MEMBERS]
 
     public func retaining(_ includes: (WindowID) -> Bool) -> Self {
-        let kept = IdentifiedArray(uniqueElements: columns.compactMap { column in column.retaining(includes) })
+        let retained = columns.map { column in column.retaining(includes) }
+        let kept = IdentifiedArray(uniqueElements: retained.lazy.compactMap(\.self))
         let active = activeColumn.flatMap { column in kept.index(id: column.id) } ?? kept.clampedIndex(columns.prefix(viewport.activeColumnIndex).count { column in kept[id: column.id] != nil })
-        return kept == columns ? self : Self(columns: kept, viewport: viewport, extent: extent).aligning(active, with: self)
+        return zip(columns, retained).allSatisfy { column, survivor in column.heights.count == survivor?.heights.count }
+            ? self : Self(columns: kept, viewport: viewport, extent: extent).aligning(active, with: self)
     }
 
     public func moving(_ source: WindowID, past target: WindowID) -> Self {
@@ -325,7 +308,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
             case .centerStack: return self
             case .split(let edge):
                 let destination = shortened
-                let offset = edge == edge.axis.lanes.edges.far ? 1 : 0
+                let offset = max(0, edge.sign)
                 return switch edge.axis {
                 case axis where destination.columns[id: newColumnID] == nil:
                     destination.insertingColumn(
@@ -363,36 +346,10 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension [SpanConstraint] {
-    public func spans(in availableSpace: Double, gap: Double) -> [Double] {
-        let usable = Swift.max(0, availableSpace - Swift.max(0, gap) * Double(count - 1))
-        let preferred = map { constraint in constraint.preferred.map { value in Swift.min(Swift.max(value, constraint.min), constraint.max) } }
-        let slack = zip(self, preferred).reduce(usable) { remaining, pair in remaining - (pair.1 ?? pair.0.min) }
-        let boxes = zip(self, preferred).map { (constraint: SpanConstraint, span: Double?) -> SpanConstraint in
-            switch (slack, span) {
-            case (..<0, _): SpanConstraint(min: constraint.min, max: span ?? constraint.min, weight: span ?? constraint.min)
-            case (_, let span?): SpanConstraint(min: span, max: span)
-            case (_, nil): constraint
-            }
-        }
-        let filled = { (level: Double) -> Double in boxes.reduce(0) { total, box in total + box.span(at: level) } }
-        let breaks: [Double] = boxes.flatMap { (box: SpanConstraint) -> [Double] in [box.min / box.weight, box.max / box.weight] }.filter(\.isFinite)
-        let levels: [Double] = (breaks + [0]).sorted()
-        let upper = levels.partitioningIndex { level in filled(level) >= usable }
-        let lower = levels[Swift.max(0, upper - 1)]
-        let baseline = filled(lower)
-        let level: Double =
-            switch upper {
-            case levels.startIndex: 0
-            case levels.endIndex: lower + (usable - baseline) / boxes.lazy.filter { box in box.max == .infinity }.reduce(0) { total, box in total + box.weight }
-            default: lower + (usable - baseline) * (levels[upper] - lower) / (filled(levels[upper]) - baseline)
-            }
-        return boxes.map { box in box.span(at: level) }
+extension Collection {
+    fileprivate func omitting(_ excludes: (Element) -> Bool) -> [Element]? {
+        firstIndex(where: excludes).map { omitted in self[..<omitted] + self[index(after: omitted)...].filter { element in !excludes(element) } }
     }
 }
 
-extension RandomAccessCollection where Index == Int {
-    func element(at index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
-
-    fileprivate func clampedIndex(_ index: Int) -> Int { Swift.min(Swift.max(index, startIndex), Swift.max(startIndex, endIndex - 1)) }
-}
+extension RandomAccessCollection where Index == Int { fileprivate func clampedIndex(_ index: Int) -> Int { Swift.min(Swift.max(index, startIndex), Swift.max(startIndex, endIndex - 1)) } }

@@ -3,7 +3,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
 public import Rendering
-internal import SimulationLayout
+public import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,15 +14,7 @@ internal import SimulationLayout
         case depth
     }
 
-    public var depth: Float = 1
-    public var friction: Float = 0.025
-    public var tension: Float = 0.073
-    public var viscosity: Float = 1e-6
-    public var dispersion: Float = 1
-    public var seepage: Float = 0
-    public var evaporation: Float = 0
-    public var wind: SIMD2<Float> = .zero
-    public var cycles: UInt32 = 2
+    @Init(label: "_") public var water: simulation_shallow_water = .clean
     public var bed: Field? = nil
     public var raised: Field? = nil
     public var inflow: Field? = nil
@@ -38,22 +30,26 @@ internal import SimulationLayout
 
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(.clock) }
 
+    public func hash(into hasher: inout Hasher) {
+        water.hash(into: &hasher)
+        hasher.combine(id)
+        hasher.combine(raised)
+        hasher.combine(space)
+    }
+
     public func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let grid = try space.grid(in: frame, halving: true)
-        let water = simulation_shallow_water(
-            depth: depth, friction: friction, tension: tension, viscosity: viscosity, dispersion: dispersion, seepage: seepage, evaporation: evaporation, wind: .init(x: wind.x, y: wind.y),
-            cycles: cycles)
         let run = try grid.evolve(
-            self, as: id, of: textures, in: frame, into: &graph, raising: (simulation_shallow_role_raised, raised, .rgba32Float),
+            Self.self, as: id, of: .init(self), by: clock, over: textures, in: frame, into: &graph, raising: (simulation_shallow_role.raised, raised, .rgba32Float),
             reading: [
-                (simulation_shallow_role_bed, bed, .r32Float), (simulation_shallow_role_inflow, inflow, .rgba32Float), (simulation_shallow_role_pressure, pressure, .r32Float),
-                (simulation_shallow_role_sea, sea, .rgba32Float), (simulation_shallow_role_openness, walls?.inverted, .rgba8Unorm), (simulation_shallow_role_velocity, movement, .rg16Float)
+                (simulation_shallow_role.bed, bed, .r32Float), (simulation_shallow_role.inflow, inflow, .rgba32Float), (simulation_shallow_role.pressure, pressure, .r32Float),
+                (simulation_shallow_role.sea, sea, .rgba32Float), (simulation_shallow_role.openness, walls?.inverted, .rgba8Unorm), (simulation_shallow_role.velocity, movement, .rg16Float)
             ]
         ) { step, stream, supplied, _ in
             let record = simulation_shallow_step(domain: grid.domain, cells: grid.counts, water: water, interval: Float(step.seconds))
-            return Pass.Plan(unsafe simulation_shallow_plan, record, reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
+            return Pass.Plan(unsafe simulation_shallow_plan, record, reading: supplied, stream: stream, step: step.index, library: EffectLibrary.planLibrary)
         }
-        let states = try run.state.recorded(in: graph).textures(of: simulation_shallow_role_state, at: run.last)
+        let states = try run.state.recorded(in: graph).textures(of: simulation_shallow_role.state, at: run.last)
         return switch reading {
         case .height: grid.field(of: states, share: run.share, lanes: 0..<1, unit: parameter_unit_meter)
         case .velocity: grid.field(of: states, share: run.share, lanes: 1..<3, unit: parameter_unit_meter_per_second)

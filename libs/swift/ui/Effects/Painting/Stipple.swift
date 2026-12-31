@@ -53,29 +53,21 @@ internal import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let placed = try placed(in: frame, over: frame.context.working(for: textures.content())).held
-        let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
         func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> Read {
             Read(
                 form: try graph.texture(laying: form?.holding(.data), over: textures, in: frame), stamp: try graph.texture(of: stamp?.holding(.data), over: textures, in: frame),
                 moved: try graph.texture(of: motion, over: textures, in: frame))
         }
-        let shown: any MTLTexture =
-            switch drivers.contains(.clock) {
-            case false: try drawn(placed, over: light, reading: read(in: frame, &graph), into: &graph)
-            case true:
-                try textures.streamed(Self.self, for: .init(light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: read(in:_:), in: frame, into: &graph) {
-                    step, picture, stream, read, _ in
-                    let read = read ?? Read(form: form.map { _ in light }, stamp: stamp.map { _ in light }, moved: light)
-                    let moved = motion.map { motion in (picture: read.moved ?? light, field: motion.reading(over: light) ?? shading_motion_field()) }
-                    return placed.plan(of: light, along: read.form, stamp: read.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: step.index)
-                }.picture
+        try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
+            let key = ComputeEffectSession.Identity(input.pixelFormat, placed.dots, placed.jitter, placed.seed)
+            let standing = Read(form: form.map { _ in input }, stamp: stamp.map { _ in input }, moved: input)
+            let settling = drivers.contains(.clock) ? clock : nil
+            return try textures.passes(Self.self, for: key, of: input, into: output, by: settling, reading: read(in:_:), in: frame, into: &graph) { step, given, picture, stream throws(RenderingError) in
+                let given = given ?? standing
+                let moved = motion.map { motion in (picture: given.moved ?? input, field: motion.reading(over: input) ?? shading_motion_field()) }
+                return placed.plan(
+                    of: input, along: given.form, stamp: given.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: stream.map { _ in step.index })
             }
-        try textures.present(shown, as: encoding, in: frame, into: &graph)
-    }
-
-    private func drawn(_ placed: imaging_stipple, over light: any MTLTexture, reading read: Read, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let picture = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Stippled")
-        try graph.encode(placed.plan(of: light, along: read.form, stamp: read.stamp, into: picture))
-        return picture
+        }
     }
 }

@@ -28,8 +28,14 @@ public enum PanelSizing: Equatable, Sendable {
     public var bottomLeft: CGFloat? = nil
     public var bottomRight: CGFloat? = nil
 
-    fileprivate func logical(in direction: LayoutDirection) -> (topLeading: CGFloat?, topTrailing: CGFloat?, bottomLeading: CGFloat?, bottomTrailing: CGFloat?) {
+    func logical(in direction: LayoutDirection) -> (topLeading: CGFloat?, topTrailing: CGFloat?, bottomLeading: CGFloat?, bottomTrailing: CGFloat?) {
         direction == .leftToRight ? (topLeft, topRight, bottomLeft, bottomRight) : (topRight, topLeft, bottomRight, bottomLeft)
+    }
+
+    func resolved(in direction: LayoutDirection, otherwise fallback: CGFloat = 0) -> RectangleCornerRadii {
+        let (topLeading, topTrailing, bottomLeading, bottomTrailing) = logical(in: direction)
+        func radius(_ stated: CGFloat?) -> CGFloat { max(0, stated ?? fallback) }
+        return RectangleCornerRadii(topLeading: radius(topLeading), bottomLeading: radius(bottomLeading), bottomTrailing: radius(bottomTrailing), topTrailing: radius(topTrailing))
     }
 }
 
@@ -50,7 +56,8 @@ public enum PanelSizing: Equatable, Sendable {
     }
 
     func usesNativeGlass(in theme: Theme, reduceTransparency: Bool) -> Bool {
-        glassStyle != nil && theme.surface.usesGlass(reduceTransparency: reduceTransparency) && theme.surface[keyPath: layer].glass == SurfaceStyle()[keyPath: layer].glass
+        let layer = theme.surface[keyPath: layer]
+        return glassStyle != nil && theme.surface.usesGlass(reduceTransparency: reduceTransparency) && layer.backdrop == nil && layer.glass == SurfaceStyle()[keyPath: self.layer].glass
     }
 
     func outline(in direction: LayoutDirection) -> ConcentricRectangle {
@@ -65,18 +72,39 @@ public enum PanelSizing: Equatable, Sendable {
         }
     }
 
-    func resolvedCornerRadii(in theme: Theme, direction: LayoutDirection) -> RectangleCornerRadii {
-        let fallback: CGFloat =
+    func resolvedCornerRadii(in theme: Theme, direction: LayoutDirection, size: CGSize = .zero) -> RectangleCornerRadii {
+        let uniform: CGFloat =
             switch cornerPolicy.resolved(in: theme) {
-            case .fixed(let radius), .concentricMinimum(let radius): max(0, radius)
+            case .fixed(let radius), .concentricMinimum(let radius): radius
             case .themed(let tier): theme.radii[tier]
             case .concentric: theme.radii.sheet
-            case .capsule(let maximum): max(0, maximum ?? theme.radii.pill)
+            case .capsule(let maximum): min(maximum ?? .infinity, size.width * 0.5, size.height * 0.5)
             }
-        func resolve(_ radius: CGFloat?) -> CGFloat { radius.map { max(0, $0) } ?? fallback }
-        let radii = cornerRadii?.logical(in: direction)
-        return RectangleCornerRadii(
-            topLeading: resolve(radii?.topLeading), bottomLeading: resolve(radii?.bottomLeading), bottomTrailing: resolve(radii?.bottomTrailing), topTrailing: resolve(radii?.topTrailing))
+        return (cornerRadii ?? SurfaceCornerRadii()).resolved(in: direction, otherwise: uniform)
+    }
+
+    func cornerConfiguration(in size: CGSize) -> NSViewCornerConfiguration {
+        let uniform: NSViewCornerRadius =
+            switch cornerPolicy {
+            case .themed, .concentric: .containerConcentric
+            case .concentricMinimum(let minimum): .containerConcentric(max(0, minimum))
+            case .fixed(let radius): .fixed(max(0, radius))
+            case .capsule(let maximum): .fixed(max(0, min(maximum ?? .infinity, size.width * 0.5, size.height * 0.5)))
+            }
+        func corner(_ radius: CGFloat?) -> NSViewCornerRadius { radius.map { .fixed(max(0, $0)) } ?? uniform }
+        return switch (cornerPolicy, cornerRadii) {
+        case (.capsule(let maximum), nil): maximum.map { .capsule(maximumRadius: max(0, $0)) } ?? .capsule
+        case (_, nil): .uniformCorners(radius: uniform)
+        case (_, let radii?):
+            .corners(topLeftRadius: corner(radii.topLeft), topRightRadius: corner(radii.topRight), bottomLeftRadius: corner(radii.bottomLeft), bottomRightRadius: corner(radii.bottomRight))
+        }
+    }
+
+    var cornersDependOnSize: Bool {
+        switch (cornerPolicy, cornerRadii) {
+        case (.capsule, .some): true
+        case (.capsule, nil), (.themed, _), (.concentric, _), (.concentricMinimum, _), (.fixed, _): false
+        }
     }
 }
 
@@ -86,6 +114,7 @@ public enum PanelSizing: Equatable, Sendable {
     public var dismissOnResignKey: Bool = true
     public var dismissOnOutsideClick: Bool = true
     public var dismissOnEscape: Bool = true
+    public var consumesUnhandledEscape: Bool = false
 }
 
 public enum KeyFocus: Hashable, Sendable {

@@ -31,11 +31,13 @@ extension Field {
 
     public func keyed(
         near color: PerceptualColor, hue width: Float, chroma: Float = .infinity, lightness: Float = .infinity, softness: Float = 0.25, alpha: shading_color_alpha = .premultiplied
-    ) -> Self {
+    ) throws(RenderingError) -> Self {
+        try RenderingError.require([width, chroma, lightness].allSatisfy { width in width >= 0 }, .parameters)
         let picked = color.oklab
         let (depth, across, up) = (Float(picked.x), Float(picked.y), Float(picked.z))
         let (hue, distance): (Float, Float) = (atan2(up, across) / (2 * .pi), hypot(across, up))
         let axes: [(measure: imaging_measure, center: Float, width: Float)] = [(.perceived_hue, hue, width), (.perceived_chroma, distance, chroma), (.perceived_lightness, depth, lightness)]
+        try RenderingError.require(axes.allSatisfy(\.center.isFinite), .parameters)
         let keys = axes.filter(\.width.isFinite).map { axis in
             let half: Float = axis.width / 2
             return keyed(by: axis.measure, within: (axis.center - half)...(axis.center + half), softness: softness * half, alpha: alpha)
@@ -77,10 +79,8 @@ extension imaging_canvas {
         let (record, pictures) = try field.chain(on: self, over: matte, made: made)
         try RenderingError.require(!record.readsContent || picture != nil, .requiredInput)
         let reading = try imaging_selection_role.followed.resources(following: pictures, beside: [.picture: picture])
-        return Pass.Plan(reading: reading, writing: [.matte: .texture(matte)], library: .imaging) { request, storage, size, refusal in
-            unsafe record.chain.withUnsafeBytes { chain in
-                unsafe withUnsafePointer(to: imaging_selection(canvas: self, fields: chain.baseAddress)) { selection in unsafe imaging_selection_plan(selection, request, storage, size, refusal) }
-            }
+        return unsafe Pass.Plan(imaging_selection_plan, reading: reading, writing: [.matte: .texture(matte)], library: .imaging) { arena in
+            unsafe imaging_selection(canvas: self, fields: arena.chain(record.chain))
         }
     }
 }

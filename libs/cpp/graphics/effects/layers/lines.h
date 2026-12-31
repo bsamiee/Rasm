@@ -282,7 +282,7 @@ MEANING("Mean way of the rays of a band through a round tube, over that through 
 }
 
 [[gnu::noinline]] static inline auto drawn(const thread effect_layer_line& line, const Site& at, const Outline_run& around, const float4 plain) -> Lit_layer {
-    const float pixel = at.pixel;
+    const float pixel = at.pixel();
     const float2 point = at.local();
     const float radius = line.glow.z > 0.0F ? line.glow.x * line.width.y : 0.0F;
     const float from_edge = around.contour.distance - line.place;
@@ -296,7 +296,7 @@ MEANING("Mean way of the rays of a band through a round tube, over that through 
             return shape_repeated(rounded_box(extent, line.rounding * metal::min(extent.x, extent.y)), middle, turns, around.place.length);
         };
         const Shape_contour shape = line.part.y > 0.0F && line.part.y < 1.0F ? partial() : middle.outlined(width);
-        const float stroke = shape.area(float2(pixel));
+        const float stroke = shape.area(at.pitch);
         const float away = metal::max(shape.distance, 0.0F);
         const float span = pixel + 2.0F * away;
         const float3 turns = outlined.turns(point, metal::clamp(middle.distance, -0.5F * width, 0.5F * width));
@@ -312,7 +312,7 @@ MEANING("Mean way of the rays of a band through a round tube, over that through 
         const float3 paint = line.wave.split != 0.0F ? float3(ink(tone.x).r, color.g, ink(tone.z).b) : color.rgb;
         const float shed = line.glow.z > 0.0F ? line.glow.z * (1.0F - stroke) * effect_layer_tube_glow(away, float2(radius, line.glow.y)) : 0.0F;
         const float steepness = metal::length(middle.slope);
-        const auto bore = [&] { return stroke * safe_div(4.0F * M_1_PI_F * tube_path(middle.distance, width, pixel * steepness, 1.0F), middle.outlined(width).area(float2(pixel))); };
+        const auto bore = [&] { return stroke * safe_div(4.0F * M_1_PI_F * tube_path(middle.distance, width, pixel * steepness, 1.0F), middle.outlined(width).area(at.pitch)); };
         const float gathered = line.tube > 0.0F && stroke > 0.0F && steepness > 0.0F ? metal::mix(stroke, bore(), line.tube) : stroke;
         const float opacity = color.a * effect_layer_raised(line.opacity, level.y);
         const float4 matter(paint * (opacity * (stroke + shed)), opacity * (stroke + shed));
@@ -327,16 +327,16 @@ MEANING("Mean way of the rays of a band through a round tube, over that through 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_layer_tube& tube, const Layer_site<Layer> layer) -> Lit_layer {
     const Site at = layer;
-    const auto breaks = reinterpret_cast<const device effect_layer_tube_break*>(at.items<effect_layer_region>() + tube.shape.regions);
+    const auto breaks = at.items<effect_layer_tube_break, effect_layer_region>(tube.shape.regions);
     const auto outline = [&](const Site from) { return Layer_mark::of(from, tube.shape).contour; };
     const Shape_contour contour = outline(at);
     const float distance = metal::abs(contour.distance - tube.place);
-    const float band = at.pixel * metal::max(metal::length(contour.slope), 0x1p-4F);
+    const float band = at.pixel() * metal::max(metal::length(contour.slope), 0x1p-4F);
     const float gap = fold(Steps<effect_layer_most_tube_breaks>(tube.breaks), float(INFINITY), [&](const uint index, const float nearest) {
         const effect_layer_tube_break broken = breaks[index];
         return metal::min(nearest, metal::distance(at.local(), float2(broken.center)) - broken.radius);
     });
-    const float open = tube.breaks > 0U ? shape_coverage(-gap, at.pixel) : 1.0F;
+    const float open = tube.breaks > 0U ? shape_coverage(-gap, at.pixel()) : 1.0F;
     const float gas = open * tube_path(distance, tube.width, band, tube.falloff);
     const float core = open * outline_coverage(distance, tube.width * tube.core_width, band);
     const float rim = outline_coverage(distance, tube.width, band) - tube_path(distance, tube.width, band, 1.0F);
@@ -362,21 +362,21 @@ template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_layer_bleed& bleed, const Layer_site<Layer> layer) -> Lit_layer {
     const Site at = layer;
     const Shape_contour contour = Layer_mark::of(at, bleed.shape).contour;
-    const float width = metal::max(bleed.stroke, at.pixel);
+    const float width = metal::max(bleed.stroke, at.pixel());
     const float reach = metal::min(bleed.spread, width * bleed.share) * metal::sqrt(metal::saturate(bleed.age));
     const auto soaked = [&] {
         const float2 heading(bleed.heading);
         const float2 point = at.local() / bleed.fiber;
         const float2 along(metal::dot(point, heading) / bleed.length, heading.x * point.y - heading.y * point.x);
-        const float footprint = frequency_clamp(at.pixel / bleed.fiber);
+        const float footprint = frequency_clamp(at.pixel() / bleed.fiber);
         const float run = 1.0F - metal::abs(perlin_noise<float>(along, bleed.seed)) * footprint;
         const float hollow = perlin_noise<float>(point, branch(bleed.seed, 1U)) * footprint;
         const float middle = metal::saturate(-2.0F * contour.distance / width);
         const float kept = metal::saturate(bleed.settled + bleed.grain * hollow - bleed.depletion * bleed.age * middle);
         const float steepness = metal::max(metal::length(contour.slope), 0x1p-4F);
-        return premultiply(float4(bleed.color), shape_coverage(contour.distance - reach * run, at.pixel * steepness) * bleed.density * metal::mix(1.0F, kept, bleed.response));
+        return premultiply(float4(bleed.color), shape_coverage(contour.distance - reach * run, at.pixel() * steepness) * bleed.density * metal::mix(1.0F, kept, bleed.response));
     };
-    return {contour.distance < reach + at.pixel ? soaked() : float4(0.0F), float3(0.0F)};
+    return {contour.distance < reach + at.pixel() ? soaked() : float4(0.0F), float3(0.0F)};
 }
 #endif
 

@@ -12,14 +12,22 @@ public struct CellEditor: View {
         public init(_ name: String? = nil, isFilled: Bool = false) { (self.name, self.isFilled) = (name, isFilled) }
     }
 
+    private struct Stroke {
+        let paint: ([Int]) -> Void
+        let onEditingChanged: (Bool) -> Void
+        var place: Int?
+        var cells: [Int] = []
+    }
+
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.focusRingWidth) private var focusRingWidth
+    @Environment(\.resolvedFocusModality) private var focusModality
     @FocusState private var isFocused: Bool
     @State private var size: CGSize = .zero
-    @State private var stroke: [Int] = []
+    @State private var stroke: Stroke?
     @State private var cursor = 0
     private let title: Text
     private let columns: Int
@@ -38,17 +46,15 @@ public struct CellEditor: View {
     private var held: Int? { marks.indices.last.map { last in min(cursor, last) } }
 
     public var body: some View {
-        let focus = isFocused ? held : nil
+        let focus = isFocused && focusModality != .pointer ? held : nil
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).accessibilityHidden(true)
             Canvas { context, size in draw(in: context, size: size, around: focus) }.aspectRatio(CGFloat(columns) / CGFloat(rows), contentMode: .fit).frame(
                 maxWidth: CGFloat(columns) * (side ?? theme.spacing.lg)
             ).contentShape([.interaction, .focusEffect], .rect).onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }.pointerDrag(
-                Drag.Configuration(minimumDistance: 0), isEnabled: isEditable, onTransition: drag
-            ).focusable(isEditable).focused($isFocused).onRovingMoveCommand(perform: move).onKeyPress(keys: [.space, .return]) { _ in
-                held.map(press)
-                return .handled
-            }.accessibilityElement(children: .contain).accessibilityLabel(title).accessibilityChildren {
+                Drag.Configuration(minimumDistance: 0), isEnabled: isEditable, shouldBegin: { contact in marks.indices.contains(place(at: contact.start)) }, onTransition: drag
+            ).onChange(of: [columns, marks.count], end).onChange(of: isEditable, end).onDisappear(perform: end).focusable(isEditable).focused($isFocused).onRovingMoveCommand(perform: move)
+                .onFieldKey([.space, .return]) { key in key.phase == .repeat || held.map(press) != nil }.accessibilityElement(children: .contain).accessibilityLabel(title).accessibilityChildren {
                 ForEach(marks.enumerated(), id: \.offset) { cell, mark in
                     Button {
                         press(cell)
@@ -63,42 +69,56 @@ public struct CellEditor: View {
     // --- [EDITING]
 
     private func press(_ cell: Int) {
-        paint?([cell].filter(marks.indices.contains))
-        onEditingChanged(false)
+        end()
+        extend(to: cell)
+        end()
     }
 
-    private func draw(_ cells: [Int]) {
-        stroke += cells
-        paint?(stroke.filter(marks.indices.contains))
+    private func begin() -> Stroke? {
+        paint.map { paint in
+            onEditingChanged(true)
+            return Stroke(paint: paint, onEditingChanged: onEditingChanged)
+        }
     }
+
+    private func extend(to place: Int) {
+        var next = stroke ?? begin()
+        let path = next?.place.map { start in crossed(from: start, to: place) } ?? [place]
+        let (painted, held) = (path.filter(marks.indices.contains), next?.cells ?? [])
+        let cells = (held + painted).chunked(on: \.self).map(\.0)
+        next?.place = place
+        next?.cells = cells
+        (stroke, cursor) = (next, painted.last ?? cursor)
+        switch cells.count {
+        case held.count: ()
+        default: next?.paint(cells)
+        }
+    }
+
+    private func end() { stroke.take()?.onEditingChanged(false) }
 
     private func drag(_ transition: Drag.Transition) {
-        switch (transition.phase, transition.sample.map { sample in cell(at: sample.location) }) {
-        case (.active, let cell?):
-            cursor = cell
-            switch stroke.last {
-            case nil:
-                onEditingChanged(true)
-                draw([cell])
-            case let last? where last != cell: draw(crossed(from: last, to: cell))
-            case .some: ()
-            }
-        case (.ended, _), (.cancelled, _):
-            stroke = []
-            onEditingChanged(false)
-        case (.idle, _), (.pending, _), (.active, nil): ()
+        switch (transition.phase, transition.sample) {
+        case (.active, let sample?) where stroke != nil || sample.translation == .zero: extend(to: place(at: sample.location))
+        case (.ended, let sample?) where stroke != nil:
+            extend(to: place(at: sample.location))
+            end()
+        case (.ended, _), (.cancelled, _): end()
+        case (.idle, _), (.pending, _), (.active, _): ()
         }
     }
 
     private func move(_ delta: RovingDelta) -> Bool {
-        cursor = RovingFocus.step2D(in: marks.indices.chunks(ofCount: columns).map(Array.init), current: held, delta: delta, layoutDirection: layoutDirection) ?? cursor
+        cursor = RovingFocus.step2D(in: marks.indices, columns: columns, current: held, delta: delta) ?? cursor
         return true
     }
 
-    private func cell(at place: CGPoint) -> Int {
-        let across = Int((place.x / max(size.width, 1) * CGFloat(columns)).rounded(.down))
-        let down = Int((place.y / max(size.height, 1) * CGFloat(rows)).rounded(.down))
-        return min(max(down, 0), rows - 1) * columns + min(max(across, 0), columns - 1)
+    private func shownColumn(_ column: Int) -> Int { layoutDirection == .rightToLeft ? columns - 1 - column : column }
+
+    private func place(at point: CGPoint) -> Int {
+        let across = Int((point.x / max(size.width, 1) * CGFloat(columns)).rounded(.down))
+        let down = Int((point.y / max(size.height, 1) * CGFloat(rows)).rounded(.down))
+        return min(max(down, 0), rows - 1) * columns + shownColumn(min(max(across, 0), columns - 1))
     }
 
     private func crossed(from start: Int, to end: Int) -> [Int] {
@@ -116,7 +136,7 @@ public struct CellEditor: View {
 
     private func draw(in context: GraphicsContext, size: CGSize, around focus: Int?) {
         let cell = CGSize(width: size.width / CGFloat(columns), height: size.height / CGFloat(rows))
-        func frame(_ index: Int) -> CGRect { CGRect(origin: CGPoint(x: CGFloat(index % columns) * cell.width, y: CGFloat(index / columns) * cell.height), size: cell) }
+        func frame(_ index: Int) -> CGRect { CGRect(origin: CGPoint(x: CGFloat(shownColumn(index % columns)) * cell.width, y: CGFloat(index / columns) * cell.height), size: cell) }
         let filled = marks.indices.filter { index in marks[index].isFilled }.map(frame)
         context.fill(Path { path in path.addRects(filled) }, with: .style(.theme(isEnabled ? .accent : .disabled)))
         let named = Set(marks.compactMap(\.name))

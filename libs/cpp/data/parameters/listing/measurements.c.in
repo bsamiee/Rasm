@@ -1,7 +1,13 @@
 #include <float.h>
 #include <limits.h>
-#include <math.h>
 #include <stddef.h>
+
+#ifdef LISTING_LAYOUT
+#define NUMBER(number) (number)
+enum listing_measurements : __int128 {
+    listing_first = -1,
+#else
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +15,8 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #define NUMBER(number) stated((double)(number));
+#define FLAGS(type, value) \
+    ((type)-1 < (type)1 ? printf("%lld\n", (long long)(type)(value)) : printf("%llu\n", (unsigned long long)(type)(value)));
 #define LANE(type, place, lane) stated(((const type*)&(place))[lane]);
 #define TRUTH(holds) puts((holds) ? "true" : "false");
 #define SCALAR_TYPE(type) \
@@ -24,9 +32,10 @@ static void stated(const double number) { isfinite(number) ? printf("%.*g\n", DB
 static bool unread(const char* const path, const char* const place) {
     const size_t length = strlen(path);
     const field_path_reading reading = field_path_read((const uint8_t*)path, length, nullptr, 0U);
-    const uint32_t count = reading.stopped > 0U ? 0U : reading.count;
-    field_waypoint* const rows = calloc(count, sizeof(*rows));
-    field_path_read((const uint8_t*)path, length, rows, count);
+    field_waypoint* const rows = reading.stopped == 0U && reading.count != 0U ? calloc(reading.count, sizeof(*rows)) : nullptr;
+    const bool failed = reading.stopped == 0U && reading.count != 0U && rows == nullptr;
+    const field_path_reading written = rows == nullptr ? reading : field_path_read((const uint8_t*)path, length, rows, reading.count);
+    const uint32_t count = written.stopped == 0U && !failed ? written.count : 0U;
     printf("[");
     for (uint32_t index = 0U; index < count; ++index) {
         const field_waypoint row = rows[index];
@@ -34,7 +43,12 @@ static bool unread(const char* const path, const char* const place) {
     }
     puts("]");
     free(rows);
-    return reading.stopped > 0U && fprintf(stderr, "%s is no SVG path data from letter %u on: %s\n", place, reading.stopped, path + reading.stopped - 1U) > 0;
+    if (failed) {
+        fprintf(stderr, "%s cannot allocate %u waypoints\n", place, reading.count);
+    } else if (written.stopped > 0U) {
+        fprintf(stderr, "%s is no SVG path data from byte %u on: %s\n", place, written.stopped, path + written.stopped - 1U);
+    }
+    return failed || written.stopped > 0U;
 }
 #endif
 
@@ -43,6 +57,11 @@ static bool unread(const char* const path, const char* const place) {
 int main(void) {
     bool refused = false;
 @STATE@
+#endif
 @MEASUREMENTS@
+#ifdef LISTING_LAYOUT
+};
+#else
     return refused;
 }
+#endif

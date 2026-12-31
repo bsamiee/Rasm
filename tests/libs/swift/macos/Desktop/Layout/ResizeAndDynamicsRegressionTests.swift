@@ -53,7 +53,7 @@ struct ResizeAndDynamicsRegressionTests {
         expectNoDifference(resized[5], CGRect(x: 545, y: 180, width: 255, height: 320))
     }
 
-    @Test(arguments: [0.35, 1.0, 2.5]) func springReportsTheDerivativeOfItsDisplacement(dampingRatio: Double) {
+    @Test(arguments: [0.35, 1.0, 2.5, 25.0]) func springReportsTheDerivativeOfItsDisplacement(dampingRatio: Double) {
         let spring = StripDynamicsPolicy(response: 0.8, dampingRatio: dampingRatio).spring
         let state = { (time: Double) -> (position: Double, velocity: Double) in spring.motionSample(from: -55, to: 0, velocity: -28, at: time) }
         let time = 0.25
@@ -67,13 +67,13 @@ struct ResizeAndDynamicsRegressionTests {
 
     @Test func customPolicyControlsAllFourStripDynamics() {
         let policy = StripDynamicsPolicy(
-            response: 0.7, dampingRatio: 0.4, settlingThreshold: 3, decelerationRate: 0.995, velocity: .window(seconds: 0.2), rubberBand: RubberBand(resistance: 0.6, limit: 60))
+            response: 0.7, dampingRatio: 0.4, settlingThreshold: 3, decelerationRate: 0.995, velocity: .window(.milliseconds(200)), rubberBand: RubberBand(resistance: 0.6, limit: 60))
         let velocityError: Double = abs(policy.deceleration.velocity(300, at: 0.001) - 298.5)
         #expect(velocityError < 1e-9)
-        let tracker = VelocityEstimator(policy.velocity).recording(CGPoint(x: 3, y: 0), at: 0)
-        let released = Double(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: 0.12)?.dx ?? 0)
+        let tracker = VelocityEstimator(policy.velocity).recording(CGPoint(x: 3, y: 0), at: .zero)
+        let released = Double(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: .milliseconds(120))?.dx ?? 0)
         #expect(abs(released - 200) < 1e-6)
-        expectNoDifference(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: 0.3), nil)
+        expectNoDifference(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: .milliseconds(300)), nil)
         expectNoDifference([200, -100, 70].map { offset in policy.rubberBand.clampedOffset(offset, within: 0...100, dimension: 1000) }, [130, -30, 70])
     }
 
@@ -84,5 +84,18 @@ struct ResizeAndDynamicsRegressionTests {
             (0...100).map { (step: Int) -> Double in abs(dynamics.spring.motionSample(from: distance, to: 0, velocity: 0, at: duration * (1 + Double(step) / 100)).position) }.max() ?? .infinity
         #expect(duration.isFinite)
         #expect(farthest <= dynamics.settlingThreshold)
+    }
+
+    @Test func decelerationArrivalCoversNegativeTravelZeroAndUnreachableTargets() throws {
+        let curve = DecelerationCurve(rate: 0.998)
+        let halfLimit = -curve.displacement(-1_000, at: .infinity) / 2
+        let negative = try #require(curve.arrival(at: -halfLimit, initialVelocity: -1_000))
+        #expect(abs(curve.displacement(-1_000, at: negative.time) + halfLimit) < 1e-6)
+        #expect(abs(negative.velocity + 500) < 1e-6)
+        let zero = try #require(curve.arrival(at: 0, initialVelocity: 400))
+        expectNoDifference([zero.time, zero.velocity], [0, 400])
+        #expect(curve.arrival(at: 10, initialVelocity: 0) == nil)
+        #expect(curve.arrival(at: 10, initialVelocity: -400) == nil)
+        #expect(curve.arrival(at: curve.displacement(400, at: .infinity), initialVelocity: 400) == nil)
     }
 }

@@ -8,81 +8,95 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class Memory: NSObject, MTLAllocation, Sendable {
-    let allocatedSize = 1
+    let allocatedSize = 16
 
-    var read: PassResourceUsage { PassResourceUsage(resource: self, access: .read(stages: .dispatch)) }
-    var write: PassResourceUsage { PassResourceUsage(resource: self, access: .write(stages: .dispatch)) }
+    func used(_ access: ResourceAccess, at bytes: Range<Int>? = nil) -> PassResourceUsage {
+        let id = ObjectIdentifier(self)
+        return PassResourceUsage(resource: self, access: access, storageRegions: [StorageIdentity.Region(storage: .allocation(id), origin: id, bytes: bytes)])
+    }
 }
 
-private final class RecordingEncoder: NSObject {
-    enum Call: Equatable {
-        case dispatch
-        case barrier(after: MTLStages, before: MTLStages, MTL4VisibilityOptions)
-        case queueBarrier(after: MTLStages, before: MTLStages, MTL4VisibilityOptions)
-        case fence(before: MTLStages)
-    }
+extension BarrierTracker {
+    fileprivate func barriers(for usages: PassResourceUsage...) -> Barriers { barriers(for: Accesses(usages)) }
 
-    private(set) var calls: [Call] = []
-
-    var encoder: any MTL4ComputeCommandEncoder { unsafe unsafeBitCast(self, to: (any MTL4ComputeCommandEncoder).self) }
-
-    @objc var commandBuffer: (any MTL4CommandBuffer)? { nil }
-
-    @objc(dispatchThreads:threadsPerThreadgroup:) func dispatchThreads(_: MTLSize, threadsPerThreadgroup _: MTLSize) { calls.append(.dispatch) }
-
-    @objc(barrierAfterEncoderStages:beforeEncoderStages:visibilityOptions:) func recordBarrier(after: MTLStages, before: MTLStages, visibility: MTL4VisibilityOptions) {
-        calls.append(.barrier(after: after, before: before, visibility))
-    }
-
-    @objc(barrierAfterQueueStages:beforeStages:visibilityOptions:) func recordQueueBarrier(after: MTLStages, before: MTLStages, visibility: MTL4VisibilityOptions) {
-        calls.append(.queueBarrier(after: after, before: before, visibility))
-    }
-
-    @objc(waitForFence:beforeEncoderStages:) func recordFence(_: AnyObject, before: MTLStages) { calls.append(.fence(before: before)) }
+    fileprivate mutating func record(_ usages: PassResourceUsage...) { record(Accesses(usages)) }
 }
+
+private let written = BarrierTracker.Barriers.Wait(before: .dispatch, visibility: .device)
+private let overwritten = BarrierTracker.Barriers.Wait(before: .dispatch, visibility: [])
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BarrierTests {
-    private static func calls(_ commands: [[PassResourceUsage]], following queue: BarrierTracker = BarrierTracker()) throws -> [RecordingEncoder.Call] {
-        let recorder = RecordingEncoder()
-        let one = MTLSize(width: 1, height: 1, depth: 1)
-        let fence = unsafe unsafeBitCast(NSObject(), to: (any MTLFence).self)
-        var scope = ComputePassScope(encoder: recorder.encoder, recording: PassRecording(residency: RecordingResidency(), queue: queue, fence: fence, accesses: BarrierTracker.Accesses()))
-        try commands.forEach { usages in try scope.record(accessing: usages) { scope in scope.encoder.dispatchThreads(threadsPerGrid: one, threadsPerThreadgroup: one) } }
-        return recorder.calls
+    @Test(
+        arguments: [
+            ([(.write(stages: .blit), 0..<16)], .read(stages: .dispatch), 0..<16, [written: .blit]), ([(.write(stages: .blit), 0..<16)], .write(stages: .dispatch), 0..<16, [written: .blit]),
+            ([(.read(stages: .blit), 0..<16)], .write(stages: .dispatch), 0..<16, [overwritten: .blit]), ([(.read(stages: .blit), 0..<16)], .read(stages: .dispatch), 0..<16, [:]),
+            ([(.write(stages: .blit), 0..<8)], .read(stages: .dispatch), 8..<16, [:]),
+            ([(.write(stages: .blit), 0..<16), (.write(stages: .fragment), 4..<12)], .read(stages: .dispatch), 0..<4, [written: .blit]),
+            ([(.write(stages: .blit), 0..<16), (.write(stages: .fragment), 4..<12)], .read(stages: .dispatch), 12..<16, [written: .blit])
+        ] as [([(ResourceAccess, Range<Int>)], ResourceAccess, Range<Int>, [BarrierTracker.Barriers.Wait: MTLStages])]) func aCommandWaitsForTheStagesThatLeftItsBytesAndOnlyWhereOneOfThemWrites(
+            earlier: [(ResourceAccess, Range<Int>)], next: ResourceAccess, bytes: Range<Int>, waits: [BarrierTracker.Barriers.Wait: MTLStages]
+        )
+    {
+        let (memory, other) = (Memory(), Memory())
+        var tracker = BarrierTracker()
+        earlier.forEach { access, bytes in tracker.record(memory.used(access, at: bytes)) }
+        let barriers = tracker.barriers(for: memory.used(next, at: bytes))
+        expectNoDifference(barriers.waits, waits)
+        #expect(barriers.framework.isEmpty)
+        #expect(tracker.barriers(for: other.used(next, at: bytes)).isEmpty)
     }
 
-    @Test func aCommandWaitsForTheOneBeforeItOnlyOverMemoryOneOfThemWrites() throws {
-        let (a, b) = (Memory(), Memory())
-        let written = RecordingEncoder.Call.barrier(after: .dispatch, before: .dispatch, .device)
-        let overwritten = RecordingEncoder.Call.barrier(after: .dispatch, before: .dispatch, [])
-        expectNoDifference(try Self.calls([[a.write], [a.read]]), [.dispatch, written, .dispatch])
-        expectNoDifference(try Self.calls([[a.read], [a.write]]), [.dispatch, overwritten, .dispatch])
-        expectNoDifference(try Self.calls([[a.read], [a.read]]), [.dispatch, .dispatch])
-        expectNoDifference(try Self.calls([[a.write], [b.read]]), [.dispatch, .dispatch])
-        expectNoDifference(try Self.calls([[a.write], [b.write], [a.read, b.read]]), [.dispatch, .dispatch, written, .dispatch])
-    }
-
-    @Test(arguments: [UInt64(0), 1], [0, 1_000]) func aPassWaitsOnceForAnEarlierSubmissionUntilThatHasEnded(_ completed: UInt64, _ unrelatedCount: Int) throws {
+    @Test func oneAccessCoversTheNextOfItsKindAndAWriteStillCounts() {
         let memory = Memory()
-        let unrelated = (0..<unrelatedCount).map { _ in Memory() }
-        var queue = BarrierTracker()
-        queue.beginSubmission(completedThrough: 0)
-        queue.record(BarrierTracker.Accesses([memory.write] + unrelated.map(\.write)))
-        queue.beginSubmission(completedThrough: completed)
-        let expected: [RecordingEncoder.Call] = [.queueBarrier(after: .dispatch, before: .dispatch, .device), .dispatch, .dispatch]
-        try withExtendedLifetime(unrelated) { expectNoDifference(try Self.calls([[memory.read], [memory.read]], following: queue), completed == 0 ? expected : Array(expected.dropFirst())) }
+        var held = BarrierTracker.Accesses([memory.used(.read(stages: .dispatch))])
+        let again = held.include(BarrierTracker.Accesses([memory.used(.read(stages: .dispatch))]))
+        let changed = held.include(BarrierTracker.Accesses([memory.used(.readWrite(stages: .dispatch))]))
+        #expect(again.regions.isEmpty)
+        #expect(changed.regions.values.map(\.writes) == [.dispatch])
     }
 
-    @Test func aPassThatReadsWhatMetalFXWroteWaitsForItsFenceAndNamesNoStageOfIt() throws {
+    // --- [SUBMISSIONS]
+
+    @Test(arguments: [UInt64(0), 1], [0, 1_000]) func aSubmissionWaitsForAnEarlierOneUntilThatHasEnded(completed: UInt64, unrelated: Int) {
+        let memory = Memory()
+        let others = (0..<unrelated).map { _ in Memory() }
+        defer { extendLifetime(others) }
+        var tracker = BarrierTracker()
+        tracker.beginSubmission(completedThrough: 0)
+        tracker.record(BarrierTracker.Accesses(([memory] + others).map { memory in memory.used(.write(stages: .blit)) }))
+        tracker.beginSubmission(completedThrough: completed)
+        expectNoDifference(tracker.barriers(for: memory.used(.read(stages: .dispatch))).waits, completed == 0 ? [written: .blit] : [:])
+    }
+
+    @Test func aWriteWaitsForTheLaterOfTwoReadersOnceTheFirstHasEnded() {
+        let memory = Memory()
+        var tracker = BarrierTracker()
+        tracker.beginSubmission(completedThrough: 0)
+        tracker.record(memory.used(.read(stages: .blit)))
+        tracker.beginSubmission(completedThrough: 0)
+        tracker.record(memory.used(.read(stages: .fragment)))
+        tracker.beginSubmission(completedThrough: 1)
+        let waits = tracker.barriers(for: memory.used(.write(stages: .dispatch))).waits
+        #expect(waits.keys.elementsEqual([overwritten]))
+        #expect(waits[overwritten]?.contains(.fragment) == true)
+    }
+
+    // --- [FRAMEWORKS]
+
+    @Test func whatAFrameworkWroteIsWaitedForByItsFenceAndNamesNoStage() {
         let (scaled, drawn, unrelated) = (Memory(), Memory(), Memory())
-        var queue = BarrierTracker()
-        queue.beginSubmission(completedThrough: 0)
-        queue.record(BarrierTracker.Accesses([scaled.write.staged(in: .framework)]))
-        queue.record(BarrierTracker.Accesses([drawn.write]))
-        expectNoDifference(try Self.calls([[unrelated.read]], following: queue), [.dispatch])
-        expectNoDifference(try Self.calls([[scaled.read]], following: queue), [.fence(before: .dispatch), .dispatch])
-        expectNoDifference(try Self.calls([[scaled.read, drawn.read]], following: queue), [.queueBarrier(after: .dispatch, before: .dispatch, .device), .fence(before: .dispatch), .dispatch])
+        var tracker = BarrierTracker()
+        tracker.beginSubmission(completedThrough: 0)
+        tracker.recordFramework([scaled.used(.write(stages: .dispatch))])
+        tracker.record(drawn.used(.write(stages: .blit)))
+        #expect(tracker.barriers(for: unrelated.used(.read(stages: .dispatch))).isEmpty)
+        let alone = tracker.barriers(for: scaled.used(.read(stages: .dispatch)))
+        #expect(alone.framework == .dispatch)
+        expectNoDifference(alone.waits, [:])
+        let both = tracker.barriers(for: scaled.used(.read(stages: .dispatch)), drawn.used(.read(stages: .dispatch)))
+        #expect(both.framework == .dispatch)
+        expectNoDifference(both.waits, [written: .blit])
     }
 }

@@ -51,7 +51,7 @@ internal import simd
 }
 
 extension Contrast {
-    struct Evaluation {
+    public struct Evaluation: ~Sendable {
         private struct Reading {
             let wcag21: Double
             let apca: Double
@@ -94,21 +94,21 @@ extension Contrast {
 
         private struct Probe {
             let point: Double
-            let color: PerceptualColor
-            let margin: Double
+            let solution: Solution
+            let rank: Double
             let isLighter: Bool?
         }
 
         private let surfaces: [(color: PerceptualColor, reading: Reading)]?
+        private let landmarks: [Double]
         private let view: (PerceptualColor) -> PerceptualColor
 
-        init(backdrops: [PerceptualColor], backing: PerceptualColor? = nil, view: @escaping (PerceptualColor) -> PerceptualColor) {
+        public init(backdrops: [PerceptualColor], backing: PerceptualColor? = nil, view: @escaping (PerceptualColor) -> PerceptualColor = \.self) {
             let rendered = backdrops.map { backdrop in backing.map(backdrop.composited) ?? backdrop }
             surfaces = rendered.allSatisfy { color in color.alpha == 1 } ? rendered.map { color in (color, Reading(view(color))) } : nil
+            landmarks = rendered.map { color in min(max(color.oklch.lightness, 0), 1) }
             self.view = view
         }
-
-        var lightnesses: [Double] { surfaces?.map(\.color.oklch.lightness) ?? [] }
 
         // --- [MEASUREMENTS]
 
@@ -124,66 +124,112 @@ extension Contrast {
             }
         }
 
-        private func tightest(of color: PerceptualColor, _ checks: [(algorithm: Algorithm, minimum: Double)]) -> (margin: Double, isLighter: Bool?) {
-            measurements(of: color, checks).min { lhs, rhs in lhs.margin < rhs.margin }.map { reading in (reading.margin, reading.isLighter) } ?? (surfaces == nil ? 0 : .infinity, nil)
-        }
+        public func margin(of color: PerceptualColor, _ minimum: Contrast) -> Double { probe(color, at: 0, minimum.checks).solution.margin }
 
-        func margin(of color: PerceptualColor, _ minimum: Contrast) -> Double { tightest(of: color, minimum.checks).margin }
+        private func probe(
+            _ color: PerceptualColor, at point: Double, _ checks: [(algorithm: Algorithm, minimum: Double)], distinction: (PerceptualColor) -> Double = { _ in .infinity }
+        ) -> Probe {
+            let tightest = measurements(of: color, checks).min { lhs, rhs in lhs.margin < rhs.margin }
+            let margin = tightest?.margin ?? (surfaces == nil ? 0 : .infinity)
+            return Probe(point: point, solution: Solution(color: color, margin: margin), rank: min(margin, distinction(color)), isLighter: tightest?.isLighter)
+        }
 
         // --- [SOLVING]
 
-        func solve(_ minimum: Contrast, from start: Double, toward destinations: [Double], landmarks: [Double] = [], along curve: (Double) -> PerceptualColor) -> Solution {
+        public func solve(_ minimum: Contrast, from seed: PerceptualColor, in gamut: Gamut? = nil, toward direction: Direction? = nil) -> Solution {
+            let (checks, target) = (minimum.checks, gamut ?? seed.gamut ?? .sRGB)
+            func measured(_ color: PerceptualColor) -> Probe { probe(color, at: min(max(color.oklch.lightness, 0), 1), checks) }
+            let fitted = seed.gamutMapped(to: target)
+            let stated = gamut == nil || fitted == seed ? measured(seed) : nil
+            let initial = stated.flatMap { stated in fitted == seed || stated.rank >= 1 ? stated : nil } ?? measured(fitted)
+            let destinations: [Double] =
+                switch direction {
+                case nil: [0, 1]
+                case .darker: [0]
+                case .lighter: [1]
+                }
+            return search(from: initial, toward: destinations, landmarks: landmarks) { lightness in
+                probe(seed.adjusted(in: target) { color in color.lightness = lightness }, at: lightness, checks)
+            }.solution
+        }
+
+        func solve<Failure: Error>(
+            _ minimum: Contrast, from start: Double, toward end: Double, distinction: (PerceptualColor) -> Double = { _ in .infinity }, along curve: (Double) throws(Failure) -> PerceptualColor
+        ) throws(Failure) -> (solution: Solution, rank: Double) {
             let checks = minimum.checks
-            func probe(_ point: Double) -> Probe {
-                let color = curve(point)
-                let (margin, isLighter) = tightest(of: color, checks)
-                return Probe(point: point, color: color, margin: margin, isLighter: isLighter)
+            func measured(_ point: Double) throws(Failure) -> Probe { try probe(curve(point), at: point, checks, distinction: distinction) }
+            let best = try search(from: measured(start), toward: [end], landmarks: [], measured)
+            return (best.solution, best.rank)
+        }
+
+        public func tones(_ minimums: [Contrast], from seed: PerceptualColor, in gamut: Gamut = .sRGB, hueShift: Double = 0) -> [Solution] {
+            let polar = seed.oklch
+            let share = polar.hue.map { hue in min(polar.chroma / (seed.gamut ?? gamut).cusp(hue: hue).chroma, 1) } ?? 0
+            func tone(_ lightness: Double) -> PerceptualColor {
+                let hue = polar.hue.map { hue in hue + hueShift * (lightness - polar.lightness) }
+                let chroma = hue.map { hue in share * gamut.maximumChroma(lightness: lightness, hue: hue) } ?? 0
+                return PerceptualColor(oklch: .init(lightness: lightness, chroma: chroma, hue: hue, alpha: seed.alpha), headroom: seed.headroom).gamutMapped(to: gamut)
             }
+            func reach(_ color: PerceptualColor) -> Double { minimums.lazy.map { minimum in margin(of: color, minimum) }.min() ?? 0 }
+
+            let extreme = reach(tone(0)) > reach(tone(1)) ? 0.0 : 1.0
+            let start = landmarks.min { lhs, rhs in abs(extreme - lhs) < abs(extreme - rhs) } ?? 0.5
+            return minimums.map { minimum in
+                let checks = minimum.checks
+                func measured(_ lightness: Double) -> Probe { probe(tone(lightness), at: lightness, checks) }
+                let initial = measured(start)
+                let preferred = search(from: initial, toward: [extreme], landmarks: landmarks, measured)
+                let alternative = preferred.rank >= 1 ? preferred : search(from: initial, toward: [1 - extreme], landmarks: landmarks, measured)
+                return (alternative.rank > preferred.rank ? alternative : preferred).solution
+            }
+        }
+
+        private func search<Failure: Error>(from initial: Probe, toward destinations: [Double], landmarks: [Double], _ probe: (Double) throws(Failure) -> Probe) throws(Failure) -> Probe {
+            let (start, steps, share) = (initial.point, 12, (3 - 5.0.squareRoot()) / 2)
             func isNearer(_ lhs: Probe, _ rhs: Probe) -> Bool { abs(lhs.point - start) < abs(rhs.point - start) }
 
-            func peak(between bounds: (Double, Double)) -> Probe {
-                let share = (3 - 5.0.squareRoot()) / 2
-                let reach = share * (bounds.1 - bounds.0)
-                let initial = (start: bounds.0, near: probe(bounds.0 + reach), far: probe(bounds.1 - reach), end: bounds.1)
-                let narrowed = (0...Float.significandBitCount).reduce(initial) { held, _ in
-                    held.near.margin < held.far.margin
-                        ? (held.near.point, held.far, probe(held.end - share * (held.end - held.near.point)), held.end)
-                        : (held.start, probe(held.start + share * (held.far.point - held.start)), held.near, held.far.point)
+            func summit(_ first: Double, _ near: Probe, _ far: Probe, _ last: Double, narrowings: Int) throws(Failure) -> Probe {
+                let climbs = near.rank < far.rank
+                let point = climbs ? last - share * (last - near.point) : first + share * (far.point - first)
+                return if narrowings == 0 || [first, near.point, far.point, last].contains(point) {
+                    climbs ? far : near
+                } else if climbs {
+                    try summit(near.point, far, probe(point), last, narrowings: narrowings - 1)
+                } else {
+                    try summit(first, probe(point), near, far.point, narrowings: narrowings - 1)
                 }
-                return narrowed.near.margin < narrowed.far.margin ? narrowed.far : narrowed.near
             }
 
-            func nearest(toward end: Double, from initial: Probe) -> Probe {
-                let regular = (1...12).map { step in start + (end - start) * (Double(step) / 12) }
-                let points = (regular + landmarks.filter { point in (min(start, end)...max(start, end)).contains(point) }).uniqued().filter { point in point != start }
-                let samples = [initial] + points.map(probe).sorted(by: isNearer)
-                let limit = samples.first { sample in sample.margin >= 1 }.map { sample in abs(sample.point - start) } ?? .infinity
+            func nearest(toward end: Double) throws(Failure) -> Probe {
+                let regular = (1..<steps).map { step in start + (end - start) * (Double(step) / Double(steps)) } + [end]
+                let points = (regular + landmarks.filter((min(start, end)...max(start, end)).contains)).uniqued().filter { point in point != start }
+                let samples = try [initial] + points.map(probe).sorted(by: isNearer)
+                let limit = samples.first { sample in sample.rank >= 1 }.map { sample in abs(sample.point - start) } ?? .infinity
                 let isRising = end > start
-                let crossings = samples.adjacentPairs().filter { near, far in near.isLighter == isRising && far.isLighter == !isRising }.map { near, far in (near.point, far.point) }
-                let summits = samples.windows(ofCount: 3).compactMap { window -> (Double, Double)? in
-                    let (near, middle, far): (Probe, Probe, Probe) = (window[window.startIndex], window[window.startIndex + 1], window[window.startIndex + 2])
-                    let isSummit = middle.margin >= max(near.margin, far.margin) && middle.margin > min(near.margin, far.margin)
-                    return isSummit ? (near.point, far.point) : nil
+                let crossings = samples.adjacentPairs().filter { near, far in near.isLighter == isRising && far.isLighter == !isRising }.map { near, far in SIMD2(near.point, far.point) }
+                let summits = samples.windows(ofCount: 3).compactMap { window -> SIMD2<Double>? in
+                    let ranks = window.map(\.rank)
+                    return ranks[1] >= max(ranks[0], ranks[2]) && ranks[1] > min(ranks[0], ranks[2]) ? SIMD2(window[window.startIndex].point, window[window.startIndex + 2].point) : nil
                 }
-                let peaks = (crossings + summits).filter { bounds in abs(bounds.0 - start) < limit }.map(peak)
+                let brackets = (crossings + summits).uniqued().filter { bracket in abs(bracket.x - start) < limit }
+                let peaks = try brackets.map { bracket throws(Failure) in
+                    let reach = share * (bracket.y - bracket.x)
+                    return try summit(bracket.x, probe(bracket.x + reach), probe(bracket.y - reach), bracket.y, narrowings: Float.significandBitCount + 1)
+                }
                 let ordered = (samples + peaks).sorted(by: isNearer)
-                let bracket = ordered.adjacentPairs().first { _, far in far.margin >= 1 }
-                return bracket.map { failed, passed in
-                    firstAccepted(from: failed.point, to: passed.point) { point in
-                        point == failed.point ? failed : point == passed.point ? passed : probe(point)
-                    } where: { sample in
-                        sample.margin >= 1
-                    } ?? passed
-                } ?? ordered.max { lhs, rhs in lhs.margin < rhs.margin } ?? initial
+                return switch ordered.adjacentPairs().first(where: { _, far in far.rank >= 1 }) {
+                case let (failed, passed)?: try refined(from: failed.point, to: (passed.point, passed), along: probe) { sample in sample.rank >= 1 }
+                case nil: ordered.max { lhs, rhs in lhs.rank < rhs.rank } ?? initial
+                }
             }
 
-            let initial = probe(start)
-            let results = initial.margin >= 1 || surfaces == nil ? [initial] : destinations.map { end in nearest(toward: end, from: initial) }
-            let best = results.lazy.filter { result in result.margin >= 1 }.min(by: isNearer) ?? results.max { lhs, rhs in lhs.margin < rhs.margin } ?? initial
-            return Solution(color: best.color, margin: best.margin)
+            let results = try initial.rank >= 1 || surfaces == nil ? [initial] : destinations.map(nearest)
+            return results.lazy.filter { result in result.rank >= 1 }.min(by: isNearer) ?? results.max { lhs, rhs in lhs.rank < rhs.rank } ?? initial
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PerceptualColor {
     fileprivate var relativeLuminance: Double { simd_dot(simd_clamp(linear(.sRGB), .zero, .one), SIMD3(0.2126, 0.7152, 0.0722)) }
@@ -209,62 +255,36 @@ extension PerceptualColor {
     public func withContrast(
         _ minimum: Contrast, against backdrops: [Self], in gamut: Gamut? = nil, toward direction: Contrast.Direction? = nil, backing: Self? = nil, view: @escaping (Self) -> Self = \.self
     ) -> Contrast.Solution {
-        let evaluation = Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view)
-        let target = gamut ?? self.gamut ?? .sRGB
-        let initial = gamut == nil && evaluation.margin(of: self, minimum) >= 1 ? self : gamutMapped(to: target)
-        let start = min(max(initial.oklch.lightness, 0), 1)
-        let destinations: [Double] =
-            switch direction {
-            case nil: [0, 1]
-            case .darker: [0]
-            case .lighter: [1]
-            }
-        return evaluation.solve(minimum, from: start, toward: destinations, landmarks: evaluation.lightnesses) { lightness in
-            lightness == start ? initial : adjusted(in: target) { color in color.lightness = lightness }
-        }
+        Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view).solve(minimum, from: self, in: gamut, toward: direction)
     }
 
     public func tones(
         _ minimums: [Contrast], against backdrops: [Self], in gamut: Gamut = .sRGB, hueShift: Double = 0, backing: Self? = nil, view: @escaping (Self) -> Self = \.self
     ) -> [Contrast.Solution] {
-        let seed = oklch
-        let share = seed.hue.map { hue in min(seed.chroma / (self.gamut ?? gamut).cusp(hue: hue).chroma, 1) } ?? 0
-        func tone(_ lightness: Double) -> Self {
-            let hue = seed.hue.map { hue in hue + hueShift * (lightness - seed.lightness) }
-            let chroma = hue.map { hue in share * gamut.maximumChroma(lightness: lightness, hue: hue) } ?? 0
-            return Self(oklch: OKLCH(lightness: lightness, chroma: chroma, hue: hue, alpha: alpha), headroom: headroom).gamutMapped(to: gamut)
-        }
-
-        let evaluation = Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view)
-        func reach(_ color: Self) -> Double { minimums.lazy.map { minimum in evaluation.margin(of: color, minimum) }.min() ?? 0 }
-        let extreme = reach(tone(0)) > reach(tone(1)) ? 0.0 : 1.0
-        let landmarks = evaluation.lightnesses.map { lightness in min(max(lightness, 0), 1) }
-        let start = landmarks.min { lhs, rhs in abs(extreme - lhs) < abs(extreme - rhs) } ?? 0.5
-        return minimums.map { minimum in
-            func solution(toward end: Double) -> Contrast.Solution { evaluation.solve(minimum, from: start, toward: [end], landmarks: landmarks, along: tone) }
-            let preferred = solution(toward: extreme)
-            return preferred.isMet ? preferred : [preferred, solution(toward: 1 - extreme)].max { lhs, rhs in lhs.margin < rhs.margin } ?? preferred
-        }
+        Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view).tones(minimums, from: self, in: gamut, hueShift: hueShift)
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+func refined<Value, Failure: Error>(
+    from failed: Double, to passed: (point: Double, value: Value), steps: Int = Float.significandBitCount + 1, along curve: (Double) throws(Failure) -> Value, where accepts: (Value) -> Bool
+) throws(Failure) -> Value {
+    let middle = failed + (passed.point - failed) / 2
+    let value = try steps > 0 && middle != failed && middle != passed.point ? curve(middle) : nil
+    return switch value {
+    case let value? where accepts(value): try refined(from: failed, to: (middle, value), steps: steps - 1, along: curve, where: accepts)
+    case .some: try refined(from: middle, to: passed, steps: steps - 1, along: curve, where: accepts)
+    case nil: passed.value
+    }
+}
 
-func firstAccepted<Value>(from start: Double, to end: Double, steps: Int = Float.significandBitCount + 1, along curve: (Double) -> Value, where accepts: (Value) -> Bool) -> Value? {
-    func accepted(_ point: Double) -> Value? {
-        let value = curve(point)
-        return accepts(value) ? value : nil
+func firstAccepted<Value, Failure: Error>(
+    from start: Double, to end: Double, steps: Int = Float.significandBitCount + 1, along curve: (Double) throws(Failure) -> Value, where accepts: (Value) -> Bool
+) throws(Failure) -> Value? {
+    let initial = try curve(start)
+    let final = try accepts(initial) ? nil : curve(end)
+    return switch final {
+    case nil: initial
+    case let final? where accepts(final): try refined(from: start, to: (end, final), steps: steps, along: curve, where: accepts)
+    case .some: nil
     }
-    func refine(_ final: Value) -> Value {
-        let initial = (failed: start, passed: end, value: final)
-        let result = (0..<steps).reduce(initial) { bracket, _ in
-            let middle = (bracket.failed + bracket.passed) / 2
-            switch accepted(middle) {
-            case let next?: return (bracket.failed, middle, next)
-            case nil: return (middle, bracket.passed, bracket.value)
-            }
-        }
-        return result.value
-    }
-    return accepted(start) ?? accepted(end).map(refine)
 }

@@ -6,14 +6,14 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.n
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
-import type { Handle } from '@rasm/mcp/handle';
+import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Cause, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, Struct } from 'effect';
 import { type Tool, Toolkit } from 'effect/ai';
 import { type Command, Flag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
-import type { ApplicationInterface } from '#/application-interface';
+import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { act } from '#/handlers/act';
 import { applications } from '#/handlers/applications';
@@ -23,6 +23,7 @@ import { notices } from '#/notices';
 import { ShownImages } from '#/shown-images';
 import { skillResource } from '#/skill-resource';
 import { Target } from '#/target';
+import { TargetState } from '#/target-state';
 import { AutomationTools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,7 +42,13 @@ interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<P
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const withServices = <P, A, E, R>(run: (parameters: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (parameters: P) => Effect.updateContext(run(parameters), (request: Context.Context<Handle>) => Context.merge(services, request)));
+const withServices = <P, A, E, R>(run: (parameters: P) => Effect.Effect<A, E, R | Handle>) => {
+    const issuing = Effect.fnUntraced(function* (parameters: P) {
+        const { selected } = yield* Handle.use((handle) => handle.get(TargetState.Current));
+        return yield* Effect.tap(run(parameters), (result) => ApplicationInterface.issue(result, { owner: Option.map(selected, Struct.get('instance')) }));
+    });
+    return Effect.map(Effect.context<R | AutomationClient>(), (services) => (parameters: P) => Effect.updateContext(issuing(parameters), (request: Context.Context<Handle>) => Context.merge(services, request)));
+};
 
 const clipboard = Effect.fnUntraced(function* () {
     const [client, { current, hostState }, { longestSide }] = yield* Effect.all([AutomationClient, Target, AutomationTools.Limits]);
@@ -50,6 +57,7 @@ const clipboard = Effect.fnUntraced(function* () {
     yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => ShownImages.add(png)) : Effect.void;
     const refs = yield* target.intern([pasteboard.locator]);
     const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
+    yield* ApplicationInterface.issue({ instance: target.watched.instance, ref }, { clipboard: pasteboard.locator });
     return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };
 }, Effect.scoped);
 const executeScript = (run: Script['run']) =>

@@ -27,20 +27,19 @@ internal import SwiftUI
         let placed = placed(in: frame)
         let brush = placed.held
         let side = Float(min(frame.bounds.width, frame.bounds.height))
-        let tensor = Float(frame.context.pixelLength) + Float(3).squareRoot() * side * brush.uniformity
+        let tensor = Float(frame.pixelSize.width) + Float(3).squareRoot() * side * brush.uniformity
         let stretch = max(1 + brush.eccentricity, 1 / (1 + brush.eccentricity))
         let isWhole = brush.hold == 0 && regions == nil && form == nil
         return EffectDraw(placed, reach: .square(max(side * brush.radius * stretch, tensor)), spread: .zero, dithers: true, refusal: isWhole ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
         let brush = placed(in: frame, share: share.value).held
         let regions = try graph.texture(laying: regions?.holding(.data), sampling: .nearest, over: textures, in: frame)
         let form = try graph.texture(laying: form?.holding(.data), over: textures, in: frame)
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(brush.plan(of: input, radii: share.picture, regions: regions, along: form, into: output))]
+        try textures.filter(in: frame, into: &graph) {
+            input, output, _ throws(RenderingError) in [.plan(try brush.plan(of: input, radii: share.picture, regions: regions, along: form, into: output))]
         }
     }
 }

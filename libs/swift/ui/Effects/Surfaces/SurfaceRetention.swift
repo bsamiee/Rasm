@@ -1,3 +1,5 @@
+internal import Host
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum SurfaceRetention: Equatable, Sendable {
@@ -15,10 +17,22 @@ enum SurfaceRetention: Equatable, Sendable {
         }
     }
 
-    func settled(isMemoryShort: Bool) -> Self {
-        switch self {
-        case .leaving, .rested: isMemoryShort ? .empty : .rested
-        case .empty, .held: self
+    @MainActor static func wait(
+        for duration: Duration, clock: some Clock<Duration>, pressure: some AsyncSequence<MemoryPressure, Never> & Sendable, settle: @MainActor (SurfaceRetention) -> Void
+    ) async {
+        let deadline = clock.now.advanced(by: duration)
+        await withTaskGroup(of: Self?.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { await pressure.first { $0 >= .warning }.map { _ in .empty } }
+            group.addTask { (try? await clock.sleep(until: deadline, tolerance: nil)).map { _ in .rested } }
+            while let event = await group.next(), !Task.isCancelled {
+                switch event {
+                case .empty?:
+                    settle(.empty)
+                    return
+                case let next: next.map(settle)
+                }
+            }
         }
     }
 }

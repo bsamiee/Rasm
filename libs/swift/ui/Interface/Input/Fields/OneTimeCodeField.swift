@@ -1,3 +1,4 @@
+internal import AppKit
 internal import Color
 internal import CoreFoundation
 public import Foundation
@@ -44,47 +45,66 @@ public struct OneTimeCodeField: View {
         onComplete: @escaping @MainActor (String) -> Void = { _ in }
     ) { (self.title, _text, self.format, self.presentation, self.onComplete) = (title, text, format, presentation, onComplete) }
 
+    private var spacing: CGFloat { theme.field.codeCellSpacing ?? theme.spacing.xxs }
+
     public var body: some View {
-        let field = TextField(text: $entry, selection: $selection) { Text(title) }.textContentType(.oneTimeCode).autocorrectionDisabled().writingToolsBehavior(.disabled).focused($isFocused)
+        let input = Binding(get: { entry }, set: receive)
+        let field = TextField(text: input, selection: $selection) { Text(title) }.textContentType(.oneTimeCode).autocorrectionDisabled().writingToolsBehavior(.disabled).focused($isFocused)
         Group {
             switch presentation {
             case .inline: field.monospacedDigit()
             case .segmented:
-                field.textFieldStyle(.plain).focusEffectDisabled().font(theme.typography.code).padding(.vertical, theme.field.codeCellInset).opacity(0.011).overlay { cells }.modifier(FieldCaption())
+                field.textFieldStyle(.plain).focusEffectDisabled().font(theme.typography.code).foregroundStyle(.clear).tint(.clear).padding(.vertical, theme.field.codeCellInset).overlay { cells }
+                    .modifier(FieldCaption())
             }
-        }.onChange(of: format.normalized(text), initial: true) { _, code in entry = code }.onChange(of: entry) { _, typed in
-            let (code, isComplete) = format.entry(typed, replacing: text)
-            entry = code
-            $text.commit(code)
-            (isComplete ? onComplete : nil)?(code)
+        }.onChange(of: format.normalized(text), initial: true) { _, code in show(code, selecting: offsets) }
+    }
+
+    private var offsets: Range<Int> {
+        let position = { (index: String.Index) in entry.distance(from: entry.startIndex, to: min(index, entry.endIndex)) }
+        return switch selection?.indices {
+        case .selection(let range)?: position(range.lowerBound)..<position(range.upperBound)
+        default: entry.count..<entry.count
         }
     }
 
-    private var active: Range<Int> {
-        func offset(of index: String.Index) -> Int { entry.distance(from: entry.startIndex, to: min(index, entry.endIndex)) }
-        let last = min(entry.count, format.length - 1)
-        switch selection?.indices {
-        case .selection(let range)?:
-            let start = min(offset(of: range.lowerBound), last)
-            return start..<(range.isEmpty ? start + 1 : max(start, offset(of: range.upperBound)))
-        case .multiSelection, nil: return Range(last...last)
-        @unknown default: return Range(last...last)
+    private func receive(_ typed: String) {
+        let edit = NSTextInputContext.isComposing ? nil : format.entry(typed, replacing: text)
+        let edited = typed.dropLast(zip(typed.reversed(), entry.reversed()).prefix { left, right in left == right }.count)
+        entry = typed
+        edit.map { code, isComplete in
+            let caret = format.normalized(String(edited)).count
+            $text.commit(code)
+            let accepted = format.normalized(text)
+            show(accepted, selecting: caret..<caret)
+            (isComplete && accepted == code ? onComplete : nil)?(accepted)
         }
+    }
+
+    private func placed(_ offsets: Range<Int>, in code: String) -> TextSelection {
+        let position = { (offset: Int) in code.index(code.startIndex, offsetBy: min(offset, code.count)) }
+        let (start, end) = (position(offsets.lowerBound), position(offsets.upperBound))
+        return start == end ? TextSelection(insertionPoint: start) : TextSelection(range: start..<end)
+    }
+
+    private func show(_ code: String, selecting offsets: Range<Int>) {
+        selection = entry == code ? selection : placed(offsets, in: code)
+        entry = code
     }
 
     private func select(from start: CGFloat, to end: CGFloat) {
-        let cell = { (x: CGFloat) in min(max(0, Int(x / width * CGFloat(format.length))), format.length - 1) }
+        let cell = { (x: CGFloat) in Int(min(max(0, (x + spacing / 2) / (width + spacing) * CGFloat(format.length)), CGFloat(format.length - 1))) }
         let (first, last) = (cell(min(start, end)), cell(max(start, end)))
-        let position = { (offset: Int) in entry.index(entry.startIndex, offsetBy: min(offset, entry.count)) }
-        selection = first == last ? TextSelection(insertionPoint: position(first)) : TextSelection(range: position(first)..<position(last + 1))
+        selection = placed(first..<(first == last ? first : last + 1), in: entry)
         isFocused = true
     }
 
     private var cells: some View {
         let characters = Array(entry)
-        let highlighted = isEnabled && isFocused ? active : 0..<0
+        let start = min(offsets.lowerBound, format.length - 1)
+        let highlighted = isEnabled && isFocused ? start..<max(start + 1, offsets.upperBound) : 0..<0
         let shape = theme.surfaceShape(.control)
-        return HStack(spacing: theme.field.codeCellSpacing ?? theme.spacing.xxs) {
+        return HStack(spacing: spacing) {
             ForEach(0..<format.length, id: \.self) { index in
                 let ink: SolvedColorScheme.Role = !isEnabled ? .disabled : index < characters.count ? .primary : .muted
                 let selected = highlighted.contains(index)
@@ -97,6 +117,6 @@ public struct OneTimeCodeField: View {
             measured in width = max(1, measured)
         }.gesture(DragGesture(minimumDistance: 0).onChanged { select(from: $0.startLocation.x, to: $0.location.x) }).simultaneousGesture(
             TapGesture(count: 2).onEnded { selection = TextSelection(range: entry.startIndex..<entry.endIndex) }
-        ).pointerStyle(.horizontalText).accessibilityHidden(true)
+        ).pointerStyle(.horizontalText).allowsHitTesting(isEnabled).accessibilityHidden(true)
     }
 }

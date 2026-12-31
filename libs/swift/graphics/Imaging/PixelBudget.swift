@@ -1,25 +1,49 @@
 internal import Algorithms
 internal import Concurrency
 internal import CoreGraphics
+internal import DequeModule
+internal import Encoding
 public import Foundation
 public import Rendering
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+package final class Reservation: Sendable {
+    private let share: Int
+    private let budget: PixelBudget
+
+    fileprivate init(of share: Int, from budget: PixelBudget) { (self.share, self.budget) = (share, budget) }
+
+    deinit { budget.repay(share) }
+}
+
 public final class PixelBudget: Sendable {
+    private struct State: Sendable {
+        var held = 0
+        var pending: Deque<(share: Int, turn: Deferred<Reservation, Never>)> = []
+
+        mutating func granted(within bytes: Int) -> [(share: Int, turn: Deferred<Reservation, Never>)] {
+            let totals = pending.lazy.map { entry in Int128(entry.share) }.reductions(Int128(held)) { total, share in total + share }
+            let granted = Array(pending.prefix(totals.dropFirst().prefix { total in total <= Int128(bytes) }.count))
+            held += granted.lazy.map(\.share).reduce(0, +)
+            pending.removeFirst(granted.count)
+            return granted
+        }
+    }
+
     public static let memory = PixelBudget(bytes: Int(clamping: ProcessInfo.processInfo.physicalMemory / 4))
 
     public let bytes: Int
-    private let queue = Mutex<[(share: Int, turn: Deferred<Void, Never>)]>([])
+    private let state = Mutex(State())
 
-    public init(bytes: Int) { self.bytes = bytes }
+    public init(bytes: Int) { self.bytes = max(bytes, 0) }
 
     public convenience init(ofVolumeHolding url: URL, share: Double = 0.5) throws(RenderingError) {
-        try RenderingError.require(!share.isNaN, .parameters)
-        let free = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0 }
-        let held: Double = Double(free) * min(max(share, 0), 1)
-        self.init(bytes: Int(held))
+        try RenderingError.require(share.isFinite, .parameters)
+        let capacity = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity }
+        let free = try RenderingError.require(capacity, or: .unwritten(nil))
+        self.init(bytes: share >= 1 ? free : Int(Double(free) * max(share, 0)))
     }
 
     // --- [ADMISSION]
@@ -31,32 +55,48 @@ public final class PixelBudget: Sendable {
         return Int(pixels) * bytesPerPixel
     }
 
-    @discardableResult func admit(_ image: CGImage, as layout: BitmapLayout? = nil) throws(RenderingError) -> Int {
-        let stored = 1 + (image.bitsPerPixel - 1) / UInt8.bitWidth
-        return try admit(width: image.width, height: image.height, bytesPerPixel: max(stored, layout?.bytesPerPixel ?? 0))
-    }
+    func admit(_ image: CGImage) throws(RenderingError) -> Int { try admit(width: image.width, height: image.height, bytesPerPixel: 1 + (image.bytesPerRow - 1) / image.width) }
 
-    @discardableResult func admit(_ alternatives: some Sequence<(width: Int, height: Int, bytesPerPixel: Int)>) throws(RenderingError) -> Int {
+    func admit(_ alternatives: some Sequence<(width: Int, height: Int, bytesPerPixel: Int)>) throws(RenderingError) -> Int {
         try alternatives.map { size throws(RenderingError) in try admit(width: size.width, height: size.height, bytesPerPixel: size.bytesPerPixel) }.max() ?? 0
     }
 
     // --- [SHARING]
 
     public func holding<Value>(_ share: Int, _ work: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        try RenderingError.require(share >= 0 && share <= bytes, .capacity(share, limit: bytes))
-        let turn = Deferred<Void, Never>()
-        advance { queue in queue.append((share, turn)) }
-        defer { advance { queue in queue.removeAll { entry in entry.turn === turn } } }
-        _ = await turn.outcome()
-        try RenderingError.checkCancellation()
+        let reservation = try await reserve(share)
+        defer { extendLifetime(reservation) }
         return try await work()
     }
 
-    private func advance(_ change: (inout [(share: Int, turn: Deferred<Void, Never>)]) -> Void) {
-        queue.withLock { [bytes] queue in
-            change(&queue)
-            let totals = queue.lazy.map { entry in Int128(entry.share) }.reductions { total, share in total + share }
-            return zip(queue, totals).prefix { _, total in total <= Int128(bytes) }.map { entry, _ in entry.turn }
-        }.forEach { turn in turn.resolve() }
+    func reserve(_ share: Int) async throws(RenderingError) -> Reservation {
+        try RenderingError.require((0...bytes).contains(share), .capacity(share, limit: bytes))
+        try RenderingError.checkCancellation()
+        let turn = Deferred<Reservation, Never>()
+        advance { state in state.pending.append((share, turn)) }
+        switch await turn.outcome() {
+        case .success(let reservation)?:
+            try RenderingError.checkCancellation()
+            return reservation
+        case nil:
+            advance { state in state.pending.removeAll { entry in entry.turn === turn } }
+            throw .cancelled
+        }
+    }
+
+    func reserve(_ share: Int, unless held: Reservation?) async throws(RenderingError) -> Reservation {
+        switch held {
+        case let held?: held
+        case nil: try await reserve(share)
+        }
+    }
+
+    fileprivate func repay(_ share: Int) { advance { state in state.held -= share } }
+
+    private func advance(_ change: (inout State) -> Void) {
+        state.withLock { [bytes] state in
+            change(&state)
+            return state.granted(within: bytes)
+        }.forEach { share, turn in turn.resolve(Reservation(of: share, from: self)) }
     }
 }

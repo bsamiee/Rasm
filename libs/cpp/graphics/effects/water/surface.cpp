@@ -45,7 +45,7 @@ auto drawable(const effect_water_scene& scene, const scheduling_request& request
         within("bands.count", scene.bands.count, 0.0, effect_water_most_bands),
         within_limits(scene, scene.window.rings, scene.steps, scene.samples, scene.gathering.cells, scene.gathering.depths, scene.gathering.dispersion),
         within("gathering.depths", scene.gathering.depths, scene.gathering.cells > 0U ? 1U : 0U, +effect_water_most_depths),
-        within("lamp_count", scene.lamp_count, 0.0, effect_water_most_lamps),
+        within("lamp_count", scene.lamp_count, 0U, scene.lamps != nullptr ? std::uint32_t{effect_water_most_lamps} : 0U),
         within("ripples.highest", double{ripples.highest}, 0.0, greatest_finite),
         within("ripples.size", narrowest, scheduling::includes(request.held, effect_water_role_ripples) ? scheduling::least_normal : 0.0, greatest_finite));
 }
@@ -161,7 +161,6 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         const auto waves = layered(effect_water_role_waves, effect_water_band_planes * scene.bands.count);
         const auto ripples = plan.supplied(effect_water_role_ripples, {.kind = scheduling_resource_kind_volume});
         const auto lights = borrowed(scene.lamps, scene.lamp_count);
-        shown.lamp_count = static_cast<std::uint32_t>(lights.size());
         const auto sun = std::ranges::find_if(lights, [](const shading_light& light) static { return light.shape == shading_light_shape_distant && light.center.y > 0.0F; });
         const bool moves = plan.holds(effect_water_role_gathered) || waves != Resource::none || (ripples != Resource::none && (scene.gathering.size > 0.0F || scene.bands.tile <= 0.0F));
         const bool lit = moves && scene.gathering.cells > 0U && sun != lights.end();

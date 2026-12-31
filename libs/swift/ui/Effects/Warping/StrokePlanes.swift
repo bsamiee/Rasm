@@ -2,7 +2,6 @@ internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,7 +19,7 @@ final class StrokePlanes: Sendable {
 
         private func held(beneath strokes: [imaging_warp_stroke]) -> (plane: Int, count: Int)? {
             let laid: [(plane: Int, strokes: [imaging_warp_stroke])] = [(place, shown), (1 - place, settled)]
-            return laid.first { _, held in !held.isEmpty && strokes.starts(with: held, by: identical) }.map { plane, held in (plane, held.count) }
+            return laid.filter { _, held in !held.isEmpty && strokes.starts(with: held) }.map { plane, held in (plane: plane, count: held.count) }.max { first, next in first.count < next.count }
         }
 
         func laying(_ strokes: [imaging_warp_stroke]) -> (layout: Self, stages: [Stage]) {
@@ -41,7 +40,7 @@ final class StrokePlanes: Sendable {
     }
 
     private let planes: [(offsets: any MTLTexture, frozen: any MTLTexture)]
-    private let layouts = Mutex<(recorded: Layout, submitted: Layout)>((Layout(), Layout()))
+    private let layout = SubmittedValue(Layout())
 
     init(_ size: SIMD2<Int>, from allocator: ComputeEffectSession.Allocator) throws(RenderingError) {
         planes = try (0..<2).map { _ throws(RenderingError) in
@@ -53,15 +52,13 @@ final class StrokePlanes: Sendable {
     }
 
     func laid(_ strokes: [imaging_warp_stroke], over picture: SIMD2<Int>, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let isRecorded = graph.isPrepared(self)
-        let (layout, stages) = layouts.withLock { layouts in isRecorded ? layouts.recorded : layouts.submitted }.laying(strokes)
+        let (laid, stages) = layout.value(in: graph).laying(strokes)
         try graph.encode(
             stages.map { stage in
                 let (earlier, target) = (stage.earlier.map { plane in planes[plane] }, planes[stage.target])
-                return .plan(.strokes(Array(strokes[stage.strokes]), over: picture, onto: earlier?.offsets, sparing: earlier?.frozen, into: target.offsets, freezing: target.frozen))
+                return .plan(.strokes(strokes[stage.strokes], over: picture, onto: earlier?.offsets, sparing: earlier?.frozen, into: target.offsets, freezing: target.frozen))
             })
-        layouts.withLock { layouts in layouts.recorded = layout }
-        graph.onSubmission(of: self) { [self] in layouts.withLock { layouts in layouts.submitted = layouts.recorded } }
-        return planes[layout.place].offsets
+        layout.keep(laid, in: &graph)
+        return planes[laid.place].offsets
     }
 }

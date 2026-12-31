@@ -15,7 +15,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_leaf_voussoir = -1, material_leaf_line = -2, material_zone_copies = 8192, material_zone_stride = 0x10000 };
+enum { material_leaf_voussoir = -1, material_leaf_line = -2, material_zone_copies = 8192, material_zone_stride = 2U * field_rows_limit };
 
 #ifdef __METAL_VERSION__
 constexpr constant float3 wall_axes(1.0F, -1.0F, 1.0F);
@@ -167,10 +167,6 @@ struct Placed_zone {
     MEANING("Number its units carry, from the copy it is and its name, or its place among the zones, counted from 0, where it has none") auto numbered(const uint index) const -> uint {
         return first.name != 0U ? 0x80000000U | (first.name + 0x9E3779B1U * key()) : index + 1U + uint(material_zone_stride) * key();
     }
-
-    MEANING("What tells its voussoirs from those of other zones in their address, 0 where its name does") auto apart(const uint index) const -> uint {
-        return first.name != 0U ? 0U : index * 64U + 0x40000U * key();
-    }
 };
 
 struct Curve_place {
@@ -294,8 +290,9 @@ struct Zone_rings {
         return uint2(own, below ? own - metal::min(own, 1U) : own + 1U);
     }
 
-    auto address(const uint apart, const uint ring, const uint voussoir, const uint count, const uint brick) const -> int3 {
-        return int3(2 * int(voussoir) + 1 - int(count), int(apart + ring + 4096U * spanned(ring, voussoir, brick).x), material_leaf_voussoir);
+    MEANING("Place from the crown of the curve, then its ring and the header it starts at. The number of its zone tells it from the voussoirs of another") auto address(
+        const uint ring, const uint voussoir, const uint count, const uint brick) const -> int3 {
+        return int3(2 * int(voussoir) + 1 - int(count), int(ring + field_rows_limit * spanned(ring, voussoir, brick).x), material_leaf_voussoir);
     }
 
     auto brick(const uint ring, const uint index, const uint count, const uint number, const metal::float2x2 span, const metal::float2x2 stated) const -> Unit_wedge {
@@ -424,7 +421,7 @@ inline auto material_zone::bedded(const Curve_station at) const -> Curve_station
     };
     const auto moved = [&]() __attribute__((always_inline)) -> Placed_zone {
         const float2 last = along_side(segments - 1U, 1.0F).place;
-        const float4 soffit = fold(Steps<field_rows_limit>(2U * segments), float4(last, last), wider);
+        const float4 soffit = fold(Steps<2U * field_rows_limit>(2U * segments), float4(last, last), wider);
         const float2 down = -jamb * rotation(turn)[1];
         const float2 thick = Zone_rings{*this, pitch, 1.0F}.ends(rings.count);
         const float reach = metal::max(thick.x, thick.y);

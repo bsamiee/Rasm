@@ -4,6 +4,7 @@ private import CasePathsCore
 internal import Concurrency
 public import Foundation
 public import Observation
+private import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,93 +15,122 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 }
 
 @MainActor @Observable public final class ActionRun {
-    public private(set) var progress: ProgressManager?
-    public private(set) var failures = 0
-    private var phase: ExecutionState<any Error> = .idle
-    @ObservationIgnored private var active: (owner: ObjectIdentifier?, task: Task<Void, Never>?)?
-    @ObservationIgnored private var launch: (owner: ObjectIdentifier, action: @MainActor () -> Bool)?
+    @MainActor private final class Attempt {
+        private enum Stage {
+            case launching
+            case running(Task<Void, Never>)
+            case stopping
+        }
 
-    public init() {}
+        let progress = ProgressManager(totalCount: nil)
+        var run: ActionRun?
+        private var stage: Stage = .launching
 
-    public var execution: ExecutionState<any Error> { isRunning ? .running(progress: progress?.determinateFraction) : phase }
+        init(of run: ActionRun) { self.run = run }
 
-    public var isRunning: Bool { phase.is(\.running) }
+        private var isStopping: Bool {
+            switch stage {
+            case .stopping: true
+            case .launching, .running: false
+            }
+        }
 
-    public var statusMessage: String? {
-        switch phase {
-        case .running: progress?.latestStatusMessage
-        case .failed(let failure): failure.localizedDescription
-        case .idle, .succeeded: nil
+        func launch<Output: Sendable, Failure: Error>(
+            _ action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Output, onCompletion: @escaping @MainActor (Result<Output, Failure>?) -> Void
+        ) {
+            let task = Task.immediate { @MainActor in
+                let outcome: Result<Output, Failure>? = isStopping ? nil : await Result { () async throws(Failure) in try await action(progress) }
+                run?.settle(answer(to: outcome), onCompletion: onCompletion)
+            }
+            switch stage {
+            case .launching, .running: stage = .running(task)
+            case .stopping: task.cancel()
+            }
+        }
+
+        func cancel() -> Bool {
+            switch exchange(&stage, with: .stopping) {
+            case .launching: return true
+            case .running(let task):
+                task.cancel()
+                return true
+            case .stopping: return false
+            }
+        }
+
+        private func answer<Output, Failure: Error>(to outcome: Result<Output, Failure>?) -> Result<Output, Failure>? {
+            switch outcome {
+            case .failure(let failure)? where failure is CancellationError || (failure as? InterfaceError)?.is(\.cancelled) == true: nil
+            case .success? where isStopping: nil
+            case .success?, .failure?, nil: outcome
+            }
         }
     }
 
+    public private(set) var progress: ProgressManager?
+    public private(set) var failures = 0
+    private var attempt: Attempt?
+    private var ending: ExecutionState<any Error> = .idle
+    @ObservationIgnored private var launches: OrderedDictionary<ObjectIdentifier, @MainActor () -> Bool> = [:]
+    @ObservationIgnored private var owned: [ObjectIdentifier: Attempt] = [:]
+
+    public init() {}
+
+    public var execution: ExecutionState<any Error> { attempt.map { .running(progress: $0.progress.determinateFraction) } ?? ending }
+
+    public var isRunning: Bool { attempt != nil }
+
+    public var statusMessage: String? { attempt.map { $0.progress.latestStatusMessage } ?? ending[case: \.failed]?.localizedDescription }
+
     // --- [EXECUTION]
 
-    @discardableResult public func start() -> Bool { launch?.action() ?? false }
+    @discardableResult public func start() -> Bool { launches.values.last?() ?? false }
 
     @discardableResult public func start<Failure: Error>(
         _ policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void,
         onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
     ) -> Bool { start(policy, owner: nil, action: action, onCompletion: onCompletion) }
 
-    func start<Failure: Error>(
-        _ policy: ActionConcurrencyPolicy, owner: ObjectIdentifier?, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void,
-        onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
+    func start<Output: Sendable, Failure: Error>(
+        _ policy: ActionConcurrencyPolicy, owner: ObjectIdentifier?, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Output,
+        onCompletion: @escaping @MainActor (Result<Output, Failure>?) -> Void
     ) -> Bool {
-        switch (isRunning, policy) {
-        case (true, .ignoreWhileRunning), (true, .cancelWhileRunning): return false
-        case (false, _), (true, .restartLatest):
-            let started = ProgressManager(totalCount: nil)
-            let previous = exchange(&active, with: (owner, nil))
-            (progress, phase) = (started, .running())
-            previous?.task?.cancel()
-            let next = Task.immediate { @MainActor in
-                let outcome = await Result { () async throws(Failure) in try await action(started) }
-                settle(outcome, for: started, onCompletion: onCompletion)
-            }
-            switch active {
-            case .some where isCurrent(started): active?.task = next
-            default: next.cancel()
-            }
+        switch (attempt, policy) {
+        case (_?, .ignoreWhileRunning): return false
+        case (_?, .cancelWhileRunning):
+            cancel()
+            return false
+        case (nil, _), (_?, .restartLatest):
+            let next = Attempt(of: self)
+            let previous = exchange(&attempt, with: next)
+            (progress, owned) = (next.progress, owner.map { [$0: next] } ?? [:])
+            previous?.run = nil
+            _ = previous?.cancel()
+            next.launch(action, onCompletion: onCompletion)
             return true
         }
     }
 
-    @discardableResult public func cancel() -> Bool {
-        let running = active.take()
-        running?.task?.cancel()
-        return running != nil
-    }
+    @discardableResult public func cancel() -> Bool { attempt?.cancel() ?? false }
 
-    private func isCurrent(_ started: ProgressManager) -> Bool { isRunning && progress === started }
-
-    private func settle<Failure: Error>(_ outcome: Result<Void, Failure>, for finished: ProgressManager, onCompletion: @MainActor (Result<Void, Failure>?) -> Void) {
-        let completion = Task.isCancelled || active == nil ? nil : outcome
-        switch completion {
-        case _ where !isCurrent(finished): break
-        case nil, .failure(is CancellationError)?:
-            (phase, active) = (.idle, nil)
-            onCompletion(nil)
-        case .success?:
-            (phase, active) = (.succeeded, nil)
-            onCompletion(outcome)
-        case .failure(let failure)?:
-            (phase, active, failures) = (.failed(failure), nil, failures + 1)
-            onCompletion(outcome)
-        }
+    private func settle<Output: Sendable, Failure: Error>(_ outcome: Result<Output, Failure>?, onCompletion: @MainActor (Result<Output, Failure>?) -> Void) {
+        exchange(&attempt, with: nil)?.run = nil
+        (ending, failures) =
+            switch outcome {
+            case .success?: (.succeeded, failures)
+            case .failure(let failure)?: (.failed(failure), failures + 1)
+            case nil: (.idle, failures)
+            }
+        onCompletion(outcome)
     }
 
     // --- [OWNERSHIP]
 
-    func attach(_ owner: ObjectIdentifier, action: @escaping @MainActor () -> Bool) { launch = (owner, action) }
+    func attach(_ owner: ObjectIdentifier, action: @escaping @MainActor () -> Bool) { launches[owner] = action }
 
-    func detach(_ owner: ObjectIdentifier, cancelling: Bool = false) {
-        launch = launch?.owner == owner ? nil : launch
-        switch active?.owner {
-        case owner where cancelling: cancel()
-        case owner: active?.owner = nil
-        default: break
-        }
+    func detach(_ owner: ObjectIdentifier) {
+        launches.removeValue(forKey: owner)
+        _ = owned.removeValue(forKey: owner)?.cancel()
     }
 }
 
@@ -113,9 +143,10 @@ extension ProgressManager {
 
     public func advance(over estimate: Duration, through fraction: Double = 0.85, steps: Int = 100, clock: some Clock<Duration> = SuspendingClock()) async {
         let units = max(1, steps)
-        let stop = Int(exactly: (min(1, max(0, fraction)) * Double(units)).rounded()) ?? units
-        setCounts { completed, total in (completed, total) = (0, units) }
-        await AsyncTimerSequence(interval: estimate / units, clock: clock).prefix(stop).forEach { _ in complete(count: 1) }
+        let interval = estimate / units
+        let reached = fraction.isFinite ? min(1, max(0, fraction)) * Double(units) : 0
+        let ticks = interval > .zero ? Int(exactly: reached.rounded()) ?? units : 0
+        await AsyncTimerSequence(interval: interval, clock: clock).prefix(ticks).forEach { _ in setCounts { completed, total in (completed, total) = (completed + 1, units) } }
     }
 }
 

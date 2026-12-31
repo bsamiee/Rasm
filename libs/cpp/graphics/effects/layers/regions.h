@@ -215,9 +215,7 @@ static inline auto region_outside(const float2 point, const float4 rectangle, co
             const float beyond = region_outside(local, region.rectangle);
             return beyond > 0.0F ? metal::max(distance, 0.0F) + beyond : distance;
         };
-        const float2 step(at.pixel, 0.0F);
-        const float2 rise(measured(point + step) - measured(point - step), measured(point + step.yx) - measured(point - step.yx));
-        return {measured(point), rise / (2.0F * at.pixel)};
+        return {measured(point), central_difference(measured, point, at.pitch) / (2.0F * at.pitch)};
     };
     const auto shaped = [&] { return Shape_contour::of(Region_shape::of(region), point - region_middle(region.rectangle)); };
     const auto drawn = [&] { return region.sides > 0U ? walled() : region.tracing != effect_layer_tracing_none ? traced() : shaped(); };
@@ -287,10 +285,10 @@ struct Layer_mark {
 
     static auto of(const Site& at, const effect_layer_shape shape, const device effect_layer_region* const regions) -> Layer_mark {
         const Shape_contour contour = Layer_outline{shape.source, shape.flow, regions, shape.regions}.traced(at).contour;
-        return {contour, shape.source == effect_layer_outline_source_alpha ? at.color.a : contour.area(float2(at.pixel))};
+        return {contour, shape.source == effect_layer_outline_source_alpha ? at.color.a : contour.area(at.pitch)};
     }
 
-    static auto of(const Site& at, const effect_layer_shape shape) -> Layer_mark { return of(at, shape, at.items<effect_layer_region>()); }
+    static auto of(const Site& at, const effect_layer_shape shape) -> Layer_mark { return of(at, shape, at.items<effect_layer_region>().first); }
 };
 
 #endif

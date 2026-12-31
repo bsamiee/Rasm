@@ -1,0 +1,5 @@
+module CoatLayout {
+    use ParametersLayout
+    umbrella "."
+    export *
+}

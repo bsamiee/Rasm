@@ -77,17 +77,14 @@ extension ActionStep.Delivery {
                 }
             }
             let confirmed = await Result(catching: confirm)
-            switch heard.withLock(\.self) {
-            case .silent, .open, .refusing:
-                _ = await Task.withDeadline(in: environment.policy.inputTiming.settle, clock: environment.clock) { () async -> Void in
-                    await withTaskCancellationHandler {
-                        await listening.value
-                    } onCancel: {
-                        listening.cancel()
-                    }
+            let settled: Void? = await Task.withDeadline(in: heard.withLock(\.isSettled) ? .zero : environment.policy.inputTiming.settle, clock: environment.clock) { () async -> Void in
+                await withTaskCancellationHandler {
+                    await listening.value
+                } onCancel: {
+                    listening.cancel()
                 }
-            case .settled: ()
             }
+            extendLifetime(settled)
             listening.cancel()
             await listening.value
             return try heard.withLock(\.self).deciding(confirmed).get()

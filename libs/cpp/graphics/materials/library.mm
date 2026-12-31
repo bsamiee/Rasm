@@ -18,15 +18,14 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "catalog.hxx"
 #include "composition.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "design.h"
@@ -149,7 +148,7 @@ auto stage_parts(const Node& node) -> Stage_parts {
             return parameter.offset == part.offset && type != nullptr && holds(*type, filled);
         };
         return std::ranges::all_of(std::views::iota(part.offset, part.offset + part.size), [&](std::size_t offset) { return node.made.record[offset] == std::byte{} || named(offset); })
-               && std::ranges::none_of(node.made.controls, [&](const field_control& control) { return control.rows == 0U && inside(control.offset); }) && std::ranges::none_of(members, supplied);
+               && std::ranges::none_of(node.made.executing(), [&](const field_control& control) { return control.rows == 0U && inside(control.offset); }) && std::ranges::none_of(members, supplied);
     };
     const auto absent = std::ranges::fold_left(std::views::enumerate(definition.omitted), 0U, [&](std::uint32_t held, const auto& row) {
         const auto& [bit, part] = row;
@@ -200,13 +199,32 @@ auto stages_of(const Library& library, std::span<const Node> nodes, bool compile
     });
 }
 
+MEANING("Plans what is evaluated for each stage. One storm meets a whole surface, so only its burnish can change over one") auto planned(const Built& made, std::span<const field_node> fields)
+    -> std::expected<Field_plan, Failure> {
+    return plan_fields(fields, made.nodes)
+        .transform_error([&](const field_lowered& answer) { return field_failure(made.fields, answer); })
+        .and_then([&](Field_plan plan) -> std::expected<Field_plan, Failure> {
+            const auto uneven = [](const field_control& control) static { return control.rows != 0U || control.offset != offsetof(material_weathering, burnish); };
+            const auto storm = data::outcomes::find(std::views::zip(made.nodes, plan.stages), [&](const auto& row) {
+                const auto& [node, stage] = row;
+                return node.stage().name == glz::name_v<material_weathering> && std::ranges::any_of(stage.controls, uneven);
+            });
+            return storm ? failure(Cause::unsupported,
+                               std::get<0>(*storm).place + " follows a field that varies over the surface, and one storm meets all of it. Only burnish can. Shelter a part of it by its rain")
+                         : std::expected<Field_plan, Failure>{std::move(plan)};
+        });
 }
 
-Program::Program(const Library& held, Built made, std::vector<Stage_parts> stages, id<NSObject> _Nullable owner, std::vector<id<MTLTexture>> textures)
+}
+
+Program::Program(
+    const Library& held, Built made, std::vector<field_node> described, Field_plan plan, std::vector<Stage_parts> stages, id<NSObject> _Nullable owner, std::vector<id<MTLTexture>> textures)
     : library{held.shared_from_this()},
       backing{std::move(owner)},
       images{std::move(textures)},
       surfaces{std::move(made.nodes), std::move(made.fields), made.formed, made.seed},
+      fields{std::move(described)},
+      following{std::move(plan)},
       parts{std::move(stages)},
       losing{std::ranges::any_of(std::views::zip(surfaces.nodes, parts), [](const auto& row) static {
           const auto& [node, stage] = row;
@@ -228,7 +246,7 @@ auto Program::make(const Library& held, Built made, id<NSObject> _Nullable owner
             const auto unreadable = [&] {
                 return failure(Cause::invalid, picture.place + " needs a readable texture of numbers on the device of the library: a picture, an array of them or a volume");
             };
-            return data::outcomes::require(form && held.accepts(texture, MTLTextureUsageShaderRead, MTLDataTypeFloat, type), unreadable).transform([&] {
+            return data::outcomes::require(form && accepts(held, texture, MTLTextureUsageShaderRead, MTLDataTypeFloat, type), unreadable).transform([&] {
                 const auto& image = textures.emplace_back(texture);
 #ifdef __OBJC__
                 slot.texture = (__bridge void*)image;
@@ -243,31 +261,28 @@ auto Program::make(const Library& held, Built made, id<NSObject> _Nullable owner
     const auto measure = [&] {
         return previous && !previous->empty() ? std::expected<std::vector<Stage_parts>, Failure>{std::in_place, std::from_range, *previous} : stages_of(held, made.nodes, !previous);
     };
-    return each(std::views::concat(made.nodes, made.fields), bind).and_then(measure).and_then([&](std::vector<Stage_parts> stages) {
-        auto program = std::make_shared<const Program>(held, std::move(made), std::move(stages), std::move(owner), std::move(textures));
-        return (previous ? std::expected<void, Failure>{} : program->prepare()).transform([&] { return std::move(program); });
+    return each(std::views::concat(made.nodes, made.fields), bind).and_then([&] {
+        auto fields = field_nodes(made.fields);
+        return planned(made, fields).and_then([&](Field_plan plan) {
+            return measure().and_then([&](std::vector<Stage_parts> stages) {
+                auto program = std::make_shared<const Program>(held, std::move(made), std::move(fields), std::move(plan), std::move(stages), std::move(owner), std::move(textures));
+                return (previous ? std::expected<void, Failure>{} : program->prepare()).transform([&] { return std::move(program); });
+            });
+        });
     });
 }
 
-auto Program::kernel(std::size_t index, bool varied, bool loss) const -> scheduling::Kernel {
+auto Program::kernel(std::size_t index, bool loss) const -> scheduling::Kernel {
     const auto& stage = surfaces.nodes[index].stage();
-    return stage_kernel(loss ? loss_kernel(stage.name, stage.loss) : stage.name, varied, losing, parts[index]);
+    return stage_kernel(loss ? loss_kernel(stage.name, stage.loss) : stage.name, !following.stages[index].controls.empty(), losing, parts[index]);
 }
 
 auto Program::prepare() const -> std::expected<void, Failure> {
-    auto weather = surfaces.nodes | std::views::filter([](const Node& node) static { return node.stage().name == glz::name_v<material_weathering> && !node.made.controls.empty(); });
-    const auto fields = weather.empty() ? std::vector<field_node>{} : field_nodes(surfaces.fields);
-    const auto uneven = [&](const field_control& control) { return control.offset != offsetof(material_weathering, burnish) && varies(fields, control); };
-    const auto storm = data::outcomes::find(weather, [&](const Node& node) { return std::ranges::any_of(node.made.controls, uneven); });
-    const auto compile = [&] {
-        const auto stages = std::views::indices(parts.size());
-        const auto loses = [this](std::size_t index) { return surfaces.nodes[index].stage().loss != material_loss_none; };
-        const auto kernels = [this](bool loss) { return std::views::transform([this, loss](std::size_t index) { return kernel(index, !surfaces.nodes[index].made.controls.empty(), loss); }); };
-        const auto made = std::views::concat(stages | kernels(false), stages | std::views::filter(loses) | kernels(true)) | std::ranges::to<std::vector>();
-        return library->queue->prepare(made);
-    };
-    return storm ? failure(Cause::unsupported, storm->place + " follows a field that varies over the surface, and one storm meets all of it. Only burnish can. Shelter a part of it by its rain")
-                 : compile();
+    const auto stages = std::views::indices(parts.size());
+    const auto loses = [this](std::size_t index) { return surfaces.nodes[index].stage().loss != material_loss_none; };
+    const auto kernels = [this](bool loss) { return std::views::transform([this, loss](std::size_t index) { return kernel(index, loss); }); };
+    const auto made = std::views::concat(stages | kernels(false), stages | std::views::filter(loses) | kernels(true)) | std::ranges::to<std::vector>();
+    return library->queue->prepare(made);
 }
 
 // --- [TEXTURES]
@@ -292,8 +307,7 @@ auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> s
         });
         std::ranges::for_each(record.pictures, [&](const Picture_slot& picture) {
             auto slot = got<field_picture_slot>(record.at(picture.at));
-            const auto texture = texture_of(slot);
-            slot.texture = texture != nil ? std::bit_cast<void*>(texture.gpuResourceID) : nullptr;
+            slot.texture = std::bit_cast<void*>(handle_of(texture_of(slot)));
             slot.path = nullptr;
             put(contents.subspan(held.offset(picture.at)), slot);
         });
@@ -301,16 +315,16 @@ auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> s
     });
 }
 
-auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool {
+auto accepts_rows(const Library& library, id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) -> bool {
     return texture == nil
                ? mask == 0U
-               : mask != 0U && std::bit_width(mask) <= material_texel_rows && accepts(texture, usage, MTLDataTypeFloat, MTLTextureType2DArray)
+               : mask != 0U && std::bit_width(mask) <= material_texel_rows && accepts(library, texture, usage, MTLDataTypeFloat, MTLTextureType2DArray)
                      && (texture.pixelFormat == MTLPixelFormatRGBA32Float || texture.pixelFormat == MTLPixelFormatRGBA16Float) && texture.arrayLength >= static_cast<std::size_t>(std::popcount(mask));
 }
 
 // --- [ERRORS]
 
-auto answered(std::optional<void* _Nullable&> error, std::expected<void, Failure> outcome) noexcept -> scheduling_status {
+auto answered(std::optional<void* _Nullable&> error, const std::expected<void, Failure>& outcome) noexcept -> scheduling_status {
 #ifdef __OBJC__
     return scheduling::reported(error, outcome, [](const Failure& refusal) static {
         const auto bytes = [](const std::string& text) static { return [NSData dataWithBytes:text.c_str() length:text.size() + 1U]; };
@@ -322,7 +336,7 @@ auto answered(std::optional<void* _Nullable&> error, std::expected<void, Failure
     });
 #else
     const auto status = outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
-    std::ranges::for_each(error, [&](void* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Failure{std::move(outcome.error())}; });
+    std::ranges::for_each(error, [&](void* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Failure{outcome.error()}; });
     return status;
 #endif
 }
@@ -345,7 +359,7 @@ extern "C" auto material_error_read(const void* error) noexcept -> material_diag
     const auto* const place = refusal.place.c_str();
     const auto number = [&](std::string_view key, double absent = 0.0) {
         return data::outcomes::find(refusal.details, key, &scheduling::Detail::key)
-            .and_then([](const scheduling::Detail& detail) static { return data::outcomes::borrowed(std::get_if<double>(&detail.value)); })
+            .and_then([](const scheduling::Detail& detail [[clang::lifetimebound]]) static { return data::outcomes::alternative<double>(detail.value); })
             .value_or(absent);
     };
 #endif
@@ -364,7 +378,7 @@ extern "C" auto material_error_destroy(void* _Nullable error) noexcept -> void {
 #ifdef __OBJC__
     static_cast<void>((__bridge_transfer NSError*)error);
 #else
-    delete static_cast<Failure*>(error);
+    const std::unique_ptr<Failure> ended{static_cast<Failure*>(error)};
 #endif
 }
 

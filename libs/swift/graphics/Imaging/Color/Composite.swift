@@ -26,15 +26,8 @@ public import ShadingLayout
             case .signal: (.signal, 1, nil, nil)
             }
         let pivot = stated.grey.map { $0 > 0 && $0.isFinite } ?? true
-        try RenderingError.require(stated.white > 0 && stated.white.isFinite && pivot && (stated.latitude.map { $0 > 1 } ?? true), .parameters)
+        try RenderingError.require(stated.white > 0 && stated.white.isFinite && pivot && (stated.latitude.map { latitude in latitude.isFinite && latitude > 1 } ?? true), .parameters)
         return shading_blend_settings(mode: mode, space: stated.space, white: stated.white, grey: stated.grey ?? 0, latitude: stated.latitude ?? 0, luminance: .init(luminance))
-    }
-
-    package func blending(_ mode: shading_blend_mode) -> shading_blend_settings {
-        switch Result(catching: { () throws(RenderingError) in try parameters(mode) }) {
-        case .success(let stated): stated
-        case .failure: shading_blend_settings(mode: mode, space: .display, white: 1, grey: 0, latitude: 0, luminance: .luminance)
-        }
     }
 }
 
@@ -50,7 +43,9 @@ public import ShadingLayout
         fileprivate var chosen: Field? { composite.selection.flatMap { selection in selection.matte == nil ? selection.stated : nil } }
 
         fileprivate func record(numbering number: (any MTLTexture) -> UInt64, chain: Int?) throws(RenderingError) -> imaging_layer {
-            try RenderingError.require((0...1).contains(composite.opacity) && crop.size.x > 0 && crop.size.y > 0 && corner.isFinite && corner >= 0, .parameters)
+            let isPlaced = frame.map { frame in [frame.rows.0, frame.rows.1, frame.rows.2].allSatisfy(\.isFinite) } ?? true
+            let isCropped = crop.middle.isFinite && crop.size.isFinite && crop.size.min() > 0
+            try RenderingError.require((0...1).contains(composite.opacity) && isPlaced && isCropped && corner.isFinite && corner >= 0, .parameters)
             return imaging_layer(
                 picture: .init(handle: number(picture)), transmission: .init(handle: composite.transmission.map(number) ?? 0), mask: .init(handle: composite.selection?.matte.map(number) ?? 0),
                 blending: try composite.space.parameters(composite.mode, luminance: composite.luminance), opacity: composite.opacity, alpha: composite.alpha,

@@ -1,22 +1,32 @@
 internal import Concurrency
+internal import Foundation
 public import Host
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class PressureSubscription: Sendable {
-    private let task = Mutex<Task<Void, Never>?>(nil)
+    private let following = Mutex<(id: UUID, task: Task<Void, Never>)?>(nil)
 
     public init() {}
 
     deinit { stop() }
 
-    fileprivate func follow(_ next: Task<Void, Never>) -> Task<Void, Never> {
-        task.withLock { held in exchange(&held, with: next) }?.cancel()
+    fileprivate func follow(_ start: (UUID) -> Task<Void, Never>) -> Task<Void, Never> {
+        let id = UUID()
+        let (next, previous) = following.withLock { held in
+            let task = start(id)
+            return (task, exchange(&held, with: (id, task))?.task)
+        }
+        previous?.cancel()
         return next
     }
 
-    public func stop() { task.withLock { held in held.take() }?.cancel() }
+    fileprivate func admits(_ id: UUID) -> Bool { following.withLock { held in held?.id == id && !Task.isCancelled } }
+
+    fileprivate func finish(_ id: UUID) { following.withLock { held in held = held?.id == id ? nil : held } }
+
+    public func stop() { following.withLock { held in held.take() }?.task.cancel() }
 }
 
 public protocol MemoryPressureResponder: AnyObject, Sendable {
@@ -29,6 +39,11 @@ extension MemoryPressureResponder {
     public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
-        pressure.follow(Task { [weak self] in await levels.prefix(while: { _ in !Task.isCancelled }).forEach { level in _ = await self?.applyMemoryPressure(level) } })
+        pressure.follow { [weak self, weak pressure] id in
+            Task {
+                await levels.prefix { _ in pressure?.admits(id) == true }.forEach { level in _ = await self?.applyMemoryPressure(level) }
+                pressure?.finish(id)
+            }
+        }
     }
 }

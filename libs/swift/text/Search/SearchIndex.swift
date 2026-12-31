@@ -1,4 +1,4 @@
-internal import Algorithms
+private import Encoding
 public import Foundation
 internal import NaturalLanguage
 internal import Synchronization
@@ -12,33 +12,50 @@ private let embeddingAccess = Mutex(())
 public struct SearchIndex<Entry> {
     fileprivate let rows: [(entry: Entry, candidate: FoldedCandidate)]
     fileprivate let folding: TextFolding
-    private let letters: [LetterSet]
-    private let starts: [String: [String.Index]]
+    private let masks: [LetterSet]
 
     public init(
         _ entries: some Sequence<Entry>, locale: Locale = .current, folding: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
         candidate: (Entry) -> SearchableCandidate?
     ) {
-        let (folding, breaker) = (TextFolding(options: folding, locale: locale), WordBreaker(locale: locale))
-        let rows = entries.compactMap { entry in candidate(entry).map { (entry: entry, candidate: folding.folded($0, title: folding.folded($0.title))) } }
-        (self.rows, self.folding, letters) = (rows, folding, rows.map(\.candidate.letters))
-        let fields = rows.lazy.flatMap { row in chain([row.candidate.title, row.candidate.subtitle], row.candidate.keywords) }
-        starts = Dictionary(uniqueKeysWithValues: fields.uniqued().map { ($0, breaker.starts(in: $0)) })
+        let folding = TextFolding(options: folding, locale: locale)
+        let breaker = WordBreaker(locale: folding.locale)
+        var fields: [UTF8Key: (field: FoldedCandidate.Field, letters: LetterSet)] = [:]
+        func prepared(_ source: String) -> (field: FoldedCandidate.Field, letters: LetterSet) {
+            fields.value(forKey: UTF8Key(source)) {
+                let field = breaker.field(folding.folded(source))
+                return (field, LetterSet(field.text))
+            }
+        }
+        let indexed = entries.compactMap { entry in
+            candidate(entry).map { source in
+                let (title, keywords, subtitle) = (prepared(source.title), source.keywords.map(prepared), source.subtitle.map(prepared))
+                let folded = FoldedCandidate(source: source.title, title: title.field, keywords: keywords.map(\.field), subtitle: subtitle?.field, titleLetters: title.letters)
+                let auxiliary = keywords + [subtitle].compactMap(\.self)
+                let mask = auxiliary.reduce(title.letters) { mask, field in mask.union(field.letters) }
+                return (row: (entry: entry, candidate: folded), mask: mask)
+            }
+        }
+        (rows, masks, self.folding) = (indexed.map(\.row), indexed.map(\.mask), folding)
     }
 
     public func ranked(_ query: some StringProtocol, matching: SearchMatcher.Matching = .fuzzy, limit: Int? = nil, where isIncluded: (Entry) -> Bool = { _ in true }) -> [Entry] {
-        ranked(SearchMatcher(query, matching: matching, folding: folding), limit: limit, where: isIncluded)
+        ranked(SearchMatcher(query, matching: matching, folding: folding), over: rows.indices, limit: limit, where: isIncluded, meaning: nil)
     }
 
-    fileprivate func ranked(_ matcher: SearchMatcher, limit: Int?, where isIncluded: (Entry) -> Bool, meaning: ((Int) -> Double?)? = nil) -> [Entry] {
-        matcher.ranked(rows.indices, limit: limit) { row -> Double? in
-            let canSpell = matcher.admits(letters[row])
-            let included = (canSpell || meaning != nil) && isIncluded(rows[row].entry)
-            return switch (included, canSpell) {
-            case (false, _): nil
-            case (true, false): meaning?(row)
-            case (true, true): matcher.hit(in: rows[row].candidate) { text in starts[text] ?? [] }?.distance ?? meaning?(row)
-            }
+    package func ranked(_ matcher: SearchMatcher, where isIncluded: (Entry) -> Bool = { _ in true }) -> [Entry]? {
+        matcher.folding == folding ? ranked(matcher, over: rows.indices, limit: nil, where: isIncluded, meaning: nil) : nil
+    }
+
+    func ranked(_ matcher: SearchMatcher, over indices: some Sequence<Int>, limit: Int?, where isIncluded: (Entry) -> Bool, meaning: ((Int) -> Double?)?) -> [Entry] {
+        var remaining = limit ?? .max
+        return matcher.ordered(indices, limit: limit) { row -> Double? in
+            let canSpell = matcher.admits(masks[row])
+            let isEligible = (canSpell || meaning != nil) && isIncluded(rows[row].entry)
+            let spelled = isEligible && canSpell ? matcher.hit(in: rows[row].candidate)?.distance : nil
+            remaining -= spelled == nil ? 0 : 1
+            let separation = isEligible && spelled == nil && remaining > 0 ? meaning?(row) : nil
+            return spelled ?? separation.map { Double(SearchMatcher.Tier.meaning.rawValue) + $0 }
         }.map { rows[$0].entry }
     }
 }
@@ -46,15 +63,25 @@ public struct SearchIndex<Entry> {
 extension SearchIndex: Sendable where Entry: Sendable {}
 
 public actor SearchMeaning<Entry: Sendable> {
-    private let index: SearchIndex<Entry>
     private let embedding: NLEmbedding
+    private let dimension: Int
+    private let index: SearchIndex<Entry>
     private let directions: [[Double]?]
 
     @concurrent public init?(_ index: SearchIndex<Entry>) async {
-        let embedding = index.folding.locale.naturalLanguage.flatMap { NLEmbedding.sentenceEmbedding(for: $0) }
-        let directions = embedding.map { embedding in Array(index.rows.lazy.prefix { _ in !Task.isCancelled }.map { embedding.direction(of: $0.candidate.source) }) }
-        switch (embedding, directions, Task.isCancelled) {
-        case (let embedding?, let directions?, false): (self.index, self.embedding, self.directions) = (index, embedding, directions)
+        let language = Task.isCancelled ? nil : index.folding.locale.naturalLanguage
+        let model = language.flatMap { NLEmbedding.sentenceEmbedding(for: $0) }.flatMap { embedding in embedding.lockedDimension.map { (embedding: embedding, dimension: $0) } }
+        var titles: [UTF8Key: [Double]?] = [:]
+        let directions = model.map { model -> [[Double]?] in
+            let rows = IteratorSequence(index.rows.makeIterator()).lazy.prefix { _ in !Task.isCancelled }
+            return rows.map { row -> [Double]? in
+                titles.value(forKey: UTF8Key(row.candidate.source)) {
+                    model.embedding.lockedVector(for: row.candidate.source).flatMap { Self.direction($0, dimension: model.dimension) }
+                }
+            }
+        }
+        switch (model, directions, Task.isCancelled) {
+        case (let model?, let directions?, false): (embedding, dimension, self.index, self.directions) = (model.embedding, model.dimension, index, directions)
         case (_, _, _): return nil
         }
     }
@@ -63,25 +90,45 @@ public actor SearchMeaning<Entry: Sendable> {
         _ query: String, matching: SearchMatcher.Matching = .fuzzy, limit: Int? = nil, within distance: Double = 1, where isIncluded: @Sendable (Entry) -> Bool = { _ in true }
     ) -> [Entry] {
         let matcher = SearchMatcher(query, matching: matching, folding: index.folding)
-        let direction = matcher.isEmpty || (limit ?? .max) <= 0 ? nil : embedding.direction(of: query)
-        return index.ranked(matcher, limit: limit, where: isIncluded, meaning: direction.map { wanted in { row in self.separation(of: row, from: wanted, within: distance) } })
+        let indices = IteratorSequence(index.rows.indices.makeIterator()).lazy.prefix { _ in !Task.isCancelled }
+        let isSemantic = !matcher.isEmpty && distance >= 0 && (limit ?? .max) > 0
+        let directions = directions
+        let wanted = isSemantic ? embedding.lockedVector(for: query).flatMap { Self.direction($0, dimension: dimension) } : nil
+        let meaning = wanted.map { wanted -> (Int) -> Double? in { row in directions[row].flatMap { Self.separation(of: $0, from: wanted, within: distance) } } }
+        let ranked = index.ranked(matcher, over: indices, limit: limit, where: isIncluded, meaning: meaning)
+        return Task.isCancelled ? [] : ranked
     }
 
-    private func separation(of row: Int, from wanted: [Double], within distance: Double) -> Double? {
-        directions[row].flatMap { stated in
-            let separation = zip(wanted, stated).reduce(1.0) { rest, pair in rest - pair.0 * pair.1 }
-            return separation <= distance ? Double(SearchMatcher.Tier.meaning.rawValue) + separation : nil
-        }
+    static func direction(_ vector: [Double], dimension: Int) -> [Double]? {
+        let magnitude = vector.count == dimension ? vector.lazy.map(\.magnitude).max() ?? 0 : 0
+        let scaled = vector.map { $0 / magnitude }
+        let length = scaled.reduce(0.0) { sum, part in sum + part * part }.squareRoot()
+        return length.isFinite && length > 0 ? scaled.map { $0 / length } : nil
+    }
+
+    static func separation(of stated: [Double], from wanted: [Double], within distance: Double) -> Double? {
+        let isComparable = !stated.isEmpty && stated.count == wanted.count
+        let isIdentical = stated == wanted && stated.allSatisfy(\.isFinite)
+        let difference = isIdentical ? 0 : 1 - zip(stated, wanted).reduce(0.0) { sum, pair in sum + pair.0 * pair.1 }
+        let separation = min(2, max(0, difference))
+        return isComparable && difference.isFinite && separation <= distance ? separation : nil
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Dictionary {
+    fileprivate mutating func value(forKey key: Key, orInsert make: () -> Value) -> Value {
+        func read(_ value: inout Value) -> Value { value }
+        return read(&self[key, default: make()])
+    }
+}
+
 extension NLEmbedding {
-    fileprivate func direction(of sentence: String) -> [Double]? {
-        embeddingAccess.withLock { _ in vector(for: sentence) }.map { vector in
-            let length = vector.reduce(0) { sum, part in sum + part * part }.squareRoot()
-            return vector.map { $0 / length }
-        }
+    fileprivate var lockedDimension: Int? { embeddingAccess.withLock { _ in Task.isCancelled || dimension <= 0 ? nil : dimension } }
+
+    fileprivate func lockedVector(for sentence: String) -> [Double]? {
+        let value = Task.isCancelled ? nil : embeddingAccess.withLock { _ in Task.isCancelled ? nil : vector(for: sentence) }
+        return Task.isCancelled ? nil : value
     }
 }

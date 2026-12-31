@@ -35,22 +35,28 @@ public import SimulationLayout
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let destination = textures.destination
-        let extent = SIMD2(Float(destination.width), Float(destination.height))
-        let (side, pixel) = (extent.min(), Float(frame.context.pixelLength))
-        let size = SIMD2(destination.width, destination.height)
-        let length = Float(frame.points(span))
-        let cell = max(pixel, Float(frame.points(cellSize)))
-        try RenderingError.require(length > 0, .parameters)
-        let space = SimulationSpace(metersAcross: side * pixel / length, cells: max(1, Int((side * pixel / cell).rounded())))
+        let (size, bounds) = (SIMD2(destination.width, destination.height), frame.bounds.size.extent)
+        let (length, cell) = (Float(frame.points(span)), max(Float(frame.pixelSize.width), Float(frame.points(cellSize))))
+        try RenderingError.require(length > 0 && length < .infinity && cell < .infinity, .parameters)
+        let numbers: [[RenderingError.Refusal]] = [
+            simulation_liquid_frame.refusals(of: Double(count), at: \.count), simulation_liquid_frame.refusals(of: Double(substeps), at: \.substeps),
+            simulation_liquid_frame.refusals(of: Double(cycles), at: \.cycles)
+        ]
+        try RenderingError.require(none: Array(numbers.joined()))
+        let side = bounds.min()
+        let cells = try RenderingError.require(Int(exactly: max(1, (side / cell).rounded())), or: .unmet(.parameters))
+        let space = SimulationSpace(metersAcross: side / length, cells: cells)
         let grid = try space.grid(in: frame)
         let counts = grid.domain.cells(near: cell / length)
-        let spawn = SIMD4(Float(region.minX), Float(region.minY), Float(region.width), Float(region.height)) * SIMD4(grid.size.x, grid.size.y, grid.size.x, grid.size.y)
+        let corner = SIMD2<Float>(Float(region.minX), Float(region.minY))
+        let sides = SIMD2<Float>(grid.size.x, grid.size.y)
+        let spawn = SIMD4<Float>(lowHalf: corner * sides, highHalf: region.size.extent * sides)
         let scene = simulation_liquid_frame(
             domain: grid.domain, cells: grid.with(cells: counts).counts, matter: liquid.held, start: .init(x: spawn.x, y: spawn.y, z: 0), span: .init(x: spawn.z, y: spawn.w, z: grid.size.z),
-            interval: 0, time: 0, before: 0, scale: length, seed: seed, count: UInt32(exactly: count) ?? 0, substeps: UInt32(clamping: substeps), cycles: UInt32(clamping: cycles))
+            interval: 0, time: 0, before: 0, scale: length, seed: seed, count: UInt32(count), substeps: UInt32(substeps), cycles: UInt32(cycles))
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, within walls: (any MTLTexture)? = nil) -> Pass.Plan {
-            let reading: [simulation_liquid_role: Pass.Plan.Resource?] = [.container: walls.map { walls in .texture(walls) }]
-            return Pass.Plan(size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) {
+            let reading: [simulation_liquid_role: Pass.Plan.Resource?] = [.container: walls.map { walls in Pass.Plan.Resource.texture(walls) }]
+            return Pass.Plan(size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: EffectLibrary.planLibrary) {
                 request, storage, bytes, refusal in
                 var moving = unsafe simulation_liquid_step(frame: scene, sources: .init(), follows: .init())
                 unsafe moving.frame.interval = Float(step.seconds)
@@ -58,9 +64,9 @@ public import SimulationLayout
                 return unsafe simulation_liquid_plan(&moving, request, storage, bytes, refusal)
             }
         }
-        let session = try textures.session.solver(Self.self, as: id, of: .init(count, liquid.version, spawn, length, cell, pixel, container, seed, substeps, cycles, clock), in: graph)
+        let session = try textures.session.solver(Self.self, as: id, of: .init(count, ComputeEffectSession.RecordKey(liquid), spawn, length, cell, counts, container, seed, substeps, cycles, clock), in: &graph)
         let poured = try session.evolve(
-            Self.self, for: .init(count, seed, spawn), clock: clock, to: frame.context.time, into: &graph,
+            Self.self, for: .init(count, seed, spawn, counts, grid.size), clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, on: stream) } },
             step: { stream, step, graph throws(RenderingError) in
                 let walls = try (step.index == 0 ? nil : container).map { field throws(RenderingError) in try graph.picture(of: field, over: textures, format: .r16Float, in: frame.at(step.time)) }

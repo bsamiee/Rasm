@@ -1,13 +1,12 @@
 internal import Algorithms
-internal import CasePathsCore
 public import Color
+public import CoreHID
 public import Desktop
 public import Encoding
-internal import Files
 internal import Foundation
 public import JSONRPC
 public import Keyboard
-internal import System
+internal import MemberwiseInit
 public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -92,9 +91,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
             let existing = bindings.bindings.keyed(by: \.trigger)
             bindings = BindingStore(
                 bindings: newValue.sorted { lhs, rhs in lhs.key.description < rhs.key.description }.map { key, command in
-                    let present = existing[key]
-                    return BindingLink(
-                        trigger: key, command: command, id: present?.id ?? UUID(), sequenceOriginID: present?.sequenceOriginID, allowsReservedShortcut: present?.allowsReservedShortcut ?? false)
+                    existing[key]?.assigning(command, to: key) ?? BindingLink(trigger: key, command: command)
                 })
         }
     }
@@ -104,6 +101,53 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         input.clamp()
         overlays.clamp()
         socket.clamp()
+    }
+
+    consuming func excludingDisplays(_ ids: Set<UUID>) -> Self {
+        zones = zones.excludingDisplays(ids)
+        bindings = BindingStore(bindings: bindings.bindings.compactMap { link in link.command.excludingDisplays(ids).map { link.assigning($0, to: link.trigger) } })
+        rules.rules = rules.rules.map { rule in
+            var outcome = rule.outcome
+            outcome.command = outcome.command?.excludingDisplays(ids)
+            return WindowRule(
+                outcome: outcome, id: rule.id, appBundlePattern: rule.appBundlePattern, titlePattern: rule.titlePattern, rolePattern: rule.rolePattern, subrolePattern: rule.subrolePattern)
+        }
+        policy.radialCenterCommand = policy.radialCenterCommand?.excludingDisplays(ids)
+        policy.radialSlotCommands = policy.radialSlotCommands.compactMapValues { $0.excludingDisplays(ids) }
+        policy.gestureBindings = policy.gestureBindings.compactMapValues { action in
+            switch action {
+            case .execute(let command): command.excludingDisplays(ids).map(GestureBinding.Action.execute)
+            case .stripViewport(let fallback): .stripViewport(fallback: fallback?.excludingDisplays(ids))
+            }
+        }
+        return self
+    }
+}
+
+@MemberwiseInit(.public) public struct HyperKeyPolicy: Codable, Equatable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case source
+        case destination
+    }
+
+    public static let `default` = Self()
+
+    public var source: HIDUsage = .keyboardOrKeypad(.keyboardCapsLock)
+    public var destination: HIDUsage = .keyboardOrKeypad(.keyboardF18)
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let usage = { (key: CodingKeys) throws(any Error) in
+            let value = try fields.decode(UInt64.self, forKey: key)
+            return try DecodingError.require(HIDUsage(mapping: value), or: .dataCorruptedError(forKey: key, in: fields, debugDescription: "Expected a HID usage page and usage"))
+        }
+        (source, destination) = try (usage(.source), usage(.destination))
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(source.mapping, forKey: .source)
+        try fields.encode(destination.mapping, forKey: .destination)
     }
 }
 
@@ -135,101 +179,21 @@ public enum WindowMotion: Codable, Equatable, Sendable {
     case proxy(timing: Timing = Timing(), mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
 }
 
-struct WindowSettingsFile: Sendable {
-    let path: FilePath
-    let defaults: WindowSettings
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? {
-        try storing {
-            try stored().map { stored throws(any Error) in
-                let base = try document(defaults)
-                let (accepted, refused) = readable(stored, over: base)
-                return (try settings(from: accepted.map(base.applying) ?? base), refused)
-            }
+extension WindowCommand {
+    fileprivate func excludingDisplays(_ ids: Set<UUID>) -> Self? {
+        switch self {
+        case .zones(.edit(let surface?)) where ids.contains(surface.displayUUID): .zones(.edit())
+        case .zones(.assign(_, let surface)) where ids.contains(surface.displayUUID), .zones(.cycleTab(let surface, _, _)) where ids.contains(surface.displayUUID): nil
+        case .workspace(.switchTo(let slot, let surface?)) where ids.contains(surface.displayUUID): .workspace(.switchTo(slot: slot))
+        case .workspace(.setLayoutMode(.logical(let key), _)) where ids.contains(key.surface.displayUUID), .workspace(.moveWindow(let key)) where ids.contains(key.surface.displayUUID): nil
+        case .workspace(.save(let layout)): .workspace(.save(layout: layout.excludingDisplays(ids)))
+        case .cycle(let id, let steps, let reverse):
+            .cycle(id: id, steps: steps.compactMap { $0.excludingDisplays(ids) }, reverseOnShift: reverse)
+        case .paired(let primary, let opposite):
+            primary.excludingDisplays(ids).flatMap { first in opposite.excludingDisplays(ids).map { second in .paired(primary: first, opposite: second) } }
+        default: self
         }
-    }
-
-    func save(_ settings: WindowSettings) throws(WindowControlError) {
-        try storing {
-            let stored = try stored()
-            let base = try document(defaults)
-            let refused = stored.flatMap { readable($0, over: base).refused }
-            let edits = try base.patch(to: document(settings)).flatMap { changes(in: $0, over: base, within: \.self) }
-            let kept = [refused, edits].compactMap(\.self).reduce(.object([:]), joined)
-            try path.url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(kept))
-        }
-    }
-
-    private func document(_ settings: WindowSettings) throws(CodingError) -> JSONValue { try JSONValue.object([:]).applying(JSONValue(encoding: settings)) }
-
-    private func changes(in patch: JSONValue, over base: JSONValue, within wrap: (JSONValue) -> JSONValue) -> JSONValue? {
-        switch patch {
-        case .object(let fields) where !fields.isEmpty: object(containing: fields.compactMapKeyedValues { key, value in changes(in: value, over: base) { inner in wrap(.object([key: inner])) } })
-        case .array where (try? settings(from: base.applying(wrap(patch)))) == defaults: nil
-        default: patch
-        }
-    }
-
-    private func stored() throws(any Error) -> JSONValue? {
-        let url = path.url
-        return try url.ifPresent {
-            let decoder = JSONDecoder()
-            decoder.allowsJSON5 = true
-            return try decoder.decode(JSONValue.self, from: Data(contentsOf: url))
-        }
-    }
-
-    private func readable(_ patch: JSONValue, over base: JSONValue) -> (accepted: JSONValue?, refused: JSONValue?) {
-        func partition(_ patch: JSONValue, over held: JSONValue?, at path: [String]) -> (accepted: JSONValue?, refused: JSONValue?) {
-            func read(_ candidate: JSONValue) -> (accepted: JSONValue?, refused: JSONValue?)? {
-                let wrapped = path.reversed().reduce(candidate) { inner, key in .object([key: inner]) }
-                let decoded = try? JSONValue(encoding: settings(from: base.applying(wrapped)))
-                return decoded.map { document in recognized(candidate, over: held, as: path.reduce(Optional(document)) { value, key in value?[key] }) }
-            }
-            let result = read(patch) ?? patch.object.flatMap { fields in held?.object.flatMap { base in read(.object(base.mapValues { _ in .null }.merging(fields) { _, stated in stated })) } }
-            switch (result, patch) {
-            case (let result?, _): return result
-            case (nil, .object(let fields)) where !fields.isEmpty:
-                let parts = fields.mapKeyedValues { key, value in partition(value, over: held?[key], at: path + [key]) }
-                return (object(containing: parts.compactMapValues(\.accepted)), object(containing: parts.compactMapValues(\.refused)))
-            case (nil, _): return (nil, patch)
-            }
-        }
-        return partition(patch, over: base, at: [])
-    }
-
-    private func object(containing fields: [String: JSONValue]) -> JSONValue? { fields.first.map { _ in .object(fields) } }
-
-    private func recognized(_ patch: JSONValue, over base: JSONValue?, as value: JSONValue?) -> (accepted: JSONValue?, refused: JSONValue?) {
-        switch (value, patch) {
-        case (.object(let held)?, .object(let fields)):
-            let parts = fields.mapKeyedValues { key, field in recognized(field, over: base?[key], as: held[key]) }
-            return (.object(parts.compactMapValues(\.accepted)), object(containing: parts.compactMapValues(\.refused)))
-        case (.array(let held)?, .array(let fields))
-        where held.count == fields.count
-            && (zip(held, fields).allSatisfy { observed, field in recognized(field, over: nil, as: observed).refused == nil }
-                || Dictionary(grouping: held, by: \.self).mapValues(\.count) == Dictionary(grouping: fields, by: \.self).mapValues(\.count)):
-            return (patch, nil)
-        case (_, .null) where base != nil || value == .null: return (patch, nil)
-        case (_, .object), (_, .array), (_, .null), (nil, _), (.null?, _): return (nil, patch)
-        default: return (patch, nil)
-        }
-    }
-
-    private func joined(_ lhs: JSONValue, _ rhs: JSONValue) -> JSONValue {
-        switch (lhs, rhs) {
-        case (.object(let lhs), .object(let rhs)): .object(lhs.merging(rhs, uniquingKeysWith: joined))
-        case (_, _): rhs
-        }
-    }
-
-    private func settings(from value: JSONValue) throws(CodingError) -> WindowSettings {
-        var changed: WindowSettings = try value.decoded()
-        changed.clamp()
-        return changed
-    }
-
-    private func storing<Value>(_ body: () throws(any Error) -> Value) throws(WindowControlError) -> Value {
-        try WindowControlError.catching(body()) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
     }
 }

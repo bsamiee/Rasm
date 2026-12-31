@@ -21,11 +21,10 @@ private struct Bounded<Value: Comparable & Decodable & Numeric & Sendable, let l
     let value: Value
 
     init(from decoder: any Decoder) throws(any Error) {
-        let decoded = try decoder.singleValueContainer().decode(Value.self)
         value =
             switch (Value(exactly: lower), Value(exactly: upper)) {
-            case (let lower?, let upper?) where lower <= decoded && decoded <= upper: decoded
-            case (_, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(decoded) lies outside \(lower)...\(upper)"))
+            case (let lower?, let upper?): try decoder.decode(within: lower...upper)
+            case (_, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "\(Value.self) cannot represent \(lower)...\(upper)"))
             }
     }
 }
@@ -51,9 +50,9 @@ private struct RecognitionOptions<Level: Decodable & Sendable, Detection: Decoda
             let (x, y) = try (fields.decode(Double.self, forKey: .x), fields.decode(Double.self, forKey: .y))
             let (width, height) = try (fields.decode(Double.self, forKey: .width), fields.decode(Double.self, forKey: .height))
             rect =
-                switch x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 1 && y + height <= 1 {
-                case true: NormalizedRect(x: x, y: y, width: width, height: height).verticallyFlipped()
-                case false: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Region lies outside the unit square"))
+                switch (x, y, x + width, y + height) {
+                case (0..., 0..., ...1, ...1) where width > 0 && height > 0: NormalizedRect(x: x, y: y, width: width, height: height).verticallyFlipped()
+                case (_, _, _, _): throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Region lies outside the unit square"))
                 }
         }
     }
@@ -120,9 +119,10 @@ private final class RecognitionJob: Sendable {
     private let task: Task<Void, Never>
 
     init<Options: Decodable & Sendable, Outcome: Encodable & Sendable>(
-        _ image: CGImage, _ options: UnsafeBufferPointer<UInt8>, _ recognize: @escaping @Sendable (CGImage, Options) async throws(DarwinExportsError) -> Outcome, completion: FileDescriptor? = nil
+        _ image: CGImage, _ options: UnsafePointer<UInt8>?, _ count: Int, _ recognize: @escaping @Sendable (CGImage, Options) async throws(DarwinExportsError) -> Outcome,
+        completion: FileDescriptor? = nil
     ) {
-        let json = unsafe Data(options)
+        let json = unsafe Data(buffer: UnsafeBufferPointer(start: options, count: count))
         task = Task.detached(executorPreference: recognitionQueue, priority: Task.currentPriority) { [response] in
             let outcome = await Result { () async throws(DarwinExportsError) in try await recognize(image, Self.decoded(json)) }
             response.resolve(Self.encoded(Task.isCancelled ? .failure(.cancelled) : outcome))
@@ -132,29 +132,8 @@ private final class RecognitionJob: Sendable {
 
     deinit { task.cancel() }
 
-    private static func decoded<Options: Decodable>(_ json: Data) throws(DarwinExportsError) -> Options {
-        do {
-            try Task.checkCancellation()
-            let bytes = try UTF8Span(validating: json.span)
-            return switch bytes.isEmpty || json.contains(0) {
-            case true: throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Empty input and unescaped NUL are invalid in JSON"))
-            case false: try JSONDecoder().decode(Options.self, from: json)
-            }
-        } catch is CancellationError { throw .cancelled } catch {
-            throw .malformed(error as? DecodingError ?? .dataCorrupted(.init(codingPath: [], debugDescription: "Options must be UTF-8 JSON", underlyingError: error)))
-        }
-    }
-
-    private static func encoded(_ outcome: Result<some Encodable & Sendable, DarwinExportsError>) -> String? {
-        let encoder = JSONEncoder()
-        do { return String(decoding: try encoder.encode(EncodedResult(outcome)), as: UTF8.self) } catch {
-            let refusal = error as? EncodingError ?? .invalidValue(outcome, .init(codingPath: [], debugDescription: "", underlyingError: error))
-            return try? String(decoding: encoder.encode(EncodedResult(Result<Never?, DarwinExportsError>.failure(.encoding(refusal)))), as: UTF8.self)
-        }
-    }
-
     func copyResult(to result: UnsafeMutablePointer<CFString?>, waiting: Bool = false) -> RecognitionStatus {
-        let answer: Result<String?, Never>? = waiting || response.isResolved ? response.wait() : nil
+        let answer: Result<String?, Never>? = waiting ? response.wait() : response.result
         let (status, value): (RecognitionStatus, CFString?) =
             switch answer {
             case nil: (.pending, nil)
@@ -164,17 +143,44 @@ private final class RecognitionJob: Sendable {
         unsafe result.initialize(to: value)
         return status
     }
+
+    private static func decoded<Options: Decodable>(_ json: Data) throws(DarwinExportsError) -> Options {
+        do {
+            _ = try UTF8Span(validating: json.span)
+            return switch json.firstIndex(of: 0) {
+            case nil: try JSONDecoder().decode(Options.self, from: json)
+            case let index?: throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Unescaped NUL at byte \(index)"))
+            }
+        } catch { throw .malformed(error as? DecodingError ?? .dataCorrupted(.init(codingPath: [], debugDescription: "Options must be UTF-8 JSON", underlyingError: error))) }
+    }
+
+    private static func encoded(_ outcome: Result<some Encodable & Sendable, DarwinExportsError>) -> String? {
+        let encoder = JSONEncoder()
+        do { return String(decoding: try encoder.encode(EncodedResult(outcome)), as: UTF8.self) } catch {
+            let refusal = error as? EncodingError ?? .invalidValue(outcome, .init(codingPath: [], debugDescription: "", underlyingError: error))
+            let failure = Result<Never, DarwinExportsError>.failure(.encoding(refusal))
+            return try? String(decoding: encoder.encode(EncodedResult(failure)), as: UTF8.self)
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+@c(darwin_vision_document_recognize) @implementation public func recognizeDocument(
+    in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, result: UnsafeMutablePointer<CFString?>
+) -> RecognitionStatus { unsafe RecognitionJob(image, options, count, RecognitionOptions.documents).copyResult(to: result, waiting: true) }
+
+@c(darwin_vision_text_recognize) @implementation public func recognizeText(in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, result: UnsafeMutablePointer<CFString?>) -> RecognitionStatus
+{ unsafe RecognitionJob(image, options, count, RecognitionOptions.lines).copyResult(to: result, waiting: true) }
+
 private func startRecognition<Options: Decodable & Sendable, Outcome: Encodable & Sendable>(
-    _ image: CGImage, _ options: UnsafeBufferPointer<UInt8>, completion: UnsafeMutablePointer<CInt>, _ recognize: @escaping @Sendable (CGImage, Options) async throws(DarwinExportsError) -> Outcome
+    _ image: CGImage, _ options: UnsafePointer<UInt8>?, _ count: Int, completion: UnsafeMutablePointer<CInt>,
+    _ recognize: @escaping @Sendable (CGImage, Options) async throws(DarwinExportsError) -> Outcome
 ) -> OpaquePointer? {
     do throws(Errno) {
         let (reader, writer) = try FileDescriptor.pipe(options: [.closeOnFork, .closeOnExec])
         unsafe completion.initialize(to: reader.rawValue)
-        return unsafe OpaquePointer(Unmanaged.passRetained(RecognitionJob(image, options, recognize, completion: writer)).toOpaque())
+        return unsafe OpaquePointer(Unmanaged.passRetained(RecognitionJob(image, options, count, recognize, completion: writer)).toOpaque())
     } catch {
         unsafe completion.initialize(to: -1)
         errno = error.rawValue
@@ -182,21 +188,12 @@ private func startRecognition<Options: Decodable & Sendable, Outcome: Encodable 
     }
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-@c(darwin_vision_document_recognize) @implementation public func recognizeDocument(
-    in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, result: UnsafeMutablePointer<CFString?>
-) -> RecognitionStatus { unsafe RecognitionJob(image, UnsafeBufferPointer(start: options, count: count), RecognitionOptions.documents).copyResult(to: result, waiting: true) }
-
-@c(darwin_vision_text_recognize) @implementation public func recognizeText(in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, result: UnsafeMutablePointer<CFString?>) -> RecognitionStatus
-{ unsafe RecognitionJob(image, UnsafeBufferPointer(start: options, count: count), RecognitionOptions.lines).copyResult(to: result, waiting: true) }
-
 @c(darwin_vision_document_start) @implementation public func startDocumentRecognition(
     in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, completion: UnsafeMutablePointer<CInt>
-) -> OpaquePointer? { unsafe startRecognition(image, UnsafeBufferPointer(start: options, count: count), completion: completion, RecognitionOptions.documents) }
+) -> OpaquePointer? { unsafe startRecognition(image, options, count, completion: completion, RecognitionOptions.documents) }
 
 @c(darwin_vision_text_start) @implementation public func startTextRecognition(in image: CGImage, options: UnsafePointer<UInt8>?, count: Int, completion: UnsafeMutablePointer<CInt>) -> OpaquePointer? {
-    unsafe startRecognition(image, UnsafeBufferPointer(start: options, count: count), completion: completion, RecognitionOptions.lines)
+    unsafe startRecognition(image, options, count, completion: completion, RecognitionOptions.lines)
 }
 
 @c(darwin_vision_request_copy_result) @implementation public func copyRecognitionResult(of request: OpaquePointer, to result: UnsafeMutablePointer<CFString?>) -> RecognitionStatus {

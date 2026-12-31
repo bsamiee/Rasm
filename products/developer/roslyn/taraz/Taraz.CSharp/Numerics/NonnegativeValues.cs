@@ -82,6 +82,7 @@ internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runt
         IOperation operand = IntegralOperand(value);
         bool Proves(IOperation next) => Nonnegative(flow, next, seen.Add(operand), token);
         return !seen.Contains(operand) && operand switch {
+            ISizeOfOperation => true,
             _ when runtime.Integer(operand.Type) is { Signed: false } || runtime.IntegerConstant(operand) >= BigInteger.Zero => true,
             IConversionOperation => false,
             IBinaryOperation {

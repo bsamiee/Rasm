@@ -82,7 +82,7 @@ typedef struct effect_sky_scene {
     float most PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Greatest value the picture holds. 65504 for halves, which can dim the disc of the sun");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time on the clock of the picture, by which wind carries the clouds and they grow");
     float level PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height of open ground or water, which sunlight is told for beside the surfaces of the scene");
-    uint32_t fog_count PARAMETER(parameter_unit_one, 0, effect_sky_most_fogs, "Painted fogs, laid over the finished picture in their order");
+    uint32_t fog_count PARAMETER(parameter_unit_one, 0, effect_sky_most_fogs, "Painted fogs, laid over the finished picture in their order") COUNTS("fogs");
     const effect_cloud_drawing* _Nullable clouds MEANING("Decks of cloud, null for a clear sky");
     const effect_sky_fog* _Nullable fogs;
     const effect_sky_night* _Nullable night MEANING("Stars and the light between them, drawn while no sun is up. Null for none");
@@ -113,9 +113,9 @@ static_assert(sizeof(effect_sky_scene) == 1000U + sizeof(shading_camera_view) &&
     const effect_sky_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]]
-MEANING("The bodies as distant lamps at the eye, after the air and before any cloud, in the values and axes of the picture. A row for each body of the scene, dark where it has set. Answers how "
-        "many, 0 for a scene that cannot be drawn") uint32_t
-effect_sky_lights_read(const effect_sky_scene* _Nonnull scene, shading_light* _Nonnull lights);
+MEANING("Distant lamps at the eye after the air and before any cloud, in the values and axes of the picture. Writes one row per body in scene order, dark where it has set. Returns the number "
+        "written, or 0 without writing for an invalid scene, missing storage or capacity below the body count") uint32_t
+effect_sky_lights_read(const effect_sky_scene* _Nonnull scene, shading_light* _Nullable lights, size_t capacity);
 
 [[gnu::nothrow]]
 MEANING("The sky over a place at a time, for a person to bend: air of Earth over its ground, sun and moon where they stand, and an exposure that suits their light. The caller sets the view. A night, "

@@ -1,6 +1,6 @@
 internal import Concurrency
 internal import CustomDump
-internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -38,10 +38,10 @@ internal import Testing
     }
 
     @Test func startsNoElementOnceItIsCancelled() async {
-        let started = Mutex<[Int]>([])
+        let started = Recorded<Int>()
         let first = Deferred<Void, Never>()
         let worker = Worker<Int> { element in
-            started.withLock { elements in elements.append(element) }
+            started.append(element)
             first.resolve()
             _ = await Deferred<Void, Never>().outcome()
         }
@@ -49,6 +49,32 @@ internal import Testing
         _ = await first.outcome()
         worker.cancel()
         await worker.finish()
-        expectNoDifference(started.withLock(\.self), [1])
+        expectNoDifference(started.elements, [1])
+    }
+
+    @Test(arguments: [false, true]) func aBoundedWorkerReportsDisplacementAndItsLastAcceptedJob(cancel: Bool) async {
+        let entered = Deferred<Void, Never>()
+        let release = Deferred<Void, Never>()
+        let visits = Recorded<Int>()
+        let worker = Worker<Int>(bufferingPolicy: .bufferingNewest(1)) { element in
+            visits.append(element)
+            entered.resolve()
+            _ = await release.outcome()
+        }
+        worker.yield(1)
+        _ = await entered.outcome()
+        worker.yield(2)
+        switch worker.yield(3) {
+        case .dropped(let element): #expect(element == 2)
+        default: Issue.record("The third job must displace the second")
+        }
+        (cancel ? worker : nil)?.cancel()
+        (cancel ? nil : release)?.resolve()
+        await worker.finish()
+        expectNoDifference(visits.elements, cancel ? [1] : [1, 3])
+        switch worker.yield(4) {
+        case .terminated: break
+        default: Issue.record("A finished worker cannot accept another job")
+        }
     }
 }

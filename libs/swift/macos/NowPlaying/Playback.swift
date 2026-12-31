@@ -9,7 +9,12 @@ internal import MemberwiseInit
         public let date: Date
         public let rate: Double
 
-        public func seconds(at now: Date) -> TimeInterval { max(0, seconds + rate * now.timeIntervalSince(date)) }
+        public func seconds(at now: Date) -> TimeInterval { (seconds + rate * now.timeIntervalSince(date)).flooredAtZero }
+    }
+
+    public enum Action: Equatable, Sendable {
+        case pause
+        case skip(by: Duration)
     }
 
     public let application: String
@@ -21,5 +26,16 @@ internal import MemberwiseInit
     public var position: Position? = nil
     public var isPlaying: Bool = false
 
-    public func elapsed(at now: Date) -> TimeInterval? { position.map { position in min(position.seconds(at: now), duration ?? .infinity) } }
+    public func elapsed(at now: Date) -> TimeInterval? { position.flatMap { position in bounded(position.seconds(at: now)) } }
+
+    public func seekTarget(by offset: Duration, at now: Date) -> TimeInterval? { elapsed(at: now).flatMap { elapsed in bounded(elapsed + offset / .seconds(1)) } }
+
+    private func bounded(_ seconds: TimeInterval) -> TimeInterval? {
+        let end = duration.flatMap { duration in duration > 0 ? duration : nil } ?? .infinity
+        return seconds.isFinite ? min(seconds.flooredAtZero, end) : nil
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension TimeInterval { var flooredAtZero: Self { isFinite ? max(0, self) : self } }

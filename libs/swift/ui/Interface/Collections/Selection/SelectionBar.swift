@@ -26,8 +26,8 @@ public struct SelectionBar<ID: Hashable & Sendable>: View {
     }
 
     private func toggle(_ ids: Set<ID>, select: LocalizedStringResource, deselect: LocalizedStringResource) -> some View {
-        let (title, toggled) = !ids.isEmpty && ids.isSubset(of: selection) ? (deselect, selection.subtracting(ids)) : (select, selection.union(ids))
-        return Button(title) { selection = toggled }.disabled(ids.isEmpty)
+        let holds = { !ids.isEmpty && ids.isSubset(of: selection) }
+        return Button(holds() ? deselect : select) { selection = holds() ? selection.subtracting(ids) : selection.union(ids) }.disabled(ids.isEmpty)
     }
 }
 
@@ -35,12 +35,7 @@ public struct SelectionBar<ID: Hashable & Sendable>: View {
 
 extension View {
     public func prunesSelection<ID: Hashable & Sendable>(_ selection: Binding<Set<ID>>, to rows: Set<ID>) -> some View {
-        onChange(of: rows, initial: true) { _, rows in
-            switch selection.wrappedValue.isSubset(of: rows) {
-            case true: ()
-            case false: selection.wrappedValue.formIntersection(rows)
-            }
-        }
+        onChange(of: [selection.wrappedValue, rows], initial: true) { selection.commit(selection.wrappedValue.intersection(rows)) }
     }
 }
 

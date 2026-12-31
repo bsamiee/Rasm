@@ -1,0 +1,13 @@
+id: no-condition-as-optional
+valid:
+    - 'extension Int { var positive: Int? { self > 0 ? self : nil } }'
+    - 'func amount() -> Decimal? { (isUnlimited ? used : nil).flatMap { Decimal(string: $0) } }'
+    - 'func label() -> String? { isOpen ? title : nil }'
+    - 'func close() { session?.close() }'
+invalid:
+    - 'func trim() { (isFull ? self : nil)?.evict() }'
+    - 'func trim() { _ = (isFull ? self : nil).map { owner in owner.evict() } }'
+    - 'func trim() throws { try (count > limit ? self : nil).map { owner throws(Refused) in try owner.evict() } }'
+    - 'func trim() { (isFull ? () : nil).map { evict() } }'
+    - 'func trim() { (isEmpty ? nil : self)?.evict() }'
+    - 'func trim() { (isFull ? self : nil)?.needsLayout = true }'

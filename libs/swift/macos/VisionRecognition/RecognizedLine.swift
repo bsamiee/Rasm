@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 public import Foundation
+public import ImageIO
 internal import NaturalLanguage
 public import Vision
 
@@ -13,8 +14,8 @@ public struct RecognitionQuad: Encodable, Equatable, Sendable {
     public let lowerRight: CGPoint
 }
 
-public struct RecognizedLine: Encodable, Sendable {
-    public struct Word: Encodable, Sendable {
+public struct RecognizedLine: Encodable, Equatable, Sendable {
+    public struct Word: Encodable, Equatable, Sendable {
         public let text: String
         public let quad: RecognitionQuad?
         public let confidence: Float?
@@ -41,46 +42,64 @@ extension RecognizedLine.Word {
 }
 
 extension RecognizedLine {
-    init(_ observation: RecognizedTextObservation, candidates limit: Int, in space: ImageSpace) {
-        let candidates = observation.topCandidates(limit)
+    init(_ observation: RecognizedTextObservation, by projection: TextProjection) throws(any Error) {
+        try Task.checkCancellation()
+        let space = projection.space
+        let candidates = observation.topCandidates(projection.candidates)
         let languages = observation.recognitionLanguages
-        let text = candidates.first?.string ?? observation.transcript
-        let words = candidates.first.map { candidate in text.words(language: languages.first?.minimalIdentifier).map { Word($0, of: candidate, confidence: nil, in: space) } }
+        let words = try candidates.first.map { candidate throws(any Error) -> [Word] in
+            let text = candidate.string
+            return try text.mapWords(in: projection.tokenizer.wordRanges(in: text, language: languages.first)) { span throws(any Error) in
+                try Task.checkCancellation()
+                return Word(span, of: candidate, confidence: nil, in: space)
+            }
+        }
         self.init(
-            text: text, confidence: (candidates.first?.confidence ?? observation.confidence).finite, quad: space.quad(observation), words: words ?? [],
+            text: candidates.first?.string ?? observation.transcript, confidence: (candidates.first?.confidence ?? observation.confidence).finite, quad: space.quad(observation), words: words ?? [],
             alternatives: candidates.dropFirst().map { candidate in Word(candidate.string[...], of: candidate, confidence: candidate.confidence.finite, in: space) }, languages: languages,
             direction: observation.textDirection, isTitle: observation.isTitle, shouldWrapToNextLine: observation.shouldWrapToNextLine)
     }
 }
 
+struct TextProjection {
+    let space: ImageSpace
+    let candidates: Int
+    let detectsData: Bool
+    let tokenizer: NLTokenizer
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Float { fileprivate var finite: Self? { isFinite ? self : nil } }
+extension RecognizeTextRequest {
+    @concurrent public func lines(in source: RecognitionSource, orientation: CGImagePropertyOrientation? = nil, maximumCandidateCount: Int = 1) async throws(RecognitionError) -> [RecognizedLine] {
+        try await source.perform(self, orientation: orientation).lines(maximumCandidateCount: maximumCandidateCount)
+    }
+}
+
+extension RecognitionSource.Output where Request == RecognizeTextRequest {
+    @concurrent public func lines(maximumCandidateCount: Int = 1) async throws(RecognitionError) -> [RecognizedLine] {
+        try project(candidates: maximumCandidateCount) { line, projection in try RecognizedLine(line, by: projection) }
+    }
+}
+
+extension NLTokenizer {
+    func wordRanges(in text: String, language: Locale.Language?) -> [Range<String.Index>] {
+        string = text
+        setLanguage(language.map { NLLanguage(rawValue: $0.minimalIdentifier) } ?? .undetermined)
+        return tokens(for: text.startIndex..<text.endIndex)
+    }
+}
+
+extension Float { var finite: Self? { isFinite ? self : nil } }
 
 extension String {
-    fileprivate func words(language: String?) -> [Substring] {
-        let tokenizer = NLTokenizer(unit: .word)
-        tokenizer.setLanguage(language.map(NLLanguage.init(rawValue:)) ?? .undetermined)
-        tokenizer.string = self
-        let words = tokenizer.tokens(for: startIndex..<endIndex)
-        let starts = chain(CollectionOfOne(startIndex), words.lazy.map(\.upperBound))
-        let pieces = zip(starts, words).lazy.flatMap { start, word in chain(self[start..<word.lowerBound].split(whereSeparator: \.isWhitespace), CollectionOfOne(self[word])) }
-        return Array(chain(pieces, self[(words.last?.upperBound ?? startIndex)...].split(whereSeparator: \.isWhitespace)))
+    func mapWords<Value, Failure: Error>(in ranges: [Range<String.Index>], _ transform: (Substring) throws(Failure) -> Value) throws(Failure) -> [Value] {
+        let starts = chain(CollectionOfOne(startIndex), ranges.lazy.map(\.upperBound))
+        let pieces = zip(starts, ranges).lazy.flatMap { start, word in chain(self[start..<word.lowerBound].split(whereSeparator: \.isWhitespace), CollectionOfOne(self[word])) }
+        return try chain(pieces, self[(ranges.last?.upperBound ?? startIndex)...].split(whereSeparator: \.isWhitespace)).map(transform)
     }
 }
 
-extension KeyedEncodingContainer {
-    fileprivate mutating func encode(_ languages: [Locale.Language], forKey key: Key) throws(any Error) { try encode(languages.map(\.minimalIdentifier), forKey: key) }
+extension RecognizedTextObservation.Direction: NamedCase {}
 
-    fileprivate mutating func encodeIfPresent(_ direction: RecognizedTextObservation.Direction?, forKey key: Key) throws(any Error) {
-        let name: String? =
-            switch direction {
-            case .leftToRight: "leftToRight"
-            case .rightToLeft: "rightToLeft"
-            case .topToBottom: "topToBottom"
-            case nil: nil
-            @unknown default: nil
-            }
-        try encodeIfPresent(name, forKey: key)
-    }
-}
+extension KeyedEncodingContainer { fileprivate mutating func encode(_ languages: [Locale.Language], forKey key: Key) throws(any Error) { try encode(languages.map(\.minimalIdentifier), forKey: key) } }

@@ -19,50 +19,77 @@ public struct ErrorReason: CustomStringConvertible, Equatable, Sendable {
 
     public var description: String { sentence(stating: values) }
 
+    var aggregated: [(any Sendable)?]? { isAggregate ? payload : nil }
+
     func sentence(stating values: [String]) -> String {
-        isAggregate ? values.joined(separator: "\n") : ([words(in: name)] + (values.isEmpty ? [] : [values.joined(separator: ", ")])).joined(separator: " ")
+        isAggregate ? values.joined(separator: "\n") : words(in: name) + (values.isEmpty ? "" : " " + values.joined(separator: ", "))
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.name == rhs.name && lhs.payload.elementsEqual(rhs.payload, by: isEqual) }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.isAggregate == rhs.isAggregate && lhs.name == rhs.name && lhs.payload.elementsEqual(rhs.payload, by: isEqual) }
+}
+
+private struct Parts {
+    private let values: [Any?]
+    private let separator: String
+    private let isOrdered: Bool
+
+    init?(_ value: Any) {
+        switch value {
+        case let errors as [any Error]: (values, separator, isOrdered) = (errors, "\n", true)
+        case let list as [Any?]: (values, separator, isOrdered) = (list, ", ", true)
+        case let set as Set<AnyHashable>: (values, separator, isOrdered) = (set.map(\.base), ", ", false)
+        case let fields as [AnyHashable: Any]: (values, separator, isOrdered) = (fields.map { ($0.key.base, $0.value) }, ", ", false)
+        default:
+            switch Mirror(reflecting: value) {
+            case let tuple where tuple.displayStyle == .tuple: (values, separator, isOrdered) = (tuple.children.map(\.value), " ", true)
+            default: return nil
+            }
+        }
+    }
+
+    var rendered: String {
+        let texts = values.compactMap { $0.flatMap(text) }
+        return (isOrdered ? texts : texts.sorted()).joined(separator: separator)
+    }
+
+    var causes: [any Error] {
+        let groups = values.compactMap(\.self).map { (value: $0, errors: errors(in: $0)) }.filter { !$0.errors.isEmpty }
+        return (isOrdered ? groups : groups.sorted { left, right in (text(of: left.value) ?? "") < (text(of: right.value) ?? "") }).flatMap(\.errors)
+    }
+
+    func matches(_ other: Self) -> Bool { isOrdered && other.isOrdered && values.elementsEqual(other.values, by: isEqual) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func parts(of value: Any) -> (values: [Any], separator: String)? {
-    switch value {
-    case let errors as [any Error]: (errors, "\n")
-    case let list as [Any?]: (list.compactMap(\.self), ", ")
-    case let set as Set<AnyHashable>: (sorted(set.map(\.base)), ", ")
-    case let fields as [AnyHashable: Any]: (sorted(fields.map { ($0.key.base, $0.value) }), ", ")
-    default:
-        switch Mirror(reflecting: value) {
-        case let tuple where tuple.displayStyle == .tuple: (tuple.children.map(\.value), " ")
-        default: nil
-        }
-    }
-}
-
-private func sorted(_ values: [Any]) -> [Any] { values.map { value in (value: value, text: text(of: value) ?? "") }.sorted { first, second in first.text < second.text }.map(\.value) }
-
 private func errors(in value: Any) -> [any Error] {
     switch value {
     case let error as any Error: [error]
-    default: parts(of: value)?.values.flatMap(errors) ?? []
+    case is Duration, is String, is any Numeric, is Bool: []
+    default: Parts(value)?.causes ?? []
     }
 }
 
 private func text(of value: Any) -> String? {
-    let text: String =
-        switch (value, parts(of: value)) {
-        case (Optional<Any>.none, _): ""
-        case (let error as any Error, _): error.encodedMessage
-        case (let duration as Duration, _): text(of: duration)
-        case (_, let (values, separator)?): values.compactMap(text).joined(separator: separator)
-        case (let described as any CustomStringConvertible, nil): described.description
-        case (let raw as any RawRepresentable, nil): String(describing: raw.rawValue)
-        case (_, nil): String(describing: value)
+    let rendered: String =
+        switch value {
+        case Optional<Any>.none: ""
+        case let error as any Error: error.encodedMessage
+        case let duration as Duration: text(of: duration)
+        case let string as String: string
+        case let number as any Numeric: String(describing: number)
+        case let flag as Bool: flag.description
+        default: Parts(value)?.rendered ?? description(of: value)
         }
-    return text.isEmpty ? nil : text
+    return rendered.isEmpty ? nil : rendered
+}
+
+private func description(of value: Any) -> String {
+    switch value {
+    case let described as any CustomStringConvertible: described.description
+    case let raw as any RawRepresentable: String(describing: raw.rawValue)
+    default: String(describing: value)
+    }
 }
 
 private func text(of duration: Duration) -> String {
@@ -74,12 +101,16 @@ private func text(of duration: Duration) -> String {
 private func isEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
     func matches<Value: Equatable>(_ value: Value) -> Bool { rhs as? Value == value }
     return switch (lhs, rhs) {
+    case (let value?, let other?) where type(of: value) != type(of: other): false
     case (let value as any Equatable, _): matches(value)
-    case (let error as any Error, let other as any Error): type(of: error) == type(of: other) && error.encodedMessage == other.encodedMessage
+    case (let error as any Error, let other as any Error): error.encodedMessage == other.encodedMessage
+    case (let fields as [AnyHashable: Any], let others as [AnyHashable: Any]):
+        fields.count == others.count && fields.allSatisfy { key, value in others[key].map { isEqual(value, $0) } == true }
     case (let value?, let other?):
-        switch (parts(of: value), parts(of: other)) {
-        case (let left?, let right?): left.values.elementsEqual(right.values, by: isEqual)
-        case (nil, _), (_, nil): type(of: value) == type(of: other) && text(of: value) == text(of: other)
+        switch (Parts(value), Parts(other)) {
+        case (let left?, let right?): left.matches(right)
+        case (nil, nil): description(of: value) == description(of: other)
+        case (.some, nil), (nil, .some): false
         }
     case (nil, nil): true
     case (.some, nil), (nil, .some): false

@@ -34,10 +34,13 @@ public enum CycleTransition: String, Codable, Sendable {
             case .reverse: ((continuing ?? 0) + steps.count - 1) % max(1, steps.count)
             }
         let next = steps.element(at: index).map { step in Cursor(step: step, index: index, origin: origin ?? cursor?.origin) }
-        let retained = transition == .retainCurrent
-        cursors[id] = retained ? cursor : next
-        latestOrigin = retained || next == nil ? latestOrigin : origin ?? latestOrigin
-        return (self, next?.step)
+        switch transition {
+        case .retainCurrent: return (self, next?.step)
+        case .advance, .reverse, .selectCurrent, .resumeCurrent, .restart:
+            cursors[id] = next
+            latestOrigin = next.flatMap { _ in origin } ?? latestOrigin
+            return (self, next?.step)
+        }
     }
 }
 

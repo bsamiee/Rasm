@@ -52,6 +52,10 @@ struct Effect_look {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [EXTENTS]
+
+inline auto pixel_share(packed_float2 extent, packed_float2 texel = {1.0F, 1.0F}) -> float { return std::max(texel.x, texel.y) / std::max(std::min(extent.x, extent.y), 1.0e-4F); }
+
 // --- [CHAINS]
 
 template <typename Item>
@@ -98,10 +102,8 @@ inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look
     const bool varies = header.steps > 0U;
     const auto own = look.own == scheduling::Resource::none ? 0U : 1U;
     const auto count = header.pictures + own;
-    const auto length = sizeof(effect_placement) + (count * sizeof(effect_picture_part));
-    const auto start = scheduling::aligned(length, field_alignment);
     look.placement.image = own > 0U ? count : 0U;
-    look.placement.chain = varies ? static_cast<std::uint32_t>(start) : 0U;
+    look.placement.chain = varies ? effect_placement_chain_offset(count) : 0U;
     const auto parts = std::views::repeat(effect_picture_part{.area = {0.0F, 0.0F, 1.0F, 1.0F}, .lanes = 4U}, count);
     scheduling::Reads reads{
         .resources = {look.beneath, look.levels},
@@ -114,11 +116,13 @@ inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look
         const auto image = slot < header.pictures ? table(plan, look.followed + slot) : look.own;
         reads.handles.push_back({.record = images_place, .offset = slot * sizeof(shading_texture_table), .texture = image});
     });
-    reads.records.reserve(images_place + 1UZ);
-    reads.records.emplace_back(look.placement, parts, std::views::repeat(std::byte{}, start - length), chain);
+    reads.records.reserve(images_place + 2UZ);
+    reads.records.emplace_back(look.placement, parts, chain);
     reads.records.push_back(std::move(look.record));
     reads.records.push_back(scheduling::listed(look.colors, simd_half4{}));
     reads.records.emplace_back().bytes.resize(std::max(count, 1U) * sizeof(shading_texture_table));
+    reads.records.emplace_back(
+        std::array{static_cast<std::uint32_t>(reads.records[0].bytes.size()), static_cast<std::uint32_t>(reads.records[1].bytes.size()), static_cast<std::uint32_t>(look.colors.size()), count});
     plan.output({.function = look.function, .weight = look.weight}, scheduling::as_role(picture, plan.picture()), reads);
 }
 
@@ -146,6 +150,8 @@ struct Canvas {
         return effect;
     }
 
+    auto extent() const -> packed_float2 { return {static_cast<float>(whole.x), static_cast<float>(whole.y)}; }
+
     auto follows(std::size_t control) const -> bool { return follower_of(chain, control).has_value(); }
 
     auto fits(std::size_t colors) const -> std::expected<void, scheduling_refusal> {
@@ -162,11 +168,11 @@ struct Canvas {
         const effect_placement placement{
             .mix = 1.0F,
             .reads = 1U,
+            .shutter = canvas.shutter,
             .blending = {.white = 1.0F},
             .margin = {-first.x, -first.y, first.x + static_cast<float>(request.width) - static_cast<float>(whole.x), first.y + static_cast<float>(request.height) - static_cast<float>(whole.y)},
             .time = canvas.time,
-            .shutter = canvas.shutter,
-            .pixel = 1.0F,
+            .texel = {1.0F, 1.0F},
             .encoding = canvas.encoding,
             .across = shading_texture_wrap_clamp,
             .down = shading_texture_wrap_clamp,

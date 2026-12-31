@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/pixel_format.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "resizing.hxx"

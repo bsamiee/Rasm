@@ -10,8 +10,8 @@ namespace Taraz.CSharp.Semantics;
 internal static class DeclaredOperations {
     extension(CompilationStart host) {
         internal IOperation? Declaration(ISymbol symbol, CancellationToken token, SemanticModel? model = null)
-            => CallGraph.Node(symbol) is { DeclaringSyntaxReferences: [var source] } && host.Compilation.ContainsSyntaxTree(source.SyntaxTree)
-                ? (model?.SyntaxTree == source.SyntaxTree ? model : host.Model(source.SyntaxTree)).GetOperation(source.GetSyntax(token), token)
+            => CallGraph.Node(symbol) is { DeclaringSyntaxReferences: [var source] } && source.GetSyntax(token) is var syntax
+                ? model?.SyntaxTree == syntax.SyntaxTree ? model.GetOperation(syntax, token) : host.Operation(syntax, token)
                 : null;
 
         internal IOperation? InitialValue(ISymbol member, CancellationToken token)

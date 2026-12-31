@@ -23,7 +23,7 @@ internal import ShadingLayout
     public var threshold: Float = 0
 
     private func star(over picture: CGSize, in frame: EffectFrame) -> imaging_diffraction {
-        let pixel = Double(frame.context.pixelLength)
+        let pixel = 1 / frame.pixels(1)
         let side = max(Double(min(picture.width, picture.height)), pixel)
         var star = look
         switch size {
@@ -35,41 +35,45 @@ internal import ShadingLayout
         return star
     }
 
+    private var unbounded: RenderingError { .refused(.init(.unfit, at: "reach", stating: "A star of diffraction reaches a finite length")) }
+
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let stated = star(over: frame.bounds.size, in: frame)
-        let pixel = Double(frame.context.pixelLength)
+        let pixel = 1 / frame.pixels(1)
         let star = stated.held.with { star in
             star.radius = max(star.radius, 1 / star.scale)
             star.scale *= Float(pixel)
         }
-        let reach = max(frame.points(reach), 0)
+        let (length, bare) = (frame.points(reach), imaging_lens_glass_bare(stated.glass))
+        let reach = length.isFinite ? max(length, 0) : 0
         let across = reach * Double(star.iris.squeeze)
         var view = star.view
         let steps = (max(across, reach) / (2 * pixel)).rounded(.up)
         (view.taps, view.threshold) = (UInt32(min(Double(frame.reads(passes: Int(view.rays))), steps)), threshold)
         return EffectDraw(
             view, payload: RecordRows(star.rows(for: view, within: Float(reach), share: imaging_convolution.held(share, at: \.share))), reach: CGSize(width: across, height: reach), dithers: true,
-            refusal: imaging_lens_glass_bare(star.glass) ? nil : .textureInputs, refusals: stated.refusals + imaging_convolution.refusals(of: share, at: \.share))
+            refusal: length.isFinite ? bare ? nil : .textureInputs : unbounded, refusals: stated.refusals + imaging_convolution.refusals(of: share, at: \.share))
     }
 
     // --- [TEXTURES]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let side = 2 * Int(min((max(frame.points(reach), 0) / Double(frame.context.pixelLength)).rounded(.up), Double(imaging_diffraction_ring_limit / 2))) + 1
-        var star = star(over: frame.context.size(of: source), in: frame).held
+        let texels = frame.pixels(reach)
+        try RenderingError.require(texels.isFinite, unbounded)
+        let side = 2 * Int(min(max(texels.rounded(.up), 0), Double(imaging_diffraction_ring_limit / 2))) + 1
+        var star = star(over: frame.size(of: source), in: frame).held
         star.gamut = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.gamut
-        let version = star.version
-        let spread = try textures.session.prepared(of: Self.self, for: .init(version, side), into: &graph) { allocator throws(RenderingError) in
+        let spread = try textures.session.prepared(of: Self.self, for: .init(ComputeEffectSession.RecordKey(star), side), into: &graph) { allocator throws(RenderingError) in
             try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Diffraction.Star")
         } filling: { [star] spread, _ throws(RenderingError) in
             [.plan(star.plan(into: spread))]
         }
-        let convolution = imaging_convolution(width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: share, lanes: imaging_convolution_lanes_light).held
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread, version: version, into: output))]
+        let convolution = imaging_convolution(width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: share, lanes: .light).held
+        try textures.filter(in: frame, into: &graph) {
+            input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread.held, version: spread.revision, into: output))]
         }
     }
 }

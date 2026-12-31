@@ -301,8 +301,8 @@ static inline auto warp_moment_at(const device uchar* const first, const uint in
 static inline auto warp_middle(const imaging_warp_sampling& sampling, const float2 place) -> uint { return uint(metal::rint(sampling.knot(0.5F, place))); }
 
 template <typename Trace>
-METAL_INLINE auto warp_path(const imaging_warp_sampling stated, const device uchar* const first, const float2 start, const float2 extent, const float pixel, const Warp_place middle, const Trace trace)
-    -> Warp_path {
+METAL_INLINE auto warp_path(
+    const imaging_warp_sampling stated, const device uchar* const first, const float2 start, const float2 extent, const float2 pitch, const Warp_place middle, const Trace trace) -> Warp_path {
     struct Traced {
         metal::array<float4, imaging_warp_most_moments> knots;
         const device uchar* moment;
@@ -326,7 +326,7 @@ METAL_INLINE auto warp_path(const imaging_warp_sampling stated, const device uch
             return float4(point.at, point.delay, point.coverage);
         };
         const float4 knot = index == own ? float4(middle.at, middle.delay, middle.coverage) : seen();
-        held.length += index > opened && index <= closed ? metal::length(nearest_way(knot.xy - held.knots[index - 1U].xy, period)) : 0.0F;
+        held.length += index > opened && index <= closed ? metal::length(nearest_way(knot.xy - held.knots[index - 1U].xy, period) / pitch) : 0.0F;
         held.knots[index] = knot;
         held.moment = next_record(held.moment);
         return held;
@@ -337,15 +337,15 @@ METAL_INLINE auto warp_path(const imaging_warp_sampling stated, const device uch
     const float4 after = traced.knots[beside + 1U];
     const float2 rate = before.w > 0.0F && after.w > 0.0F ? safe_div(nearest_way(after.xy - before.xy, period), float2(gap)) : float2(0.0F);
     const float2 fringe = sampling.parted(middle.at, start, extent);
-    const float width = metal::length(fringe);
+    const float width = metal::length(fringe / pitch);
     const bool nearest = sampling.sampling == shading_texture_filter_nearest;
-    const auto side = [&](const int axis) { return metal::max(metal::length(middle.stretch[axis] - middle.bend[axis]), metal::length(middle.stretch[axis] + middle.bend[axis])) / pixel; };
+    const auto side = [&](const int axis) { return metal::max(metal::length((middle.stretch[axis] - middle.bend[axis]) / pitch), metal::length((middle.stretch[axis] + middle.bend[axis]) / pitch)); };
     const float most = float(metal::clamp(sampling.taps, 1U, uint(imaging_warp_most_taps)));
     const float2 wanted = nearest ? float2(1.0F) : metal::clamp(metal::ceil(float2(side(0), side(1)) - 1e-3F), 1.0F, most);
     const float2 sized = metal::max(metal::floor(wanted * metal::rsqrt(metal::max(wanted.x * wanted.y / most, 1.0F))), 1.0F);
     const uint2 cells = uint2(metal::min(sized, metal::max(metal::floor(most / sized.yx), 1.0F)));
-    const float reads = metal::max3(float(cells.x * cells.y), traced.length / pixel, 2.0F * width / pixel);
-    return {traced.knots, middle, sampling, place, period, width > 0.25F * pixel ? fringe : float2(0.0F), rate, cells, uint(metal::clamp(metal::ceil(reads), 1.0F, most)), exposure.x == exposure.y};
+    const float reads = metal::max3(float(cells.x * cells.y), traced.length, 2.0F * width);
+    return {traced.knots, middle, sampling, place, period, width > 0.25F ? fringe : float2(0.0F), rate, cells, uint(metal::clamp(metal::ceil(reads), 1.0F, most)), exposure.x == exposure.y};
 }
 
 // --- [READS]

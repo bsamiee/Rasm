@@ -7,12 +7,28 @@ public import simd
 private let d65 = SIMD2(0.3127, 0.3290)
 private let d50 = SIMD2(0.3457, 0.3585)
 
-let bradford = simd_double3x3(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
 let whiteD65 = stimulus(d65)
 let whiteD50 = stimulus(d50)
 let extendedLinearDisplayP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct ChromaticAdaptation: Sendable {
+    static let bradford = Self(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
+    static let cat16 = Self(rows: [SIMD3(0.401288, 0.650173, -0.051461), SIMD3(-0.250268, 1.204414, 0.045854), SIMD3(-0.002079, 0.048952, 0.953127)])
+
+    let toCones: simd_double3x3
+    let fromCones: simd_double3x3
+
+    private init(rows: [SIMD3<Double>]) {
+        toCones = simd_double3x3(rows: rows)
+        fromCones = toCones.inverse
+    }
+
+    func matrix(from source: SIMD3<Double>, to destination: SIMD3<Double>) -> simd_double3x3 {
+        fromCones * simd_double3x3(diagonal: (toCones * destination) / (toCones * source)) * toCones
+    }
+}
 
 public enum Gamut: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
     case sRGB
@@ -29,18 +45,12 @@ extension Gamut {
         let rootsToLinear: simd_double3x3
         let roundoff: Double
         let rootBounds: (least: SIMD3<Double>, most: SIMD3<Double>)
-        let outline: [(rgb: SIMD3<Double>, color: PerceptualColor.OKLCH)]
-        let maximumChroma: Double
 
         init(red: SIMD2<Double>, green: SIMD2<Double>, blue: SIMD2<Double>, white: SIMD2<Double> = d65) {
             let primaries = simd_double3x3(stimulus(red), stimulus(green), stimulus(blue))
             let native = primaries * simd_double3x3(diagonal: primaries.inverse * stimulus(white))
-            let matrix = white == d65 ? native : chromaticAdaptation(from: stimulus(white), to: whiteD65) * native
-            let corners: [SIMD3<Double>] = [SIMD3(1, 0, 0), SIMD3(1, 1, 0), SIMD3(0, 1, 0), SIMD3(0, 1, 1), SIMD3(0, 0, 1), SIMD3(1, 0, 1), SIMD3(1, 0, 0)]
-            let steps = 0..<64
-            let edges = product(corners.adjacentPairs(), steps).lazy.map { edge, step in edge.0 + (edge.1 - edge.0) * (Double(step) / Double(steps.count)) }
-            toXYZ = matrix
-            fromXYZ = matrix.inverse
+            toXYZ = white == d65 ? native : ChromaticAdaptation.bradford.matrix(from: stimulus(white), to: whiteD65) * native
+            fromXYZ = toXYZ.inverse
             rootsToLinear = fromXYZ * oklabLMSToXYZ
             let weights: SIMD3<Double> = abs(rootsToLinear[0]) + abs(rootsToLinear[1]) + abs(rootsToLinear[2])
             roundoff = weights.max() * Double.ulpOfOne
@@ -49,9 +59,27 @@ extension Gamut {
             let least = columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_min(column, .zero) }
             let most = columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_max(column, .zero) }
             rootBounds = (cbrt(least), cbrt(most))
-            outline = chain(edges, corners.suffix(1)).map { rgb in (rgb, PerceptualColor(xyz: matrix * rgb).oklch) }
-            maximumChroma = outline.lazy.map(\.color.chroma).max() ?? 0
         }
+    }
+
+    private struct Outline: Sendable {
+        let points: [(rgb: SIMD3<Double>, color: PerceptualColor.OKLCH)]
+        let maximumChroma: Double
+
+        init(_ basis: Basis) {
+            let corners: [SIMD3<Double>] = [SIMD3(1, 0, 0), SIMD3(1, 1, 0), SIMD3(0, 1, 0), SIMD3(0, 1, 1), SIMD3(0, 0, 1), SIMD3(1, 0, 1), SIMD3(1, 0, 0)]
+            let steps = 0..<64
+            let edges = product(corners.adjacentPairs(), steps).lazy.map { edge, step in edge.0 + (edge.1 - edge.0) * (Double(step) / Double(steps.count)) }
+            points = chain(edges, corners.suffix(1)).map { rgb in (rgb, PerceptualColor(xyz: basis.toXYZ * rgb).oklch) }
+            maximumChroma = points.lazy.map(\.color.chroma).max() ?? 0
+        }
+    }
+
+    private struct QuartzSpace: Sendable {
+        let gamut: Gamut
+        let isLinear: Bool
+        let isExtended: Bool
+        let space: CGColorSpace?
     }
 
     private static let sRGBBasis = Basis(red: SIMD2(0.64, 0.33), green: SIMD2(0.30, 0.60), blue: SIMD2(0.15, 0.06))
@@ -60,14 +88,30 @@ extension Gamut {
     private static let a98RGBBasis = Basis(red: SIMD2(0.64, 0.33), green: SIMD2(0.21, 0.71), blue: SIMD2(0.15, 0.06))
     private static let proPhotoBasis = Basis(red: SIMD2(0.734699, 0.265301), green: SIMD2(0.159597, 0.840403), blue: SIMD2(0.036598, 0.000105), white: d50)
 
-    private var profile: (name: CFString, basis: () -> Basis, transfer: (gamma: Double, offset: Double, slope: Double, threshold: Double)) {
+    private static let sRGBOutline = Outline(sRGBBasis)
+    private static let displayP3Outline = Outline(displayP3Basis)
+    private static let rec2020Outline = Outline(rec2020Basis)
+    private static let a98RGBOutline = Outline(a98RGBBasis)
+    private static let proPhotoOutline = Outline(proPhotoBasis)
+
+    private static let spaces: [QuartzSpace] = allCases.flatMap { gamut in
+        let space = CGColorSpace(name: gamut.profile.name)
+        return [
+            QuartzSpace(gamut: gamut, isLinear: false, isExtended: false, space: space),
+            QuartzSpace(gamut: gamut, isLinear: true, isExtended: false, space: space.flatMap(CGColorSpaceCreateLinearized)),
+            QuartzSpace(gamut: gamut, isLinear: false, isExtended: true, space: space.flatMap(CGColorSpaceCreateExtended)),
+            QuartzSpace(gamut: gamut, isLinear: true, isExtended: true, space: space.flatMap(CGColorSpaceCreateExtendedLinearized))
+        ]
+    }
+
+    private var profile: (name: CFString, basis: () -> Basis, outline: () -> Outline, transfer: (gamma: Double, offset: Double, slope: Double, threshold: Double)) {
         let standard = (2.4, 0.055, 12.92, 0.04045)
         return switch self {
-        case .sRGB: (CGColorSpace.sRGB, { Self.sRGBBasis }, standard)
-        case .displayP3: (CGColorSpace.displayP3, { Self.displayP3Basis }, standard)
-        case .rec2020: (CGColorSpace.itur_2020, { Self.rec2020Basis }, (1 / 0.45, 0.09929682680944, 4.5, 0.081242858298635))
-        case .a98RGB: (CGColorSpace.adobeRGB1998, { Self.a98RGBBasis }, (563.0 / 256, 0, 1, 0))
-        case .proPhoto: (CGColorSpace.rommrgb, { Self.proPhotoBasis }, (1.8, 0, 16, 1.0 / 32))
+        case .sRGB: (CGColorSpace.sRGB, { Self.sRGBBasis }, { Self.sRGBOutline }, standard)
+        case .displayP3: (CGColorSpace.displayP3, { Self.displayP3Basis }, { Self.displayP3Outline }, standard)
+        case .rec2020: (CGColorSpace.itur_2020, { Self.rec2020Basis }, { Self.rec2020Outline }, (1 / 0.45, 0.09929682680944, 4.5, 0.081242858298635))
+        case .a98RGB: (CGColorSpace.adobeRGB1998, { Self.a98RGBBasis }, { Self.a98RGBOutline }, (563.0 / 256, 0, 1, 0))
+        case .proPhoto: (CGColorSpace.rommrgb, { Self.proPhotoBasis }, { Self.proPhotoOutline }, (1.8, 0, 16, 1.0 / 32))
         }
     }
 
@@ -99,27 +143,19 @@ extension Gamut {
     // --- [COLOR_SPACES]
 
     public init?(_ space: CGColorSpace) {
-        let matched = Self.allCases.first { gamut in product([false, true], [false, true]).contains { linear, extended in gamut.colorSpace(linear: linear, extended: extended) == space } }
-        switch matched {
-        case let gamut?: self = gamut
+        switch Self.spaces.first(where: { form in form.space == space }) {
+        case let form?: self = form.gamut
         case nil: return nil
         }
     }
 
     public func colorSpace(linear: Bool = false, extended: Bool = false) -> CGColorSpace? {
-        CGColorSpace(name: profile.name).flatMap { space in
-            switch (linear, extended) {
-            case (false, false): space
-            case (true, false): CGColorSpaceCreateLinearized(space)
-            case (false, true): CGColorSpaceCreateExtended(space)
-            case (true, true): CGColorSpaceCreateExtendedLinearized(space)
-            }
-        }
+        Self.spaces.first { form in form.gamut == self && form.isLinear == linear && form.isExtended == extended }?.space
     }
 
     // --- [BOUNDARY]
 
-    public var maximumChroma: Double { profile.basis().maximumChroma }
+    public var maximumChroma: Double { profile.outline().maximumChroma }
 
     public func maximumChroma(lightness: Double, hue: Double, upTo limit: Double = .infinity) -> Double {
         let radians = normalizedAngle(hue) * .pi / 180
@@ -152,7 +188,9 @@ extension Gamut {
             let boundaries = [upper] + extrema.sorted(by: >) + [0]
             return boundaries.adjacentPairs().firstNonNil { high, low in
                 let rising = rgb(high) .> rgb(low)
-                return firstAccepted(from: high, to: low, steps: Double.significandBitCount, along: \.self) { chroma in
+                return firstAccepted(from: high, to: low, steps: Double.significandBitCount) { chroma in
+                    chroma
+                } where: { chroma in
                     let channels = rgb(chroma)
                     return channels.replacing(with: 1 - channels, where: rising).min() >= 0
                 }.flatMap(contained)
@@ -162,12 +200,12 @@ extension Gamut {
     }
 
     public func cusp(hue: Double) -> PerceptualColor.OKLCH {
-        let basis = profile.basis()
+        let toXYZ = toXYZ
         let hue = normalizedAngle(hue)
         func offset(_ color: PerceptualColor.OKLCH) -> Double { ((color.hue ?? hue) - hue).remainder(dividingBy: 360) }
-        func color(_ rgb: SIMD3<Double>) -> PerceptualColor.OKLCH { PerceptualColor(xyz: basis.toXYZ * rgb).oklch }
+        func color(_ rgb: SIMD3<Double>) -> PerceptualColor.OKLCH { PerceptualColor(xyz: toXYZ * rgb).oklch }
 
-        let offsets = basis.outline.lazy.map { point in (rgb: point.rgb, angle: offset(point.color)) }
+        let offsets = profile.outline().points.lazy.map { point in (rgb: point.rgb, angle: offset(point.color)) }
         let crossed = offsets.adjacentPairs().filter { near, far in near.angle.sign != far.angle.sign && abs(near.angle - far.angle) < 180 }
         let crossings = crossed.compactMap { near, far in
             firstAccepted(from: 0, to: 1, steps: Double.significandBitCount) { ratio in
@@ -184,11 +222,7 @@ extension Gamut {
 
 private func stimulus(_ chromaticity: SIMD2<Double>) -> SIMD3<Double> { SIMD3(chromaticity.x, chromaticity.y, 1 - chromaticity.x - chromaticity.y) / chromaticity.y }
 
-func chromaticAdaptation(from source: SIMD3<Double>, to destination: SIMD3<Double>) -> simd_double3x3 {
-    bradford.inverse * simd_double3x3(diagonal: (bradford * destination) / (bradford * source)) * bradford
-}
-
-func normalizedAngle(_ degrees: Double) -> Double {
-    let wrapped = degrees.truncatingRemainder(dividingBy: 360)
-    return wrapped < 0 ? wrapped + 360 : wrapped
+func normalizedAngle(_ angle: Double, turn: Double = 360) -> Double {
+    let wrapped = angle.truncatingRemainder(dividingBy: turn)
+    return wrapped < 0 ? wrapped + turn : wrapped
 }

@@ -299,17 +299,10 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows, Crossing cro
 
 // --- [PICTURES]
 
-auto measured(Plan& plan, Resource layer, const scheduling_request& request, float pixel) -> Resource {
+auto measured(Plan& plan, Resource layer, const scheduling_request& request, packed_float2 texel) -> Resource {
     constexpr auto opacity = 1U << 3U;
     const imaging_distance_transform transform{
-        .threshold = 0.5F,
-        .first = opacity,
-        .second = opacity,
-        .complement = 1U,
-        .across = shading_texture_wrap_clamp,
-        .down = shading_texture_wrap_clamp,
-        .texel_size = {pixel, pixel},
-        .antialiased = 1U
+        .threshold = 0.5F, .first = opacity, .second = opacity, .complement = 1U, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp, .texel_size = texel, .antialiased = 1U
     };
     return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, scheduling::as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
 }
@@ -359,9 +352,14 @@ auto carried(const effect_layer& layer, const Rows& rows) -> std::expected<void,
         });
 }
 
-auto flaked(const effect_layer_finish& finish, float side, scheduling::Control_name layers, scheduling::Control_name spacing) -> std::expected<void, scheduling_refusal> {
+auto texel_of(packed_float2 size, const scheduling_request& request) -> packed_float2 { return {size.x / static_cast<float>(request.width), size.y / static_cast<float>(request.height)}; }
+
+auto pitched(packed_float2 texel, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+    return every(scheduling::sized(request), within("size", texel.x, 0x1p-10, 0x1p10), within("size", texel.y, 0x1p-10, 0x1p10));
+}
+
+auto flaked(const effect_layer_finish& finish, float pixel, scheduling::Control_name layers, scheduling::Control_name spacing) -> std::expected<void, scheduling_refusal> {
     const auto& flakes = finish.flakes;
-    const auto pixel = 1.0F / std::max(side, 1.0F);
     const auto walked = [&] {
         const auto reach = [&finish, pixel](const graphics::shading::Element_seen& flake) {
             return graphics::shading::Element_reach{.radius = effect_layer_flake_reach(finish.flake, std::max(flake.size, std::numbers::sqrt2_v<float> * pixel), flake.cell, pixel), .swept = 0.0F};
@@ -380,7 +378,7 @@ auto carried(const effect_layer_sheet& sheet, const scheduling_request& request)
         };
         return named("groups.picture", group.picture).and_then([&] { return named("groups.beside", group.beside); }).and_then([&] { return carried(*group.layer, Rows::of(*group.layer)); });
     };
-    return within_limits(sheet, sheet.pixel).and_then([&] { return each_row(borrowed(sheet.groups, sheet.group_count), placed); });
+    return within_limits(sheet, sheet.size).and_then([&] { return each_row(borrowed(sheet.groups, sheet.group_count), placed); });
 }
 
 // --- [REACH]
@@ -426,24 +424,24 @@ auto styles_reach(const effect_layer& layer, const Rows& rows, float width, floa
     };
 }
 
-auto octave_of(const effect_layer_drawing& drawing, Crossing crossing, float styles) -> float {
+auto octave_of(const effect_layer_drawing& drawing, packed_float2 texel, Crossing crossing, float styles) -> float {
     constexpr auto reads_of_a_deviation = 13.5F;
     const auto& body = drawing.layer.body;
-    const auto pixels = (std::max(crossing.deviation, styles / effect_layer_style_deviations) / drawing.pixel) + 1.0F;
+    const auto pixels = (std::max(crossing.deviation, styles / effect_layer_style_deviations) / std::min(texel.x, texel.y)) + 1.0F;
     const auto lanes = body.material.dispersion > 0.0F ? static_cast<float>(shading_spectral_visible_wavelengths) : 1.0F;
     return imaging_blur_octave(pixels * pixels, reads_of_a_deviation * pixels * pixels, std::max(static_cast<float>(drawing.reads) / lanes, 1.0F));
 }
 
-auto reach_of(const effect_layer_drawing& drawing, const scheduling_request& request, Crossing crossing, float styles, float octave) -> Reach {
+auto reach_of(const effect_layer_drawing& drawing, packed_float2 texel, const scheduling_request& request, Crossing crossing, float styles, float octave) -> Reach {
     constexpr auto whole = std::numeric_limits<std::uint16_t>::max();
     constexpr auto step = 32.0F;
     const auto farthest = std::max(body_reach(drawing.layer.body, crossing), styles);
-    const auto pixels = std::ceil(((farthest / drawing.pixel) + std::exp2(1.0F + std::ceil(octave)) + 2.0F) / step) * step;
-    const auto along = [&](shading_texture_wrap beyond, std::uint32_t extent) {
-        const bool read_whole = beyond == shading_texture_wrap_periodic || !crossing.bounded || pixels >= static_cast<float>(extent);
+    const auto along = [&](shading_texture_wrap beyond, float pitch, std::uint32_t extent) {
+        const auto pixels = std::ceil(((farthest / pitch) + std::exp2(1.0F + std::ceil(octave)) + 2.0F) / step) * step;
+        const bool read_whole = beyond == shading_texture_wrap_periodic || !crossing.bounded || pixels >= static_cast<float>(std::min(extent, std::uint32_t{whole}));
         return farthest <= 0.0F ? std::uint16_t{} : read_whole ? whole : static_cast<std::uint16_t>(pixels);
     };
-    return {.across = along(drawing.across, request.width), .down = along(drawing.down, request.height)};
+    return {.across = along(drawing.across, texel.x, request.width), .down = along(drawing.down, texel.y, request.height)};
 }
 
 // --- [GROUPS]
@@ -469,7 +467,15 @@ auto page_of(const effect_layer_canvas& canvas, std::span<const effect_layer_pla
         const auto& [body, colors] = (place != places.end() && place->first == group.layer ? place : stored())->second;
         const auto reach = styles_reach(*group.layer, rows, group.rectangle.z, group.rectangle.w, group.picture == 0U);
         placed.push_back(
-            {.rectangle = group.rectangle, .reach = reach.thrown, .opening = reach.opening, .opacity = group.opacity, .body = body, .colors = colors, .across = group.across, .down = group.down});
+            {.rectangle = group.rectangle,
+                .reach = reach.thrown,
+                .opening = reach.opening,
+                .opacity = group.opacity,
+                .body = body,
+                .colors = colors,
+                .across = group.across,
+                .down = group.down,
+                .color_count = static_cast<std::uint32_t>(rows.colors.size())});
     });
     scheduling::Reads reads;
     reads.records.reserve(3UZ);
@@ -482,7 +488,7 @@ auto page_of(const effect_layer_canvas& canvas, std::span<const effect_layer_pla
 // --- [PLANS]
 
 auto planned(const effect_layer_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto& [layer_data, finish, margin, pixel, encoding, reads, across, down] = drawing;
+    const auto& [layer_data, finish, margin, size, encoding, reads, across, down] = drawing;
     const auto& body = layer_data.body;
     const auto& outline = body.outline;
     const auto stated = Rows::of(layer_data);
@@ -496,11 +502,13 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
     };
     const bool measures = by_opacity(layer_data) && stated.regions.empty() && (rises || std::ranges::any_of(stated.shown(), measured_style));
     const auto traced_region = [](const effect_layer_region& region) static { return region.sides == 0U && region.tracing != effect_layer_tracing_none; };
-    const auto side = [&] { return std::min(static_cast<float>(request.width) - ((margin.x + margin.z) / pixel), static_cast<float>(request.height) - ((margin.y + margin.w) / pixel)); };
+    const packed_float2 extent{size.x - margin.x - margin.z, size.y - margin.y - margin.w};
+    const auto texel = texel_of(size, request);
     const auto accepted =
         carried(layer_data, stated)
-            .and_then([&] { return within_limits(drawing, drawing.pixel, drawing.reads); })
-            .and_then([&] { return finished ? flaked(*finish, side(), "finish.flakes.layers", "finish.flakes.spacing") : std::expected<void, scheduling_refusal>{}; })
+            .and_then([&] { return within_limits(drawing, drawing.size, drawing.reads); })
+            .and_then([&] { return pitched(texel, request); })
+            .and_then([&] { return finished ? flaked(*finish, pixel_share(extent, texel), "finish.flakes.layers", "finish.flakes.spacing") : std::expected<void, scheduling_refusal>{}; })
             .and_then([&] { return supplies(request, effect_layer_role_layer, "layer", measures); })
             .and_then([&] { return supplies(request, effect_layer_role_beside, "beside", relief || (!by_opacity(layer_data) && std::ranges::any_of(stated.regions, traced_region))); })
             .and_then([&] { return within("body.front.relief.source", measures && relief ? std::to_underlying(effect_layer_relief_source_picture) : 0U, 0.0, effect_layer_relief_source_light); });
@@ -508,18 +516,16 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         Plan plan{request, effect_layer_role_picture};
         const auto whole = plan.picture();
         const auto layer = plan.supplied(effect_layer_role_layer, whole);
-        const auto width = static_cast<float>(request.width) * pixel;
-        const auto height = static_cast<float>(request.height) * pixel;
-        const effect_layer_region traced{.rectangle = {-margin.x, -margin.y, width, height}, .range = 1.0F, .tracing = effect_layer_tracing_distance};
+        const effect_layer_region traced{.rectangle = {-margin.x, -margin.y, size.x, size.y}, .range = 1.0F, .tracing = effect_layer_tracing_distance};
         const auto rows = measures ? stated.outlined_by(traced) : stated;
-        const auto styles = styles_reach(layer_data, stated, width - margin.x - margin.z, height - margin.y - margin.w, false);
+        const auto styles = styles_reach(layer_data, stated, extent.x, extent.y, false);
         const auto crossing = crossing_of(layer_data);
-        const auto octave = octave_of(drawing, crossing, styles.read);
-        const auto reach = reach_of(drawing, request, crossing, styles.read, octave);
+        const auto octave = octave_of(drawing, texel, crossing, styles.read);
+        const auto reach = reach_of(drawing, texel, request, crossing, styles.read, octave);
         const auto levels = !softens(drawing, stated, crossing) || !plan.holds(effect_layer_role_layer) ? Resource::none
                             : plan.holds(effect_layer_role_levels)                                      ? plan.required(effect_layer_role_levels, any_size(whole))
                                                                                                         : softened(plan, layer, drawing, octave);
-        const auto beside = measures && !plan.holds(effect_layer_role_beside) ? measured(plan, layer, request, pixel) : plan.supplied(effect_layer_role_beside, any_size(whole));
+        const auto beside = measures && !plan.holds(effect_layer_role_beside) ? measured(plan, layer, request, texel) : plan.supplied(effect_layer_role_beside, any_size(whole));
         const auto counted = rows.counted_by(body);
         const auto finishing = [&] {
             auto coat = *finish;
@@ -527,7 +533,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
             return rows.behind(coat);
         };
         const effect_placement placement{
-            .mix = 1.0F, .reads = reads, .blending = {.white = 1.0F}, .margin = margin, .spread = {styles.thrown, styles.thrown}, .pixel = pixel, .encoding = encoding, .across = across, .down = down
+            .mix = 1.0F, .reads = reads, .blending = {.white = 1.0F}, .margin = margin, .spread = {styles.thrown, styles.thrown}, .texel = texel, .encoding = encoding, .across = across, .down = down
         };
         draw(plan,
             effect_layer_role_picture,
@@ -547,7 +553,8 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
 }
 
 auto planned(const effect_layer_sheet& sheet, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return carried(sheet, request).transform([&] {
+    const auto texel = texel_of(sheet.size, request);
+    return carried(sheet, request).and_then([&] { return pitched(texel, request); }).transform([&] {
         Plan plan{request, effect_layer_sheet_role_target};
         const auto whole = plan.picture();
         const auto target = plan.result(effect_layer_sheet_role_target, whole);
@@ -556,7 +563,7 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
             return plan.supplied(effect_layer_sheet_role_pictures + place, standing_whole(any_size(whole)));
         });
         const auto picture = [&](std::uint32_t slot, std::uint32_t number) { return scheduling::texture(slot, number > 0U ? pictures[number - 1U] : Resource::none); };
-        const effect_layer_canvas canvas{.size = {static_cast<float>(request.width) * sheet.pixel, static_cast<float>(request.height) * sheet.pixel}, .pixel = sheet.pixel, .encoding = sheet.encoding};
+        const effect_layer_canvas canvas{.size = sheet.size, .texel = texel, .encoding = sheet.encoding};
         const auto alike = [](const effect_layer_placed& lower, const effect_layer_placed& upper) static { return lower.picture == upper.picture && lower.beside == upper.beside; };
         std::ranges::for_each(borrowed(sheet.groups, sheet.group_count) | std::views::chunk_by(alike), [&](const auto& groups) {
             const scheduling_target into{
@@ -597,10 +604,8 @@ extern "C" auto effect_layer_rows(const effect_layer* layer, effect_layer_body* 
         nullptr);
 }
 
-extern "C" auto effect_layer_finish_fits(const effect_layer_finish* finish, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
-    const auto side = static_cast<float>(std::min(width, height));
-    return scheduling::answered(
-        scheduling::sized({.width = width, .height = height}).and_then([&] { return flaked(*finish, side, "flakes.layers", "flakes.spacing"); }), data::outcomes::borrowed(refusal));
+extern "C" auto effect_layer_finish_fits(const effect_layer_finish* finish, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {
+    return scheduling::answered(extent, texel, refusal, [&] { return flaked(*finish, pixel_share(extent, texel), "flakes.layers", "flakes.spacing"); });
 }
 
 SCHEDULING_PLAN(effect_layer, effect_layer_drawing, drawing)

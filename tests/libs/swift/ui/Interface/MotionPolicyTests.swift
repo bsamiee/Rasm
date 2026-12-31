@@ -67,8 +67,31 @@ struct MotionPolicyTests {
             heat: ProcessInfo.ThermalState, savesPower: Bool, prefersReducedUsage: Bool, activity: RenderActivity
         )
     {
-        let monitor = PowerMonitor(observingSystem: false, thermalState: heat, isLowPowerModeEnabled: savesPower)
+        let monitor = PowerMonitor(thermalState: heat, isLowPowerModeEnabled: savesPower)
         expectNoDifference(RenderActivity.Policy().activity(under: monitor.load(prefersReducedUsage: prefersReducedUsage)), activity)
+    }
+
+    @MainActor @Test func powerMonitorRereadsAfterRegistrationAndOnNotification() {
+        var state: (ProcessInfo.ThermalState, Bool) = (.nominal, false)
+        var notify: (@MainActor () -> Void)?
+        var reads = 0
+        let monitor = PowerMonitor(
+            reading: {
+                reads += 1
+                return state
+            },
+            observing: { refresh in
+                notify = refresh
+                state = (.fair, true)
+                return []
+            })
+        expectNoDifference(reads, 2)
+        expectNoDifference(monitor.thermalState, .fair)
+        #expect(monitor.isLowPowerModeEnabled)
+        state = (.critical, false)
+        notify?()
+        expectNoDifference(monitor.thermalState, .critical)
+        #expect(!monitor.isLowPowerModeEnabled)
     }
 
     @Test(arguments: [(CGPoint(x: 1.5, y: -0.2), CGPoint(x: 1, y: 0)), (CGPoint(x: 0.25, y: 1), CGPoint(x: 0.25, y: 1)), (CGPoint(x: CGFloat.nan, y: .infinity), CGPoint(x: 0.5, y: 0.5))])

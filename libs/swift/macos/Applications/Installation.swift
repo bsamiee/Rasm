@@ -1,10 +1,13 @@
 internal import Algorithms
 public import AppKit
 internal import CasePathsCore
+internal import Concurrency
+internal import CoreFoundation
 internal import Encoding
 internal import Files
 public import Foundation
 internal import OrderedCollections
+internal import System
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,8 +45,14 @@ private struct TypeEntry: Decodable {
     let schemes: [String]?
 }
 
-private struct BundleInfo: Decodable {
-    let metadata: Installation.Info
+private struct Declaration: Decodable, Equatable, Sendable {
+    let info: Installation.Info
+    let identifier: String?
+    let displayName: String?
+    let executableName: String?
+    let activationPolicy: NSApplication.ActivationPolicy
+    let definitionFile: String?
+    let isDynamic: Bool
 
     init(from decoder: any Decoder) throws(any Error) {
         let plist = try decoder.container(keyedBy: StringCodingKey.self)
@@ -63,14 +72,28 @@ private struct BundleInfo: Decodable {
                 Installation.DocumentType(role: role, extensions: Array(grouped.flatMap(tags).map { tag in tag.lowercased() }.uniqued()))
             }
         }
-        let activationPolicy = try policies.map { entry throws(any Error) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
-        metadata = try Installation.Info(
-            identifier: text(kCFBundleIdentifierKey as String), executableName: text(kCFBundleExecutableKey as String), bundleName: text(kCFBundleNameKey as String),
-            version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), scriptingDefinitionFile: text("OSAScriptingDefinition"),
-            scriptingDefinitionIsDynamic: flag("OSAScriptingDefinitionIsDynamic") == true, activationPolicy: activationPolicy, documentTypes: documentTypes,
-            urlSchemes: entries("CFBundleURLTypes").map { found in Array(found.flatMap { entry in entry.schemes ?? [] }.uniqued()) }, multipleInstancesProhibited: flag("LSMultipleInstancesProhibited")
-        )
+        activationPolicy = try policies.map { entry throws(any Error) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
+        (identifier, displayName, executableName) = try (text(kCFBundleIdentifierKey as String), text("CFBundleDisplayName"), text(kCFBundleExecutableKey as String))
+        (definitionFile, isDynamic) = try (text("OSAScriptingDefinition"), flag("OSAScriptingDefinitionIsDynamic") == true)
+        info = try Installation.Info(
+            bundleName: text(kCFBundleNameKey as String), version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), documentTypes: documentTypes,
+            urlSchemes: entries("CFBundleURLTypes").map { found in Array(found.flatMap { entry in entry.schemes ?? [] }.uniqued()) },
+            multipleInstancesProhibited: flag("LSMultipleInstancesProhibited"))
     }
+}
+
+private struct Evidence: Equatable, Sendable {
+    let file: URL
+    let followsLinks: Bool
+    let status: Stat?
+    let isKnown: Bool
+
+    init(_ file: URL, followingLinks followsLinks: Bool = true) {
+        let read = Result { () throws(FileError) in try file.status(followingLinks: followsLinks)?.contentVersion }
+        (self.file, self.followsLinks, status, isKnown) = (file, followsLinks, read[case: \.success].flatMap(\.self), read[case: \.failure] == nil)
+    }
+
+    var isCurrent: Bool { isKnown && Self(file, followingLinks: followsLinks) == self }
 }
 
 @dynamicMemberLookup public struct Installation: Encodable, Hashable, Sendable {
@@ -80,23 +103,9 @@ private struct BundleInfo: Decodable {
     }
 
     public struct Info: Encodable, Hashable, Sendable {
-        private enum CodingKeys: CodingKey {
-            case bundleName
-            case version
-            case build
-            case documentTypes
-            case urlSchemes
-            case multipleInstancesProhibited
-        }
-
-        fileprivate let identifier: String?
-        let executableName: String?
         public let bundleName: String?
         public let version: String?
         public let build: String?
-        let scriptingDefinitionFile: String?
-        let scriptingDefinitionIsDynamic: Bool
-        public let activationPolicy: NSApplication.ActivationPolicy
         public let documentTypes: [DocumentType]?
         public let urlSchemes: [String]?
         public let multipleInstancesProhibited: Bool?
@@ -107,11 +116,28 @@ private struct BundleInfo: Decodable {
         case executable
         case identifier
         case name
-        case scriptable
         case activationPolicy
+        case scriptable
         case quarantine
         case appIntents
         case unreadable
+    }
+
+    public struct Metadata: Encodable, Sendable {
+        public let installation: Installation
+        public let scriptable: Result<Bool?, ApplicationError>
+        public let quarantine: Result<Quarantine?, ApplicationError>
+        public let appIntents: Result<[AppIntent], ApplicationError>?
+
+        public func encode(to encoder: any Encoder) throws(any Error) {
+            try installation.encode(to: encoder)
+            let unreadable = [scriptable[case: \.failure], quarantine[case: \.failure], appIntents?[case: \.failure]].compactMap(\.self)
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encodeIfPresent(scriptable[case: \.success].flatMap(\.self), forKey: .scriptable)
+            try fields.encodeIfPresent(quarantine[case: \.success].flatMap(\.self), forKey: .quarantine)
+            try fields.encodeIfPresent(appIntents?[case: \.success], forKey: .appIntents)
+            try fields.encodeIfPresent(unreadable.isEmpty ? nil : unreadable, forKey: .unreadable)
+        }
     }
 
     public let url: URL
@@ -119,53 +145,14 @@ private struct BundleInfo: Decodable {
     public let name: String
     public let executable: URL?
     public let architectures: Set<Int32>?
-    private let info: Info
+    public var activationPolicy: NSApplication.ActivationPolicy { declaration.activationPolicy }
+    var scriptingDefinitionIsDynamic: Bool { declaration.isDynamic }
+    private let declaration: Declaration
     private let plist: Data
+    private let owner: URL
+    private let selection: [Evidence]
+    private let resources: [Evidence]
 
-    private var quarantineInfo: Result<Quarantine?, ApplicationError> {
-        Result { () throws(ApplicationError) in try ApplicationError.catching { try url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties.map(Quarantine.init) } }
-    }
-
-    public var quarantine: Quarantine? { quarantineInfo[case: \.success].flatMap(\.self) }
-    public var isScriptable: Bool { get throws(ApplicationError) { try ApplicationError.catching { try url.resourceValues(forKeys: [.applicationIsScriptableKey]).applicationIsScriptable == true } } }
-    public var appIntents: [AppIntent] { get throws(ApplicationError) { try Bundle(url: url).map(AppIntent.declared(by:)) ?? [] } }
-
-    public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { info[keyPath: keyPath] }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(url)
-        hasher.combine(plist)
-    }
-
-    public func encode(to encoder: any Encoder) throws(any Error) { try encode(to: encoder, includingAppIntents: true) }
-
-    package func encode(to encoder: any Encoder, includingAppIntents: Bool) throws(any Error) {
-        try info.encode(to: encoder)
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        let scriptable = Result { () throws(ApplicationError) in try isScriptable }
-        let quarantine = quarantineInfo
-        let intents = includingAppIntents ? Result { () throws(ApplicationError) in try appIntents } : nil
-        let unreadable = [scriptable[case: \.failure], quarantine[case: \.failure], intents?[case: \.failure]].compactMap(\.self)
-        let policy: String =
-            switch info.activationPolicy {
-            case .regular: "regular"
-            case .accessory: "accessory"
-            case .prohibited: "prohibited"
-            @unknown default: String(info.activationPolicy.rawValue)
-            }
-        try fields.encode(url, forKey: .url)
-        try fields.encodeIfPresent(executable, forKey: .executable)
-        try fields.encode(identifier, forKey: .identifier)
-        try fields.encode(name, forKey: .name)
-        try fields.encodeIfPresent(scriptable[case: \.success], forKey: .scriptable)
-        try fields.encode(policy, forKey: .activationPolicy)
-        try fields.encodeIfPresent(quarantine[case: \.success].flatMap(\.self), forKey: .quarantine)
-        try fields.encodeIfPresent(intents?[case: \.success], forKey: .appIntents)
-        try fields.encodeIfPresent(unreadable.isEmpty ? nil : unreadable, forKey: .unreadable)
-    }
-}
-
-extension Installation {
     public init(at url: URL) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url)) }
 
     public init?(bundleIdentifier: String) throws(ApplicationError) {
@@ -176,24 +163,46 @@ extension Installation {
     }
 
     init(resolvedDirectory bundle: URL) throws(ApplicationError) {
-        let application = Bundle(url: bundle)
-        let read: (plist: Data, info: Info)? = try application.flatMap { _ throws(ApplicationError) in
-            try ApplicationError.catching {
-                try bundle.ifPresent { try Data(contentsOf: Self.infoPlist(in: bundle)) }.map { plist in (plist, try PropertyListDecoder().decode(BundleInfo.self, from: plist).metadata) }
-            }
-        }
-        let name =
-            application?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? application?.object(forInfoDictionaryKey: kCFBundleNameKey as String) as? String
-            ?? bundle.deletingPathExtension().lastPathComponent
-        self =
-            switch (read, read?.info.identifier) {
-            case ((let plist, let info)?, let identifier?):
-                Self(
-                    url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL },
-                    architectures: application?.executableArchitectures.map { architectures in Set(architectures.map(\.int32Value)) }, info: info, plist: plist)
-            case (nil, _), (_, nil): throw .absent
-            }
+        let first = try Self(reading: bundle)
+        self = try first.isCurrent ? first : Self(reading: bundle)
     }
+
+    private init(reading bundle: URL) throws(ApplicationError) {
+        let contents = bundle.appending(component: "Contents", directoryHint: .isDirectory)
+        let wrapper = bundle.appending(component: "WrappedBundle", directoryHint: .notDirectory)
+        let wrapped = Evidence(wrapper.appending(component: "Info.plist", directoryHint: .notDirectory))
+        let isWrapped = wrapped.status != nil || !wrapped.isKnown
+        let owner = isWrapped ? Self.resolvedDirectory(wrapper) : bundle
+        let selected = isWrapped ? wrapped : Evidence(contents.appending(component: "Info.plist", directoryHint: .notDirectory))
+        selection = [Evidence(bundle), Evidence(wrapper, followingLinks: false), Evidence(owner), wrapped, selected]
+        let plist = try ApplicationError.require(ApplicationError.catching(selected.file.contents(), as: ApplicationError.file), or: .absent)
+        let declaration = try ApplicationError.catching { try PropertyListDecoder().decode(Declaration.self, from: plist) }
+        let table = Self.resource("InfoPlist", ofType: "strings", in: owner)
+        let strings = table.flatMap { table in (try? table.contents()).flatMap { data in try? PropertyListDecoder().decode([String: String].self, from: data) } }
+        let localized = strings ?? Bundle(url: owner)?.localizedInfoDictionary as? [String: String] ?? [:]
+        let (displayName, bundleName) = ("CFBundleDisplayName", kCFBundleNameKey as String)
+        let folder = isWrapped ? owner : contents.appending(component: "MacOS", directoryHint: .isDirectory)
+        let declared = declaration.executableName.map { name in folder.appending(path: name, directoryHint: .notDirectory) }
+        let auxiliary = declaration.executableName.flatMap { name in Bundle(url: owner)?.url(forAuxiliaryExecutable: name)?.absoluteURL }
+        let programs = [declared, auxiliary].compactMap(\.self).map { file in Evidence(file) }
+        identifier = try ApplicationError.require(declaration.identifier, or: .absent)
+        url = bundle
+        let names = [localized[displayName], declaration.displayName, localized[bundleName], declaration.info.bundleName]
+        name = names.lazy.compactMap(\.self).first { !$0.isEmpty } ?? bundle.deletingPathExtension().lastPathComponent
+        executable = programs.first { program in program.status?.type == .regular }?.file
+        architectures = executable.flatMap { file in CFBundleCopyExecutableArchitecturesForURL(file as CFURL) as? [NSNumber] }.map { slices in Set(slices.map(\.int32Value)) }
+        resources = [(isWrapped ? owner : contents.appending(component: "Resources")), table].compactMap(\.self).map { file in Evidence(file) } + programs
+        (self.declaration, self.plist, self.owner) = (declaration, plist, owner)
+    }
+
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { declaration.info[keyPath: keyPath] }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(url)
+        hasher.combine(plist)
+    }
+
+    // --- [BUNDLE]
 
     public func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
 
@@ -203,18 +212,75 @@ extension Installation {
         try ApplicationError.catching { try PropertyListDecoder().decode(KeyedValue<Value>.self, from: plist, configuration: StringCodingKey(stringValue: key)).value }
     }
 
+    var definitionFiles: [URL] {
+        let declared = declaration.definitionFile.flatMap { name in Self.resource(name, ofType: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil, in: owner) }
+        let named = declaration.executableName.flatMap { name in Self.resource(name, ofType: "sdef", in: owner) }
+        return Array([declared, named].compactMap(\.self).uniqued())
+    }
+
+    private static func resource(_ name: String, ofType type: String?, in owner: URL) -> URL? {
+        (CFBundleCopyResourceURLInDirectory(owner as CFURL, name as CFString, type as CFString?, nil) as URL?)?.absoluteURL
+    }
+
+    var isCurrent: Bool { (selection + resources).allSatisfy(\.isCurrent) }
+
     static func resolvedBundle(_ url: URL) throws(ApplicationError) -> URL {
         try ApplicationError.catching {
-            let alias = try url.ifPresent { try url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile == true }
-            let directory = try alias == true ? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) : url
-            return resolvedDirectory(directory)
+            let isAlias = try FileError.ifPresent(url) { try url.currentResourceValues(forKeys: [.isAliasFileKey]).isAliasFile == true }
+            return try resolvedDirectory(isAlias == true ? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) : url)
         }
     }
 
     static func resolvedDirectory(_ url: URL) -> URL { URL(filePath: url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false), directoryHint: .isDirectory) }
 
-    static func infoPlist(in bundle: URL) -> URL {
-        let wrapped = bundle.appending(components: "WrappedBundle", "Info.plist")
-        return FileManager.default.fileExists(atPath: wrapped.path(percentEncoded: false)) ? wrapped : bundle.appending(components: "Contents", "Info.plist")
+    // --- [METADATA]
+
+    public var quarantine: Quarantine? { try? Quarantine(of: url) }
+    public var isScriptable: Bool { get throws(ApplicationError) { try scriptability == true } }
+
+    private var scriptability: Bool? {
+        get throws(ApplicationError) { try ApplicationError.catching { try url.currentResourceValues(forKeys: [.applicationIsScriptableKey]).applicationIsScriptable } }
+    }
+
+    public var appIntents: [AppIntent] { get throws(ApplicationError) { try Bundle(url: owner).map(AppIntent.declared(by:)) ?? [] } }
+
+    public func metadata(includingAppIntents: Bool = true) async throws(ApplicationError) -> Metadata {
+        try await blocking { () throws(ApplicationError) in
+            let metadata = Metadata(
+                installation: self, scriptable: Result { () throws(ApplicationError) in try scriptability }, quarantine: Result { () throws(ApplicationError) in try Quarantine(of: url) },
+                appIntents: includingAppIntents ? Result { () throws(ApplicationError) in try appIntents } : nil)
+            try ApplicationError.checkCancellation()
+            try ApplicationError.require(selection.allSatisfy(\.isCurrent), .absent)
+            return metadata
+        }
+    }
+
+    // --- [ENCODING]
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        try declaration.info.encode(to: encoder)
+        let policy: String =
+            switch activationPolicy {
+            case .regular: "regular"
+            case .accessory: "accessory"
+            case .prohibited: "prohibited"
+            @unknown default: String(activationPolicy.rawValue)
+            }
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(url, forKey: .url)
+        try fields.encodeIfPresent(executable, forKey: .executable)
+        try fields.encode(identifier, forKey: .identifier)
+        try fields.encode(name, forKey: .name)
+        try fields.encode(policy, forKey: .activationPolicy)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension URL {
+    func currentResourceValues(forKeys keys: Set<URLResourceKey>) throws(any Error) -> URLResourceValues {
+        var file = self
+        keys.forEach { key in file.removeCachedResourceValue(forKey: key) }
+        return try file.resourceValues(forKeys: keys)
     }
 }

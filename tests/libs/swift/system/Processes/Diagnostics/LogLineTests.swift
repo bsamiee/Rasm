@@ -1,4 +1,6 @@
+internal import CasePathsCore
 internal import CustomDump
+internal import Darwin
 internal import Files
 internal import Foundation
 internal import System
@@ -7,7 +9,7 @@ internal import Testing
 
 @testable internal import Processes
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Never> & Sendable, until awaited: Set<String>) async throws -> [LogLine] {
     var (awaited, read) = (awaited, [LogLine]())
@@ -19,6 +21,8 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
     }
     return read
 }
+
+private enum Departure: CaseIterable { case returned, thrown, cancelled }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -34,89 +38,196 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
     // --- [FOLLOWING]
 
     private func append(_ writes: [Data], beforeClosing work: () async throws -> Void = {}) async throws {
-        let writer = OwnedFileDescriptor(try FileDescriptor.open(current.filePath, .writeOnly, options: [.append, .closeOnExec]))
+        let writer = OwnedFileDescriptor(try FileDescriptor.open(current.localPath, .writeOnly, options: [.append, .closeOnExec]))
         try writes.forEach { bytes in _ = try writer.descriptor.writeAll(bytes) }
         try await work()
     }
 
     @Test func followReadsWhatWasWrittenSinceTheCallOnceAcrossARename() async throws {
         try Data("before the call\n".utf8).write(to: current)
-        let reads = LogLine.follow(in: LogLine.Folder(url: folder, glob: "server.log*"))
-        try await append([Data("before the rename\n".utf8)]) {
-            let renamed = OwnedFileDescriptor(try FileDescriptor.open(current.filePath, .writeOnly, options: [.append, .closeOnExec]))
-            try FileManager.default.moveItem(at: current, to: folder.appending(component: "server.log.1"))
-            _ = try renamed.descriptor.writeAll(Data("after the rename\n".utf8))
+        try await LogLine.follow(in: LogLine.Folder(url: folder, glob: "server.log*")) { reads in
+            try await append([Data("before the rename\n".utf8)]) {
+                let renamed = OwnedFileDescriptor(try FileDescriptor.open(current.localPath, .writeOnly, options: [.append, .closeOnExec]))
+                try FileManager.default.moveItem(at: current, to: folder.appending(component: "server.log.1"))
+                _ = try renamed.descriptor.writeAll(Data("after the rename\n".utf8))
+            }
+            try Data("to the new file\n".utf8).write(to: current)
+            let read = try await lines(of: reads, until: ["after the rename", "to the new file"])
+            expectNoDifference(read.map(\.text).sorted(), ["after the rename", "before the rename", "to the new file"])
         }
-        try Data("to the new file\n".utf8).write(to: current)
-        let read = try await lines(of: reads, until: ["after the rename", "to the new file"])
-        expectNoDifference(read.map(\.text).sorted(), ["after the rename", "before the rename", "to the new file"])
     }
 
     @Test func followReadsWhatAnOpenDescriptorWrites() async throws {
         try Data().write(to: current)
-        let reads = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log"))
-        try await append([Data("first\n".utf8), Data("second\n".utf8)]) {
-            let read = try await lines(of: reads, until: ["second"])
-            expectNoDifference(read.map(\.text), ["first", "second"])
+        try await LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")) { reads in
+            try await append([Data("first\n".utf8), Data("second\n".utf8)]) {
+                let read = try await lines(of: reads, until: ["second"])
+                expectNoDifference(read.map(\.text), ["first", "second"])
+            }
         }
     }
 
     @Test func followHoldsALineUntilItsNewlineArrives() async throws {
         try Data().write(to: current)
-        var reads = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
-        try await append([Data(Array("ready\nprefix ".utf8) + [0xF0, 0x9F])])
-        let ready = try await reads.next()?.get().text
-        expectNoDifference(ready, "ready")
-        try await append([Data([0x98, 0x80] + Array("\n".utf8))])
-        let joined = try await reads.next()?.get().text
-        expectNoDifference(joined, "prefix 😀")
+        try await LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")) { updates in
+            var reads = updates.makeAsyncIterator()
+            try await append([Data(Array("ready\nprefix ".utf8) + [0xF0, 0x9F])])
+            let ready = try await reads.next(isolation: #isolation)?.get().text
+            expectNoDifference(ready, "ready")
+            try await append([Data([0x98, 0x80] + Array("\n".utf8))])
+            let joined = try await reads.next(isolation: #isolation)?.get().text
+            expectNoDifference(joined, "prefix 😀")
+        }
     }
 
     @Test func followReadsNestedFoldersAndEndsALineAtANewlineAlone() async throws {
         let nested = folder.appending(components: "nested", "server.log")
         try nested.deletingLastPathComponent().createDirectory()
         try Data().write(to: current)
-        let reads = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log"))
-        try Data("nested\n".utf8).write(to: nested)
-        try (Data("separated\u{2028}within\n".utf8) + #require("café\nlast\n".data(using: .isoLatin1))).write(to: current)
-        let read = try await lines(of: reads, until: ["last", "nested"])
-        let files: [URL: [String]] = Dictionary(grouping: read, by: \.file).mapValues { lines in lines.map(\.text) }
-        expectNoDifference(files, [current: ["separated\u{2028}within", "caf\u{FFFD}", "last"], nested: ["nested"]])
+        try await LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")) { reads in
+            try Data("nested\n".utf8).write(to: nested)
+            try (Data("separated\u{2028}within\n".utf8) + #require("café\nlast\n".data(using: .isoLatin1))).write(to: current)
+            let read = try await lines(of: reads, until: ["last", "nested"])
+            let files: [URL: [String]] = Dictionary(grouping: read, by: \.file).mapValues { lines in lines.map(\.text) }
+            expectNoDifference(files, [current: ["separated\u{2028}within", "caf\u{FFFD}", "last"], nested: ["nested"]])
+        }
     }
 
     @Test func followReadsEachLineOnceWhenMoreFilesChangeThanItKeepsOpen() async throws {
-        var reads = LogLine.follow(in: LogLine.Folder(url: folder), openFiles: 1).makeAsyncIterator()
-        try Data("first\nheld ".utf8).write(to: current)
-        let first = try await reads.next()?.get().text
-        try Data("other\n".utf8).write(to: folder.appending(component: "other.log"))
-        let other = try await reads.next()?.get().text
-        try await append([Data("over\nlast\n".utf8)])
-        let resumed = try await reads.next()?.get().text
-        let last = try await reads.next()?.get().text
-        expectNoDifference([first, other, resumed, last], ["first", "other", "held over", "last"])
+        try await LogLine.follow(in: LogLine.Folder(url: folder), openFiles: 1) { updates in
+            var reads = updates.makeAsyncIterator()
+            try Data("first\nheld ".utf8).write(to: current)
+            let first = try await reads.next(isolation: #isolation)?.get().text
+            try Data("other\n".utf8).write(to: folder.appending(component: "other.log"))
+            let other = try await reads.next(isolation: #isolation)?.get().text
+            try await append([Data("over\nlast\n".utf8)])
+            let resumed = try await reads.next(isolation: #isolation)?.get().text
+            let last = try await reads.next(isolation: #isolation)?.get().text
+            expectNoDifference([first, other, resumed, last], ["first", "other", "held over", "last"])
+        }
     }
 
     @Test func followReadsTheLastLinesOfADeletedFile() async throws {
-        var reads = LogLine.follow(in: LogLine.Folder(url: folder)).makeAsyncIterator()
-        try Data("first\n".utf8).write(to: current)
-        let first = try await reads.next()?.get().text
-        try await append([Data("last\n".utf8)]) { try FileManager.default.removeItem(at: current) }
-        let last = try await reads.next()?.get().text
-        expectNoDifference([first, last], ["first", "last"])
+        try await LogLine.follow(in: LogLine.Folder(url: folder)) { updates in
+            var reads = updates.makeAsyncIterator()
+            try Data("first\n".utf8).write(to: current)
+            let first = try await reads.next(isolation: #isolation)?.get().text
+            try await append([Data("last\n".utf8)]) { try FileManager.default.removeItem(at: current) }
+            let last = try await reads.next(isolation: #isolation)?.get().text
+            expectNoDifference([first, last], ["first", "last"])
+        }
     }
 
     @Test(arguments: [5, 100 << 10]) func aLineWithoutAnEndIsReadInPiecesOfTheStatedSize(size: Int) async throws {
         let source = LogLine.Folder(url: folder)
-        let reads = LogLine.follow(in: source, maxLineBytes: size)
-        let below = String(repeating: "a", count: size - 1)
-        let exact = String(repeating: "b", count: size)
-        let above = "c" + below + "d"
-        try Data("\(below)\n\(exact)\n\(above)\nend\n".utf8).write(to: current)
-        let followed = try await lines(of: reads, until: ["end"])
-        let newest = LogLine.newest(in: [source], limit: .max, maxLineBytes: size)
-        expectNoDifference(followed.map(\.text), [below, exact, "c" + below, "d", "end"])
-        expectNoDifference(newest.lines.map(\.text), ["end", below + "d", "c", exact, below])
-        #expect(newest.failures.isEmpty)
+        try await LogLine.follow(in: source, maxLineBytes: size) { reads in
+            let below = String(repeating: "a", count: size - 1)
+            let exact = String(repeating: "b", count: size)
+            let above = "c" + below + "d"
+            try Data("\(below)\n\(exact)\n\(above)\nend\n".utf8).write(to: current)
+            let followed = try await lines(of: reads, until: ["end"])
+            let newest = LogLine.newest(in: [source], limit: .max, maxLineBytes: size)
+            expectNoDifference(followed.map(\.text), [below, exact, "c" + below, "d", "end"])
+            expectNoDifference(newest.lines.map(\.text), ["end", below + "d", "c", exact, below])
+            #expect(newest.failures.isEmpty)
+        }
+    }
+
+    @Test func followReadsTheLinesOfAFolderMovedIn() async throws {
+        let (root, staged) = (folder.appending(component: "logs"), folder.appending(component: "staged"))
+        try root.createDirectory()
+        try staged.appending(component: "moved.log").writeAtomically(Data("moved\n".utf8))
+        try await LogLine.follow(in: LogLine.Folder(url: root, glob: "*.log")) { reads in
+            try FileManager.default.moveItem(at: staged, to: root.appending(component: "nested"))
+            let read = try await lines(of: reads, until: ["moved"])
+            expectNoDifference(read.map(\.file), [root.appending(components: "nested", "moved.log")])
+        }
+    }
+
+    @Test func followKeepsItsPlaceInAFileWhoseFolderClosedForAWhile() async throws {
+        let nested = folder.appending(component: "nested")
+        let file = nested.appending(component: "server.log")
+        let allow = { (permissions: Int) in try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: nested.path(percentEncoded: false)) }
+        defer { #expect(throws: Never.self) { try allow(0o700) } }
+        try await LogLine.follow(in: LogLine.Folder(url: folder), openFiles: 1) { updates in
+            var reads = updates.makeAsyncIterator()
+            try nested.createDirectory()
+            try Data("first\nheld ".utf8).write(to: file)
+            let first = try await reads.next(isolation: #isolation)?.get().text
+            try Data("other\n".utf8).write(to: folder.appending(component: "other.log"))
+            let other = try await reads.next(isolation: #isolation)?.get().text
+            try allow(0)
+            let refused = await reads.next(isolation: #isolation)
+            #expect(refused?[case: \.failure] != nil)
+            try allow(0o700)
+            let writer = try FileHandle(forWritingTo: file)
+            try writer.seekToEnd()
+            try writer.write(contentsOf: Data("over\nlast\n".utf8))
+            try writer.close()
+            var texts = [first, other]
+            while texts.last != "last", let line = await reads.next(isolation: #isolation) { texts += [line[case: \.success]?.text].filter { text in text != nil } }
+            expectNoDifference(texts, ["first", "other", "held over", "last"])
+        }
+    }
+
+    @Test func followReadsAFileOnceUnderEachOfItsNames() async throws {
+        try await LogLine.follow(in: LogLine.Folder(url: folder)) { reads in
+            try Data("first\n".utf8).write(to: current)
+            let first = try await lines(of: reads, until: ["first"])
+            try await append([Data("next\n".utf8)]) {
+                let renamed = folder.appending(component: "renamed.log")
+                try FileManager.default.moveItem(at: current, to: renamed)
+                try FileManager.default.linkItem(at: renamed, to: folder.appending(component: "alias.log"))
+            }
+            let next = try await lines(of: reads, until: ["next"])
+            try Data("end\n".utf8).write(to: folder.appending(component: "end.log"))
+            let end = try await lines(of: reads, until: ["end"])
+            expectNoDifference((first + next + end).map(\.text), ["first", "next", "end"])
+        }
+    }
+
+    @Test func aShrinkRemovesThePrefixBeforeMoreBytesArrive() async throws {
+        try Data().write(to: current)
+        try await LogLine.follow(in: .init(url: folder)) { updates in
+            var iterator = updates.makeAsyncIterator()
+            try await append([Data("first\nstale ".utf8)])
+            #expect(try await iterator.next(isolation: #isolation)?.get().text == "first")
+            let writer = try FileHandle(forWritingTo: current)
+            try writer.truncate(atOffset: 0)
+            try writer.write(contentsOf: Data("x\n".utf8))
+            #expect(try await iterator.next(isolation: #isolation)?.get().text == "x")
+            try writer.write(contentsOf: Data("next\n".utf8))
+            try writer.close()
+            #expect(try await iterator.next(isolation: #isolation)?.get().text == "next")
+        }
+    }
+
+    @Test func followReportsAFolderItCannotWatchAndEnds() async throws {
+        let remote = LogLine.Folder(url: try #require(URL(string: "https://example.com/logs")))
+        let results = await LogLine.follow(in: remote) { reads in await reads.reduce(into: [Bool?]()) { results, line in results.append(line[case: \.failure]?.is(\.invalidPath)) } }
+        expectNoDifference(Set(results), [true])
+    }
+
+    @Test(arguments: Departure.allCases) fileprivate func leavingWhileALineWaitsClosesItsFile(departure: Departure) async throws {
+        let (own, path) = (try ProcessInstance.current(), try current.localPath)
+        let isOpen = { @Sendable in try ProcessInstance.all(in: .opening(path)).contains(own) }
+        let left = await Task { [folder, current] in
+            await Result {
+                try await LogLine.follow(in: LogLine.Folder(url: folder)) { updates in
+                    try Data("first\npending\n".utf8).write(to: current)
+                    _ = await updates.first { _ in true }
+                    #expect(try isOpen())
+                    switch departure {
+                    case .returned: ()
+                    case .thrown: throw Errno.ioError
+                    case .cancelled: Task.cancelCurrent()
+                    }
+                    return true
+                }
+            }
+        }.value
+        expectNoDifference(left[case: \.failure] as? Errno, departure == .thrown ? .ioError : nil)
+        #expect(try !isOpen())
     }
 
     // --- [NEWEST]

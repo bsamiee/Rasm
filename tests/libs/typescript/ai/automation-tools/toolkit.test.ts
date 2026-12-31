@@ -1,6 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import type { AutomationToolkit } from '@rasm/automation-tools/toolkit';
 import { Action } from '@rasm/macos-automation/action';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Array, Deferred, Effect, Fiber, Formatter, Option, Record, Ref, Result, Schema, Struct } from 'effect';
 import { FakeApplication } from '#/fake-application';
@@ -131,6 +132,29 @@ it.effect('returns the clipboard under the reference its locator takes in the ta
         const { call } = yield* targeted({ client: { pasteboard: () => Effect.succeed(pasteboard), intern: (request) => Ref.update(requests, Array.append(request)).pipe(Effect.as([44])) } });
         assert.deepStrictEqual<unknown>((yield* call('clipboard')).value, { clipboard: { ...Struct.pick(pasteboard, ['types', 'accessBehavior', 'content']), ref: 44 } });
         assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: instance.instance, locators: ['clipboard'] }]);
+    }),
+);
+
+it.effect.each([
+    { board: 'the same board', locator: pasteboard.locator, sent: [[{ _tag: 'press', at: 51, to: 'cobalt' }]], outcome: { proof: 'accepted', pasteboardPreparation: 41 } },
+    { board: 'another board', locator: 'find', sent: [], outcome: { $error: { _tag: 'AutomationError', reason: 'notOpen', values: [], message: 'reference 44 not open' } } },
+])('copies to the clipboard it printed only where a new session still has $board there, and reads no content to tell', ({ locator, sent, outcome }) =>
+    Effect.gen(function* () {
+        const replacement = Instance.Watched.make(Struct.assign(instance, { referenceScope: '00000000-0000-4000-8000-000000000043' }));
+        const [session, contents, requests] = yield* Effect.all([Ref.make({ watched: instance, ref: 44, locator: pasteboard.locator }), Ref.make<readonly boolean[]>([]), Ref.make<readonly unknown[]>([])]);
+        const { call, list } = yield* targeted({
+            client: {
+                watch: () => Effect.map(Ref.get(session), Struct.get('watched')),
+                pasteboard: ({ content }) => Effect.andThen(Ref.update(contents, Array.append(content)), Effect.map(Ref.get(session), (current) => ({ ...pasteboard, locator: current.locator }))),
+                intern: ({ locators }) => Effect.map(Ref.get(session), ({ ref }) => locators.map(() => ref)),
+                act: ({ steps }) => Ref.update(requests, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', pasteboardPreparation: 41 }))), state: instance.state, released: [] })),
+            },
+        });
+        yield* call('clipboard');
+        yield* Ref.set(session, { watched: replacement, ref: 51, locator });
+        yield* list([replacement]);
+        const { value } = yield* call('act', { steps: [{ at: 44, to: 'cobalt' }] });
+        assert.deepStrictEqual<unknown>([value['steps'], yield* Ref.get(requests), yield* Ref.get(contents)], [[{ index: 0, outcome }], sent, [true, false]]);
     }),
 );
 

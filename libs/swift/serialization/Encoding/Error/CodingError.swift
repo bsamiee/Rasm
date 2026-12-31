@@ -19,4 +19,13 @@ public import CasePaths
             default: .source(error)
             }
     }
+
+    package var originalError: any Error {
+        switch self {
+        case .decoding(let error): error
+        case .encoding(let error): error
+        case .source(let error): error
+        case .unexpectedByte, .oddLength, .prettyPrinted, .nullInMergePatch: self
+        }
+    }
 }

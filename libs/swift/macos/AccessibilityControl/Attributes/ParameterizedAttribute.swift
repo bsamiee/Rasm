@@ -2,8 +2,8 @@ public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 @unsafe @preconcurrency public import CoreFoundation
+internal import Encoding
 public import Foundation
-internal import Processes
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +16,9 @@ public struct ParameterizedAttribute<Input: Sendable, Value: Sendable>: Sendable
             _ input: Input, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
         ) async throws(AccessibilityError) -> Value {
             try await element.reading(priority: priority, call: attribute.call, timeout: timeout, file: file, line: line) { raw throws(AccessibilityError) in
-                try attribute.value(passing: input, reading: raw, on: element, requiringValue: true).required(or: .absent)
+                let reply = try raw.answer(to: attribute.name, passing: attribute.encode(input, element), call: attribute.call)
+                try reply.answer.check(call: attribute.call)
+                return try attribute.decode(reply.value.required(or: .missing), element)
             }
         }
     }
@@ -31,14 +33,8 @@ public struct ParameterizedAttribute<Input: Sendable, Value: Sendable>: Sendable
         decoding decode: @escaping @Sendable (AttributeValue<Element>) -> Value?
     ) {
         self.init(
-            name, call: call,
-            encoding: { input, element throws(AccessibilityError) in
-                try element.client.resolveHandles(in: encode(input)).accessibility.required(or: .init(.illegalArgument, process: element.process?.pid))
-            },
-            decoding: { value, element throws(AccessibilityError) in
-                let read = try AttributeValue.observe(value).requiredValue(process: element.process?.pid)
-                return try decode(element.client.bind(read)).required()
-            })
+            name, call: call, encoding: { input, element throws(AccessibilityError) in try element.client.resolveHandles(in: encode(input)).accessibility.required(or: .init(.illegalArgument)) },
+            decoding: { value, element throws(AccessibilityError) in try decode(element.client.bind(AttributeValue.observe(value).requiredValue())).required() })
     }
 
     public init(
@@ -46,49 +42,36 @@ public struct ParameterizedAttribute<Input: Sendable, Value: Sendable>: Sendable
         decoding decode: @escaping @Sendable (CFTypeRef, Element) throws(AccessibilityError) -> Value
     ) {
         (self.name, self.encode, self.decode) = (name, encode, decode)
-        self.call =
-            switch name {
-            case .selectTextWithCriteria, .scrollToShowDescendant: .action
-            default: call
-            }
+        self.call = [.selectTextWithCriteria, .scrollToShowDescendant].contains(name) ? .action : call
     }
 
     fileprivate init(indexOfChild name: NSAccessibility.ParameterizedAttribute) where Input == Element, Value == Int? {
         self.init(
             name, encoding: { child, receiver throws(AccessibilityError) in try child.handle(in: receiver.client, relativeTo: receiver).element },
-            decoding: { raw, receiver throws(AccessibilityError) in
-                let value = try AttributeValue.observe(raw).requiredValue(process: receiver.process?.pid)
-                return switch value.integer ?? value.real.flatMap(Int.init(exactly:)) {
-                case .some(-1): nil
-                default: try value.index.required()
-                }
+            decoding: { raw, _ throws(AccessibilityError) in
+                let value = try AttributeValue.observe(raw).requiredValue()
+                let position = value.integer ?? value.real.flatMap(Int.init(exactly:))
+                return position == -1 ? nil : try value.index.required()
             })
     }
 
-    package func value(passing input: Input, on target: Element) throws(AccessibilityError) -> Value? { try value(passing: input, reading: target.rawValue, on: target, requiringValue: false) }
+    package func value(passing input: Input, on target: Element) throws(AccessibilityError) -> Value? {
+        try target.rawValue.value(name, passing: encode(input, target), call: call).map { raw throws(AccessibilityError) in try decode(raw, target) }
+    }
 
     package func observation(passing input: Input, on target: Element, projecting project: @Sendable (Value) -> AttributeValue<Element>?) throws(AccessibilityError) -> AttributeObservation<Element> {
-        let (status, raw) = try target.rawValue.answer(to: name, passing: encode(input, target), call: call)
-        switch (status, raw) {
-        case (.success, nil): return .missing
-        case (.success, let value?) where CFGetTypeID(value) == CFNullGetTypeID(): return .null
-        case (.success, let value?) where CFGetTypeID(value) == AXValueGetTypeID() && AXValueGetType(unsafe unsafeDowncast(value, to: AXValue.self)) == .axError:
-            return switch AttributeValue.observe(value) {
-            case .refused(let answer): .refused(answer)
-            case .unanswered: .unanswered
-            default: .malformed
-            }
-        case (.success, let value?):
+        let reply = try target.rawValue.answer(to: name, passing: encode(input, target), call: call)
+        let isRefusal = reply.value.map { CFGetTypeID($0) == CFNullGetTypeID() || AXValue.decode($0).map(AXValueGetType) == .axError } ?? true
+        switch reply.value {
+        case let value? where reply.answer == .success && !isRefusal:
             do throws(AccessibilityError) { return try project(decode(value, target)).map(AttributeObservation.value) ?? .refused(.noValue) } catch where error.cause == .malformed {
                 return .malformed
             }
-        case (.cannotComplete, _): return .unanswered
-        case (let answer, _): return .refused(answer)
+        default:
+            let refusal = AttributeObservation(answer: reply.answer, raw: reply.value)
+            try AccessibilityError.require(call == .read || refusal != .unanswered, .unansweredMayHaveRun)
+            return refusal.compactMap { _ in nil }
         }
-    }
-
-    private func value(passing input: Input, reading raw: AXUIElement, on target: Element, requiringValue: Bool) throws(AccessibilityError) -> Value? {
-        try raw.projectedValue(name, passing: encode(input, target), call: call, requiringValue: requiringValue) { value throws(AccessibilityError) in .some(try decode(value, target)) }
     }
 }
 
@@ -139,33 +122,32 @@ extension Element {
     public func parameterizedAttribute(
         _ name: NSAccessibility.ParameterizedAttribute, call: AccessibilityCall = .read
     ) -> ParameterizedAttribute<AttributeValue<Element>, AttributeValue<Element>>.Binding { parameterizedAttribute(.init(name, call: call, encoding: { $0 }, decoding: { $0 })) }
+
+    // --- [COMMANDS]
+
+    public func scrollToShow(
+        _ descendant: Element, priority: AccessibilityClient.Priority = .high, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
+    ) async throws(AccessibilityError) {
+        try await reading(priority: priority, call: .action, timeout: timeout, file: file, line: line) { raw throws(AccessibilityError) in
+            try raw.perform(.scrollToShowDescendant, passing: descendant.handle(in: client, relativeTo: self).element)
+        }
+    }
+
+    public func selectText(
+        matching strings: [String], priority: AccessibilityClient.Priority = .high, timeout: Duration? = nil, file: StaticString = #fileID, line: UInt = #line
+    ) async throws(AccessibilityError) {
+        try await reading(priority: priority, call: .action, timeout: timeout, file: file, line: line) { raw throws(AccessibilityError) in
+            try AccessibilityError.require(raw.parameterizedAttributes().contains(.selectTextWithCriteria), .unsupported)
+            try raw.unprotected(call: .action) { () throws(AccessibilityError) in try raw.perform(.selectTextWithCriteria, passing: ["AXSelectTextSearchStrings": strings] as CFDictionary) }.required(
+                or: .unsupported)
+        }
+    }
 }
 
 extension AXUIElement {
-    func projectedValue<Value>(
-        _ name: NSAccessibility.ParameterizedAttribute, passing input: CFTypeRef, projecting project: (AttributeValue<AXElementHandle>) -> Value?
-    ) throws(AccessibilityError) -> Value? {
-        try projectedValue(name, passing: input, decoding: { raw throws(AccessibilityError) in try project(AttributeValue.observe(raw).requiredValue(process: process)) })
-    }
-
-    func projectedValue<Value>(
-        _ name: NSAccessibility.ParameterizedAttribute, passing input: CFTypeRef, call: AccessibilityCall = .read, requiringValue: Bool = false,
-        decoding decode: (CFTypeRef) throws(AccessibilityError) -> Value?
-    ) throws(AccessibilityError) -> Value? {
-        switch (try answer(to: name, passing: input, call: call), call, requiringValue) {
-        case ((.success, let value?), _, _): .some(try decode(value).required())
-        case ((.success, nil), _, _): throw .missing
-        case ((let status, _), .read, false) where status.isAbsent: nil
-        case ((let status, _), _, _): throw AccessibilityError(status, process: process, call: call)
-        }
+    fileprivate func perform(_ name: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AccessibilityError) {
+        try answer(to: name, passing: parameter, call: .action).answer.check(call: .action)
     }
 }
 
-extension AttributeValue {
-    fileprivate static func indexParameter(_ index: Int) -> Self {
-        switch index {
-        case 0..<NSNotFound: .integer(value: index)
-        default: .malformed
-        }
-    }
-}
+extension AttributeValue { fileprivate static func indexParameter(_ index: Int) -> Self { (0..<NSNotFound).contains(index) ? .integer(value: index) : .malformed } }

@@ -1,0 +1,223 @@
+public import CasePaths
+internal import MemberwiseInit
+internal import Pointer
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@CasePathable public enum SelectionState: Hashable, CaseIterable, Sendable {
+    case unselected
+    case mixed
+    case selected
+}
+
+@CasePathable public enum ExecutionState<Failure>: Sendable where Failure: Sendable {
+    case idle
+    case running(progress: Double? = nil)
+    case succeeded
+    case failed(Failure)
+}
+
+extension ExecutionState: Equatable where Failure: Equatable {}
+extension ExecutionState: Hashable where Failure: Hashable {}
+
+public enum ValidationStatus: Hashable, CaseIterable, Sendable {
+    case valid
+    case warning
+    case invalid
+}
+
+@MemberwiseInit(.public) public struct InteractionState<Failure: Sendable>: Sendable {
+    public var isEnabled: Bool = true
+    public var appearsActive: Bool = true
+    public var pointer: SurfaceInteraction.Phase = .idle
+    public var focus: FocusModality? = nil
+    public var selection: SelectionState = .unselected
+    public var execution: ExecutionState<Failure> = .idle
+    public var validation: ValidationStatus = .valid
+
+    public var controlState: ControlState {
+        let pointer: ControlState =
+            switch self.pointer {
+            case .idle: []
+            case .hovered: .hovered
+            case .pressed: [.hovered, .pressed]
+            case .dragging: [.hovered, .pressed, .dragged]
+            }
+        let selection: ControlState =
+            switch self.selection {
+            case .unselected: []
+            case .mixed: .mixed
+            case .selected: .selected
+            }
+        let execution: ControlState =
+            switch self.execution {
+            case .idle, .succeeded: []
+            case .running: .running
+            case .failed: .failed
+            }
+        let focus: ControlState = self.focus == .keyboard || self.focus == .accessibility ? .focused : []
+        return [pointer, focus, selection, execution, isEnabled ? [] : .disabled]
+    }
+}
+
+extension InteractionState {
+    fileprivate var outcome: InteractionState<Never?> {
+        let outcome: ExecutionState<Never?> =
+            switch execution {
+            case .idle: .idle
+            case .running(let progress): .running(progress: progress)
+            case .succeeded: .succeeded
+            case .failed: .failed(nil)
+            }
+        return InteractionState<Never?>(isEnabled: isEnabled, appearsActive: appearsActive, pointer: pointer, focus: focus, selection: selection, execution: outcome, validation: validation)
+    }
+}
+
+extension InteractionState: Equatable where Failure: Equatable {}
+extension InteractionState: Hashable where Failure: Hashable {}
+
+private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: ViewModifier {
+    let stated: InteractionState<Failure>
+    let pointerStyle: PointerStyle?
+    let dwell: HoverDwell
+    let isPressed: Bool?
+    let isDragging: Bool
+    let shape: Outline
+    let onStateChange: (@MainActor (InteractionState<Failure>) -> Void)?
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.suppressesPointerHover) private var isSuppressed
+    private var assistive = AssistiveFocus()
+    @State private var isHovered = false
+    @State private var sampledPress = false
+
+    func body(content: Content) -> some View {
+        let held: SurfaceInteraction.Phase =
+            switch (isEnabled, isDragging, isPressed ?? sampledPress) {
+            case (false, _, _), (true, false, false): .idle
+            case (true, true, _): .dragging
+            case (true, false, true): .pressed
+            }
+        let isPointed = isEnabled && !isSuppressed
+        let hover: @MainActor (Bool) -> Void = { isInside in $isHovered.commit(isInside) }
+        let press: @MainActor (Bool) -> Void = { isDown in $sampledPress.commit(isDown) }
+        let isRead = onStateChange != nil
+        var state = stated
+        (state.pointer, state.focus) = (isPointed && isHovered && held == .idle ? .hovered : held, assistive.modality(isFocused: false))
+        return assistive.observe(content).modifier(
+            SurfaceInteractionScope(shape: shape, phase: held, dwell: dwell, followsPress: isPressed == nil, onHover: isRead ? hover : nil, onPress: isRead && isPressed == nil ? press : nil)
+        ).pointerStyle(isPointed ? pointerStyle : nil).selectionCue(stated.selection == .selected, in: shape).background { [state] in
+            onStateChange.map { InteractionStateReporter(stated: state, report: $0).windowFocusScope() }
+        }
+    }
+}
+
+private struct InteractionStateReporter<Failure: Sendable>: View {
+    let stated: InteractionState<Failure>
+    let report: @MainActor (InteractionState<Failure>) -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.resolvedFocusModality) private var focusModality
+
+    var body: some View {
+        var state = stated
+        (state.isEnabled, state.appearsActive, state.focus) = (isEnabled, appearsActive, stated.focus ?? (isFocused ? focusModality : nil))
+        return Color.clear.onChange(of: state.outcome, initial: true) { [state] in report(state) }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct SurfaceInteractionDemand: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+private struct SurfaceInteractionScope<Outline: Shape>: ViewModifier {
+    let shape: Outline
+    let phase: SurfaceInteraction.Phase
+    let dwell: HoverDwell
+    let followsPress: Bool
+    let onHover: (@MainActor (Bool) -> Void)?
+    var onPress: (@MainActor (Bool) -> Void)? = nil
+
+    @State private var channel: SurfaceInteractionChannel?
+
+    func body(content: Content) -> some View {
+        let hover: @MainActor (Bool, Bool) -> Void = { _, isHovered in onHover?(isHovered) }
+        content.modifier(HoverIntent(outline: shape, target: true, dwell: { dwell }, action: onHover == nil ? nil : hover)).modifier(
+            PointerSampling(outline: shape, space: .local, channel: channel, isEnabled: channel != nil || onPress != nil, followsPress: followsPress) { sample in
+                onPress?(sample.pressedButtons.contains(MouseButton.left))
+            }
+        ).transformEnvironment(\.surfaceInteractionChannel) { inherited in inherited = channel ?? inherited }.onPreferenceChange(SurfaceInteractionDemand.self) { isDemanded in
+            channel = isDemanded ? channel ?? SurfaceInteractionChannel(initial: SurfaceInteraction(phase: phase)) : nil
+        }.transformPreference(SurfaceInteractionDemand.self) { isDemanded in isDemanded = false }.onChange(of: phase) { _, held in
+            channel?.update(SurfaceInteraction(phase: held, normalizedLocation: channel?.current.normalizedLocation ?? .zero, velocity: channel?.current.velocity ?? .zero))
+        }
+    }
+}
+
+public enum SelectionCueProminence: Equatable, Hashable, Sendable {
+    case automatic
+    case always
+}
+
+private struct SelectionCue<Outline: View>: View {
+    let prominence: SelectionCueProminence
+    let outline: @MainActor (AdaptiveColor, CGFloat) -> Outline
+
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.focusRingWidth) private var focusRingWidth
+    @Environment(\.theme.colors) private var colors
+
+    var body: some View {
+        (prominence == .always || differentiateWithoutColor ? appearsActive ? colors.accent : colors.muted : nil).map { color in
+            outline(color, focusRingWidth).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    public func interactiveControl<Failure: Sendable>(
+        execution: ExecutionState<Failure>, selection: SelectionState = .unselected, validation: ValidationStatus = .valid, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate,
+        isPressed: Bool? = nil, isDragging: Bool = false, in shape: some Shape = RoundedRectangle(cornerRadius: CornerRadii.regular.control),
+        onStateChange: (@MainActor (InteractionState<Failure>) -> Void)? = nil
+    ) -> some View {
+        modifier(
+            InteractiveControlModifier(
+                stated: InteractionState(selection: selection, execution: execution, validation: validation), pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging,
+                shape: shape, onStateChange: onStateChange))
+    }
+
+    public func interactiveControl(
+        selection: SelectionState = .unselected, validation: ValidationStatus = .valid, pointerStyle: PointerStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil,
+        isDragging: Bool = false, in shape: some Shape = RoundedRectangle(cornerRadius: CornerRadii.regular.control), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
+    ) -> some View {
+        interactiveControl(
+            execution: ExecutionState<Never>.idle, selection: selection, validation: validation, pointerStyle: pointerStyle, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape,
+            onStateChange: onStateChange)
+    }
+
+    public func surfaceInteractionScope(
+        in shape: some Shape = Rectangle(), phase: SurfaceInteraction.Phase = .idle, followsPress: Bool = true, dwell: HoverDwell = .immediate, onHover: (@MainActor (Bool) -> Void)? = nil
+    ) -> some View { modifier(SurfaceInteractionScope(shape: shape, phase: phase, dwell: dwell, followsPress: followsPress, onHover: onHover)) }
+
+    public func surfaceInteractionDemand(_ isDemanded: Bool = true) -> some View { preference(key: SurfaceInteractionDemand.self, value: isDemanded) }
+
+    public func selectionCue<S: InsettableShape>(_ isSelected: Bool, in shape: S, prominence: SelectionCueProminence = .automatic) -> some View {
+        selectionCue(isSelected, prominence) { color, width in shape.strokeBorder(color, lineWidth: width) }
+    }
+
+    public func selectionCue<S: Shape>(_ isSelected: Bool, in shape: S, prominence: SelectionCueProminence = .automatic) -> some View {
+        selectionCue(isSelected, prominence) { color, width in shape.stroke(color, lineWidth: width) }
+    }
+
+    private func selectionCue<Outline: View>(_ isSelected: Bool, _ prominence: SelectionCueProminence, outline: @escaping @MainActor (AdaptiveColor, CGFloat) -> Outline) -> some View {
+        overlay { isSelected ? SelectionCue(prominence: prominence, outline: outline) : nil }.accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}

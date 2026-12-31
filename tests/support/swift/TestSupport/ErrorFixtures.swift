@@ -1,6 +1,14 @@
+package import Concurrency
 package import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+package struct Refusal: CancellableError, Equatable {
+    package static let cancelled = Self("cancelled")
+    package let operation: String
+
+    package init(_ operation: String = "work") { self.operation = operation }
+}
 
 package struct ChainedError: CustomNSError, LocalizedError {
     package let errorDescription: String?

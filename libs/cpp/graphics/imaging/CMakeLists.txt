@@ -4,11 +4,6 @@ project(rasm-imaging VERSION 0.1.0 DESCRIPTION "Grade, filter, composite, warp a
 
 file(GLOB_RECURSE plans CONFIGURE_DEPENDS "*.cpp")
 add_library(${PROJECT_NAME} STATIC ${plans})
-if(APPLE)
-    set_source_files_properties(pixel_format.h PROPERTIES LANGUAGE OBJC)
-    target_sources(${PROJECT_NAME} PRIVATE pixel_format.m)
-    target_frameworks(${PROJECT_NAME} PRIVATE Metal Foundation)
-endif()
 target_interface(${PROJECT_NAME})
 target_limits(${PROJECT_NAME})
 target_presets(${PROJECT_NAME})

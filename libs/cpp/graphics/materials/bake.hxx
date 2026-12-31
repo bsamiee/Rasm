@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "bake.h"
+#include "design.hxx"
 #include "graphics/materials/baking/delivery.hxx"
 #include "graphics/materials/baking/domain.hxx"
 #include "graphics/materials/baking/seams.hxx"
@@ -25,6 +27,7 @@
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
 #include "library.hxx"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 
@@ -71,7 +74,8 @@ struct Formation {
 
     MEANING("Fields, guides and what lies on the domain before the first stage, where they are not there yet") auto laying_tasks() -> std::vector<Task>;
 
-    MEANING("Runs the tasks added so far, in batches the size of a few tiles") auto run(Progress progress) const -> std::expected<void, scheduling::Failure>;
+    MEANING("Runs the tasks added so far, in batches the size of a few tiles. Their commands keep the program, and the other one the tasks read") auto run(
+        Progress progress, std::shared_ptr<const Program> other = {}) const -> std::expected<void, scheduling::Failure>;
 
     auto change(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> Unchanged;
 
@@ -86,9 +90,22 @@ struct Memory_plan {
     double kept{};
 };
 
+struct MEANING("What an instance makes of a program, resolved before anything is compiled for it") Instanced {
+    std::shared_ptr<const Program> program;
+    material_instance stated MEANING("Lent for one call");
+    std::vector<id<MTLTexture>> images MEANING("Its pictures in the order of the graph"){};
+    std::optional<Built> composed MEANING("Graph with the records it gives, absent where it gives none"){};
+
+    MEANING("Whether the same program made this one of an instance that gives records as well, or none as well") auto repeats(const Program& earlier) const -> bool;
+
+    auto made() && -> std::expected<std::shared_ptr<const Program>, scheduling::Failure>;
+};
+
 class Bake : public Formation {
 public:
     Bake(Recorder& into, std::shared_ptr<const Program> stated, Domain over, Environment around, double bytes, bool crosses = true);
+
+    static auto make(std::shared_ptr<const Program> stated, Domain over, Environment around, float memory, scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake>, scheduling::Failure>;
 
     static auto create(const material_program& program,
         std::optional<const material_instance&> instance,
@@ -99,6 +116,9 @@ public:
 
     auto edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> around = std::nullopt)
         -> std::expected<void, scheduling::Failure>;
+
+    MEANING("Goes on with a compiled program, and with surroundings measured anew where given") auto take(
+        std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around = std::nullopt) -> std::expected<void, scheduling::Failure>;
 
     auto measure(std::uint64_t rows, Progress progress = {}) -> std::expected<std::optional<material_measure>, scheduling::Failure>;
 
@@ -136,14 +156,17 @@ private:
     auto planned(double budget, std::uint32_t reduction) const -> Memory_plan;
     auto fit(std::uint32_t reduction, double beside) -> void;
 
+    MEANING("Prices the whole domain again with all the memory it may hold") auto refitted() -> std::expected<void, scheduling::Failure>;
+
     MEANING("Keeps the tiles of a window for the next call, as many as the plan leaves room for") auto keep(const Window& window, std::uint32_t reduction, Texels part, std::uint32_t side) -> void;
     auto begin(const Output& wanted) -> std::expected<void, scheduling::Failure>;
-    auto advance(Progress progress) -> std::expected<void, scheduling::Failure>;
+    auto advance(Progress progress, std::shared_ptr<const Program> other = {}) -> std::expected<void, scheduling::Failure>;
 
     MEANING("Ends the window and all work it shares with its overviews") auto abandon(bool discard = false) -> void;
     auto undone(const scheduling::Failure& cause) -> std::expected<void, scheduling::Failure>;
 
     double budget_;
+    std::vector<id<MTLTexture>> displaced_ MEANING("Pictures the instance replaced, which a comparison must not write over"){};
     Memory_plan plan_{};
     std::optional<Output> request_{};
     std::unique_ptr<Bake> overview_{};
@@ -156,7 +179,7 @@ private:
 
 auto owner_of(std::optional<const material_instance&> instance) -> Host_object;
 
-auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, scheduling::Failure>;
+auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<Instanced, scheduling::Failure>;
 
 auto holds_guide(const Definition& definition) -> bool;
 

@@ -5,32 +5,6 @@ internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
-    case horizontal
-    case vertical
-
-    public var opposite: Self {
-        switch self {
-        case .horizontal: .vertical
-        case .vertical: .horizontal
-        }
-    }
-
-    package var lanes: (length: KeyPath<CGSize, CGFloat>, center: KeyPath<CGRect, CGFloat>, edges: (near: Direction, far: Direction)) {
-        switch self {
-        case .horizontal: (\.width, \.midX, (.left, .right))
-        case .vertical: (\.height, \.midY, (.up, .down))
-        }
-    }
-
-    fileprivate func point(_ value: CGFloat) -> CGPoint {
-        switch self {
-        case .horizontal: CGPoint(x: value, y: 0)
-        case .vertical: CGPoint(x: 0, y: value)
-        }
-    }
-}
-
 @MemberwiseInit(.public) public struct CustomPlacement: Hashable, Codable, Sendable {
     public enum Anchor: String, Hashable, Codable, Sendable, CaseIterable {
         case topLeading
@@ -166,6 +140,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
         let centerGap = padding.skipInnerGapForCentering ? 0 : gap
         let placed: Self? =
             switch action {
+            case _ where !workArea.isFiniteNonEmpty: nil
             case .region(let unit):
                 Self(
                     frame: PaddingInsets(
@@ -178,7 +153,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
                 Self(CGSize(width: min(workArea.width * ratio, maximum.width), height: min(workArea.height * ratio, maximum.height)), at: .center, in: workArea, centerGap: centerGap)
             case .maximizeAxis(let axis):
                 current.map { current in
-                    let frame = current.spanning(max(1, workArea.size[keyPath: axis.lanes.length] - gap), along: axis, centeredOn: workArea[keyPath: axis.lanes.center])
+                    let frame = current.spanning(max(1, workArea.size[keyPath: axis.length] - gap), along: axis, centeredOn: workArea[keyPath: axis.center])
                     return Self(frame: frame.clamped(to: workArea), bounds: workArea, alignment: axis.point(0.5))
                 }
             case .move(let delta): latest.map { latest in Self(frame: latest.offsetBy(dx: delta.dx, dy: delta.dy).clamped(to: workArea), bounds: workArea) }
@@ -190,7 +165,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
                 }
             case .adjustSize(let axis, let delta, let pin):
                 latest.map { latest in
-                    let (near, far) = axis.lanes.edges
+                    let (near, far) = axis.edges
                     let alignment = Self.pinnedAlignment(of: latest, along: axis, in: workArea, threshold: pin)
                     let grown = { (edge: Direction) in Self.resized(latest, edges: [edge], delta: edge.displacement(delta), pin: pin, minimum: minimumSize, in: workArea) }
                     let frame =
@@ -212,7 +187,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
             case .fill(let obstacles): Self.largestEmptyRect(in: workArea, avoiding: obstacles, gap: gap, minimum: minimumSize).map { frame in Self(frame: frame, bounds: workArea) }
             }
         switch placed {
-        case let placed? where placed.frame.isFiniteNonEmpty && workArea.isFiniteNonEmpty: self = placed
+        case let placed? where placed.frame.isFiniteNonEmpty: self = placed
         case .some, nil: return nil
         }
     }
@@ -221,38 +196,6 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
         _ action: WindowAction, on display: Display, current: CGRect? = nil, initial: CGRect? = nil, lastApplied: CGRect? = nil, padding: PaddingPolicy = PaddingPolicy(),
         minimumSize: CGSize = CGSize(width: 100, height: 100)
     ) { self.init(action, in: display.paddedBounds(using: padding), current: current, initial: initial, lastApplied: lastApplied, padding: padding, minimumSize: minimumSize) }
-
-    private static func largestEmptyRect(in bounds: CGRect, avoiding obstacles: [CGRect], gap: Double, minimum: CGSize) -> CGRect? {
-        let clipped = obstacles.filter(\.isFiniteNonEmpty).map { obstacle in obstacle.insetBy(dx: -gap, dy: -gap).intersection(bounds) }.filter(\.isFiniteNonEmpty)
-        let xs = Set([bounds.minX, bounds.maxX] + clipped.flatMap { rect in [rect.minX, rect.maxX] }).sorted()
-        let ys = Set([bounds.minY, bounds.maxY] + clipped.flatMap { rect in [rect.minY, rect.maxY] }).sorted()
-        let events = Dictionary(
-            grouping: clipped.flatMap { rect in
-                let start = xs.partitioningIndex { x in x >= rect.minX }
-                let end = xs.partitioningIndex { x in x >= rect.maxX }
-                return [(y: rect.minY, start: start, end: end, change: 1), (y: rect.maxY, start: start, end: end, change: -1)]
-            }, by: \.y)
-        let rank = { (rect: CGRect) in (rect.width * rect.height, -rect.minX, -rect.maxX, -rect.minY, -rect.maxY) }
-        return ys.adjacentPairs().reduce(into: (coverage: Array(repeating: 0, count: xs.count), tops: Array(repeating: bounds.minY, count: xs.count - 1), best: CGRect?.none)) { state, row in
-            let (top, bottom) = row
-            events[top]?.forEach { event in
-                state.coverage[event.start] += event.change
-                state.coverage[event.end] -= event.change
-            }
-            state.tops = zip(state.tops, state.coverage.dropLast().reductions(+)).map { previous, covering in covering == 0 ? previous : bottom }
-            state.best =
-                chain(state.tops, CollectionOfOne(bottom)).enumerated().reduce(into: (stack: [(start: Int, top: CGFloat)](), best: state.best)) {
-                    (sweep: inout (stack: [(start: Int, top: CGFloat)], best: CGRect?), bar: (offset: Int, element: CGFloat)) in
-                    let cut = sweep.stack.partitioningIndex { prior in prior.top < bar.element }
-                    let start = sweep.stack[cut...].first?.start ?? bar.offset
-                    sweep.best = sweep.stack[cut...].reduce(sweep.best) { (best: CGRect?, prior: (start: Int, top: CGFloat)) -> CGRect? in
-                        let candidate = CGRect(x: xs[prior.start], y: prior.top, width: xs[bar.offset] - xs[prior.start], height: bottom - prior.top)
-                        return candidate.width >= minimum.width && candidate.height >= minimum.height ? best.map { best in rank(best) < rank(candidate) ? candidate : best } ?? candidate : best
-                    }
-                    sweep.stack.replaceSubrange(cut..., with: CollectionOfOne((start: start, top: bar.element)))
-                }.best
-        }.best
-    }
 
     public func frame(accepting size: CGSize) -> CGRect? {
         let point = point ?? CGPoint(x: frame.minX + frame.width * alignment.x, y: frame.minY + frame.height * alignment.y)
@@ -264,11 +207,50 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
         }
     }
 
+    // --- [FREE_SPACE]
+
+    private static func largestEmptyRect(in bounds: CGRect, avoiding obstacles: [CGRect], gap: Double, minimum: CGSize) -> CGRect? {
+        let clipped = obstacles.filter(\.isFiniteNonEmpty).map { obstacle in obstacle.insetBy(dx: -gap, dy: -gap).intersection(bounds) }.filter(\.isFiniteNonEmpty)
+        let xs = Set([bounds.minX, bounds.maxX] + clipped.flatMap { rect in [rect.minX, rect.maxX] }).sorted()
+        let ys = Set([bounds.minY, bounds.maxY] + clipped.flatMap { rect in [rect.minY, rect.maxY] }).sorted()
+        let events = Dictionary(
+            grouping: clipped.flatMap { rect in
+                let (start, end) = (xs.partitioningIndex { x in x >= rect.minX }, xs.partitioningIndex { x in x >= rect.maxX })
+                return [(y: rect.minY, start: start, end: end, change: 1), (y: rect.maxY, start: start, end: end, change: -1)]
+            }, by: \.y)
+        let rank = { (rect: CGRect) in (rect.width * rect.height, -rect.minX, -rect.maxX, -rect.minY, -rect.maxY) }
+        var (coverage, tops) = (Array(repeating: 0, count: xs.count), Array(repeating: bounds.minY, count: xs.count - 1))
+        var (bars, best): ([(start: Int, top: CGFloat)], CGRect?) = ([], nil)
+        func close(at column: Int, below top: CGFloat, to bottom: CGFloat) {
+            let closed = bars.suffix { bar in bar.top <= top }.reduce((best: best, start: column, count: 0)) { closed, bar in
+                let candidate = CGRect(x: xs[bar.start], y: bar.top, width: xs[column] - xs[bar.start], height: bottom - bar.top)
+                let fits = candidate.height > 0 && candidate.width >= minimum.width && candidate.height >= minimum.height
+                return (fits && (closed.best.map { best in rank(best) < rank(candidate) } ?? true) ? candidate : closed.best, min(closed.start, bar.start), closed.count + 1)
+            }
+            bars.removeLast(closed.count)
+            bars.append((closed.start, top))
+            best = closed.best
+        }
+        ys.adjacentPairs().forEach { top, bottom in
+            events[top]?.forEach { event in
+                coverage[event.start] += event.change
+                coverage[event.end] -= event.change
+            }
+            zip(tops.indices, coverage.dropLast().lazy.reductions(+)).forEach { column, covering in
+                tops[column] = covering == 0 ? tops[column] : bottom
+                close(at: column, below: tops[column], to: bottom)
+            }
+            close(at: tops.endIndex, below: bottom, to: bottom)
+            bars.removeAll(keepingCapacity: true)
+        }
+        return best
+    }
+
     // --- [RESIZING]
 
     private static func resized(_ rect: CGRect, edges: Set<Direction>, delta: CGVector, pin: Double, minimum: CGSize, in bounds: CGRect) -> CGRect {
         let span = { (axis: LayoutAxis, delta: CGFloat, minimum: CGFloat) -> (origin: CGFloat, length: CGFloat) in
-            let (near, far) = axis.lanes.edges
+            let (near, far) = axis.edges
             let (lower, upper) = (bounds[keyPath: near.coordinate], bounds[keyPath: far.coordinate])
             let least = min(max(1, minimum), upper - lower)
             let moved = { (edge: Direction, limit: CGFloat) -> CGFloat in
@@ -291,15 +273,14 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
 
     private static func rescaled(_ rect: CGRect, along axes: Set<LayoutAxis>, minimum: CGSize, in bounds: CGRect, _ length: (CGFloat) -> CGFloat) -> CGRect {
         axes.reduce(rect) { (rect: CGRect, axis: LayoutAxis) -> CGRect in
-            let lanes = axis.lanes
-            return rect.spanning(
-                min(bounds.size[keyPath: lanes.length], max(minimum[keyPath: lanes.length], length(rect.size[keyPath: lanes.length]))), along: axis, centeredOn: rect[keyPath: lanes.center])
+            rect.spanning(
+                min(bounds.size[keyPath: axis.length], max(minimum[keyPath: axis.length], length(rect.size[keyPath: axis.length]))), along: axis, centeredOn: rect[keyPath: axis.center])
         }.clamped(to: bounds)
     }
 
     private static func pinnedAlignment(of rect: CGRect, along axis: LayoutAxis, in bounds: CGRect, threshold: Double) -> CGFloat {
         let pinned = { (edge: Direction) in abs(rect[keyPath: edge.coordinate] - bounds[keyPath: edge.coordinate]) <= threshold }
-        return switch (pinned(axis.lanes.edges.near), pinned(axis.lanes.edges.far)) {
+        return switch (pinned(axis.edges.near), pinned(axis.edges.far)) {
         case (true, false): 0
         case (false, true): 1
         case (true, true), (false, false): 0.5

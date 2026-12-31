@@ -17,16 +17,19 @@ extension Task where Success == Never, Failure == Never {
 
     public static func withDeadline<Value: Sendable, E: Error, C: Clock>(
         in limit: C.Duration, clock: C = SuspendingClock(), _ work: @escaping @Sendable () async throws(E) -> Value
+    ) async throws(E) -> Value? { try await withDeadline(at: clock.now.advanced(by: limit), clock: clock, work) }
+
+    public static func withDeadline<Value: Sendable, E: Error, C: Clock>(
+        at deadline: C.Instant, clock: C, _ work: @escaping @Sendable () async throws(E) -> Value
     ) async throws(E) -> Value? {
-        switch limit {
-        case ...C.Duration.zero: return nil
-        default:
-            let deadline = clock.now.advanced(by: limit)
-            return try await race(
+        try await clock.now >= deadline
+            ? nil
+            : race(
                 { () async throws(E) -> Value? in
-                    let outcome = await Result(catching: work)
-                    return clock.now < deadline ? try outcome.get() : nil
+                    let outcome = clock.now < deadline ? await Result(catching: work) : nil
+                    return clock.now < deadline ? try outcome?.get() : nil
                 }, against: { (try? await clock.sleep(until: deadline, tolerance: nil)).map { _ in .success(nil) } })
-        }
     }
+
+    package static func waitForCancellation() async throws(CancellationError) -> Never { try await Deferred<Never, Never>().value() }
 }

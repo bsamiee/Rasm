@@ -27,11 +27,11 @@ public sealed record PictureAppearance {
     internal imaging_appearance_measurement Measurement {
         get {
             imaging_appearance_color[] colors = [.. Palette.Colors.Map(static color => new imaging_appearance_color { lab = color.Oklab, share = color.Share })];
+            imaging_appearance_color[] held = colors.Length > imaging_appearance_most_colors ? Gathered(colors) : colors;
+            imaging_appearance_octave[] octaves = Texture.Map(static texture => texture.Octaves.ToArray()).IfNone([]);
             return new imaging_appearance_measurement {
-                colors = colors.Length > imaging_appearance_most_colors ? Gathered(colors) : colors,
-                octaves = Texture.Map(static texture => texture.Octaves.ToArray()).IfNone([]),
-                color_count = (uint)int.Min(colors.Length, imaging_appearance_most_colors),
-                octave_count = (uint)Texture.Map(static texture => texture.Octaves.Count).IfNone(0),
+                colors = held, color_count = (uint)held.Length,
+                octaves = octaves, octave_count = (uint)octaves.Length,
                 finest = Texture.Map(static texture => texture.Finest).IfNone(1f),
                 width = (float)Width.Map(static width => (double)width.Meters).IfNone(0d),
             };

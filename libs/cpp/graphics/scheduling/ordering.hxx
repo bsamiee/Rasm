@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iterator>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -74,7 +75,7 @@ inline auto ranked(Plan& plan, Resource starts, std::uint32_t capacity, const Gr
 
 // --- [SUMS]
 
-inline auto summed(Plan& plan, Resource values, std::uint32_t capacity, Resource count = Resource::none, Resource into = Resource::none) -> Resource {
+inline auto summed(Plan& plan, Resource values, std::uint32_t capacity, Resource count = Resource::none, std::optional<scheduling_resource> sums = {}) -> Resource {
     const auto groups = grouped(plan, capacity, scheduling_sum_block, count);
     const auto carried = [&] {
         const auto totals =
@@ -82,12 +83,9 @@ inline auto summed(Plan& plan, Resource values, std::uint32_t capacity, Resource
         return summed(plan, totals, groups.most, groups.counted);
     };
     const auto carries = groups.most > 1U ? carried() : plan.scratch(buffer<std::uint32_t>(1U, true));
-    const auto sums = into == Resource::none ? values : into;
-    plan.update(groups.over({.function = "scheduling_sum_scan", .cut = scheduling_axis_flags_x}),
-        sums,
-        counting({.resources = {values, carries}, .reach = {Reach{}}}, capacity, count),
-        scheduling_access_written);
-    return sums;
+    return plan.run(groups.over({.function = "scheduling_sum_scan", .cut = scheduling_axis_flags_x}),
+        sums.value_or(counts(capacity)),
+        counting({.resources = {values, carries}, .reach = {Reach{}}}, capacity, count));
 }
 
 inline auto kept(Plan& plan, Resource sums, std::uint32_t capacity, Resource count = Resource::none) -> Resource {

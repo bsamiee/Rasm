@@ -1,12 +1,38 @@
 internal import AccessibilityControl
 internal import Algorithms
 public import AppKit
-internal import CasePaths
+public import CasePaths
 internal import Encoding
-internal import Foundation
+public import Foundation
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+@CasePathable @dynamicMemberLookup public enum ElementReference: Codable, Hashable, Sendable {
+    public struct Slot: Codable, Hashable, Sendable {
+        let session: UUID
+        let slot: Int
+    }
+
+    case control(Int)
+    case bound(Slot)
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let value = try decoder.singleValueContainer()
+        self =
+            switch try value.decodeIfMatching(Int.self) {
+            case let number?: .control(number)
+            case nil: .bound(try value.decode(Slot.self))
+            }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        switch self {
+        case .control(let number): try number.encode(to: encoder)
+        case .bound(let slot): try slot.encode(to: encoder)
+        }
+    }
+}
 
 public struct Locator: Codable, Hashable, Sendable {
     public enum Selector: Sendable {
@@ -151,6 +177,10 @@ public struct Locator: Codable, Hashable, Sendable {
     }
 
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
+
+    func nearest(in containers: some Sequence<Container>) -> Container? {
+        containers.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
+    }
 
     public func text() throws(AutomationError) -> String { try AutomationError.catching { String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self) } }
 

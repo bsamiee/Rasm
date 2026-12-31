@@ -1,436 +1,149 @@
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
-import Concurrency
+internal import CasePathsCore
+internal import Concurrency
 @unsafe @preconcurrency package import CoreFoundation
-import Darwin
-import Dispatch
-import Foundation
-import OrderedCollections
-package import Processes
-import Synchronization
+internal import Encoding
+internal import Foundation
+internal import OrderedCollections
+internal import Synchronization
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct ObservationOptions: Sendable {
+    let worker: ProcessRequests
+    var element: AXUIElement?
+    var owner: ProcessRequests?
+    var timeout: Duration?
+    var runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)?
+    let start: ContinuousClock.Instant
+}
+
 package final class AXObserverSession: Sendable {
-    private struct Target: Hashable, Sendable {
-        let element: AXUIElement
-        let name: NSAccessibility.Notification
-    }
-
-    private struct Registration: Sendable {
-        enum Phase: Equatable, Sendable {
-            case unconfirmed
-            case registered
-            case retiring(UUID)
-        }
-
-        let generation: UUID
-        let callback: CallbackRegistry<@Sendable (AXUIElement, CFString, CFDictionary) -> Void>.Registration
-        var subscribers: [UUID: UUID]
-        var phase = Phase.unconfirmed
-    }
-
     private struct State: Sendable {
-        var handlers: [UUID: @Sendable (ElementNotification<AXElementHandle>) -> Void] = [:]
-        var targets: [Target: Registration] = [:]
-
-        mutating func unsubscribe(_ id: UUID, from target: Target) -> (answer: AXError, retired: Registration?) {
-            switch targets[target]?.subscribers.removeValue(forKey: id) {
-            case .some where targets[target]?.subscribers.isEmpty == true:
-                targets[target]?.phase = .retiring(id)
-                return (.success, targets[target])
-            case .some: return (.success, nil)
-            case nil where targets[target]?.phase == .retiring(id): return (.success, targets[target])
-            case nil: return (.notificationNotRegistered, nil)
-            }
-        }
-    }
-
-    private final class SharedObserver: Sendable {
-        private static let callbacks = CallbackRegistry<@Sendable (AXUIElement, CFString, CFDictionary) -> Void>()
-        private static let callback: AXObserverCallbackWithInfo = { _, element, notification, info, context in
-            autoreleasepool { () -> Void in unsafe SharedObserver.callbacks[context]?(element, notification, info) }
-        }
-
-        private let observer: AXObserver
-        private let source: RunLoopSource
-        private let process: ProcessInstance
-        private let retirement: ProcessRequests
-        let queue: DispatchSerialQueue
-        private let registrationQueueKey = DispatchSpecificKey<Void>()
-        private let state = Mutex(State())
-
-        init(process: ProcessInstance, runLoop: CFRunLoop, mode: CFRunLoopMode) throws(AccessibilityError) {
-            let created: (AXError, AXObserver?) = written(nil) { observer in unsafe AXObserverCreateWithInfoCallback(process.pid, Self.callback, &observer) }
-            observer =
-                switch created {
-                case (.success, let observer?): observer
-                case (.success, nil): throw .malformed
-                case (let answer, _): throw .init(answer, process: process.pid)
-                }
-            self.process = process
-            retirement = ProcessRequests(pid: process.pid, identity: process)
-            let target: DispatchQueue? =
-                switch process.pid {
-                case getpid(): .main
-                default: nil
-                }
-            queue = DispatchSerialQueue(label: String(reflecting: Self.self), qos: .userInitiated, target: target)
-            source = RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: runLoop, mode: mode)
-            queue.setSpecific(key: registrationQueueKey, value: ())
-        }
-
-        // --- [DELIVERY]
-
-        private func emit(_ element: AXUIElement, name: CFString, info: CFDictionary, registered target: Target, generation: UUID) {
-            let recipients: [UUID: UUID] = state.withLock { state in
-                switch state.targets[target] {
-                case let registration? where registration.generation == generation: registration.subscribers
-                default: [:]
-                }
-            }
-            lazy var notice = ElementNotification(element, name: name, info: info, target: target.element)
-            let exited = process.hasExited
-            recipients.forEach { id, ticket in
-                let handler: (@Sendable (ElementNotification<AXElementHandle>) -> Void)? = state.withLock { state in
-                    switch state.targets[target]?.subscribers[id] {
-                    case ticket? where !exited: state.handlers[id]
-                    default: nil
-                    }
-                }
-                handler?(notice)
-            }
-        }
-
-        func subscribe(_ id: UUID, handler: @escaping @Sendable (ElementNotification<AXElementHandle>) -> Void) { state.withLock { $0.handlers[id] = handler } }
-
-        // --- [REGISTRATION]
-
-        func register(_ target: Target, for id: UUID) -> AXError {
-            @Sendable func watch() -> AXError { add(target, for: id, call: .read) }
-            let unavailable = Task.isCancelled || DispatchQueue.getSpecific(key: registrationQueueKey) != nil
-            return switch (unavailable, process.pid, Thread.isMainThread) {
-            case (true, _, _): .cannotComplete
-            case (false, getpid(), true): watch()
-            default: queue.sync(execute: watch)
-            }
-        }
-
-        func change(
-            _ names: OrderedSet<NSAccessibility.Notification>, adding additions: Set<NSAccessibility.Notification>, on element: AXUIElement, for id: UUID
-        ) -> [NSAccessibility.Notification: AXError] {
-            Dictionary(
-                uniqueKeysWithValues: names.map { name in
-                    let target = Target(element: element, name: name)
-                    let answer: AXError =
-                        switch (Task.isCancelled, additions.contains(name)) {
-                        case (true, _): .cannotComplete
-                        case (false, true): add(target, for: id, call: .action)
-                        case (false, false): remove(target, for: id)
-                        }
-                    return (name, answer)
-                })
-        }
-
-        private func registration(for target: Target, deliveringTo id: UUID) -> (AXError, Registration?) {
-            state.withLock { state in
-                switch (state.handlers[id], state.targets[target]) {
-                case (nil, _): return (.invalidUIElementObserver, nil)
-                case (_, let registered?) where !registered.subscribers.isEmpty:
-                    let existing = registered.subscribers[id]
-                    state.targets[target]?.subscribers[id] = existing ?? UUID()
-                    switch (registered.phase, existing) {
-                    case (.registered, nil): return (.success, nil)
-                    case (.registered, .some): return (.notificationAlreadyRegistered, nil)
-                    default: return (.success, registered)
-                    }
-                default:
-                    let generation = UUID()
-                    let callback = Self.callbacks.register { [weak self] element, name, info in self?.emit(element, name: name, info: info, registered: target, generation: generation) }
-                    let registered = Registration(generation: generation, callback: callback, subscribers: [id: UUID()])
-                    state.targets[target] = registered
-                    return (.success, registered)
-                }
-            }
-        }
-
-        private func add(_ target: Target, for id: UUID, call: AccessibilityCall) -> AXError {
-            let (status, registered): (AXError, Registration?) =
-                switch process.hasExited {
-                case true: (.invalidUIElementObserver, nil)
-                case false where (target.element.actualProcess ?? target.element.process) != process.pid: (.invalidUIElement, nil)
-                case false: registration(for: target, deliveringTo: id)
-                }
-            switch registered {
-            case nil: return status
-            case let registered?:
-                let native = install(target, using: registered, call: call)
-                let exited = process.hasExited
-                return state.withLock { state in
-                    switch state.targets[target] {
-                    case let current? where current.generation == registered.generation && !current.subscribers.isEmpty && !exited:
-                        switch native {
-                        case .success: state.targets[target]?.phase = .registered
-                        case .cannotComplete: break
-                        case _ where current.subscribers.count == 1 && current.subscribers[id] != nil: state.targets[target] = nil
-                        default: state.targets[target]?.subscribers[id] = nil
-                        }
-                        return current.subscribers[id].map { _ in native } ?? .invalidUIElementObserver
-                    default: return .invalidUIElementObserver
-                    }
-                }
-            }
-        }
-
-        private func install(_ target: Target, using registered: Registration, call: AccessibilityCall) -> AXError {
-            let name = target.name.rawValue as CFString
-            func register() -> AXError { send(to: target, call: call) { unsafe AXObserverAddNotification(observer, target.element, name, registered.callback.context) } }
-            return switch register() {
-            case .notificationAlreadyRegistered:
-                switch unregister(target, call: call) {
-                case let removal where removal.confirmsNotificationRemoval:
-                    switch register() {
-                    case .notificationAlreadyRegistered: .cannotComplete
-                    case let answer: answer
-                    }
-                case let error: error
-                }
-            case let answer: answer
-            }
-        }
-
-        // --- [REMOVAL]
-
-        private func send(to target: Target, call: AccessibilityCall, _ operation: () -> AXError) -> AXError {
-            switch process.hasExited {
-            case true: return .invalidUIElementObserver
-            case false: do throws(AccessibilityError) { return try ProcessRequests.send(target.element, call: call, until: nil, operation) } catch { return Self.status(for: error) }
-            }
-        }
-
-        static func status(for error: AccessibilityError) -> AXError {
-            switch error.cause {
-            case .noSuchProcess, .notOpen: .invalidUIElementObserver
-            case .accessibility(let status): status.code
-            default: .cannotComplete
-            }
-        }
-
-        private func unregister(_ target: Target, call: AccessibilityCall) -> AXError {
-            send(to: target, call: call) { AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString) }
-        }
-
-        private func remove(_ target: Target, for id: UUID) -> AXError {
-            let removed = state.withLock { $0.unsubscribe(id, from: target) }
-            removed.retired?.callback.cancel()
-            return removed.retired.map { detach(target, generation: $0.generation) } ?? removed.answer
-        }
-
-        private func detach(_ target: Target, generation: UUID) -> AXError {
-            let answer: AXError =
-                switch state.withLock({ $0.targets[target]?.generation }) {
-                case generation?: unregister(target, call: .action)
-                default: .notificationNotRegistered
-                }
-            switch answer.confirmsNotificationRemoval || process.hasExited {
-            case true: discard(target, generation: generation)
-            case false: break
-            }
-            return answer
-        }
-
-        private func discard(_ target: Target, generation: UUID) {
-            state.withLock { state in
-                switch (state.targets[target]?.generation, state.targets[target]?.subscribers.isEmpty) {
-                case (generation?, true?): state.targets[target] = nil
-                default: ()
-                }
-            }
-        }
-
-        private func retire(_ registrations: [(target: Target, generation: UUID)], on object: ObjectIdentifier, timeout: Duration?, startingAt start: ContinuousClock.Instant) async {
-            defer { registrations.forEach { discard($0.target, generation: $0.generation) } }
-            _ = try? await retirement.perform(
-                ignoringCircuit: true, call: .action, timeout: timeout, executor: queue, object: object, startingAt: start, preservingPartialReplies: true, mapping: { $0 }, observing: { $0 },
-                operation: { [self] () throws(AccessibilityError) in registrations.forEach { _ = detach($0.target, generation: $0.generation) } })
-        }
-
-        func release(_ id: UUID, timeout: Duration?, completion: @escaping @Sendable () -> Void) {
-            let (handler, retired) = state.withLock { state in
-                let handler = state.handlers.removeValue(forKey: id)
-                let retired = Array(state.targets.keys).compactMap { target in state.unsubscribe(id, from: target).retired.map { (target, $0) } }
-                return (handler, retired)
-            }
-            let removals = withExtendedLifetime(handler) {
-                retired.map { target, registration in
-                    registration.callback.cancel()
-                    return (target: target, generation: registration.generation)
-                }
-            }
-            let retiring: Task<Void, Never>? =
-                switch removals.isEmpty {
-                case true: nil
-                case false:
-                    Task.detached { [self, start = retirement.currentInstant(), targets = Dictionary(grouping: removals, by: { ObjectIdentifier($0.target.element) })] in
-                        await withDiscardingTaskGroup { group in
-                            targets.forEach { object, registrations in group.addTask { await self.retire(registrations, on: object, timeout: timeout, startingAt: start) } }
-                        }
-                        completion()
-                    }
-                }
-            switch retiring {
-            case nil: completion()
-            case .some: ()
-            }
-        }
-    }
-
-    private struct ObserverKey: Hashable, Sendable {
-        let process: ProcessInstance
-        let loop: ObjectIdentifier
-        let mode: String
-    }
-
-    private struct PoolEntry: Sendable {
-        weak var observer: SharedObserver?
-        var starting: Deferred<SharedObserver, AccessibilityError>?
-    }
-
-    private struct Subscription: Sendable {
-        var observer: SharedObserver?
-        weak var worker: ProcessRequests?
-        var target: (element: AXUIElement, owner: ProcessInstance?, timeout: Duration?)?
-        var finish: (@Sendable (AccessibilityError?) -> Void)?
-        var unsubscribe: [@Sendable () -> Void] = []
         var ending: Result<Void, AccessibilityError>?
+        var hooks: [@Sendable () -> Void] = []
     }
 
-    private static let thread = DedicatedRunLoopThread(name: "Accessibility observation")
-    private static let pool = Mutex<[ObserverKey: PoolEntry]>([:])
-    private let subscription: Mutex<Subscription>
-    let detached = Deferred<Void, Never>()
-    private let id = UUID()
+    private let member: SharedObserver.Member
+    private let observer: SharedObserver
+    private let handler: Revocable<@Sendable (ElementNotification<AXElementHandle>, Int) -> Void>
+    private let finish: @Sendable (AccessibilityError?) -> Void
+    private let state = Mutex(State())
+    private let turns = AsyncLock<Never>()
+    private let retired = Deferred<[(name: NSAccessibility.Notification, result: Result<AXError, AccessibilityError>)], Never>()
+    let ended = Deferred<Void, Never>()
 
-    package init(
-        process: ProcessInstance, runLoop: CFRunLoop? = nil, mode: CFRunLoopMode = .commonModes, handler: @escaping @Sendable (ElementNotification<AXElementHandle>) -> Void
-    ) throws(AccessibilityError) {
-        try process.requireLiving()
-        let observer = try Self.observer(for: process, runLoop: runLoop ?? Self.thread.runLoop, mode: mode)
-        try process.requireLiving()
-        subscription = Mutex(Subscription(observer: observer))
-        observer.subscribe(id, handler: handler)
+    init(
+        _ options: ObservationOptions, ending finish: @escaping @Sendable (AccessibilityError?) -> Void, receiving receive: @escaping @Sendable (ElementNotification<AXElementHandle>, Int) -> Void
+    ) async throws(AccessibilityError) {
+        let (worker, owner) = (options.worker, options.owner)
+        let process = try worker.identity.required(or: .unsupported)
+        let handler = Revocable(receive)
+        observer = worker.calls.observers.join(process, on: options.runLoop, for: worker)
+        member = SharedObserver.Member(
+            id: UUID(), element: AXElementHandle(options.element ?? worker.application), sender: .init(worker: worker, owner: owner?.identity, timeout: options.timeout),
+            receive: { notice, ticket in handler.use { receive in receive(notice, ticket) } })
+        (self.handler, self.finish) = (handler, finish)
+        observer.admit(member)
+        do throws(AccessibilityError) {
+            try ([worker] + [owner].compactMap(\.self).filter { $0 !== worker }).forEach { process throws(AccessibilityError) in try follow(process) }
+            try await interruption(of: observer.ready, until: deadline(startingAt: options.start))?.raise()
+            _ = try observer.ready.result.required(or: .missing).get()
+            try worker.check(owner?.identity)
+        } catch {
+            invalidate(throwing: error)
+            await retirement()
+            throw error
+        }
     }
 
     deinit { invalidate() }
 
-    var ending: Result<Void, AccessibilityError>? { subscription.withLock(\.ending) }
+    var ending: Result<Void, AccessibilityError>? { state.withLock(\.ending) }
 
-    // --- [OBSERVER_POOL]
+    private func deadline(startingAt start: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+        let sender = member.sender
+        return sender.worker.deadline(after: sender.timeout ?? sender.worker.policy.messagingTimeout, startingAt: start)
+    }
 
-    private static func observer(for process: ProcessInstance, runLoop: CFRunLoop, mode: CFRunLoopMode) throws(AccessibilityError) -> SharedObserver {
-        let source = ObserverKey(process: process, loop: ObjectIdentifier(runLoop), mode: mode.rawValue as String)
-        let starting = Deferred<SharedObserver, AccessibilityError>()
-        let resident = pool.withLock { pool in
-            let resident = (pool[source]?.observer, pool[source]?.starting)
-            switch resident {
-            case (nil, nil):
-                pool = pool.filter { $0.value.starting != nil || $0.value.observer != nil }
-                pool[source] = PoolEntry(starting: starting)
-            default: break
+    private func interruption<Value, Failure>(of pending: Deferred<Value, Failure>, until end: ContinuousClock.Instant?) async -> AccessibilityError? {
+        let ready: @Sendable () async -> Bool = { [ended] in await Task.race({ await pending.outcome() != nil }, against: { await ended.outcome().map { _ in .success(false) } }) }
+        let isReady: Bool? =
+            switch end {
+            case let end?: await member.sender.worker.waitUntil(end, ready)
+            case nil: await ready()
             }
-            return resident
-        }
-        switch resident {
-        case (let observer?, _): return observer
-        case (nil, let pending?): return try pending.wait().get()
-        case (nil, nil):
-            let created = Result { () throws(AccessibilityError) in try SharedObserver(process: process, runLoop: runLoop, mode: mode) }
-            pool.withLock { pool in
-                pool[source] =
-                    switch created {
-                    case .success(let observer): PoolEntry(observer: observer)
-                    case .failure: nil
-                    }
-            }
-            starting.resolve(with: created)
-            return try created.get()
+        return switch (isReady, ending) {
+        case (true?, _): nil
+        case (_, .failure(let reason)?): reason
+        case (nil, nil): .system(.timedOut)
+        default: .cancelled
         }
     }
 
     // --- [REGISTRATION]
 
-    @discardableResult package func addNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
-        let observer: SharedObserver? = subscription.withLock { current in
-            switch current.target {
-            case nil: current.observer
-            case .some: nil
-            }
+    @concurrent package func changeNotifications(
+        adding additions: [NSAccessibility.Notification] = [], removing removals: [NSAccessibility.Notification] = [], startingAt start: ContinuousClock.Instant? = nil
+    ) async -> [NSAccessibility.Notification: Result<AXError, AccessibilityError>] {
+        let start = start ?? member.sender.worker.currentInstant()
+        let end = deadline(startingAt: start)
+        let added = Set(additions)
+        let changes = OrderedSet(removals).union(additions).map { SharedObserver.Change(target: .init(element: member.element, name: $0), start: start, end: end) }
+        let done = Deferred<Void, Never>()
+        let job = Task { [turns, observer, member] in
+            _ = try? await turns.withLock { await changes.concurrentForEach(maxConcurrent: 1) { await observer.apply($0, adding: added.contains($0.target.name), for: member) } }
+            done.resolve()
         }
-        return observer?.register(Target(element: element, name: notification), for: id) ?? .invalidUIElementObserver
+        let interrupted = await interruption(of: done, until: end)
+        let cause = ending?.failure ?? interrupted ?? .cancelled
+        observer.interrupt(changes, for: member, cause: cause)
+        job.cancel()
+        return Dictionary(uniqueKeysWithValues: changes.map { change in (change.target.name, change.reply.result.flatMap { $0 == .failure(.cancelled) ? nil : $0 } ?? .failure(cause)) })
     }
 
-    @concurrent package func changeNotifications(
-        adding additions: [NSAccessibility.Notification] = [], removing removals: [NSAccessibility.Notification] = []
-    ) async -> [NSAccessibility.Notification: AXError] {
-        let names = OrderedSet(removals).union(additions)
-        let (observer, worker, target) = subscription.withLock { ($0.observer, $0.worker, $0.target) }
-        switch (names.isEmpty, observer, worker, target) {
-        case (true, _, _, _): return [:]
-        case (false, let observer?, let worker?, let target?):
-            do throws(AccessibilityError) {
-                return try await worker.perform(
-                    call: .action, timeout: target.timeout, executor: observer.queue, object: ObjectIdentifier(target.element), owner: target.owner, preservingPartialReplies: true, mapping: { $0 },
-                    observing: { $0 }, operation: { [id] () throws(AccessibilityError) in observer.change(names, adding: Set(additions), on: target.element, for: id) })
-            } catch {
-                let status = SharedObserver.status(for: error)
-                return Dictionary(uniqueKeysWithValues: names.map { ($0, status) })
-            }
-        default: return Dictionary(uniqueKeysWithValues: names.map { ($0, .invalidUIElementObserver) })
-        }
-    }
+    package func receives(_ name: NSAccessibility.Notification) -> Bool { !ended.isResolved && observer.receives(name, for: member) }
+
+    func delivers(_ ticket: Int, of name: NSAccessibility.Notification) -> Bool { !ended.isResolved && observer.delivers(ticket, of: name, to: member) }
 
     // --- [LIFETIME]
 
-    fileprivate func observeLifetime(
-        of worker: ProcessRequests, on target: AXUIElement, owner: ProcessRequests?, timeout: Duration?, ending: @escaping @Sendable (AccessibilityError?) -> Void
-    ) throws(AccessibilityError) {
-        subscription.withLock { ($0.worker, $0.target, $0.finish) = (worker, (target, owner?.identity, timeout), ending) }
-        func follow(_ process: ProcessRequests) throws(AccessibilityError) {
-            let unsubscribe = try process.onClose(joining: detached) { [weak self] reason in self?.invalidate(throwing: reason) }
-            let retired = subscription.withLock { current in
-                switch current.ending {
-                case nil: current.unsubscribe.append(unsubscribe)
-                case .some: break
-                }
-                return current.ending
-            }
-            switch retired {
-            case let result?:
-                unsubscribe()
-                try result.get()
-            case nil: ()
-            }
+    private func follow(_ process: ProcessRequests) throws(AccessibilityError) {
+        let release = try process.onClose(joining: { [retired] in _ = await retired.wait() }, { [weak self] reason in self?.invalidate(throwing: reason) })
+        let ending = state.withLock { held in
+            held.hooks.append(contentsOf: held.ending == nil ? [release] : [])
+            return held.ending
         }
-        try follow(worker)
-        switch owner {
-        case let owner? where owner !== worker: try follow(owner)
-        default: ()
-        }
+        (ending == nil ? nil : release)?()
+        try ending?.get()
     }
 
     @discardableResult package func invalidate(throwing failure: AccessibilityError? = nil) -> Bool {
-        let closed = subscription.withLock { current in
-            let ending = current.ending ?? failure.map(Result.failure) ?? .success(())
-            return exchange(&current, with: Subscription(ending: ending))
+        let hooks = state.withLock { held in
+            let isFirst = held.ending == nil
+            held.ending = held.ending ?? failure.map(Result.failure) ?? .success(())
+            return isFirst ? exchange(&held.hooks, with: []) : nil
         }
-        let timeout = closed.worker?.policy.cleanupTimeout(for: closed.target?.timeout)
-        closed.observer?.release(id, timeout: timeout) { [detached, unsubscribe = closed.unsubscribe] in
-            detached.resolve()
-            unsubscribe.forEach { $0() }
+        switch hooks {
+        case nil: return false
+        case let hooks?:
+            let retire = observer.withdraw(member, throwing: failure ?? .cancelled)
+            handler.revoke()
+            ended.resolve()
+            finish(failure)
+            Task.detached { [handler, retired] in
+                let removals = await retire()
+                _ = await handler.drained.wait()
+                retired.resolve(removals)
+                hooks.forEach { $0() }
+            }
+            return true
         }
-        closed.finish?(failure)
-        return closed.observer != nil
     }
+
+    @discardableResult package func retirement() async -> [(name: NSAccessibility.Notification, result: Result<AXError, AccessibilityError>)] { await retired.wait().get() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -438,17 +151,10 @@ package final class AXObserverSession: Sendable {
 extension ProcessRequests {
     package func observe(
         on element: AXUIElement? = nil, owner: ProcessRequests? = nil, timeout: Duration? = nil, runLoop: (loop: CFRunLoop, mode: CFRunLoopMode)? = nil,
-        ending: @escaping @Sendable (AccessibilityError?) -> Void = { _ in }, handler: @escaping @Sendable (ElementNotification<AXElementHandle>) -> Void
+        startingAt start: ContinuousClock.Instant? = nil, ending: @escaping @Sendable (AccessibilityError?) -> Void = { _ in },
+        handler: @escaping @Sendable (ElementNotification<AXElementHandle>) -> Void
     ) async throws(AccessibilityError) -> AXObserverSession {
-        let process: ProcessInstance =
-            switch identity {
-            case let process?: process
-            case nil: throw .unsupported
-            }
-        let observer = try await perform(timeout: timeout) { () throws(AccessibilityError) in
-            try AXObserverSession(process: process, runLoop: runLoop?.loop, mode: runLoop?.mode ?? .commonModes, handler: handler)
-        }
-        try observer.observeLifetime(of: self, on: element ?? application, owner: owner, timeout: timeout, ending: ending)
-        return observer
+        try await AXObserverSession(
+            .init(worker: self, element: element, owner: owner, timeout: timeout, runLoop: runLoop, start: start ?? currentInstant()), ending: ending, receiving: { notice, _ in handler(notice) })
     }
 }

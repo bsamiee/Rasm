@@ -20,6 +20,14 @@ internal import MemberwiseInit
         public let rawValue: UInt32
 
         public var isTouching: Bool { self == .makeTouch || self == .touching }
+        var isKnown: Bool { rawValue <= Self.outOfRange.rawValue }
+    }
+
+    @MemberwiseInit(.public) public struct Identity: Comparable, Hashable, Sendable {
+        public let pathID: Int32
+        public let fingerID: Int32
+
+        public static func < (lhs: Self, rhs: Self) -> Bool { (lhs.pathID, lhs.fingerID) < (rhs.pathID, rhs.fingerID) }
     }
 
     public let pathID: Int32
@@ -33,15 +41,23 @@ internal import MemberwiseInit
     @Init(default: 0.0) public let angle: Double
     @Init(default: 0.0) public let zTotal: Double
     @Init(default: 0.0) public let zDensity: Double
-    @Init(default: 0.0) public let forceGrams: Double
+    @Init(default: nil) public let forceGrams: Double?
+    @Init(default: nil) public let absolutePosition: CGPoint?
+    @Init(default: nil) public let absoluteVelocity: CGVector?
+    @Init(default: nil) public let flags: UInt16?
+    @Init(default: nil) public let secondaryAngle: Double?
+
+    public var identity: Identity { Identity(pathID: pathID, fingerID: fingerID) }
 }
 
 extension MultitouchContact {
     init(_ touch: mt_touch) {
-        let (position, velocity) = (touch.normalized.position, touch.normalized.velocity)
+        func position(_ point: mt_point) -> CGPoint { CGPoint(x: Double(point.x), y: Double(point.y)) }
+        func velocity(_ point: mt_point) -> CGVector { CGVector(dx: Double(point.x), dy: Double(point.y)) }
         self.init(
             pathID: touch.path_index, fingerID: touch.finger_id, handID: touch.hand_id, state: State(rawValue: UInt32(bitPattern: touch.state)),
-            position: CGPoint(x: Double(position.x), y: Double(position.y)), velocity: CGVector(dx: Double(velocity.x), dy: Double(velocity.y)), majorAxis: Double(touch.major_axis),
-            minorAxis: Double(touch.minor_axis), angle: Double(touch.angle), zTotal: Double(touch.z_total), zDensity: Double(touch.z_density), forceGrams: Double(touch.force))
+            position: position(touch.normalized.position), velocity: velocity(touch.normalized.velocity), majorAxis: Double(touch.major_axis), minorAxis: Double(touch.minor_axis),
+            angle: Double(touch.angle), zTotal: Double(touch.z_total), zDensity: Double(touch.z_density), forceGrams: Double(touch.force),
+            absolutePosition: position(touch.absolute.position), absoluteVelocity: velocity(touch.absolute.velocity), flags: touch.flags, secondaryAngle: Double(touch.secondary_angle))
     }
 }

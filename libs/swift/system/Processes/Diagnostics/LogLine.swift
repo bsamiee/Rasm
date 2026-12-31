@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
 internal import Encoding
@@ -8,7 +7,6 @@ public import Files
 public import Foundation
 internal import MemberwiseInit
 public import Subprocess
-internal import Synchronization
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,193 +29,9 @@ public struct LogLine: Encodable, Sendable {
 
     public var timestamp: Date? { Self.timestamp(of: Data(text.utf8)) }
 
-    private static func timestamp(of bytes: Data) -> Date? { Result { try decoder.decode(Record.self, from: bytes) }[case: \.success]?.timestamp }
+    private static func timestamp(of bytes: Data) -> Date? { Result { try decoder.decode(Record.self, from: bytes) }.success?.timestamp }
 
     fileprivate static func readSize(available: Int64, preferred: Int, buffered: Int, limit: Int) -> Int64 { min(available, Int64(limit - buffered), Int64(max(1, preferred, buffered))) }
-}
-
-private final class LinesFromEnd: Sequence, IteratorProtocol {
-    private let descriptor: FileDescriptor
-    private let maxLineBytes: Int
-    private let blockSize: Int
-    private var start: Int64
-    private var held = Data()
-    private(set) var failure: Errno?
-
-    init(of descriptor: FileDescriptor, stat: Stat, maxLineBytes: Int) { (self.descriptor, self.maxLineBytes, start, blockSize) = (descriptor, maxLineBytes, stat.size, stat.preferredIOBlockSize) }
-
-    func next() -> Data? {
-        switch (held.lastIndex(of: LogLine.newline), start) {
-        case (let newline?, _):
-            let line = held[held.index(after: newline)...]
-            held = held[..<newline]
-            return line
-        case (nil, 1...) where held.count < maxLineBytes:
-            let length = LogLine.readSize(available: start, preferred: blockSize, buffered: held.count, limit: maxLineBytes)
-            do throws(Errno) {
-                let bytes = try descriptor.readData(fromAbsoluteOffset: start - length, length: Int(length))
-                switch bytes.count {
-                case Int(length): held = bytes + held
-                default: throw .ioError
-                }
-                start -= length
-                return next()
-            } catch {
-                (start, held, failure) = (0, Data(), error)
-                return nil
-            }
-        case (nil, _): return held.isEmpty ? nil : exchange(&held, with: Data())
-        }
-    }
-}
-
-private final class FollowedFile: Sequence, IteratorProtocol, Sendable {
-    private struct Unread: Sendable {
-        var file: URL
-        var offset: Int64
-        var bytes = Data()
-        var isDeleted = false
-        var hasFailed = false
-
-        mutating func line(of descriptor: FileDescriptor, maxLineBytes: Int) throws(Errno) -> Data? {
-            switch bytes.firstIndex(of: LogLine.newline) {
-            case let newline?:
-                let line = bytes[..<newline]
-                bytes = bytes[bytes.index(after: newline)...]
-                return line
-            case nil where bytes.count >= maxLineBytes: return exchange(&bytes, with: Data())
-            case nil:
-                let stat = try descriptor.stat()
-                (offset, bytes) = stat.size < offset ? (0, Data()) : (offset, bytes)
-                let length = LogLine.readSize(available: stat.size - offset, preferred: stat.preferredIOBlockSize, buffered: bytes.count, limit: maxLineBytes)
-                let read = length > 0 ? try descriptor.readData(fromAbsoluteOffset: offset, length: Int(length)) : Data()
-                isDeleted = read.isEmpty && stat.linkCount == 0
-                file = read.isEmpty ? file : Result(catching: descriptor.path)[case: \.success]?.url ?? file
-                offset += Int64(read.count)
-                bytes.append(read)
-                return read.isEmpty ? nil : try line(of: descriptor, maxLineBytes: maxLineBytes)
-            }
-        }
-    }
-
-    let identity: Stat.Identity
-    let end: @Sendable () async -> Void
-    private let descriptor: FileDescriptor
-    private let maxLineBytes: Int
-    private let unread: Mutex<Unread>
-    private let writes: Task<Void, Never>
-
-    init?(_ candidate: (url: URL, identity: Stat.Identity), offset: Int64, maxLineBytes: Int, wrote: AsyncStream<Void>.Continuation) throws(any Error) {
-        let owner = OwnedFileDescriptor(try FileDescriptor.open(candidate.url.localPath, .readOnly, options: [.nonBlocking, .noFollow, .closeOnExec]))
-        let stat = try owner.descriptor.stat()
-        switch stat.type {
-        case .regular where stat.identity == candidate.identity:
-            (identity, descriptor, self.maxLineBytes) = (stat.identity, owner.descriptor, maxLineBytes)
-            unread = Mutex(Unread(file: candidate.url, offset: offset))
-            let watch = owner.watch([.written, .extended, .renamed, .deleted])
-            end = watch.end
-            writes = Task { await watch.changes.forEach { _ in wrote.yield() } }
-        default: return nil
-        }
-    }
-
-    deinit { writes.cancel() }
-
-    var offset: Int64 { unread.withLock { held in held.offset - Int64(held.bytes.count) } }
-
-    var isDeleted: Bool { unread.withLock { held in held.isDeleted } }
-
-    var written: Duration { Result { () throws(Errno) in Duration(try descriptor.stat().st_mtim) }[case: \.success] ?? .zero }
-
-    func next() -> Result<LogLine, FileError>? {
-        unread.withLock { held in
-            switch exchange(&held.hasFailed, with: false) {
-            case true: return nil
-            case false:
-                do throws(Errno) { return try held.line(of: descriptor, maxLineBytes: maxLineBytes).map { bytes in .success(LogLine(file: held.file, bytes: bytes)) } } catch {
-                    held.hasFailed = true
-                    return .failure(.system(error, at: held.file.filePath))
-                }
-            }
-        }
-    }
-}
-
-private struct FollowedFiles: Sendable {
-    let maxLineBytes: Int
-    let openFiles: Int
-    let wrote: AsyncStream<Void>.Continuation
-    var offsets: [Stat.Identity: Int64]
-    private(set) var files: [FollowedFile] = []
-    private(set) var failures: [FileError] = []
-
-    mutating func open(_ changed: Result<[URL], FileError>) async {
-        files.forEach { file in offsets[file.identity] = file.isDeleted ? nil : file.offset }
-        let followed = files.filter { file in !file.isDeleted }
-        let existing = Set(followed.map(\.identity))
-        let candidates = (changed[case: \.success] ?? []).map { url in (url: url, status: Result { () throws(FileError) in try url.status(followingLinks: false) }) }
-        let pending = candidates.compactMap { candidate -> (url: URL, identity: Stat.Identity)? in
-            switch candidate.status {
-            case .success(let stat?) where stat.type == .regular && !existing.contains(stat.identity): (candidate.url, stat.identity)
-            case .success, .failure: nil
-            }
-        }.uniqued(on: \.identity)
-        let room = openFiles - pending.count
-        let newest = followed.count > room ? followed.map { file in (file: file, at: file.written) }.max(count: room) { first, second in first.at < second.at }.map(\.file) : followed
-        let retained = Set(newest.map(\.identity))
-        await files.filter { file in !retained.contains(file.identity) }.async.forEach { file in await file.end() }
-        let opened = pending.compactMap { [offsets, maxLineBytes, wrote] candidate in
-            Result { () throws(FileError) in
-                try FileError.ifPresent(candidate.url) { try FollowedFile(candidate, offset: offsets[candidate.identity] ?? 0, maxLineBytes: maxLineBytes, wrote: wrote) }.flatMap(\.self)
-            }.present()
-        }
-        files = newest + opened.compactMap { file in file[case: \.success] }
-        let refused = candidates.compactMap { candidate in candidate.status[case: \.failure] }
-        failures = [changed[case: \.failure]].compactMap(\.self) + refused + opened.compactMap { file in file[case: \.failure] }
-    }
-}
-
-extension LogLine.Folder {
-    fileprivate func files(reading keys: Set<URLResourceKey>) -> (files: [(url: URL, values: URLResourceValues)], failures: [FileError]) {
-        switch Self.present(url, url.canonical) {
-        case .failure(let error): return ([], [error])
-        case .success(nil): return ([], [])
-        case .success(let directory?):
-            let keys = keys.union([.isRegularFileKey])
-            var refused: [(url: URL, error: any Error)] = []
-            let entries = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: Array(keys)) { url, error in
-                refused.append((url, error))
-                return true
-            }
-            let listed = matching(entries?.compactMap { entry in entry as? URL } ?? []).map { file in (url: file, read: Self.present(file) { try file.resourceValues(forKeys: keys) }) }
-            let unread = refused.map { url, error in Self.present(url) { () throws(any Error) -> URLResourceValues in throw error } }
-            return (
-                listed.compactMap { file in file.read[case: \.success]?.flatMap { values in values.isRegularFile == true ? (file.url, values) : nil } },
-                chain(unread, listed.lazy.map(\.read)).compactMap { read in read[case: \.failure] }
-            )
-        }
-    }
-
-    private static func present<Value>(_ file: URL, _ read: () throws(any Error) -> Value) -> Result<Value?, FileError> { Result { () throws(FileError) in try FileError.ifPresent(file, read) } }
-
-    fileprivate func changed(by change: Result<FileEvent.Batch, FileError>?, atOnce count: Int) -> [Result<[URL], FileError>] {
-        let (changed, failures): ([URL], [FileError]) =
-            switch change {
-            case nil: ([], [])
-            case .failure(let failure)?: ([], [failure])
-            case .success(let batch)? where !batch.needsRescan: (matching(Array(batch.events.lazy.filter { event in event.flags.contains(.itemIsFile) }.map(\.url).uniqued())), [])
-            case .success?: { listed in (listed.files.map(\.url), listed.failures) }(files(reading: []))
-            }
-        return [.success([])] + failures.map(Result.failure) + changed.chunks(ofCount: count).map { files in .success(Array(files)) }
-    }
-
-    fileprivate func matching(_ files: [URL]) -> [URL] {
-        glob.map { glob in
-            let volume = Result { try url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]) }[case: \.success]
-            let options = volume?.volumeSupportsCaseSensitiveNames == false ? FNM_CASEFOLD : 0
-            return files.filter { file in unsafe fnmatch(glob, file.lastPathComponent, options) == 0 }
-        } ?? files
-    }
 }
 
 extension LogLine {
@@ -227,25 +41,26 @@ extension LogLine {
     public static func newest(
         in folders: [Folder], since earliest: Date = .distantPast, limit: Int, maxLineBytes: Int = Configuration.outputByteLimit, where matches: (Self) -> Bool = { _ in true }
     ) -> (lines: [Self], failures: [FileError]) {
-        let (limit, listings) = (max(limit, 0), folders.map { folder in folder.files(reading: [.contentModificationDateKey]) })
-        let files = listings.flatMap(\.files).map { file in (url: file.url, modified: file.values.contentModificationDate ?? .distantPast) }.sorted { first, second in first.modified > second.modified
-        }
+        let (limit, listings) = (max(0, limit), folders.map { folder in folder.files() })
+        let files = listings.flatMap(\.files).sorted { first, second in first.stat.modified > second.stat.modified }
         let initial: (found: [(line: Self, at: Date)], failures: [FileError]) = ([], listings.flatMap(\.failures))
-        let read = files.reduce(into: initial) { held, file in
-            let floor = held.found.count < limit ? earliest : held.found.last?.at ?? .distantFuture
+        let read = files.prefix(limit > 0 ? files.count : 0).reduce(into: initial) { held, file in
+            let floor = held.found.count < limit ? earliest : held.found.last?.at ?? earliest
             do throws(FileError) {
-                let lines = file.modified < floor ? [] : try newest(limit, in: file.url, since: floor, maxLineBytes: max(1, maxLineBytes), where: matches)
-                held.found = chain(held.found, lines).min(count: limit) { first, second in first.at > second.at }
+                let lines = file.stat.modificationDate < floor ? [] : try newest(limit, in: file.url, since: floor, maxLineBytes: max(1, maxLineBytes), where: matches)
+                held.found += lines
+                held.found = limit == .max ? held.found : held.found.min(count: limit) { first, second in first.at > second.at }
             } catch { held.failures.append(error) }
         }
-        return (read.found.map(\.line), read.failures)
+        return (read.found.sorted { first, second in first.at > second.at }.map(\.line), read.failures)
     }
 
     private static func newest(_ limit: Int, in file: URL, since earliest: Date, maxLineBytes: Int, where matches: (Self) -> Bool) throws(FileError) -> [(line: Self, at: Date)] {
         try FileError.ifPresent(file) { () throws(any Error) -> [(line: Self, at: Date)] in
             let owner = OwnedFileDescriptor(try FileDescriptor.open(file.localPath, .readOnly, options: [.nonBlocking, .noFollow, .closeOnExec]))
+            defer { extendLifetime(owner) }
             let stat = try owner.descriptor.stat()
-            let modified = Date(timeIntervalSince1970: Duration(stat.st_mtim) / .seconds(1))
+            let modified = stat.modificationDate
             let lines: LinesFromEnd
             switch stat.type {
             case .regular where modified >= earliest: lines = LinesFromEnd(of: owner.descriptor, stat: stat, maxLineBytes: maxLineBytes)
@@ -264,16 +79,212 @@ extension LogLine {
         } ?? []
     }
 
-    // --- [STREAM]
+    // --- [FOLLOWING]
 
-    public static func follow(in folder: Folder, maxLineBytes: Int = Configuration.outputByteLimit, openFiles: Int = 64) -> some AsyncSequence<Result<Self, FileError>, Never> & Sendable {
-        let known = folder.files(reading: []).files.compactMap { file in Result { () throws(Errno) in try file.url.filePath.stat() }[case: \.success].map { stat in (stat.identity, stat.size) } }
-        let (writes, wrote) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let count = max(1, openFiles)
-        let initial = FollowedFiles(maxLineBytes: max(1, maxLineBytes), openFiles: count, wrote: wrote, offsets: Dictionary(known, uniquingKeysWith: max))
-        let changes = merge(FileEvent.events(of: [folder.url]).results().map(Optional.some), writes.map { _ in nil })
-        let held = changes.flatMap { change in folder.changed(by: change, atOnce: count).async }.reductions(into: initial) { held, changed in await held.open(changed) }
-        let lines = held.flatMap { held in chain(held.failures.map(Result.failure).async, held.files.async.flatMap(\.async)) }
-        return lines.filter { line in line[case: \.success]?.text.isEmpty != true }
+    public static func follow<Value, Failure: Error>(
+        in folder: Folder, maxLineBytes: Int = Configuration.outputByteLimit, openFiles: Int = 64, _ body: (any AsyncSequence<Result<Self, FileError>, Never> & Sendable) async throws(Failure) -> Value
+    ) async throws(Failure) -> Value {
+        let baseline = folder.files()
+        let watcher = FileEvent.events(of: [folder.url])
+        let changes = AsyncChannel<FollowedFiles.Change>()
+        let lines = AsyncChannel<Result<LogLine, FileError>>()
+        let ready = Deferred<Void, Never>()
+        let outcome = await withDiscardingTaskGroup { group in
+            group.addTask {
+                await watcher.results().forEach { batch in
+                    ready.resolve()
+                    await changes.send(.directory(batch))
+                }
+                ready.resolve()
+                changes.finish()
+            }
+            group.addTask {
+                let offsets = Dictionary(baseline.files.map { file in (file.stat.identity, file.stat.size) }, uniquingKeysWith: max)
+                var files = FollowedFiles(folder: folder, maxLineBytes: max(1, maxLineBytes), openFiles: max(1, openFiles), changes: changes, lines: lines, offsets: offsets)
+                await files.follow(baseline.failures)
+            }
+            _ = await ready.wait()
+            let outcome = await Result { () async throws(Failure) in try await body(lines) }
+            group.cancelAll()
+            return outcome
+        }
+        return try outcome.get()
+    }
+}
+
+extension LogLine.Folder {
+    fileprivate func files(among paths: [URL]? = nil) -> (files: [(url: URL, stat: Stat)], failures: [FileError]) {
+        let volume = try? url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+        let options = volume?.volumeSupportsCaseSensitiveNames == false ? FNM_CASEFOLD : 0
+        let entries = url.entries(descending: true, among: paths) { file in glob.map { glob in unsafe fnmatch(glob, file.lastPathComponent, options) == 0 } ?? true }
+        let found = entries.compactMap { file, status in status.success.flatMap(\.self).map { stat in (url: file, stat: stat) } }
+        return (found.filter { file in file.stat.type == .regular }, entries.compactMap { _, status in status.failure })
+    }
+}
+
+private final class LinesFromEnd: Sequence, IteratorProtocol {
+    private let descriptor: FileDescriptor
+    private let maxLineBytes: Int
+    private let blockSize: Int
+    private var start: Int64
+    private var held = Data()
+    private var unscanned = 0
+    private(set) var failure: Errno?
+
+    init(of descriptor: FileDescriptor, stat: Stat, maxLineBytes: Int) { (self.descriptor, self.maxLineBytes, start, blockSize) = (descriptor, maxLineBytes, stat.size, stat.preferredIOBlockSize) }
+
+    func next() -> Data? {
+        switch held.prefix(unscanned).lastIndex(of: LogLine.newline) {
+        case let newline?:
+            let line = held[held.index(after: newline)...]
+            held = held[..<newline]
+            unscanned = held.count
+            return line
+        case nil where start > 0 && held.count < maxLineBytes:
+            let length = LogLine.readSize(available: start, preferred: blockSize, buffered: held.count, limit: maxLineBytes)
+            do throws(Errno) {
+                let bytes = try descriptor.readData(fromAbsoluteOffset: start - length, length: Int(length))
+                try Errno.require(bytes.count == Int(length), .ioError)
+                (held, unscanned, start) = (bytes + held, bytes.count, start - length)
+                return next()
+            } catch {
+                (start, held, failure) = (0, Data(), error)
+                return nil
+            }
+        case nil: return held.isEmpty ? nil : exchange(&held, with: Data())
+        }
+    }
+}
+
+private final class FollowedFile {
+    private let descriptor: FileDescriptor
+    private let end: @Sendable () async -> Void
+    private let writes: Task<Void, Never>
+    private var position: Int64
+    private var partial = Data()
+    private(set) var url: URL
+    private(set) var stat: Stat
+
+    init?(_ candidate: (url: URL, stat: Stat), offset: Int64, changes: AsyncChannel<FollowedFiles.Change>) throws(any Error) {
+        let owner = OwnedFileDescriptor(try FileDescriptor.open(candidate.url.localPath, .readOnly, options: [.nonBlocking, .noFollow, .closeOnExec]))
+        let opened = try owner.descriptor.stat()
+        switch opened.type {
+        case .regular where opened.identity == candidate.stat.identity:
+            (descriptor, position, url, stat) = (owner.descriptor, offset, candidate.url, opened)
+            let watch = owner.watch([.written, .extended, .renamed, .deleted])
+            end = watch.end
+            writes = Task { [identity = opened.identity] in await watch.changes.forEach { _ in await changes.send(.file(identity)) } }
+        default: return nil
+        }
+    }
+
+    var offset: Int64 { position - Int64(partial.count) }
+
+    func drain(into lines: AsyncChannel<Result<LogLine, FileError>>, limit: Int) async throws(Errno) {
+        stat = try descriptor.stat()
+        url = (try? descriptor.path().url) ?? url
+        (position, partial) = stat.size < position ? (0, Data()) : (position, partial)
+        while !Task.isCancelled, let pieces = try nextPieces(limit: limit) { await pieces.async.forEach { bytes in await lines.send(.success(LogLine(file: url, bytes: bytes))) } }
+    }
+
+    private func nextPieces(limit: Int) throws(Errno) -> [Data]? {
+        let length = LogLine.readSize(available: stat.size - position, preferred: stat.preferredIOBlockSize, buffered: partial.count, limit: limit)
+        let bytes = length > 0 ? try descriptor.readData(fromAbsoluteOffset: position, length: Int(length)) : Data()
+        position += Int64(bytes.count)
+        var pieces = bytes.split(separator: LogLine.newline, omittingEmptySubsequences: false)
+        pieces[0] = partial + pieces[0]
+        partial = pieces[pieces.count - 1].count < limit ? pieces.removeLast() : Data()
+        return bytes.isEmpty ? nil : pieces.filter { piece in !piece.isEmpty }
+    }
+
+    func close() async {
+        await withTaskCancellationShield {
+            writes.cancel()
+            await end()
+            await writes.value
+        }
+    }
+}
+
+private struct FollowedFiles {
+    enum Change: Sendable {
+        case directory(Result<FileEvent.Batch, FileError>)
+        case file(Stat.Identity)
+    }
+
+    let folder: LogLine.Folder
+    let maxLineBytes: Int
+    let openFiles: Int
+    let changes: AsyncChannel<Change>
+    let lines: AsyncChannel<Result<LogLine, FileError>>
+    var offsets: [Stat.Identity: Int64]
+    var files: [Stat.Identity: FollowedFile] = [:]
+
+    mutating func follow(_ failures: [FileError]) async {
+        await failures.async.forEach { failure in await lines.send(.failure(failure)) }
+        await changes.forEach { change in
+            switch change {
+            case .directory(.failure(let failure)): await lines.send(.failure(failure))
+            case .directory(.success(let batch)): await reconcile(with: batch)
+            case .file(let identity): await drain(identity)
+            }
+        }
+        await withTaskCancellationShield { await files.keys.async.forEach { identity in await retire(identity) } }
+        lines.finish()
+    }
+
+    private mutating func reconcile(with batch: FileEvent.Batch) async {
+        let isFull = batch.needsRescan || !batch.events.allSatisfy { event in event.flags.contains(.itemIsFile) }
+        let listing = folder.files(among: isFull ? nil : Array(batch.events.lazy.map(\.url).uniqued()))
+        await listing.failures.async.forEach { failure in await lines.send(.failure(failure)) }
+        await files.keys.async.forEach { identity in await drain(identity) }
+
+        let held = files.values.map { file in (url: file.url, stat: file.stat) }
+        let arrived = listing.files.filter { file in files[file.stat.identity] == nil }.uniqued(on: \.stat.identity)
+        let newest = (held + arrived).max(count: openFiles) { first, second in first.stat.modified < second.stat.modified }
+        let kept = Set(newest.map(\.stat.identity))
+        let passing = arrived.filter { file in !kept.contains(file.stat.identity) && offsets[file.stat.identity] != file.stat.size }
+        let room = openFiles - (passing.isEmpty ? 0 : 1)
+        let staying = Set(held.filter { file in kept.contains(file.stat.identity) }.max(count: room) { first, second in first.stat.modified < second.stat.modified }.map(\.stat.identity))
+        await files.keys.filter { identity in !staying.contains(identity) }.async.forEach { identity in await retire(identity) }
+        await passing.async.forEach { file in
+            await open(file)
+            await retire(file.stat.identity)
+        }
+        await newest.filter { file in !staying.contains(file.stat.identity) }.async.forEach { file in await open(file) }
+        let listed = Set(listing.files.map(\.stat.identity))
+        offsets = isFull && listing.failures.isEmpty ? offsets.filter { identity, _ in listed.contains(identity) || files[identity] != nil } : offsets
+    }
+
+    private mutating func open(_ candidate: (url: URL, stat: Stat)) async {
+        let identity = candidate.stat.identity
+        do throws(FileError) {
+            files[identity] = try FileError.ifPresent(candidate.url) { try FollowedFile(candidate, offset: offsets[identity] ?? 0, changes: changes) }.flatMap(\.self)
+            await drain(identity)
+        } catch { await lines.send(.failure(error)) }
+    }
+
+    private mutating func drain(_ identity: Stat.Identity) async {
+        switch files[identity] {
+        case nil: ()
+        case let file?:
+            let failure = await Errno.failure { () async throws(Errno) in try await file.drain(into: lines, limit: maxLineBytes) }
+            switch (failure, file.stat.linkCount) {
+            case (nil, 1...): offsets[identity] = file.offset
+            case (nil, _): await retire(identity)
+            case (let failure?, _):
+                await retire(identity)
+                await lines.send(.failure(.system(failure, at: FilePath(file.url))))
+            }
+        }
+    }
+
+    private mutating func retire(_ identity: Stat.Identity) async {
+        switch files.removeValue(forKey: identity) {
+        case nil: ()
+        case let file?:
+            offsets[identity] = file.stat.linkCount == 0 ? nil : file.offset
+            await file.close()
+        }
     }
 }

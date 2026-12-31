@@ -16,6 +16,7 @@
 #include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
 #include "metal/operation.hxx"
+#include "metal/refusals.hxx"
 
 namespace effects {
 
@@ -91,6 +92,12 @@ TEST_CASE("Ripples too small to draw spread the sun as Cox and Munk measured", "
         CHECK_THAT(light(stage, scene, {{.role = effect_water_role_surroundings, .object = stage.solid({.width = 16U, .height = 16U}, {0, 0, 0, 1})}}),
             WithinRel(facing / (8.0 * std::numbers::pi * variance), 0.1));
     });
+}
+
+TEST_CASE("Water refuses lamps that were not handed over by their count", "[native][water]") {
+    auto scene = black_water;
+    scene.lamp_count = 1U;
+    test::metal::refuses(effect_water_plan, scene, "lamp_count");
 }
 
 }

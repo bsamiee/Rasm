@@ -74,24 +74,32 @@ struct SelectionTests {
         let grid = GridArrangement(width: width, metrics: GridMetrics(minimumCellWidth: 96, aspectRatio: 1, spacing: 12))
         expectNoDifference(grid.columns, columns)
         expectNoDifference(grid.cell.width, side)
-        expectNoDifference(grid.frame(at: columns, layoutDirection: .leftToRight).minY, second)
+        expectNoDifference(grid.frame(at: columns).minY, second)
     }
 
     @Test(arguments: [(.leftToRight, [0, 114, 228]), (.rightToLeft, [228, 114, 0])] as [(LayoutDirection, [CGFloat])]) func theFirstTileStandsAtTheLeadingEdge(
         direction: LayoutDirection, origins: [CGFloat]
     ) {
-        let grid = GridArrangement(width: 330, metrics: GridMetrics())
-        expectNoDifference((0..<3).map { grid.frame(at: $0, layoutDirection: direction).minX }, origins)
+        let grid = GridArrangement(width: 330, metrics: GridMetrics(), layoutDirection: direction)
+        expectNoDifference((0..<3).map { index in grid.frame(at: index).minX }, origins)
+    }
+
+    @Test(arguments: [(.leftToRight, [0, nil, 1], [1, 4]), (.rightToLeft, [2, nil, 1], [1, 4])] as [(LayoutDirection, [Int?], [Int])])
+    func aGridMapsPointsAndMarqueesIgnoringGutters(direction: LayoutDirection, hits: [Int?], marquee: [Int]) {
+        let grid = GridArrangement(width: 330, metrics: GridMetrics(minimumCellWidth: 96, aspectRatio: 1, spacing: 12), layoutDirection: direction)
+        let points = [CGPoint(x: 10, y: 50), CGPoint(x: 108, y: 50), CGPoint(x: 120, y: 50)]
+        expectNoDifference(points.map { point in grid.indices(meeting: CGRect(origin: point, size: .zero), in: 0..<6).first }, hits)
+        expectNoDifference(grid.indices(meeting: CGRect(x: 105, y: 50, width: 20, height: 80), in: 0..<6), marquee)
     }
 
     // --- [RECTANGLE]
 
-    @Test(arguments: [([], ["one", "two"]), (.shift, ["one", "two", "three"]), (.command, ["two", "three"])] as [(EventModifiers, Set<String>)]) func aRectangleDrawnUpwardReplacesAddsOrToggles(
+    @Test(arguments: [([], ["one", "two"]), (.shift, ["one", "two", "three"]), (.command, ["two", "three"])] as [(EventModifiers, Set<String>)]) func aRectangleReplacesAddsOrToggles(
         modifiers: EventModifiers, selected: Set<String>
     ) {
         let items = [("one", 10), ("two", 40), ("three", 90)].map { id, origin in (id: id, frame: CGRect(x: origin, y: origin, width: 20, height: 20)) }
-        let marquee = MarqueeState<String>(origin: CGPoint(x: 50, y: 50), current: CGPoint(x: 5, y: 5), baselineSelection: ["one", "three"], modifiers: modifiers)
-        expectNoDifference(marquee.resolvedSelection(in: SpatialIndex(items.map { item in (id: item.id, bounds: item.frame) })), selected)
+        let touched = SpatialIndex(items.map { item in (id: item.id, bounds: item.frame) }).ids(intersecting: CGRect(x: 5, y: 5, width: 45, height: 45))
+        expectNoDifference(Set(["one", "three"]).selecting(touched, modifiers: modifiers), selected)
     }
 
     // --- [STATE]

@@ -1,4 +1,3 @@
-internal import Color
 internal import Encoding
 internal import Imaging
 internal import ImagingLayout
@@ -15,7 +14,7 @@ internal import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let record = imaging_adaptive_sharpen(
-            light: .init(Gamut.sRGB.luminanceWeights), amount: strength, radius: Float(frame.points(radius)), onset: contrast?.lowerBound ?? .greatestFiniteMagnitude,
+            light: .init(frame.context.luminance), amount: strength, radius: Float(frame.points(radius)), onset: contrast?.lowerBound ?? .greatestFiniteMagnitude,
             ceiling: contrast?.upperBound ?? .greatestFiniteMagnitude)
         return EffectDraw(record, reach: .square(record.held.radius), spread: .zero, dithers: true)
     }

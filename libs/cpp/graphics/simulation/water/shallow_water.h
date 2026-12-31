@@ -16,7 +16,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum simulation_shallow_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) simulation_shallow_role : uint32_t {
     simulation_shallow_role_state MEANING("Surface elevation relative to still water, velocities along x and z, water depth in meters. A volume one cell deep, as effect_water_role_ripples takes it"),
     simulation_shallow_role_bed MEANING("Elevation of the bed in meters relative to still water. Without it the bed is a depth below the surface"),
     simulation_shallow_role_raised MEANING("Initial surface elevation in meters, then speed along the first and second axes"),
@@ -47,6 +47,10 @@ typedef struct SUBJECT(motion) simulation_shallow_step {
 } simulation_shallow_step;
 
 static_assert(sizeof(simulation_shallow_water) == 40U && sizeof(simulation_shallow_step) == 104U);
+
+// --- [PRESETS]
+
+PRESET(simulation_shallow_water, clean) = {.depth = 1.0F, .friction = 0.025F, .tension = 0.073F, .viscosity = 1.0e-6F, .dispersion = 1.0F, .cycles = 2U};
 
 #ifndef __METAL_VERSION__
 

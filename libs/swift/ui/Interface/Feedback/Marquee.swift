@@ -35,12 +35,14 @@ struct MarqueeRow<Content: View>: View {
     let gap: CGFloat?
     let distance: CGFloat
     let travelled: Double
+    var isWhole = true
+    var measured: (CGFloat) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: gap ?? 0) {
-            content
-            gap.map { _ in content }
-        }.lineLimit(1).fixedSize().offset(x: -travelled * distance)
+            content.reportsIdealWidth { width in Color.clear.onChange(of: width, initial: true) { measured(width) } }
+            gap.map { _ in content.allowsHitTesting(false).accessibilityHidden(true).focusable(false) }
+        }.lineLimit(1).fixedSize(horizontal: isWhole, vertical: true).offset(x: -travelled * distance)
     }
 }
 
@@ -102,47 +104,39 @@ private struct MarqueeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let overflow = contentWidth - containerWidth
+        let isCutOff = containerWidth > 0 && overflow > pixelLength
         let gap = travel == .wrap ? marquee.gap ?? spacing.xxl : nil
         let distance = gap.map { contentWidth + $0 } ?? overflow
-        let mayMove = isEnabled && motionPolicy.permitsMotion && !renderActivity.isPaused && !isVoiceOverEnabled
-        let isCutOff = containerWidth > 0 && overflow > pixelLength
-        let run =
-            isTriggered && mayMove && isCutOff && marquee.speed > 0
-            ? MarqueeLaps.Run(distance: distance, travelTime: .seconds(distance / marquee.speed), pause: marquee.pause, returns: travel == .bounce, repeats: marquee.repeats) : nil
-        let current = laps.current(run)
-        let fade = min(marquee.maximumFadeFraction, (marquee.fadeWidth ?? spacing.md) / max(containerWidth, 1))
-
+        let mayMove = isEnabled && motionPolicy.permitsMotion && !renderActivity.isPaused && !isVoiceOverEnabled && marquee.repeats != 0
+        let travelTime = isTriggered && mayMove && isCutOff ? (distance / marquee.speed).positiveFinite : nil
+        let current = laps.current(
+            travelTime.map { seconds in MarqueeLaps.Run(distance: distance, travelTime: .seconds(seconds), pause: marquee.pause, returns: travel == .bounce, repeats: marquee.repeats) })
         let fades = marquee.overflow == .fade && isCutOff
-        let resting = content.lineLimit(1).truncationMode(.tail).opacity(current == nil && !fades ? 1 : 0).frame(minWidth: 0, maxWidth: .infinity, alignment: alignment)
+        let fade = min(marquee.maximumFadeFraction, (marquee.fadeWidth ?? spacing.md) / max(containerWidth, 1))
+        let (pause, seconds) = (marquee.pause / .seconds(1), travelTime ?? 0)
+        let legs = [(0.0, pause), (1.0, seconds)] + (travel == .bounce ? [(1.0, pause), (0.0, seconds)] : [])
 
-        resting.overlay(alignment: .leading) {
-            fades && current == nil
-                ? content.lineLimit(1).fixedSize().frame(width: containerWidth, alignment: .leading).mask {
-                    LinearGradient(stops: [.init(color: .black, location: 1 - fade), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
-                }.accessibilityHidden(true).allowsHitTesting(false) : nil
-        }.overlay(alignment: .leading) {
-            current.map { run in
-                PhaseAnimator([0.0, 1.0]) { travelled in
-                    MarqueeRow(content: content, gap: gap, distance: run.distance, travelled: travelled)
-                } animation: { phase in
-                    phase == 1 || run.returns ? .linear(duration: run.travelTime / .seconds(1)).delay(run.pause / .seconds(1)) : nil
-                }.id(run).frame(width: containerWidth, alignment: .leading).mask {
-                    LinearGradient(
-                        stops: [.init(color: .clear, location: 0), .init(color: .black, location: fade), .init(color: .black, location: 1 - fade), .init(color: .clear, location: 1)],
-                        startPoint: .leading, endPoint: .trailing)
-                }.accessibilityHidden(true).allowsHitTesting(false)
+        KeyframeAnimator(initialValue: 0.0, repeating: current != nil) { travelled in
+            MarqueeRow(content: content, gap: current == nil ? nil : gap, distance: distance, travelled: current == nil ? 0 : travelled, isWhole: current != nil || fades) { width in
+                contentWidth = width
             }
-        }.background { content.lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { width in contentWidth = width } }.onGeometryChange(
-            for: CGFloat.self, of: \.size.width
-        ) { width in containerWidth = width }.onHoverIntent { hovered in
+        } keyframes: { _ in
+            KeyframeTrack { KeyframeTrackContentBuilder<Double>.buildArray(legs.map { place, duration in LinearKeyframe(place, duration: duration) }) }
+        }.truncationMode(.tail).frame(minWidth: 0, maxWidth: .infinity, alignment: current == nil && !fades ? alignment : .leading).mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(current == nil ? 1 : 0), location: 0), .init(color: .black, location: fade), .init(color: .black, location: 1 - fade),
+                    .init(color: .black.opacity(current == nil && !fades ? 1 : 0), location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+        }.onGeometryChange(for: CGFloat.self, of: \.size.width) { width in containerWidth = width }.onHoverIntent { hovered in
             isHovered = hovered
             laps.ask(hovered && (trigger == .automatic || trigger == .hover))
         }.onChange(of: trigger) { laps.ask(isTriggered) }.task(id: current) {
             switch (current, current?.duration) {
             case (let run?, let duration?) where (try? await clock.sleep(for: duration)) != nil && !Task.isCancelled: laps.finish(run)
-            default: break
+            case (_, _): ()
             }
-        }.help(isCutOff ? help ?? Text(verbatim: "") : Text(verbatim: "")).accessibilityRepresentation { content }
+        }.help(isCutOff ? help ?? Text(verbatim: "") : Text(verbatim: ""))
     }
 }
 

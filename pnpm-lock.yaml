@@ -7131,9 +7131,6 @@ importers:
       '@rasm/atelier':
         specifier: workspace:*
         version: link:../../../../../products/apps/adobe/atelier/server
-      '@rasm/automation-tools':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/ai/automation-tools
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/macos/automation
@@ -7593,6 +7590,9 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.1(nx@24.2.1(patch_hash=983abcbda913cff7fab5dec05b6acd5847f491d98783b7d20b530039ee224c51)(@typescript/typescript6@6.0.2))
+      '@rasm/benchmark':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/benchmark
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7623,6 +7623,27 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
+      '@rasm/nx-swift':
+        specifier: workspace:*
+        version: link:../../../../../products/developer/nx/swift
+      '@rasm/testing-nx':
+        specifier: workspace:*
+        version: link:../../../../support/typescript/nx
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
+      nx:
+        specifier: 'catalog:'
+        version: 24.2.1(patch_hash=983abcbda913cff7fab5dec05b6acd5847f491d98783b7d20b530039ee224c51)(@typescript/typescript6@6.0.2)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
+
+  tests/products/developer/nx/swift-metal:
+    devDependencies:
       '@rasm/nx-swift':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/swift

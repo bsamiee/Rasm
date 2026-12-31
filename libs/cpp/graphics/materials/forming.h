@@ -22,11 +22,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_followed {
-#ifdef __METAL_VERSION__
-    const device Field_sample* samples;
-#else
-    uint64_t samples MEANING("GPU address of one Field_sample for each texel of the tile");
-#endif
+    DEVICE_POINTER(Field_sample) samples MEANING("GPU address of one Field_sample for each texel of the tile");
     field_lane lane;
     uint32_t each MEANING("Samples from one texel to the next, 0 where one serves the whole surface");
 } material_followed;
@@ -40,11 +36,7 @@ typedef struct material_following {
 } material_following;
 
 typedef struct material_held_surface {
-#ifdef __METAL_VERSION__
-    const device Surface_state* texels;
-#else
-    uint64_t texels MEANING("GPU address of one Surface_state for each texel of the tile, 0 where no field reads it");
-#endif
+    DEVICE_POINTER(Surface_state) texels MEANING("GPU address of one Surface_state for each texel of the tile, 0 where no field reads it");
 } material_held_surface;
 
 static_assert(sizeof(material_followed) == 16U && sizeof(material_following) == 32U && sizeof(material_held_surface) == 8U);

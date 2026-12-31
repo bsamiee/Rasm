@@ -3,7 +3,6 @@ internal import Concurrency
 internal import CoreFoundation
 internal import Darwin
 internal import Dispatch
-internal import Foundation
 internal import MemberwiseInit
 public import Processes
 internal import Synchronization
@@ -31,12 +30,24 @@ public struct MainThreadWatchdog: Sendable {
 
     private let configuration: Configuration
     private let thread: thread_act_t
-    private let stackEnd: UInt
+    private let stack: Range<UInt>?
 
     @MainActor public init(_ configuration: Configuration = .init()) {
+        let main = unsafe pthread_self()
+        let thread = unsafe pthread_mach_thread_np(main)
+        let end = unsafe UInt(bitPattern: pthread_get_stackaddr_np(main))
+        let size = unsafe pthread_get_stacksize_np(main)
+        self.init(configuration, thread: thread, stackEnd: end, stackSize: size)
+    }
+
+    init(_ configuration: Configuration, thread: thread_act_t, stackEnd: UInt?, stackSize: Int) {
         self.configuration = configuration
-        thread = unsafe pthread_mach_thread_np(pthread_self())
-        stackEnd = unsafe UInt(bitPattern: pthread_get_stackaddr_np(pthread_self()))
+        self.thread = thread
+        stack =
+            switch (thread, stackEnd) {
+            case (1 ..< .max, let end?) where configuration.maximumFrames > 0 && stackSize > 0 && end >= UInt(stackSize): end - UInt(stackSize) ..< end
+            case _: nil
+            }
     }
 
     public func stalls(clock: some Clock<Duration> = SuspendingClock()) -> AsyncStream<Stall> {
@@ -45,21 +56,26 @@ public struct MainThreadWatchdog: Sendable {
         nonisolated(unsafe) let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, .max) { _, activity in work.enter(activity) }
         unsafe CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         CFRunLoopWakeUp(CFRunLoopGetMain())
-        return work.stalls(over: configuration.threshold, on: Self.queue, buffering: configuration.bufferedStalls, sampling: backtrace) { unsafe CFRunLoopObserverInvalidate(observer) }
+        return work.stalls(
+            over: configuration.threshold, on: Self.queue, buffering: configuration.bufferedStalls,
+            sampling: {
+                backtrace(collect: { thread, start, end, addresses in thread_suspended_backtrace(thread, start, end, &addresses) }, symbolicate: StackFrame.init(address:))
+            }, onTermination: { unsafe CFRunLoopObserverInvalidate(observer) })
     }
 
-    private func backtrace() -> [StackFrame] {
-        var addresses = [UInt](repeating: 0, count: max(0, configuration.maximumFrames))
-        var buffer: MutableSpan<UInt>? = addresses.mutableSpan
-        let count = thread_suspended_backtrace(thread, stackEnd, &buffer)
-        return addresses.prefix(count).map(StackFrame.init(address:))
+    func backtrace(collect: (thread_act_t, UInt, UInt, inout MutableSpan<UInt>?) -> Int, symbolicate: (UInt) -> StackFrame) -> [StackFrame] {
+        stack.map { stack in
+            var addresses = [UInt](repeating: 0, count: configuration.maximumFrames)
+            var buffer: MutableSpan<UInt>? = addresses.mutableSpan
+            let count = collect(thread, stack.lowerBound, stack.upperBound, &buffer)
+            return addresses.prefix(count).map(symbolicate)
+        } ?? []
     }
 }
 
 final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
     private struct State {
         var start: Measure.Instant?
-        var changed: Measure.Instant
         var hasGoneRound = false
         var change: Deferred<Measure.Instant, Never>?
 
@@ -74,9 +90,8 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
     private let state: Mutex<State>
 
     init(clock: Measure) {
-        let now = clock.now
         self.clock = clock
-        state = Mutex(State(start: now, changed: now))
+        state = Mutex(State(start: clock.now))
     }
 
     // --- [RUN_LOOP]
@@ -84,29 +99,16 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
     func enter(_ activity: CFRunLoopActivity) {
         let now = clock.now
         let changed = state.withLock { held -> Deferred<Measure.Instant, Never>? in
-            let start: Measure.Instant? =
-                switch (activity, held.hasGoneRound) {
-                case (.beforeWaiting, _): nil
-                case (.beforeTimers, false): held.start ?? now
-                case (_, _): now
-                }
+            let hadGoneRound = held.hasGoneRound
             held.hasGoneRound = activity == .beforeTimers
-            switch held.start {
-            case start: return nil
+            switch (activity, held.start) {
+            case (.beforeTimers, _?) where !hadGoneRound: return nil
             case _:
-                (held.start, held.changed) = (start, now)
+                held.start = activity == .beforeWaiting ? nil : now
                 return held.change.take()
             }
         }
         changed?.resolve(now)
-    }
-
-    private func change(from start: Measure.Instant?) async -> Measure.Instant? {
-        let (changed, next) = state.withLock { held in held.start == start ? (held.changed, held.nextChange()) : (held.changed, nil) }
-        return switch await next?.outcome() {
-        case .success(let instant)?: instant
-        case nil: next == nil && !Task.isCancelled ? changed : nil
-        }
     }
 
     // --- [STALLS]
@@ -117,37 +119,31 @@ final class MainThreadWork<Measure: Clock<Duration>>: Sendable {
     ) -> AsyncStream<MainThreadWatchdog.Stall> {
         let (stalls, found) = AsyncStream<MainThreadWatchdog.Stall>.makeStream(bufferingPolicy: .bufferingNewest(max(0, capacity)))
         let watching = Task(executorPreference: executor) { [self, clock] in
-            await AsyncStream { await self.change(from: nil) }.prefix { start in
-                switch await Result(catching: { try await clock.sleep(until: start.advanced(by: threshold), tolerance: threshold / 10) }) {
-                case .success: true
-                case .failure: false
-                }
-            }.filter { start in self.state.withLock { $0.start == start } }.forEach { start in
-                found.yield(.init(phase: .blocked(sample()), duration: start.duration(to: clock.now)))
-                switch await change(from: start) {
-                case let end?: found.yield(.init(phase: .ended, duration: start.duration(to: end)))
-                case nil: ()
+            defer {
+                finish()
+                found.finish()
+            }
+            try await AsyncStream(unfolding: { self.state.withLock { held in (held.start, held.nextChange()) } }).forEach { start, change in
+                switch start {
+                case nil: _ = try await change.value()
+                case let start?:
+                    try await clock.sleep(until: start.advanced(by: threshold), tolerance: threshold / 10)
+                    switch elapsed(since: start, until: change) {
+                    case let elapsed?:
+                        found.yield(.init(phase: .blocked(sample()), duration: elapsed))
+                        let end = try await change.value()
+                        found.yield(.init(phase: .ended, duration: start.duration(to: end)))
+                    case nil: break
+                    }
                 }
             }
-            found.finish()
         }
-        found.onTermination = { _ in
-            watching.cancel()
-            finish()
-        }
+        found.onTermination = { _ in watching.cancel() }
         return stalls
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension StackFrame {
-    fileprivate init(address: UInt) {
-        var info = unsafe Dl_info()
-        _ = unsafe dladdr(UnsafeRawPointer(bitPattern: address), &info)
-        let start = { (pointer: UnsafeMutableRawPointer?) in address - min(address, UInt(bitPattern: pointer)) }
-        unsafe self.init(
-            image: info.dli_fname.map { path in unsafe URL(filePath: String(cString: path)).lastPathComponent }, imageOffset: UInt64(start(info.dli_fbase)),
-            symbol: info.dli_sname.map { name in unsafe String(cString: name) }, symbolLocation: info.dli_sname.map { _ in unsafe UInt64(start(info.dli_saddr)) })
+    private func elapsed(since start: Measure.Instant, until change: Deferred<Measure.Instant, Never>) -> Duration? {
+        let elapsed = start.duration(to: clock.now)
+        return state.withLock { held in held.change === change ? elapsed : nil }
     }
 }

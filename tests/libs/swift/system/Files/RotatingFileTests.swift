@@ -1,10 +1,12 @@
+internal import CasePathsCore
 internal import CustomDump
-internal import Files
 internal import Fixtures
 internal import Foundation
 internal import System
 internal import TestSupport
 internal import Testing
+
+@testable internal import Files
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -12,7 +14,7 @@ internal import Testing
     @Test(arguments: [(7, ["1111\n22"]), (8, ["1111\n222"]), (9, ["1111\n", "2222"])]) func movesAFullFileAsideBeforeTheRecordPassingItsSize(size: Int, contents: [String]) throws {
         let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(size: 8, backups: 1))
         try ["1111\n", String(repeating: "2", count: size - 5)].forEach { record in try file.append(Data(record.utf8)) }
-        expectNoDifference(try file.urls.compactMap { url in try url.ifPresent { try String(contentsOf: url, encoding: .utf8) } }, contents)
+        expectNoDifference(try file.urls.compactMap { url in try FileError.ifPresent { try String(contentsOf: url, encoding: .utf8) } }, contents)
     }
 
     @Test func dropsTheOldestBackup() throws {
@@ -21,8 +23,8 @@ internal import Testing
         expectNoDifference(try file.urls.map { url in try String(contentsOf: url, encoding: .utf8) }, ["2222\n", "3333\n", "4444\n"])
     }
 
-    @Test(arguments: [(UInt(1), ["first\nlate\n", "fresh\n"]), (0, ["first\n", "late\nfresh\n"])]) func followsThePathWithinItsRefreshAndAtOnceWhereARotationDeletes(
-        backups: UInt, contents: [String]
+    @Test(arguments: [(UInt16(1), ["first\nlate\n", "fresh\n"]), (0, ["first\n", "late\nfresh\n"])]) func followsThePathWithinItsRefreshAndAtOnceWhereARotationDeletes(
+        backups: UInt16, contents: [String]
     ) throws {
         let folder = try TemporaryFolder.current.url
         let (moved, file) = (folder.appending(component: "moved.log"), RotatingFile(folder.appending(component: "records.log"), policy: .init(backups: backups, refresh: .seconds(5))))
@@ -43,7 +45,7 @@ internal import Testing
         try Data("current\n".utf8).write(to: file.url)
         try Data("backup\n".utf8).write(to: file.urls[0])
         try FileManager.default.setAttributes([.modificationDate: Date.testEpoch.addingTimeInterval(-61)], ofItemAtPath: file.urls[0].path(percentEncoded: false))
-        let other = OwnedFileDescriptor(try FileDescriptor.open(file.url.filePath, .readOnly))
+        let other = OwnedFileDescriptor(try FileDescriptor.open(file.url.localPath, .readOnly))
         #expect(try other.descriptor.tryLock(.exclusive))
         try file.append(Data("held\n".utf8), at: .testEpoch)
         let contents = { try file.urls.map { url in try url.contents().map { data in String(decoding: data, as: UTF8.self) } } }
@@ -71,7 +73,46 @@ internal import Testing
         try file.append(Data("stale\n".utf8), at: .testEpoch)
         try FileManager.default.setAttributes([.creationDate: Date.testEpoch, .modificationDate: Date.testEpoch], ofItemAtPath: file.url.path(percentEncoded: false))
         try file.append(Data("current\n".utf8), at: .testEpoch.addingTimeInterval(age))
-        expectNoDifference(file.urls.filter { url in FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }, [file.url])
+        expectNoDifference(try file.urls.filter { url in try url.status() != nil }, [file.url])
         expectNoDifference(try String(contentsOf: file.url, encoding: .utf8), contents)
+    }
+
+    @Test func aDeletedFileIsCreatedAgainForTheNextRecord() throws {
+        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(refresh: .seconds(5)))
+        try file.append(Data("first\n".utf8), at: .testEpoch)
+        try file.url.remove()
+        try file.append(Data("second\n".utf8), at: .testEpoch.addingTimeInterval(1))
+        expectNoDifference(try String(contentsOf: file.url, encoding: .utf8), "second\n")
+    }
+
+    // --- [REFUSALS]
+
+    @Test func aFolderInABackupSlotIsNamedAndKeepsItsContents() throws {
+        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(size: 8, backups: 1))
+        let inside = file.urls[0].appending(component: "inside")
+        try inside.writeAtomically(Data("kept".utf8))
+        try file.append(Data("1111\n".utf8))
+        let failure = #expect(throws: FileError.self) { try file.append(Data("2222\n".utf8)) }
+        expectNoDifference(failure?[case: \.system]?.0, .isDirectory)
+        expectNoDifference(failure?[case: \.system]?.at, FilePath(file.urls[0]))
+        expectNoDifference(try [inside, file.url].map { url in try String(contentsOf: url, encoding: .utf8) }, ["kept", "1111\n"])
+    }
+
+    @Test func aDateWithNoInstantIsRefusedBeforeAFileExists() throws {
+        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"))
+        let failure = #expect(throws: FileError.self) { try file.append(Data("late\n".utf8), at: Date(timeIntervalSince1970: .infinity)) }
+        expectNoDifference(failure?[case: \.system]?.0, .overflow)
+        #expect(try file.url.status() == nil)
+    }
+
+    @Test func aReplacedFileOutOfReopeningsIsReportedUntilTheNextRecord() throws {
+        let file = RotatingFile(try TemporaryFolder.current.url.appending(component: "records.log"), policy: .init(refresh: .zero, reopenings: 0))
+        try file.append(Data("first\n".utf8), at: .testEpoch)
+        try Data("other\n".utf8).write(to: file.url, options: .atomic)
+        #expect(throws: FileError.self) { try file.append(Data("lost\n".utf8), at: .testEpoch) }
+        expectNoDifference(file.failure?[case: \.system]?.0, .resourceBusy)
+        try file.append(Data("next\n".utf8), at: .testEpoch)
+        #expect(file.failure == nil)
+        expectNoDifference(try String(contentsOf: file.url, encoding: .utf8), "other\nnext\n")
     }
 }

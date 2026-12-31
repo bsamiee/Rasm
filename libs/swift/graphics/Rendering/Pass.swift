@@ -9,57 +9,70 @@ internal import Synchronization
 public struct Pass: Sendable {
     public enum Library: Sendable {
         case rendering
-        case bundle(ShaderBundle)
+        case bundle(ShaderBundle, dependencies: [ShaderBundle] = [])
         case pipeline(PipelineLibrary)
+
+        init(_ bundle: ShaderBundle?) { self = bundle.map { bundle in .bundle(bundle) } ?? .rendering }
+
+        var injected: PipelineLibrary? {
+            switch self {
+            case .pipeline(let library): library
+            case .rendering, .bundle: nil
+            }
+        }
+
+        var bundles: [ShaderBundle] {
+            switch self {
+            case .bundle(let first, let dependencies): Array(([first] + dependencies + [.rendering]).uniqued())
+            case .rendering, .pipeline: [.rendering]
+            }
+        }
     }
 
     public enum Argument: Sendable {
         case textures([(any MTLTexture)?])
-        case buffer(any MTLBuffer, offset: Int = 0, layout: RecordLayout? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = [])
+        case buffer(
+            any MTLBuffer, offset: Int = 0, length: Int? = nil, layout: RecordLayout? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = [], attributeStride: Int? = nil)
         case sampler(any MTLSamplerState)
         case tensor(any MTLTensor)
         case accelerationStructure(any MTLAccelerationStructure, accesses: [PassResourceUsage]? = nil)
         case visibleFunctionTable(any MTLVisibleFunctionTable)
         case intersectionFunctionTable(any MTLIntersectionFunctionTable, accesses: [PassResourceUsage], samplers: [any MTLSamplerState] = [])
-        case threadgroupMemory(Int)
+        case threadgroupMemory(Int, offset: Int? = nil)
         case bytes([UInt8], layout: RecordLayout? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = [])
 
-        public static func value<Value: BitwiseCopyable>(_ value: Value, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []) -> Self {
-            .array([value], accesses: accesses, samplers: samplers)
+        public static func value<Value: BitwiseCopyable>(_ value: Value, storage: RecordStorage<Value>? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []) -> Self {
+            let layout = storage?.layout ?? RecordLayout(of: Value.self)
+            return .bytes(layout.bytes(copying: Span(ofOne: value)), layout: layout, accesses: accesses, samplers: samplers)
         }
 
-        public static func array<Element: BitwiseCopyable>(_ values: [Element], accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []) -> Self {
-            values.withUnsafeBytes { bytes in unsafe .bytes(Array(bytes), layout: RecordLayout(of: Element.self), accesses: accesses, samplers: samplers) }
+        public static func array<Element: BitwiseCopyable>(
+            _ values: [Element], storage: RecordStorage<Element>? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []
+        ) -> Self {
+            let layout = storage?.layout ?? RecordLayout(of: Element.self)
+            return .bytes(layout.bytes(copying: values.span), layout: layout, accesses: accesses, samplers: samplers)
         }
 
         public static func texture(_ texture: (any MTLTexture)?) -> Self { .textures([texture]) }
 
         var references: (accesses: [PassResourceUsage]?, samplers: [any MTLSamplerState]) {
             switch self {
-            case .buffer(_, _, _, let accesses, let samplers), .bytes(_, _, let accesses, let samplers): (accesses, samplers)
+            case .buffer(_, _, _, _, let accesses, let samplers, _), .bytes(_, _, let accesses, let samplers): (accesses, samplers)
             case .intersectionFunctionTable(_, let accesses, let samplers): (accesses, samplers)
             case .accelerationStructure(_, let accesses): (accesses, [])
             default: (nil, [])
             }
         }
 
-        func usages(for access: ResourceAccess) -> [PassResourceUsage] {
+        func usages(for access: ResourceAccess) throws(RenderingError) -> [PassResourceUsage] {
             switch self {
-            case .textures(let textures): textures.compactMap { $0.map { PassResourceUsage(resource: $0, access: access) } }
-            case .buffer(let buffer, let offset, _, _, _): [PassResourceUsage(buffer: buffer, bytes: offset..<buffer.length, access: access)]
-            case .tensor(let tensor): [PassResourceUsage(resource: tensor, access: access)]
-            case .accelerationStructure(let structure, _): [PassResourceUsage(resource: structure, access: access)]
-            case .visibleFunctionTable(let table): [PassResourceUsage(resource: table, access: access)]
-            case .intersectionFunctionTable(let table, _, _): [PassResourceUsage(resource: table, access: access)]
-            case .sampler, .threadgroupMemory, .bytes: []
-            }
-        }
-
-        package func declaringAccesses(_ resources: [PassResourceUsage]) -> Self {
-            switch self {
-            case .buffer(let buffer, let offset, let layout, _, let samplers): .buffer(buffer, offset: offset, layout: layout, accesses: resources, samplers: samplers)
-            case .bytes(let bytes, let layout, _, let samplers): .bytes(bytes, layout: layout, accesses: resources, samplers: samplers)
-            default: preconditionFailure("Only buffer arguments can declare indirect resources")
+            case .textures(let textures): return textures.compactMap { texture in texture.map { texture in PassResourceUsage(resource: texture, access: access) } }
+            case .buffer(let buffer, let offset, let length, _, _, _, _): return [try PassResourceUsage(buffer: buffer, bytes: buffer.region(offset: offset, length: length), access: access)]
+            case .tensor(let tensor): return [PassResourceUsage(resource: tensor, access: access)]
+            case .accelerationStructure(let structure, _): return [PassResourceUsage(resource: structure, access: access)]
+            case .visibleFunctionTable(let table): return [PassResourceUsage(resource: table, access: access)]
+            case .intersectionFunctionTable(let table, _, _): return [PassResourceUsage(resource: table, access: access)]
+            case .sampler, .threadgroupMemory, .bytes: return []
             }
         }
     }
@@ -169,7 +182,7 @@ public struct Pass: Sendable {
         let stageArguments: [(stage: Stage, arguments: [Binding: Argument])]
         var sharedArguments: [Binding: Argument] = [:]
         let state: RenderState
-        var allowsSpareArguments = false
+        var planned: Planned?
 
         public static func draw(
             _ shader: RenderShader, _ geometry: Draw, vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:],
@@ -191,7 +204,7 @@ public struct Pass: Sendable {
     }
 
     final class Render: Sendable {
-        let descriptor: Mutex<MTL4RenderPassDescriptor>
+        private let descriptor: Mutex<MTL4RenderPassDescriptor>
         let label: String
 
         init(descriptor: sending MTL4RenderPassDescriptor, label: String) {
@@ -199,8 +212,9 @@ public struct Pass: Sendable {
             self.label = label
         }
 
-        func attachments(on device: any MTLDevice) throws(RenderingError) -> RenderAttachments {
-            try descriptor.withLock { descriptor throws(RenderingError) in try RenderAttachments(descriptor, device: device) }
+        func snapshot() throws(RenderingError) -> sending MTL4RenderPassDescriptor {
+            let copy = descriptor.withLock { template in template.copy() as? MTL4RenderPassDescriptor }
+            return try RenderingError.require(copy, or: .unavailable(.renderEncoder))
         }
     }
 
@@ -209,19 +223,25 @@ public struct Pass: Sendable {
         case compiled(any MTLComputePipelineState)
     }
 
+    struct Planned: Sendable {
+        let reaching: [any MTLResource]
+        let upperBound: MTLSize?
+    }
+
     enum Operation: Sendable {
         case compute(ComputeShader, [Binding: Argument], grid: Grid?)
         case render(Render, [RenderCommand])
         case transfer(Transfer)
         case recorded(label: String, filling: (any MTLTexture)?, record: @Sendable (inout PassGraph) throws(RenderingError) -> Void)
-        case model(name: String, arguments: [Binding: Argument], dimensions: [Int: [Int]], library: Library?)
+        case model(name: String, tensors: [Binding: any MTLTensor], dimensions: [Int: [Int]], library: Library?)
         case plan(Plan)
-        case transient(@Sendable (inout TransientPool) throws(RenderingError) -> (memory: any MTLResource, passes: [Pass]))
+        case prepared(PreparedPass)
+        case transient(@Sendable (inout TransientPool) throws(RenderingError) -> (memory: any MTLResource, passes: Result<[Pass], RenderingError>))
         case awaited(@Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass])
     }
 
     let operation: Operation
-    var allowsSpareArguments = false
+    var planned: Planned?
     let weight: Double
     let cut: scheduling_axis_flags
 
@@ -237,6 +257,8 @@ public struct Pass: Sendable {
     public init(pipeline: any MTLComputePipelineState, bindings: [Binding: Argument] = [:], grid: Grid? = nil, cut: scheduling_axis_flags = [], weight: Double = 1) {
         self.init(.compute(.compiled(pipeline), bindings, grid: grid), cut: cut, weight: weight)
     }
+
+    init(_ prepared: PreparedPass) { self.init(.prepared(prepared)) }
 
     private init(_ operation: Operation, cut: scheduling_axis_flags = [], weight: Double = 1) {
         self.operation = operation
@@ -257,8 +279,27 @@ public struct Pass: Sendable {
 
     // --- [TRANSFERS]
 
-    public static func copy(from source: any MTLTexture, region: MTLRegion? = nil, to target: any MTLTexture, at origin: MTLOrigin? = nil) -> Self {
-        Self(.transfer(.texture(source, region: region, to: target, at: origin)))
+    public static func copy(
+        from source: any MTLTexture, region: MTLRegion? = nil, sourceLevel: Int = 0, sourceSlice: Int = 0, to target: any MTLTexture, at origin: MTLOrigin? = nil, destinationLevel: Int = 0,
+        destinationSlice: Int = 0
+    ) -> Self {
+        let read = Transfer.Place(texture: source, level: sourceLevel, slice: sourceSlice, origin: region?.origin)
+        let written = Transfer.Place(texture: target, level: destinationLevel, slice: destinationSlice, origin: origin)
+        return Self(.transfer(Transfer.texture(read, to: written, size: region?.size)))
+    }
+
+    public static func copy(
+        from source: any MTLBuffer, offset: Int = 0, bytesPerRow: Int, bytesPerImage: Int = 0, to target: any MTLTexture, region: MTLRegion, level: Int = 0, slice: Int = 0, options: MTLBlitOption = []
+    ) -> Self {
+        let rows = Transfer.Rows(buffer: source, offset: offset, bytesPerRow: bytesPerRow, bytesPerImage: bytesPerImage, options: options)
+        return Self(.transfer(Transfer.upload(rows, to: Transfer.Place(texture: target, level: level, slice: slice, origin: region.origin), size: region.size)))
+    }
+
+    public static func copy(
+        from source: any MTLTexture, region: MTLRegion, level: Int = 0, slice: Int = 0, to target: any MTLBuffer, offset: Int = 0, bytesPerRow: Int, bytesPerImage: Int = 0, options: MTLBlitOption = []
+    ) -> Self {
+        let rows = Transfer.Rows(buffer: target, offset: offset, bytesPerRow: bytesPerRow, bytesPerImage: bytesPerImage, options: options)
+        return Self(.transfer(Transfer.read(Transfer.Place(texture: source, level: level, slice: slice, origin: region.origin), to: rows, size: region.size)))
     }
 
     public static func copy(from source: any MTLBuffer, to target: any MTLBuffer, size: Int, sourceOffset: Int = 0, targetOffset: Int = 0) -> Self {
@@ -279,12 +320,14 @@ public struct Pass: Sendable {
         label: String, reads: [any MTLAllocation] = [], writes: [any MTLAllocation] = [], stages: MTLStages = [.dispatch, .blit],
         _ body: @escaping @Sendable (inout ComputePassScope) throws(RenderingError) -> Void
     ) -> Self {
-        let usages = reads.map { PassResourceUsage(resource: $0, access: .read(stages: stages)) } + writes.map { PassResourceUsage(resource: $0, access: .write(stages: stages)) }
+        let usages: [PassResourceUsage] =
+            reads.map { resource in PassResourceUsage(resource: resource, access: .read(stages: stages)) }
+            + writes.map { resource in PassResourceUsage(resource: resource, access: .write(stages: stages)) }
         return .recorded(label) { graph throws(RenderingError) in try graph.computePass(label: label, usages: usages, body) }
     }
 
     public static func model(_ tensors: [Binding: any MTLTensor], function: String = "main", library: Library? = nil, inputDimensions: [Int: [Int]] = [:]) -> Self {
-        Self(.model(name: function, arguments: tensors.mapValues(Argument.tensor), dimensions: inputDimensions, library: library))
+        Self(.model(name: function, tensors: tensors, dimensions: inputDimensions, library: library))
     }
 
     // --- [PROGRAMS]
@@ -296,11 +339,11 @@ public struct Pass: Sendable {
     public static func transient(
         _ descriptor: sending MTLTextureDescriptor, label: String? = nil, @ListBuilder<Pass> _ passes: @escaping @Sendable (any MTLTexture) throws(RenderingError) -> [Pass]
     ) -> Self {
-        let held = Mutex(descriptor)
+        let key = TextureKey(descriptor)
         return Self(
             .transient { pool throws(RenderingError) in
-                let texture = try held.withLock { descriptor throws(RenderingError) in try pool.texture(descriptor, label: label) }
-                return (texture, try passes(texture))
+                let texture = try pool.texture(key, label: label)
+                return (texture, Result { () throws(RenderingError) in try passes(texture) })
             })
     }
 
@@ -308,20 +351,19 @@ public struct Pass: Sendable {
         Self(
             .transient { pool throws(RenderingError) in
                 let buffer = try pool.buffer(length: bytes, label: label)
-                return (buffer, try passes(buffer))
+                return (buffer, Result { () throws(RenderingError) in try passes(buffer) })
             })
     }
 
-    static func placing(_ passes: [Self], in pool: inout TransientPool, changing plans: inout PlanChanges, history: FrameHistory) throws(RenderingError) -> [Self] {
+    static func placing(_ passes: [Self], in pool: inout TransientPool, changing plans: inout PlanChanges, history: FrameHistory, library: Library) throws(RenderingError) -> [Self] {
         try passes.map { pass throws(RenderingError) -> [Self] in
             switch pass.operation {
-            case .plan(let plan): return try pool.passes(of: plan, changing: &plans, history: history).passes
+            case .plan(let plan): return try pool.passes(of: plan, changing: &plans, history: history, library: library).passes
             case .transient(let lend):
                 let (memory, passes) = try lend(&pool)
-                let placed = try placing(passes, in: &pool, changing: &plans, history: history)
-                pool.giveBack(memory)
-                return placed
-            case .compute, .render, .transfer, .recorded, .model, .awaited: return [pass]
+                defer { pool.giveBack(memory) }
+                return try placing(passes.get(), in: &pool, changing: &plans, history: history, library: library)
+            case .compute, .render, .transfer, .recorded, .model, .awaited, .prepared: return [pass]
             }
         }.flatMap(\.self)
     }

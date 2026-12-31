@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import CasePathsCore
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Hosting
 internal import IdentifiedCollections
@@ -128,7 +129,7 @@ nonisolated enum CodexProtocol {
             func window(in bucketID: String?, named name: String?, observedAt: Date) -> Relay.RateLimitWindow? {
                 (isUnlimited ? nil : remainingPercent?.value).flatMap { remaining in
                     let percent = Relay.RateLimitWindow.validPercent.upperBound - Double(remaining)
-                    return .init(reported: RateLimitKind(.spendControl(bucketID)), percent: percent, resetsAt: resetsAt?.value, observedAt: observedAt, bucketName: name)
+                    return try? Relay.RateLimitWindow(kind: RateLimitKind(.spendControl(bucketID)), percent: percent, resetsAt: resetsAt?.date, observedAt: observedAt, bucketName: name)
                 }
             }
 
@@ -152,9 +153,9 @@ nonisolated enum CodexProtocol {
         func windows(in bucketID: String?, named name: String?, observedAt: Date) -> [Relay.RateLimitWindow] {
             [(primary?.value, false), (secondary?.value, true)].compactMap { reported, isSecondary in
                 reported.flatMap { window in
-                    .init(
-                        reported: RateLimitKind(bucketID.map(RateLimitKind.Scope.metered) ?? .account, minutes: window.minutes, isSecondary: isSecondary && window.minutes == nil),
-                        percent: Double(window.usedPercent), resetsAt: window.resetsAt?.value, observedAt: observedAt, bucketName: name)
+                    try? Relay.RateLimitWindow(
+                        kind: RateLimitKind(bucketID.map(RateLimitKind.Scope.metered) ?? .account, minutes: window.minutes, isSecondary: isSecondary && window.minutes == nil),
+                        percent: Double(window.usedPercent), resetsAt: window.resetsAt?.date, observedAt: observedAt, bucketName: name)
                 }
             }
         }
@@ -254,7 +255,6 @@ nonisolated struct CodexLogin: ProviderLogin {
 
     private struct Expiry: Decodable, Sendable { let exp: TimeInterval? }
 
-    private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
     private static let renewal: (window: TimeInterval, interval: TimeInterval) = (5 * 60, 8 * 24 * 60 * 60)
 
     let data: Data
@@ -265,10 +265,10 @@ nonisolated struct CodexLogin: ProviderLogin {
     static func file(in home: URL) -> URL { home.appending(path: "auth.json") }
 
     static func stored(in home: URL) throws(AccountError) -> StoredLogin<Self> {
-        switch try file(in: home).contents() {
+        switch try AccountError.catching({ try file(in: home).contents() }) {
         case nil: return .ended(.missing, of: nil)
         case let data?:
-            let document = try AccountError.catching { try decoder.decode(Document.self, from: data) }
+            let document = try AccountError.catching { try JSONDecoder.snakeCase.decode(Document.self, from: data) }
             switch (document.authMode, document.tokens, document.tokens?.idToken) {
             case (let mode?, _, _) where mode != .known(.chatgpt): return .unidentified(AccountError.unmanagedActiveLogin)
             case (_, nil, _): return .unidentified(AccountError.unmanagedActiveLogin)
@@ -293,7 +293,7 @@ nonisolated struct CodexLogin: ProviderLogin {
         let segments = token.split(separator: ".")
         let encoded = segments.count == 3 ? String(segments[1]).replacing("-", with: "+").replacing("_", with: "/") : ""
         return switch Data(base64Encoded: encoded.padding(toLength: (encoded.count + 3) / 4 * 4, withPad: "=", startingAt: 0)) {
-        case let payload? where !payload.isEmpty: try AccountError.catching { try decoder.decode(Value.self, from: payload) }
+        case let payload? where !payload.isEmpty: try AccountError.catching { try JSONDecoder.snakeCase.decode(Value.self, from: payload) }
         default: throw AccountError.idTokenMalformed
         }
     }
@@ -317,15 +317,7 @@ nonisolated extension Account {
     }
 }
 
-nonisolated extension RateLimitWindow {
-    fileprivate init?(reported kind: RateLimitKind, percent: Double, resetsAt: Int?, observedAt: Date, bucketName: String?) {
-        switch percent {
-        case Self.validPercent:
-            (self.kind, self.percent, self.resetsAt, self.observedAt, self.bucketName) = (kind, percent, resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }, observedAt, bucketName)
-        default: return nil
-        }
-    }
-}
+nonisolated extension AccountUsage.Reported<Int> { fileprivate var date: Date? { value.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) } } }
 
 nonisolated extension RemoteMethod<CodexProtocol.InitializeParams, JSONValue> { static var initialize: Self { "initialize" } }
 

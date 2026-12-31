@@ -12,19 +12,41 @@ internal import Testing
 
 @testable internal import Effects
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+enum EffectRecipe: CaseIterable {
+    case blur, fillAtHalfInfluence, fillMultiplied, fillWithinABox, fillOfTheLightHalfOfAWarp, grade, warp, sort, sortAlongMotion
+
+    func effects() throws(RenderingError) -> [any InlineSurfaceEffect & ComputeEffect] {
+        let black = Grade([try .fill(.black)])
+        let twirl = Warp.Radial.twirl.limited(to: .linear(start: .leading, end: .trailing))
+        return switch self {
+        case .blur: [Blur(radius: 5)]
+        case .fillAtHalfInfluence: [black.limited(mix: 0.5)]
+        case .fillMultiplied: [Grade([try .fill(PerceptualColor(gamut: .sRGB, encoded: SIMD3(repeating: 0.5)), mode: .multiply)]).limited(mix: 0.5)]
+        case .fillWithinABox: [black.limited(to: .roundedRectangle(center: .center, halfExtent: CGSize(width: 0.25, height: 0.25), radius: 0.2, feather: 0))]
+        case .fillOfTheLightHalfOfAWarp: [twirl, black.limited(to: .light(0.5...1, softness: 0.5))]
+        case .grade:
+            [
+                Grade([
+                    .exposure(stops: 0, .varying(\.stops, following: Following(.ramp(from: .zero, to: SIMD3(1, 1, 0)), at: [.init(0, -1), .init(1, 1)]))),
+                    .curves(master: [SIMD3(0, 0, 0.5), SIMD3(0.5, 0.5, 1.5), SIMD3(1, 1, 0.5)]),
+                    try .selective(turns: 0.1, within: .canvas.keyed(near: PerceptualColor(gamut: .sRGB, linear: SIMD3(0.8, 0.2, 0.01)), hue: 0.2)), .vignette()
+                ])
+            ]
+        case .warp: [twirl]
+        case .sort: [PixelSort(low: 0, high: 2, length: 8)]
+        case .sortAlongMotion: [PixelSort(low: 0, high: 2, path: .motion(.grid([SIMD4(0.6, 0.8, 1, 1)], columns: 1), field: shading_motion_field_displacement(1)), length: 8)]
+        }
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectAgreementTests {
     private static let size = CGSize(width: 24, height: 16)
     private static let scale: CGFloat = 3
     private static let context = EffectContext(pixelLength: 1 / scale, destination: .sRGB)
-    private static let twirl = Warp.Radial.twirl.limited(to: .linear(start: .leading, end: .trailing))
-    private static let look = Grade([
-        .exposure(stops: 0, .varying(\.stops, following: Following(.ramp(from: .zero, to: SIMD3(1, 1, 0)), at: [.init(0, -1), .init(1, 1)]))),
-        .curves(master: [SIMD3(0, 0, 0.5), SIMD3(0.5, 0.5, 1.5), SIMD3(1, 1, 0.5)]),
-        .selective(turns: 0.1, within: .canvas.keyed(near: PerceptualColor(gamut: .sRGB, linear: SIMD3(0.8, 0.2, 0.01)), hue: 0.2)), .vignette()
-    ])
-    private static let dim = Grade([.fill(.black)])
 
     @MainActor private static func viewed(_ effects: [any InlineSurfaceEffect & ComputeEffect]) throws -> Raster<SIMD4<UInt8>> {
         let colors = [Color(.sRGB, red: 0.9, green: 0.5, blue: 0.1), Color(.sRGB, red: 0.1, green: 0.3, blue: 0.8)]
@@ -34,15 +56,8 @@ struct EffectAgreementTests {
         return try Offscreen(scale: scale).raster(of: drawn, size: size)
     }
 
-    @Test(
-        .gpu,
-        arguments: [
-            [Blur(radius: 5)], [Self.dim.limited(mix: 0.5)], [Grade([.fill(PerceptualColor(gamut: .sRGB, encoded: SIMD3(repeating: 0.5)), mode: .multiply)]).limited(mix: 0.5)], [Self.look],
-            [Self.dim.limited(to: .roundedRectangle(center: .center, halfExtent: CGSize(width: 0.25, height: 0.25), radius: 0.2, feather: 0))], [Self.twirl],
-            [Self.twirl, Self.dim.limited(to: .light(0.5...1, softness: 0.5))], [PixelSort(low: 0, high: 2, length: 8)],
-            [PixelSort(low: 0, high: 2, path: .motion(.grid([SIMD4(0.6, 0.8, 1, 1)], columns: 1), field: shading_motion_field_displacement(1)), length: 8)]
-        ] as [[any InlineSurfaceEffect & ComputeEffect]]) func aViewAndATextureShowTheSamePicture(_ effects: [any InlineSurfaceEffect & ComputeEffect]) async throws
-    {
+    @Test(.gpu, arguments: EffectRecipe.allCases) func aViewAndATextureShowTheSamePicture(_ recipe: EffectRecipe) async throws {
+        let effects = try recipe.effects()
         let card = try await Self.viewed([])
         let shown = try await Self.viewed(effects)
         #expect(shown.difference(from: card, within: 6).share > 0.1)

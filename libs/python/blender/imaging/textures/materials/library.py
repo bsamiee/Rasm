@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 import ctypes
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 import sys
 from typing import override, Self
@@ -28,12 +29,12 @@ class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False,
 
     @override
     def failure(self, error: object, /) -> Mapping[str, object]:
-        """Reads the error of an edit, a design or a call that forms it."""
+        """Reads and releases the error of an edit, a design or a call that forms it, which owns its texts."""
         held = self.read("material_error_read", error)
         cases = self.records.listing.interface.cases["material_refusal"]
         refusal = next((name for name, code in cases.items() if code == held.refusal and name != "none"), None)
         limits = {"least": held.least, "most": held.most} if refusal == "outside" else {}
-        return {
+        details = {
             "message": held.message.decode(),
             "control": held.place.decode() or None,
             "row": held.row - 1 if held.row else None,
@@ -41,6 +42,8 @@ class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False,
             "value": held.value if refusal in {"outside", "approved"} else None,
             **limits,
         }
+        self.functions["material_error_destroy"](error)
+        return details
 
 
 class LampResponse(msgspec.Struct, frozen=True, eq=False):
@@ -148,6 +151,33 @@ class MaterialLibrary:
     def lamp_response(self) -> LampResponse:
         """Spectral response of this library's materials."""
         return LampResponse(self.native.functions["material_lamp_response"])
+
+    def folded(self, planes: Mapping[str, Plane], taken: tuple[float, float, float, float], names: Iterable[str], /, *, joined: bool) -> dict[str, Plane]:
+        """Takes the light of layers that pictures leave out into the color, the highlight and the slope of a surface, and returns the properties `names` asks for.
+
+        `taken` multiplies the weights of the coat, the subsurface, the transmission and the fluorescence, 1 for a layer left out and 0 for one
+        with a picture of its own, and `joined` takes the haze in too. Every property of the texels is in memory meanwhile.
+
+        Returns:
+            Planes by name, the layers left out still among them where asked for.
+        """
+        channels, structure = self.listing.channels, self.native.records.structure
+        texel, extent = structure("material_texel"), numpy.broadcast_shapes((1, 1), *(plane.shape[:2] for plane in planes.values()))
+        texels = numpy.empty((*extent, ctypes.sizeof(texel) // ctypes.sizeof(ctypes.c_float)), numpy.float32)
+        lanes = {name: texels[..., channel.property : channel.property + channel.lanes] for name, channel in channels.items()}
+        for name, plane in {**{name: numpy.array(channel.unformed) for name, channel in self.listing.stored.items()}, **planes}.items():
+            lanes[name][...] = plane
+        self.native.functions["material_layers_fold"](texels.ctypes.data_as(ctypes.POINTER(texel)), extent[0] * extent[1], structure("packed_float4")(*taken), joined)
+        return {name: lanes[name] for name in names}
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@cache
+def packaged_library() -> Outcome[MaterialLibrary]:
+    """Opens the library of this package once, for what is read back from files."""
+    return MaterialLibrary.open()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

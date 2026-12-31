@@ -3,21 +3,18 @@ public import Foundation
 internal import Logging
 public import SwiftUI
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-private final class LastValue<Member>: Hashable {
-    let value: Member
-
-    init(_ value: Member) { self.value = value }
-
-    static func == (lhs: LastValue, rhs: LastValue) -> Bool { lhs === rhs }
-
-    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Binding where Value: Equatable { @MainActor func commit(_ value: Value) { (value != wrappedValue ? self : nil)?.wrappedValue = value } }
+extension Binding where Value: Equatable {
+    @MainActor package func commit(_ value: Value) {
+        switch value {
+        case wrappedValue: ()
+        default: wrappedValue = value
+        }
+    }
+}
+
+extension Binding where Value: FixedWidthInteger { public var real: Binding<Double> { self[dynamicMember: \.real] } }
 
 extension Binding where Value == Data? {
     public func decoded<Model: Codable & Sendable>(or standard: Model) -> Binding<Model> {
@@ -32,9 +29,9 @@ extension Binding where Value == Data? {
                 case nil: return standard
                 }
             },
-            set: { model in
+            set: { model, transaction in
                 switch Result(catching: { try JSONEncoder().encode(model) }) {
-                case .success(let data): wrappedValue = data
+                case .success(let data): self.transaction(transaction).wrappedValue = data
                 case .failure(let error): logger.warning("Failed to store a value", metadata: ["type": "\(Model.self)", "error": "\(error)"])
                 }
             })
@@ -43,7 +40,7 @@ extension Binding where Value == Data? {
 
 extension Binding {
     public subscript<Member>(case path: CaseKeyPath<Value, Member>) -> Binding<Member>? where Value: CasePathable {
-        wrappedValue[case: path].map { last in self[dynamicMember: \.[case: path, last: LastValue(last)]] }
+        wrappedValue[case: path].map { last in self[dynamicMember: \.[case: path, last: Reference(last)]] }
     }
 
     public subscript<Enum: CasePathable, Member>(case path: CaseKeyPath<Enum, Member>) -> Binding<Member?> where Value == Enum? { self[dynamicMember: \.[payload: path]] }
@@ -87,6 +84,16 @@ extension ClosedRange {
     }
 }
 
+extension FixedWidthInteger {
+    fileprivate var real: Double {
+        get { Double(self) }
+        set {
+            let rounded = newValue.rounded()
+            self = Self(exactly: rounded) ?? (rounded.isNaN ? self : rounded < 0 ? .min : .max)
+        }
+    }
+}
+
 extension Comparable where Self: Hashable {
     public subscript(within limits: ClosedRange<Self>) -> Self {
         get { min(max(self, limits.lowerBound), limits.upperBound) }
@@ -95,7 +102,7 @@ extension Comparable where Self: Hashable {
 }
 
 extension CasePathable {
-    fileprivate subscript<Member>(case path: CaseKeyPath<Self, Member>, last last: LastValue<Member>) -> Member {
+    fileprivate subscript<Member>(case path: CaseKeyPath<Self, Member>, last last: Reference<Member>) -> Member {
         get { self[case: path] ?? last.value }
         set { self[case: path] = newValue }
     }

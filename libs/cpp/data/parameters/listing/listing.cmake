@@ -1,47 +1,59 @@
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [PACKAGES]
+
 function(package_listing output)
+    cmake_parse_arguments(PARSE_ARGN listing "" "INTERFACE_DIGEST;DIGEST;INCLUDES" "EXPORTS;PACKAGES;FROM;DEPENDS;HEADERS")
     find_program(script_shell bash HINTS ENV ProgramFiles ENV LOCALAPPDATA PATH_SUFFIXES Git/bin Programs/Git/bin REQUIRED)
-    cmake_parse_arguments(PARSE_ARGV 1 listing "" "INTERFACE_DIGEST;DIGEST;INCLUDES" "EXPORTS;PACKAGES;FROM;DEPENDS;HEADERS")
     set(program "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     set(packages ${listing_PACKAGES} ${listing_FROM})
     list(TRANSFORM packages PREPEND "${program}/../../../" REGEX "^[^/:]+(/|$)")
     list(APPEND packages "${program}/..")
     set(declarations "")
-    if(output MATCHES "declarations[.]json$")
-        set(inputs "${program}/declarations.jq" "${program}/listing.sh" ${listing_HEADERS})
-        if(listing_HEADERS)
-            list(REMOVE_ITEM packages ${listing_PACKAGES})
-            set(listing_PACKAGES ${listing_HEADERS})
-        endif()
-        set(patterns *.h)
-    else()
-        file(GLOB inputs CONFIGURE_DEPENDS "${program}/*")
-        set(patterns "")
+    set(patterns *.h)
+    if(NOT output MATCHES "declarations[.]json$")
         string(SHA256 key "${listing_INCLUDES}|${packages}|${listing_HEADERS}")
         set(declarations "${CMAKE_CURRENT_BINARY_DIR}/${key}/declarations.json")
         get_property(declared SOURCE "${declarations}" PROPERTY GENERATED)
         if(NOT declared)
             package_listing("${declarations}" PACKAGES ${listing_PACKAGES} FROM ${listing_FROM} INCLUDES "${listing_INCLUDES}" HEADERS ${listing_HEADERS})
         endif()
-        if(NOT output MATCHES "[.]cpp$")
-            set(patterns *.json listing.jq module.modulemap)
+        set(patterns *.jq *.json *.metal module.modulemap)
+        if(output MATCHES "[.]cpp$")
+            set(patterns "")
         endif()
+    elseif(listing_HEADERS)
+        list(REMOVE_ITEM packages ${listing_PACKAGES})
+        set(listing_PACKAGES ${listing_HEADERS})
     endif()
+
+    # --- [MEMBERSHIP]
+
+    set(members "")
     string(REGEX QUOTE built "${CMAKE_BINARY_DIR}/")
-    foreach(pattern IN LISTS patterns)
-        list(TRANSFORM packages APPEND "/${pattern}" OUTPUT_VARIABLE files)
-        file(GLOB_RECURSE files CONFIGURE_DEPENDS ${files})
-        list(FILTER files EXCLUDE REGEX "^${built}")
-        list(APPEND inputs ${files})
+    foreach(package IN LISTS packages)
+        foreach(pattern IN LISTS patterns)
+            file(GLOB_RECURSE found CONFIGURE_DEPENDS "${package}/${pattern}")
+            if(NOT package MATCHES "^${built}")
+                list(FILTER found EXCLUDE REGEX "^${built}")
+            endif()
+            list(APPEND members ${found})
+        endforeach()
     endforeach()
+    list(JOIN members "\n" members)
+    string(SHA256 name "${output}")
+    set(membership "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${name}.members")
+    file(CONFIGURE OUTPUT "${membership}" CONTENT "@members@\n" @ONLY)
+
+    # --- [COMMAND]
+
     list(JOIN listing_EXPORTS " " exports)
     add_custom_command(
         OUTPUT "${output}"
         COMMAND
             "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${listing_INTERFACE_DIGEST}" "LISTING_DIGEST=${listing_DIGEST}" "LISTING_EXPORTS=${exports}" "LISTING_DECLARATIONS=${declarations}"
             "LISTING_DEPFILE=${output}.d" "${script_shell}" "${program}/listing.sh" "${output}" "${listing_INCLUDES}" "${listing_PACKAGES}" ${listing_FROM}
-        DEPENDS ${declarations} ${inputs} ${listing_DEPENDS} ${listing_INTERFACE_DIGEST} ${listing_DIGEST}
+        DEPENDS "${program}/listing.sh" "${membership}" ${declarations} ${listing_DEPENDS} ${listing_INTERFACE_DIGEST} ${listing_DIGEST}
         DEPFILE "${output}.d"
         CODEGEN
         DEPENDS_EXPLICIT_ONLY
@@ -62,9 +74,10 @@ function(listed_folders target)
     endif()
     set(folders "")
     foreach(place IN LISTS places)
-        list(TRANSFORM roots APPEND "/${place}" OUTPUT_VARIABLE found)
-        file(GLOB found ${found})
-        list(APPEND folders ${found})
+        foreach(root IN LISTS roots)
+            file(GLOB found CONFIGURE_DEPENDS "${root}/${place}")
+            list(APPEND folders ${found})
+        endforeach()
     endforeach()
     set(built "${CMAKE_CURRENT_BINARY_DIR}/${target}-listing")
     set(includes "$<TARGET_PROPERTY:${target},INTERFACE_INCLUDE_DIRECTORIES>")
@@ -72,7 +85,7 @@ function(listed_folders target)
 endfunction()
 
 function(target_presets target)
-    cmake_parse_arguments(PARSE_ARGV 1 presets "" "" "FROM")
+    cmake_parse_arguments(PARSE_ARGN presets "" "" "FROM")
     listed_folders(${target} ${presets_UNPARSED_ARGUMENTS})
     set(header "${built}/${places}/presets.h")
     package_listing("${header}" PACKAGES ${folders} FROM ${presets_FROM} INCLUDES "${includes}")
@@ -87,7 +100,7 @@ function(target_limits target)
 endfunction()
 
 function(target_listing target)
-    cmake_parse_arguments(PARSE_ARGV 1 library "" "SWIFT" "EXPORTS;FROM")
+    cmake_parse_arguments(PARSE_ARGN library "" "SWIFT" "EXPORTS;FROM")
     get_property(components TARGET ${target} PROPERTY COMPONENTS)
     get_property(prefixes TARGET ${target} PROPERTY EXPORTS)
     get_property(output TARGET ${target} PROPERTY RUNTIME_OUTPUT_DIRECTORY)

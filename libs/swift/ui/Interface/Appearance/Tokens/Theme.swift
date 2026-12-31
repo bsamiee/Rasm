@@ -53,7 +53,7 @@ public import SwiftUI
         (spacing, radii) = metrics.density?.metrics ?? (spacing, radii)
         spacing.item = metrics.itemSpacing ?? spacing.item
         spacing.contentPadding = metrics.contentPadding ?? spacing.contentPadding
-        radii = metrics.radii.reduce(into: radii) { radii, stated in radii[stated.key] = stated.value }
+        metrics.radii.forEach { tier, radius in radii[tier] = radius }
         elevation.shadows.merge(metrics.shadows) { _, own in own }
     }
 
@@ -64,11 +64,8 @@ public import SwiftUI
     public func uniforms(in environment: EnvironmentValues, increasedContrastScale: Float = 1.5) -> ThemeUniforms {
         let palette = colors.resolved(in: environment)
         let contrast = environment.colorSchemeContrast
-        let channel = { (role: SolvedColorScheme.Role) in palette[role].linearRGBA(.displayP3) }
         return ThemeUniforms(
-            canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary), secondaryInk: channel(.secondary),
-            mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent), selection: channel(.selected), scrim: channel(.scrim),
-            shadow: channel(.shadow), cornerRadius: Float(radii.panel), hairlineWidth: Float(controls.hairlineWidth(pixelLength: environment.pixelLength, contrast: contrast)),
+            palette: palette, cornerRadius: Float(radii.panel), hairlineWidth: Float(controls.hairlineWidth(pixelLength: environment.pixelLength, contrast: contrast)),
             contrastScale: contrast == .increased ? increasedContrastScale : 1, pixelScale: Float(environment.displayScale))
     }
 }
@@ -80,24 +77,19 @@ extension Theme {
     }
 }
 
-@MemberwiseInit(.public) public struct ThemeUniforms: Hashable, Sendable, BitwiseCopyable {
-    public let canvas: SIMD4<Float>
-    public let surface: SIMD4<Float>
-    public let panel: SIMD4<Float>
-    public let overlay: SIMD4<Float>
-    public let primaryInk: SIMD4<Float>
-    public let secondaryInk: SIMD4<Float>
-    public let mutedInk: SIMD4<Float>
-    public let border: SIMD4<Float>
-    public let borderSubtle: SIMD4<Float>
-    public let accent: SIMD4<Float>
-    public let selection: SIMD4<Float>
-    public let scrim: SIMD4<Float>
-    public let shadow: SIMD4<Float>
+public struct ThemeUniforms: Hashable, Sendable {
+    public let colors: [SolvedColorScheme.Role: PerceptualColor]
+    public let overrides: [SolvedColorScheme.Role: SIMD4<Float>]
     public let cornerRadius: Float
     public let hairlineWidth: Float
     public let contrastScale: Float
     public let pixelScale: Float
+
+    public init(palette: ResolvedPalette, overrides: [SolvedColorScheme.Role: SIMD4<Float>] = [:], cornerRadius: Float, hairlineWidth: Float, contrastScale: Float, pixelScale: Float) {
+        (colors, self.overrides) = (palette.colors, overrides)
+        (self.cornerRadius, self.hairlineWidth) = (cornerRadius, hairlineWidth)
+        (self.contrastScale, self.pixelScale) = (contrastScale, pixelScale)
+    }
 }
 
 @MainActor final class ChangedTheme {
@@ -106,9 +98,12 @@ extension Theme {
     func applying(_ change: (inout Theme) -> Void, to inherited: Theme) -> Theme {
         var changed = inherited
         change(&changed)
-        let current = kept.flatMap { $0 == changed ? $0 : nil } ?? changed
-        kept = current
-        return current
+        switch kept {
+        case let kept? where kept == changed: return kept
+        default:
+            kept = changed
+            return changed
+        }
     }
 }
 
@@ -119,15 +114,15 @@ private struct ThemeChange: ViewModifier {
     let change: (inout Theme) -> Void
 
     func body(content: Content) -> some View {
-        let theme = theme.applying(change, to: inherited)
-        content.environment(\.configuredTheme, theme).transformEnvironment(\.controlSize) { size in size = theme.typography.controlSize(for: size) }
+        let changed = theme.applying(change, to: inherited)
+        content.environment(\.configuredTheme, changed).transformEnvironment(\.controlSize) { size in size = changed.typography.controlSize(for: size) }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry package var configuredTheme: Theme = .system
+    @Entry var configuredTheme: Theme = .system
     @Entry public var themeAccent: AdaptiveColor?
 
     public var theme: Theme {
@@ -138,9 +133,10 @@ extension EnvironmentValues {
             return effective
         }
         set {
-            configuredTheme = newValue
-            configuredTheme.colors.systemColors = nil
-            configuredTheme.colors.scopedAccent = nil
+            var authored = newValue
+            authored.colors.systemColors = nil
+            authored.colors.scopedAccent = nil
+            configuredTheme = authored
         }
     }
 

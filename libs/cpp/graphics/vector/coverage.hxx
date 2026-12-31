@@ -373,7 +373,7 @@ struct Tile_region {
     [[gnu::noinline]] auto filled(const uint row, const uint shape, const float2 one, const float2 other) const -> bool2 {
         const vector_tile held = outlines.tiles[row];
         const vector_fill_rule rule = drawing.items()[placed[shape].item].fill_rule;
-        const int2 winding = outlines.over_segments<vector_item_limit>(held, int2(held.backdrop), [&](const vector_segment segment, const int2 sum) {
+        const int2 winding = outlines.over_segments<vector_none>(held, int2(held.backdrop), [&](const vector_segment segment, const int2 sum) {
             return sum + Pixel_segment(segment, float2(0.0F)).winding(float2(one.x, other.x), float2(one.y, other.y));
         });
         return bool2(winding_filled(winding.x, rule), winding_filled(winding.y, rule));
@@ -402,7 +402,7 @@ struct Tile_region {
             const bool2 seen = level == held.level ? held.seen : clipped(level, one, other);
             return Cover{level, seen, held.found || shown(reference, seen, one, other)};
         };
-        return fold(Steps<vector_item_limit>(list.count), Cover{vector_none, bool2(true), bool2(false)}, joined, [](const Cover held) { return !metal::all(held.found); }).found;
+        return fold(Steps<vector_instance_limit>(list.count), Cover{vector_none, bool2(true), bool2(false)}, joined, [](const Cover held) { return !metal::all(held.found); }).found;
     }
 
     auto whole() const -> bool {
@@ -412,7 +412,7 @@ struct Tile_region {
             const auto clip_covers = [](const Shape_tile clip, const uint, const bool held) { return held && clip.covered; };
             return reference.tile == vector_none && !unseen(level) && over_levels(level, true, clip_covers, [](const bool held) { return held; });
         };
-        return fold(Steps<vector_item_limit>(list.count), false, covers, [](const bool held) { return !held; });
+        return fold(Steps<vector_instance_limit>(list.count), false, covers, [](const bool held) { return !held; });
     }
 
     template <typename State, typename Step>
@@ -428,14 +428,14 @@ struct Tile_region {
             State state;
         };
 
-        const auto crossed = [&](const uint row, const State held) { return outlines.over_segments<vector_item_limit>(outlines.tiles[row], held, step); };
+        const auto crossed = [&](const uint row, const State held) { return outlines.over_segments<vector_none>(outlines.tiles[row], held, step); };
         const auto visited = [&](const uint index, const Walk held) {
             const vector_reference reference = references[list.first + index];
             const uint level = placed[reference.placed].level;
             const State before = level == held.level ? held.state : over_clips(level, held.state, crossed);
             return Walk{level, reference.tile != vector_none ? crossed(reference.tile, before) : before};
         };
-        return fold(Steps<vector_item_limit>(list.count), Walk{vector_none, start}, visited).state;
+        return fold(Steps<vector_instance_limit>(list.count), Walk{vector_none, start}, visited).state;
     }
 };
 

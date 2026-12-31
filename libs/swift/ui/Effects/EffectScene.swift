@@ -9,6 +9,11 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct BoundLamp {
+    let record: shading_light
+    var reaching: [any MTLResource] = []
+}
+
 @DefaultedCodable @MemberwiseInit(.public) public struct EffectScene: Sendable {
     @TaggedCodable(tag: "kind") public enum Eye: Sendable {
         case camera(_ camera: Camera)
@@ -41,7 +46,7 @@ extension EffectScene {
 
     var drivers: EffectDriver { sources.drivers }
 
-    var readsContent: Bool { sources.contains { picture in picture.source == .content } }
+    var readsContent: Bool { sources.readsContent }
 
     func reads(in frame: EffectFrame) -> (depth: Bool, whole: Bool, wholeDepth: Bool, surroundings: Bool) {
         (depth: depth != nil, whole: whole != nil || frame.held != nil, wholeDepth: wholeDepth(in: frame) != nil, surroundings: surroundings != nil)
@@ -58,8 +63,9 @@ extension EffectScene {
             let tile = part.map { part in SIMD2(Double(part.whole.x), Double(part.whole.y)) } ?? SIMD2<Double>(size)
             let first = part.map { part in SIMD2(Double(part.origin.x), Double(part.origin.y)) } ?? .zero
             let whole = tile / SIMD2(Double(share.width), Double(share.height))
-            try RenderingError.require(whole.min() > 0 && whole.max() <= Double(Int32.max), .parameters)
             let corner = SIMD2(Double(share.minX), Double(share.minY)) * whole + first
+            try RenderingError.require(
+                share.width > 0 && share.height > 0 && whole.min() >= 1 && whole.max() <= Double(Int32.max) && corner.min() > -.infinity && corner.max() < .infinity, .parameters)
             let view = try eye.view(width: Int(whole.x.rounded()), height: Int(whole.y.rounded()))
             let seen = shading_camera_part(view, SIMD4(lowHalf: SIMD2<Float>(corner), highHalf: SIMD2<Float>(size)), UInt32(clamping: size.x), UInt32(clamping: size.y))
             return (seen, view)
@@ -80,10 +86,12 @@ extension EffectScene {
         beside light: (any MTLTexture)? = nil, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> (depth: (any MTLTexture)?, whole: (any MTLTexture)?, wholeDepth: (any MTLTexture)?, surroundings: (any MTLTexture)?) {
         let kept = try surveyed(light, of: textures, in: frame, into: &graph)
+        let linear = shading_color_pixel(space: .extendedLinearSRGB)
         return (
             depth: try graph.texture(laying: depth?.holding(.data), over: textures, in: frame),
-            whole: try textures.leveled(graph.texture(of: whole?.light, over: textures, in: frame) ?? kept, into: &graph),
-            wholeDepth: try graph.texture(of: wholeDepth(in: frame)?.holding(.data), over: textures, in: frame), surroundings: try graph.texture(of: surroundings?.radiance, over: textures, in: frame)
+            whole: try graph.leveled(graph.texture(of: whole?.light, as: linear, over: textures, in: frame) ?? kept),
+            wholeDepth: try graph.texture(of: wholeDepth(in: frame)?.holding(.data), over: textures, in: frame),
+            surroundings: try graph.texture(of: surroundings?.radiance, as: linear, over: textures, in: frame)
         )
     }
 
@@ -97,14 +105,14 @@ extension EffectScene {
 extension EffectScene.Eye {
     fileprivate func view(width: Int, height: Int) throws(RenderingError) -> shading_camera_view {
         switch self {
-        case .camera(let camera): return try camera.placed(width: width, height: height)
+        case .camera(let camera): return try camera.measured(from: .zero).view(width: width, height: height)
         case .photograph(let camera, let eyeHeight):
-            var pose = camera.parameters(width: width, height: height)
+            var pose = try camera.parameters(width: width, height: height)
             pose.view_to_world.rows.3 = SIMD4(0, eyeHeight, 0, 1)
             return shading_camera_view(camera: pose, depth: shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
         case .panorama(let eyeHeight):
             var view = try Self.photograph(BackgroundCamera(direction: SIMD3(0, 0, -1)), height: eyeHeight).view(width: width, height: height)
-            (view.camera.lens.kind, view.camera.lens.size) = (.equirectangular, SIMD2(2 * .pi, .pi))
+            (view.camera.lens.kind, view.camera.lens.size) = (.equirectangular, SIMD2(2 * .pi, Float(CameraLens.panorama().height)))
             return view
         }
     }
@@ -112,19 +120,35 @@ extension EffectScene.Eye {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EffectTextures {
-    func leveled(_ picture: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
-        switch picture {
-        case let flat? where flat.textureType == .type2D && flat.mipmapLevelCount < MipPyramid.levelCount(width: flat.width, height: flat.height): try session.pyramid(of: flat, into: &graph)
-        default: picture
+extension PassGraph {
+    mutating func lit(_ lamps: [SceneLamp], within most: Int, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> [BoundLamp] {
+        try lamps.admit(within: most)
+        return try lamps.map { lamp throws(RenderingError) in
+            let bound = try lamp.binding(on: commandQueue.device) { picture, _ throws(RenderingError) in
+                try opened(picture, as: shading_color_pixel(space: .extendedLinearSRGB), over: textures, in: frame)
+            }
+            return BoundLamp(record: bound.record, reaching: bound.reaching)
         }
     }
 }
 
-extension Camera {
-    func placed(width: Int, height: Int) throws(RenderingError) -> shading_camera_view {
-        var view = try view(width: width, height: height)
-        view.camera.view_to_world.rows.3 += SIMD4(SIMD3<Float>(origin), 0)
-        return view
+extension SceneLamp {
+    var pictures: [FieldPicture] { [picture, profile?.holding(.data)].compactMap(\.self) + masks.compactMap(\.picture) }
+    var refusals: [RenderingError.Refusal] { record.refusals + masks.flatMap(\.record.refusals) }
+}
+
+extension [SceneLamp] {
+    var pictures: [FieldPicture] { flatMap(\.pictures) }
+    var readsContent: Bool { pictures.readsContent }
+    var refusals: [RenderingError.Refusal] { enumerated().flatMap { index, lamp in lamp.refusals.map { refusal in refusal.within("lamps[\(index)]") } } }
+
+    fileprivate func admit(within most: Int) throws(RenderingError) {
+        try RenderingError.require(count: count, within: 0...most, at: "lamps")
+        try enumerated().forEach { index, lamp throws(RenderingError) in try lamp.requirePortable(at: "lamps[\(index)]") }
+    }
+
+    func surveyed(within most: Int) throws(RenderingError) -> [BoundLamp] {
+        try admit(within: most)
+        return map { lamp in BoundLamp(record: lamp.record) }
     }
 }

@@ -3,6 +3,7 @@ internal import CustomDump
 internal import Desktop
 internal import Fixtures
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -26,6 +27,31 @@ internal import Testing
             }, present: { _, profile in self.shown.append(profile) }, dismiss: { _ in self.hidden += 1 })
         return SurfacePanel(profile: profile, host: host, content: { SwiftUI.Color.black })
     }
+}
+
+@MainActor private final class SuppliedDrag: NSObject, NSDraggingInfo {
+    let draggingSequenceNumber: Int
+    var draggingSourceOperationMask: NSDragOperation = .copy
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+
+    init(sequence: Int) { draggingSequenceNumber = sequence }
+
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    nonisolated var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { NSPasteboard(name: .drag) }
+    var draggingSource: Any? { nil }
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+    func slideDraggedImage(to _: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(
+        options _: NSDraggingItemEnumerationOptions, for _: NSView?, classes _: [AnyClass], searchOptions _: [NSPasteboard.ReadingOptionKey: Any],
+        using _: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {}
 }
 
 private let place = CGRect(x: 100, y: 100, width: 200, height: 120)
@@ -102,6 +128,67 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
 @Test(arguments: [(.regular, false, true), (.regular, true, false), (nil, false, false)] as [(NSGlassEffectView.Style?, Bool, Bool)]) func aPanelDrawsGlassUnlessAPersonOrItsProfileRefusesIt(
     style: NSGlassEffectView.Style?, reducesTransparency: Bool, isGlass: Bool
 ) { expectNoDifference(PanelChromeConfiguration(glassStyle: style).usesNativeGlass(in: .system, reduceTransparency: reducesTransparency), isGlass) }
+
+@MainActor @Test func aPanelKeepsItsGlassThroughNativeChangesAndItsFocusThroughEverySwitch() throws {
+    let window = OffscreenWindow(size: place.size)
+    defer { window.close() }
+    let content = NSView(frame: CGRect(origin: .zero, size: place.size))
+    let field = NSTextField(frame: CGRect(x: 10, y: 10, width: 100, height: 24))
+    content.addSubview(field)
+    let shell = PanelShell(chrome: PanelChromeConfiguration(tint: .red), isNative: true, hosting: content)
+    window.contentView = shell
+    window.orderBack(nil)
+    window.makeFirstResponder(field)
+    let glass = try #require(shell.glass)
+    #expect(glass.tintColor != nil)
+    let changes: [(style: NSGlassEffectView.Style, isNative: Bool)] = [(.clear, true), (.regular, true), (.regular, false), (.regular, true)]
+    let kept = changes.map { style, isNative -> [Bool] in
+        shell.apply(PanelChromeConfiguration(glassStyle: style), isNative: isNative)
+        return [shell.glass === glass, shell.glass?.tintColor == nil, FocusRestoreStack.unwrapResponder(window.firstResponder) === field]
+    }
+    expectNoDifference(kept, [[true, true, true], [true, true, true], [false, true, true], [false, true, true]])
+}
+
+// --- [DRAG]
+
+@MainActor @Test func aDragHoldsItsPanelOnlyWhileItsSourceAllowsTheDropAndAnswersTheHandlerItBeganWith() {
+    let notch = NotchBehavior()
+    weak var held: NotchSurfacePin?
+    var ends: [String] = []
+    let receiver = PanelDropReceiver(
+        frame: place,
+        holdOpen: {
+            let pin = notch.acquirePin()
+            held = pin
+            return pin
+        }, refreshPointer: {})
+    func install(_ name: String, performing perform: @escaping @MainActor () -> Void) {
+        let handling = PanelDropReceiver.Handling(
+            accepts: { _ in .copy }, updates: nil,
+            performs: { _ in
+                perform()
+                return true
+            }, onEnd: { sequence, isAccepted in ends.append("\(name) \(sequence) \(isAccepted)") })
+        receiver.install(handling, for: [.fileURL])
+    }
+    install("first") { install("second") {} }
+    let (refused, accepted) = (SuppliedDrag(sequence: 1), SuppliedDrag(sequence: 2))
+    let steps: [(mask: NSDragOperation, receive: @MainActor (any NSDraggingInfo) -> NSDragOperation)] = [
+        (.copy, { drag in receiver.draggingEntered(drag) }), (.move, { drag in receiver.draggingUpdated(drag) }), (.copy, { drag in receiver.draggingUpdated(drag) })
+    ]
+    let shown = steps.map { mask, receive -> [Bool] in
+        refused.draggingSourceOperationMask = mask
+        return [receive(refused) == .copy, held != nil]
+    }
+    expectNoDifference(shown, [[true, true], [false, false], [true, true]])
+    expectNoDifference(ends, [])
+    refused.draggingSourceOperationMask = .move
+    #expect(!receiver.performDragOperation(refused))
+    #expect(held == nil)
+    expectNoDifference(receiver.draggingEntered(accepted), .copy)
+    #expect(receiver.performDragOperation(accepted))
+    expectNoDifference(ends, ["first 1 false", "first 2 true"])
+}
 
 // --- [TRANSITION]
 
@@ -199,13 +286,8 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     let panel = desk.panel()
     var reasons: [DismissReason] = []
     panel.onDismiss = { reasons.append($0) }
-    panel.onPresentationChanged = { [weak panel] isPresented in
-        switch isPresented {
-        case false: panel?.dismiss(reason: .programmatic, animated: false)
-        case true: break
-        }
-    }
     panel.show(at: .screen(), size: CGSize(width: 100, height: 100))
+    panel.onPresentationChanged = { [weak panel] _ in panel?.dismiss(reason: .programmatic, animated: false) }
     panel.dismiss(reason: .outsideClick)
     panel.dismiss(reason: .closed, animated: false)
     expectNoDifference(reasons, [.outsideClick])

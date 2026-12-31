@@ -54,7 +54,7 @@ typedef struct field_output {
 #ifdef __METAL_VERSION__
     metal::texture2d<float, metal::access::write> texture;
 #else
-    uint64_t texture MEANING("Resource ID of the texture that takes the result, of two dimensions for a plane and three for a box. 0 for a list of points");
+    uint64_t texture SLOT(gpu) MEANING("Resource ID of the texture that takes the result, of two dimensions for a plane and three for a box. 0 for a list of points");
 #endif
     field_texel holds;
     field_lane lane MEANING("Lane whose moments it holds");

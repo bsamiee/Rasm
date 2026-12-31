@@ -13,38 +13,46 @@ public import SwiftUI
     struct Request: Hashable, Sendable {
         let source: String
         let baseURL: URL?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.baseURL == rhs.baseURL && lhs.source.hasSameBytes(as: rhs.source) }
     }
 
     private static var cache = BoundedCache<Request, [MarkdownSection]>(capacity: 32)
 
-    private(set) var sections: [MarkdownSection]?
-    @ObservationIgnored private var parsed: (baseURL: URL?, blocks: [MarkdownBlock: [MarkdownNode]]) = (nil, [:])
-    @ObservationIgnored private var source: String?
-    @ObservationIgnored private var issued = 0
-    @ObservationIgnored private var shown = 0
-    @ObservationIgnored private lazy var worker = Worker<(request: Request, order: Int)>(name: "Markdown", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in
-        await self?.render(work.request, order: work.order)
-    }
+    private(set) var shown: (request: Request, sections: [MarkdownSection], order: Int)?
+    @ObservationIgnored private var requested: (baseURL: URL?, order: Int) = (nil, 0)
+    @ObservationIgnored private var parsed: (baseURL: URL?, blocks: [MarkdownBlock: [MarkdownNode]])?
+    @ObservationIgnored private var worker: Worker<(request: Request, order: Int)>?
+
+    var sections: [MarkdownSection]? { shown?.sections }
 
     static func cached(_ request: Request) -> [MarkdownSection]? { cache.peek(request) }
 
     func show(_ request: Request) {
-        issued += 1
+        requested = (request.baseURL, requested.order + 1)
         switch Self.cache[request] {
-        case let held?: (sections, source, shown) = (held, request.source, issued)
-        case nil: worker.yield((request, issued))
+        case let held?: shown = (request, held, requested.order)
+        case nil:
+            let active = worker ?? Worker(name: "Markdown", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work.request, order: work.order) }
+            worker = active
+            active.yield((request, requested.order))
         }
     }
 
     private func render(_ request: Request, order: Int) async {
-        let known = parsed.baseURL == request.baseURL ? parsed.blocks : [:]
-        let (rendered, blocks) = await MarkdownSection.sections(of: request.source, baseURL: request.baseURL, reusing: known)
-        parsed = (request.baseURL, blocks)
-        Self.cache[request] = rendered
-        (sections, source, shown) = order > shown ? (rendered, request.source, order) : (sections, source, shown)
+        let known = parsed.flatMap { parsed in parsed.baseURL == request.baseURL ? parsed.blocks : nil } ?? [:]
+        let rendered = await MarkdownSection.sections(of: request.source, baseURL: request.baseURL, reusing: known)
+        (Task.isCancelled ? nil : rendered).map { sections, blocks in
+            parsed = (request.baseURL, blocks)
+            Self.cache[request] = sections
+            shown = order > shown?.order ?? 0 && request.baseURL == requested.baseURL ? (request, sections, order) : shown
+        }
     }
 
-    func shows(_ text: String) -> Bool { source.map { source in source == text } ?? true }
+    func detach() {
+        worker.take()?.cancel()
+        parsed = nil
+    }
 }
 
 public struct MarkdownImage: View {
@@ -76,8 +84,8 @@ public struct MarkdownView<Picture: View>: View {
     private let picture: (URL, String) -> Picture
 
     @Environment(\.theme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.resolvedPalette) private var palette
+    @Environment(\.openURL) private var openURL
     @State private var rendering = MarkdownRendering()
 
     public init(
@@ -92,20 +100,22 @@ public struct MarkdownView<Picture: View>: View {
 
     public var body: some View {
         let sections = rendering.sections ?? MarkdownRendering.cached(request) ?? []
-        let syntax = theme.colors.resolved(for: colorScheme, contrast: contrast)
+        let isCurrent = rendering.shown.map { shown in shown.request == request } ?? true
         LazyVStack(alignment: .leading, spacing: theme.spacing.sm) {
             ForEach(sections) { section in
-                MarkdownNodesView(
-                    nodes: section.nodes, spacing: theme.spacing.sm, syntax: syntax, highlight: highlight,
-                    toggle: onToggle.map { _ in { @MainActor box, isOn in toggle(at: section.offset + box, isOn) } }, picture: picture)
+                let toggle: @MainActor (Int, Bool) -> Void = { place, isOn in box(at: section.offset + place).map { range in onToggle?(range, isOn) } }
+                let style = MarkdownStyle(syntax: palette, highlight: highlight, isCurrent: isCurrent, toggle: onToggle == nil ? nil : toggle, picture: picture)
+                MarkdownNodesView(nodes: section.nodes, spacing: theme.spacing.sm, style: style)
             }
-        }.textRole(.reading).foregroundStyle(theme.colors.primary).textSelection(.enabled).onChange(of: request, initial: true) { _, request in rendering.show(request) }
+        }.textRole(.reading).foregroundStyle(theme.colors.primary).textSelection(.enabled).environment(\.openURL, isCurrent ? openURL : OpenURLAction { _ in .discarded }).onChange(
+            of: request
+        ) { _, request in rendering.show(request) }.onAppear { rendering.show(request) }.onDisappear(perform: rendering.detach)
     }
 
-    private func toggle(at box: Int, _ isOn: Bool) {
+    private func box(at offset: Int) -> Range<String.Index>? {
         let source = request.source as NSString
-        let isBox = rendering.shows(request.source) && box > 0 && box + 1 < source.length && ["[ ]", "[x]", "[X]"].contains(source.substring(with: NSRange(location: box - 1, length: 3)))
-        (isBox ? Range(NSRange(location: box, length: 1), in: request.source) : nil).flatMap { range in onToggle?(range, isOn) }
+        let isBox = rendering.shown?.request == request && offset > 0 && offset + 1 < source.length && ["[ ]", "[x]", "[X]"].contains(source.substring(with: NSRange(location: offset - 1, length: 3)))
+        return isBox ? Range(NSRange(location: offset, length: 1), in: request.source) : nil
     }
 }
 
@@ -115,68 +125,79 @@ extension MarkdownView where Picture == MarkdownImage {
     }
 }
 
+private struct MarkdownStyle<Picture: View> {
+    let syntax: ResolvedPalette
+    let highlight: CodeHighlighter?
+    let isCurrent: Bool
+    let toggle: (@MainActor (Int, Bool) -> Void)?
+    let picture: (URL, String) -> Picture
+}
+
 private struct MarkdownNodesView<Picture: View>: View {
     let nodes: [MarkdownNode]
     let spacing: CGFloat
-    let syntax: ResolvedPalette
-    let highlight: CodeHighlighter?
-    let toggle: (@MainActor (Int, Bool) -> Void)?
-    let picture: (URL, String) -> Picture
+    let style: MarkdownStyle<Picture>
 
     @Environment(\.theme) private var theme
     @Environment(\.editorMetrics) private var metrics
-    @State private var room = CGFloat.infinity
 
     var body: some View { LazyVStack(alignment: .leading, spacing: spacing) { ForEach(nodes) { node in content(node) } } }
 
     @ContentBuilder private func content(_ node: MarkdownNode) -> some View {
         switch node.kind {
         case .header(let level):
-            line(node).textRole([Typography.Role.title, .title2, .title3, .headline][min(level, 4) - 1]).padding(.top, level <= 2 ? theme.spacing.sm : theme.spacing.xs).accessibilityAddTraits(
-                .isHeader
-            ).accessibilityHeading(AccessibilityHeadingLevel(rawValue: UInt(clamping: level)) ?? .unspecified)
+            MarkdownLine(node: node, picture: style.picture).textRole(.heading(level)).padding(.top, level <= 2 ? theme.spacing.sm : theme.spacing.xs).accessibilityAddTraits(.isHeader)
+                .accessibilityHeading(AccessibilityHeadingLevel(rawValue: UInt(clamping: level)) ?? .unspecified)
 
         case .codeBlock(let language):
             let code = String(node.text.characters.dropLast(node.text.characters.last == "\n" ? 1 : 0))
-            MarkdownCodeBlockView(language: language, code: code, syntax: syntax, highlight: highlight)
+            MarkdownCodeBlockView(request: .init(language: language, code: code, highlighter: style.highlight?.id), syntax: style.syntax, highlight: style.highlight, isCurrent: style.isCurrent)
 
         case .blockQuote:
             HStack(alignment: .top, spacing: theme.spacing.sm) {
                 Capsule().fill(theme.colors.accent).frame(width: metrics.blockquoteBarWidth)
-                nested(node, spacing: theme.spacing.xs).foregroundStyle(theme.colors.secondary)
+                Self(nodes: node.children, spacing: theme.spacing.xs, style: style).foregroundStyle(theme.colors.secondary)
             }.padding(.vertical, theme.spacing.xxs)
 
         case .orderedList, .unorderedList:
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
                 ForEach(node.children) { item in
                     HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
-                        Group {
-                            switch (item.task, node.kind, item.kind) {
-                            case (let task?, _, _):
-                                MarkdownTaskBox(isCompleted: task.isCompleted, toggle: task.box.flatMap { box in toggle.map { toggle in { @MainActor isOn in toggle(box, isOn) } } })
-                            case (nil, .orderedList, .listItem(let ordinal)): Text(verbatim: "\(ordinal).").monospacedDigit()
-                            default: Text(verbatim: "•")
-                            }
-                        }.textRole(.callout).foregroundStyle(theme.colors.secondary)
-                        nested(item, spacing: theme.spacing.xxs)
+                        marker(of: item, isOrdered: node.kind == .orderedList).textRole(.callout).foregroundStyle(theme.colors.secondary)
+                        Self(nodes: item.children, spacing: theme.spacing.xxs, style: style)
                     }
                 }
             }.padding(.leading, theme.spacing.sm)
 
         case .thematicBreak: Divider()
 
-        case .table(let columns): table(node, columns: columns)
+        case .table(let columns): MarkdownTableView(MarkdownTable(node, columns: columns), picture: style.picture)
 
-        default: line(node)
+        default: MarkdownLine(node: node, picture: style.picture)
         }
     }
 
-    private func nested(_ node: MarkdownNode, spacing: CGFloat) -> Self { Self(nodes: node.children, spacing: spacing, syntax: syntax, highlight: highlight, toggle: toggle, picture: picture) }
+    @ContentBuilder private func marker(of item: MarkdownNode, isOrdered: Bool) -> some View {
+        switch (item.task, isOrdered, item.kind) {
+        case (let task?, _, _):
+            let toggle = task.box.flatMap { box in style.toggle.map { toggle in { @MainActor isOn in toggle(box, isOn) } } }
+            MarkdownTaskBox(isCompleted: task.isCompleted, title: item.plainText, toggle: toggle).disabled(!style.isCurrent)
+        case (nil, true, .listItem(let ordinal)): Text(verbatim: "\(ordinal).").monospacedDigit()
+        default: Text(verbatim: "•")
+        }
+    }
+}
 
-    @ContentBuilder private func line(_ node: MarkdownNode) -> some View {
-        switch node.children.isEmpty {
-        case true: Text(node.text)
-        case false:
+private struct MarkdownLine<Picture: View>: View {
+    let node: MarkdownNode
+    let picture: (URL, String) -> Picture
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch node.children.first {
+        case nil: Text(node.text)
+        case .some:
             FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
                 ForEach(node.children) { part in
                     switch part.picture {
@@ -187,24 +208,73 @@ private struct MarkdownNodesView<Picture: View>: View {
             }
         }
     }
+}
 
-    private func table(_ node: MarkdownNode, columns: [PresentationIntent.TableColumn]) -> some View {
-        let cells = node.children.enumerated().flatMap { row, line in
-            columns.enumerated().map { column, style in
-                MarkdownTableCell(
-                    id: row * columns.count + column, node: line.children.first { cell in cell.kind == .tableCell(columnIndex: column) }, alignment: style.alignment.horizontal,
-                    isHeader: line.kind == .tableHeaderRow)
-            }
+private struct MarkdownTable {
+    struct Column: Identifiable {
+        let id: Int
+        let alignment: HorizontalAlignment
+        let title: AttributedString
+        let words: (header: AttributedString, body: AttributedString)
+    }
+
+    struct Cell: Identifiable {
+        let id: Int
+        let row: Int
+        let column: Column
+        let node: MarkdownNode?
+    }
+
+    let columns: [Column]
+    let cells: [Cell]
+
+    init(_ node: MarkdownNode, columns styles: [PresentationIntent.TableColumn]) {
+        let rows = node.children.map(\.cells)
+        let headers = node.children.prefix { row in row.kind == .tableHeaderRow }.count
+        let columns = styles.enumerated().map { index, style in
+            let texts = rows.map { row in row[index]?.text ?? AttributedString() }
+            return Column(
+                id: index, alignment: style.alignment.horizontal, title: texts.prefix(headers).first ?? AttributedString(),
+                words: (Self.words(in: texts.prefix(headers)), Self.words(in: texts.dropFirst(headers))))
         }
-        let widest = columns.indices.compactMap { column -> MarkdownTableCell? in
-            let words = stride(from: column, to: cells.count, by: columns.count).map { index in (cell: cells[index], length: cells[index].longestWord.count) }
-            return words.max { left, right in left.length < right.length }?.cell
+        self.columns = columns
+        cells = rows.enumerated().flatMap { row, line in columns.map { column in Cell(id: row * columns.count + column.id, row: row + 1 - headers, column: column, node: line[column.id]) } }
+    }
+
+    private static func words(in texts: some Sequence<AttributedString>) -> AttributedString {
+        texts.reduce(into: AttributedString()) { words, text in
+            text.runs.forEach { run in words.append(AttributedString(String(text[run.range].characters.map { character in character.isWhitespace ? "\n" : character }), attributes: run.attributes)) }
+            words.append(AttributedString("\n"))
         }
-        return ScrollView(.horizontal) {
-            MarkdownTableLayout(columns: columns.count, room: room, spacing: CGSize(width: theme.spacing.md, height: theme.spacing.xs)) {
-                ForEach(widest) { cell in Text(verbatim: cell.longestWord).textRole(.headline).fixedSize().hidden().accessibilityHidden(true) }
+    }
+}
+
+private struct MarkdownTableView<Picture: View>: View {
+    let table: MarkdownTable
+    let picture: (URL, String) -> Picture
+
+    @Environment(\.theme) private var theme
+    @State private var room = CGFloat.infinity
+
+    init(_ table: MarkdownTable, picture: @escaping (URL, String) -> Picture) { (self.table, self.picture) = (table, picture) }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            MarkdownTableLayout(columns: table.columns.count, room: room, spacing: CGSize(width: theme.spacing.md, height: theme.spacing.xs)) {
+                ForEach(table.columns) { column in
+                    ZStack {
+                        Text(column.words.header).textRole(.headline)
+                        Text(column.words.body)
+                    }.fixedSize().hidden().accessibilityHidden(true)
+                }
                 Divider()
-                ForEach(cells) { cell in content(of: cell).frame(maxWidth: .infinity, alignment: Alignment(horizontal: cell.alignment, vertical: .top)).textRole(cell.isHeader ? .headline : .reading) }
+                ForEach(table.cells) { cell in
+                    MarkdownLine(node: cell.node ?? .empty, picture: picture).frame(maxWidth: .infinity, alignment: Alignment(horizontal: cell.column.alignment, vertical: .top)).textRole(
+                        cell.row > 0 ? .reading : .headline
+                    ).accessibilityAddTraits(cell.row > 0 ? [] : .isHeader).accessibilityCustomContent(
+                        AccessibilityCustomContentKey(Text(cell.column.title), id: "column"),
+                        cell.row > 0 ? Text("Row \(cell.row), column \(cell.column.id + 1)", bundle: .module) : nil, importance: .high)
+                }
             }
         }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).onGeometryChange(for: CGFloat.self) { geometry in
             geometry.size.width
@@ -212,87 +282,67 @@ private struct MarkdownNodesView<Picture: View>: View {
             room = width
         }.padding(theme.spacing.sm).surface(.opaque(.surface), in: theme.surfaceShape(.control))
     }
-
-    @ContentBuilder private func content(of cell: MarkdownTableCell) -> some View {
-        switch cell.node {
-        case let node?: line(node)
-        case nil: Text(verbatim: "")
-        }
-    }
-}
-
-private struct MarkdownTableCell: Identifiable {
-    let id: Int
-    let node: MarkdownNode?
-    let alignment: HorizontalAlignment
-    let isHeader: Bool
-
-    var longestWord: String {
-        let words = node.map { node in String(node.text.characters).split(whereSeparator: \.isWhitespace) } ?? []
-        return words.max { left, right in left.count < right.count }.map(String.init) ?? ""
-    }
 }
 
 private struct MarkdownTaskBox: View {
     let isCompleted: Bool
+    let title: String
     let toggle: (@MainActor (Bool) -> Void)?
 
     @Environment(\.theme) private var theme
 
     var body: some View {
         switch toggle {
-        case let toggle?: Toggle(isOn: Binding(get: { isCompleted }, set: toggle)) { EmptyView() }.toggleStyle(.checkbox).labelsHidden().accessibilityLabel(state)
-        case nil: Image(systemName: isCompleted ? "checkmark.square.fill" : "square").foregroundStyle(isCompleted ? theme.colors.accent : theme.colors.secondary).accessibilityLabel(state)
+        case let toggle?: Toggle(isOn: Binding(get: { isCompleted }, set: toggle)) { Text(verbatim: title) }.toggleStyle(.checkbox).labelsHidden()
+        case nil:
+            Image(systemName: isCompleted ? "checkmark.square.fill" : "square").foregroundStyle(isCompleted ? theme.colors.accent : theme.colors.secondary).accessibilityLabel(Text(verbatim: title))
+                .accessibilityValue(Text(isCompleted ? "Completed" : "Not completed", bundle: .module))
         }
     }
-
-    private var state: Text { Text(isCompleted ? "Completed" : "Not completed", bundle: .module) }
 }
 
 private struct MarkdownCodeBlockView: View {
-    private struct Request: Equatable {
+    struct Request: Equatable {
         let language: String?
         let code: String
         let highlighter: CodeHighlighter.ID?
+
+        func extends(_ earlier: Self) -> Bool { language == earlier.language && highlighter == earlier.highlighter && code.utf8.starts(with: earlier.code.utf8) }
     }
 
-    let language: String?
-    let code: String
+    let request: Request
     let syntax: ResolvedPalette
     let highlight: CodeHighlighter?
+    let isCurrent: Bool
 
     @Environment(\.theme) private var theme
-    @State private var snapshot: CodeSyntaxSnapshot?
+    @State private var colored: (request: Request, spans: [CodeSyntaxSpan])?
 
     var body: some View {
         let shape = theme.surfaceShape(.control)
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                language.map { language in Text(verbatim: language).textRole(.caption2).foregroundStyle(theme.colors.secondary) }
+                request.language.map { language in Text(verbatim: language).textRole(.caption2).foregroundStyle(theme.colors.secondary) }
                 Spacer(minLength: 0)
-                CopyButton(Text(.copyCode), text: code).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon)
+                CopyButton(Text(.copyCode), text: request.code).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon).disabled(!isCurrent)
             }
 
             ScrollView(.horizontal) {
                 Text(styled).accessibilityTextContentType(.sourceCode).textRole(.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.padding(theme.spacing.sm).background(syntax[.codeCanvas].swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(
-            id: Request(language: language, code: code, highlighter: highlight?.id)
-        ) {
-            let next = await highlight?.highlight(language, code)
-            snapshot = Task.isCancelled ? snapshot : next
+        }.padding(theme.spacing.sm).background(syntax[.codeCanvas].swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(id: request) {
+            let next: (request: Request, spans: [CodeSyntaxSpan])? = await highlight?.spans(of: request.code, language: request.language).map { spans in (request, spans) }
+            colored = Task.isCancelled ? colored : next
         }
     }
 
     private var styled: AttributedString {
-        let spans = snapshot.flatMap { snapshot in code.hasPrefix(snapshot.source) ? snapshot.renderingSpans : nil } ?? []
-        return spans.reduce(into: AttributedString(code)) { text, span in
-            switch Range(span.range, in: text) {
-            case let range?:
+        let spans = colored.flatMap { colored in request.extends(colored.request) ? colored.spans : nil } ?? []
+        return spans.reduce(into: AttributedString(request.code)) { text, span in
+            Range(span.range, in: text).map { range in
                 text[range].foregroundColor = syntax[span.role].swiftUIColor
                 text[range].inlinePresentationIntent = theme.codeTraits[span.role]
-            case nil: break
             }
         }
     }

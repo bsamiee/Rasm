@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import Foundation
+internal import TestSupport
 internal import Testing
 
 @testable internal import Host
@@ -7,16 +8,28 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DistributedNotificationCenterTests {
-    @Test func aNotificationThatCannotBeDecodedKeepsTheOneBeforeIt() async {
-        let (counted, ended) = (Notification.Name("tests.\(UUID().uuidString)"), Notification.Name("tests.\(UUID().uuidString)"))
-        let center = DistributedNotificationCenter.default()
-        let numbers = DistributedNotificationCenter.notifications(named: [counted]) { notification in notification.userInfo?["number"] as? Int }
-        let end = DistributedNotificationCenter.notifications(named: [ended]) { _ in () }
-        center.postNotificationName(counted, object: nil, userInfo: ["number": 7], deliverImmediately: true)
-        center.postNotificationName(counted, object: nil, userInfo: nil, deliverImmediately: true)
-        center.postNotificationName(ended, object: nil, userInfo: nil, deliverImmediately: true)
-        _ = await end.first { _ in true }
-        let kept = await numbers.first { _ in true }
-        expectNoDifference(kept, 7)
+    @Test func aPayloadThatDoesNotDecodeLeavesTheUnreadValueAndEachObserverGoesOnce() async {
+        let names: Set<Notification.Name> = [.init("tests.counted"), .init("tests.settled")]
+        let ended = Recorded<Notification.Name>()
+        do {
+            let numbers = DistributedNotificationCenter.notifications(named: names, bufferingPolicy: .bufferingNewest(1), { notification in notification.userInfo?["number"] as? Int }) {
+                name, deliver in
+                deliver(Notification(name: name, userInfo: ["number": 7]))
+                deliver(Notification(name: name))
+                return Registration { ended.append(name) }
+            }
+            let number = await numbers.first { _ in true }
+            expectNoDifference(number, 7)
+        }
+        expectNoDifference(ended.elements.map(\.rawValue).sorted(), ["tests.counted", "tests.settled"])
+    }
+
+    @Test func noNameEndsAtOnceUnobserved() async {
+        let numbers = DistributedNotificationCenter.notifications(named: [], bufferingPolicy: .unbounded, { _ in 1 }) { _, _ in
+            Issue.record("Observed without a name")
+            return Registration {}
+        }
+        let number = await numbers.first { _ in true }
+        expectNoDifference(number, nil)
     }
 }

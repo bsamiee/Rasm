@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
@@ -34,13 +35,17 @@ actor CodexClient: ProviderClient {
     private nonisolated let activeHome: URL
     private let locations: FileLocations
     private let tool: ProviderTool
+    private let open: @Sendable (URL) async throws(any Error) -> Void
     private let logger = Logger(label: String(reflecting: CodexClient.self))
     private let serverTurns = AsyncLock(keyedBy: URL.self)
     private var servers: [URL: (connection: Connection<AccountError>, task: Task<Void, Never>, login: Data?, executable: Inode, readers: Set<UUID>)] = [:]
     private var storesLoginInFile = false
 
-    init(locations: FileLocations, environment: [Environment.Key: String]) {
-        self.locations = locations
+    init(
+        locations: FileLocations, environment: [Environment.Key: String],
+        opening open: @escaping @Sendable (URL) async throws(any Error) -> Void = { page in _ = try await NSWorkspace.shared.open(page, configuration: .init()) }
+    ) {
+        (self.locations, self.open) = (locations, open)
         tool = ProviderTool(.openAI, .name("codex"), environment: environment, withholding: ["CODEX_", "OPENAI_"])
         activeHome = environment.directory("CODEX_HOME") ?? locations.home.appending(path: ".codex", directoryHint: .isDirectory)
     }
@@ -73,22 +78,20 @@ actor CodexClient: ProviderClient {
     func locking<Value: Sendable>(_ stores: [LoginStore], _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         switch (stores.contains(.active), storesLoginInFile) {
         case (true, false): try await checkSwitch()
-        case (true, true), (false, _): ()
+        case (true, true), (false, _): break
         }
         await withDiscardingTaskGroup { group in stores.forEach { store in group.addTask { await self.stopServer(self.home(of: store)) } } }
-        return switch stores.contains(.active) {
-        case false: try await work()
-        case true:
-            try await [activeHome.appending(path: "auth.lock"), CodexLogin.file(in: activeHome).resolvingSymlinksInPath().appendingPathExtension("lock")].reversed().reduce(work) { held, lock in
-                { @Sendable () async throws(AccountError) -> Value in
-                    try await AccountError.catching {
-                        let file = OwnedFileDescriptor(try FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite))
-                        try await file.descriptor.lock(.exclusive)
-                        return try await held()
-                    }
+        let locks = [CodexLogin.file(in: activeHome).resolvingSymlinksInPath().appendingPathExtension("lock"), activeHome.appending(path: "auth.lock")]
+        return try await (stores.contains(.active) ? locks : []).reduce(work) { held, lock in
+            { @Sendable () async throws(AccountError) -> Value in
+                try await AccountError.catching {
+                    let file = try await OwnedFileDescriptor.openLocked(at: lock.localPath)
+                    defer { extendLifetime(file) }
+                    try AccountError.checkCancellation()
+                    return try await held()
                 }
-            }()
-        }
+            }
+        }()
     }
 
     func releaseStore(id: UUID) async throws(AccountError) { await stopServer(locations.codexHome(id)) }
@@ -111,64 +114,72 @@ actor CodexClient: ProviderClient {
     func switchConditionChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [FileEvent.contentChanges(of: activeHome.appending(path: "config.toml"))] }
 
     func pausingServices<Value: Sendable>(_ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        let executable = try await resolveExecutable()
-        let running = await Result { () async throws(AccountError) in try await daemon("version", executable: executable, within: .seconds(15)) }
-        let value: Value
-        switch running {
-        case .failure: value = try await work()
-        case .success:
-            let overrides = try daemonOverrides()
-            switch try clients().filter({ client in client.terminal != nil }) {
-            case []: ()
-            case let sessions: throw AccountError.sessionsOnDaemon(sessions)
-            }
-            try await daemon("stop", executable: executable, within: Self.daemonLimit)
-            value = try await AccountError.withCleanup(work) { () async throws(AccountError) in try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }
-        }
+        let value = try await pausingDaemon(work)
         try await connection(for: activeHome).request(.accountRead, .init(refreshToken: false)).requireAccount(remembered?.identity)
         return value
     }
 
-    private nonisolated func daemonOverrides() throws(AccountError) -> [String] {
-        let settings = try activeHome.appending(components: "app-server-daemon", "settings.json", directoryHint: .notDirectory).contents().map { data throws(AccountError) in
-            try AccountError.catching { try JSONDecoder().decode(DaemonSettings.self, from: data) }
+    private func pausingDaemon<Value: Sendable>(_ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
+        let executable = try await resolveExecutable()
+        let admitted = { () async throws(AccountError) -> Value in
+            try AccountError.checkCancellation()
+            return try await work()
         }
+        do throws(AccountError) { try await daemon("version", executable: executable, within: .seconds(15)) } catch where !error.isCancellation { return try await admitted() }
+        let (overrides, sessions) = (try daemonOverrides(), try clients().filter { client in client.terminal != nil })
+        try AccountError.checkCancellation()
+        switch sessions {
+        case []: try await withTaskCancellationShield { () async throws(AccountError) in try await daemon("stop", executable: executable, within: Self.daemonLimit) }
+        case let sessions: throw AccountError.sessionsOnDaemon(sessions)
+        }
+        return try await AccountError.withCleanup(admitted) { () async throws(AccountError) in
+            try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides)
+        }
+    }
+
+    private nonisolated func daemonOverrides() throws(AccountError) -> [String] {
+        let file = activeHome.appending(components: "app-server-daemon", "settings.json", directoryHint: .notDirectory)
+        let settings = try AccountError.catching { try file.contents().map { data in try JSONDecoder().decode(DaemonSettings.self, from: data) } }
         return (settings?.featureOverrides ?? [:]).sorted { first, second in first.key < second.key }.flatMap { feature in ["-c", "features.\(feature.key)=\(feature.value)"] }
     }
 
     private nonisolated func clients() throws(AccountError) -> [CodexProcess] {
-        let home = activeHome.resolvingSymlinksInPath().filePath
+        let home = FilePath(activeHome.resolvingSymlinksInPath())
         return try AccountError.catching(
             ProcessInstance.all(in: .user()) { path in path.lastComponent?.string == "codex" }.map { instance throws(Errno) -> CodexProcess? in
                 do throws(Errno) {
                     let variables = try instance.invocation().environment ?? [:]
                     let stated = variables.directory("CODEX_HOME") ?? variables.directory("HOME")?.appending(path: ".codex", directoryHint: .isDirectory)
-                    return try stated?.resolvingSymlinksInPath().filePath == home ? CodexProcess(pid: instance.pid, terminal: instance.controllingTerminal()) : nil
+                    return try stated.flatMap { directory in FilePath(directory.resolvingSymlinksInPath()) } == home ? CodexProcess(pid: instance.pid, terminal: instance.controllingTerminal()) : nil
                 } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }
             }.compactMap(\.self)
         ) { code in .process(.system(code)) }
     }
 
     private func daemon(_ command: String, executable: FilePath, within limit: Duration, overrides: [String] = []) async throws(AccountError) {
-        try await tool(at: executable).run(Arguments(overrides + ["app-server", "daemon", command]), ["CODEX_HOME": activeHome.filePath.string], within: limit, output: .discarded)
+        let home = try AccountError.catching { try activeHome.localPath.string }
+        try await tool(at: executable).run(Arguments(overrides + ["app-server", "daemon", command]), ["CODEX_HOME": home], within: limit, output: .discarded)
     }
 
     // --- [SIGN_IN]
 
     func authenticate(id: UUID, as _: AccountIdentity?) async throws(AccountError) {
         let home = locations.codexHome(id)
-        let connection = try await connection(for: home)
-        defer { await stopServer(home, matching: connection) }
-        let signedIn: Void? = try await Task.withDeadline(in: Self.signInLimit) { () async throws(AccountError) in
-            let completions = connection.subscribe(to: .accountLoginCompleted)
-            let started = try await connection.request(.accountLoginStart, .init())
-            do throws(AccountError) {
+        let reader = UUID()
+        let connection = try await connection(for: home, readers: [reader])
+        defer { await release(reader, at: home) }
+        let login = Deferred<String, Never>()
+        do throws(AccountError) {
+            let signedIn: Void? = try await Task.withDeadline(in: Self.signInLimit) { [open] () async throws(AccountError) in
+                let completions = connection.subscribe(to: .accountLoginCompleted)
+                let started = try await connection.request(.accountLoginStart, .init())
+                login.resolve(started.loginId)
                 let page: URL =
                     switch started.authUrl {
                     case let url where url.scheme == "https" && url.host(percentEncoded: false) != nil: url
                     default: throw AccountError.signInPageInvalid(started.authUrl)
                     }
-                do { _ = try await NSWorkspace.shared.open(page, configuration: .init()) } catch { throw AccountError.signInPageUnopened(page) }
+                do { try await open(page) } catch { throw AccountError.signInPageUnopened(page) }
                 let completion = try await AccountError.catching {
                     try await completions.first { received in received[case: \.success].map { completed in completed.loginId == started.loginId } ?? true }
                 }
@@ -177,35 +188,30 @@ actor CodexClient: ProviderClient {
                 case let completed? where !completed.success: throw AccountError.signInRefused(reason: completed.error)
                 case .some: break
                 }
-            } catch {
-                let refusal = await withTaskCancellationShield { () async -> AccountError? in
-                    do throws(AccountError) {
-                        _ = try await connection.request(.accountLoginCancel, .init(loginId: started.loginId))
-                        return nil
-                    } catch { return error }
-                }
-                throw error.adding([refusal])
             }
-        }
-        switch signedIn {
-        case .some: break
-        case nil: throw AccountError.timedOut(.openAI, Self.signInLimit)
+            switch signedIn {
+            case .some: try AccountError.checkCancellation()
+            case nil: throw AccountError.timedOut(.openAI, Self.signInLimit)
+            }
+        } catch {
+            switch login.result {
+            case .success(let id)?:
+                let canceled = await withTaskCancellationShield {
+                    await Result { () async throws(AccountError) in try await connection.request(.accountLoginCancel, .init(loginId: id)) }
+                }
+                throw error.adding([canceled[case: \.failure]])
+            case nil: throw error
+            }
         }
     }
 
     func endLogin(of account: Account, in store: LoginStore) async throws(AccountError) {
-        switch try read(store).hasLoginToRemove(of: account, in: store) {
-        case true:
-            let home = home(of: store)
-            let server = try await connection(for: home)
-            defer { await stopServer(home, matching: server) }
-            try await server.request(.accountRead, .init(refreshToken: false)).requireAccount(account.identity)
-            switch try read(store).hasLoginToRemove(of: account, in: store) {
-            case true: try await server.request(.accountLogout)
-            case false: break
-            }
-        case false: break
-        }
+        let (home, reader) = (home(of: store), UUID())
+        let server = try await connection(for: home, readers: [reader])
+        defer { await release(reader, at: home) }
+        try await server.request(.accountRead, .init(refreshToken: false)).requireAccount(account.identity)
+        _ = try read(store).login(of: account, in: store)
+        try await server.request(.accountLogout)
     }
 
     // --- [USAGE]
@@ -214,18 +220,18 @@ actor CodexClient: ProviderClient {
         _ = try read(store).login(of: account, in: store)
         let home = home(of: store)
         let reader = UUID()
-        let connection = try await connection(for: home, reader: reader)
+        let connection = try await connection(for: home, readers: [reader])
         let state: @Sendable (Bool) async -> CodexProtocol.AccountRead? = { refreshToken in
             do throws(AccountError) { return try await connection.request(.accountRead, .init(refreshToken: refreshToken)) } catch { return nil }
         }
         return { () async throws(AccountError) in
-            defer { await self.stopServer(home, matching: connection, releasing: reader) }
+            defer { await self.release(reader, at: home) }
             try AccountError.checkCancellation()
             async let profile = state(false)
             let report =
                 switch await Result(catching: { () async throws(AccountError) in try await connection.request(.accountRateLimitsRead, .init(excludeResetCreditDetails: true)) }) {
                 case .success(let report): report
-                case .failure(let error) where error.isInternalRefusal: throw await state(true)?.signIn.map { cause in AccountError.signInRequired(.openAI, cause) } ?? error
+                case .failure(let error) where error.isInternalRefusal: throw await state(true)?.signIn.map { cause in error.replacingCause(with: .signInRequired(.openAI, cause)) } ?? error
                 case .failure(let error): throw error
                 }
             let details = await profile
@@ -239,10 +245,10 @@ actor CodexClient: ProviderClient {
 
     private func resolveExecutable() async throws(AccountError) -> FilePath {
         do throws(AccountError) { return try await tool.resolvedExecutable() } catch where error.is(\.notInstalled) {
-            let package = Provider.openAI.desktopBundleIdentifier.flatMap(NSWorkspace.shared.urlForApplication(withBundleIdentifier:)).flatMap(Bundle.init(url:))?.url(
-                forResource: "codex-cli", withExtension: nil)
-            switch (package, try package?.appending(path: "codex-package.json").contents()) {
-            case (let package?, let data?): return package.appending(path: try AccountError.catching { try JSONDecoder().decode(CodexPackage.self, from: data).entrypoint }).filePath
+            let desktop = try AccountError.catching { try Provider.openAI.desktopBundleIdentifier.flatMap(Installation.init(bundleIdentifier:)) }
+            let package = desktop.flatMap { Bundle(url: $0.url) }?.url(forResource: "codex-cli", withExtension: nil)
+            switch (package, try AccountError.catching { try package?.appending(path: "codex-package.json").contents() }) {
+            case (let package?, let data?): return try AccountError.catching { try package.appending(path: JSONDecoder().decode(CodexPackage.self, from: data).entrypoint).localPath }
             default: throw error
             }
         }
@@ -254,25 +260,30 @@ actor CodexClient: ProviderClient {
         return found
     }
 
-    private func connection(for home: URL, reader: UUID? = nil) async throws(AccountError) -> Connection<AccountError> {
+    private func connection(for home: URL, readers: Set<UUID> = []) async throws(AccountError) -> Connection<AccountError> {
         try await serverTurns.withLock(for: home) { () async throws(AccountError) in
             let connection = try await connect(to: home)
-            _ = reader.map { reader in servers[home]?.readers.insert(reader) }
+            servers[home]?.readers.formUnion(readers)
             return connection
         }
     }
 
     private func connect(to home: URL) async throws(AccountError) -> Connection<AccountError> {
         let executable = try await resolveExecutable()
-        let login = try CodexLogin.file(in: home).contents()
+        let login = try AccountError.catching { try CodexLogin.file(in: home).contents() }
         let inode = try AccountError.catching(executable.stat().inode) { (code: Errno) in .file(FileError.system(code, at: executable)) }
         switch servers[home] {
         case let server? where server.login == login && server.executable == inode && !server.connection.isClosed: return server.connection
         default: await disconnect(home)
         }
-        try home.createDirectory()
+        let directory = try AccountError.catching {
+            try home.createDirectory()
+            return try home.localPath.string
+        }
         let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
-        let connection = tool(at: executable).connection(["-c", "model_provider=\"openai\"", "app-server"], ["CODEX_HOME": home.filePath.string]) { [logger] line in
+        let connection = tool(at: executable).connection(
+            ["-c", "model_provider=\"openai\"", "app-server"], ["CODEX_HOME": directory], dialect: .init(version: nil, allowsBatches: false)
+        ) { [logger] line in
             logger.debug("codex app-server wrote standard error", metadata: ["line": "\(line, privacy: .private)"])
         }
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
@@ -295,31 +306,23 @@ actor CodexClient: ProviderClient {
         }
     }
 
-    private func stopServer(_ home: URL, matching connection: Connection<AccountError>? = nil, releasing reader: UUID? = nil) async {
+    private func stopServer(_ home: URL) async { await withTaskCancellationShield { _ = try? await serverTurns.withLock(for: home) { await disconnect(home) } } }
+
+    private func release(_ reader: UUID, at home: URL) async {
         await withTaskCancellationShield {
-            _ = try? await serverTurns.withLock(for: home) { () async throws(CancellationError) in
-                switch (servers[home], reader) {
-                case (let server?, _) where connection != nil && server.connection !== connection: break
-                case (.some, let reader?):
-                    switch servers[home]?.readers.remove(reader) {
-                    case .some where home != activeHome && servers[home]?.readers.isEmpty == true: await disconnect(home)
-                    default: break
-                    }
-                case (.some, nil): await disconnect(home)
-                case (nil, _): break
+            _ = try? await serverTurns.withLock(for: home) {
+                switch servers[home]?.readers.remove(reader) {
+                case .some where home != activeHome && servers[home]?.readers.isEmpty == true: await disconnect(home)
+                case .some, nil: break
                 }
             }
         }
     }
 
     private func disconnect(_ home: URL) async {
-        switch servers.removeValue(forKey: home) {
-        case let server?:
-            logger.info("stopping codex app-server", metadata: ["home": "\(home.path(percentEncoded: false), privacy: .private)"])
-            server.task.cancel()
-            await server.task.value
-        case nil: break
-        }
+        let server = servers.removeValue(forKey: home)
+        server?.task.cancel()
+        await server?.task.value
     }
 
     func shutdown() async { await Array(servers.keys).async.forEach { await stopServer($0) } }

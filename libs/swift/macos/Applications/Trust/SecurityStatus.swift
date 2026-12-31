@@ -27,11 +27,9 @@ internal import Security
 }
 
 @safe func copy<Value>(_ call: (UnsafeMutablePointer<Value?>) -> OSStatus) throws(ApplicationError) -> Value {
-    switch copied(call) {
-    case (errSecSuccess, let value?): value
-    case (errSecSuccess, nil): throw .absent
-    case (let status, _): throw .init(security: status)
-    }
+    let (status, value) = copied(call)
+    try ApplicationError.require(status == errSecSuccess, .init(security: status))
+    return try ApplicationError.require(value, or: .absent)
 }
 
 @safe func obtain<Value>(_ call: (UnsafeMutablePointer<Unmanaged<CFError>?>) -> Value?) throws(ApplicationError) -> Value? {

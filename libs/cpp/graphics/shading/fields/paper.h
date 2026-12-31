@@ -38,7 +38,7 @@ typedef struct SUBJECT(color) shading_paper_grade {
 #endif
 } shading_paper_grade;
 
-typedef enum shading_paper_tooth_limit : uint32_t { shading_paper_tooth_limit_crossings = 8U } shading_paper_tooth_limit;
+typedef enum __attribute__((enum_extensibility(closed))) shading_paper_tooth_limit : uint32_t { shading_paper_tooth_limit_crossings = 8U } shading_paper_tooth_limit;
 
 typedef struct SUBJECT(relief) shading_paper_tooth {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Standard deviation of the height the felt and the fibers leave, 0 for a face without them") USUAL(0.0F, 0.0001F);

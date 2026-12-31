@@ -1,6 +1,90 @@
 internal import Algorithms
 public import CoreGraphics
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum Direction: String, Hashable, Codable, Sendable, CaseIterable {
+    case left
+    case right
+    case up
+    case down
+
+    public var step: (dx: Int, dy: Int) { traits.step }
+
+    public var opposite: Self { traits.opposite }
+
+    public var axis: LayoutAxis { step.dx == 0 ? .vertical : .horizontal }
+
+    public var rectEdge: CGRectEdge { traits.rectEdge }
+
+    var sign: Int { step.dx + step.dy }
+
+    var coordinate: KeyPath<CGRect, CGFloat> { traits.coordinate }
+
+    var outward: CGAffineTransform {
+        let (x, y) = step
+        return CGAffineTransform(a: CGFloat(x), b: CGFloat(abs(y)), c: CGFloat(y), d: CGFloat(abs(x)), tx: 0, ty: 0)
+    }
+
+    package func displacement(_ distance: Double) -> CGVector { CGVector(dx: Double(step.dx) * distance, dy: Double(step.dy) * distance) }
+
+    private var traits: (step: (dx: Int, dy: Int), opposite: Self, rectEdge: CGRectEdge, coordinate: KeyPath<CGRect, CGFloat>) {
+        switch self {
+        case .left: ((-1, 0), .right, .minXEdge, \.minX)
+        case .right: ((1, 0), .left, .maxXEdge, \.maxX)
+        case .up: ((0, -1), .down, .minYEdge, \.minY)
+        case .down: ((0, 1), .up, .maxYEdge, \.maxY)
+        }
+    }
+}
+
+public enum LayoutAxis: String, Hashable, Codable, Sendable, CaseIterable {
+    case horizontal
+    case vertical
+
+    public init(splitting rect: CGRect, at cursor: CGPoint? = nil) {
+        let spread: (horizontal: CGFloat, vertical: CGFloat) =
+            cursor.flatMap { point in rect.contains(point) ? point : nil }.map { point in
+                (horizontal: abs(point.x - rect.midX) / max(1, rect.width), vertical: abs(point.y - rect.midY) / max(1, rect.height))
+            } ?? (horizontal: rect.width, vertical: rect.height)
+        self = spread.horizontal >= spread.vertical ? .horizontal : .vertical
+    }
+
+    public var opposite: Self {
+        switch self {
+        case .horizontal: .vertical
+        case .vertical: .horizontal
+        }
+    }
+
+    package var length: KeyPath<CGSize, CGFloat> { traits.length }
+
+    package var center: KeyPath<CGRect, CGFloat> { traits.center }
+
+    package var edges: (near: Direction, far: Direction) { traits.edges }
+
+    private var traits: (length: KeyPath<CGSize, CGFloat>, center: KeyPath<CGRect, CGFloat>, edges: (near: Direction, far: Direction)) {
+        switch self {
+        case .horizontal: (\.width, \.midX, (.left, .right))
+        case .vertical: (\.height, \.midY, (.up, .down))
+        }
+    }
+
+    func point(_ value: CGFloat) -> CGPoint {
+        switch self {
+        case .horizontal: CGPoint(x: value, y: 0)
+        case .vertical: CGPoint(x: 0, y: value)
+        }
+    }
+}
+
+public enum DisplayOverlap: Equatable, Sendable {
+    case inside
+    case contains
+    case partial(area: Double)
+    case disjoint
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGFloat {
@@ -72,7 +156,7 @@ extension CGRect {
         }?.id
     }
 
-    public func parked(beyond edge: Direction, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect {
+    public func moved(beyond edge: Direction, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect {
         let place = { (side: Direction) -> CGRect in
             let (rect, limit) = (facing(side), bounds.facing(side))
             return CGRect(x: limit.maxX - peek, y: rect.minY, width: rect.width, height: rect.height).applying(side.outward.inverted())
@@ -87,7 +171,7 @@ extension CGRect {
         return leastCovered?.frame ?? place(edge)
     }
 
-    func facing(_ direction: Direction) -> CGRect { applying(direction.outward) }
+    package func facing(_ direction: Direction) -> CGRect { applying(direction.outward) }
 
     func overlap(_ other: CGRect, across direction: Direction) -> (shared: CGFloat, shorter: CGFloat) {
         let (lhs, rhs) = (facing(direction), other.facing(direction))

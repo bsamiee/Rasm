@@ -4,19 +4,11 @@ public import SwiftUI
 
 private struct ReloadTarget: ViewModifier {
     @Environment(\.refresh) private var refresh
-    @State private var isReloading = false
+    @State private var run = ActionRun()
 
     func body(content: Content) -> some View {
-        let start: (@MainActor () -> Void)? = isReloading ? nil : refresh.map { refresh in { @MainActor in reload(refresh) } }
-        return content.focusedValue(\.reload, start)
-    }
-
-    private func reload(_ refresh: RefreshAction) {
-        isReloading = true
-        Task {
-            await refresh()
-            isReloading = false
-        }
+        let start: (@MainActor () -> Void)? = run.isRunning ? nil : refresh.map { refresh in { @MainActor in run.start(action: { _ in await refresh() }, onCompletion: { _ in }) } }
+        return content.focusedValue(\.reload, start).onDisappear { run.cancel() }
     }
 }
 

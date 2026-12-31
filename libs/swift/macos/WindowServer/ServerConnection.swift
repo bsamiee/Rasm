@@ -12,33 +12,39 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private final class OwnedConnection: Sendable {
-    private let current: Mutex<Int32?>
-    private let release: @Sendable (Int32) -> Void
+final class OwnedConnection: Sendable {
+    private let current: Mutex<(id: Int32, release: @Sendable () -> Void)?>
 
-    init(id: Int32, release: @escaping @Sendable (Int32) -> Void) {
-        current = Mutex(id)
-        self.release = release
-    }
+    init(id: Int32, release: @escaping @Sendable (Int32) -> Void) { current = Mutex((id, { release(id) })) }
 
     deinit { close() }
 
-    var id: Int32? { current.withLock { $0 } }
+    var id: Int32? { current.withLock { $0?.id } }
 
-    func close() {
-        switch current.withLock({ $0.take() }) {
-        case let id?: release(id)
-        case nil: ()
+    func access<Value>(_ operation: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
+        try current.withLock { held throws(WindowServerError) in try operation(WindowServerError.require(held?.id, or: .notOpen)) }
+    }
+
+    func close() { current.withLock { $0.take() }?.release() }
+}
+
+final class FocusObservations: Sendable {
+    private let tasks = Mutex<[UUID: Task<Void, Never>]?>([:])
+
+    func start(of pid: pid_t, in client: AccessibilityClient) throws(WindowServerError) -> FocusObservation {
+        let id = UUID()
+        return try tasks.withLock { held throws(WindowServerError) in
+            try WindowServerError.require(held != nil, .cancelled)
+            let observation = FocusObservation(of: pid, in: client) { [weak self] in self?.tasks.withLock { $0?[id] = nil } }
+            held?[id] = observation.task
+            return observation
         }
     }
 
-    func access<Value>(_ operation: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
-        try current.withLock { id throws(WindowServerError) in
-            switch id {
-            case let id?: try operation(id)
-            case nil: throw .notOpen
-            }
-        }
+    func cancel() -> [Task<Void, Never>] {
+        let active = Array((tasks.withLock { $0.take() } ?? [:]).values)
+        active.forEach { $0.cancel() }
+        return active
     }
 }
 
@@ -58,43 +64,37 @@ public final class ServerConnection: Sendable {
     public struct Notifications: AsyncSequence, Sendable {
         fileprivate let connection: ServerConnection
         fileprivate let id: UUID
-        fileprivate let stream: ThrowingStream<WindowServerEvent, WindowServerError>
+        fileprivate let events: ThrowingStream<WindowServerEvent, WindowServerError>
 
-        public func makeAsyncIterator() -> ThrowingStream<WindowServerEvent, WindowServerError>.AsyncIterator { stream.makeAsyncIterator() }
+        package var watchedWindows: Set<CGWindowID>? { connection.subscriptions.watchedWindows(of: id) }
 
-        public func watch(_ windows: Set<CGWindowID>) throws(WindowServerError) {
-            switch connection.state.withLock({ held in (held.submitted, held.subscribers[id]) }) {
-            case (.some, let active?) where active.continuation != nil && active.windows == windows: return
-            default: try connection.eventThread.runLoop.run { [connection, id] () throws(WindowServerError) in try connection.submit(for: id, watching: windows) }
-            }
-        }
+        public func makeAsyncIterator() -> ThrowingStream<WindowServerEvent, WindowServerError>.AsyncIterator { events.makeAsyncIterator() }
 
-        public func cancel() { connection.eventThread.runLoop.run { [connection, id] in connection.unsubscribe(id) } }
+        public func watch(_ windows: Set<CGWindowID>) throws(WindowServerError) { try connection.subscriptions.watch(windows, for: id) }
+
+        public func cancel() { connection.subscriptions.cancel(id) }
     }
 
-    private struct Subscriber: Sendable {
-        let observesMissionControl: Bool
-        let stop: @Sendable () -> Void
-        var continuation: ThrowingStream<WindowServerEvent, WindowServerError>.Continuation?
-        var windows: Set<CGWindowID> = []
+    private struct Shutdown: Sendable {
+        let frames: FrameWriter
+        let focus: FocusObservations
+        let subscriptions: NotificationSubscriptions
+        let connections: [OwnedConnection]
+        let processes: WindowProcesses?
+        let client: AccessibilityClient?
+        let retired: Deferred<Void, Never>
 
-        func finish(throwing failure: WindowServerError? = nil) {
-            stop()
-            continuation?.onTermination = nil
-            continuation?.finish(throwing: failure)
-        }
-    }
-
-    private struct State {
-        var closed = false
-        var focusObservations: [UUID: Task<Void, Never>] = [:]
-        var submitted: Set<CGWindowID>? = []
-        var missionControl: (active: Bool?, revision: Int)?
-        var missionControlRevision = 0
-        var subscribers: [UUID: Subscriber] = [:] {
-            didSet {
-                missionControlRevision += 1
-                missionControl = subscribers.values.first { $0.observesMissionControl && $0.continuation != nil }.map { _ in (missionControl?.active, missionControlRevision) }
+        func run() {
+            let written = frames.close()
+            let observers = focus.cancel()
+            subscriptions.close()
+            connections.forEach { $0.close() }
+            Task.detached {
+                _ = await written.wait()
+                await observers.async.forEach { await $0.value }
+                await processes?.finish()
+                client?.close()
+                retired.resolve()
             }
         }
     }
@@ -104,17 +104,18 @@ public final class ServerConnection: Sendable {
     private static let notificationThread = DedicatedRunLoopThread(name: "WindowServer.notifications")
     let transport: ServerTransport
     public let accessibility: AccessibilityClient
-    private let ownedClient: AccessibilityClient?
     let windowAccess: WindowAccess
-    package let frameWriter: FrameWriter
-    private let eventThread: DedicatedRunLoopThread
-    private let state = Mutex(State())
-    private let retired = Deferred<Void, Never>()
+    let frameWriter: FrameWriter
+    package let sharedConnectionID: Int32
     let spaceMembershipChanges = Mutex<[CGWindowID: PendingSpaceMembership]>([:])
     private let queryConnection: OwnedConnection
     private let captureConnection: OwnedConnection
     private let eventConnection: OwnedConnection
-    package let sharedConnectionID: Int32
+    fileprivate let subscriptions: NotificationSubscriptions
+    private let focusObservations = FocusObservations()
+    private let ownedClient: AccessibilityClient?
+    private let shutdown: Mutex<Shutdown?>
+    private let retired = Deferred<Void, Never>()
 
     public convenience init(accessibility policy: AccessibilityClient.Policy = .init(), windows: WindowPolicy = .init()) throws(WindowServerError) {
         try self.init(transport: .live, accessibility: policy, windows: windows)
@@ -124,84 +125,34 @@ public final class ServerConnection: Sendable {
 
     package init(
         transport: ServerTransport, accessibility policy: AccessibilityClient.Policy = .init(), client: AccessibilityClient? = nil, windows: WindowPolicy = .init(),
-        eventThread thread: DedicatedRunLoopThread? = nil
+        eventThread: DedicatedRunLoopThread? = nil
     ) throws(WindowServerError) {
-        self.transport = transport
-        let eventThread = thread ?? Self.notificationThread
-        self.eventThread = eventThread
-        let mainConnection = try transport.mainConnectionID()
-        sharedConnectionID = mainConnection
+        let thread = eventThread ?? Self.notificationThread
+        let shared = try transport.mainConnectionID()
         let active =
             client
-            ?? AccessibilityClient(policy: policy) { pid throws(AccessibilityError) in try AccessibilityError.catching { try ProcessSerial.of(pid)?.pendingEventAge(connectionID: mainConnection) } }
-        accessibility = active
-        ownedClient =
-            switch client {
-            case nil: active
-            case .some: nil
-            }
+            ?? AccessibilityClient(policy: policy) { pid throws(AccessibilityError) in try AccessibilityError.catching { try ProcessSerial.of(pid)?.pendingEventAge(connectionID: shared) } }
+        let owned = client == nil ? active : nil
+        let query = OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection)
+        let events = OwnedConnection(id: try thread.runLoop.run(transport.openConnection)) { id in thread.runLoop.run { transport.releaseConnection(id) } }
+        let capture = OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection)
+        (self.transport, accessibility, ownedClient, sharedConnectionID) = (transport, active, owned, shared)
+        (queryConnection, eventConnection, captureConnection) = (query, events, capture)
         windowAccess = .live(in: active, policy: windows)
         frameWriter = FrameWriter(accessor: windowAccess)
-        queryConnection = OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection)
-        eventConnection = OwnedConnection(id: try eventThread.runLoop.run(transport.openConnection), release: { connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })
-        captureConnection = OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection)
+        subscriptions = NotificationSubscriptions(transport: transport, connection: events, thread: thread) { (try? query.access(transport.isExposeShieldVisible)) ?? false }
+        shutdown = Mutex(
+            Shutdown(
+                frames: frameWriter, focus: focusObservations, subscriptions: subscriptions, connections: [query, capture], processes: windowAccess.processes, client: owned, retired: retired))
     }
 
     deinit { close() }
-
-    public func close() {
-        let active = state.withLock { held -> ([UUID: Task<Void, Never>], [UUID: Subscriber])? in
-            switch held.closed {
-            case true: return nil
-            case false:
-                held.closed = true
-                return (exchange(&held.focusObservations, with: [:]), exchange(&held.subscribers, with: [:]))
-            }
-        }
-        switch active {
-        case nil: return
-        case (let observations, let subscribers)?:
-            let frames = frameWriter.close()
-            observations.values.forEach { $0.cancel() }
-            eventThread.runLoop.run { [eventConnection] in
-                subscribers.values.forEach { $0.finish() }
-                eventConnection.close()
-            }
-            queryConnection.close()
-            captureConnection.close()
-            let release: @Sendable () -> Void = { [windowAccess, ownedClient, retired] in
-                windowAccess.processes?.invalidate()
-                ownedClient?.close()
-                retired.resolve()
-            }
-            switch (frames.isResolved, observations.isEmpty) {
-            case (true, true): release()
-            default:
-                Task.detached {
-                    _ = await frames.outcome()
-                    await observations.values.async.forEach { await $0.value }
-                    release()
-                }
-            }
-        }
-    }
-
-    public func finish() async {
-        close()
-        await withTaskCancellationShield { [retired, ownedClient] in
-            _ = await retired.outcome()
-            await ownedClient?.finish()
-        }
-    }
 
     // --- [CONNECTIONS]
 
     func requireOpen() throws(WindowServerError) {
         try WindowServerError.checkCancellation()
-        switch state.withLock(\.closed) {
-        case true: throw .cancelled
-        case false: ()
-        }
+        try WindowServerError.require(shutdown.withLock { $0 != nil }, .cancelled)
     }
 
     package var queryConnectionID: Int32? { queryConnection.id }
@@ -212,15 +163,16 @@ public final class ServerConnection: Sendable {
 
     func withCaptureConnection<Value>(_ body: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value { try captureConnection.access(body) }
 
-    public func pendingEventAge(for process: ProcessInstance) throws(WindowServerError) -> Duration? {
-        switch process.hasExited {
-        case true: throw .noSuchProcess
-        case false: try ProcessSerial.of(process.pid)?.pendingEventAge(connectionID: sharedConnectionID)
-        }
-    }
-
     package func connectionIdentity(of connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
         try transport.connectionIdentity(connectionID ?? sharedConnectionID)
+    }
+
+    // --- [PROCESSES]
+
+    public func pendingEventAge(for process: ProcessInstance) throws(WindowServerError) -> Duration? {
+        try requireOpen()
+        try process.requireLiving()
+        return try WindowServerError.require(ProcessSerial.of(process.pid), or: .absent).pendingEventAge(connectionID: sharedConnectionID)
     }
 
     public static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
@@ -230,164 +182,46 @@ public final class ServerConnection: Sendable {
     // --- [TRANSACTIONS]
 
     public func withTransaction<Value>(synchronous: Bool = false, _ body: () throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
-        let key = ObjectIdentifier(self)
         let scope = WindowTransaction(synchronous: synchronous)
-        let scoped = Self.activeTransactions.merging([key: scope]) { _, child in child }
-        let result = try WindowServerError.catching { try Self.$activeTransactions.withValue(scoped, operation: body) }
-        let staged = scope.snapshot()
-        try performTransaction(staged.operations, synchronous: staged.synchronous)
-        return result
+        let scopes = Self.activeTransactions.merging([ObjectIdentifier(self): scope]) { _, child in child }
+        let outcome = Result { () throws(WindowServerError) in try WindowServerError.catching { try Self.$activeTransactions.withValue(scopes, operation: body) } }
+        let staged = scope.close()
+        let value = try outcome.get()
+        try submit(staged)
+        return value
     }
 
     public func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
-        switch (operations.isEmpty, Self.activeTransactions[ObjectIdentifier(self)]) {
-        case (true, _): ()
-        case (false, let scope?): scope.stage(operations, synchronous: synchronous)
-        case (false, nil): try withQueryConnection { _ throws(WindowServerError) in try transport.applyTransaction(operations, sharedConnectionID, synchronous) }
-        }
+        try submit(WindowTransaction.Batch(operations, synchronous: synchronous))
     }
 
-    public func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(WindowServerError) {
-        try withCaptureConnection { _ throws(WindowServerError) in try WindowServerError.check(transport.setWindowCaptureIgnored(ignored, windowID, sharedConnectionID)) }
+    private func submit(_ batch: WindowTransaction.Batch?) throws(WindowServerError) {
+        try batch?.submit(within: Self.activeTransactions[ObjectIdentifier(self)]) { batch throws(WindowServerError) in
+            try withQueryConnection { _ throws(WindowServerError) in try transport.applyTransaction(batch.operations, sharedConnectionID, batch.synchronous) }
+        }
     }
 
     // --- [NOTIFICATIONS]
 
-    func observeFocus(of pid: pid_t) throws(WindowServerError) -> FocusObservation {
-        let id = UUID()
-        return try state.withLock { held throws(WindowServerError) in
-            switch held.closed {
-            case true: throw .cancelled
-            case false:
-                let observation = FocusObservation(of: pid, in: accessibility) { [weak self] in self?.state.withLock { $0.focusObservations[id] = nil } }
-                held.focusObservations[id] = observation.task
-                return observation
-            }
-        }
-    }
-
     public func notifications(for kinds: Set<WindowServerNotification>, windows: Set<CGWindowID> = []) throws(WindowServerError) -> Notifications {
-        try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Notifications in
-            let (stream, continuation) = ThrowingStream<WindowServerEvent, WindowServerError>.makeStream()
-            let id = UUID()
-            let stop = try eventConnection.access { connection throws(WindowServerError) in
-                try transport.subscribeNotifications(
-                    kinds, connection, { [weak self] in self?.deliver(to: id) { server in .missionControlChanged(active: server.exposeShieldVisible) } },
-                    { [weak self] event in self?.deliver(to: id) { _ in event } })
-            }
-            do throws(WindowServerError) {
-                try state.withLock { held throws(WindowServerError) in
-                    switch held.closed {
-                    case true: throw .notOpen
-                    case false: held.subscribers[id] = Subscriber(observesMissionControl: kinds.contains(.missionControlStateChanged), stop: stop, continuation: continuation)
-                    }
-                }
-            } catch {
-                stop()
-                throw error
-            }
-            continuation.onTermination = { [self] _ in
-                state.withLock { $0.subscribers[id]?.continuation = nil }
-                eventThread.runLoop.perform { [self] in unsubscribe(id) }
-            }
-            let subscription = Notifications(connection: self, id: id, stream: stream)
-            do throws(WindowServerError) { try subscription.watch(windows) } catch {
-                unsubscribe(id)
-                throw error
-            }
-            return subscription
-        }
+        let (id, events) = try subscriptions.subscribe(
+            to: kinds, windows: windows, onDestroyed: { [weak self] window in self?.forget(windowID: window) }, onTermination: { [self] id in subscriptions.retire(id) })
+        return Notifications(connection: self, id: id, events: events)
     }
 
-    private func unsubscribe(_ id: UUID) {
-        switch state.withLock({ $0.subscribers.removeValue(forKey: id) }) {
-        case nil: return
-        case let subscriber?:
-            do throws(WindowServerError) {
-                try submit(for: id)
-                subscriber.finish()
-            } catch { subscriber.finish(throwing: error) }
-        }
-    }
+    func observeFocus(of pid: pid_t) throws(WindowServerError) -> FocusObservation { try focusObservations.start(of: pid, in: accessibility) }
 
-    private func submit(for id: UUID, watching windows: Set<CGWindowID>? = nil) throws(WindowServerError) {
-        let (previous, wanted) = try state.withLock { held throws(WindowServerError) in
-            switch windows {
-            case .some where held.subscribers[id]?.continuation == nil: throw .notOpen
-            default: break
-            }
-            let others = held.subscribers.lazy.filter { $0.key != id && $0.value.continuation != nil }
-            return (held.submitted, (windows ?? []).union(others.flatMap(\.value.windows)))
-        }
-        switch previous {
-        case wanted?: break
-        default:
-            state.withLock { $0.submitted = nil }
-            try eventConnection.access { connection throws(WindowServerError) in try transport.requestWindowNotifications(wanted.sorted(), connection) }
-        }
-        state.withLock { held in
-            held.submitted = wanted
-            held.subscribers[id]?.windows = windows ?? []
-        }
-    }
-
-    private func deliver(to id: UUID, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
-        eventThread.runLoop.perform { [weak self] in
-            switch (self, self?.state.withLock({ $0.subscribers[id] })) {
-            case (let server?, let subscriber?) where subscriber.continuation != nil:
-                let decoded = event(server)
-                switch decoded {
-                case .window(let window, let change) where change != .created && change != .shown && !subscriber.windows.contains(window): ()
-                default:
-                    server.recordNotificationState(decoded, from: id)
-                    subscriber.continuation?.yield(decoded)
-                }
-            default: ()
-            }
-        }
+    package func forget(windowID id: CGWindowID) {
+        let successor = (try? window(id: id, reading: [])).map { record in WindowOwner(record, process: try? transport.processInstance(record.ownerPID)) }
+        spaceMembershipChanges.withLock { pending in pending[id] = successor.flatMap { owner in pending[id]?.kept(by: owner) } }
+        frameWriter.invalidate(windowID: id, preserving: successor)
     }
 
     // --- [MISSION_CONTROL]
 
-    public var isMissionControlActive: Bool {
-        switch state.withLock(\.missionControl) {
-        case (let active?, _)?: return active
-        case nil: return exposeShieldVisible
-        case (nil, let revision)?:
-            let active = exposeShieldVisible
-            return state.withLock { held in
-                held.missionControl =
-                    switch held.missionControl {
-                    case (nil, revision)?: (active, revision)
-                    default: held.missionControl
-                    }
-                return held.missionControl?.active
-            } ?? exposeShieldVisible
-        }
-    }
-
-    private var exposeShieldVisible: Bool { (try? withQueryConnection(transport.isExposeShieldVisible)) ?? false }
+    public var isMissionControlActive: Bool { subscriptions.isMissionControlActive }
 
     var stageManagerWindows: [CGRect] { (try? withQueryConnection(transport.stageManagerWindows)) ?? [] }
-
-    func recordNotificationState(_ event: WindowServerEvent, from observer: UUID? = nil) {
-        switch event {
-        case .window(let id, .destroyed):
-            spaceMembershipChanges.withLock { $0[id] = nil }
-            frameWriter.invalidate(windowID: id)
-        default: ()
-        }
-        state.withLock { held in
-            switch event {
-            case _ where observer.map({ held.subscribers[$0]?.continuation == nil }) == true: return
-            case .missionControlChanged(let active): held.missionControl?.active = active
-            case .window(_, .created), .window(_, .destroyed), .window(_, .shown), .window(_, .hidden), .activeSpaceChanged, .frontmostApplicationChanged: held.missionControl?.active = nil
-            case .window, .application, .secureInputChanged: return
-            }
-            held.missionControlRevision += 1
-            held.missionControl?.revision = held.missionControlRevision
-        }
-    }
 
     // --- [EVENTS]
 
@@ -397,5 +231,23 @@ public final class ServerConnection: Sendable {
 
     public func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
 
-    package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { _ = SLEventSetWindowLocation?(event, location) }
+    package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { SLEventSetWindowLocation?(event, location) }
+
+    // --- [CAPTURE_EXCLUSION]
+
+    public func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(WindowServerError) {
+        try withCaptureConnection { _ throws(WindowServerError) in try WindowServerError.check(transport.setWindowCaptureIgnored(ignored, windowID, sharedConnectionID)) }
+    }
+
+    // --- [SHUTDOWN]
+
+    public func close() { shutdown.withLock { $0.take() }?.run() }
+
+    public func finish() async {
+        close()
+        await withTaskCancellationShield {
+            _ = await retired.wait()
+            await ownedClient?.finish()
+        }
+    }
 }

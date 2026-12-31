@@ -33,7 +33,8 @@ public struct CommandEntityQuery: EntityStringQuery, EnumerableEntityQuery {
 
     public func entities(matching text: String) async -> [CommandEntity] {
         let offered = await CommandCenter.front
-        return SearchMatcher(text).ranked(offered) { command in command.candidate(in: .current) }.map(CommandEntity.init)
+        let locale = Locale.current
+        return SearchMatcher(text, locale: locale).ranked(offered) { command in command.candidate(in: locale) }.map(CommandEntity.init)
     }
 
     public func allEntities() async -> [CommandEntity] { await CommandCenter.front.map(CommandEntity.init) }
@@ -60,10 +61,9 @@ public struct RunCommandIntent: AppIntent {
 
     @MainActor public func perform() async throws(any Error) -> some IntentResult {
         let id = Command.ID(rawValue: command.id)
-        switch try await CommandCenter.front.first(where: { $0.id == id })?.perform() {
-        case true?: break
-        case false?, nil: throw InterfaceError.unavailableCommand(id)
-        }
+        let ran = try await CommandCenter.front.first { $0.id == id }?.perform()
+        let outcome: Result<Void, InterfaceError> = ran == true ? .success(()) : .failure(.unavailableCommand(id))
+        try outcome.get()
         return .result()
     }
 }

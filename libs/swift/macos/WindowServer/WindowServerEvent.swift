@@ -51,9 +51,14 @@ public enum WindowServerEvent: Hashable, Sendable {
     case missionControlChanged(active: Bool)
     case secureInputChanged(enabled: Bool)
 
-    fileprivate static func decoded(_ notification: WindowServerNotification, _ payload: RawSpan) -> Self? {
-        let number = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
-        let window = { (change: Change) -> Self? in number.map { number in .window(number, change) } }
+    static func decoded(_ notification: WindowServerNotification, _ payload: RawSpan) -> Self? {
+        func window(_ change: Change) -> Self? { payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self).map { .window($0, change) } }
+        func member(_ change: (SpaceRecord.ID) -> Change) -> Self? {
+            payload.loadUnaligned(fromByteOffset: MemoryLayout<UInt64>.size, as: CGWindowID.self).flatMap { window in
+                payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self).map { .window(window, change(.init(rawValue: $0))) }
+            }
+        }
+        func process(_ event: (pid_t) -> Self) -> Self? { payload.loadUnaligned(fromByteOffset: 12, as: pid_t.self).map(event) }
         return switch notification {
         case .windowDestroyed: window(.destroyed)
         case .windowMoved: window(.moved)
@@ -63,19 +68,12 @@ public enum WindowServerEvent: Hashable, Sendable {
         case .windowShown: window(.shown)
         case .windowHidden: window(.hidden)
         case .windowTitleChanged: window(.titleChanged)
-        case .windowAddedToSpace, .windowRemovedFromSpace:
-            switch (
-                payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self).map(SpaceRecord.ID.init(rawValue:)), payload.loadUnaligned(fromByteOffset: MemoryLayout<UInt64>.size, as: CGWindowID.self)
-            ) {
-            case (let space?, let member?): .window(member, notification == .windowAddedToSpace ? .addedToSpace(space) : .removedFromSpace(space))
-            default: nil
-            }
+        case .windowAddedToSpace: member(Change.addedToSpace)
+        case .windowRemovedFromSpace: member(Change.removedFromSpace)
         case .missionControlStateChanged: nil
         case .activeSpaceChanged: .activeSpaceChanged
-        case .frontmostApplicationChanged, .applicationUnresponsive, .applicationResponsive:
-            payload.loadUnaligned(fromByteOffset: 12, as: pid_t.self).map { pid in
-                notification == .frontmostApplicationChanged ? .frontmostApplicationChanged(pid: pid) : .application(pid, isResponsive: notification == .applicationResponsive)
-            }
+        case .frontmostApplicationChanged: process(Self.frontmostApplicationChanged(pid:))
+        case .applicationUnresponsive, .applicationResponsive: process { pid in .application(pid, isResponsive: notification == .applicationResponsive) }
         case .secureInputEnabled, .secureInputDisabled: .secureInputChanged(enabled: notification == .secureInputEnabled)
         }
     }
@@ -87,41 +85,37 @@ extension WindowServerNotification {
     private static let handlers = CallbackRegistry<(missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)>()
 
     private static let notify: @Sendable @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, Int32) -> Void = { raw, data, length, context, _ in
-        switch (unsafe handlers[context], WindowServerNotification(rawValue: raw)) {
-        case (let handler?, .missionControlStateChanged?): handler.missionControl()
-        case (let handler?, let notification?):
-            let count = unsafe data.map { _ in max(0, length) } ?? 0
-            switch unsafe WindowServerEvent.decoded(notification, UnsafeRawBufferPointer(start: data, count: count).bytes) {
-            case let event?: handler.event(event)
-            case nil: ()
-            }
-        case (nil, _), (_, nil): ()
+        let kind = WindowServerNotification(rawValue: raw)
+        let event = kind.flatMap { kind in unsafe WindowServerEvent.decoded(kind, UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)).bytes) }
+        let handler = unsafe handlers[context]
+        switch (kind, event) {
+        case (.missionControlStateChanged?, _): handler?.missionControl()
+        case (_, let event?): handler?.event(event)
+        case (_, nil): return
         }
+    }
+
+    static func install(
+        _ kinds: Set<Self>, register: @escaping (Self) -> CGError, remove: @escaping @Sendable (Self) -> CGError, cancel: @escaping @Sendable () -> Void
+    ) throws(WindowServerError) -> @Sendable () -> WindowServerError? {
+        let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }
+        let refusal = ordered.enumerated().lazy.map { index, kind in (index: index, status: register(kind)) }.first { $0.status != .success }
+        let stop: @Sendable () -> WindowServerError? = { [installed = ordered.prefix(refusal?.index ?? ordered.count)] in
+            cancel()
+            return WindowServerError(installed.map { kind in WindowServerError.failure { () throws(WindowServerError) in try WindowServerError.check(remove(kind)) } })
+        }
+        try refusal.map { WindowServerError($0.status).adding([stop()]) }?.raise()
+        return stop
     }
 
     static func subscribe(
         _ kinds: Set<Self>, on connection: Int32, missionControl: @escaping @Sendable () -> Void, event: @escaping @Sendable (WindowServerEvent) -> Void
-    ) throws(WindowServerError) -> @Sendable () -> Void {
-        let operations: (register: sls_connection_notify_proc_registration, remove: sls_connection_notify_proc_registration) =
-            switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
-            case (let register?, let remove?): unsafe (register, remove)
-            case (nil, _), (_, nil): throw .absent
-            }
+    ) throws(WindowServerError) -> @Sendable () -> WindowServerError? {
+        let register = try unsafe WindowServerError.require(SLSRegisterConnectionNotifyProc, or: .absent)
+        let remove = try unsafe WindowServerError.require(SLSRemoveConnectionNotifyProc, or: .absent)
         let registration = handlers.register((missionControl, event))
-        let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }
-        let refusal = ordered.enumerated().lazy.map { index, kind in (index: index, status: unsafe operations.register(connection, notify, kind.rawValue, registration.context)) }.first { entry in
-            entry.status != .success
-        }
-        let installed = ordered.prefix(refusal?.index ?? ordered.count)
-        let stop: @Sendable () -> Void = {
-            registration.cancel()
-            installed.forEach { kind in _ = unsafe operations.remove(connection, notify, kind.rawValue, registration.context) }
-        }
-        switch refusal {
-        case let failed?:
-            stop()
-            throw .init(failed.status)
-        case nil: return stop
-        }
+        return try install(
+            kinds, register: { kind in unsafe register(connection, notify, kind.rawValue, registration.context) },
+            remove: { kind in unsafe remove(connection, notify, kind.rawValue, registration.context) }, cancel: { registration.cancel() })
     }
 }

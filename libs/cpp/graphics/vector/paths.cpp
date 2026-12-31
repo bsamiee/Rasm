@@ -256,7 +256,7 @@ struct Outline_pen {
 
 // --- [CONTROLS]
 
-auto vector_load_width(vector_load tool, float load) noexcept -> float { return tool.hairline + (std::clamp(load, tool.range.x, tool.range.y) - tool.range.x) * tool.opening; }
+auto vector_load_width(vector_load tool, float load) noexcept -> float { return tool.hairline + (std::clamp(load, tool.range.x, std::max(tool.range.x, tool.range.y)) - tool.range.x) * tool.opening; }
 
 auto vector_stroke_margin(vector_stroke stroke, packed_float2 viewport) noexcept -> float { return vector_length_in_pixels({.value = vector_stroke_reach(stroke), .unit = stroke.unit}, viewport); }
 
@@ -328,6 +328,12 @@ vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nul
     Outline_pen pen{.curves = curves, .contours = contours};
     pen.trace(paths, borrowed(contours_before, paths.path_count + 1UZ));
     return pen.complete ? pen.made : vector_outline{};
+}
+
+auto graphics::vector::Outlined_paths::counted(const vector_paths& paths) -> vector_outline {
+    Outline_pen pen{};
+    pen.trace(paths, {});
+    return pen.complete ? pen.made : vector_outline{.curve_count = vector_none};
 }
 
 graphics::vector::Outlined_paths::Outlined_paths(const vector_paths& paths, vector_outline needs)

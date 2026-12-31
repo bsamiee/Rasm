@@ -20,92 +20,113 @@ public struct SoftwareUpdate: Service {
         public var channels: Set<String> = []
     }
 
-    @MainActor private final class Delegate: NSObject, SPUUpdaterDelegate, @MainActor SPUStandardUserDriverDelegate {
-        let bundle: Bundle
+    @MainActor struct Application {
+        var mainBundle = Bundle.main.bundleURL
+        var policy: @MainActor () -> NSApplication.ActivationPolicy = { NSApplication.shared.activationPolicy() }
+        var setPolicy: @MainActor (NSApplication.ActivationPolicy) -> Bool = { NSApplication.shared.setActivationPolicy($0) }
+        var badge: @MainActor () -> String? = { NSApplication.shared.dockTile.badgeLabel }
+        var setBadge: @MainActor (String?) -> Void = { NSApplication.shared.dockTile.badgeLabel = $0 }
+        var current: @MainActor () throws(any Error) -> ProcessInstance = { try ProcessInstance.current() }
+        var runsInstalledCode: @MainActor (ProcessInstance) async throws(any Error) -> Bool = { try await $0.runsInstalledCode() }
+        var open: @MainActor (URL) async throws(any Error) -> ProcessInstance = { installed in
+            let installation = try Installation(at: installed)
+            let opened = try await installation.open(stateRestoration: .system) { $0.activates = false }
+            try opened.requireLive()
+            return opened.process
+        }
+    }
+
+    @MainActor final class Delegate: NSObject, SPUUpdaterDelegate, @MainActor SPUStandardUserDriverDelegate {
+        let bundle: URL
         let logger: Logger
         let configuration: Configuration
         let replacements = AsyncStream<URL>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        private let application: Application
         private var restore: NSApplication.ActivationPolicy?
-        private var badge: (update: SUAppcastItem, label: String)?
+        private var badge: (update: AnyObject, label: String)?
 
-        init(bundle: Bundle, logger: Logger, configuration: Configuration) { (self.bundle, self.logger, self.configuration) = (bundle, logger, configuration) }
+        init(bundle: URL, logger: Logger, configuration: Configuration, application: Application) {
+            (self.bundle, self.logger, self.configuration, self.application) = (bundle, logger, configuration, application)
+        }
 
-        var supportsGentleScheduledUpdateReminders: Bool { NSApplication.shared.activationPolicy() == .accessory || restore != nil }
+        var supportsGentleScheduledUpdateReminders: Bool { restore != nil || application.policy() == .accessory }
 
         func allowedChannels(for _: SPUUpdater) -> Set<String> { configuration.channels }
 
-        func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) {
+        func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) { finishCycle(error) }
+
+        func finishCycle(_ error: (any Error)?) {
+            let (hosted, installed) = (Self.location(of: bundle), Self.location(of: application.mainBundle))
             switch error.flatMap(SoftwareUpdate.failure) {
             case let failure?: logger.error("Software update check failed", error: failure)
+            case nil where error == nil && configuration.reopenReplacedBundleInBackground && hosted == installed: replacements.continuation.yield(installed)
             case nil: ()
-            }
-            let installed = error == nil && configuration.reopenReplacedBundleInBackground ? Bundle.main.bundleURL.resolvingSymlinksInPath() : nil
-            switch installed {
-            case let url? where bundle.bundleURL.resolvingSymlinksInPath() == url: replacements.continuation.yield(url)
-            default: break
             }
         }
 
+        private static func location(of bundle: URL) -> URL { bundle.resolvingSymlinksInPath().standardizedFileURL }
+
         func reopenIfReplaced(_ installed: URL) async -> Bool {
-            switch await Result(catching: { try await ProcessInstance.current().runsInstalledCode() }) {
-            case .success(false) where !Task.isCancelled && !Task.isShuttingDownGracefully:
-                let background = NSWorkspace.OpenConfiguration()
-                background.activates = false
-                do {
-                    let opened = try await NSWorkspace.shared.openApplication(at: installed, configuration: background)
-                    return opened.processIdentifier != NSRunningApplication.current.processIdentifier && !opened.isTerminated
-                } catch {
-                    logger.error("Installed bundle could not be opened over the running process", error: error)
-                    return false
-                }
-            case .success: return false
-            case .failure(let error):
-                logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error)
+            var isWatching: Bool { !Task.isCancelled && !Task.isShuttingDownGracefully }
+            do {
+                let current = try application.current()
+                let isReplaced = try await !application.runsInstalledCode(current)
+                let opened = try await isReplaced && isWatching ? application.open(installed) : nil
+                return isWatching && opened.map { process in process != current } == true
+            } catch {
+                logger.log(level: isWatching ? .error : .debug, "Replaced bundle could not be reopened", error: error)
                 return false
             }
         }
 
+        // --- [REMINDERS]
+
         func standardUserDriverWillHandleShowingUpdate(_ driverWillShow: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
-            let application = NSApplication.shared
-            let candidate: NSApplication.ActivationPolicy? = configuration.promotesAccessoryPolicyForUpdates && driverWillShow ? application.activationPolicy() : nil
-            switch candidate {
-            case .accessory where !application.setActivationPolicy(.regular):
-                logger.warning("Could not promote the application activation policy for a software update", error: HostingError.activationRefused(.regular))
-            case .accessory:
-                restore = .accessory
-                switch badge {
-                case nil where !state.userInitiated && application.dockTile.badgeLabel == nil:
-                    let label = 1.formatted()
-                    (badge, application.dockTile.badgeLabel) = ((update, label), label)
-                default: break
-                }
-            case .regular, .prohibited, nil: break
-            @unknown default: break
+            showing(update, driverWillShow: driverWillShow, userInitiated: state.userInitiated)
+        }
+
+        func showing(_ update: AnyObject, driverWillShow: Bool, userInitiated: Bool) {
+            let promotes = configuration.promotesAccessoryPolicyForUpdates && driverWillShow && application.policy() == .accessory
+            let refusal: HostingError? = promotes && !application.setPolicy(.regular) ? .activationRefused(.regular) : nil
+            restore = promotes && refusal == nil ? .accessory : restore
+            switch refusal {
+            case let refusal?: logger.warning("Could not promote the application activation policy for a software update", error: refusal)
+            case nil: mark(promotes && !userInitiated ? update : nil)
             }
         }
 
-        func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+        func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) { attention(for: update) }
+
+        func attention(for update: AnyObject) {
             switch badge {
-            case let current? where current.update === update: dismissBadge()
-            default: break
+            case let badge? where badge.update === update: dismissBadge()
+            default: ()
             }
         }
 
         func standardUserDriverWillFinishUpdateSession() {
             dismissBadge()
-            let application = NSApplication.shared
             switch restore.take() {
-            case let policy? where application.activationPolicy() == .regular && !application.setActivationPolicy(policy):
+            case let policy? where application.policy() == .regular && !application.setPolicy(policy):
                 logger.warning("Could not restore the application activation policy after showing a software update", error: HostingError.activationRefused(policy))
-            default: break
+            default: ()
+            }
+        }
+
+        private func mark(_ update: AnyObject?) {
+            switch (update, badge?.label ?? application.badge()) {
+            case (let update?, nil):
+                let label = 1.formatted()
+                badge = (update, label)
+                application.setBadge(label)
+            default: ()
             }
         }
 
         private func dismissBadge() {
-            let tile = NSApplication.shared.dockTile
             switch badge.take() {
-            case let badge? where tile.badgeLabel == badge.label: tile.badgeLabel = nil
-            default: break
+            case let badge? where application.badge() == badge.label: application.setBadge(nil)
+            default: ()
             }
         }
     }
@@ -113,10 +134,15 @@ public struct SoftwareUpdate: Service {
     private let bundle: Bundle
     private let configuration: Configuration
     private let logger: Logger?
+    private let userDriver: @MainActor @Sendable (Bundle, any SPUStandardUserDriverDelegate) -> any SPUUserDriver
     private let configure: @MainActor @Sendable (SPUUpdater) -> Void
 
-    public init(bundle: Bundle = .main, configuration: Configuration = .init(), logger: Logger? = nil, configure: @escaping @MainActor @Sendable (SPUUpdater) -> Void = { _ in }) {
-        (self.bundle, self.configuration, self.logger, self.configure) = (bundle, configuration, logger, configure)
+    public init(
+        bundle: Bundle = .main, configuration: Configuration = .init(), logger: Logger? = nil,
+        userDriver: @escaping @MainActor @Sendable (Bundle, any SPUStandardUserDriverDelegate) -> any SPUUserDriver = { host, delegate in SPUStandardUserDriver(hostBundle: host, delegate: delegate) },
+        configure: @escaping @MainActor @Sendable (SPUUpdater) -> Void = { _ in }
+    ) {
+        (self.bundle, self.configuration, self.logger, self.userDriver, self.configure) = (bundle, configuration, logger, userDriver, configure)
     }
 
     public static var automatic: Self { Self(configuration: .automatic) }
@@ -129,18 +155,20 @@ public struct SoftwareUpdate: Service {
 
     @MainActor public func run() async throws(HostingError) {
         let logger = logger ?? Logger(label: String(reflecting: Self.self))
-        let delegate = Delegate(bundle: bundle, logger: logger, configuration: configuration)
-        let updater = SPUUpdater(hostBundle: bundle, applicationBundle: .main, userDriver: SPUStandardUserDriver(hostBundle: bundle, delegate: delegate), delegate: delegate)
+        let delegate = Delegate(bundle: bundle.bundleURL, logger: logger, configuration: configuration, application: Application())
+        let driver = userDriver(bundle, delegate)
+        let updater = SPUUpdater(hostBundle: bundle, applicationBundle: .main, userDriver: driver, delegate: delegate)
         defer {
+            driver.dismissUpdateInstallation()
             delegate.standardUserDriverWillFinishUpdateSession()
-            withExtendedLifetime((updater, delegate)) {}
+            withExtendedLifetime(updater) {}
         }
         configure(updater)
         let eligible = configuration.startsWithoutFeed || updater.feedURL != nil ? updater : nil
+        let replacements = eligible != nil && configuration.reopenReplacedBundleInBackground ? delegate.replacements.stream : nil
         do throws(HostingError) {
-            _ = try HostingError.catching(at: bundle.bundleURL) { try eligible?.start() }
-            let replacements = eligible != nil && configuration.reopenReplacedBundleInBackground ? delegate.replacements.stream : nil
-            _ = await replacements?.cancelOnGracefulShutdown().first { @Sendable installed in await delegate.reopenIfReplaced(installed) }
+            try HostingError.catching(at: bundle.bundleURL) { try eligible?.start() }
+            await cancelWhenGracefulShutdown { _ = await replacements?.first { @Sendable installed in await delegate.reopenIfReplaced(installed) } }
         } catch { logger.error("Software update service could not start", error: error) }
         delegate.replacements.continuation.finish()
         try await HostingError.catching { try await gracefulShutdown() }

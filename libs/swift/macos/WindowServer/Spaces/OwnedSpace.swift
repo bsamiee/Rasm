@@ -1,6 +1,7 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
+internal import Encoding
 internal import MacOSSPI
 internal import Processes
 internal import Synchronization
@@ -15,82 +16,92 @@ public struct OwnedSpace: ~Copyable, Sendable {
         case native(SpaceRecord.Kind)
     }
 
+    struct Creation: Sendable {
+        let id: SpaceRecord.ID
+        let connection: Int32
+        let backend: skylight_space_backend
+        let kind: Kind
+        let recoveryName: String?
+
+        func isConfirmed() -> Bool {
+            let type = SpaceRecord.directType(of: id, on: connection)?.kind
+            let matches =
+                switch kind {
+                case .managed: type == .desktop || ServerTransport.queryManagedDisplays(on: connection).contains { $0.managedSpaceIDs.contains(id) }
+                case .native(let requested): type == requested
+                case .unmanaged(let level):
+                    SpaceRecord.level(of: id, on: connection, backend: backend) == level && (type == nil || type == .unmanaged)
+                        && (recoveryName == nil || copySkyLightSpaceName(connection: connection, space: id.rawValue, backend: backend) as String? == recoveryName)
+                }
+            return matches && id != 0 && SpaceRecord.presence(of: id, on: connection, backend: backend) == true
+        }
+    }
+
     public final class Persisted: Sendable, Identifiable {
         private enum Removal { case ready, submitted, complete }
 
         public let id: SpaceRecord.ID
-        private let connection: Int32
-        let backend: skylight_space_backend
+        private let presence: @Sendable () -> Bool?
+        private let remove: @Sendable () -> CGError
         private let removal = Mutex(Removal.ready)
 
-        fileprivate init(id: SpaceRecord.ID, connection: Int32, backend: skylight_space_backend) { (self.id, self.connection, self.backend) = (id, connection, backend) }
+        init(id: SpaceRecord.ID, presence: @escaping @Sendable () -> Bool?, remove: @escaping @Sendable () -> CGError) { (self.id, self.presence, self.remove) = (id, presence, remove) }
 
-        public func destroy(settlingWithin timeout: Duration = .seconds(1), clock: some Clock<Duration> = ContinuousClock()) async throws(WindowServerError) {
-            try await submitRemoval()?.settleRemoval(within: timeout, clock: clock)
+        convenience init(id: SpaceRecord.ID, connection: Int32, backend: skylight_space_backend) {
+            self.init(
+                id: id, presence: { SpaceRecord.presence(of: id, on: connection, backend: backend) },
+                remove: { removeSkyLightSpace(connection: connection, space: id.rawValue, backend: backend, recoveryName: nil) })
         }
 
-        fileprivate func submitRemoval() throws(WindowServerError) -> Self? {
+        public func destroy(settlingWithin timeout: Duration = .seconds(1), clock: some Clock<Duration> = ContinuousClock()) async throws(WindowServerError) {
+            try submitRemoval()
+            try await settleRemoval(within: timeout, clock: clock)
+        }
+
+        fileprivate func submitRemoval() throws(WindowServerError) {
             try WindowServerError.checkCancellation()
-            return try removal.withLock { state throws(WindowServerError) in
+            try removal.withLock { state throws(WindowServerError) in
                 switch state {
-                case .complete: return nil
-                case .submitted: return self
-                case .ready where id == 0: throw .init(CGError.illegalArgument)
+                case .submitted, .complete: return
                 case .ready:
-                    switch SpaceRecord.presence(of: id, on: connection, backend: backend) {
-                    case nil: throw .unanswered
-                    case false?:
-                        state = .complete
-                        return nil
-                    case true?:
-                        try SpaceChange.checkSubmission(removeSkyLightSpace(connection: connection, space: id.rawValue, backend: backend), awaitingObservation: true)
-                        state = .submitted
-                        return self
-                    }
+                    try WindowServerError.require(id != 0, .init(CGError.illegalArgument))
+                    let isPresent = try WindowServerError.require(presence(), or: .unanswered)
+                    try WindowServerError.checkSubmission(isPresent ? remove() : .success, awaitingObservation: true)
+                    state = isPresent ? .submitted : .complete
                 }
             }
         }
 
         fileprivate func settleRemoval(within timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) {
-            _ = try await SpaceChange.settled(within: timeout, clock: clock) { [self] in
-                switch SpaceRecord.presence(of: id, on: connection, backend: backend) {
-                case false?: true
-                default: nil
-                }
-            }
+            try await clock.confirm(within: timeout) { [self] in removal.withLock { $0 == .complete } || presence() == false }
             removal.withLock { $0 = .complete }
         }
     }
 
     private var native: skylight_owned_space
     private let reference: Persisted
-    public var id: SpaceRecord.ID { reference.id }
-    public let kind: Kind
+    let creation: Creation
+    public var id: SpaceRecord.ID { creation.id }
+    public var kind: Kind { creation.kind }
 
-    init(on server: ServerConnection, kind: Kind, values: [String: Any] = [:], recoveryName: CFString? = nil) throws(WindowServerError) {
+    init(on connection: Int32, kind: Kind, values: [String: Any] = [:], recoveryName: String? = nil) throws(WindowServerError) {
+        try WindowServerError.checkCancellation()
+        let request =
+            switch kind {
+            case .managed: try skylight_space_request(type: skylight_space_desktop, is_native: false, level: 0, dock: WindowServerError.require(Dock.process, or: .noSuchProcess).pid)
+            case .unmanaged(let level): skylight_space_request(type: skylight_space_unmanaged, is_native: false, level: level, dock: 0)
+            case .native(let type): try skylight_space_request(type: type.directCode, is_native: true, level: 0, dock: Dock.process?.pid ?? 0)
+            }
         var owned = skylight_owned_space()
-        try server.withQueryConnection { _ throws(WindowServerError) in
-            try WindowServerError.checkCancellation()
-            let connection = server.sharedConnectionID
-            let properties = values as CFDictionary
-            let status: CGError =
-                switch kind {
-                case .managed:
-                    switch Dock.process {
-                    case let dock?: unsafe skylight_owned_space.createManaged(connection: connection, dock: dock.pid, values: properties, space: &owned)
-                    case nil: throw .noSuchProcess
-                    }
-                case .unmanaged(let level):
-                    unsafe skylight_owned_space.createUnmanaged(
-                        connection: connection, level: level, values: properties, recoveryName: recoveryName, requiresBinding: recoveryName != nil, space: &owned)
-                case .native(let type): unsafe skylight_owned_space.createNative(connection: connection, type: type.rawValue, dock: Dock.process?.pid ?? 0, values: properties, space: &owned)
-                }
-            try SpaceChange.checkSubmission(status)
-        }
-        try owned.confirm(kind: kind, recoveryName: recoveryName)
-        reference = Persisted(id: .init(rawValue: owned.space_id), connection: owned.connection, backend: owned.backend)
-        self.kind = kind
+        let status = unsafe createSkyLightSpace(connection: connection, request: request, values: values as CFDictionary, recoveryName: recoveryName as CFString?, space: &owned)
+        try WindowServerError.checkSubmission(status)
+        creation = Creation(id: .init(rawValue: owned.space_id), connection: owned.connection, backend: owned.backend, kind: kind, recoveryName: recoveryName)
+        reference = Persisted(id: creation.id, connection: creation.connection, backend: creation.backend)
         native = owned
+    }
+
+    func confirm(within timeout: Duration, clock: some Clock<Duration>) async throws(WindowServerError) {
+        try await clock.confirm(within: timeout) { [creation] in creation.isConfirmed() }
     }
 
     public consuming func persist() -> Persisted {
@@ -100,39 +111,26 @@ public struct OwnedSpace: ~Copyable, Sendable {
     }
 
     public mutating func destroy(settlingWithin timeout: Duration = .seconds(1), clock: some Clock<Duration> = ContinuousClock()) async throws(WindowServerError) {
-        let pending = try reference.submitRemoval()
+        try reference.submitRemoval()
         native.space_id = 0
-        try await pending?.settleRemoval(within: timeout, clock: clock)
+        try await reference.settleRemoval(within: timeout, clock: clock)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension skylight_owned_space {
-    func confirm(kind: OwnedSpace.Kind, recoveryName: CFString? = nil) throws(WindowServerError) {
-        let (connection, id, backend) = (self.connection, space_id, self.backend)
-        try SpaceChange.wait {
-            switch kind {
-            case _ where id == 0 || SpaceRecord.presence(of: .init(rawValue: id), on: connection, backend: backend) != true: return false
-            case .managed:
-                return SLSSpaceGetType?(connection, id) == SpaceRecord.Kind.desktop.rawValue
-                    || ServerTransport.queryManagedDisplays(on: connection).contains { $0.managedSpaceIDs.contains(.init(rawValue: id)) }
-            case .native(let requested): return SLSSpaceGetType?(connection, id) == requested.rawValue
-            case .unmanaged(let requested):
-                return SpaceRecord.level(of: .init(rawValue: id), on: connection, backend: backend) == requested
-                    && (SLSSpaceGetType?(connection, id)).map { $0 == SpaceRecord.Kind.unmanaged.rawValue } != false
-                    && recoveryName.map { copySkyLightSpaceName(connection: connection, space: id, backend: backend) as String? == $0 as String } != false
-            }
-        }
-    }
-}
-
 extension ServerConnection {
-    public func createSpace(_ kind: OwnedSpace.Kind = .managed, values: [String: Any] = [:]) throws(WindowServerError) -> OwnedSpace { try OwnedSpace(on: self, kind: kind, values: values) }
+    public func createSpace(
+        _ kind: OwnedSpace.Kind = .managed, values: [String: Any] = [:], settlingWithin timeout: Duration = .milliseconds(250), clock: some Clock<Duration> = ContinuousClock()
+    ) async throws(WindowServerError) -> OwnedSpace {
+        try requireOpen()
+        let created = try OwnedSpace(on: sharedConnectionID, kind: kind, values: values)
+        try await created.confirm(within: timeout, clock: clock)
+        return created
+    }
 
     public func destroySpace(id: SpaceRecord.ID, settlingWithin timeout: Duration = .seconds(1), clock: some Clock<Duration> = ContinuousClock()) async throws(WindowServerError) {
-        let space = OwnedSpace.Persisted(id: id, connection: sharedConnectionID, backend: .preferred)
-        let pending = try withQueryConnection { _ throws(WindowServerError) in try space.submitRemoval() }
-        try await pending?.settleRemoval(within: timeout, clock: clock)
+        try requireOpen()
+        try await OwnedSpace.Persisted(id: id, connection: sharedConnectionID, backend: .preferred).destroy(settlingWithin: timeout, clock: clock)
     }
 }

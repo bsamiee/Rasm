@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Encoding
 public import Foundation
 public import IdentifiedCollections
@@ -78,9 +79,10 @@ public struct SymbolCatalog: Sendable {
     }
 
     init(_ lists: Lists) {
-        let names = Set(lists.order)
+        let order = Array(lists.order.uniqued())
+        let names = Set(order)
         let scripts = Set(Locale.availableIdentifiers.compactMap { identifier in Locale(identifier: identifier).language.languageCode?.identifier }).union(["rtl"])
-        let variants: [(name: String, base: String)] = lists.order.compactMap { name in
+        let variants: [(name: String, base: String)] = order.compactMap { name in
             name.lastIndex(of: ".").flatMap { dot in
                 let base = String(name[..<dot])
                 return scripts.contains(String(name[name.index(after: dot)...])) && names.contains(base) ? (name, base) : nil
@@ -88,13 +90,15 @@ public struct SymbolCatalog: Sendable {
         }
         let bases = Dictionary(variants.map { variant in (variant.name, variant.base) }, uniquingKeysWith: { first, _ in first })
         let drawn = Dictionary(grouping: variants, by: \.base).mapValues { group in group.map(\.name) }
-        let former = Dictionary(grouping: lists.aliases, by: \.value).mapValues { group in group.map(\.key).sorted() }
-        let symbols: [Symbol] = lists.order.lazy.filter { name in bases[name] == nil }.map { (name: String) -> Symbol in
+        let former = Dictionary(grouping: lists.aliases) { alias in bases[alias.value] ?? alias.value }.mapValues { group in group.map(\.key).sorted() }
+        let symbols: [Symbol] = order.lazy.filter { name in bases[name] == nil }.map { (name: String) -> Symbol in
             let categories: [String] = lists.categories[name] ?? []
+            let shapes: [String] = drawn[name] ?? []
+            let restriction = lists.restrictions[name] ?? shapes.lazy.compactMap { shape in lists.restrictions[shape] }.first
             return Symbol(
                 id: name, keywords: lists.words[name] ?? [], categories: categories.filter { category in !["variable", "multicolor"].contains(category) }, release: lists.availability.symbols[name],
-                filled: lists.filled[name], formerNames: former[name] ?? [], scripts: drawn[name] ?? [], takesVariableValue: categories.contains("variable"),
-                isMulticolor: categories.contains("multicolor"), ownUse: lists.restrictions[name])
+                filled: lists.filled[name], formerNames: former[name] ?? [], scripts: shapes, takesVariableValue: categories.contains("variable"), isMulticolor: categories.contains("multicolor"),
+                ownUse: restriction)
         }
         let memberships: [(category: String, symbol: String)] = symbols.flatMap { symbol in symbol.categories.map { category in (category, symbol.id) } }
         let members = Dictionary(grouping: memberships, by: \.category)
@@ -120,10 +124,19 @@ public struct SymbolCatalog: Sendable {
     public subscript(name: String) -> Symbol? { symbols[id: current[name] ?? name] }
 
     public func index(in locale: Locale = .current, readsSpokenNames: Bool = true) -> SearchIndex<Symbol> {
+        index(over: symbols, in: locale, labels: readsSpokenNames ? spokenNames(of: symbols) : [:])
+    }
+
+    func spokenNames(of symbols: some Sequence<Symbol>) -> [Symbol.ID: String] {
+        Dictionary(uniqueKeysWithValues: symbols.compactMap { symbol in SystemSymbol(symbol.id).spokenName.map { (symbol.id, $0) } })
+    }
+
+    func index(over symbols: some Sequence<Symbol>, in locale: Locale, labels: [Symbol.ID: String]) -> SearchIndex<Symbol> {
         let titles = Dictionary(uniqueKeysWithValues: categories.map { category in (category.id, category.title.resolved(in: locale)) })
         return SearchIndex(symbols, locale: locale) { symbol in
-            let spoken = readsSpokenNames ? SystemSymbol(symbol.id).spokenName : nil
-            return SearchableCandidate(title: spoken ?? symbol.id, keywords: [symbol.id] + symbol.keywords + symbol.categories.compactMap { category in titles[category] })
+            let names = chain(chain([symbol.id], symbol.scripts), symbol.formerNames)
+            let subjects = chain(symbol.keywords, symbol.categories.lazy.compactMap { category in titles[category] })
+            return SearchableCandidate(title: labels[symbol.id] ?? symbol.id, keywords: Array(chain(names, subjects).uniqued()))
         }
     }
 }

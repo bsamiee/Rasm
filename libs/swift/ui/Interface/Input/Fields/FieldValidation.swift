@@ -85,7 +85,7 @@ public struct FormFieldState: Equatable, Sendable {
     fileprivate(set) var assigned: FieldValidation = .valid
     public fileprivate(set) var isDirty = false
     public fileprivate(set) var latestEvent: FormEvent?
-    fileprivate(set) var isFocused = false { didSet { latestEvent = oldValue && !isFocused ? max(latestEvent ?? .blur, .blur) : latestEvent } }
+    private var isFocused = false { didSet { latestEvent = oldValue && !isFocused ? max(latestEvent ?? .blur, .blur) : latestEvent } }
 
     public var validation: FieldValidation { rule.merging(with: draft).merging(with: assigned) }
 
@@ -93,22 +93,42 @@ public struct FormFieldState: Equatable, Sendable {
         latestEvent = max(latestEvent ?? event, event)
         (isDirty, assigned) = event == .change ? (true, .valid) : (isDirty, assigned)
     }
+
+    @MainActor fileprivate mutating func join(_ entries: some Collection<FormRegistration.Entry>) {
+        let changes = entries.compactMap(\.isDirty)
+        rule = entries.reduce(.valid) { joined, entry in joined.merging(with: entry.evaluate()) }
+        draft = entries.reduce(.valid) { joined, entry in joined.merging(with: entry.draft) }
+        isDirty = changes.isEmpty ? isDirty : changes.contains(true)
+        isFocused = entries.contains(where: \.isFocused)
+    }
 }
 
-@MemberwiseInit(.fileprivate) @MainActor public final class FormRegistration {
-    @Init(.fileprivate) private let remove: (ObjectIdentifier) -> Void
+@MainActor public final class FormRegistration {
+    fileprivate struct Entry {
+        var evaluate: @MainActor () -> FieldValidation
+        var draft: FieldValidation = .valid
+        var isDirty: Bool?
+        var isFocused = false
+        var reveal: (@MainActor () -> Void)?
+    }
 
-    isolated deinit { remove(ObjectIdentifier(self)) }
+    fileprivate var entry: Entry? { didSet { report() } }
+    private let report: @MainActor () -> Void
+
+    fileprivate init(_ entry: Entry, report: @escaping @MainActor () -> Void) { (self.entry, self.report) = (entry, report) }
+
+    isolated deinit { report() }
 }
 
 @MainActor @Observable public final class FormController<FieldID: Hashable & Sendable> {
+    private struct Member { weak var registration: FormRegistration? }
+
     public var trigger: FormEvent
     public private(set) var fields: OrderedDictionary<FieldID, FormFieldState> = [:]
     public private(set) var hasSubmitted = false
     public private(set) var isSubmitting = false
     fileprivate private(set) var resets = 0
-    fileprivate private(set) var focusRequest: (id: FieldID?, attempt: Int) = (nil, 0)
-    @ObservationIgnored private var rules: [FieldID: OrderedDictionary<ObjectIdentifier, () -> FieldValidation>] = [:]
+    @ObservationIgnored private var members: [FieldID: [Member]] = [:]
 
     public init(trigger: FormEvent = .blur) { self.trigger = trigger }
 
@@ -122,36 +142,43 @@ public struct FormFieldState: Equatable, Sendable {
 
     // --- [VALIDATION]
 
-    public func register(_ id: FieldID, validate: @escaping @MainActor () -> FieldValidation) -> FormRegistration {
-        let registration = FormRegistration { [weak self] in self?.remove($0, from: id) }
-        rules[id, default: [:]][ObjectIdentifier(registration)] = validate
+    public func register(_ id: FieldID, validate: @escaping @MainActor () -> FieldValidation) -> FormRegistration { register(id, as: FormRegistration.Entry(evaluate: validate)) }
+
+    fileprivate func register(_ id: FieldID, as entry: FormRegistration.Entry) -> FormRegistration {
+        let registration = FormRegistration(entry) { [weak self] in self?.update(id) }
+        members[id, default: []].append(Member(registration: registration))
         update(id)
         return registration
     }
 
-    private func remove(_ registration: ObjectIdentifier, from id: FieldID) {
-        rules[id]?[registration] = nil
-        switch rules[id]?.isEmpty {
-        case true?, nil: (rules[id], fields[id]) = (nil, nil)
-        case false?: break
-        }
-        validate()
-    }
+    private func entries(of id: FieldID) -> [FormRegistration.Entry] { members[id, default: []].compactMap(\.registration?.entry) }
 
     public func validate() { fields.keys.forEach { update($0) } }
 
     public func setValidation(_ validation: FieldValidation, for id: FieldID) { update(id) { $0.assigned = validation } }
 
-    public func visibleValidation(for id: FieldID) -> FieldValidation {
-        let field = fields[id] ?? FormFieldState()
-        return hasSubmitted || field.latestEvent.map { $0 >= trigger } == true ? field.validation : .valid
+    public func visibleValidation(for id: FieldID) -> FieldValidation { visible(fields[id] ?? FormFieldState()) }
+
+    fileprivate func visibleValidation(for id: FieldID, replacing registration: FormRegistration?, with outcome: FieldValidation) -> FieldValidation {
+        var field = fields[id] ?? FormFieldState()
+        let outcomes = members[id, default: []].compactMap(\.registration).map { member in member === registration ? outcome : member.entry?.evaluate() ?? .valid }
+        field.rule = outcomes.isEmpty ? outcome : outcomes.reduce(.valid) { joined, next in joined.merging(with: next) }
+        return visible(field)
     }
 
-    fileprivate func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) {
+    private func visible(_ field: FormFieldState) -> FieldValidation { hasSubmitted || field.latestEvent.map { $0 >= trigger } == true ? field.validation : .valid }
+
+    private func update(_ id: FieldID, _ edit: (inout FormFieldState) -> Void = { _ in }) {
+        members[id]?.removeAll { member in member.registration?.entry == nil }
+        let entries = entries(of: id)
         var field = fields[id] ?? FormFieldState()
         edit(&field)
-        field.rule = rules[id, default: [:]].values.reduce(.valid) { joined, validate in joined.merging(with: validate()) }
-        fields[id] = field
+        field.join(entries)
+        let next = entries.isEmpty ? nil : field
+        switch fields[id] {
+        case next: ()
+        default: fields[id] = next
+        }
     }
 
     // --- [EVENTS]
@@ -159,70 +186,67 @@ public struct FormFieldState: Equatable, Sendable {
     public func record(_ event: FormEvent, for id: FieldID) { update(id) { $0.record(event) } }
 
     @discardableResult public func submit(_ action: @MainActor () async -> Void) async -> Bool {
-        switch isSubmitting {
-        case true: return false
-        case false:
-            hasSubmitted = true
-            validate()
-            let refused = invalidIDs.first
-            focusRequest = (refused, focusRequest.attempt + 1)
-            isSubmitting = refused == nil
-            defer { isSubmitting = false }
-            await (refused == nil ? action : nil)?()
-            return refused == nil
-        }
+        hasSubmitted = true
+        validate()
+        let refused = invalidIDs.first
+        let isAdmitted = !isSubmitting && refused == nil
+        let attempt = resets
+        refused.flatMap { id in entries(of: id).lazy.compactMap(\.reveal).first }?()
+        isSubmitting = isSubmitting || isAdmitted
+        await (isAdmitted ? action : nil)?()
+        isSubmitting = isSubmitting && !(isAdmitted && attempt == resets)
+        return isAdmitted
     }
 
     public func reset() {
         resets += 1
-        hasSubmitted = false
+        (hasSubmitted, isSubmitting) = (false, false)
         fields = fields.mapValues { _ in FormFieldState() }
+        members.values.joined().compactMap(\.registration).forEach { member in member.entry?.isDirty = member.entry?.isDirty.map { _ in false } }
         validate()
     }
 }
 
-@MainActor private final class LatestRule {
-    private(set) var evaluate: () -> FieldValidation = { .valid }
-
-    func outcome<Value>(of value: Binding<Value>, by rule: FieldRule<Value>?) -> FieldValidation {
-        evaluate = { rule?.evaluate(value.wrappedValue) ?? .valid }
-        return evaluate()
-    }
-}
-
 private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>: ViewModifier {
-    private struct Field: Equatable {
-        let id: FieldID
-        let form: ObjectIdentifier
-    }
-
     let id: FieldID
     let form: FormController<FieldID>
+    let evaluate: Reference<@MainActor () -> FieldValidation>
     @Binding var value: Value
-    let rule: FieldRule<Value>?
 
+    @Environment(\.isEnabled) private var isEnabled
     @State private var original: Value
-    @State private var latest = LatestRule()
+    @State private var draft = FieldValidation.valid
     @State private var registration: FormRegistration?
+    @State private var place = ViewReference()
     @FocusState private var isFocused: Bool
+    @AccessibilityFocusState private var isSpoken: Bool
 
     init(id: FieldID, form: FormController<FieldID>, value: Binding<Value>, rule: FieldRule<Value>?) {
-        (self.id, self.form, _value, self.rule) = (id, form, value, rule)
+        (self.id, self.form, _value) = (id, form, value)
+        evaluate = Reference { @MainActor in rule?.evaluate(value.wrappedValue) ?? .valid }
         _original = State(initialValue: value.wrappedValue)
     }
 
     func body(content: Content) -> some View {
-        let outcome = latest.outcome(of: $value, by: rule)
-        content.fieldValidation(form.visibleValidation(for: id)).focused($isFocused).onChange(of: Field(id: id, form: ObjectIdentifier(form)), initial: true) { [weak latest] in
-            registration = form.register(id) { [weak latest] in latest?.evaluate() ?? .valid }
-        }.onChange(of: outcome) { form.update(id) }.onChange(of: value) {
-            form.update(id) { field in
-                field.record(.change)
-                field.isDirty = value != original
-            }
-        }.onChange(of: form.resets) { original = value }.onChange(of: isFocused) { _, focused in form.update(id) { $0.isFocused = focused } }.onChange(of: form.focusRequest.attempt) {
-            isFocused = isFocused || form.focusRequest.id == id
-        }.onSubmit { form.record(.submit, for: id) }.onPreferenceChange(FieldDraftKey.self) { draft in form.update(id) { $0.draft = draft } }
+        content.fieldValidation(form.visibleValidation(for: id, replacing: registration, with: evaluate.value())).focused($isFocused).accessibilityFocused($isSpoken).windowAnchor(place.follow)
+            .onPreferenceChange(FieldDraftKey.self) { next in
+                draft = next
+                registration?.entry?.draft = next
+            }.onChange(of: [AnyHashable(ObjectIdentifier(form)), AnyHashable(id)], initial: true) {
+                registration?.entry = nil
+                original = value
+                registration = form.register(id, as: FormRegistration.Entry(evaluate: evaluate.value, draft: draft, isDirty: false, isFocused: isFocused, reveal: isEnabled ? reveal : nil))
+            }.onChange(of: evaluate) { registration?.entry?.evaluate = evaluate.value }.onChange(of: value) {
+                registration?.entry?.isDirty = value != original
+                form.record(.change, for: id)
+            }.onChange(of: form.resets) { original = value }.onChange(of: isFocused) { _, focused in registration?.entry?.isFocused = focused }.onChange(of: isEnabled) { _, enabled in
+                registration?.entry?.reveal = enabled ? reveal : nil
+            }.onSubmit { form.record(.submit, for: id) }
+    }
+
+    private func reveal() {
+        place.view.map { view in _ = view.scrollToVisible(view.bounds) }
+        (isFocused, isSpoken) = (true, true)
     }
 }
 

@@ -60,4 +60,32 @@ struct WorkbenchTests {
         controller.equalizeSplitSizes(animated: false)
         expectNoDifference(told, [Self.tree.equalized()])
     }
+
+    @MainActor @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aTabMovedWhileItSavesClosesWhereItStandsAndOneOpenedAgainStays(isReopened: Bool) async throws {
+        let (plan, notes, log) = (WorkbenchTab("Plan"), WorkbenchTab("Notes"), WorkbenchTab("Log"))
+        var layout = WorkbenchTabLayout(pane: 1, tabs: [plan, notes, log]).moving(log.id, to: .split(2, beside: 1, placement: .trailing))
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let (written, finish) = AsyncStream<Void>.makeStream()
+        let save: @MainActor @Sendable () async throws(any Error) -> Void = {
+            start.yield()
+            _ = await written.first { @Sendable _ in true }
+        }
+        let panels = [notes.id: WorkbenchPaneDescriptor(title: "Notes", isDirty: true, save: save)]
+        let window = WorkbenchWindow<WorkbenchTab<String>.ID, String>()
+        func adopt(_ tabs: [WorkbenchTab<String>]) { window.adopt(Dictionary(uniqueKeysWithValues: tabs.map { tab in (tab.id, tab.document) }), panels: panels) }
+        adopt(layout.orderedTabs)
+        let overlays = OverlayController(host: PanelHost(offscreen: .detached, answer: { _ in .alertFirstButtonReturn }))
+        let closing = WorkbenchWindow<WorkbenchTab<String>.ID, String>.Closing(overlays: overlays) { id in
+            layout = layout.owner(of: id).map { owner in layout.closing(id, in: owner.pane) } ?? layout
+        }
+        let close = try #require(window.requestClose(notes.id, closing))
+        _ = await started.first { @Sendable _ in true }
+        layout = layout.moving(notes.id, to: .group(2))
+        adopt(isReopened ? [plan, log] : layout.orderedTabs)
+        adopt(layout.orderedTabs)
+        finish.yield()
+        let isClosed = await close.value
+        #expect(isClosed == !isReopened)
+        expectNoDifference(layout.groups.mapValues { group in group.tabs.map(\.document) }, [1: ["Plan"], 2: isReopened ? ["Log", "Notes"] : ["Log"]])
+    }
 }

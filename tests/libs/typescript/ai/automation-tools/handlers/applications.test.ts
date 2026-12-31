@@ -13,6 +13,8 @@ import { FakeApplication } from '#/fake-application';
 
 const decodeDictionary = Schema.decodeEffect(Schema.toCodecJson(Installation.ScriptingDictionary));
 const decodeListing = Schema.decodeUnknownEffect(Schema.Struct({ installed: Schema.optionalKey(Schema.Json), applications: Schema.Array(Schema.Struct({ name: Schema.String, opens: Schema.optionalKey(Schema.Array(Schema.String)), instances: Schema.Array(Schema.Struct({ instance: Schema.String })) })) }));
+const decodeFacts = Schema.decodeUnknownEffect(Schema.Struct({ identifier: Schema.String, url: Schema.String, scriptable: Schema.optionalKey(Schema.Boolean), quarantine: Schema.optionalKey(Schema.JsonObject) }));
+const decodeFailures = (value: unknown) => Effect.map(Schema.decodeUnknownEffect(Schema.Struct({ unreadable: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))) }))(value), Struct.get('unreadable'));
 const decodeQuit = Schema.decodeUnknownEffect(Schema.Struct({ quit: Schema.NonEmptyArray(Schema.Struct({ instance: Schema.Struct({ state: Schema.Struct({ _tag: Schema.String }) }), outcome: Schema.JsonObject })) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -140,6 +142,29 @@ it.effect('refuses the target to a launch an open after it overtook', () =>
     }),
 );
 
+it.effect('refuses the target to an open whose first read outlasts a later open, and keeps the interface of the later one', () =>
+    Effect.gen(function* () {
+        const [entered, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+        const newer = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('321@654') }));
+        const { call, run } = yield* open({
+            running: [instance, newer],
+            client: {
+                watch: ({ instance: id }) => Effect.succeed(id === newer.instance ? newer : instance),
+                interface: ({ instance: id }) =>
+                    id === newer.instance ? Effect.succeed({ sequence: 1, elements: [container(1, 'newer', { title: 'Newer', children: [] })] }) : Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)), { sequence: 90, elements: [container(1, 'older', { title: 'Older', children: [] })] }),
+            },
+        });
+        yield* run(Effect.void);
+        const older = yield* Effect.forkChild(Effect.flip(call('applications', { action: 'open', application: instance.instance })));
+        yield* Deferred.await(entered);
+        yield* call('applications', { action: 'open', application: newer.instance });
+        yield* Deferred.succeed(release, undefined);
+        assert.strictEqual((yield* Fiber.join(older)).message, 'Sketchbook: target preempted');
+        assertSome((yield* run(currentTarget)).value, { application: installation, instance: newer.instance });
+        assert.deepStrictEqual((yield* call('inspect')).value['tree'], { sequence: 1, elements: [{ ref: 1, kind: 'window', title: 'Newer' }] });
+    }),
+);
+
 it.effect('prints what a launch found: a replaced installation, the reply of its open command, and each document that failed', () =>
     Effect.gen(function* () {
         const missing = AutomationError.of({ _tag: 'absent' }, 'draft.sketch');
@@ -255,7 +280,7 @@ it.effect.each([
     Effect.gen(function* () {
         const reportWindow = Struct.assign(Struct.omit(FakeApplication.window, ['kind', 'container']), { title: 'Error reporting' });
         const reporter = Instance.make(
-            Struct.assign(Struct.omit(instance, ['language']), {
+            Struct.assign(Struct.omit(instance, ['language', 'referenceScope']), {
                 instance: Instance.fields.instance.make('654@987'),
                 identifier: 'test.reporter',
                 name: 'Reporter',
@@ -335,13 +360,31 @@ it.effect('reads App Intents only for the application described and prints its o
     }),
 );
 
+const downloaded = { agentName: 'Safari', agentBundleIdentifier: 'com.apple.Safari', dataURL: new URL('https://cdn.example.com/Gallery.dmg') };
+
 it.effect.each([
-    { described: 'declares itself scriptable', scriptable: Option.some(true), unreadable: [{ _tag: 'AutomationError', reason: 'absent', values: [], message: 'dictionary absent' }] },
-    { described: 'does not', scriptable: Option.none<boolean>(), unreadable: undefined },
-])('reports an unreadable dictionary only of an application that $described', ({ scriptable, unreadable }) =>
+    { listed: Installation.make(gallery), fresh: Installation.make({ ...gallery, scriptable: Option.some(true), quarantine: Option.some(downloaded) }), facts: { scriptable: true, quarantine: { ...downloaded, dataURL: downloaded.dataURL.href } }, unreadable: ['dictionary absent'] },
+    { listed: Installation.make({ ...gallery, scriptable: Option.some(true), quarantine: Option.some(downloaded) }), fresh: Installation.make(gallery), facts: {}, unreadable: undefined },
+])('describes an application by its bundle as it is now, reporting an unreadable dictionary only of a scriptable one ($facts.scriptable)', ({ listed, fresh, facts, unreadable }) =>
     Effect.gen(function* () {
-        const row = Installation.make({ ...gallery, scriptable });
-        const { call } = yield* open({ installed: [row], client: { installation: () => Effect.succeed(row), dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary') } });
-        assert.deepStrictEqual((yield* call('applications', { application: 'Gallery' })).value['unreadable'], unreadable);
+        const { call } = yield* open({ installed: [listed], client: { installation: () => Effect.succeed(fresh), dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary') } });
+        const { value } = yield* call('applications', { application: 'Gallery' });
+        assert.deepStrictEqual(Struct.pick(yield* decodeFacts(value['installation']), ['scriptable', 'quarantine']), facts);
+        assert.deepStrictEqual((yield* decodeFailures(value))?.map(Struct.get('message')), unreadable);
+    }),
+);
+
+it.effect.each([
+    { replacement: 'another application at its place', fresh: Installation.make({ ...gallery, identifier: 'test.replacement', scriptable: Option.some(false) }) },
+    { replacement: 'a copy from another place', fresh: Installation.make({ ...gallery, url: new URL('file:///Volumes/Other/Gallery.app/'), scriptable: Option.some(false) }) },
+])('describes an application as it was listed where its bundle now holds $replacement, and offers none of that one’s open parameters', ({ fresh }) =>
+    Effect.gen(function* () {
+        const parameters = [{ name: 'direct', code: '----', types: ['file'], list: true, enumerators: [] }];
+        const dictionary = yield* decodeDictionary({ suite: [], class: [], 'record-type': [], 'value-type': [], enumeration: [], scriptCandidates: [], command: [], open: { name: 'open', code: 'aevtodoc', parameters } });
+        const { call } = yield* open({ installed: [Installation.make({ ...gallery, scriptable: Option.some(true) })], client: { installation: () => Effect.succeed(fresh), dictionary: () => Effect.succeed(dictionary) } });
+        const { value } = yield* call('applications', { application: 'Gallery' });
+        assert.deepStrictEqual(Struct.pick(yield* decodeFacts(value['installation']), ['identifier', 'url', 'scriptable']), { identifier: gallery.identifier, url: gallery.url.href, scriptable: true });
+        assertUndefined(value['openParameters']);
+        assert.deepStrictEqual((yield* decodeFailures(value))?.map(Struct.get('message')), ['Gallery absent']);
     }),
 );

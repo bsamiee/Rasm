@@ -1,23 +1,23 @@
-internal import AccessibilityControl
+public import AccessibilityControl
 internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-internal import CasePaths
+public import CasePaths
 internal import Encoding
-internal import Foundation
+public import Foundation
 internal import OrderedCollections
-internal import Processes
+public import Processes
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct InstanceEvent: Encodable, Sendable {
-    struct Answer: Encodable, Sendable {
-        let ref: Int
-        let label: String?
+public struct InstanceEvent: Encodable, Sendable {
+    public struct Answer: Encodable, Sendable {
+        public let ref: Int
+        public let label: String?
     }
 
-    @CasePathable @dynamicMemberLookup @TaggedEncodable enum Change: Sendable {
-        enum Priority: String, Encodable, Sendable {
+    @CasePathable @dynamicMemberLookup @TaggedEncodable public enum Change: Sendable {
+        public enum Priority: String, Encodable, Sendable {
             case low
             case medium
             case high
@@ -50,10 +50,10 @@ struct InstanceEvent: Encodable, Sendable {
         case exited(termination: InstanceState.Termination)
     }
 
-    let instance: ProcessInstance
-    let sequence: Int
-    let at: Date
-    let change: Change
+    public let instance: ProcessInstance
+    public let sequence: Int
+    public let at: Date
+    public let change: Change
 }
 
 extension InstanceEvent.Change {
@@ -65,12 +65,10 @@ extension InstanceEvent.Change {
         let answers = OrderedSet(buttons).map { ref in InstanceEvent.Answer(ref: ref, label: controls[ref]?.label?.text) }
         let text = container.text + container.controls.lazy.filter { $0.kind == .label }.compactMap { $0.label?.text ?? $0.value?.text }
         self =
-            switch container.prompting {
-            case false: .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: answers)
-            case true:
-                .prompting(
-                    container: container.ref, kind: container.kind, title: container.title, text: text, answers: answers, default: container.default, cancel: container.cancel, close: container.close,
-                    secure: secure, activation: secure.map { _ in active ? .foreground : .background })
-            }
+            container.prompting
+            ? .prompting(
+                container: container.ref, kind: container.kind, title: container.title, text: text, answers: answers, default: container.default, cancel: container.cancel, close: container.close,
+                secure: secure, activation: secure.map { _ in active ? .foreground : .background })
+            : .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: answers)
     }
 }

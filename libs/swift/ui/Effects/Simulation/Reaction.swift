@@ -1,10 +1,8 @@
 internal import Algorithms
-internal import Containers
+public import Color
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
-internal import Imaging
-public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
@@ -56,8 +54,8 @@ public import SimulationLayout
     public var walls: Field? = nil
     public var space: SimulationSpace = SimulationSpace()
     public var opacity: CGFloat = 0.75
-    public var primaryColor: EffectColor = .theme(\.accent)
-    public var secondaryColor: EffectColor = .theme(\.canvas)
+    public var primaryColor: EffectColor = .theme(.accent)
+    public var secondaryColor: EffectColor = .theme(.canvas)
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
@@ -66,8 +64,10 @@ public import SimulationLayout
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union([.clock, spots.drivers]) }
     public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
 
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { parameters.refusals }
+
     public func hash(into hasher: inout Hasher) {
-        withUnsafeBytes(of: parameters) { bytes in unsafe hasher.combine(bytes: bytes) }
+        parameters.hash(into: &hasher)
         hasher.combine(id)
         hasher.combine(raised)
         hasher.combine(space)
@@ -81,14 +81,11 @@ public import SimulationLayout
 
     // --- [DRAWING]
 
-    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.drawn(by: self)] }
+    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let space = frame.context.working(for: textures.destination)
-        try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Reaction", into: &graph) { light, picture, graph throws(RenderingError) in
-            let inks = authoredColors.map { ink in frame.context.light(ink.opacity(opacity), in: space) }
-            let ink = pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
-            try graph.write([FieldTarget(ink.covering(light), into: picture)], over: FieldBox(SIMD2(1, 1)), of: textures, in: frame)
+        try textures.inked(by: authoredColors, opacity: opacity, in: frame, label: "Effects.Reaction", into: &graph) { inks, graph throws(RenderingError) in
+            pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
         }
     }
 
@@ -107,20 +104,20 @@ public import SimulationLayout
     private func grown(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Grown {
         let grid = try grid(in: frame)
         let begun = raised ?? scattered(over: grid)
-        let solver = with { solver in (solver.opacity, solver.primaryColor, solver.secondaryColor) = (1, .theme(\.accent), .theme(\.accent)) }
+        let solver = ComputeEffectSession.Identity(ComputeEffectSession.RecordKey(self.parameters), spots, raised, quieted, starts, rates, pace, grain, walls, space, clock)
         var parameters = parameters
         parameters.period = 0
         let run = try grid.evolve(
-            solver, as: id, of: textures, in: frame, into: &graph, raising: (simulation_reaction_role_raised, begun.beside(quieted), .rg16Float),
+            Self.self, as: id, of: solver, by: clock, over: textures, in: frame, into: &graph, raising: (simulation_reaction_role.raised, begun.beside(quieted), .rg16Float),
             reading: [
-                (simulation_reaction_role_rates, rates, .rg16Float), (simulation_reaction_role_pace, pace, .r8Unorm), (simulation_reaction_role_grain, grain, .rg16Float),
-                (simulation_reaction_role_openness, walls?.inverted, .rgba8Unorm)
+                (simulation_reaction_role.rates, rates, .rg16Float), (simulation_reaction_role.pace, pace, .r8Unorm), (simulation_reaction_role.grain, grain, .rg16Float),
+                (simulation_reaction_role.openness, walls?.inverted, .rgba8Unorm)
             ], begins: { step in begins(at: frame.context.looped(step), every: frame.context.loop ?? 0) },
             plan: { step, stream, supplied, start in
                 let record = simulation_reaction_step(domain: grid.domain, cells: grid.counts, parameters: parameters, time: Float(step.time), interval: Float(step.seconds), begins: start ? 1 : 0)
                 return Pass.Plan(unsafe simulation_reaction_plan, record, reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
             })
-        let states = try run.state.recorded(in: graph).textures(of: simulation_reaction_role_state, at: run.last)
+        let states = try run.state.recorded(in: graph).textures(of: simulation_reaction_role.state, at: run.last)
         return Grown(grid: grid, states: states, heights: states, share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
     }
 

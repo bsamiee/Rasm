@@ -1,6 +1,7 @@
 internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
+internal import Desktop
 internal import Keyboard
 internal import Testing
 
@@ -8,6 +9,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private let failure = DesktopError.graphics(.activeDisplays, GraphicsStatus(.failure))
 private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01, elapsed: 0.01, targetHz: 100)
 
 @MainActor private final class RecordedCursor {
@@ -19,17 +21,27 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
 
     var operations: [Operation] = []
     var association: CGError = .success
-    var available = true
+    var available: Result<Bool, DesktopError> = .success(true)
+    var registrationFailure: DesktopError?
     var delta: (x: Int32, y: Int32) = (0, 0)
 
-    func driver(changes: AsyncStream<Bool>? = nil) -> PointerLockDriver {
-        PointerLockDriver(
+    func driver(changes: AsyncStream<Void>? = nil) -> PointerLockDriver {
+        let invalidations: Result<AsyncStream<Void>, DesktopError>? = registrationFailure.map(Result.failure) ?? changes.map(Result.success)
+        @Sendable func invalidated() throws(DesktopError) -> any AsyncSequence<Void, Never> & Sendable {
+            switch invalidations {
+            case .success(let stream)?: return stream
+            case .failure(let error)?: throw error
+            case nil: return AsyncStream<Void> { stream in stream.finish() }
+            }
+        }
+        return PointerLockDriver(
             events: .owner,
             associateCursor: { connected in
                 self.operations.append(.associate(connected))
                 return self.association
             }, hideCursor: { self.operations.append(.hide) }, unhideCursor: { self.operations.append(.unhide) }, readDelta: { exchange(&self.delta, with: (0, 0)) },
-            isSessionAvailable: { self.available }, sessionAvailabilityChanges: changes.map { stream in { @Sendable in stream } })
+            isSessionAvailable: { () throws(DesktopError) in try self.available.get() },
+            sessionInvalidations: invalidations == nil ? nil : invalidated)
     }
 }
 
@@ -88,15 +100,20 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
         expectNoDifference(reasons, [reason].compactMap(\.self))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aLoginSessionThatLeavesTheScreenEndsTheLock() async {
-        let (availability, feed) = AsyncStream<Bool>.makeStream()
+    @Test(.timeLimit(.minutes(1)), arguments: [(.success(false), .sessionUnavailable), (.failure(failure), .sessionObservationFailed(failure))] as [(Result<Bool, DesktopError>, PointerLockReleaseReason)])
+    func aLoginSessionThatLeavesOrCannotBeReadEndsTheLock(available: Result<Bool, DesktopError>, reason: PointerLockReleaseReason) async {
+        let cursor = RecordedCursor()
+        let (invalidations, feed) = AsyncStream<Void>.makeStream()
         let (reasons, report) = AsyncStream<PointerLockReleaseReason>.makeStream()
-        let lock = PointerLock(driver: RecordedCursor().driver(changes: availability))
+        let lock = PointerLock(driver: cursor.driver(changes: invalidations))
         lock.lock(onDelta: { _, _ in }, onRelease: { reason in report.yield(reason) })
-        [true, false].forEach { isAvailable in feed.yield(isAvailable) }
-        let reason = await reasons.first { @Sendable _ in true }
-        expectNoDifference(reason, .sessionUnavailable)
+        feed.yield()
+        cursor.available = available
+        feed.yield()
+        let released = await reasons.first { @Sendable _ in true }
+        expectNoDifference(released, reason)
         #expect(!lock.isLocked)
+        expectNoDifference(cursor.operations, [.associate(false), .hide, .associate(true), .unhide])
     }
 
     @Test(
@@ -129,13 +146,16 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
     // --- [REFUSALS]
 
     @Test(
-        arguments: [(false, .success, .active, .sessionUnavailable), (true, .failure, .active, .associationFailed(.failure)), (true, .success, .paused, .activityPaused)]
-            as [(Bool, CGError, RenderActivity, PointerLockReleaseReason)]) func aRefusedLockLeavesTheCursorInViewAndSaysWhy(
-            isAvailable: Bool, association: CGError, activity: RenderActivity, reason: PointerLockReleaseReason
+        arguments: [
+            (.success(false), nil, .success, .active, .sessionUnavailable), (.failure(failure), nil, .success, .active, .sessionObservationFailed(failure)),
+            (.success(true), failure, .success, .active, .sessionObservationFailed(failure)), (.success(true), nil, .failure, .active, .associationFailed(.failure)),
+            (.success(true), nil, .success, .paused, .activityPaused)
+        ] as [(Result<Bool, DesktopError>, DesktopError?, CGError, RenderActivity, PointerLockReleaseReason)]) func aRefusedLockLeavesTheCursorInViewAndSaysWhy(
+            available: Result<Bool, DesktopError>, registrationFailure: DesktopError?, association: CGError, activity: RenderActivity, reason: PointerLockReleaseReason
         )
     {
         let cursor = RecordedCursor()
-        (cursor.available, cursor.association) = (isAvailable, association)
+        (cursor.available, cursor.registrationFailure, cursor.association) = (available, registrationFailure, association)
         var reasons: [PointerLockReleaseReason] = []
         let isLocked = PointerLock(driver: cursor.driver()).lock(activity: activity, onDelta: { _, _ in }, onRelease: { reasons.append($0) })
         #expect(!isLocked)

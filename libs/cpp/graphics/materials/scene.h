@@ -32,6 +32,8 @@ extern "C" {
 
 enum { material_most_bounces = 64, material_most_scatterings = 256 };
 
+enum : uint32_t { material_usual_settled = 256U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) material_form : uint32_t {
@@ -71,17 +73,17 @@ typedef struct SUBJECT(light) material_surroundings {
     shading_light_studio backdrop MEANING("Surroundings without a map");
     packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the map");
     packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance") USUAL(0.0F, 4.0F);
-    uint32_t enabled MEANING("0 takes the surroundings of the lighting");
+    uint32_t enabled MEANING("0 takes the surroundings of the lighting and leaves both map references empty");
 } material_surroundings;
 
 typedef struct MEANING("What lights a scene: lamps as they stand in it, what stands before them and what surrounds them. shading_rig_place gives it for a rig stated by angles") SUBJECT(light)
     material_light_sources {
-    shading_light_rows lights
-        MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures. Their own masks stay empty, as the masks below stand before them all");
+    shading_light_rows lights MEANING("Up to 256 lights with positions in units of size, reserving one place for the sun of a selected panorama. Picture and profile handles borrow MTLTextures. "
+                                      "Each light sets masks and mask_count to 0 because the rig supplies the masks");
     shading_light_mask_rows masks
         MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
                 "lights and surroundings alike, in shade and in mirrors, and is itself not in the picture");
-    shading_lamp_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
+    shading_lamp_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1. A light with emitter 0 uses its color alone");
     METAL_OBJECT(MTLTexture) _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level");
     METAL_OBJECT(MTLTexture)
     _Nullable radiance MEANING("Equal-area octahedral MTLTexture in linear light with sampling weights in alpha and all levels, as effect_sky_role_radiance gives it. Takes the place of a panorama");
@@ -142,8 +144,9 @@ typedef struct SUBJECT(form) material_shape {
     size_t point_count;
     const uint32_t* _Nullable segments MEANING("First control point of each segment, copied");
     size_t segment_count;
-    uint64_t contents MEANING("Number of what the pointers of this shape and its surfaces lead to, programs and instances aside, which are always compared. The same number means the same contents "
-                              "wherever they lie, 0 compares the textures and lists by their places");
+    uint64_t contents MEANING("Revision of what the pointers of this shape and its surfaces lead to, programs and instances aside, which are always compared. 0 compares the values of the lists "
+                              "and which textures they name, so another texture of the same size counts as a change. A fresh number for pixels changed in place. Shapes and surfaces with the same "
+                              "nonzero number hold the same contents wherever they lie");
     shading_surface_fiber fiber MEANING("How light crosses each strand. The maps color it, say what glows in it and how open the pile is there. Scales open toward its last control point");
     uint32_t object MEANING("Number the caller gives this object, to which the identity plane adds the part of a mesh");
     uint32_t cut PARAMETER(parameter_unit_one, 0U, 15U, "Cutting plane that opened this surface, counted from 1. 0 for a surface of the model");
@@ -181,7 +184,7 @@ typedef struct material_sampling {
     uint32_t samples PARAMETER(parameter_unit_one, 1.0F, 65536.0F, "Samples of every pixel this call adds, one for each dispatch");
     uint32_t bounces PARAMETER(parameter_unit_one, 0.0F, material_most_bounces, "Surfaces a path meets after the first") USUAL(2.0F, 16.0F);
     uint32_t scatterings PARAMETER(parameter_unit_one, 1.0F, material_most_scatterings, "Scattering events along a path before diffusion takes over") USUAL(8.0F, 24.0F);
-    uint32_t settled PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Samples of every pixel with which a denoised picture at rest is finished, 0 for 256") USUAL(64.0F, 1024.0F);
+    uint32_t settled PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Total samples per pixel to finish a denoised picture at rest across draws, 0 for material_usual_settled") USUAL(64.0F, 1024.0F);
     uint32_t seed SEED("Another number draws other grain");
     float brightest PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Most light one bounced path may add. Infinity removes nothing") USUAL(1.0F, 100.0F);
     float white_luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Luminance of a radiance of 1") USUAL(1.0F, 1000.0F);
@@ -199,7 +202,7 @@ typedef struct material_shot {
                 "The width of the picture stays that of the camera, and the planes beside the light stay those of the ray through the middle of the lens");
 } material_shot;
 
-typedef struct material_picture {
+typedef struct MEANING("Outputs of equal size in separate storage, each clear of the textures supplied to the scene and its lighting. Only follows names an earlier picture") material_picture {
     METAL_OBJECT(MTLTexture)
     radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
                      "denoised picture takes any format shaders write");
@@ -254,11 +257,12 @@ material_lighting_create(material_library* library, const material_light_sources
                          "costs nothing on the GPU. A picture under way keeps the light it began with, and a failure leaves the lighting as it was") scheduling_status
 material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Sources a lighting stands at, whose lists live until its next edit") material_light_sources material_lighting_sources_read(
-    const material_lighting* lighting __attribute__((lifetimebound)));
+[[gnu::nothrow]] MEANING("Sources in host form, with texture object handles. The lighting owns the lists and selected textures until its next successful edit or destruction") material_light_sources
+material_lighting_sources_read(const material_lighting* lighting __attribute__((lifetimebound)));
 
-[[gnu::nothrow]] MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them") shading_light_environment material_lighting_environment_read(
-    const material_lighting* lighting,
+[[gnu::nothrow]]
+MEANING("GPU resource IDs of the surroundings without the sun of a panorama. The two texture outputs borrow the maps until the next successful edit or destruction") shading_light_environment
+material_lighting_environment_read(const material_lighting* lighting,
     METAL_OBJECT(MTLTexture) _Nullable* _Nullable radiance,
     METAL_OBJECT(MTLTexture) _Nullable* _Nullable filtered,
     shading_light* _Nullable sun MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out"));

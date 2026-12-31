@@ -1,5 +1,27 @@
 id: no-statement-control-flow-swift
 snapshots:
+  "@ChartContentBuilder func marks(_ lines: [Line]) -> some ChartContent { let plot = LinePlot(lines); switch isDashed { case true: plot.lineStyle(dash); case false: plot } }":
+    labels:
+    - source: "switch isDashed { case true: plot.lineStyle(dash); case false: plot }"
+      style: primary
+      start: 100
+      end: 169
+    - source: "true"
+      style: secondary
+      start: 123
+      end: 127
+    - source: "true"
+      style: secondary
+      start: 123
+      end: 127
+    - source: "true"
+      style: secondary
+      start: 123
+      end: 127
+    - source: "case true: plot.lineStyle(dash);"
+      style: secondary
+      start: 118
+      end: 150
   "@ViewBuilder func rows() -> some View { let row = Row(); switch isOpen { case true: log(row); count = 1; case false: Text(\"\") } }":
     labels:
     - source: "switch isOpen { case true: log(row); count = 1; case false: Text(\"\") }"
@@ -40,6 +62,50 @@ snapshots:
       style: primary
       start: 15
       end: 42
+  "func close() { switch isOpen { case true where size > 1: panel.close(); default: break } }":
+    labels:
+    - source: "switch isOpen { case true where size > 1: panel.close(); default: break }"
+      style: primary
+      start: 15
+      end: 88
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "case true where size > 1: panel.close();"
+      style: secondary
+      start: 31
+      end: 71
+  "func close() { switch isOpen { case true: panel.close(); case false: () } }":
+    labels:
+    - source: "switch isOpen { case true: panel.close(); case false: () }"
+      style: primary
+      start: 15
+      end: 73
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "true"
+      style: secondary
+      start: 36
+      end: 40
+    - source: "case true: panel.close();"
+      style: secondary
+      start: 31
+      end: 56
   "func close() { switch isOpen { case true: panel.close(); case false: panel.open() } }":
     labels:
     - source: "switch isOpen { case true: panel.close(); case false: panel.open() }"
@@ -62,6 +128,28 @@ snapshots:
       style: secondary
       start: 31
       end: 56
+  "func close() { switch panel?.isOpen { case true?: panel?.close(); case false?, nil: open() } }":
+    labels:
+    - source: "switch panel?.isOpen { case true?: panel?.close(); case false?, nil: open() }"
+      style: primary
+      start: 15
+      end: 92
+    - source: "true"
+      style: secondary
+      start: 43
+      end: 47
+    - source: true?
+      style: secondary
+      start: 43
+      end: 48
+    - source: true?
+      style: secondary
+      start: 43
+      end: 48
+    - source: "case true?: panel?.close();"
+      style: secondary
+      start: 38
+      end: 65
   "func close() { switch size { case .small: panel.fold(); case .large: switch isOpen { case true: panel.close(); case false: panel.open() } } }":
     labels:
     - source: "switch isOpen { case true: panel.close(); case false: panel.open() }"
@@ -84,18 +172,62 @@ snapshots:
       style: secondary
       start: 85
       end: 110
-  "func drain() throws { while let page = try pages.next() { send(page) } }":
-    labels:
-    - source: while let page = try pages.next() { send(page) }
-      style: primary
-      start: 22
-      end: 70
   "func drain() { while let page = pages.next() { send(page) } }":
     labels:
     - source: while let page = pages.next() { send(page) }
       style: primary
       start: 15
       end: 59
+  "func label() -> String { return switch size { case .small: \"Small\"; case .large: switch isOpen { case true: read(); case false: \"Closed\" } } }":
+    labels:
+    - source: "switch isOpen { case true: read(); case false: \"Closed\" }"
+      style: primary
+      start: 81
+      end: 138
+    - source: "true"
+      style: secondary
+      start: 102
+      end: 106
+    - source: "true"
+      style: secondary
+      start: 102
+      end: 106
+    - source: "true"
+      style: secondary
+      start: 102
+      end: 106
+    - source: "case true: read();"
+      style: secondary
+      start: 97
+      end: 115
+  "func label() -> String { switch isOpen { case true: \"Open\"; case false: \"Closed\" } }":
+    labels:
+    - source: "switch isOpen { case true: \"Open\"; case false: \"Closed\" }"
+      style: primary
+      start: 25
+      end: 82
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "true"
+      style: secondary
+      start: 46
+      end: 50
+    - source: "case true: \"Open\";"
+      style: secondary
+      start: 41
+      end: 59
+  "func read() { while index < rows.count { send(rows[index]); index += 1 } }":
+    labels:
+    - source: while index < rows.count { send(rows[index]); index += 1 }
+      style: primary
+      start: 14
+      end: 72
   "func reload() { reset(); switch isLate { case true: Task { await refresh() }; case false: refresh() } }":
     labels:
     - source: "switch isLate { case true: Task { await refresh() }; case false: refresh() }"
@@ -124,3 +256,25 @@ snapshots:
       style: primary
       start: 40
       end: 93
+  "var body: some View { HStack { title; switch panel.isPinned { case true: Image(.pin); case false: Button(action: close) { mark } } } }":
+    labels:
+    - source: "switch panel.isPinned { case true: Image(.pin); case false: Button(action: close) { mark } }"
+      style: primary
+      start: 38
+      end: 130
+    - source: "true"
+      style: secondary
+      start: 67
+      end: 71
+    - source: "true"
+      style: secondary
+      start: 67
+      end: 71
+    - source: "true"
+      style: secondary
+      start: 67
+      end: 71
+    - source: "case true: Image(.pin);"
+      style: secondary
+      start: 62
+      end: 85

@@ -8,11 +8,10 @@ extension imaging_diffraction {
     public var view: imaging_diffraction_view { withUnsafePointer(to: self) { star in unsafe imaging_diffraction_viewed(star) } }
 
     public func rows(for view: imaging_diffraction_view, within reach: Float, share: Float = 1) -> [SIMD4<Float>] {
-        let layout = self.view
-        let capacity = Int(layout.profiles) * Int(view.taps) + Int(layout.rays)
-        return withUnsafePointer(to: self) { star in
+        withUnsafePointer(to: self) { star in
             withUnsafePointer(to: view) { view in
-                unsafe [SIMD4<Float>](unsafeUninitializedCapacity: capacity) { rows, count in count = unsafe imaging_diffraction_rows_write(star, view, reach, share, rows.baseAddress, rows.count) }
+                let capacity = unsafe imaging_diffraction_rows_write(star, view, reach, share, nil, 0)
+                return unsafe [SIMD4<Float>](unsafeUninitializedCapacity: capacity) { rows, count in count = unsafe imaging_diffraction_rows_write(star, view, reach, share, rows.baseAddress, rows.count) }
             }
         }
     }

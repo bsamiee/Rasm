@@ -24,10 +24,11 @@ struct FieldReading: PictureSource {
     init<Source: FieldSource>(_ source: Source, _ reading: Source.Reading, cells: Int) { (self.source, self.reading, self.cells, drivers) = (source, reading, cells, source.drivers) }
 
     var isMoving: Bool { drivers.contains(.clock) }
+    var name: String { "\(type(of: source)).\(reading)" }
 
-    func isAlike(_ other: Self) -> Bool { type(of: source) == type(of: other.source) && AnyHashable(reading) == AnyHashable(other.reading) }
-
-    static func == (left: Self, right: Self) -> Bool { left.cells == right.cells && left.isAlike(right) && AnyHashable(left.source) == AnyHashable(right.source) }
+    static func == (left: Self, right: Self) -> Bool {
+        left.cells == right.cells && AnyHashable(left.source) == AnyHashable(right.source) && AnyHashable(left.reading) == AnyHashable(right.reading)
+    }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(AnyHashable(source))
@@ -77,17 +78,30 @@ extension FieldSource {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AuthoredRecord.Member {
+    var authoredColors: [EffectColor] {
+        switch content {
+        case .picture(let picture): picture.authoredColors
+        case .field, .following, .rows, .refused: read?.authoredColors ?? []
+        }
+    }
+
     var drivers: EffectDriver {
         switch content {
         case .picture(let picture): picture.drivers
-        case .field, .following, .rows: read?.drivers ?? []
+        case .field, .following, .rows, .refused: read?.drivers ?? []
         }
     }
 }
 
-extension AuthoredRecord { var drivers: EffectDriver { EffectDriver(members.map(\.drivers)) } }
+extension AuthoredRecord {
+    var authoredColors: [EffectColor] { members.flatMap(\.authoredColors) }
+    var drivers: EffectDriver { EffectDriver(members.map(\.drivers)) }
+}
 
-extension Field { public var drivers: EffectDriver { record.drivers.union(isMoving ? .clock : []) } }
+extension Field {
+    var authoredColors: [EffectColor] { record.authoredColors }
+    public var drivers: EffectDriver { record.drivers.union(isMoving ? .clock : []) }
+}
 
 extension PassGraph {
     mutating func write(

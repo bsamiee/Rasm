@@ -1,97 +1,168 @@
 internal import Carbon.HIToolbox
-internal import CoreFoundation
 internal import CoreGraphics
 internal import CoreServices.CarbonCore
 internal import CustomDump
 internal import Foundation
-internal import Keyboard
 internal import Testing
+
+@testable internal import Keyboard
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct SystemLayout {
-    let data: Data
+private struct LayoutResource {
+    private(set) var bytes: Data
 
-    @MainActor init(id: String) throws {
-        let sources = unsafe TISCreateInputSourceList([kTISPropertyInputSourceID as String: id] as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource]
-        data = try withExtendedLifetime(#require(sources?.first)) { source in
-            let property = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
-            return unsafe Unmanaged<CFData>.fromOpaque(try #require(unsafe property)).takeUnretainedValue() as Data
-        }
+    init(types: Int) { bytes = Data(count: 12 + types * 28) }
+
+    mutating func place(_ parts: Data...) -> UInt32 {
+        bytes.append(Data(count: -bytes.count & 3))
+        defer { bytes.append(contentsOf: parts.joined()) }
+        return UInt32(bytes.count)
     }
 
-    func type(_ key: CGKeyCode, carbon: Int, on keyboardType: UInt32, after state: inout UInt32) -> String {
-        withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 255) { units in
-            var length = 0
-            unsafe data.withUnsafeBytes { bytes in
-                _ = unsafe UCKeyTranslate(
-                    bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self), key, UInt16(kUCKeyActionDown), UInt32(carbon >> 8), keyboardType, 0, &state, units.count, &length,
-                    units.baseAddress)
-            }
-            return unsafe String(decoding: units.prefix(length), as: UTF16.self)
-        }
-    }
+    func headed(by header: Data) -> Data { header + bytes.dropFirst(header.count) }
 }
 
-private let held: [(modifiers: Set<Modifier>, carbon: Int)] = [
+private struct DeadState: Sendable {
+    let output: UInt16
+    let next: UInt16
+    let entries: [(state: UInt16, output: UInt16, next: UInt16)]
+}
+
+private let (silent, stateOutput, sequenceOutput) = (UInt16(0xFFFE), UInt16(kUCKeyOutputStateIndexMask), UInt16(kUCKeyOutputSequenceIndexMask))
+
+private func words<Word: FixedWidthInteger>(_ values: [Word]) -> Data { values.reduce(into: Data()) { data, value in withUnsafeBytes(of: value) { bytes in unsafe data.append(contentsOf: bytes) } } }
+
+private func layoutData(
+    _ types: [(types: ClosedRange<UInt32>, tables: [[Int: UInt16]])], states: [DeadState] = [], terminators: [UInt16] = [], sequences: [String] = []
+) -> Data {
+    var resource = LayoutResource(types: types.count)
+    let layers = [(shiftKey, 1), (optionKey, 2), (shiftKey | optionKey, 3), (controlKey, 4), (cmdKey, 5), (cmdKey | shiftKey, 5)]
+    let modifiers = layers.reduce(into: Data(count: 32)) { map, layer in map[layer.0 >> 8] = UInt8(layer.1) }
+    let modifierOffset = resource.place(words([UInt16(kUCKeyModifiersToTableNumFormat), 0]), words([UInt32(modifiers.count)]), modifiers)
+    let records = states.map { state in
+        resource.place(
+            words([state.output, state.next, UInt16(state.entries.count), UInt16(kUCKeyStateEntryRangeFormat)]), words(state.entries.flatMap { entry in [entry.state, 0, entry.output, entry.next] }))
+    }
+    let offsets = (0...sequences.count).map { index in UInt16(4 + (sequences.count + 1) * 2 + sequences.prefix(index).joined().utf16.count * 2) }
+    let shared = [
+        resource.place(words([UInt16(kUCKeyStateRecordsIndexFormat), UInt16(records.count)]), words(records)),
+        resource.place(words([UInt16(kUCKeyStateTerminatorsFormat), UInt16(terminators.count)] + terminators)),
+        resource.place(words([UInt16(kUCKeySequenceDataIndexFormat), UInt16(sequences.count)] + offsets), words(sequences.flatMap(\.utf16)))
+    ]
+    let entries = types.flatMap { range, tables -> [UInt32] in
+        let layers = (tables + Array(repeating: [:], count: max(0, 5 - tables.count)) + [tables[0]]).prefix(6)
+        let offsets = layers.map { table in resource.place(words((0..<128).map { code in table[code] ?? silent })) }
+        let index = resource.place(words([UInt16(kUCKeyToCharTableIndexFormat), 128]), words([UInt32(offsets.count)] + offsets))
+        return [range.lowerBound, range.upperBound, modifierOffset, index] + shared
+    }
+    return resource.headed(by: words([UInt16(kUCKeyLayoutHeaderFormat), 0x0100]) + words([0, UInt32(types.count)] + entries))
+}
+
+func layout(_ keys: [Int: UnicodeScalar]) -> KeyboardLayout { unsafe KeyboardLayout(data: layoutData([(0...0, [keys.mapValues { letter in UInt16(letter.value) }])]), keyboardType: 40) }
+
+// --- [LAYOUTS]
+
+private let accented: Data = {
+    let plain: [Int: UInt16] = [
+        kVK_ANSI_A: 97, kVK_ANSI_E: stateOutput | 1, kVK_ANSI_K: 107, kVK_ANSI_X: 120, kVK_ANSI_M: sequenceOutput | 0, kVK_ANSI_N: sequenceOutput | 1
+    ]
+    let option: [Int: UInt16] = [kVK_ANSI_E: stateOutput | 0, kVK_ANSI_I: stateOutput | 2]
+    let others: [[Int: UInt16]] = [[kVK_ANSI_A: 65, kVK_ANSI_E: 69], option, [kVK_ANSI_A: 0x00C5], [kVK_ANSI_A: 1]]
+    let greek = plain.merging([kVK_ANSI_A: 0x03B1]) { _, letter in letter }
+    let states = [
+        DeadState(output: silent, next: 1, entries: [(1, silent, 1)]), DeadState(output: 101, next: 0, entries: [(1, 0x00E9, 0), (2, 0x00EA, 0), (3, 0x1EBF, 0)]),
+        DeadState(output: silent, next: 2, entries: [(1, silent, 3), (2, silent, 2)])
+    ]
+    return layoutData([(0...0, [plain] + others), (41...42, [greek] + others)], states: states, terminators: [0x00B4, 0x02C6, 0x1EBF], sequences: ["😀", "x\u{0301}"])
+}()
+
+private func accentedLayout(keyboardType: UInt32 = 40, editing edit: (inout Data) -> Void = { _ in }) -> KeyboardLayout {
+    var data = accented
+    edit(&data)
+    return unsafe KeyboardLayout(data: data, keyboardType: keyboardType)
+}
+
+private let columns: [(modifiers: Set<Modifier>, carbon: Int)] = [
     ([], 0), ([.shift], shiftKey), ([.option], optionKey), ([.shift, .option], shiftKey | optionKey), ([.control], controlKey), ([.command], cmdKey)
 ]
 
+private func systemTranslation(of key: CGKeyCode, carbon: Int, keyboardType: UInt32) throws -> (text: String, isPending: Bool) {
+    try withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 255) { units in
+        var (state, length) = (UInt32(0), 0)
+        let status = unsafe accented.withUnsafeBytes { bytes in
+            unsafe UCKeyTranslate(
+                bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self), key, UInt16(kUCKeyActionDown), UInt32(carbon >> 8), keyboardType, 0, &state, units.count, &length, units.baseAddress)
+        }
+        try #require(status == noErr)
+        return unsafe (String(decoding: units.prefix(length), as: UTF16.self), UInt16(truncatingIfNeeded: state) != 0)
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@MainActor struct KeyboardLayoutTests {
-    @Test(arguments: ["com.apple.keylayout.US", "com.apple.keylayout.USExtended", "com.apple.keylayout.Greek"], [UInt32(40), 41, 42]) func translatesEveryKeyAsTheSystemDoes(
-        id: String, keyboardType: UInt32
-    ) throws {
-        let system = try SystemLayout(id: id)
-        let layout = try #require(KeyboardLayout.current(from: .installed(id: id), keyboardType: keyboardType))
-        let wrong = held.flatMap { modifiers, carbon in
-            (CGKeyCode(0)..<128).compactMap { key -> String? in
-                var state: UInt32 = 0
-                let expected = system.type(key, carbon: carbon, on: keyboardType, after: &state)
+struct KeyboardLayoutTests {
+    @Test(arguments: [(40, "a"), (41, "α"), (42, "α")] as [(UInt32, String)]) func everyKeyTranslatesAsTheSystemDoesOnItsKeyboardType(keyboardType: UInt32, letter: String) throws {
+        let layout = accentedLayout(keyboardType: keyboardType)
+        expectNoDifference(layout.translate(CGKeyCode(kVK_ANSI_A))?.text, letter)
+        let wrong = try columns.flatMap { modifiers, carbon -> [String] in
+            try (CGKeyCode(0)..<128).filter { key in
+                let (text, isPending) = try systemTranslation(of: key, carbon: carbon, keyboardType: keyboardType)
                 let typed = layout.translate(key, flags: CGEventFlags(modifiers))
-                return typed?.text ?? "" == expected && (typed?.deadKey != nil) == (state & 0xFFFF != 0) ? nil : "\(modifiers) \(key): \(typed?.text ?? "nil") for \(expected)"
-            }
+                return typed?.text ?? "" != text || (typed?.deadKey != nil) != isPending
+            }.map { key in "\(modifiers) \(key)" }
         }
         expectNoDifference(wrong, [])
     }
 
-    @Test(arguments: ["com.apple.keylayout.US", "com.apple.keylayout.USExtended", "com.apple.keylayout.Greek"]) func findsStrokesTheSystemTypesTheCharacterFrom(id: String) throws {
-        let system = try SystemLayout(id: id)
-        let layout = try #require(KeyboardLayout.current(from: .installed(id: id), keyboardType: 40))
-        let characters = held.prefix(4).flatMap { _, carbon in
-            (CGKeyCode(0)..<128).compactMap { key -> Character? in
-                var state: UInt32 = 0
-                let text = system.type(key, carbon: carbon, on: 40, after: &state)
-                return text.count == 1 && state & 0xFFFF == 0 ? text.first : nil
-            }
-        }
-        #expect(characters.contains("a") || characters.contains("α"))
-        let wrong = characters.filter { character in
-            var state: UInt32 = 0
-            let typed = layout.strokes(typing: character)?.map { stroke in
-                let carbon = (stroke.flags.contains(.maskShift) ? shiftKey : 0) | (stroke.flags.contains(.maskAlternate) ? optionKey : 0)
-                return system.type(stroke.code, carbon: carbon, on: 40, after: &state)
-            }
-            return typed?.joined() != String(character)
-        }
-        expectNoDifference(wrong, [])
-    }
-
-    @Test func composesACharacterFromADeadKey() throws {
-        let layout = try #require(KeyboardLayout.current(from: .installed(id: "com.apple.keylayout.US"), keyboardType: 40))
-        let acute = try #require(layout.translate(CGKeyCode(kVK_ANSI_E), flags: .maskAlternate))
+    @Test func aPendingAccentComposesOnlyOnItsOwnLayout() throws {
+        let layout = accentedLayout()
+        let (e, x, i) = (CGKeyCode(kVK_ANSI_E), CGKeyCode(kVK_ANSI_X), CGKeyCode(kVK_ANSI_I))
+        let acute = try #require(layout.translate(e, flags: .maskAlternate))
         expectNoDifference(acute.text, "")
-        expectNoDifference(layout.translate(CGKeyCode(kVK_ANSI_E), after: acute.deadKey)?.text, "é")
-        expectNoDifference(layout.translate(CGKeyCode(kVK_ANSI_X), after: acute.deadKey)?.text, "´x")
-        let option = Modifier.option.key.flag
-        expectNoDifference(layout.strokes(typing: "é"), [Stroke(code: CGKeyCode(kVK_ANSI_E), flags: option, text: .deadKey), Stroke(code: CGKeyCode(kVK_ANSI_E), text: .unicode("é"))])
+        expectNoDifference([layout.translate(e, after: acute.deadKey)?.text, layout.translate(x, after: acute.deadKey)?.text], ["é", "´x"])
+        let stacked = try #require(layout.translate(i, flags: .maskAlternate, after: acute.deadKey))
+        expectNoDifference(layout.translate(e, after: stacked.deadKey)?.text, "ế")
+        let strangers = [accentedLayout(keyboardType: 41), accentedLayout { data in data.append(0) }]
+        expectNoDifference(strangers.map { stranger in stranger.translate(e, after: acute.deadKey)?.text }, ["e", "e"])
     }
 
-    @Test(arguments: [([Modifier.command], "c"), ([.command, .shift], "C")] as [(Set<Modifier>, String)]) func findsAShortcutWhereCommandMovesTheKeys(modifiers: Set<Modifier>, text: String) throws {
-        let layout = try #require(KeyboardLayout.current(from: .installed(id: "com.apple.keylayout.DVORAK-QWERTYCMD"), keyboardType: 40))
+    @Test(arguments: [("é", [kVK_ANSI_E, kVK_ANSI_E]), ("ế", [kVK_ANSI_E, kVK_ANSI_I, kVK_ANSI_E]), ("😀", [kVK_ANSI_M]), ("x\u{0301}", [kVK_ANSI_N]), ("ж", nil)] as [(Character, [Int]?)])
+    func aCharacterTakesItsShortestPathThroughTheAccents(character: Character, codes: [Int]?) {
+        let strokes = accentedLayout().strokes(typing: character)
+        expectNoDifference(strokes?.map { stroke in Int(stroke.code) }, codes)
+        expectNoDifference(strokes?.dropLast().map(\.text), codes?.dropLast().map { _ in .deadKey })
+    }
+
+    // --- [SHORTCUTS]
+
+    @Test(arguments: [([.command], "c"), ([.command, .shift], "C")] as [(Set<Modifier>, String)]) func commandMovesALetterToItsOwnKey(modifiers: Set<Modifier>, text: String) throws {
+        let plain = [kVK_ANSI_I: UInt16(99), kVK_ANSI_C: 106]
+        let data = layoutData([(0...0, [plain, [kVK_ANSI_I: 67, kVK_ANSI_C: 74], [:], [:], [:], [kVK_ANSI_C: 99, kVK_ANSI_I: 105]])])
+        let layout = unsafe KeyboardLayout(data: data, keyboardType: 40)
         expectNoDifference(try KeyChord(.character("c"), modifiers).shortcut(on: [layout]), SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_C), modifiers: modifiers))
         expectNoDifference(layout.translate(CGKeyCode(kVK_ANSI_C), flags: CGEventFlags(modifiers))?.text, text)
         expectNoDifference(layout.strokes(typing: "c")?.map(\.code), [CGKeyCode(kVK_ANSI_I)])
+    }
+
+    @Test func aShortcutPrefersTheFirstDirectKeyOverAComposedOne() throws {
+        let layouts = [accentedLayout(), layout([kVK_ANSI_Q: "k"]), layout([kVK_ANSI_W: "é"])]
+        let codes = try ["k", "é"].map { (letter: Character) throws(KeyboardError) in try KeyChord(.character(letter), [.command]).shortcut(on: layouts).keyCode }
+        expectNoDifference(codes, [CGKeyCode(kVK_ANSI_K), CGKeyCode(kVK_ANSI_W)])
+    }
+
+    // --- [IDENTITY]
+
+    @Test func equalMapsMatchUnderDifferentSelectionsWithoutBeingEqual() {
+        let sources = ["a", "b"].map { id in KeyboardLayout.InputSource(id: id, modeID: nil, localizedName: id, languages: ["en"]) }
+        let selections = sources.map { source -> KeyboardLayout in
+            var layout = accentedLayout()
+            (layout.source, layout.selectedSource) = (sources[0], source)
+            return layout
+        }
+        #expect(selections[0].matches(selections[1]))
+        #expect(selections[0] != selections[1])
+        #expect(!accentedLayout().matches(accentedLayout(keyboardType: 41)))
+        #expect(!accentedLayout().matches(accentedLayout { data in data.append(0) }))
     }
 }

@@ -27,8 +27,8 @@ struct Path_stages {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto blur_site(const uint2 position, const uint2 size, const Blur_pass pass) -> graphics::imaging::Site {
-    const float2 pixel = float2(pass.extent) / float2(size);
-    return {float4(float2(0.0F), float2(pass.extent)), graphics::shading::sample_position(position) * pixel, metal::max(pixel.x, pixel.y), pass.reads};
+    const float2 pitch = float2(pass.extent) / float2(size);
+    return {float4(float2(0.0F), float2(pass.extent)), graphics::shading::sample_position(position) * pitch, pitch, pass.reads};
 }
 
 static inline auto blur_share(const metal::texture2d<float> shares, const graphics::imaging::Site site) -> float {

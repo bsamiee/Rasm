@@ -6,19 +6,25 @@ internal import Foundation
 package enum Measurement: String, CaseIterable, Sendable {
     case instructions, counted, timed
 
-    static let current: Self = {
+    package static let current: Self? = {
         let host = ProcessInfo.processInfo
-        let mode = host.environment["BENCHMARK_MODE"] ?? Self.timed.rawValue
-        switch Self(rawValue: mode) {
-        case .timed?:
-            let thermal = host.thermalState
-            let conditions = (thermal == .nominal ? [] : ["thermal state \(thermal.rawValue) is above nominal"]) + (host.isLowPowerModeEnabled ? ["Low Power Mode is on"] : [])
-            conditions.forEach { condition in _ = Result { () throws(any Error) in try FileHandle.standardError.write(contentsOf: Data("refused: \(condition)\n".utf8)) } }
-            return .timed
-        case let measurement?: return measurement
-        case nil: preconditionFailure("Unknown BENCHMARK_MODE \(mode.debugDescription). Expected one of: \(Self.allCases.map(\.rawValue).joined(separator: ", "))")
+        return select(mode: host.environment["BENCHMARK_MODE"], thermal: host.thermalState, lowPower: host.isLowPowerModeEnabled) { line in
+            _ = Result { () throws(any Error) in try FileHandle.standardError.write(contentsOf: Data("\(line)\n".utf8)) }
         }
     }()
+
+    static func select(mode: String?, thermal: @autoclosure () -> ProcessInfo.ThermalState, lowPower: @autoclosure () -> Bool, emit: (String) -> Void) -> Self? {
+        let requested = mode ?? timed.rawValue
+        switch Self(rawValue: requested) {
+        case .timed?:
+            let state = thermal()
+            let reasons = (state == .nominal ? [] : ["thermal state \(state.rawValue) is above nominal"]) + (lowPower() ? ["Low Power Mode is on"] : [])
+            reasons.forEach { emit("refused: \($0)") }
+            return reasons.isEmpty ? .timed : nil
+        case let measurement?: return measurement
+        case nil: preconditionFailure("Unknown BENCHMARK_MODE \(requested.debugDescription). Expected one of: \(allCases.map(\.rawValue).joined(separator: ", "))")
+        }
+    }
 
     func configuration(timedBy clocks: [BenchmarkMetric], moving costs: Set<Self>) -> Benchmark.Configuration {
         let metrics: [BenchmarkMetric] =

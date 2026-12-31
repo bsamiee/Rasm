@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import Foundation
 internal import IdentifiedCollections
 internal import Tagged
 internal import Testing
@@ -41,6 +42,25 @@ struct WindowStateTests {
         _ = history.undo()
         history.record(before)
         expectNoDifference(history.redo(), after)
+    }
+
+    @Test func decodingWindowHistoryTrimsOversizedStacksAndRefusesNegativeDepth() throws {
+        let frames = (0..<7).map { index in CGRect(x: index * 40, y: 10, width: 200, height: 150) }
+        var original = WindowHistory(from: frames[0], in: Self.bounds, depth: 5)
+        [frames[1], frames[2], frames[3], frames[4], frames[5], frames[6]].forEach { frame in original.record(frame) }
+        _ = [original.undo(), original.undo(), original.undo()]
+        let encoded = String(decoding: try JSONEncoder().encode(original), as: UTF8.self)
+        var decoded = try JSONDecoder().decode(WindowHistory.self, from: Data(encoded.replacing("\"depth\":5", with: "\"depth\":2").utf8))
+        expectNoDifference(decoded.undoStack, [frames[1], frames[2]])
+        expectNoDifference(decoded.redoStack, [frames[5], frames[4]])
+        expectNoDifference(decoded.undo(), frames[2])
+        expectNoDifference(decoded.undoStack, [frames[1]])
+        expectNoDifference(decoded.redoStack, [frames[4], frames[3]])
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(WindowHistory.self, from: Data(encoded.replacing("\"depth\":5", with: "\"depth\":-1").utf8)) }
+
+        var zeroDepth = WindowHistory(from: frames[0], in: Self.bounds, depth: 0)
+        zeroDepth.record(frames[1])
+        expectNoDifference(zeroDepth.undo(), nil)
     }
 
     // --- [STASHING]

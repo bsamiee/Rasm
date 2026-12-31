@@ -1,98 +1,138 @@
-public import SwiftDiagnostics
+internal import SwiftDiagnostics
 internal import SwiftParser
-public import SwiftSyntax
-public import SwiftSyntaxMacros
+internal import SwiftSyntax
+internal import SwiftSyntaxMacros
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-public struct TaggedCodableMacro: ExtensionMacro, Sendable {
-    public static func expansion(
-        of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext
-    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
-        let target = try AnnotatedEnum(declaration, annotatedBy: attribute, in: context)
-        let key =
-            try attribute.argument(named: "tag").map { argument throws(DiagnosticsError) in
-                switch argument.as(StringLiteralExprSyntax.self)?.representedLiteralValue {
-                case let literal?: literal
-                case nil: throw DiagnosticsError(diagnostics: [Diagnostic(at: argument, "The tag key must be a string literal")])
-                }
-            } ?? "_tag"
-        let isCapitalized =
-            try attribute.argument(named: "cases").map { argument throws(DiagnosticsError) in
-                switch argument.as(MemberAccessExprSyntax.self)?.declName.baseName.text {
-                case "capitalized": true
-                case "declared": false
-                case .some, nil: throw DiagnosticsError(diagnostics: [Diagnostic(at: argument, "The casing must be .declared or .capitalized")])
-                }
-            } ?? false
-        let entries = target.cases.map { entry in (entry, tag: isCapitalized ? entry.name.prefix(1).uppercased() + entry.name.dropFirst() : entry.name) }
-        var tags: Set<String> = []
-        let repeatedTags = entries.compactMap { entry, tag in tags.insert(tag).inserted ? nil : Diagnostic(at: entry.syntax, "Tag '\(tag)' names more than one case") }
-        let repeatedKeys = target.cases.flatMap { entry in
-            var keys: Set<String> = [key]
-            return entry.keys.compactMap { name in keys.insert(name).inserted ? nil : Diagnostic(at: entry.syntax, "Case '\(entry.name)' writes key '\(name)' twice") }
-        }
-        let name = attribute.attributeName.trimmedDescription
-        let directions = [("Encodable", encodeMethod), ("Decodable", decodeInitializer)].filter { direction, _ in name.hasSuffix("TaggedCodable") || name.hasSuffix(direction) }
-        let requirement = directions.map { direction, _ in "Swift::\(direction)" }.joined(separator: " & ")
-        return switch repeatedTags + repeatedKeys {
-        case let refused where !refused.isEmpty: throw DiagnosticsError(diagnostics: refused)
-        default:
-            extensionDeclaration(
-                of: type, attachedTo: declaration, conformingTo: protocols.map { "Swift::\($0.trimmedDescription)" }, bounds: target.bounds(to: requirement),
-                directions.map { _, member in target.access + member(entries, key) })
-        }
-    }
+private struct Key {
+    let name: String
+    let source: Syntax
 
-    private static func encodeMethod(_ entries: [(AnnotatedEnum.Case, tag: String)], key: String) -> String {
-        let arms = entries.map { entry, tag in
-            let writes = entry.parameters.map { parameter in
-                let omitNil = parameter.standard?.is(NilLiteralExprSyntax.self) ?? true
-                return switch parameter.key {
-                case let name?: "try fields.encode\(omitNil ? "IfPresent" : "")(\(parameter.binding), forKey: \(literal(name)))"
-                case nil: "try encoder.encodePayload(\(parameter.binding), besides: \(keys(beside: entry, key: key)))"
-                }
-            }
-            return (["case \(entry.pattern):", "try fields.encode(\(literal(tag)), forKey: \(literal(key)))"] + writes).joined(separator: "\n")
-        }
-        return """
-            func encode(to encoder: any Swift::Encoder) throws(any Swift::Error) {
-            \(entries.isEmpty ? "" : "var fields = encoder.container(keyedBy: Encoding::StringCodingKey.self)")
-            switch self {
-            \(arms.joined(separator: "\n"))
-            }
-            }
-            """
-    }
+    init(_ name: String, at source: some SyntaxProtocol) { (self.name, self.source) = (name, Syntax(source)) }
 
-    private static func decodeInitializer(_ entries: [(AnnotatedEnum.Case, tag: String)], key: String) -> String {
-        let arms = entries.map { entry, tag in
-            let values = entry.parameters.map { parameter in
-                switch parameter.key {
-                case let name?:
-                    let label = parameter.label.map { "\($0): " } ?? ""
-                    let fallback = parameter.standard.map { ", default: \($0)" } ?? ""
-                    return "\(label)fields.decode(forKey: \(literal(name)), as: (\(parameter.type)).self\(fallback))"
-                case nil: return "decoder.decodePayload((\(parameter.type)).self, besides: \(keys(beside: entry, key: key)))"
-                }
+    var literal: String { name.debugDescription }
+
+    static func collisions(_ keys: [Self], _ id: CodingDiagnostic.ID, _ message: (String) -> String) -> [Diagnostic] {
+        let firstUses = Dictionary(keys.map { ($0.name, $0.source) }) { first, _ in first }
+        return keys.compactMap { key in
+            firstUses[key.name].flatMap { first in
+                first == key.source ? nil : Diagnostic(id, at: key.source, message(key.name), notes: [Note(node: first, message: MacroExpansionNoteMessage("First use of '\(key.name)'"))])
             }
-            let built = ".\(entry.syntax.name.trimmed)"
-            return "case \(literal(tag)): self = \(values.isEmpty ? built : "try \(built)(\(values.joined(separator: ", ")))")"
         }
-        return """
-            init(from decoder: any Swift::Decoder) throws(any Swift::Error) {
-            let fields = try decoder.container(keyedBy: Encoding::StringCodingKey.self)
-            let tag = try fields.decode(Swift::String.self, forKey: \(literal(key)))
-            switch tag {
-            \(arms.joined(separator: "\n"))
-            default: throw Swift::DecodingError.dataCorruptedError(forKey: \(literal(key)), in: fields, debugDescription: "\\(tag) is not a valid \\(Self.self)")
-            }
-            }
-            """
     }
 }
 
-private func keys(beside entry: AnnotatedEnum.Case, key: String) -> String { "[\(([key] + entry.keys).map(literal).joined(separator: ", "))]" }
+private struct Entry {
+    let element: EnumCaseElementSyntax
+    let tag: Key
+    let fields: [(key: Key?, parameter: EnumCaseParameterSyntax)]
 
-extension AttributeSyntax { fileprivate func argument(named label: String) -> ExprSyntax? { arguments?.as(LabeledExprListSyntax.self)?.first { $0.label?.text == label }?.expression } }
+    init(_ element: EnumCaseElementSyntax, isCapitalized: Bool) {
+        let name = element.name.unescaped
+        let labels = element.parameters.map { parameter -> TokenSyntax? in parameter.label ?? (parameter.secondName?.tokenKind == .wildcard ? nil : parameter.secondName) }
+        let isNumbered = labels.count { $0 == nil } > 1
+        self.element = element
+        tag = Key(isCapitalized ? name.prefix(1).uppercased() + name.dropFirst() : name, at: element.name)
+        fields = zip(element.parameters, labels).enumerated().map { index, field -> (key: Key?, parameter: EnumCaseParameterSyntax) in
+            let (parameter, label) = field
+            let position = isNumbered ? Key("_\(index)", at: parameter) : nil
+            return (key: label.map { Key($0.unescaped, at: $0) } ?? position, parameter: parameter)
+        }
+    }
+
+    func siblings(_ discriminator: Key) -> [Key] { [discriminator] + fields.compactMap(\.key) }
+
+    func write(_ discriminator: Key, to encoder: TokenSyntax, _ container: TokenSyntax, in context: some MacroExpansionContext) -> String {
+        element.arm(in: context) { values in
+            let reserved = siblings(discriminator).map(\.name)
+            let writes = zip(fields, values).map { field, value -> String in
+                let omitsNil = field.parameter.defaultValue?.value.is(NilLiteralExprSyntax.self) ?? true
+                let method = omitsNil ? "encodeIfPresent" : "encode"
+                let keyed: String? = field.key.map { "try \(container).\(method)(\(value), forKey: \($0.literal))" }
+                return keyed ?? "try \(encoder).encodePayload(\(value), besides: \(reserved))"
+            }
+            return ["try \(container).encode(\(tag.literal), forKey: \(discriminator.literal))"] + writes
+        }
+    }
+
+    func read(_ discriminator: Key, from decoder: TokenSyntax, _ container: TokenSyntax) -> String {
+        let reserved = siblings(discriminator).map(\.name)
+        let values = fields.map { key, parameter -> String in
+            let type = "(\(parameter.type.trimmed)).self"
+            let fallback: String = parameter.defaultValue.map { ", default: \($0.value.trimmed)" } ?? ""
+            let keyed: String? = key.map { "\(container).decode(forKey: \($0.literal), as: \(type)\(fallback))" }
+            return keyed ?? "\(decoder).decodePayload(\(type), besides: \(reserved))"
+        }
+        return "case \(tag.literal):\nself = \(values.isEmpty ? "" : "try ")\(element.applied(to: values))"
+    }
+}
+
+struct TaggedCodableMacro: ConformanceMacro {
+    static func conformances(of declaration: AnnotatedDeclaration<EnumDeclSyntax>) throws(DiagnosticsError) -> [Conformance] {
+        let (attribute, context, stated) = (declaration.attribute, declaration.context, declaration.stated)
+        let directions = try attribute.directions()
+        let missing = directions.filter { !stated.contains($0.witness) }
+        let (discriminator, isCapitalized) = try (attribute.discriminator(), attribute.isCapitalized())
+        let entries = missing.isEmpty ? [] : declaration.members.cases.map { Entry($0, isCapitalized: isCapitalized) }
+        let fields = entries.flatMap(\.fields)
+        let tags = Key.collisions(entries.map(\.tag), .duplicateTag) { "Tag '\($0)' names more than one case" }
+        let keys = entries.flatMap { entry in Key.collisions(entry.siblings(discriminator), .duplicateKey) { "Case '\(entry.element.name.unescaped)' writes key '\($0)' twice" } }
+        let unread = missing.contains(.decode) ? fields.compactMap { $0.key == nil ? $0.parameter.defaultValue : nil } : []
+        let anonymous = unread.map { Diagnostic(.anonymousDefault, at: $0.equal, "A defaulted payload needs a field name") }
+        try context.report((tags + keys + anonymous).sorted { first, second in first.position < second.position })
+        let types = fields.map { (type: $0.parameter.type, requirement: String?.none) }
+        return directions.map { direction in
+            declaration.coding(direction, types, keyedBy: "Encoding::StringCodingKey") { coder, container in
+                switch direction {
+                case .encode:
+                    let arms = entries.map { $0.write(discriminator, to: coder, container, in: context) }
+                    return ["switch self {"] + arms + ["}"]
+                case .decode:
+                    let tag = context.makeUniqueName("tag")
+                    let arms = entries.map { $0.read(discriminator, from: coder, container) }
+                    let description = #""\(\#(tag)) is not a valid \(Self.self)""#
+                    let unknown = "throw Swift::DecodingError.dataCorruptedError(forKey: \(discriminator.literal), in: \(container), debugDescription: \(description))"
+                    return ["let \(tag) = try \(container).decode(Swift::String.self, forKey: \(discriminator.literal))", "switch \(tag) {"] + arms + ["default:", unknown, "}"]
+                }
+            }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AttributeSyntax {
+    fileprivate func directions() throws(DiagnosticsError) -> [CodingDirection] {
+        let name = attributeName.lastToken(viewMode: .sourceAccurate) ?? atSign
+        return switch name.unescaped {
+        case "TaggedEncodable": [.encode]
+        case "TaggedDecodable": [.decode]
+        case "TaggedCodable": [.encode, .decode]
+        case let unknown: throw DiagnosticsError(.invalidAttribute, at: name, "Unknown tagged coding attribute '@\(unknown)'")
+        }
+    }
+
+    fileprivate func discriminator() throws(DiagnosticsError) -> Key {
+        let stated = argument("tag")
+        return switch (stated, stated?.as(StringLiteralExprSyntax.self)?.representedLiteralValue) {
+        case (nil, _): Key("_tag", at: atSign)
+        case (let stated?, let name?): Key(name, at: stated)
+        case (let stated?, nil): throw DiagnosticsError(.invalidTag, at: stated, "The tag key must be a string literal")
+        }
+    }
+
+    fileprivate func isCapitalized() throws(DiagnosticsError) -> Bool {
+        let scopes = ["", "TagCasing", "Encoding.TagCasing", "Encoding::TagCasing"]
+        let (declared, capitalized) = (scopes.map { "\($0).declared" }, scopes.map { "\($0).capitalized" })
+        let stated = argument("cases")
+        return switch (stated, stated?.source) {
+        case (nil, _): false
+        case (_, let text?) where declared.contains(text): false
+        case (_, let text?) where capitalized.contains(text): true
+        case (let stated?, _): throw DiagnosticsError(.invalidCasing, at: stated, "The casing must be .declared or .capitalized")
+        }
+    }
+
+    private func argument(_ name: String) -> ExprSyntax? { arguments?.as(LabeledExprListSyntax.self)?.first { $0.label?.unescaped == name }?.expression }
+}

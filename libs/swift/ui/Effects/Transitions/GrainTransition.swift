@@ -34,13 +34,14 @@ public import SimulationLayout
             width, of: .laid(before, over: bounds, from: -bounds / 2), leaving: Following(moment), lasting: Following(ending.combined(.difference, with: moment)), seed: seed)
         let system = ParticleSystem(sources: [grains], forces: forces, looks: [look], seed: seed)
         let picture = try system.drawn(after: Double(whole) * stage.progress, across: bounds, over: left, in: stage.frame.context, into: &graph)
-        try graph.encode(ImagePresentation.copy(picture, into: output, color: .init(from: shading_color_pixel(), to: pair.pixels.output)))
+        try graph.transferEffect(picture, into: output, from: shading_color_pixel(), to: pair.pixels.output)
     }
 
     private func shown(at stage: TransitionStage, of pair: TransitionPair, stating moments: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let picture = try graph.effectTexture(like: pair.output, format: .rgba16Float, label: "Transition.Sheet")
         let lit = TransitionPair(
-            source: pair.source, destination: pair.destination, output: picture, stage: stage, maps: pair.maps, pixels: (pair.pixels.source, pair.pixels.destination, shading_color_pixel()))
+            source: pair.source, destination: pair.destination, output: picture, stage: stage, maps: pair.maps, pixels: (pair.pixels.source, pair.pixels.destination, shading_color_pixel()),
+            session: pair.session)
         try sheet.encode(lit, stating: moments, into: &graph)
         return picture
     }

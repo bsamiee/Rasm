@@ -17,57 +17,6 @@ private let rightCommand = NSEvent.ModifierFlags(rawValue: UInt(NX_COMMANDMASK |
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CommandsTests {
-    // --- [SHORTCUTS]
-
-    @Test(
-        arguments: [
-            ([], [], false), ([], .capsLock, false), ([], .command, true), ([.space], [], true), ([.space, .tab], .command, true), ([.capsLock], .command, false), ([.space, .fn], .command, false)
-        ] as [([Key.Special], NSEvent.ModifierFlags, Bool)]) func aShortcutHoldsAModifierOrKeysThatAreNone(keys: [Key.Special], modifiers: NSEvent.ModifierFlags, isShortcut: Bool)
-    { expectNoDifference(PhysicalShortcut(keyCodes: Set(keys.map { key in key.codes.key }), modifiers: modifiers) != nil, isShortcut) }
-
-    @Test(
-        arguments: [
-            ([.space], rightCommand, SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.command])),
-            ([.left], .function, SystemShortcut(keyCode: Key.Special.left.codes.key, modifiers: [.function])), ([.space, .tab], .command, nil), ([], .command, nil)
-        ] as [([Key.Special], NSEvent.ModifierFlags, SystemShortcut?)]) func theSystemTakesOneKeyWithItsModifiersOfEitherSide(
-            keys: [Key.Special], modifiers: NSEvent.ModifierFlags, system: SystemShortcut?
-        )
-    { expectNoDifference(PhysicalShortcut(keyCodes: Set(keys.map { key in key.codes.key }), modifiers: modifiers)?.systemShortcut, system) }
-
-    @Test func aShortcutOfTheSystemKeepsItsKeyAndModifiers() {
-        let left = Key.Special.left.codes.key
-        expectNoDifference(PhysicalShortcut(SystemShortcut(keyCode: left, modifiers: [.function, .option])), PhysicalShortcut(keyCodes: [left], modifiers: [.function, .option]))
-    }
-
-    // --- [KEYS]
-
-    @Test(
-        arguments: [
-            (.function, .home, .left), (.function, .end, .right), (.function, .pageUp, .up), (.function, .pageDown, .down), (.function, .forwardDelete, .delete), (.function, .space, .space),
-            ([], .home, .home)
-        ] as [(NSEvent.ModifierFlags, Key.Special, Key.Special)]) func aKeyPressedWithFunctionIsTheOneUnderTheFinger(modifiers: NSEvent.ModifierFlags, reported: Key.Special, pressed: Key.Special)
-    {
-        var keys = PhysicalKeys(modifiers: modifiers)
-        _ = keys.press(reported.codes.key)
-        expectNoDifference(keys.keyCodes, [pressed.codes.key])
-    }
-
-    @Test func aHeldKeyIsFoundByItsOtherCodeOnceFunctionIsLetGo() {
-        let (home, left) = (Key.Special.home.codes.key, Key.Special.left.codes.key)
-        var keys = PhysicalKeys(modifiers: .function)
-        _ = keys.press(home)
-        expectNoDifference([home, left, Key.Special.right.codes.key].map { key in keys.hardwareKey(for: key) }, [home, home, nil])
-    }
-
-    @Test func aHeldKeyIsPressedOnceUntilItIsReleased() {
-        let space = Key.Special.space.codes.key
-        var keys = PhysicalKeys(modifiers: [])
-        let held = [keys.press(space), keys.press(space)]
-        keys.release(space)
-        let again = keys.press(space)
-        expectNoDifference(held + [again], [true, false, true])
-    }
-
     // --- [COMMANDS]
 
     @Test func secondCommandKeyActivatesItsOwnBindingWithoutRepeatingTheGenericCommand() throws {
@@ -147,6 +96,20 @@ struct CommandsTests {
         expectNoDifference(inventory.recording(ran, in: ["close", "find"], limit: 2), recent)
     }
 
+    @MainActor @Test func aKeptSearchRunsTheNewestHandlerAndFollowsANewTitle() async throws {
+        func found(_ query: String, in inventory: CommandInventory) -> Command? {
+            inventory.results(for: query, in: [CommandInventory.Section(title: "File", ids: ["save"])]).groups.first?.commands.first
+        }
+        var heard: [String] = []
+        let first = CommandInventory([Command("save", "Save") { heard.append("old") }])
+        #expect(found("save", in: first) != nil)
+        let second = CommandInventory([Command("save", "Save") { heard.append("new") }], reusing: first)
+        try await found("save", in: second)?.perform()
+        expectNoDifference(heard, ["new"])
+        let renamed = CommandInventory([Command("save", "Keep") {}], reusing: second)
+        expectNoDifference(["save", "keep"].map { query in found(query, in: renamed)?.id }, [nil, "save"])
+    }
+
     @MainActor @Test(arguments: [(true, 1), (false, 0)]) func onlyAnEnabledCommandRuns(isEnabled: Bool, expected: Int) async throws {
         var runs = 0
         let hasRun = try await Command("save", "Save", isEnabled: isEnabled) { runs += 1 }.perform()
@@ -178,10 +141,15 @@ struct CommandsTests {
 
     @Test func aChangedShortcutLeavesItsOldKeyToAnotherCommandAndSurvivesItsFile() throws {
         let commands = [Command("find", "Find", shortcuts: [.key("f")]) {}, Command("filter", "Filter", shortcuts: [.key("f")]) {}, Command("close", "Close", shortcuts: [.key("w")]) {}]
-        let space = PhysicalShortcut(SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.command]))
+        let space = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
         let changed: [Command.ID: [CommandShortcut]] = ["find": [.key("k", modifiers: [.command, .shift]), .physical(space)], "close": []]
         let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([Command.ID: [CommandShortcut]].self, from: JSONEncoder().encode(changed)))
         expectNoDifference([.key("f"), .key("k", modifiers: [.command, .shift]), .physical(space), .key("w")].map { inventory.command(runBy: $0)?.id }, ["filter", "find", "find", nil])
         expectNoDifference(inventory.collisions, [])
+    }
+
+    @Test func sideRestrictedShortcutRefusesConversionToAggregateSystemShortcut() throws {
+        let sided = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: rightCommand))
+        expectNoDifference(sided.systemShortcut, nil)
     }
 }

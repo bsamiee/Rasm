@@ -26,6 +26,8 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/members.hxx"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/pictures.h"
 
 #pragma clang assume_nonnull begin
@@ -76,7 +78,7 @@ public:
     auto fields(std::span<const field_node> stated, std::span<const field_type> added = {}) -> std::span<const field_node> {
         return nodes(stated, [added](const field_node& node) {
             const auto& type = node.type < field_kind_added ? *field_kind_type(static_cast<field_kind>(node.type)) : added[node.type - field_kind_added];
-            return Layout{.size = type.size, .members = data::outcomes::borrowed(type.members, type.member_count)};
+            return Layout{.size = type.size, .members = node.type == field_kind_stroke ? field_members<field_stroke>() : data::outcomes::borrowed(type.members, type.member_count)};
         });
     }
 

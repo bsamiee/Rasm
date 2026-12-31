@@ -53,7 +53,7 @@ auto planned(const scheduling_sum& sum, const scheduling_request& request) -> st
     Plan plan{request, scheduling_sum_role_sums};
     const auto count = plan.supplied(scheduling_sum_role_count, buffer<std::uint32_t>());
     const auto values = plan.required(scheduling_sum_role_values, buffer<std::uint32_t>(sum.capacity));
-    const auto sums = summed(plan, values, sum.capacity, count, plan.result(scheduling_sum_role_sums, bounds(sum.capacity)));
+    const auto sums = summed(plan, values, sum.capacity, count, as_role(scheduling_sum_role_sums, bounds(sum.capacity)));
     plan.deliver(scheduling_sum_role_places, kept(plan, sums, sum.capacity, count));
     return plan;
 }

@@ -4,37 +4,18 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, Data, DateTime, Effect, HashMap, HashSet, Layer, Option, Schema, Stream, Struct } from 'effect';
+import { Array, Context, DateTime, Effect, Equal, HashMap, HashSet, Layer, Option, Schema, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
+import { references } from '#/references';
 import { ShownImages } from '#/shown-images';
 import { TargetState } from '#/target-state';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Application {
-    readonly name: Option.Option<string>;
-    readonly url: Option.Option<URL>;
-    readonly unresponsive: Option.Option<InstanceEvent['at']>;
-}
+type Application = { readonly name: string | undefined; readonly url: URL | undefined; readonly unresponsive: Option.Option<InstanceEvent['at']> };
+type NoticeState = { readonly applications: HashMap.HashMap<Instance['instance'], Application>; readonly targets: readonly TargetState[] };
 const { change: Change } = InstanceEvent.fields;
 const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
-
-class NoticeState extends Data.Class<{ readonly applications: HashMap.HashMap<Instance['instance'], Application>; readonly targets: readonly TargetState[] }> {
-    observe({ instance, at, change }: InstanceEvent) {
-        const { applications } = this;
-        const updateApplication = (update: (each: Application) => Application) => HashMap.modifyAt(applications, instance, (entry) => Option.some(update(Option.getOrElse(entry, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none() })))));
-        const next = Change.matchOrElse(
-            change,
-            {
-                started: ({ name, identifier, url }) => updateApplication((each) => ({ ...each, name: Option.orElse(Option.fromUndefinedOr(name ?? identifier), () => each.name), url: Option.orElse(Option.fromUndefinedOr(url), () => each.url) })),
-                status: ({ status }) => updateApplication((each) => ({ ...each, unresponsive: status._tag === 'unresponsive' ? Option.orElse(each.unresponsive, () => Option.some(at)) : Option.none() })),
-                exited: ({ termination }) => (termination.reportPending === true ? HashMap.modify(applications, instance, Struct.assign({ unresponsive: Option.none() })) : HashMap.remove(applications, instance)),
-            },
-            () => applications,
-        );
-        return new NoticeState({ ...this, applications: next });
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,43 +27,59 @@ const encodeNotice = Schema.encodeEffect(Notice);
 const notices = Layer.effectDiscard(
     Effect.gen(function* () {
         const [client, server] = yield* Effect.all([AutomationClient, Server]);
-        const stream = client.events.pipe(
-            Stream.map((event): InstanceEvent | readonly TargetState[] => event),
-            Stream.merge(Stream.changes(server.states(TargetState.Current))),
-            Stream.mapAccum(
-                () => new NoticeState({ applications: HashMap.empty(), targets: [] }),
-                (before, received) => {
-                    const event = 'sequence' in received;
-                    const after = event ? before.observe(received) : new NoticeState({ ...before, targets: received });
-                    return [after, event ? [{ event: received, before, after }] : []] as const;
-                },
-            ),
-            Stream.mapEffect(
-                Effect.fnUntraced(function* ({ event, before, after }) {
-                    const { instance, change } = event;
-                    const live = Option.flatMap(yield* Effect.option(client.instances.get), (listed) => listed.get(instance));
-                    const applicationBefore = HashMap.get(before.applications, instance);
-                    const applicationAfter = HashMap.get(after.applications, instance);
-                    const unresponsiveSince = Option.flatMap(applicationBefore, Struct.get('unresponsive'));
-                    const name = Option.firstSomeOf([Option.flatMap(applicationBefore, Struct.get('name')), Option.map(live, (each) => each.name ?? each.identifier)]);
-                    const url = Option.firstSomeOf([Option.map(live, Struct.get('url')), Option.flatMap(applicationAfter, Struct.get('url')), Option.flatMap(applicationBefore, Struct.get('url'))]);
-                    const notice = yield* Effect.orDie(encodeNotice({ application: Option.getOrElse(name, () => instance), instance, change, unresponsiveSince: Change.isAnyOf(['status', 'reported', 'sampled'])(change) ? unresponsiveSince : Option.none() }));
-                    return { event, before, url: Option.getOrUndefined(url), wasUnresponsive: Option.isSome(unresponsiveSince), notice };
-                }),
-            ),
+        const events = client.events.pipe(
+            Stream.filter(client.isLive),
+            Stream.mapEffect((received) => {
+                const { instance, change } = received.event;
+                const listed = change._tag === 'exited' ? Effect.succeed(client.listed(instance)) : Effect.map(Effect.option(client.instances.get), Option.flatMap((rows) => rows.get(instance)));
+                return Effect.map(listed, (row) => ({ ...received, live: Option.getOrUndefined(row) }));
+            }),
         );
-        yield* server.deliver(stream, ({ event: { instance, sequence, at, change }, before: { applications, targets }, url, wasUnresponsive, notice }, state) => {
+        const observe = (before: NoticeState, { live, ...received }: Stream.Success<typeof events>) => {
+            const { instance, at, change } = received.event;
+            const prior = Option.getOrUndefined(HashMap.get(before.applications, instance));
+            const name = prior?.name ?? live?.name ?? live?.identifier;
+            const url = live?.url ?? prior?.url;
+            const unresponsive = prior?.unresponsive ?? Option.none();
+            const keep = (entry: Application) => HashMap.set(before.applications, instance, entry);
+            const applications = Change.matchOrElse(change, {
+                started: (row) => keep({ name: row.name ?? row.identifier ?? name, url: row.url ?? url, unresponsive }),
+                status: ({ status }) => keep({ name, url, unresponsive: status._tag === 'unresponsive' ? Option.orElse(unresponsive, () => Option.some(at)) : Option.none() }),
+                exited: ({ termination }) => termination.reportPending === true ? keep({ name, url, unresponsive: Option.none() }) : HashMap.remove(before.applications, instance),
+            }, () => before.applications);
+            const message = { application: name ?? instance, instance, change, unresponsiveSince: Change.isAnyOf(['status', 'reported', 'sampled'])(change) ? unresponsive : Option.none() };
+            return [{ ...before, applications }, [{ ...received, before, url, wasUnresponsive: Option.isSome(unresponsive), message }]] as const;
+        };
+        const identities = client.instances.changes.pipe(
+            Stream.map(({ running }) => running.map(Struct.pick(['instance', 'identifier', 'name', 'url']))),
+            Stream.prepend([[]]),
+            Stream.changes,
+        );
+        const attachments = Stream.zipLatest(Stream.changes(server.states(TargetState.Current)), identities);
+        const attach = ({ applications }: NoticeState, [targets, rows]: Stream.Success<typeof attachments>) => {
+            const known = rows.filter((row) => !HashMap.has(applications, row.instance) && targets.some((target) => target.isAttached(row)));
+            return { targets, applications: HashMap.setMany(applications, known.map(({ instance, name, identifier, url }) => [instance, { name: name ?? identifier, url, unresponsive: Option.none() }] as const)) };
+        };
+        const stream = Stream.merge(events, attachments).pipe(
+            Stream.mapAccum(
+                (): NoticeState => ({ applications: HashMap.empty(), targets: [] }),
+                (before, received) => 'event' in received ? observe(before, received) : [attach(before, received), []] as const,
+            ),
+            Stream.mapEffect(({ message, ...received }) => Effect.map(Effect.orDie(encodeNotice(message)), (notice) => ({ ...received, notice }))),
+        );
+        yield* server.deliver(stream, (received, state) => {
+            const { event: { instance, sequence, at, change }, watch, before: { applications, targets }, url, wasUnresponsive, notice } = received;
             const target = Context.get(state, TargetState.Current);
             const isTarget = HashSet.has(target.leased, instance);
             const current = Context.get(state, ApplicationInterface.Current);
-            const outline = Option.filter(current, (each) => each.instance === instance);
-            const isRead = (container: number) =>
-                Option.exists(
-                    Option.flatMap(outline, ({ containerReads }) => HashMap.get(containerReads, container)),
-                    (snapshot) => sequence <= snapshot.sequence,
-                );
-            const notify = ({ otherAgent = false, ...options }: { readonly key?: string; readonly state?: Context.Context<never>; readonly otherAgent?: boolean } = {}) =>
-                Option.some({ ...Struct.pick(options, ['state']), notice: { event: { ...notice, ...(otherAgent && { otherAgent }) }, ...Struct.pick(options, ['key']) } });
+            const outline = Option.filter(current, (each) => target.isTarget(instance) && each.instance === instance && Equal.equals(watch, Option.fromUndefinedOr(each.watch)));
+            const isRead = (container: number) => Option.exists(outline, (each) => each.hasRead(container, sequence));
+            const notify = ({ otherAgent = false, state: next = state, ...options }: { readonly key?: string; readonly state?: Context.Context<never>; readonly otherAgent?: boolean } = {}) => {
+                const selected = Context.get(next, TargetState.Current);
+                const originOf = (ref: number) => Option.map(Option.flatMap(outline, (each) => each.locator(ref)), (locator) => ({ _tag: 'element' as const, locator }));
+                const shown = references(change, Option.some(instance)).map(([, ref]) => ref);
+                return Option.some({ state: shown.length === 0 ? next : Context.add(next, TargetState.Current, selected.issue(instance, shown, { watch, originOf })), notice: { event: { ...notice, ...(otherAgent && { otherAgent }) }, ...options } });
+            };
             const whenUnresponsive = () => (wasUnresponsive ? notify() : Option.none());
             const changed = Change.matchOrElse(
                 {
@@ -91,7 +88,7 @@ const notices = Layer.effectDiscard(
                         const facts = [_tag, DateTime.formatIso(at), ...Array.fromNullishOr(front)];
                         const next = Option.match(outline, { onNone: () => state, onSome: (read) => Context.add(state, ApplicationInterface.Current, Option.some(read.close({ sequence, ref: container, facts }))) });
                         const isShown = (isDialog(kind) || (isTarget && (InterfaceOutline.Kinds.isWindow(kind) || front !== undefined))) && !isRead(container);
-                        const drivesFront = ({ leases }: TargetState) => leases.some((each) => applications.pipe(HashMap.get(each.instance), Option.flatMap(Struct.get('name')), Option.contains(front)));
+                        const drivesFront = ({ leases }: TargetState) => leases.some((each) => Option.exists(HashMap.get(applications, each.instance), ({ name }) => name === front));
                         const otherAgent = front !== undefined && Array.countBy(targets, drivesFront) > (drivesFront(target) ? 1 : 0);
                         return isShown ? notify({ state: next, otherAgent }) : Option.some({ state: next });
                     },
@@ -109,15 +106,15 @@ const notices = Layer.effectDiscard(
                         const { images } = Context.get(state, ShownImages.Current);
                         const next = state.pipe(
                             Context.add(TargetState.Current, target.removeInstances([instance])),
-                            Context.add(ApplicationInterface.Current, Option.isSome(outline) ? Option.none() : current),
+                            Context.add(ApplicationInterface.Current, Option.filter(current, (each) => each.instance !== instance)),
                             Context.add(ShownImages.Current, new ShownImages({ images: images.filter((each) => each.instance !== instance) })),
                         );
-                        return isExpected ? Option.some({ state: next }) : notify({ state: next, key: instance, otherAgent: !isQuitting && targets.some((each) => each.hasLease('quitting', instance)) });
+                        return isExpected ? Option.some({ state: next }) : notify({ state: next, ...(!isPending && { key: instance }), otherAgent: !isQuitting && targets.some((each) => each.hasLease('quitting', instance)) });
                     },
                 },
                 () => Option.none(),
             );
-            return target.isAttached({ instance, url }) ? changed(change) : Option.none();
+            return client.isLive(received) && target.isAttached({ instance, url }) ? changed(change) : Option.none();
         });
     }),
 );

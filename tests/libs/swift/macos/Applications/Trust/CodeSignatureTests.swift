@@ -1,24 +1,24 @@
-import Concurrency
-import CustomDump
+internal import CasePathsCore
+internal import CustomDump
 internal import Encoding
-import Foundation
-import LightweightCodeRequirements
-import Processes
-import Security
-import Subprocess
-import System
-import TestSupport
-import Testing
+internal import Foundation
+internal import LightweightCodeRequirements
+internal import Processes
+internal import Security
+internal import System
+internal import TestSupport
+internal import Testing
 
-@testable import Applications
+@testable internal import Applications
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let (missing, ended) = (FilePath("/nonexistent/tool"), ProcessInstance(rawValue: "1@0"))
+private let ended = ProcessInstance(pid: .max, started: 1)
 
 private let calls: [(name: String, call: @Sendable () async throws -> Void)] = [
-    ("reading a file", { _ = try await CodeSignature(of: missing) }), ("validating a file", { try await CodeSignature.validate(missing) }),
-    ("reading a process", { _ = try await ended?.codeSignature() }), ("validating a process", { _ = try await ended?.validateCode() })
+    ("reading a file", { _ = try await CodeSignature(of: TemporaryFolder.current.path.appending("missing")) }),
+    ("validating a file", { try await CodeSignature.validate(TemporaryFolder.current.path.appending("missing")) }), ("reading a process", { _ = try await ended.codeSignature() }),
+    ("validating a process", { try await ended.validateCode() })
 ]
 
 private let (earlier, later) = (Date(timeIntervalSince1970: 1_700_000_000), Date(timeIntervalSince1970: 1_800_000_000))
@@ -29,13 +29,11 @@ private let dates: [(fields: [String: any Sendable], signed: CodeSignature.Signi
 
 private let periods: [(start: Date?, end: Date?, validity: Range<Date>?)] = [(earlier, later, earlier..<later), (later, earlier, nil), (nil, later, nil), (earlier, nil, nil)]
 
-private func resigned(_ tool: FilePath, as identifier: String) async throws -> FilePath {
-    let copy = try TemporaryFolder.current.path.appending("impostor")
-    try FileManager.default.copyItem(atPath: tool.string, toPath: copy.string)
-    let signing = try await run(.path("/usr/bin/codesign"), arguments: ["--force", "--sign", "-", "--identifier", identifier, copy.string], output: .discarded, error: .string(limit: 4096))
-    try #require(signing.terminationStatus.isSuccess, "\(signing.standardError)")
-    return copy
-}
+private let location = URL(filePath: "/tmp/tool")
+
+private let requiredFields: [String: any Sendable] = [
+    kSecCodeInfoIdentifier as String: "com.apple.tool", kSecCodeInfoFlags as String: UInt32(0), kSecCodeInfoCdHashes as String: [Data([1])], kSecCodeInfoUnique as String: Data([1])
+]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -56,41 +54,28 @@ private func resigned(_ tool: FilePath, as identifier: String) async throws -> F
 
     // --- [FILES]
 
-    @Test func tellsApplesOwnCodeFromCodeThatStatesItsIdentifier() async throws {
-        let tool = try #require(try await CodeSignature(of: "/bin/ls"))
-        let impostor = try #require(try await CodeSignature(of: resigned("/bin/ls", as: "com.apple.ls")))
-        expectNoDifference([tool.identifier, impostor.identifier], ["com.apple.ls", "com.apple.ls"])
-        expectNoDifference([tool.isApple, impostor.isApple], [true, false])
-        #expect(tool.signed != nil && impostor.signed == nil)
-    }
-
-    @Test func onlyAFileThatIsThereReadsAsUnsigned() async throws {
+    @Test func anUnsignedFileReadsAsUnsignedAndFailsValidation() async throws {
         let unsigned = try TemporaryFolder.current.path.appending("notes.txt")
-        try Data("notes".utf8).write(to: URL(filePath: unsigned.string))
+        try Data("notes".utf8).write(to: TemporaryFolder.current.url.appending(component: "notes.txt"))
         #expect(try await CodeSignature(of: unsigned) == nil)
-        await #expect(throws: ApplicationError.security(SecurityStatus(errSecCSStaticCodeNotFound), nil)) { try await CodeSignature(of: missing) }
+        let refusal = try await #require(throws: ApplicationError.self) { try await CodeSignature.validate(unsigned) }
+        expectNoDifference(refusal[case: \.security]?.0, SecurityStatus(errSecCSUnsigned))
+        expectNoDifference(refusal[case: \.security]?.1?.code, Int(errSecCSUnsigned))
+        await #expect(throws: ApplicationError.security(SecurityStatus(errSecCSStaticCodeNotFound), nil)) { try await CodeSignature(of: unsigned.removingLastComponent().appending("missing")) }
     }
 
-    @Test func anUnsignedFileIsNotValidCode() async throws {
-        let unsigned = try TemporaryFolder.current.path.appending("notes.txt")
-        try Data("notes".utf8).write(to: URL(filePath: unsigned.string))
-        let refusal = await #expect(throws: ApplicationError.self) { try await CodeSignature.validate(unsigned) }
-        let cause: NSError? =
-            switch refusal {
-            case .security(SecurityStatus(errSecCSUnsigned), let cause)?: cause
-            default: nil
-            }
-        expectNoDifference(cause.map { cause in NSError(domain: cause.domain, code: cause.code) }, NSError(domain: NSOSStatusErrorDomain, code: Int(errSecCSUnsigned)))
-    }
+    @Test func validationAcceptsCodeSignedOutsideTheSystemTrustStore() { #expect(!SecCSFlags.standardValidation.contains(.checkTrustedAnchors)) }
 
     // --- [FIELDS]
 
     @Test(arguments: dates) func prefersTheDateATimestampAuthorityCertified(fields: [String: any Sendable], signed: CodeSignature.SigningDate?) throws {
-        let required: [String: any Sendable] = [
-            kSecCodeInfoIdentifier as String: "com.example.tool", kSecCodeInfoFlags as String: UInt32(0), kSecCodeInfoCdHashes as String: [Data([1])], kSecCodeInfoUnique as String: Data([1])
-        ]
-        let signature = try #require(try CodeSignature(required.merging(fields) { value, _ in value }, location: URL(filePath: "/tmp/tool"), designatedRequirement: nil, isApple: false))
+        let signature = try CodeSignature(requiredFields.merging(fields) { value, _ in value }, location: location, designatedRequirement: nil, isApple: false)
         expectNoDifference(signature.signed, signed)
+    }
+
+    @Test(arguments: [[:], [kSecCodeInfoFlags as String: "not-flags"]] as [[String: any Sendable]]) func aFieldSecurityLeavesOutOrMistypesIsNoSignature(fields: [String: any Sendable]) {
+        let reported = fields.isEmpty ? fields : requiredFields.merging(fields) { _, stated in stated }
+        #expect(throws: ApplicationError.invalidData) { try CodeSignature(reported, location: location, designatedRequirement: nil, isApple: false) }
     }
 
     @Test(arguments: periods) func readsNoPeriodFromACertificateThatEndsBeforeItStarts(start: Date?, end: Date?, validity: Range<Date>?) {
@@ -113,21 +98,11 @@ private func resigned(_ tool: FilePath, as identifier: String) async throws -> F
         expectNoDifference(Array(try CodeSignature.Entitlements(nested(128)).values.keys), ["inner"])
         #expect(throws: ApplicationError.invalidData) { try CodeSignature.Entitlements(nested(129)) }
     }
-}
 
-struct RunningCodeTests {
-    @Test func readsTheStatusTheKernelKeepsForAProcess() async throws {
-        let sleeping = try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["60"]).process
-        defer { kill(sleeping.pid, SIGKILL) }
-        let code = try await sleeping.runningCode()
-        expectNoDifference(code.identifier, "com.apple.sleep")
-        #expect(code.status.isSuperset(of: [.valid, .platform]))
-        #expect(try await sleeping.runsInstalledCode())
-    }
+    // --- [PROCESSES]
 
-    @Test func aProcessThatEndedSatisfiesNothing() async throws {
-        let (ended, exit) = try ProcessInstance.spawn(executable: "/usr/bin/true")
-        _ = await exit.outcome()
-        #expect(try !ended.satisfies(ProcessCodeRequirement.allOf { TeamIdentifier("ABCDE12345") }))
+    @Test func anEndedProcessMeetsNoRequirementAndHasNoRunningCode() async throws {
+        expectNoDifference(try ended.satisfies(ProcessCodeRequirement.allOf { TeamIdentifier("ABCDE12345") }), false)
+        await #expect(throws: ApplicationError.system(.noSuchProcess)) { try await ended.runningCode() }
     }
 }

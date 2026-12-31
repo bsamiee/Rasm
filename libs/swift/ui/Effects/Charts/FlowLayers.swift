@@ -64,35 +64,38 @@ public import VectorLayout
 }
 
 extension FlowField {
-    private func axes(on frame: ChartFrame, over area: CGRect) -> SIMD2<Double> {
-        let right: Double = Double(area.width) / (frame.across.highest - frame.across.lowest)
-        let down: Double = Double(area.height) / (frame.up.lowest - frame.up.highest)
+    private func axes(on frame: ChartFrame, over size: CGSize) -> SIMD2<Double> {
+        let right = Double(size.width) / (frame.across.highest - frame.across.lowest)
+        let down = Double(size.height) / (frame.up.lowest - frame.up.highest)
         return SIMD2(right, second == .up ? down : -down) / max(abs(right), abs(down))
     }
 
-    fileprivate func record(_ stated: chart_flow, on frame: ChartFrame, over area: CGRect, pixel: Double) throws(RenderingError) -> chart_flow {
+    fileprivate func record(_ stated: chart_flow, on frame: ChartFrame, over size: CGSize) throws(RenderingError) -> chart_flow {
         let extent = SIMD2(vectors.across.upperBound - vectors.across.lowerBound, vectors.up.upperBound - vectors.up.lowerBound)
-        let isStraight = frame.layout == .rectangular && frame.across.scale.transfer == .linear && frame.up.scale.transfer == .linear
+        let isStraight = frame.layout == .rectangular && [frame.across.scale, frame.up.scale].allSatisfy { scale in
+            scale.transfer == .linear && scale.period == 0 && shading_value_scale_axis(scale).z == 0.5 && scale.lowest != scale.highest
+        }
         try RenderingError.require(vectors.columns == nil && isStraight && extent.min() > 0, .parameters)
         let (isFalling, rise): (Bool, Double) = (vectors.rows == .falling, frame.up.highest - frame.up.lowest)
         let texels: SIMD2<Double> = SIMD2(Double(vectors.texture.width), Double(vectors.texture.height)) / extent
         let above: Double = isFalling ? vectors.up.upperBound - frame.up.highest : frame.up.highest - vectors.up.lowerBound
         let start: SIMD2<Double> = SIMD2(frame.across.lowest - vectors.across.lowerBound, above) * texels
         let way: SIMD2<Double> = SIMD2(frame.across.highest - frame.across.lowest, isFalling ? rise : -rise) * texels
-        let step: SIMD2<Double> = way * pixel / SIMD2(Double(area.width), Double(area.height))
         var record = stated
-        (record.corner, record.step) = (SIMD2<Float>(start), SIMD2<Float>(step))
-        (record.axes, record.direction) = (SIMD2<Float>(axes(on: frame, over: area)), direction)
+        (record.corner, record.step) = (SIMD2<Float>(start), SIMD2<Float>(way / SIMD2(Double(size.width), Double(size.height))))
+        (record.axes, record.direction) = (SIMD2<Float>(axes(on: frame, over: size)), direction)
+        try RenderingError.require([record.step.x, record.step.y, record.axes.x, record.axes.y].allSatisfy(\.isNormal), .parameters)
         return record.held
     }
 
     fileprivate func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
-        let ways = axes(on: pointer.frame, over: pointer.area)
+        let ways = axes(on: pointer.frame, over: pointer.area.size)
         return try await vectors.texel(by: pointer).flatMap { cell, lattice, held in
             let vector = SIMD2(Double(held.x), Double(held.y))
             let length = (vector * vector).sum().squareRoot()
+            let (angle, period) = (atan2(vector.x * ways.x, -vector.y * ways.y), direction == .axis ? Double.pi : 2 * Double.pi)
             var hit = lattice.hit(in: cell, rows: 1, value: length, on: pointer.frame)
-            hit.turn = length > 0 ? .radians(atan2(vector.x * ways.x, -vector.y * ways.y)) : nil
+            hit.turn = length > 0 ? .radians(angle < 0 ? angle + period : angle.truncatingRemainder(dividingBy: period)) : nil
             return length.isFinite ? hit : nil
         }
     }
@@ -101,7 +104,7 @@ extension FlowField {
         _ results: [chart_flow_role: Pass.Plan.Resource], by drawing: chart_flow_drawing, reading given: [chart_flow_role: Pass.Plan.Resource?] = [:], over size: SIMD2<Int>
     ) -> Pass.Plan {
         Pass.Plan(
-            unsafe chart_flow_plan, drawing, size: size, reading: given.merging([.vectors: .texture(vectors.texture)]) { given, _ in given }, writing: results, library: .bundle(EffectLibrary.bundle))
+            unsafe chart_flow_plan, drawing, size: size, reading: given.merging([.vectors: .texture(vectors.texture)]) { given, _ in given }, writing: results, library: EffectLibrary.planLibrary)
     }
 
     fileprivate func drawing(_ flow: chart_flow, trails: chart_trails = chart_trails()) -> chart_flow_drawing {
@@ -111,13 +114,20 @@ extension FlowField {
     fileprivate func buffers(
         _ roles: [chart_flow_role], by drawing: chart_flow_drawing, reading given: [chart_flow_role: Pass.Plan.Resource?] = [:], over size: SIMD2<Int>, graph: inout PassGraph
     ) throws(RenderingError) -> [any MTLBuffer] {
+        try RenderingError.require(drawing.places(over: size) > 0, .parameters)
         let made = try roles.map { role throws(RenderingError) in try graph.buffer(of: UInt8.self, count: drawing.size(width: Float(size.x), height: Float(size.y), of: role), label: "Chart.Flow") }
         try graph.encode(traced(Dictionary(uniqueKeysWithValues: zip(roles, made.map { buffer in Pass.Plan.Resource.buffer(buffer) })), by: drawing, reading: given, over: size))
         return made
     }
 }
 
+extension chart_flow_drawing {
+    fileprivate func places(over size: SIMD2<Int>) -> Int { self.size(width: Float(size.x), height: Float(size.y), of: .arrows) / MemoryLayout<chart_arrow>.stride }
+}
+
 extension StreakLayer {
+    public var authoredColors: [EffectColor] { colors.authoredColors }
+
     private func stated(pixel: Double) -> chart_flow {
         chart_flow().with { flow in
             (flow.length, flow.grain, flow.spacing, flow.steps) = (Float(length / pixel), Float(grain / pixel), 1, UInt32(clamping: steps))
@@ -125,12 +135,12 @@ extension StreakLayer {
         }
     }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { stated(pixel: Double(frame.context.pixelLength)).refusals + colors.refusals }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { stated(pixel: Double(frame.pixelSize.width)).refusals + colors.refusals }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? { try await field.hit(by: pointer) }
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        let flow = try field.record(stated(pixel: page.pixel), on: page.frame, over: page.area, pixel: page.pixel)
+        let flow = try field.record(stated(pixel: Double(page.pixelSize.width)), on: page.frame, over: CGSize(width: page.target.width, height: page.target.height))
         let streaks = try graph.effectTexture(like: page.target, format: .rgba32Float, label: "Chart.Streaks")
         let traced = field.traced([.streaks: .texture(streaks)], by: field.drawing(flow), over: SIMD2(streaks.width, streaks.height))
         return [.plan(traced)] + (try page.scaled(streaks, colors: colors, lit: (streaks, SIMD2(tones.lowerBound, tones.upperBound)), graph: &graph))
@@ -138,21 +148,23 @@ extension StreakLayer {
 }
 
 extension ArrowLayer {
+    public var authoredColors: [EffectColor] { colors.authoredColors }
+
     private var stated: chart_flow {
         chart_flow().with { flow in (flow.spacing, flow.grain, flow.steps, flow.reference) = (Float(spacing), 1, 1, shading_value_scale(from: lengths.lowerBound, to: lengths.upperBound).strongest) }
     }
 
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { stated.refusals + shape.refusals + colors.scale.refusals }
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { stated.refusals + shape.refusals + colors.refusals }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? { try await field.hit(by: pointer) }
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let size = page.points
-        let flow = try field.record(stated, on: page.frame, over: page.area, pixel: 1)
-        let arrows = try field.buffers([.arrows], by: field.drawing(flow), over: size, graph: &graph)[0]
-        let places = flow.arrows(width: Float(size.x), height: Float(size.y))
+        let flow = try field.record(stated, on: page.frame, over: page.area.size)
+        let drawing = field.drawing(flow)
+        let arrows = try field.buffers([.arrows], by: drawing, over: size, graph: &graph)[0]
         func column(_ member: PartialKeyPath<chart_arrow>, lane: Int = 0) throws(RenderingError) -> ChartColumn {
-            try ChartColumn(arrows, member: member, lane: lane, count: Int(places.x) * Int(places.y))
+            try ChartColumn(arrows, member: member, lane: lane, count: drawing.places(over: size))
         }
         let speed = try column(\.length)
         let rows = ChartRows(
@@ -164,11 +176,13 @@ extension ArrowLayer {
 }
 
 extension TrailLayer {
+    public var authoredColors: [EffectColor] { colors.authoredColors + [density, thickness, strength].flatMap(\.authoredColors) }
+
     private var stated: (flow: chart_flow, trails: chart_trails) {
         let flow = chart_flow().with { flow in (flow.spacing, flow.grain, flow.steps, flow.seed, flow.reference) = (Float(spacing), 1, 1, seed, colors.scale.strongest) }
         let trails = chart_trails().with { trails in
             (trails.life, trails.tail, trails.stations) = (SIMD2(Float(life.lowerBound), Float(life.upperBound)), Float(tail), UInt32(clamping: stations))
-            (trails.pace, trails.time, trails.color.scale) = (Float(speed), Float(time.truncatingRemainder(dividingBy: 0x1p16)), colors.scale)
+            (trails.pace, trails.time, trails.color.scale) = (Float(speed), Float(time), colors.scale)
             (trails.density, trails.thickness, trails.strength, trails.fading) = (Float(density.value), Float(thickness.value), Float(strength.value), fading)
         }
         return (flow, trails)
@@ -176,7 +190,7 @@ extension TrailLayer {
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let (stated, fields) = (stated, [density, thickness, strength].compactMap(\.follows).flatMap(\.field.refusals))
-        let parts: [[RenderingError.Refusal]] = [stated.flow.refusals, stated.trails.refusals, fields, stroke.style.refusals, medium.refusals, paper.tooth.refusals]
+        let parts: [[RenderingError.Refusal]] = [stated.flow.refusals, stated.trails.refusals, fields, colors.refusals, stroke.style.refusals, medium.refusals, paper.tooth.refusals]
         return Array(parts.joined())
     }
 
@@ -185,23 +199,23 @@ extension TrailLayer {
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let (size, stated, frame) = (page.points, stated, page.frame)
         let ways = SIMD2(Double(page.area.width) / (frame.across.highest - frame.across.lowest), Double(page.area.height) / (frame.up.highest - frame.up.lowest))
-        let flow = try field.record(stated.flow, on: frame, over: page.area, pixel: 1)
-        let table = page.table(beside: [ChartChannel(.number(0), on: colors)])
+        let flow = try field.record(stated.flow, on: frame, over: page.area.size)
+        let table = try frame.table(beside: [ChartChannel(.number(0), on: colors)], in: page.context)
         let trails = stated.trails.with { trails in (trails.pace, trails.encoding, trails.color) = (Float(speed * max(abs(ways.x), abs(ways.y))), page.placement.encoding, table.channels[0]) }.held
-        let textures = EffectTextures(destination: field.vectors.texture, session: page.session)
-        let lying = EffectFrame(covering: field.vectors.texture).at(time)
+        let lying = EffectFrame(covering: field.vectors.texture, context: page.context).at(time)
         let masks: [chart_flow_role: Following?] = [.density: density.follows, .thickness: thickness.follows, .strength: strength.follows]
-        let followed = try masks.compactMapValues(\.self).mapValues { mask throws(RenderingError) -> Pass.Plan.Resource? in .texture(try graph.picture(of: mask, over: textures, in: lying)) }
-        let made = try field.buffers(
-            [.joints, .distances, .paths, .trails, .paints], by: field.drawing(flow, trails: trails), reading: followed.merging([.knots: table.knots]) { mask, _ in mask }, over: size, graph: &graph)
-        let places = flow.arrows(width: Float(size.x), height: Float(size.y))
+        let followed = try masks.compactMapValues(\.self).mapKeyedValues { role, mask throws(RenderingError) -> Pass.Plan.Resource? in
+            .texture(try graph.picture(of: mask, over: EffectTextures(destination: field.vectors.texture, session: page.session.instance(Int(role.rawValue))), in: lying))
+        }
+        let drawn = field.drawing(flow, trails: trails)
+        let made = try field.buffers([.joints, .distances, .paths, .trails, .paints], by: drawn, reading: followed.merging([.knots: table.knots]) { mask, _ in mask }, over: size, graph: &graph)
         let isOpen = fading > 0 || strength.value < 1 || strength.follows != nil || colors.knots(in: page.context).contains { knot in knot.value.w < 1 }
         let drawing = VectorRibbons(
             strokes: [VectorRibbons.Stroke(width: stroke.width, style: stroke.style, medium: medium)], painted: .buffer(made[4]),
             joined: VectorRibbons.Joined(paths: .buffer(made[2]), joints: .buffer(made[0]), distances: .buffer(made[1])), view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper),
-            heights: paper.heights, gathers: medium != nil || isOpen)
-        let grid = Pass.MeshGrid.threadgroups(MTLSize(width: Int(places.x) * Int(places.y), height: 1, depth: 1))
-        return [try drawing.pass([(ribbons: .buffer(made[3]), grid: grid)], into: page.target, label: "Chart.Trails", graph: &graph)]
+            heights: paper.heights, gathers: medium != nil || isOpen, hasHalos: false)
+        let grid = Pass.MeshGrid.threadgroups(MTLSize(width: drawn.places(over: size), height: 1, depth: 1))
+        return [try drawing.pass([VectorRibbons.Slice(ribbons: .buffer(made[3]), grid: grid)], into: page.target, label: "Chart.Trails", graph: &graph)]
     }
 }
 

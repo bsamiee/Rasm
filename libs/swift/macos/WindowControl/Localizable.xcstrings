@@ -56,6 +56,7 @@
     "Filter windows": {},
     "Flatten Tiles": {},
     "Focus Tile": {},
+    "Focus Window": {},
     "Full Screen": {},
     "Fullscreen": {},
     "Grid": {},
@@ -81,6 +82,7 @@
     "Move Switcher Selection": {},
     "Move Tile": {},
     "Move Window": {},
+    "Move Window to Space": {},
     "Move Window to Workspace": {},
     "Move to Display": {},
     "Move zone %lld": {},
@@ -139,6 +141,7 @@
     "URL": {},
     "Undo Window Move": {},
     "Undo Workspace Layout": {},
+    "Unminimize Window": {},
     "Unstash Window": {},
     "Use Reasonable Size": {},
     "Window actions": {},
@@ -153,6 +156,7 @@
     "Zone Actions": {},
     "Zone layout applied": {},
     "^[%lld result](inflect: true)": {},
-    "^[%lld window](inflect: true)": {}
+    "^[%lld window](inflect: true)": {},
+    "pt": {}
   }
 }

@@ -6,6 +6,7 @@ internal import Concurrency
 internal import Encoding
 internal import Files
 public import Foundation
+internal import MemberwiseInit
 internal import Synchronization
 internal import System
 public import UniformTypeIdentifiers
@@ -33,27 +34,23 @@ extension Installation {
     public enum SearchScope: Equatable, Sendable {
         case computer
         case directories([URL])
-    }
 
-    public struct SearchConfiguration: Equatable, Sendable {
-        public let includesRunningApplications: Bool
-        public let bufferCapacity: Int
-        public let fileEventLatency: Duration
-
-        public init(includesRunningApplications: Bool = true, bufferCapacity: Int = 1, fileEventLatency: Duration = .zero) {
-            self.includesRunningApplications = includesRunningApplications
-            self.bufferCapacity = max(1, bufferCapacity)
-            self.fileEventLatency = max(.zero, fileEventLatency)
+        fileprivate var roots: [URL] {
+            switch self {
+            case .computer: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)
+            case .directories(let directories): directories
+            }
         }
     }
+
+    @MemberwiseInit(.public) public struct SearchConfiguration: Equatable, Sendable {
+        public var includesRunningApplications = true
+        public var bufferCapacity = 1
+        public var fileEventLatency: Duration = .zero
+    }
 }
 
-private struct Held: Sendable {
-    let stamp: (directory: Duration, information: Duration)
-    let installation: Installation
-}
-
-private let catalog = Mutex<[URL: Held]>([:])
+private let catalog = Mutex<[URL: Installation]>([:])
 
 private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
     static var name: Notification.Name { .NSMetadataQueryDidUpdate }
@@ -61,83 +58,46 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
     static func makeMessage(_: Notification) -> Self? { Self() }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+@MainActor private final class ApplicationQuery {
+    let changes: AsyncStream<Void>
+    private let name: String?
+    private let includesRunning: Bool
+    private let query = NSMetadataQuery()
+    private let observations: [NotificationCenter.ObservationToken]
+    private var failures: [Installation.Listing.Unreadable] = []
 
-extension Installation {
-    @MainActor public static func search(named name: String? = nil, in scope: SearchScope = .computer, configuration: SearchConfiguration = .init()) -> some AsyncSequence<Listing, Never> & Sendable {
-        let bufferCapacity = configuration.bufferCapacity
-        let (listings, continuation) = AsyncStream<Listing>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
-        let following = Task { @MainActor in
-            let (searchScopes, roots): ([URL], [URL]) =
-                switch scope {
-                case .computer: ([], FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask))
-                case .directories(let directories): (directories, directories)
-                }
-            let query = NSMetadataQuery()
-            let applications = NSPredicate(format: "%K == %@", NSMetadataItemContentTypeKey, UTType.applicationBundle.identifier)
-            let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
-            let indexing = NotificationCenter.default.addObserver(of: query, for: DidUpdateMessage<NSMetadataQuery>.self) { _ in changed.yield() }
-            let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in
-                func membership(_ applications: [NSRunningApplication]?) -> Set<URL> { Set((applications ?? []).lazy.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)) }
-                _ = configuration.includesRunningApplications && membership(change.oldValue) != membership(change.newValue) ? changed.yield() : nil
-            }
-            var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: bufferCapacity).makeAsyncIterator()
-            let named = name.map { name in NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name) }
-            query.predicate = named.map { named in NSCompoundPredicate(andPredicateWithSubpredicates: [applications, named]) } ?? applications
-            query.searchScopes = searchScopes
-            query.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemDisplayNameKey, ascending: true)]
-            query.operationQueue = .main
-            let started: Bool? = scope == .directories([]) ? nil : query.start()
-            let files = FileEvent.events(of: roots, latency: configuration.fileEventLatency)
-            defer {
-                observation.invalidate()
-                NotificationCenter.default.removeObserver(indexing)
-                changed.finish()
-                files.cancel()
-                (started == true ? query.stop : nil)?()
-                continuation.finish()
-            }
-            _ = await started == true ? gathering.next(isolation: #isolation) : nil
-            let initialFailures: [Listing.Unreadable] = started == false ? [Listing.Unreadable(url: nil, failure: .refused)] : []
-            let deliveries = merge(
-                changes.map { _ in (filesChanged: false, failures: [Listing.Unreadable]()) },
-                files.results().compactMap { change -> (filesChanged: Bool, failures: [Listing.Unreadable])? in
-                    switch change {
-                    case .success(let batch)
-                    where batch.needsRescan
-                        || batch.events.contains(where: { event in
-                            event.url == infoPlist(in: event.url.deletingLastPathComponent().deletingLastPathComponent())
-                                || event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
-                        }):
-                        (true, [])
-                    case .success: nil
-                    case .failure(let failure): (true, [Listing.Unreadable(url: nil, failure: ApplicationError.file(failure))])
-                    }
-                })
-            let initial = roots.isEmpty ? [(filesChanged: true, failures: [Listing.Unreadable]())] : []
-            let unread: [Result<URL, Listing.Unreadable>]? = nil
-            _ = await chain(initial.async, deliveries).reduce(into: unread) { @MainActor @Sendable held, change in
-                held = change.filesChanged ? await applicationsOnDisk(in: roots) : held
-                switch held {
-                case let disk?:
-                    let indexed = started == true ? indexedApplications(in: query) : []
-                    let running: [URL] = (configuration.includesRunningApplications ? RunningApplication.listed : []).filter { application in
-                        !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil
-                    }.compactMap(\.bundleURL)
-                    let listing = await read(indexed + disk.compactMap { $0[case: \.success] } + running)
-                    continuation.yield(
-                        Listing(
-                            installations: listing.installations.filter { installation in name.map(installation.isNamed) ?? true },
-                            unreadable: initialFailures + change.failures + disk.compactMap { $0[case: \.failure] } + listing.unreadable))
-                case nil: ()
-                }
-            }
-        }
-        continuation.onTermination = { _ in following.cancel() }
-        return listings.removeDuplicates()
+    init(named name: String?, in scope: Installation.SearchScope, includingRunningApplications includesRunning: Bool) {
+        (self.name, self.includesRunning) = (name, includesRunning)
+        let applications = NSPredicate(format: "%K == %@", NSMetadataItemContentTypeKey, UTType.applicationBundle.identifier)
+        let named = name.map { name in NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name) }
+        query.predicate = named.map { named in NSCompoundPredicate(andPredicateWithSubpredicates: [applications, named]) } ?? applications
+        query.searchScopes = scope == .computer ? [] : scope.roots
+        query.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemDisplayNameKey, ascending: true)]
+        query.valueListAttributes = [NSMetadataItemPathKey]
+        query.operationQueue = .main
+        let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.changes = changes
+        observations = [
+            NotificationCenter.default.addObserver(of: query, for: .didFinishGathering) { _ in changed.yield() },
+            NotificationCenter.default.addObserver(of: query, for: DidUpdateMessage<NSMetadataQuery>.self) { _ in changed.yield() }
+        ]
+        failures = scope == .directories([]) || query.start() ? [] : [.init(url: nil, failure: .refused)]
     }
 
-    @MainActor private static func indexedApplications(in query: NSMetadataQuery) -> [URL] {
+    isolated deinit {
+        observations.forEach(NotificationCenter.default.removeObserver)
+        query.stop()
+    }
+
+    var isGathering: Bool { query.isGathering }
+
+    var running: [URL] {
+        (includesRunning ? RunningApplication.listed : []).filter { application in
+            !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil
+        }.compactMap(\.bundleURL)
+    }
+
+    private var indexed: [URL] {
         query.disableUpdates()
         defer { query.enableUpdates() }
         return (0..<query.resultCount).compactMap { index in
@@ -145,33 +105,94 @@ extension Installation {
         }
     }
 
+    func gather() async { _ = await chain([()].async, changes).first { @MainActor _ in !self.isGathering } }
+
+    func listing(with disk: [Result<URL, Installation.Listing.Unreadable>], reporting failure: Installation.Listing.Unreadable? = nil) async throws(ApplicationError) -> Installation.Listing {
+        failures += [failure].compactMap(\.self)
+        let found = try await Installation.read(indexed + disk.compactMap { $0[case: \.success] } + running).listing
+        let listing = Installation.Listing(installations: found.installations, unreadable: failures + disk.compactMap { $0[case: \.failure] } + found.unreadable)
+        return name.map { name in listing.filter { installation in installation.isNamed(name) } } ?? listing
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Installation {
+
+    // --- [SEARCH]
+
+    @MainActor public static func listing(named name: String? = nil, in scope: SearchScope = .computer, includingRunningApplications: Bool = true) async throws(ApplicationError) -> Listing {
+        let query = ApplicationQuery(named: name, in: scope, includingRunningApplications: includingRunningApplications)
+        async let disk = applicationsOnDisk(in: scope.roots)
+        await query.gather()
+        return try await query.listing(with: disk)
+    }
+
+    @MainActor public static func search(named name: String? = nil, in scope: SearchScope = .computer, configuration: SearchConfiguration = .init()) -> some AsyncSequence<Listing, Never> & Sendable {
+        let (listings, continuation) = AsyncStream<Listing>.makeStream(bufferingPolicy: .bufferingNewest(max(1, configuration.bufferCapacity)))
+        let following = Task { @MainActor in
+            let query = ApplicationQuery(named: name, in: scope, includingRunningApplications: configuration.includesRunningApplications)
+            let roots = scope.roots
+            let watchers = roots.isEmpty ? [] : [FileEvent.events(of: roots, latency: max(.zero, configuration.fileEventLatency))]
+            defer {
+                watchers.forEach { watcher in watcher.cancel() }
+                continuation.finish()
+            }
+            let index = chain([()].async, query.changes).map { _ -> (rescans: Bool, failure: Listing.Unreadable?) in (false, nil) }
+            let launches = RunningApplication.listingChanges().readings { @MainActor in Set(query.running) }.map { _ -> (rescans: Bool, failure: Listing.Unreadable?) in (false, nil) }
+            let files = watchers.async.flatMap { watcher in watcher.results() }.compactMap { change -> (rescans: Bool, failure: Listing.Unreadable?)? in
+                switch change {
+                case .success(let batch): batch.needsRescan || batch.events.contains(where: \.changesApplications) ? (true, nil) : nil
+                case .failure(let failure): (true, Listing.Unreadable(url: nil, failure: .file(failure)))
+                }
+            }
+            var disk: [Result<URL, Listing.Unreadable>]? = roots.isEmpty ? [] : nil
+            var isObserved = true
+            try? await merge(index, launches, files).forEach { change async throws(ApplicationError) in
+                isObserved = isObserved && change.failure == nil
+                disk = await change.rescans || !isObserved ? applicationsOnDisk(in: roots) : disk
+                switch disk {
+                case let disk? where !query.isGathering: continuation.yield(try await query.listing(with: disk, reporting: change.failure))
+                default: ()
+                }
+            }
+        }
+        continuation.onTermination = { _ in following.cancel() }
+        return listings.removeDuplicates { earlier, later in !Task.isCancelled && earlier == later }.prefix { _ in !Task.isCancelled }
+    }
+
     @concurrent static func applicationsOnDisk(in roots: [URL]) async -> [Result<URL, Listing.Unreadable>] {
-        roots.flatMap { root -> [Result<URL, Listing.Unreadable>] in
-            let keys: Set<URLResourceKey> = [.contentTypeKey]
-            let refused = Mutex<[Listing.Unreadable]>([])
-            let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
-                refused.withLock { failures in failures.append(Listing.Unreadable(url: url, failure: ApplicationError(error))) }
+        roots.flatMap { root in
+            var refused: [Result<URL, Listing.Unreadable>] = []
+            let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
+                refused.append(.failure(Listing.Unreadable(url: url, failure: ApplicationError(error))))
                 return true
             }
-            let found: [Result<URL, Listing.Unreadable>]? = entries.map { entries in
-                Array(
-                    entries.lazy.prefix { _ in !Task.isCancelled }.compactMap { entry -> Result<URL, Listing.Unreadable>? in
-                        (entry as? URL).flatMap { candidate in
-                            switch Result(catching: { try candidate.resourceValues(forKeys: keys).contentType }) {
-                            case .success(let type) where type?.conforms(to: .applicationBundle) == true: .success(candidate)
-                            case .success: nil
-                            case .failure(let error): .failure(Listing.Unreadable(url: candidate, failure: ApplicationError(error)))
-                            }
-                        }
-                    })
-            }
-            return (found ?? [.failure(Listing.Unreadable(url: root, failure: .refused))]) + refused.withLock(\.self).map(Result.failure)
+            let bundles = entries?.lazy.prefix { _ in !Task.isCancelled }.compactMap { entry in entry as? URL }.filter { $0.pathExtension == UTType.applicationBundle.preferredFilenameExtension }
+            let found: [Result<URL, Listing.Unreadable>] = bundles.map { bundles in bundles.map(Result.success) } ?? [.failure(Listing.Unreadable(url: root, failure: .refused))]
+            return found + refused
         }
     }
 
-    public static func copies(ofBundleIdentifier identifier: String) async -> Listing { await read(NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier)) }
+    // --- [HANDLERS]
 
-    public static func opening(_ contentType: UTType) async -> Listing { await read(NSWorkspace.shared.urlsForApplications(toOpen: contentType)) }
+    public static func copies(ofBundleIdentifier identifier: String) async throws(ApplicationError) -> Listing {
+        try await read(NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier)).listing
+    }
+
+    public static func opening(_ contentType: UTType) async throws(ApplicationError) -> Openers {
+        try await openers(preferring: NSWorkspace.shared.urlForApplication(toOpen: contentType), among: NSWorkspace.shared.urlsForApplications(toOpen: contentType))
+    }
+
+    public static func opening(_ document: URL) async throws(ApplicationError) -> Openers {
+        try await blocking { () throws(ApplicationError) in try requireReachable([document]) }
+        return try await openers(preferring: NSWorkspace.shared.urlForApplication(toOpen: document), among: NSWorkspace.shared.urlsForApplications(toOpen: document))
+    }
+
+    private static func openers(preferring preferred: URL?, among suitable: [URL]) async throws(ApplicationError) -> Openers {
+        let (listing, resolved) = try await read([preferred].compactMap(\.self) + suitable)
+        return Openers(defaultURL: preferred.map { url in resolved.first?[case: \.success] ?? url }, listing: listing)
+    }
 
     public func makeDefault(for contentType: UTType) async throws(ApplicationError) {
         try await ApplicationError.catching { try await NSWorkspace.shared.setDefaultApplication(at: url, toOpen: contentType) }
@@ -181,35 +202,34 @@ extension Installation {
         try await ApplicationError.catching { try await NSWorkspace.shared.setDefaultApplication(at: url, toOpenURLsWithScheme: scheme) }
     }
 
-    public static func opening(_ document: URL) async throws(ApplicationError) -> Openers {
-        _ = try document.isFileURL ? ApplicationError.catching { try document.checkResourceIsReachable() } : true
-        let preferred = NSWorkspace.shared.urlForApplication(toOpen: document)
-        let defaultURL = preferred.map { url in (try? resolvedBundle(url)) ?? url }
-        let listing = await read([preferred].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
-        return Openers(defaultURL: defaultURL, listing: listing)
-    }
-
-    @concurrent private static func read(_ candidates: [URL]) async -> Listing {
-        let resolved: [Result<URL, Listing.Unreadable>] = candidates.uniqued().map { candidate in
-            Result { () throws(ApplicationError) in try resolvedBundle(candidate) }.mapError { failure in Listing.Unreadable(url: candidate, failure: failure) }
+    @concurrent fileprivate static func read(_ candidates: [URL]) async throws(ApplicationError) -> (listing: Listing, resolved: [Result<URL, Listing.Unreadable>]) {
+        @Sendable func reading<Value: Sendable>(_ url: URL, _ read: @Sendable () throws(ApplicationError) -> Value) async -> Result<Value, Listing.Unreadable> {
+            await Result { () async throws(ApplicationError) in try await blocking(read) }.mapError { failure in Listing.Unreadable(url: url, failure: failure) }
         }
+        let resolved = await Array(candidates.uniqued()).concurrentMap { candidate in await reading(candidate) { () throws(ApplicationError) in try resolvedBundle(candidate) } }
         let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
         let kept = catalog.withLock(\.self)
         let reads = await bundles.concurrentMap { bundle in
-            Result { () throws(ApplicationError) -> Held? in
-                let stamp = try ApplicationError.catching { try bundle.ifPresent { try (Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)) } }
-                return switch (stamp, kept[bundle]) {
-                case (nil, _): nil
-                case (let stamp?, let cached?) where cached.stamp == stamp: cached
-                case (let stamp?, _): Held(stamp: stamp, installation: try Installation(resolvedDirectory: bundle))
-                }
-            }.mapError { failure in Listing.Unreadable(url: bundle, failure: failure) }
+            await reading(bundle) { () throws(ApplicationError) in
+                let held = kept[bundle].flatMap { installation in installation.isCurrent ? installation : nil }
+                let isPresent = try ApplicationError.catching(bundle.status(), as: ApplicationError.file) != nil
+                return try held == nil && isPresent ? Self(resolvedDirectory: bundle) : held
+            }
         }
+        try ApplicationError.checkCancellation()
         let available = reads.compactMap { $0[case: \.success].flatMap(\.self) }
         catalog.withLock { held in
             bundles.forEach { bundle in held[bundle] = nil }
-            available.forEach { held[$0.installation.url] = $0 }
+            available.forEach { held[$0.url] = $0 }
         }
-        return Listing(installations: available.map(\.installation), unreadable: resolved.compactMap { $0[case: \.failure] } + reads.compactMap { $0[case: \.failure] })
+        return (Listing(installations: available, unreadable: resolved.compactMap { $0[case: \.failure] } + reads.compactMap { $0[case: \.failure] }), resolved)
+    }
+}
+
+extension FileEvent {
+    fileprivate var changesApplications: Bool {
+        let moves = !flags.isDisjoint(with: [.itemIsDir, .itemIsSymlink]) && !flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
+        let isExecutable = path.removingLastComponent().lastComponent == "MacOS"
+        return moves || isExecutable || path.extension.map(["app", "plist", "lproj", "strings", "loctable"].contains) == true
     }
 }

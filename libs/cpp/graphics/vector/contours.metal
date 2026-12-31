@@ -77,9 +77,11 @@ struct Field_cell {
 
     // --- [NUMBERS]
 
-    auto on_edge(const Cell_end end) const -> int { return facing[end.edge] * (end.number - numbering[end.edge]); }
+    auto starts() const -> int4 { return int4(from.xy, to.zw); }
 
-    auto numbered(const int edge, const int number) const -> Cell_end { return {edge, numbering[edge] + facing[edge] * number}; }
+    auto on_edge(const Cell_end end) const -> int { return numbering[end.edge] + facing[end.edge] * (end.number - starts()[end.edge]); }
+
+    auto numbered(const int edge, const int number) const -> Cell_end { return {edge, starts()[edge] + facing[edge] * (number - numbering[edge])}; }
 
     // --- [CROSSINGS]
 
@@ -87,6 +89,8 @@ struct Field_cell {
         const uint4 edges = uint4(number > low() && number <= high()) << uint4(0U, 1U, 2U, 3U);
         return edges.x | edges.y | edges.z | edges.w;
     }
+
+    auto crosses(const Cell_end end) const -> bool { return (crossed(end.number) >> uint(end.edge) & 1U) != 0U; }
 
     auto share(const Cell_end end, const Level_set levels) const -> float {
 #pragma METAL fp math_mode(safe)
@@ -218,20 +222,18 @@ struct Field_reader {
         const auto walked = [&] {
             const int4 passed(levels.passed(values.x), levels.passed(values.y), levels.passed(values.z), levels.passed(values.w));
             const int4 sides = int4(senses);
-            const int4 reached = metal::select(view.mirror - passed.yzzw, passed.yzzw, sides > 0);
-            const int4 steps = reached - int4(turns) * levels.count - passed.xywx;
+            const long4 reached = metal::select(long(view.mirror) - long4(passed.yzzw), long4(passed.yzzw), sides > 0);
+            const long4 steps = reached - long4(int4(turns)) * levels.count - long4(passed.xywx);
             const int second = sides.x;
-            const int third = second * sides.y;
-            const int fourth = third * sides.z;
+            const int fourth = second * sides.y * sides.z;
             const int last = fourth * sides.w;
-            const int right = passed.x + steps.x;
-            const int opposite = right + second * steps.y;
-            const int below = opposite - fourth * steps.z;
-            const int back = below - last * steps.w;
+            const long right = passed.x + steps.x;
+            const long opposite = right + second * steps.y;
+            const long below = opposite - fourth * steps.z;
+            const long4 to(right, opposite, below, below - last * steps.w);
             const int4 ways(1, second, fourth, last);
-            const int4 starts(passed.x, right, below, back);
-            const int4 numbering = metal::select(starts + passed.xywx + 1, starts - passed.xywx, ways > 0);
-            return Field_cell{values, risen - turns * view.period, senses, int4(passed.x, right, opposite, below), int4(right, opposite, below, back), ways, numbering};
+            const bool bounded = metal::all(metal::abs(to - long(passed.x)) <= long(cell_most_levels));
+            return bounded ? Field_cell{values, risen - turns * view.period, senses, int4(passed.x, int3(to.xyz)), int4(to), ways, passed.xywx + int4(ways < 0)} : Field_cell{};
         };
         const Field_cell made = open ? walked() : Field_cell{};
         return made.highest() - made.lowest() <= int(cell_most_levels) ? made : Field_cell{};
@@ -334,11 +336,12 @@ struct Field_reader {
         const auto met = [&](const Cell_end end, const bool ahead) -> uint {
             const auto passed = [&] {
                 const Field_cell neighbor = neighbors[uint(end.edge)];
+                const Cell_end opposite = neighbor.numbered(end.edge ^ 2, cell.on_edge(end));
                 const auto numbered = [&] {
-                    const Cell_piece beside = neighbor.piece(neighbor.numbered(end.edge ^ 2, cell.on_edge(end)), reader.levels);
+                    const Cell_piece beside = neighbor.piece(opposite, reader.levels);
                     return 2U * (firsts[reader.position(at + cells_beside[uint(end.edge)])] + uint(beside.place)) + uint(beside.leads != ahead);
                 };
-                return neighbor.highest() > neighbor.lowest() ? numbered() : uint(vector_none);
+                return neighbor.crosses(opposite) ? numbered() : uint(vector_none);
             };
             return end.inside() ? uint(vector_none) : passed();
         };
@@ -359,7 +362,7 @@ struct Field_reader {
                 const Cell_piece own = cell.piece(near, reader.levels);
                 own.leads || own.far.inside() ? stored(own) : void();
             };
-            (cell.crossed(near.number) >> uint(near.edge) & 1U) != 0U ? named() : void();
+            cell.crosses(near) ? named() : void();
         });
     };
     count > 0U && last > first ? traced() : void();

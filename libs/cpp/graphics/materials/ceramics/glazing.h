@@ -36,12 +36,12 @@ typedef struct SUBJECT(light) material_glaze {
     material_spots pinholes MEANING("Bubbles that broke as it set");
     material_fronts crawling MEANING("Bare patches the melt drew back from, over dust or grease, in one unit of dose");
     field_response flow PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Doublings of its flow by the heat it reached over its maturity, 0 where it heals level and smooth")
-        FOLLOWS(parameter_unit_kelvin, -600.0F, 600.0F);
+        FOLLOWS(parameter_unit_kelvin_difference, -600.0F, 600.0F);
     field_response staining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of their stain its crazes have taken by the years since the piece was laid, all of it where it holds no point")
         FOLLOWS(parameter_unit_year, 0.0F, 1000.0F);
     float maturity PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Heat it was mixed to heal level at") USUAL(1100.0F, 1600.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Peak of its own firing, 0 where it was fired once with its clay, at the heat each piece reached") USUAL(1100.0F, 1600.0F);
-    float spread PARAMETER(parameter_unit_kelvin, 0.0F, 200.0F, "Standard deviation of that heat between pieces") USUAL(0.0F, 30.0F);
+    float spread PARAMETER(parameter_unit_kelvin_difference, 0.0F, 200.0F, "Standard deviation of that heat between pieces") USUAL(0.0F, 30.0F);
     float reduction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that firing starved of air");
     float reoxidized PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Depth air turned back as the kiln cooled, which bleaches a copper red where it lies thin") USUAL(0.0F, 0.0003F);
     float stray PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the weight of its oxides between pieces") USUAL(0.0F, 0.3F);

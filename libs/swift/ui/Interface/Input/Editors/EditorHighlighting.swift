@@ -5,34 +5,53 @@ internal import Foundation
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor final class EditorHighlighting {
+    struct Damage {
+        var layout = RangeSet<Int>()
+        var ink = RangeSet<Int>()
+    }
+
     private struct Request: Hashable, Sendable {
         let version: EditorDocumentVersion
         let provider: CodeHighlighter.ID
     }
 
-    private struct Work: Sendable {
+    private struct Work: Identifiable, Sendable {
+        let id = UUID()
         let request: Request
         let source: String
         let mode: EditorHost.Mode
-        let onChange: @MainActor @Sendable () -> Void
     }
 
     private enum Highlight: Sendable {
         case code([CodeSyntaxSpan])
         case markdown(MarkdownSourceRendering)
+
+        func following(_ edit: EditorSourceEdit, documentLength: Int) -> Self {
+            switch self {
+            case .code(let spans): .code(spans.following(edit, documentLength: documentLength))
+            case .markdown(let markdown): .markdown(markdown.following(edit, documentLength: documentLength))
+            }
+        }
     }
 
-    private var request: Request?
-    private var awaited: Request?
-    private var result: Highlight?
+    private struct Display {
+        let highlight: Highlight
+        let request: Request
+        var isShifted = false
+    }
+
+    var stylesSpans = false
+    var onChange: (@MainActor () -> Void)?
+    private var shown: Display?
+    private var damage = Damage()
+    private var requested: Request?
+    private var awaited: Work.ID?
     private var cache = BoundedCache<Request, Highlight>(capacity: 16)
     private var parsed: (provider: CodeHighlighter.ID, blocks: [MarkdownBlock: MarkdownSourceRendering])?
-    private var restyled = RangeSet<Int>()
-    var stylesSpans = false
-    private lazy var worker = Worker<Work>(name: "Editor highlighting", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work) }
+    private var worker: Worker<Work>?
 
     var spans: [CodeSyntaxSpan] {
-        switch result {
+        switch shown?.highlight {
         case .code(let spans): spans
         case .markdown(let markdown): markdown.spans
         case nil: []
@@ -40,87 +59,102 @@ internal import Foundation
     }
 
     var markdownRuns: [MarkdownSourceRendering.Run] {
-        switch result {
+        switch shown?.highlight {
         case .markdown(let markdown): markdown.runs
         case .code, nil: []
         }
     }
 
-    func takeRestyled() -> RangeSet<Int> { exchange(&restyled, with: RangeSet()) }
+    func takeDamage() -> Damage { exchange(&damage, with: Damage()) }
 
-    func shift(by edit: EditorSourceEdit, documentLength: Int) {
-        awaited = nil
-        restyled = restyled.isEmpty ? restyled : RangeSet(0..<documentLength)
-        result =
-            switch result {
-            case .code(let spans): .code(spans.following(edit, documentLength: documentLength))
-            case .markdown(let markdown): .markdown(markdown.following(edit, documentLength: documentLength))
-            case nil: nil
-            }
+    func target(at offset: Int, in version: EditorDocumentVersion, of provider: CodeHighlighter.ID?) -> MarkdownEditingConfiguration.Link? {
+        let isCurrent = shown.map { shown in !shown.isShifted && shown.request.version == version && shown.request.provider == provider } ?? false
+        return (isCurrent ? markdownRuns : []).first { run in NSLocationInRange(offset, run.range) }?.target
     }
 
-    func update(for document: EditorDocument, mode: EditorHost.Mode, isParked: Bool, onChange: @escaping @MainActor @Sendable () -> Void) {
-        let next = mode.provider.map { Request(version: document.version, provider: $0) }
-        switch (next, isParked) {
-        case (nil, _): clear()
-        case (.some, true): (request, awaited) = (nil, nil)
-        case (let key?, false) where request != key:
-            let previous = exchange(&request, with: key)
-            switch cache[key] {
-            case let cached?:
-                awaited = nil
-                publish(cached)
-                onChange()
-            case nil:
-                let sameLineage = previous.map { $0.version.isSameLineage(as: key.version) && $0.provider == key.provider } ?? false
-                (sameLineage ? nil : self)?.publish(nil)
-                awaited = key
-                worker.yield(Work(request: key, source: document.text, mode: mode, onChange: onChange))
-            }
-        case (.some, false): ()
+    // --- [REQUESTS]
+
+    func update(for document: EditorDocument, mode: EditorHost.Mode, isParked: Bool) {
+        let next = mode.provider.map { provider in Request(version: document.version, provider: provider) }
+        let isKept = next.map { next in shown?.request.provider == next.provider && shown?.request.version.isSameLineage(as: next.version) == true } ?? false
+        publish(isKept ? shown : nil)
+        switch isParked ? nil : next {
+        case requested: ()
+        case let wanted: begin(wanted, source: document.text, mode: mode)
         }
+    }
+
+    private func begin(_ request: Request?, source: String, mode: EditorHost.Mode) {
+        let held = request.flatMap { request in cache[request].map { highlight in Display(highlight: highlight, request: request) } }
+        let work = held == nil ? request.map { request in Work(request: request, source: source, mode: mode) } : nil
+        (requested, awaited) = (request, work?.id)
+        held.map { held in publish(held) }
+        work.map(schedule)
+    }
+
+    private func schedule(_ work: Work) {
+        let active = worker ?? Worker(name: "Editor highlighting", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work) }
+        worker = active
+        active.yield(work)
     }
 
     private func render(_ work: Work) async {
-        let resolved = await highlight(work)
-        switch awaited {
-        case work.request:
+        let outcome = awaited == work.id ? await highlight(work) : nil
+        switch outcome {
+        case let (highlight, blocks)? where awaited == work.id:
             awaited = nil
-            cache[work.request] = resolved
-            publish(resolved)
-            work.onChange()
-        default: ()
+            parsed = blocks.map { blocks in (work.request.provider, blocks) } ?? parsed
+            cache[work.request] = highlight
+            publish(highlight.map { highlight in Display(highlight: highlight, request: work.request) })
+            onChange?()
+        case .some, nil: ()
         }
     }
 
-    private func highlight(_ work: Work) async -> Highlight? {
+    private func highlight(_ work: Work) async -> (highlight: Highlight?, blocks: [MarkdownBlock: MarkdownSourceRendering]?) {
         switch work.mode {
-        case .code(let provider): return await provider?.render(work.source).flatMap { snapshot in snapshot.matches(work.source) ? .code(snapshot.renderingSpans) : nil }
+        case .code(let provider):
+            let spans = await provider?.spans(of: work.source)
+            return (spans.map(Highlight.code), nil)
         case .markdown(let configuration):
             let known = parsed.flatMap { parsed in parsed.provider == configuration.id ? parsed.blocks : nil } ?? [:]
             let (rendering, blocks) = await MarkdownSourceRendering.render(work.source, configuration: configuration, reusing: known)
-            parsed = (configuration.id, blocks)
-            return .markdown(rendering)
+            return (.markdown(rendering), blocks)
         }
     }
 
-    private func publish(_ value: Highlight?) {
-        let (runsBefore, spansBefore) = (markdownRuns, stylesSpans ? spans : [])
-        result = value
-        let changedRuns = Set(runsBefore).symmetricDifference(markdownRuns).map(\.range)
-        let changedSpans = Set(spansBefore).symmetricDifference(stylesSpans ? spans : []).map(\.range)
-        restyled.formUnion(RangeSet((changedRuns + changedSpans).map { range in range.lowerBound..<range.upperBound }))
+    // --- [DISPLAY]
+
+    func follow(_ edit: EditorSourceEdit?, documentLength: Int) {
+        (requested, awaited) = (nil, nil)
+        switch edit {
+        case let edit?:
+            damage = Damage(layout: edit.translate(damage.layout), ink: edit.translate(damage.ink))
+            shown = shown.map { shown in Display(highlight: shown.highlight.following(edit, documentLength: documentLength), request: shown.request, isShifted: true) }
+        case nil: publish(nil)
+        }
     }
 
-    func clear() {
-        (request, awaited) = (nil, nil)
-        result = nil
-        restyled = RangeSet()
+    private func publish(_ next: Display?) {
+        let (runsBefore, spansBefore) = (markdownRuns, spans)
+        shown = next
+        let changedSpans = Self.changed(from: spansBefore, to: spans, range: \.range)
+        damage.layout.formUnion(Self.changed(from: runsBefore, to: markdownRuns, range: \.range))
+        damage.layout.formUnion(stylesSpans ? changedSpans : RangeSet())
+        damage.ink.formUnion(changedSpans)
+    }
+
+    private static func changed<Run: Equatable>(from before: [Run], to after: [Run], range: (Run) -> NSRange) -> RangeSet<Int> {
+        let shared = min(before.count, after.count)
+        let prefix = (0..<shared).first { index in before[index] != after[index] } ?? shared
+        let suffix = (0..<(shared - prefix)).first { offset in before[before.count - 1 - offset] != after[after.count - 1 - offset] } ?? shared - prefix
+        let changed = [before, after].flatMap { runs in runs[prefix..<(runs.count - suffix)] }
+        return RangeSet(changed.map { run in range(run).lowerBound..<range(run).upperBound })
     }
 
     func detach() {
-        clear()
+        worker.take()?.cancel()
         cache.removeAll()
-        parsed = nil
+        (requested, awaited, parsed, shown, onChange) = (nil, nil, nil, nil, nil)
     }
 }

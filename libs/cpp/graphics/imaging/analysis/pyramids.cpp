@@ -5,9 +5,9 @@
 #include <ranges>
 
 #include "graphics/imaging/filters/downsampling.hxx"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/pixel_format.h"
 #include "pyramids.h"
 
 namespace graphics::imaging {

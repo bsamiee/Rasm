@@ -16,19 +16,35 @@ public struct FieldPicture: Hashable, Sendable {
         case image(CGImage)
         case made(any PictureSource)
 
-        private var identity: AnyHashable? {
-            switch self {
-            case .content: nil
-            case .texture(let texture): ObjectIdentifier(texture)
-            case .file(let url): url
-            case .image(let image): ObjectIdentifier(image)
-            case .made(let source): AnyHashable(source)
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case (.content, .content): true
+            case (.texture(let a), .texture(let b)): a === b
+            case (.file(let a), .file(let b)): a == b
+            case (.image(let a), .image(let b)): a === b
+            case (.made(let a), .made(let b)): type(of: a) == type(of: b) && AnyHashable(a) == AnyHashable(b)
+            default: false
             }
         }
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
-
-        public func hash(into hasher: inout Hasher) { hasher.combine(identity) }
+        public func hash(into hasher: inout Hasher) {
+            switch self {
+            case .content: hasher.combine(0)
+            case .texture(let texture):
+                hasher.combine(1)
+                hasher.combine(ObjectIdentifier(texture))
+            case .file(let url):
+                hasher.combine(2)
+                hasher.combine(url)
+            case .image(let image):
+                hasher.combine(3)
+                hasher.combine(ObjectIdentifier(image))
+            case .made(let source):
+                hasher.combine(4)
+                hasher.combine(ObjectIdentifier(type(of: source)))
+                source.hash(into: &hasher)
+            }
+        }
     }
 
     public var source: Source

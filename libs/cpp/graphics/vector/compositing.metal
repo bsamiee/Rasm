@@ -17,6 +17,8 @@ constant bool draws_color [[function_constant(vector_result_constant_color)]];
 constant bool draws_coverage [[function_constant(vector_result_constant_coverage)]];
 constant bool draws_identity [[function_constant(vector_result_constant_identity)]];
 
+constexpr constant uint composite_rounds MEANING("Dispatches the most steps a pixel can count take") = ~0U / vector_composite_steps + 1U;
+
 // --- [RESOURCES]
 
 const device uchar* constant drawing_bytes [[buffer(0)]];
@@ -324,11 +326,13 @@ template <typename Levels>
 
 auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uint2(drawn_window->place[0], drawn_window->place[1]) + uint2(drawn_window->first[0], drawn_window->first[1]); }
 
-[[gnu::always_inline]] auto composited(const uint2 pixel, const float4 page) -> Pixel_progress {
-    metal::array<Held_level, vector_held_levels + 1U> held;
+template <uint Depth>
+[[gnu::always_inline]] auto composited(const uint2 pixel, const float4 page, const uint rounds = 1U) -> Pixel_progress {
+    metal::array<Held_level, Depth + 1U> held;
     held[0] = Held_level::on(page, 1.0F);
     Pixel_progress progress = Pixel_progress::start();
-    compositor<thread Held_level*>(pixel, &held[0])(progress, page);
+    const auto compose = compositor<thread Held_level*>(pixel, &held[0]);
+    fold(Steps<composite_rounds>(rounds), 0U, [&](const uint, const uint) { return (compose(progress, page), 0U); }, [&](const uint) { return !progress.finished; });
     return progress;
 }
 
@@ -348,7 +352,7 @@ auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uin
 [[kernel]] void vector_composite(const Picture_results results) {
     constant vector_window& window = *drawn_window;
     const uint2 pixel = uint2(window.first[0], window.first[1]) + grid_position();
-    const auto drawn = [&] { results.write(window, pixel, composited(pixel, float4(window.background))); };
+    const auto drawn = [&] { results.write(window, pixel, composited<vector_held_levels>(pixel, float4(window.background))); };
     window_drawn(window, pixel) && lists[tile_index(window, pixel / vector_tile_side)].deep == vector_none ? drawn() : void();
 }
 
@@ -374,7 +378,7 @@ auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uin
 // --- [BLENDING]
 
 [[vertex]] auto vector_tile_vertex(
-    const uint corner [[vertex_id]], const uint instance [[instance_id]], const device uint* const deep [[buffer(15)]], constant vector_deep_request& request [[buffer(18)]]) -> Tile_vertex {
+    const uint corner [[vertex_id]], const uint instance [[instance_id]], const device uint* const deep [[buffer(15)]], constant vector_deep_request& request [[buffer(16)]]) -> Tile_vertex {
     constant vector_window& window = *drawn_window;
     const bool listed = request.held != 0U;
     const uint tile = listed ? deep[request.first + instance] : instance;
@@ -386,19 +390,10 @@ auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uin
     return {float4(metal::fma(float2(pixel) / float2(request.page), float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F), tile};
 }
 
-[[fragment]] auto vector_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]]) -> float4 { return float4(composited(window_pixel(in.position.xy), backdrop).color); }
+[[fragment]] auto vector_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]]) -> float4 {
+    return float4(composited<vector_held_levels>(window_pixel(in.position.xy), backdrop).color);
+}
 
-[[fragment]] auto vector_deep_tile_fragment(const Tile_vertex in [[stage_in]],
-    const float4 backdrop [[color(0)]],
-    device Pixel_progress* const saved [[buffer(16), raster_order_group(0)]],
-    device Held_level* const held [[buffer(17), raster_order_group(0)]],
-    constant vector_deep_request& request [[buffer(18)]]) -> float4 {
-    const uint2 pixel = window_pixel(in.position.xy);
-    const uint2 within = pixel % vector_tile_side;
-    const size_t index = size_t(lists[in.tile].deep - request.first) * vector_tile_pixels + within.y * vector_tile_side + within.x;
-    const auto drawn = [&] {
-        const Pixel_progress progress = continued(request, saved[index], held + index * request.held, pixel, backdrop);
-        return progress.finished ? float4(progress.color) : backdrop;
-    };
-    return request.round == 0U || !saved[index].finished ? drawn() : backdrop;
+[[fragment]] auto vector_deep_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]], constant vector_deep_request& request [[buffer(16)]]) -> float4 {
+    return float4(composited<vector_nesting_limit>(window_pixel(in.position.xy), backdrop, request.round).color);
 }

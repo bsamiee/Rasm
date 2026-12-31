@@ -1,29 +1,60 @@
 internal import CustomDump
 internal import Darwin
+internal import Foundation
 internal import System
 internal import Testing
 
 @testable internal import Host
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+extension Sysctl {
+    init(_ name: String, answering values: [String: Data]) {
+        self.init(name)
+        unsafe query = { name, buffer, size in
+            let value = values[name]
+            let room = exchange(&size, with: value?.count ?? 0)
+            let isRefused = value == nil || (unsafe buffer != nil && room < size)
+            _ = unsafe isRefused ? 0 : value?.copyBytes(to: UnsafeMutableRawBufferPointer(start: buffer, count: buffer == nil ? 0 : size))
+            errno = value == nil ? ENOENT : ENOMEM
+            return isRefused ? -1 : 0
+        }
+    }
+}
+
+extension Data {
+    init(native value: Int32) { self = Swift.withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) } }
+
+    init(terminated text: String) { self.init((text + "\0").utf8) }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SysctlTests {
-    @Test func givesUpAFactThatNeverFitsTheRoomItAsksFor() {
-        var rooms: [Int] = []
-        var fact = Sysctl("tests.refuses")
+    @Test(
+        arguments: [(Data(terminated: "Mac"), Result.success("Mac")), (Data(), .success("")), (nil, .failure(.system(.sysctl("tests"), .noSuchFileOrDirectory)))]
+            as [(Data?, Result<String, HostError>)]) func readsTextToItsEndAndTellsNoneFromNoName(value: Data?, expected: Result<String, HostError>)
+    {
+        let fact = Sysctl("tests", answering: ["tests": value].compactMapValues(\.self))
+        expectNoDifference(Result { () throws(HostError) in try fact.string() }, expected)
+    }
+
+    @Test(arguments: [(8, [8]), (32, [8, 16, 32]), (33, [8, 16, 32])]) func makesRoomForAValueThatGrowsAsFarAsItsLimit(needed: Int, rooms: [Int]) {
+        var offered: [Int] = []
+        var fact = Sysctl("tests")
         unsafe fact.query = { _, buffer, size in
-            switch unsafe buffer {
-            case nil:
-                size = 8
-                return 0
-            case _?:
-                rooms.append(size)
-                errno = ENOMEM
-                return -1
-            }
+            unsafe buffer == nil ? (size = 8) : offered.append(size)
+            _ = unsafe buffer?.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+            errno = ENOMEM
+            return unsafe buffer == nil || size >= needed ? 0 : -1
         }
-        let failure = #expect(throws: HostError.self) { try fact.string(limit: 64) }
-        expectNoDifference(failure, .system(.sysctl("tests.refuses"), .noMemory))
-        expectNoDifference(rooms, [8, 16, 32, 64])
+        let read = Result { () throws(HostError) in try fact.string(limit: 32) }
+        expectNoDifference(offered, rooms)
+        expectNoDifference(read, needed > 32 ? .failure(.system(.sysctl("tests"), .noMemory)) : .success(""))
+    }
+
+    @Test func refusesACountOfAnotherSizeOrSign() {
+        #expect(throws: HostError.size(.sysctl("tests"), expected: 4, read: 2)) { try Sysctl("tests", answering: ["tests": Data([1, 0])]).count() }
+        #expect(throws: HostError.outOfRange(.sysctl("tests"), -3)) { try Sysctl("tests", answering: ["tests": Data(native: -3)]).count() }
     }
 }

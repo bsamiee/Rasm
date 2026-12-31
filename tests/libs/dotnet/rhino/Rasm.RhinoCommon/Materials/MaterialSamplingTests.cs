@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Content;
@@ -58,5 +59,32 @@ public sealed class MaterialSamplingTests(Fixtures fixtures) {
             return use(() => File.Create(path.To())).Bind(stream => new PictureFile.Raster(frame, ImageFormat.Png, OutputDepth.UInt16) { Alpha = false }.Write(FileMetadata.Empty, stream))
                 .Map(_ => path).Bracket();
         }
+    }
+
+    [Fact]
+    public async Task AnImportedFileKeepsItsNumbersAndScalesItsReliefWithItsWidth() {
+        string path = Path.Join((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "panel.mtlx");
+        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.BaseMetalness, [0.25f]).With(MaterialProperty.SpecularRoughness, [0.375f]), [
+            PropertyPlane.Of(MaterialProperty.Height, PixelFrame.Row([new Vector4(-0.0005f), new Vector4(0.0005f)], new PixelContent.Values()).ThrowIfFail()),
+        ]).ThrowIfFail() with { Placement = new MapPlacement.Tile(UnitsNet.Length.FromMeters(1)) };
+
+        Seq<(double Metallic, double Roughness, double Relief, float[] Image)> imported = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(doc =>
+            from written in new MaterialX().Write(maps, path)
+            from read in new MaterialX().Read(path)
+            from wide in IO.lift(() => read[0].Maps.At(UnitsNet.Length.FromMeters(2)))
+            from rows in Seq(read[0].Maps, wide).MapM(held => MaterialSampling.Import(held, Some(doc)).Bind(Measured))
+            select rows)));
+
+        Assert.All(imported, static row => {
+            Expect.Close([0.25f, 0.375f], [(float)row.Metallic, (float)row.Roughness], 2e-3f);
+            Expect.Close([0f, 0f, 0f, 1f, 1f, 1f, 1f, 1f], row.Image, 1e-4f);
+        });
+        Expect.Close([1e-3f, 2e-3f], imported.Map(static row => (float)row.Relief).ToArray(), 1e-6f);
+
+        static IO<(double Metallic, double Roughness, double Relief, float[] Image)> Measured(PhysicalMaterial material)
+            => from raised in IO.lift(() => Assert.Single(material.Textures, static texture => texture.Role is TextureType.PBR_Displacement))
+               from height in IO.lift(raised.Amount.Bind(static amount => amount.ToOption()).ToFin(Errors.None))
+               from image in PictureFile.Read(Assert.IsType<ContentSource.Image>(raised.Source).File.To(), values: true)
+               select (material.Metallic, material.Roughness, height.Meters.ToDouble(), image.Block.ToArray());
     }
 }

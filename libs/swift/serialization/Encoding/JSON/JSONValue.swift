@@ -1,5 +1,5 @@
 public import CasePaths
-internal import Foundation
+public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,18 +22,32 @@ internal import Foundation
             ? .null : value.decodeIfMatching(String.self).map(Self.string) ?? Self.number(in: value) ?? value.decodeIfMatching(Bool.self).map(Self.bool) ?? Self.container(in: value)
     }
 
-    private static func container(in value: some SingleValueDecodingContainer) throws(any Error) -> Self {
-        switch value.codingPath.count {
-        case maximumDepth...: throw DecodingError.dataCorrupted(.init(codingPath: value.codingPath, debugDescription: "JSON nests deeper than \(maximumDepth) levels"))
-        default: try value.decodeIfMatching([String: Self].self).map(Self.object) ?? .array(value.decode([Self].self))
+    public var double: Double? {
+        switch self {
+        case .integer(let value): Double(value)
+        case .unsignedInteger(let value): Double(value)
+        case .number(let value): value
+        case .null, .bool, .string, .array, .object: nil
         }
     }
 
-    private static func number(in value: some SingleValueDecodingContainer) throws(any Error) -> Self? {
-        func exact<Integer: Decodable>(_ type: Integer.Type) -> Integer? { try? value.decode(type) }
-        func integer() -> Self? {
-            exact(Int64.self).map { .integer(Int128($0)) } ?? exact(UInt64.self).map { .integer(Int128($0)) } ?? exact(Int128.self).map(Self.integer) ?? exact(UInt128.self).map(Self.unsignedInteger)
+    private var fields: [String: Self]? {
+        switch self {
+        case .object(let fields): fields
+        default: nil
         }
+    }
+
+    public subscript(name: String) -> Self? { fields?[name] }
+
+    private static func container(in value: some SingleValueDecodingContainer) throws(any Error) -> Self {
+        try DecodingError.require(value.codingPath.count < maximumDepth, .dataCorrupted(.init(codingPath: value.codingPath, debugDescription: "JSON nests deeper than \(maximumDepth) levels")))
+        return try value.decodeIfMatching([String: Self].self).map(Self.object) ?? .array(value.decode([Self].self))
+    }
+
+    package static func number(in value: some SingleValueDecodingContainer) throws(any Error) -> Self? {
+        func word<Word: FixedWidthInteger & Decodable>(_ type: Word.Type) -> Int128? { (try? value.decode(type)).map { word in Int128(word) } }
+        func integer() -> Self? { (word(Int64.self) ?? word(UInt64.self) ?? word(Int128.self)).map(Self.integer) ?? (try? value.decode(UInt128.self)).map(Self.unsignedInteger) }
         return try value.decodeIfMatching(Double.self).map { number in (number.rounded(.towardZero) == number ? integer() : nil) ?? .number(number) }
     }
 
@@ -48,7 +62,11 @@ internal import Foundation
             case (nil, let value?): try container.encode(value)
             case (nil, nil): try container.encode(value)
             }
-        case .unsignedInteger(let value): try container.encode(value)
+        case .unsignedInteger(let value):
+            switch UInt64(exactly: value) {
+            case let narrow?: try container.encode(narrow)
+            case nil: try container.encode(value)
+            }
         case .number(let value): try container.encode(value)
         case .string(let value): try container.encode(value)
         case .array(let value): try container.encode(value)
@@ -57,27 +75,47 @@ internal import Foundation
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [READERS]
+// --- [CONVERSION]
 
 extension JSONValue {
-    public init(encoding value: some Encodable) throws(CodingError) { self = try CodingError.catching { try JSONDecoder().decode(Self.self, from: JSONEncoder().encode(value)) } }
-
-    public func decoded<Value: Decodable>(as type: Value.Type = Value.self) throws(CodingError) -> Value {
-        try CodingError.catching { try JSONDecoder().decode(type, from: JSONEncoder().encode(self)) }
+    public init(encoding value: some Encodable, using encoder: JSONEncoder = JSONEncoder()) throws(CodingError) {
+        self = try CodingError.catching(JSONDecoder().decode(Self.self, from: encoder.encode(value)), as: CodingError.init(classifying:))
     }
 
-    public var double: Double? {
-        switch self {
-        case .integer(let value): Double(value)
-        case .unsignedInteger(let value): Double(value)
-        case .number(let value): value
-        case .null, .bool, .string, .array, .object: nil
+    public func decoded<Value: Decodable>(as type: Value.Type = Value.self, using decoder: JSONDecoder = JSONDecoder()) throws(CodingError) -> Value {
+        try CodingError.catching(decoder.decode(type, from: JSONEncoder().encode(self)), as: CodingError.init(classifying:))
+    }
+}
+
+// --- [FOUNDATION]
+
+extension JSONValue {
+    public init(_ number: NSNumber) {
+        self =
+            switch CFGetTypeID(number) {
+            case CFBooleanGetTypeID(): .bool(number.boolValue)
+            case _ where CFNumberIsFloatType(number): .number(number.doubleValue)
+            default: .integer(Int64(exactly: number).map { Int128($0) } ?? Int128(number.uint64Value))
+            }
+    }
+
+    public init(foundation value: Any) throws(CodingError) { self = try Self.converted(value, at: []) }
+
+    private static func converted(_ value: Any, at path: [any CodingKey]) throws(CodingError) -> Self {
+        func refusal(_ description: String) -> CodingError { .encoding(.invalidValue(value, .init(codingPath: path, debugDescription: description))) }
+        func nested(_ value: Any, under name: String) throws(CodingError) -> Self { try converted(value, at: path + [StringCodingKey(stringValue: name)]) }
+        return switch value {
+        case is NSNull: .null
+        case let number as NSNumber: Self(number)
+        case let text as String: .string(text)
+        case let date as Date: .string(date.formatted(.fractionalISO8601))
+        case let data as Data: .string(data.base64EncodedString())
+        case is [Any] where path.count >= maximumDepth, is [String: Any] where path.count >= maximumDepth: throw refusal("JSON nests deeper than \(maximumDepth) levels")
+        case let items as [Any]: .array(try items.enumerated().map { index, item throws(CodingError) in try nested(item, under: "Index \(index)") })
+        case let fields as [String: Any]: .object(try fields.mapKeyedValues { name, field throws(CodingError) in try nested(field, under: name) })
+        default: throw refusal("JSON holds no \(type(of: value))")
         }
     }
-
-    public subscript(name: String) -> Self? { self.object?[name] }
 }
 
 // --- [MERGE_PATCH]
@@ -86,28 +124,29 @@ extension JSONValue {
     public func applying(_ patch: Self) -> Self {
         switch patch {
         case .object(let edits):
-            let fields = self.object ?? [:]
-            let changes = edits.compactMapKeyedValues { key, value in value == .null ? nil : (fields[key] ?? .null).applying(value) }
-            return .object(fields.filter { edits[$0.key] != .null }.merging(changes) { _, replacement in replacement })
+            let original = fields ?? [:]
+            let changes = edits.lazy.filter { $0.value != .null }.map { key, value in (key, (original[key] ?? .null).applying(value)) }
+            return .object(original.filter { edits[$0.key] != .null }.merging(changes) { _, replacement in replacement })
         default: return patch
         }
     }
 
-    public func patch(to target: Self) throws(CodingError) -> Self? {
+    public func patch(to target: Self) throws(CodingError) -> Self? { try patch(to: target, comparingValuesBy: ==) }
+
+    package func patch(to target: Self, comparingValuesBy equivalent: (Self, Self) -> Bool) throws(CodingError) -> Self? {
         switch target {
         case .object(let edited):
-            let original = self.object
-            let fields = original ?? [:]
+            let original = fields ?? [:]
             let changes = try edited.compactMapKeyedValues { key, value throws(CodingError) -> Self? in
-                switch (fields[key], value) {
+                switch (original[key], value) {
                 case (.null, .null): nil
                 case (_, .null): throw .nullInMergePatch
-                case (let previous, _): try (previous ?? .null).patch(to: value)
+                case (let previous, _): try (previous ?? .null).patch(to: value, comparingValuesBy: equivalent)
                 }
             }
-            let edits = changes.merging(fields.keys.lazy.filter { edited[$0] == nil }.map { ($0, Self.null) }) { _, deletion in deletion }
-            return edits.isEmpty && original != nil ? nil : .object(edits)
-        default: return self == target ? nil : target
+            let edits = changes.merging(original.keys.lazy.filter { edited[$0] == nil }.map { ($0, Self.null) }) { _, deletion in deletion }
+            return edits.isEmpty && fields != nil ? nil : .object(edits)
+        default: return equivalent(self, target) ? nil : target
         }
     }
 }

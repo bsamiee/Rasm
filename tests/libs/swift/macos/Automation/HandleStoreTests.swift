@@ -8,48 +8,106 @@ internal import Testing
 
 @testable internal import Automation
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+enum TableDamage: CaseIterable {
+    case replaced
+    case shrunk
+    case continued
+    case locked
+
+    var refusal: AutomationError {
+        switch self {
+        case .replaced, .shrunk: .system(.staleNFSFileHandle)
+        case .continued: .system(.resourceBusy)
+        case .locked: .system(.wouldBlock)
+        }
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct LocatorTableTests {
     private let url: URL
-    private let locators = ["file", "edit", "view"].map { label in Locator(steps: [Locator.Step(role: .element(.button), key: .label(value: label))]) }
+    private let file = Self.locator("file")
+    private let edit = Self.locator("edit")
+    private let view = Self.locator("view")
 
     init() throws { url = try TemporaryFolder.current.url.appending(components: "tables", "42@1700000000") }
 
-    private func refs() -> [Int] {
-        var table = LocatorTable(at: url)
-        return locators.map { locator in table.intern(locator) }
-    }
+    private static func locator(_ label: String) -> Locator { Locator(steps: [Locator.Step(role: .element(.button), key: .label(value: label))]) }
+
+    private var stored: [Locator] { Array(LocatorTable(at: url).locators) }
+
+    private var lines: Int { get throws { try Data(contentsOf: url).count { byte in byte == UInt8(ascii: "\n") } } }
+
+    // --- [SAVING]
 
     @Test func keepsEachReferenceForTheNextReaderOnceSaved() throws {
         var table = LocatorTable(at: url)
-        _ = table.intern(locators[2])
-        #expect(try Data(contentsOf: url).isEmpty)
+        expectNoDifference(table.intern(view), 0)
+        expectNoDifference(stored, [])
         try table.save()
-        _ = table.intern(locators[1])
+        expectNoDifference([table.intern(edit), table.intern(view)], [1, 0])
         try table.save()
         try table.save()
-        expectNoDifference(refs(), [2, 1, 0])
-        expectNoDifference(try Data(contentsOf: url).count { byte in byte == UInt8(ascii: "\n") }, 2)
+        expectNoDifference(stored, [view, edit])
+        expectNoDifference(try lines, 2)
     }
 
     @Test(arguments: ["[{\"key\":", "[{\"key\":\n[]\n"]) func readsTheLinesBeforeADamagedOneAndWritesOnFromThere(damage: String) throws {
         var table = LocatorTable(at: url)
-        _ = table.intern(locators[2])
+        _ = table.intern(view)
         try table.save()
         try (Data(contentsOf: url) + Data(damage.utf8)).write(to: url)
         var repaired = LocatorTable(at: url)
-        expectNoDifference(repaired.intern(locators[1]), 1)
+        expectNoDifference(repaired.intern(edit), 1)
         try repaired.save()
-        expectNoDifference(refs(), [2, 1, 0])
+        expectNoDifference(stored, [view, edit])
     }
 
-    @Test func refusesToSaveWhereNoFileCanStandAndKeepsItsReferences() throws {
+    @Test func aTableWithNoPlaceForItsFileStillNamesItsReferences() throws {
         try Data().write(to: url.deletingLastPathComponent())
         var table = LocatorTable(at: url)
-        expectNoDifference(table.intern(locators[0]), 0)
+        expectNoDifference(table.intern(file), 0)
         #expect(throws: AutomationError.self) { try table.save() }
-        expectNoDifference(table.intern(locators[0]), 0)
+        expectNoDifference(table.intern(file), 0)
+    }
+
+    // --- [WRITERS]
+
+    @Test func twoWritersThatAgreeStoreEachReferenceOnce() throws {
+        var first = LocatorTable(at: url)
+        var second = LocatorTable(at: url)
+        [file, edit].forEach { locator in _ = first.intern(locator) }
+        [file, edit, view].forEach { locator in _ = second.intern(locator) }
+        try first.save()
+        try second.save()
+        expectNoDifference(stored, [file, edit, view])
+        expectNoDifference(try lines, 3)
+    }
+
+    @Test(arguments: TableDamage.allCases) func aTableChangedUnderneathRefusesToSaveAndKeepsItsOwnReferences(damage: TableDamage) throws {
+        var table = LocatorTable(at: url)
+        _ = table.intern(file)
+        try table.save()
+        _ = table.intern(view)
+        let other = OwnedFileDescriptor(try FileDescriptor.open(url.localPath, .readWrite, options: [.closeOnExec]))
+        switch damage {
+        case .replaced: try Data(contentsOf: url).write(to: url, options: .atomic)
+        case .shrunk: try other.descriptor.resize(to: 0)
+        case .locked: #expect(try other.descriptor.tryLock(.shared))
+        case .continued:
+            var competing = LocatorTable(at: url)
+            _ = competing.intern(edit)
+            try competing.save()
+        }
+        let written = try Data(contentsOf: url)
+        #expect(throws: damage.refusal) { try table.save() }
+        expectNoDifference(try Data(contentsOf: url), written)
+        expectNoDifference(Array(table.locators), [file, view])
+        #expect(try other.descriptor.tryLock(.exclusive))
+        try other.close()
     }
 }
 

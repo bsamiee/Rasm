@@ -3,12 +3,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { installExecutor } from '@rasm/nx-swift/executors/install/executor';
+import { packExecutor } from '@rasm/nx-swift/executors/pack/executor';
 import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { test } from '@rasm/testing-nx/xcode-workspace';
 import { Array, Formatter, Record, Schema } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
+import { it } from '#/installed';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,23 +17,60 @@ const Settings = Schema.Struct({ buildSettings: Schema.Struct({ DSTROOT: Schema.
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const it = test.extend('graph', { scope: 'file' }, ({ fileWorkspace, signed }) => fileWorkspace.write(signed).graph(swiftPlugin, { outputPath: 'dist' }));
+const test = it.extend('graph', { scope: 'file' }, ({ fileWorkspace, signed }) => fileWorkspace.write(signed).graph(swiftPlugin, { outputPath: 'dist' }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('targets of SwiftPM products', () => {
-    it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ graph, fileWorkspace }) => {
-        const { products = [] } = await fileWorkspace.targetOptions(installExecutor.options, { graph, project: 'Signer', target: 'install' });
-
-        expect({ products: products.map(({ name, sign }) => ({ name, entitled: sign.includes('packages/signer/Sources/Signer/Signer.entitlements') })), release: graph.nodes['Signer']?.data.release?.version?.versionActionsOptions }).toStrictEqual({
-            products: [{ name: 'signer-cli', entitled: true }],
-            release: { manifest: 'Sources/Signer/Info.plist' },
+    it('signs only staged copies and retains the installed executable and archive if the next signature fails', async ({ workspace, signed, home }) => {
+        const graph = await workspace.write(signed).graph(swiftPlugin, { outputPath: 'dist' });
+        const task = { graph, project: 'Signer' };
+        const executable = '.cache/swiftpm/packages/signer/.build/out/Products/Release/signer-cli';
+        const product = join(workspace.root, executable);
+        const delivered = join(home, '.local/bin/signer-cli');
+        const archive = join(workspace.root, 'dist/products/signer-cli/signer-cli.zip');
+        workspace.write({ [executable]: 'unsigned' }).commands({
+            swift: String.raw`case "$1" in build) printf "%s\n" "$*" >> build.log ;; esac`,
+            codesign: String.raw`for file; do :; done
+printf '%s\n' "$*" >> signing.log
+printf ' signed' >> "$file"`,
         });
+
+        await expect(workspace.execute(installExecutor, { ...task, target: 'install' })).resolves.toStrictEqual({ success: true });
+        expect(readFileSync(delivered, 'utf-8')).toBe('unsigned signed');
+        expect(readFileSync(product, 'utf-8')).toBe('unsigned');
+        await expect(workspace.execute(packExecutor, { ...task, target: 'pack' })).resolves.toStrictEqual({ success: true });
+
+        execFileSync(...workspace.spawned('ditto', ['-x', '-k', archive, join(home, 'unpacked')]));
+
+        expect(readFileSync(join(home, 'unpacked/signer-cli'), 'utf-8')).toBe('unsigned signed');
+        expect(readFileSync(product, 'utf-8')).toBe('unsigned');
+        expect(graph.nodes['Signer']?.data.release?.version?.versionActionsOptions).toStrictEqual({ manifest: 'Sources/Signer/Info.plist' });
+
+        const builds = readFileSync(join(workspace.root, 'build.log'), 'utf-8').trim().split('\n');
+
+        expect(builds).toHaveLength(2);
+        expect(builds.every((line) => /^build --package-path packages\/signer .+ --configuration release --product signer-cli$/v.test(line))).toBe(true);
+
+        const signatures = readFileSync(join(workspace.root, 'signing.log'), 'utf-8').trim().split('\n');
+
+        expect(signatures).toHaveLength(2);
+        expect(signatures.every((line) => /--options runtime --entitlements packages\/signer\/Sources\/Signer\/Signer\.entitlements .+signer-cli$/v.test(line))).toBe(true);
+
+        const published = readFileSync(archive);
+        workspace.write({ [executable]: 'revision' }).commands({ codesign: 'exit 71' });
+        const failure = { reason: { _tag: 'Exited', code: 71 } };
+
+        await expect(workspace.execute(installExecutor, { ...task, target: 'install' })).rejects.toMatchObject(failure);
+        await expect(workspace.execute(packExecutor, { ...task, target: 'pack' })).rejects.toMatchObject(failure);
+        expect(readFileSync(product, 'utf-8')).toBe('revision');
+        expect(readFileSync(delivered, 'utf-8')).toBe('unsigned signed');
+        expect(readFileSync(archive)).toStrictEqual(published);
     });
 });
 
 describe('targets of Xcode applications', () => {
-    it('installs the application at /Applications/Viewer.app below the DSTROOT its one xcodebuild invocation resolves', async ({ graph, fileWorkspace }) => {
+    test('installs the application at /Applications/Viewer.app below the DSTROOT its one xcodebuild invocation resolves', async ({ graph, fileWorkspace }) => {
         const { commands = [] } = await fileWorkspace.targetOptions(installExecutor.options, { graph, project: 'Viewer', target: 'install' });
         const [tool = '', ...words] = commands[0]?.command ?? [];
 
@@ -44,7 +82,7 @@ describe('targets of Xcode applications', () => {
         }).toStrictEqual({ invocations: 1, landed: ['/Applications/Viewer.app'] });
     });
 
-    it('attaches the disk image of a release pack built from its archive, keeping the .xcarchive out of the attached files', ({ graph }) => {
+    test('attaches the disk image of a release pack built from its archive, keeping the .xcarchive out of the attached files', ({ graph }) => {
         expect({
             tasks: Record.keys(createTaskGraph(graph, {}, ['Viewer'], ['attach'], 'release', {}).tasks).toSorted(),
             pack: Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' }),
@@ -133,7 +171,7 @@ describe('targets of native and shader modules', () => {
 
         expect(portable.commands[0]?.slice(-4)).toStrictEqual(['--skip', String.raw`^EffectsTests\.`, '--skip', String.raw`^VisionTests\.`]);
         expect(graph.nodes['Shading']?.data.targets?.['test']?.cache).toBe(true);
-        expect(graph.nodes['EffectsTests']?.data.targets?.['test-host']?.cache).toBe(false);
+        expect(graph.nodes['EffectsTests']?.data.targets?.['test-host']).toMatchObject({ cache: false, parallelism: false });
 
         const target = (name: string) => ({ target: { containerPath: 'container:', identifier: name, name } });
         const device = target('EffectsTests');
@@ -185,26 +223,61 @@ describe('targets of native and shader modules', () => {
             ],
             output: ['dist/results/Shading-Package-Device-EffectsTests'],
         });
+
+        const refresh = (plan: string, testTargets: readonly object[]) => workspace.write({ [`${plan}.xctestplan`]: Formatter.formatJson({ testTargets }) }).graph(swiftPlugin, { outputPath: 'dist' });
+        const reduced = await refresh('Device', [{ ...device, enabled: false }, target('VisionTests')]);
+        const promoted = await workspace.targetOptions(runExecutor.options, { graph: reduced, project: 'EffectsTests', target: 'test-host' });
+
+        expect(promoted.checks?.map(selection)).toStrictEqual([['Shading-Package-Focused.xctestproducts', '-testPlan', 'Focused', '-only-testing:EffectsTests']]);
+        expect(Record.keys(reduced.nodes['EffectsTests']?.data.targets?.['test-host']?.configurations ?? {})).toStrictEqual([]);
+
+        const removed = await refresh('Focused', []);
+        const remaining = await workspace.targetOptions(runExecutor.options, { graph: removed, project: 'Shading-Package', target: 'build-for-testing' });
+
+        expect(removed.nodes).not.toHaveProperty('EffectsTests');
+        expect(remaining.commands.map(selection)).toStrictEqual([
+            ['Shading-Package-Shading.xctestproducts', '-testPlan', 'Shading'],
+            ['Shading-Package-Device.xctestproducts', '-testPlan', 'Device'],
+        ]);
     });
 });
 
 describe('targets of benchmark packages', () => {
-    it('checks the benchmark package and benches each executable with its imported modules', async ({ workspace, benchmarks }) => {
+    it('checks the registration tests and gives each executable just its own workload and imported sources', async ({ workspace, benchmarks }) => {
         const graph = await workspace.write(benchmarks).graph(swiftPlugin);
+        const root = 'tests/benchmarks/swift';
+        const registrations = `${root}/Tests/BenchmarkSupportTests/MeasurementTests.swift`;
+        const support = `${root}/Support/Measurement.swift`;
+        const library = 'packages/core/Sources/Core/Core.swift';
+        const plugin = 'packages/bench-plugin/Plugins/BenchmarkPlugin/Plugin.swift';
+        const cpu = `${root}/Benchmarks/CoreBenchmarks/main.swift`;
+        const data = `${root}/Benchmarks/DataBenchmarks/DataBenchmarks.swift`;
+        const recording = `${root}/Benchmarks/DataBenchmarks/Fixtures/session.jsonl`;
+        const recorder = `${root}/Benchmarks/DataBenchmarks/Fixtures/record-session.sh`;
+        const metal = `${root}/Benchmarks/MetalBenchmarks/MetalBenchmarks.swift`;
+        const companion = `${root}/Sources/SmoothnessHost/main.swift`;
+        const sources = [registrations, support, library, plugin, cpu, data, recording, metal, companion];
+        const inputs = async (project: string, target: string) => {
+            const { files } = await workspace.planned({ graph, project, target });
+            return [...sources, recorder].filter((file) => files.includes(file));
+        };
 
-        expect({
-            packaged: Array.intersection(['bench', 'check', 'install', 'pack'], Record.keys(graph.nodes['swift-benchmarks']?.data.targets ?? {})),
-            suites: ['CoreBenchmarks', 'SmoothnessHost'].map((project) => Record.keys(graph.nodes[project]?.data.targets ?? {}).toSorted()),
-            linked: [graph.dependencies['CoreBenchmarks']?.some(({ target }) => target === 'Core'), graph.dependencies['swift-benchmarks']?.some(({ target }) => target === 'CoreBenchmarks')],
-            hashed: graph.nodes['CoreBenchmarks']?.data.targets?.['bench']?.inputs?.includes('{workspaceRoot}/packages/core/Sources/Core/**/*'),
-        }).toStrictEqual({
-            packaged: ['check'],
-            suites: [
-                ['bench', 'build'],
-                ['bench', 'build'],
-            ],
-            linked: [true, true],
-            hashed: true,
-        });
+        expect(Array.intersection(['bench', 'build', 'check', 'install', 'pack', 'test'], Record.keys(graph.nodes['swift-benchmarks']?.data.targets ?? {}))).toStrictEqual(['check', 'test']);
+        expect(graph.dependencies['swift-benchmarks']?.map(({ target }) => target)).toContain('CoreBenchmarks');
+        expect(graph.dependencies['CoreBenchmarks']?.map(({ target }) => target).toSorted()).toStrictEqual(['BenchmarkSupport', 'Core']);
+        await expect(inputs('swift-benchmarks', 'check--swift')).resolves.toStrictEqual(sources);
+        await expect(inputs('swift-benchmarks', 'test')).resolves.toStrictEqual(sources);
+
+        await Promise.all([
+            { project: 'CoreBenchmarks', host: undefined, expected: [support, library, plugin, cpu] },
+            { project: 'DataBenchmarks', host: undefined, expected: [support, plugin, data, recording] },
+            { project: 'MetalBenchmarks', host: 'metal', expected: [support, plugin, metal] },
+            { project: 'SmoothnessHost', host: undefined, expected: [library, companion] },
+        ].map(async ({ project, host, expected }) => {
+            expect(graph.nodes[project]?.data.metadata?.['host']).toBe(host);
+            expect(Record.keys(graph.nodes[project]?.data.targets ?? {}).toSorted()).toStrictEqual(['bench', 'build']);
+            await expect(inputs(project, 'build')).resolves.toStrictEqual(expected);
+            await expect(inputs(project, 'bench')).resolves.toStrictEqual(expected);
+        }));
     });
 });

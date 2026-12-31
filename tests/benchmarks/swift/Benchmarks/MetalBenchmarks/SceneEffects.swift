@@ -51,21 +51,21 @@ extension Workload {
         Self(sky(cumulus(steps: 48, halfLife: 0)), "clouds-48-steps").shows(light: 1e-4...40, detail: 1e-5...20)
         Self(sky(cumulus(steps: 32, halfLife: 0.05)), "clouds-over-frames").shows(light: 1e-4...40, detail: 1e-5...20)
         Self(Starfield(), "stars").shows(light: 0.2...1.5, detail: 0.2...1.5, changed: 0.0005...1)
-        Self(Starfield(nebula: -1, dust: 1.5), "nebula").shows(light: 0.3...8, detail: 0.2...6, changed: 0.3...1)
+        Self(Starfield(nebula: .init(stops: -1), dust: .init(depth: 1.5)), "nebula").shows(light: 0.3...8, detail: 0.2...6, changed: 0.3...1)
         Self(Lightning().withoutFlashes, "branched").shows(light: 1.0001...1.6, detail: 0.9...1.4, changed: 0.0005...0.7)
     }
 
     @ListBuilder<Workload> static var water: [Self] {
-        Self(Precipitation(.rain, of: Storm(.shower)), "rain", from: rained).shows(light: 0.7...2, detail: 0.3...1.5, changed: 0.001...1)
-        Self(PaneDrops(in: Storm(.shower)), "rain-on-a-pane").shows(light: 0.7...1.3, changed: 0.02...1)
+        Self("rain", from: rained) { _ in Precipitation(.rain, of: try Storm(.shower)) }.shows(light: 0.7...2, detail: 0.3...1.5, changed: 0.001...1)
+        Self("rain-on-a-pane") { _ in PaneDrops(in: try Storm(.shower)) }.shows(light: 0.7...1.3, changed: 0.02...1)
         Self(Caustics(), "4-waves").shows(light: 0.7...1.5, detail: 0.2...2, changed: 0.8...1)
         let sun: shading_light = {
             var sun = shading_light()
-            (sun.shape, sun.angular_radius) = (shading_light_shape_distant, 0.00465)
+            (sun.shape, sun.angular_radius) = (.distant, 0.00465)
             (sun.center, sun.radiance) = (packed_float3(x: 0.4, y: 0.35, z: 0.85), packed_float3(x: 44_000, y: 42_000, z: 39_000))
             return sun
         }()
-        Self(OceanSurface(lamps: [sun], resolution: 256), "256-waves").shows(light: 1e-4...40, detail: 1e-6...40)
+        Self(OceanSurface(lamps: [SceneLamp(sun)], resolution: 256), "256-waves").shows(light: 1e-4...40, detail: 1e-6...40)
         Self("4096-particles") { stage in
             let container = Field.picture(.texture(try await stage.disc { distance in SIMD4(Float16(distance), 0, 0, 1) }), extent: SIMD3(SIMD2<Float>(stage.size), 0), lanes: 0..<1)
             return LiquidParticles(count: 4_096, in: CGRect(x: 0.21, y: 0.19, width: 0.42, height: 0.37), container: container, cellSize: 8, seed: 7)
@@ -73,14 +73,14 @@ extension Workload {
     }
 
     @ListBuilder<Workload> static var ground: [Self] {
-        Self(GroundWeather(after: Storm(.shower)), "rained", from: rained).shows(light: 0.3...3, detail: 0.2...2, changed: 0.1...1)
-        Self(GroundWeather(after: Storm(.snowfall)), "snowed", from: rained).shows(light: 0.3...3, detail: 0.2...2, changed: 0.1...1)
+        Self("rained", from: rained) { _ in GroundWeather(after: try Storm(.shower)) }.shows(light: 0.3...3, detail: 0.2...2, changed: 0.1...1)
+        Self("snowed", from: rained) { _ in GroundWeather(after: try Storm(.snowfall)) }.shows(light: 0.3...3, detail: 0.2...2, changed: 0.1...1)
         Self(GroundCover.self, "400-plants-a-square-meter") { stage in
             let light = effect_ground_light(direction: packed_float3(x: 0.48, y: 0.8, z: 0.36), sun: packed_float3(x: 1, y: 0.96, z: 0.9), sky: packed_float3(x: 0.3, y: 0.34, z: 0.4))
             var field = effect_ground_cover.meadow
             (field.corner, field.area, field.density, field.distance) = (SIMD2(-4, -8), SIMD2(8, 8), 400, 12)
             let cover = GroundCover(
-                [.meadow, .reed], over: field, in: Storm(.shower), light: light, terrain: .texture(try await stage.waves(SIMD2(256, 256))),
+                [.meadow, .reed], over: field, in: try Storm(.shower), light: light, terrain: .texture(try await stage.waves(SIMD2(256, 256))),
                 density: .texture(try await stage.waves(SIMD2(256, 256), from: 0.7)))
             let depth = try stage.device.texture(.depth32Float, stage.size.x, stage.size.y, usage: .renderTarget, storage: .private)
             let attachments = MTL4RenderPassDescriptor.color(stage.output, load: .clear)

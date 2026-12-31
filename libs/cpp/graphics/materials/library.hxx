@@ -1,8 +1,10 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <glaze/core/meta.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -17,15 +19,19 @@
 
 #include "catalog.hxx"
 #include "data/parameters/parameter.h"
+#include "design.h"
 #include "design.hxx"
+#include "following.hxx"
 #include "graphics/materials/processor/layouts.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "library.h"
 #include "spacings.h"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 
@@ -44,16 +50,6 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto room() const -> std::uint64_t { return queue->memory().room(0U); }
 
-#ifdef __OBJC__
-    auto longest_side() const -> std::uint32_t;
-    auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) const -> bool;
-#else
-    static auto longest_side() -> std::uint32_t;
-    static auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) -> bool;
-#endif
-
-    auto rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool;
-
 private:
     static auto layouts_of(const scheduling::Queue& queue) -> material_layouts;
 };
@@ -69,9 +65,21 @@ auto on_device(const material_library& library [[clang::lifetimebound]]) -> std:
 
 // --- [RESOURCES]
 
+auto longest_side(const Library& library) -> std::uint32_t;
+
+auto accepts(const Library& library, id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) -> bool;
+
+auto accepts_rows(const Library& library, id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) -> bool;
+
 auto pixel_type(MTLPixelFormat format) -> MTLDataType;
 
 auto texel_bytes(MTLPixelFormat format) -> std::size_t;
+
+MEANING("Levels from a longest side down to one texel") constexpr auto full_levels(std::size_t longest) -> std::size_t { return static_cast<std::size_t>(std::bit_width(longest)); }
+
+MEANING("What a shader reads a texture by, 0 for none") inline auto handle_of(id<MTLTexture> _Nullable image) -> std::uint64_t {
+    return scheduling::filled(image).transform([](id<MTLTexture> held) static { return std::bit_cast<std::uint64_t>(held.gpuResourceID); }).value_or(0U);
+}
 
 inline auto texture_of(const field_picture_slot& slot) -> id<MTLTexture> _Nullable {
 #ifdef __OBJC__
@@ -126,12 +134,14 @@ struct Question {
 auto asked(const Library& library, std::span<const Question> questions, std::size_t size) -> std::expected<id<MTLBuffer> _Nullable, scheduling::Failure>;
 
 struct Program {
-    Program(const Library& held, Built made, std::vector<Stage_parts> stages, id<NSObject> _Nullable owner, std::vector<id<MTLTexture>> textures);
+    Program(const Library& held, Built made, std::vector<field_node> described, Field_plan plan, std::vector<Stage_parts> stages, id<NSObject> _Nullable owner, std::vector<id<MTLTexture>> textures);
 
     std::shared_ptr<const Library> library;
     id<NSObject> _Nullable backing;
     std::vector<id<MTLTexture>> images;
     Graph surfaces;
+    std::vector<field_node> fields MEANING("Fields of surfaces as the lowering reads them");
+    Field_plan following MEANING("What is evaluated for each stage, and which of its controls still change over a surface");
     std::vector<Stage_parts> parts;
     bool losing;
     mutable std::mutex spacings_guard{};
@@ -140,7 +150,7 @@ struct Program {
     static auto make(const Library& held, Built made, id<NSObject> _Nullable owner, std::optional<std::span<const Stage_parts>> previous = {})
         -> std::expected<std::shared_ptr<const Program>, scheduling::Failure>;
 
-    auto kernel(std::size_t index, bool varied, bool loss) const -> scheduling::Kernel;
+    auto kernel(std::size_t index, bool loss) const -> scheduling::Kernel;
 
     auto width() const -> float {
         const auto widest = std::ranges::fold_left(surfaces.nodes, 0.0F, [](float held, const Node& node) static { return std::max(held, node.stage().width); });

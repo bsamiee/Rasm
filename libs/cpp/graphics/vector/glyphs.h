@@ -18,7 +18,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_glyph_most_bands = 255U, vector_glyph_entry_limit = 1U << 24U, vector_glyph_entry_continued = 1U << 31U };
+enum : uint32_t { vector_glyph_most_bands = 255U, vector_glyph_entry_continued = 1U << 31U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -247,7 +247,7 @@ struct Glyph_outlines {
             return at >= opening.end && (entry & vector_glyph_entry_continued) != 0U ? held : crossed();
         };
         const bool drawn = rows.x < count && rows.y > 0.0F;
-        const Walk walk = fold(Steps<vector_glyph_entry_limit>(drawn ? metal::subsat(end, opening.first) : 0U), Walk{0.0F, true}, visited, [](const Walk held) { return held.within; });
+        const Walk walk = fold(Steps<~0U>(drawn ? metal::subsat(end, opening.first) : 0U), Walk{0.0F, true}, visited, [](const Walk held) { return held.within; });
         return metal::saturate(metal::abs(walk.winding));
     }
 };

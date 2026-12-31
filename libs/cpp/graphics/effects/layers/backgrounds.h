@@ -192,7 +192,7 @@ struct Grained_site {
     const thread effect_background_grain& grain;
     Site site;
 
-    auto draws(const int use) const -> float4 { return normal_draws(int4(int2(metal::floor((site.position - site.bounds.xy) / metal::max(grain.size, site.pixel))), use, 0), grain.seed); }
+    auto draws(const int use) const -> float4 { return normal_draws(int4(int2(metal::floor((site.position - site.bounds.xy) / metal::max(float2(grain.size), site.pitch))), use, 0), grain.seed); }
 
     auto strayed() const -> Site { return grain.scatter > 0.0F ? with<&Site::position>(site, site.position + grain.scatter * draws(1).xy) : site; }
 
@@ -216,7 +216,7 @@ struct Grained_site {
         float nearest;
     };
 
-    const device effect_background_point* const points = at.items<effect_background_point>();
+    const auto points = at.items<effect_background_point>();
     const float2 aspect = at.extent() / at.side();
     const float2 streak(record.streak);
     const float precision = 1.0F / metal::fma(record.falloff, metal::length_squared(streak), 1.0F);
@@ -240,13 +240,13 @@ template <typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_background_ornament& record, const Site at, const Read elements) -> Lit_layer {
     const metal::float3x2 frame = transform(record.frame);
     const float2 local = frame * float3(at.position - at.bounds.xy, 1.0F);
-    const auto place = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(local[axis], metal::max(at.pixel, record.edge) * float2(frame[0][axis], frame[1][axis])); });
+    const auto place = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(local[axis], metal::max(at.pitch, record.edge) * float2(frame[0][axis], frame[1][axis])); });
     const Ornament_sample found = Ornament::in(at.payload)(record.strap, {.at = place, .part = int2(record.repeats[0], record.repeats[1])});
     const float2 middle = inverted(metal::float2x2(frame[0], frame[1])) * (found.middle - frame[2]);
     const float told = record.kinds * found.kind.value + record.spread * found.draw.value;
     const float glow = metal::saturate(elements(at.bounds.xy + middle).resting + told);
-    const float4 ground = metal::mix(at.linear(at.colors[0]), at.linear(at.colors[1]), glow);
-    const float4 strap = at.linear(at.colors[2U + (found.strand & 1U)]);
+    const float4 ground = metal::mix(at.light(0U), at.light(1U), glow);
+    const float4 strap = at.light(2U + (found.strand & 1U));
     const float edge = record.lip > 0.0F ? record.lip_light * metal::smoothstep(1.0F - record.lip, 1.0F, metal::abs(found.across)) : 0.0F;
     const float shade = metal::mix(1.0F, metal::saturate(found.height.value), record.strap.contrast) + edge;
     const float4 whole = metal::mix(ground, float4(shade * strap.rgb, strap.a), metal::saturate(found.band.value));
@@ -259,7 +259,7 @@ template <typename Read>
     return at.shown(density_layer(at.linear(at.color), at.texel(), record, Table_texels::of(at.payload, 0), Table_texels::of(at.payload, 1)));
 }
 
-static inline auto drawn(const thread effect_background_studio& record, const Site site) -> Lit_layer {
+static inline auto drawn(const thread effect_background_studio& record, const Site& site) -> Lit_layer {
     const Grained_site grained{record.grain, site};
     const Site at = grained.strayed();
     const float2 uv = at.uv();
@@ -290,7 +290,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
         };
         return crest > record.hem.x - 4.0F * record.noise ? sum + hung() : sum;
     };
-    const float4 light = at.linear(at.colors[0]) + record.intensity * fold(Steps<effect_background_most_curtains>(record.curtains), float4(0.0F), curtain);
+    const float4 light = at.light(0U) + record.intensity * fold(Steps<effect_background_most_curtains>(record.curtains), float4(0.0F), curtain);
     return {at.color.a * float4(light.rgb, metal::saturate(light.a)), float3(0.0F)};
 }
 
@@ -336,9 +336,9 @@ static inline auto drawn(const thread effect_background_strands& record, const S
     };
     const float2 first = wave(record.first, record.seed);
     const float2 last = wave(record.last, branch(record.seed, 1U));
-    const float4 lower = at.linear(at.colors[1]);
-    const float4 upper = at.linear(at.colors[2]);
-    const float pixel = at.pixel / at.extent().y;
+    const float4 lower = at.light(1U);
+    const float4 upper = at.light(2U);
+    const float pixel = at.pitch.y / at.extent().y;
     const float4 strands = fold(Steps<effect_background_most_strands>(record.strands), float4(0.0F), [&](const uint index, const float4 glow) {
         const float order = (float(index) + 0.5F) / float(record.strands);
         const float turn = record.ripple * uv.x - math_tau * record.phase + float(index) * record.stagger;
@@ -348,7 +348,7 @@ static inline auto drawn(const thread effect_background_strands& record, const S
         const float light = record.core * outline_coverage(distance, record.width, pixel) + record.halo * metal::exp(-distance / (record.halo_width * record.width));
         return glow + light * metal::mix(lower, upper, order);
     });
-    const float4 light = at.linear(at.colors[0]) + strands * record.intensity;
+    const float4 light = at.light(0U) + strands * record.intensity;
     return {at.color.a * float4(light.rgb, metal::saturate(light.a)), float3(0.0F)};
 }
 
@@ -356,7 +356,7 @@ static inline auto drawn(const thread effect_background_strands& record, const S
     const float2 uv = at.uv();
     const float4 sky = at.ink(0U);
     const float4 ground = at.ink(1U);
-    const float band = at.pixel / at.extent().y;
+    const float band = at.pitch.y / at.extent().y;
     const auto range = [&](const uint behind, const float4 gathered) {
         const uint index = record.layers - behind - 1U;
         const float depth = float(behind) / float(record.layers);

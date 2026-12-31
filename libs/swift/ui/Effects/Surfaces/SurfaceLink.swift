@@ -1,4 +1,6 @@
+internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
+internal import Darwin
 internal import Foundation
 @unsafe @preconcurrency internal import QuartzCore
 internal import Synchronization
@@ -11,7 +13,8 @@ final class SurfaceLink: Sendable {
         let latency: Float
     }
 
-    let loop: RenderLoop
+    private let loop: RenderLoop
+    private let id: ObjectIdentifier
     private let link: Mutex<CAMetalDisplayLink>
     private let isWanted: @Sendable () -> Bool
 
@@ -19,9 +22,14 @@ final class SurfaceLink: Sendable {
         nonisolated(unsafe) let made = CAMetalDisplayLink(metalLayer: layer)
         unsafe (made.delegate, made.isPaused) = (delegate, true)
         (self.loop, self.isWanted) = (loop, isWanted)
+        id = unsafe ObjectIdentifier(made)
         link = unsafe Mutex(made)
         loop.perform { [self] in link.withLock { link in link.add(to: .current, forMode: .common) } }
     }
+
+    func owns(_ link: CAMetalDisplayLink) -> Bool { ObjectIdentifier(link) == id }
+
+    func admits(_ moment: CFTimeInterval, most: Int) -> Bool { loop.turns?.admit(id, at: moment, most: most) ?? true }
 
     func play(_ playback: Playback) {
         loop.perform { [self] in
@@ -38,64 +46,32 @@ final class SurfaceLink: Sendable {
     }
 
     func end() {
-        loop.perform { [self] in link.withLock { link in link.invalidate() } }
-        loop.end()
+        loop.perform { [self] in
+            link.withLock { link in link.invalidate() }
+            loop.turns?.leave(id)
+        }
     }
 }
 
 final class RenderLoop: Sendable {
-    private enum Kind: Sendable { case main, shared, owned }
-
-    @MainActor static let interface = RenderLoop(.main, CFRunLoopGetMain())
-    @MainActor static let shared = RenderLoop(.shared, stackSize: MetalSurfaceExecutionPolicy.defaultStackSize)
+    @MainActor static let interface = RenderLoop(nil)
+    @MainActor static let shared = RenderLoop(
+        DedicatedRunLoopThread(name: "Effects.MetalSurface.SharedRenderLoop", qualityOfService: .userInteractive, stackSize: MetalSurfaceExecutionPolicy.defaultStackSize), turns: FrameTurns())
 
     let turns: FrameTurns?
-    private let kind: Kind
-    private let state: Mutex<(loop: CFRunLoop?, waiting: [@Sendable () -> Void])>
+    private let thread: DedicatedRunLoopThread?
 
-    private init(_ kind: Kind, _ loop: sending CFRunLoop? = nil) {
-        (self.kind, turns) = (kind, kind == .shared ? FrameTurns() : nil)
-        state = Mutex((loop: loop, waiting: []))
-    }
+    private init(_ thread: DedicatedRunLoopThread?, turns: FrameTurns? = nil) { (self.thread, self.turns) = (thread, turns) }
 
-    private convenience init(_ kind: Kind, stackSize: Int) {
-        self.init(kind)
-        let worker = Thread { [self] in run() }
-        worker.name = kind == .shared ? "Effects.MetalSurface.SharedRenderLoop" : "Effects.MetalSurface.RenderThread"
-        (worker.qualityOfService, worker.stackSize) = (.userInteractive, stackSize)
-        worker.start()
-    }
-
-    convenience init(stackSize: Int) { self.init(.owned, stackSize: stackSize) }
-
-    private func run() {
-        RunLoop.current.add(Port(), forMode: .common)
-        state.withLock { state in
-            state.loop = CFRunLoopGetCurrent()
-            state.waiting.forEach { work in Self.schedule(work, on: CFRunLoopGetCurrent()) }
-            state.waiting = []
-        }
-        CFRunLoopRun()
+    convenience init(stackSize: Int) {
+        let page = Int(getpagesize())
+        self.init(DedicatedRunLoopThread(name: "Effects.MetalSurface.RenderThread", qualityOfService: .userInteractive, stackSize: (stackSize + page - 1) / page * page))
     }
 
     func perform(_ work: @escaping @Sendable () -> Void) {
-        state.withLock { state in
-            switch state.loop {
-            case let loop?: Self.schedule(work, on: loop)
-            case nil: state.waiting.append(work)
-            }
-        }
-    }
-
-    private static func schedule(_ work: @escaping @Sendable () -> Void, on loop: CFRunLoop) {
-        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, work)
-        CFRunLoopWakeUp(loop)
-    }
-
-    fileprivate func end() {
-        switch kind {
-        case .main, .shared: ()
-        case .owned: perform { CFRunLoopStop(CFRunLoopGetCurrent()) }
+        switch thread {
+        case let thread?: thread.perform(work)
+        case nil: CFRunLoopGetMain().perform(work)
         }
     }
 }
@@ -108,7 +84,7 @@ final class FrameTurns: Sendable {
             turn = abs(moment - turn.moment) > 0.001 ? (moment: moment, drawn: 0, first: turn.later, later: []) : turn
             let isAdmitted = turn.drawn < max(1, most) && (turn.first.isEmpty || turn.first.contains(surface))
             turn.drawn += isAdmitted ? 1 : 0
-            turn.first = isAdmitted ? turn.first.subtracting([surface]) : turn.first
+            turn.first.subtract(isAdmitted ? [surface] : [])
             turn.later = isAdmitted ? turn.later.subtracting([surface]) : turn.later.union([surface])
             return isAdmitted
         }

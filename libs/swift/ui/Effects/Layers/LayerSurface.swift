@@ -1,7 +1,7 @@
+internal import Color
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
-internal import Interface
 internal import MemberwiseInit
 internal import ParametersLayout
 internal import Rendering
@@ -89,7 +89,7 @@ public import SwiftUI
 
     func solid(showing content: effect_layer_content) -> Self {
         Self(
-            profile: LayerProfile(center: profile.center, stretch: profile.stretch, feather: profile.feather, growth: profile.growth), material: .opaque(.theme(\.surface), roughness: 1, index: 1),
+            profile: LayerProfile(center: profile.center, stretch: profile.stretch, feather: profile.feather, growth: profile.growth), material: .opaque(.theme(.surface), roughness: 1, index: 1),
             backing: LayerBacking(thickness: 0), content: content, lighting: .falling(.one, from: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1))))
     }
 

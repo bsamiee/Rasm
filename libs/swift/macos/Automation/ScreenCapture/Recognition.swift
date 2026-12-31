@@ -1,6 +1,8 @@
 internal import Algorithms
 internal import Concurrency
 public import CoreGraphics
+@unsafe @preconcurrency internal import CoreImage
+internal import Desktop
 internal import Encoding
 internal import Foundation
 internal import Imaging
@@ -26,9 +28,22 @@ public struct RecognizedText: Encodable, Hashable, Sendable {
 }
 
 public struct RecognizedBarcode: Encodable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case payload
+        case symbology
+        case frame
+    }
+
     public let payload: String?
     public let symbology: BarcodeSymbology
     public let frame: CGRect
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(payload, forKey: .payload)
+        try fields.encode(symbology.wireName, forKey: .symbology)
+        try fields.encode(frame, forKey: .frame)
+    }
 }
 
 public struct RecognizedTable: Encodable, Sendable {
@@ -79,14 +94,14 @@ extension Recognition {
         request.barcodeDetectionOptions.enabled = capture
         let unsupported = request.preferLanguages([language])
         request.textRecognitionOptions.automaticallyDetectLanguage = !unsupported.isEmpty
-        let observations = try await Result { () async throws(RecognitionError) in try await request.observations(in: .image(image)) }.mapError { error -> AutomationError in
-            switch error {
-            case .cancelled: .cancelled
+        let documents: [DocumentObservation.Container]
+        do throws(RecognitionError) { documents = try await request.observations(in: .image(image)).map(\.document) } catch {
+            throw switch error {
+            case .cancelled: AutomationError.cancelled
             case .vision(let cause): .foundation(cause)
+            case .decodeFailed: .foundation(error as NSError)
             }
-        }.get()
-        let documents = observations.map(\.document)
-        func placed(_ box: NormalizedRect) -> CGRect { box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
+        }
         let reach = labels.lazy.map { $0.split(whereSeparator: \.isWhitespace).count }.max() ?? 0
         let lines: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap { document in
             let shortcuts: [RecognizedTextObservation] =
@@ -94,50 +109,71 @@ extension Recognition {
             let regions = Dictionary(grouping: shortcuts, by: \.transcript)
             return document.text.lines.flatMap { line in
                 let trailing = regions[line.transcript]?.contains { $0.uuid == line.uuid || $0.boundingBox.cgRect.contains(line.boundingBox.cgRect) } == true
-                return line.matches(labels, reach: reach, candidates: candidates).map { (text: $0.text, box: $0.box, trailing: trailing) }
+                let hits = matches(
+                    (text: line.transcript, box: line.boundingBox), labels: labels, reach: reach, candidates: line.topCandidates(candidates), text: \.string,
+                    boundingBox: { candidate, range in candidate.boundingBox(for: range)?.boundingBox })
+                return hits.map { (text: $0.text, box: $0.box, trailing: trailing) }
             }
         }
+        return try await place(lines, documents: capture ? documents : [], in: image, frame: frame, delivered: delivered, policy: policy)
+    }
+
+    static func matches<Candidate>(
+        _ original: (text: String, box: NormalizedRect), labels: Set<String>, reach: Int, candidates: @autoclosure () -> [Candidate], text keyPath: KeyPath<Candidate, String>,
+        boundingBox: (Candidate, Range<String.Index>) -> NormalizedRect?
+    ) -> [(text: String, box: NormalizedRect)] {
+        let isUsable = !original.text.allSatisfy(\.isWhitespace) && original.box.cgRect.isFiniteNonEmpty
+        let isWhole = reach == 0 || labels.contains(original.text)
+        let located = isUsable && !isWhole ? candidates() : []
+        let matched = located.firstNonNil { candidate -> [(text: String, box: NormalizedRect)]? in
+            let text = candidate[keyPath: keyPath]
+            let words = text.split(whereSeparator: \.isWhitespace)
+            let hits: [(range: Range<String.Index>, box: NormalizedRect)] = words.indices.compactMap { first in
+                words.indices[first...].prefix(reach).reversed().firstNonNil { last in
+                    let span = words[first].startIndex..<words[last].endIndex
+                    return labels.contains(String(text[span])) ? boundingBox(candidate, span).flatMap { $0.cgRect.isFiniteNonEmpty ? (range: span, box: $0) : nil } : nil
+                }
+            }
+            let ends = hits.lazy.reductions(text.startIndex) { end, hit in max(end, hit.range.upperBound) }
+            let outermost = zip(hits, ends).compactMap { hit, end in hit.range.upperBound > end ? (text: String(text[hit.range]), box: hit.box) : nil }
+            return outermost.isEmpty ? nil : outermost
+        }
+        return isUsable ? matched ?? [original] : []
+    }
+
+    static func place(
+        _ lines: [(text: String, box: NormalizedRect, trailing: Bool)], documents: [DocumentObservation.Container], in image: CGImage, frame: CGRect, delivered: CGSize, policy: Policy,
+        using context: CIContext = CapturePlan.imageContext
+    ) async throws(AutomationError) -> Self {
+        func finite(_ rect: CGRect) throws(AutomationError) -> CGRect {
+            try AutomationError.require(rect.origin.isFinite && rect.size.isFinite, .refused)
+            return rect
+        }
+        func placed(_ box: NormalizedRect) throws(AutomationError) -> CGRect {
+            try finite(finite(box.toImageCoordinates(frame.size, origin: .upperLeft)).offsetBy(dx: frame.minX, dy: frame.minY))
+        }
         try AutomationError.checkCancellation()
-        let contrasts = try await AutomationError.catching { try await image.contrasts(in: lines.map { $0.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
+        let pixels = CGSize(width: image.width, height: image.height)
+        let regions = try lines.map { line throws(AutomationError) in try finite(line.box.toImageCoordinates(pixels)) }
+        let contrasts = try await AutomationError.catching { try await image.contrasts(in: regions, using: context) }
         let threshold = max(policy.minimumEnabledContrast, (contrasts.max() ?? 0) * policy.enabledContrastRatio)
         return Self(
-            text: zip(lines, contrasts).map { line, contrast in
+            text: try zip(lines, contrasts).map { line, contrast throws(AutomationError) in
                 RecognizedText(
-                    text: line.text, frame: placed(line.box), imageFrame: line.box.toImageCoordinates(delivered, origin: .upperLeft), enabled: contrast >= threshold, trailing: line.trailing)
-            }, barcodes: capture ? documents.flatMap(\.barcodes).map { code in RecognizedBarcode(payload: code.payloadString, symbology: code.symbology, frame: placed(code.boundingBox)) } : [],
-            tables: capture
-                ? documents.flatMap(\.tables).map { table in
-                    RecognizedTable(
-                        rows: table.cellRows.map { row in
-                            row.map { cell in
-                                RecognizedTable.Cell(text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox), rowRange: cell.rowRange, columnRange: cell.columnRange)
-                            }
-                        }, frame: placed(table.boundingRegion.boundingBox))
-                } : [])
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension RecognizedTextObservation {
-    fileprivate func matches(_ labels: Set<String>, reach: Int, candidates: Int) -> [(text: String, box: NormalizedRect)] {
-        let original = (text: transcript, box: boundingBox)
-        switch original.text {
-        case let text where text.allSatisfy(\.isWhitespace) || original.box.cgRect.isEmpty: return []
-        case let text where reach == 0 || labels.contains(text): return [original]
-        default:
-            return topCandidates(candidates).firstNonNil { candidate -> [(text: String, box: NormalizedRect)]? in
-                let text = candidate.string
-                let words = text.split(whereSeparator: \.isWhitespace)
-                let named = words.indices.flatMap { first in words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex } }.filter { span in
-                    labels.contains(String(text[span]))
-                }
-                return named.isEmpty
-                    ? nil
-                    : named.filter { span in !named.contains { $0 != span && $0.contains(span) } }.compactMap { span in
-                        candidate.boundingBox(for: span).flatMap { $0.boundingBox.cgRect.isEmpty ? nil : (text: String(text[span]), box: $0.boundingBox) }
-                    }
-            } ?? [original]
-        }
+                    text: line.text, frame: try placed(line.box), imageFrame: try finite(line.box.toImageCoordinates(delivered, origin: .upperLeft)), enabled: contrast >= threshold,
+                    trailing: line.trailing)
+            },
+            barcodes: try documents.flatMap(\.barcodes).map { code throws(AutomationError) in
+                RecognizedBarcode(payload: code.payloadString, symbology: code.symbology, frame: try placed(code.boundingBox))
+            },
+            tables: try documents.flatMap(\.tables).map { table throws(AutomationError) in
+                RecognizedTable(
+                    rows: try table.cellRows.map { row throws(AutomationError) in
+                        try row.map { cell throws(AutomationError) in
+                            RecognizedTable.Cell(
+                                text: cell.content.text.transcript, frame: try placed(cell.content.boundingRegion.boundingBox), rowRange: cell.rowRange, columnRange: cell.columnRange)
+                        }
+                    }, frame: try placed(table.boundingRegion.boundingBox))
+            })
     }
 }

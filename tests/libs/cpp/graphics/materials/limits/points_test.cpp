@@ -1,4 +1,7 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <array>
@@ -7,6 +10,7 @@
 #include <cstdint>
 #include <format>
 #include <ranges>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -110,4 +114,19 @@ TEST_CASE("Rain on brick keeps the same light deposits across the finest flowing
             {.lanes = {{.property = material_property_worn}, {.property = material_property_loose}, {.property = material_property_deposit}, {.property = material_property_moisture}},
                 .lane_count = 4U});
     });
+}
+
+TEST_CASE("the width a texel shows reads the roughness and the hidden slope of its own layer alone", "[materials]") {
+    const auto [property, roughness, variance, rough, hidden, power] = GENERATE(table<std::uint32_t, std::uint32_t, std::uint32_t, float, float, float>(
+        {{material_property_resolved_roughness, material_property_specular_roughness, material_property_slope_variance, 0.5F, 1.0F / 16.0F, 1.0F / 8.0F},
+            {material_property_coat_resolved_roughness, material_property_coat_roughness, material_property_coat_slope_variance, 0.75F, 1.0F / 256.0F, 82.0F / 256.0F},
+            {material_property_haze_resolved_roughness, material_property_haze_roughness, material_property_slope_variance, 0.25F, 1.0F / 16.0F, 17.0F / 256.0F}}));
+    CAPTURE(property);
+    std::set<std::uint32_t> reads{};
+    const auto held = [&](std::uint32_t named) -> packed_float4 {
+        reads.insert(named);
+        return {named == roughness ? rough : named == variance ? hidden : 0.0F, 0.0F, 0.0F, 0.0F};
+    };
+    CHECK_THAT(derived_value(held, property).x, Catch::Matchers::WithinULP(std::pow(power, 0.25F), 2));
+    CHECK(reads == std::set{roughness, variance});
 }

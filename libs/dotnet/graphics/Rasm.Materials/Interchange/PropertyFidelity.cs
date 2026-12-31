@@ -12,7 +12,7 @@ namespace Rasm.Materials.Interchange;
 
 public enum Fidelity { Kept, Approximated, Dropped }
 
-internal enum FidelityCondition { Varies, ColorVaries, Even, Mixed, AboveOne, Tinted, Weighted, PartClear, PartScattering, Thin, Deep, Covered, Endless }
+internal enum FidelityCondition { Varies, ColorVaries, Even, Mixed, AboveOne, Tinted, Weighted, PartClear, PartScattering, Thin, Deep, Covered }
 
 public sealed record PropertyFidelity(Fidelity Fidelity) {
     public string Reader { get; init; } = "";
@@ -96,6 +96,9 @@ internal static class MaterialReading {
 
     extension(MaterialProperty property) {
         internal MaterialProperty Owner => s_weights.TryGetValue(property, out ((MaterialProperty Property, int Index) Weight, bool Always) gate) ? gate.Weight.Property : property;
+
+        internal bool Shows(material_texel texel) => property is MaterialProperty.Base ? texel.surface.conductor[3] < 1f
+            : !s_weights.TryGetValue(property, out ((MaterialProperty Property, int Index) Weight, bool Always) gate) || texel.Values(gate.Weight.Property)[gate.Weight.Index] > 0f;
     }
 
     extension(MaterialMaps maps) {
@@ -120,16 +123,9 @@ internal static class MaterialReading {
                 _ => false,
             };
 
-        internal bool Mixed => maps.Any(MaterialProperty.Conductor, [MaterialProperty.Base, MaterialProperty.ConductorWeight], static (texel, conductor)
-            => conductor.W is > 0f and < 1f && Vector3.GreaterThanAny(
+        internal bool Mixed => maps.Any(MaterialProperty.Conductor, [MaterialProperty.Base, MaterialProperty.ConductorWeight, MaterialProperty.Coverage], static (texel, conductor)
+            => texel.coverage > 0f && conductor.W is > 0f and < 1f && Vector3.GreaterThanAny(
                 Vector3.Abs(texel.surface.@base.AsVector3() * texel.surface.@base[3] - conductor.AsVector3() * texel.surface.conductor_weight), new Vector3(1f / byte.MaxValue)));
-
-        private bool Endless(MaterialProperty property)
-            => maps.Range(property) is var range && (Vector4.EqualsAny(Vector4.Abs(range.Least), new Vector4(float.MaxValue)) || Vector4.EqualsAny(Vector4.Abs(range.Most), new Vector4(float.MaxValue)));
-
-        internal LaneRange Bounded(MaterialProperty property)
-            => maps.Endless(property) ? maps.Range(property, [], static (_, value) => Vector4.ConditionalSelect(Vector4.Equals(Vector4.Abs(value), new Vector4(float.MaxValue)), new Vector4(float.NaN), value))
-                : maps.Range(property);
 
         internal bool Any(MaterialProperty property, Seq<MaterialProperty> others, Func<material_texel, Vector4, bool> holds)
             => maps.Range(property, others, (texel, value) => new Vector4(holds(texel, value) ? 1f : 0f)).Most.X > 0f;
@@ -142,7 +138,6 @@ internal static class MaterialReading {
             FidelityCondition.AboveOne => Vector3.GreaterThanAny(maps.Range(property).Most.AsVector3(), Vector3.One),
             FidelityCondition.Tinted => maps.Range(property) is var range && (range.Least.AsVector3() != Vector3.One || range.Most.AsVector3() != Vector3.One),
             FidelityCondition.Weighted => maps.Range(property) is var range && (range.Least.W, range.Most.W) != (1f, 1f),
-            FidelityCondition.Endless => maps.Endless(property),
             FidelityCondition.PartClear => maps.Any(MaterialProperty.Transmission, [], static (_, clear) => clear.W is > 0f and < 1f),
             FidelityCondition.PartScattering => maps.Any(MaterialProperty.Subsurface, [], static (_, scattered) => scattered.W is > 0f and < 1f),
             FidelityCondition.Thin => maps.Reaches(MaterialProperty.GeometryThinWalled),

@@ -1,278 +1,459 @@
-internal import AccessibilityControl
-internal import AppKit
+internal import Algorithms
 internal import Applications
 internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import Clocks
+internal import Concurrency
 internal import Containers
 internal import CoreGraphics
 internal import Desktop
+internal import Encoding
 internal import Foundation
-internal import Host
 internal import IdentifiedCollections
-internal import Keyboard
+internal import Logging
+internal import OrderedCollections
+internal import Pointer
 internal import Processes
 internal import Tagged
 internal import WindowServer
-internal import os
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct WindowSubscription: Sendable {
+    let id = UUID()
+    let events: ServerConnection.Notifications
+    let retries: AsyncStream<Void>
+    let retry: AsyncStream<Void>.Continuation
+
+    init(_ events: ServerConnection.Notifications) {
+        self.events = events
+        (retries, retry) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+
+    func watch(_ windows: Set<CGWindowID>) throws(WindowServerError) {
+        switch events.watchedWindows {
+        case windows: ()
+        default: try events.watch(windows)
+        }
+    }
+
+    func cancel() {
+        retry.finish()
+        events.cancel()
+    }
+}
+
+struct DesktopObserver {
+    final class Focus: Sendable {
+        let application: RunningApplication
+        let id: UUID
+        let task: Task<Void, Never>
+
+        init(of application: RunningApplication, id: UUID, _ task: Task<Void, Never>) { (self.application, self.id, self.task) = (application, id, task) }
+
+        deinit { task.cancel() }
+    }
+
+    var windows: WindowSubscription?
+    var displays: Display.Observation?
+    var dock: ProcessInstance?
+    private(set) var focus: Focus?
+    private var retiring: [Task<Void, Never>] = []
+
+    mutating func end(_ watch: WindowSubscription) {
+        let isCurrent = windows?.id == watch.id
+        (windows, displays) = isCurrent ? (nil, nil) : (windows, displays)
+        watch.cancel()
+    }
+
+    func reread() { windows?.retry.yield() }
+
+    func reread(for unconfirmed: some Sequence) { unconfirmed.forEach { _ in reread() } }
+
+    func focus(of application: RunningApplication?) -> Focus? { focus.flatMap { held in held.application.process == application?.process ? held : nil } }
+
+    mutating func follow(_ next: Focus?) {
+        let previous = next === focus ? nil : focus
+        focus = next
+        previous?.task.cancel()
+        retiring += [previous?.task].compactMap(\.self)
+    }
+
+    mutating func retired() -> [Task<Void, Never>] { exchange(&retiring, with: []) }
+
+    mutating func cancel() -> [Task<Void, Never>] {
+        follow(nil)
+        return retired()
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [OBSERVATIONS]
+extension WindowController {
+    var managedWindowIDs: Set<CGWindowID> { Set(state.windows.keys.lazy.map(\.rawValue)) }
 
-extension WindowServerSession {
-    @MainActor static func workspaceEvents(excluding process: pid_t) -> some AsyncSequence<DesktopEvent, Never> & Sendable {
-        let (fronts, front) = AsyncStream<DesktopEvent>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let activation = NSWorkspace.shared.observe(\.frontmostApplication, options: [.initial, .new]) { workspace, change in
-            let pid = (change.newValue ?? workspace.frontmostApplication)?.processIdentifier
-            _ = pid == process ? nil : front.yield(.frontmostChanged(pid))
-        }
-        front.onTermination = { _ in activation.invalidate() }
-        let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let running = NSWorkspace.shared.observe(\.runningApplications, options: .initial) { _, _ in launched.yield() }
-        launched.onTermination = { _ in running.invalidate() }
-        let center = NSWorkspace.shared.notificationCenter
-        let visibility = merge(center.signals(of: NSWorkspace.self, for: .didHideApplication), center.signals(of: NSWorkspace.self, for: .didUnhideApplication))
-        let listings = merge(launches, visibility).map { _ -> DesktopEvent in
-            let available = await RunningApplication.listed.compactMap { application -> SwitcherApplication? in
-                let pid = application.processIdentifier
-                return application.activationPolicy == .regular && pid != process
-                    ? SwitcherApplication(
-                        pid: pid, name: application.localizedName ?? "", bundleID: application.bundleIdentifier ?? "", isHidden: application.isHidden, launchDate: application.launchDate,
-                        process: try? RunningApplication(application).process) : nil
-            }.sorted { lhs, rhs in lhs.pid < rhs.pid }
-            return .applicationsObserved(available)
-        }
-        return merge(listings, fronts)
+    // --- [WATCH]
+
+    func current(watch: UUID?) -> Bool { !Task.isCancelled && !stop.isResolved && watch == observer.windows?.id }
+
+    private func requireCurrent(_ watch: UUID?) throws(WindowControlError) {
+        try WindowControlError.require(current(watch: watch) && (watch == nil || observer.displays?.isCurrent == true), .cancelled)
     }
 
-    func observationRecords(in state: DesktopState, pending: WorkspacePlacementPlan?) throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> {
-        let process = ProcessInfo.processInfo.processIdentifier
-        return try connection.windows(matching: state.settings.input.windows).filter { record in
-            record.ownerPID != process && pending?.expectsWindow(bundleID: NSRunningApplication(processIdentifier: record.ownerPID)?.bundleIdentifier, pid: record.ownerPID) != false
+    private func watchWindows() throws(WindowControlError) {
+        let subscription = publication.isNested ? nil : observer.windows
+        try WindowControlError.catching { try subscription?.watch(managedWindowIDs) }
+    }
+
+    func followWindows() { do throws(WindowControlError) { try watchWindows() } catch { retry(after: error, watch: observer.windows?.id) } }
+
+    private func retry(after error: WindowControlError, watch: UUID?) {
+        switch error {
+        case _ where error == .cancelled || !current(watch: watch): return
+        default:
+            observer.reread()
+            logger.error("Window observation failed", error: error)
         }
     }
 
-    func observations(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState, pending: WorkspacePlacementPlan?) async -> [DesktopEvent] {
-        async let observed = windowObservations(records, in: state, ranked: pending == nil)
-        switch (pending, state.frontmostPID) {
-        case (nil, let pid?):
-            let focused = await readFocus(of: pid)
-            let candidate = records.first { record in record.id == focused && record.ownerPID == pid }
-            return await observed + [.focusObserved(candidate.map { WindowSnapshot.ID(rawValue: $0.id) })]
-        case (nil, nil): return await observed + [.focusObserved(nil)]
-        case (.some, _): return await observed
-        }
-    }
-
-    func readFocus(of pid: pid_t) async -> CGWindowID? {
-        do throws(WindowServerError) { return try await connection.focusedWindow(of: pid) } catch {
-            logger.debug("Window focus read failed for pid \(pid): \(String(describing: error), privacy: .public)")
-            return nil
-        }
-    }
-
-    func windowObservations(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState, ranked: Bool = false) async -> [DesktopEvent] {
-        let owners = Set(records.map(\.ownerPID))
-        let previous = state.windows.values.compactMap { window -> (CGWindowID, WindowIdentity)? in
-            let id = window.id.rawValue
-            return switch records[id: id] {
-            case let record? where record.ownerConnectionID != nil && !window.matches(record): nil
-            case nil where !owners.contains(window.pid): nil
-            default: (id, window.identity)
-            }
-        }
-        let (identities, failures) = await connection.identities(of: records, retaining: Dictionary(uniqueKeysWithValues: previous))
-        failures.forEach { pid, failure in logger.debug("Window identity read failed for pid \(pid): \(String(describing: failure), privacy: .public)") }
-        let observed = records.enumerated().compactMap { rank, record in snapshot(of: record, in: state, rank: ranked ? rank : nil, identity: identities[record.id]) }
-        let peers = identities.keys.filter { records[id: $0] == nil }.sorted().compactMap { id -> WindowSnapshot? in
-            switch (state.windows[.init(rawValue: id)], identities[id]) {
-            case (let prior?, let identity?) where prior.process == nil || identity.process == nil || prior.process == identity.process:
-                let refreshed = prior.with { window in
-                    window.process = identity.process ?? prior.process
-                    window.tabGroupID = identity.tabGroupID
-                    window.documentURL = identity.documentURL
-                    window.role = identity.role?.rawValue ?? prior.role
-                    window.subrole = identity.subrole?.rawValue ?? prior.subrole
-                    window.title = identity.title ?? prior.title
+    func retryWindowWatch(in session: WindowServerSession, watch: UUID) async {
+        do { try await clock.sleep(for: state.settings.input.windowNotificationRetryInterval) } catch { return }
+        await observe {
+            await recovering(watch) { () async throws(WindowControlError) in
+                try requireCurrent(watch)
+                switch (state.focusFailure, observer.focus, state.frontmost) {
+                case (_?, _, _), (nil, nil, _?): await observeFrontmost(RunningApplication.observedFrontmost(), in: session)
+                case (nil, _, _): ()
                 }
-                return refreshed != prior ? refreshed : nil
-            default: return nil
-            }
-        }
-        return observed.isEmpty && peers.isEmpty ? [] : [.windowsObserved(observed + peers)]
-    }
-
-    func snapshot(of record: WindowRecord, in state: DesktopState, rank: Int? = nil, identity: WindowIdentity? = nil) -> WindowSnapshot? {
-        let application: (name: String?, bundleID: String?, isHidden: Bool) =
-            switch state.applications.first(where: { listed in listed.pid == record.ownerPID && (identity?.process == nil || listed.process == identity?.process) && listed.process?.hasExited != true }
-            ) {
-            case let listed?: (listed.name, listed.bundleID, listed.isHidden)
-            case nil:
-                NSRunningApplication(processIdentifier: record.ownerPID).map { running in (running.localizedName ?? record.metadata?.ownerName, running.bundleIdentifier, running.isHidden) } ?? (
-                    record.metadata?.ownerName, nil, false
-                )
-            }
-        let filter = state.settings.input.windows
-        let processName: String? =
-            switch filter.excludedProcessNames.isEmpty {
-            case true: nil
-            case false: application.name ?? ServerConnection.processDisplayName(of: record.ownerPID)
-            }
-        let managed = record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: processName)
-        let prior = state.previousWindow(for: record, known: identity)
-        let isUnseen = prior == nil && record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: identity?.tabGroupID)
-        return switch (managed, isUnseen) {
-        case (true, false): state.display(for: record, preferring: prior?.displayID).map { display in WindowSnapshot(record, owned: application, known: identity, on: display, at: rank, in: state) }
-        default: nil
-        }
-    }
-}
-
-// --- [SPACE_MEMBERSHIP]
-
-extension DesktopState {
-    func display(for record: WindowRecord, preferring prior: Display.ID? = nil) -> Display? {
-        let usable = displays.filter(\.isUsable)
-        let known = usable.filter { display in
-            record.spaceIDs?.contains { space in activeSpaceByDisplay[display.uuid] == space || managedSurfaces.contains(ZoneSurfaceKey(displayUUID: display.uuid, spaceID: space)) } == true
-        }
-        let candidates =
-            switch known.isEmpty {
-            case true: usable
-            case false: known
-            }
-        return candidates.display(holding: record.bounds, preferring: prior) ?? [prior, activeDisplayID].compactMap(\.self).lazy.compactMap { id in candidates[id: id] }.first ?? candidates.first
-    }
-
-    func space(of record: WindowRecord, on display: Display, preferring prior: SpaceRecord.ID?) -> SpaceRecord.ID? {
-        let active = activeSpaceByDisplay[display.uuid]
-        let known = (record.spaceIDs ?? []).filter { space in
-            space != 0 && (space == active || record.isFullscreen == true || managedSurfaces.contains(ZoneSurfaceKey(displayUUID: display.uuid, spaceID: space)))
-        }
-        return [active, prior].compactMap(\.self).first(where: known.contains) ?? known.first
-    }
-}
-
-// --- [WINDOW_SNAPSHOTS]
-
-extension DesktopState {
-    func previousWindow(for record: WindowRecord, known identity: WindowIdentity? = nil) -> WindowSnapshot? {
-        windows[.init(rawValue: record.id)].flatMap { prior in
-            let sameOwner = record.ownerConnectionID == nil ? prior.pid == record.ownerPID : prior.matches(record)
-            return switch (sameOwner, prior.process, identity?.process) {
-            case (true, let expected?, let current?): current == expected ? prior : nil
-            case (true, let expected?, nil): expected.hasExited ? nil : prior
-            case (true, nil, _): prior
-            case (false, _, _): nil
+                try await refreshWindows(in: session)
             }
         }
     }
-}
 
-extension WindowSnapshot {
-    init(
-        _ record: WindowRecord, owned application: (name: String?, bundleID: String?, isHidden: Bool), known identity: WindowIdentity?, on display: Display, at rank: Int? = nil, in state: DesktopState
-    ) {
-        let id = ID(rawValue: record.id)
-        let prior = state.previousWindow(for: record, known: identity)
-        let tabGroupID = identity.map(\.tabGroupID) ?? prior?.tabGroupID
-        let membership = state.space(of: record, on: display, preferring: prior?.spaceID)
-        self.init(
-            id: id, instance: prior?.instance ?? UUID(), pid: record.ownerPID, bundleID: application.bundleID ?? prior?.bundleID ?? "", appName: application.name ?? prior?.appName ?? "",
-            title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id,
-            spaceID: membership ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0, nativeMembershipConfirmed: membership != nil, role: identity?.role?.rawValue ?? prior?.role,
-            subrole: identity?.subrole?.rawValue ?? prior?.subrole, cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii,
-            isMinimized: record.isMinimized ?? (!record.isOrderedIn && prior?.isMinimized == true),
-            isHidden: application.isHidden || record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: tabGroupID) || record.isHidden ?? (!record.isOrderedIn && prior?.isHidden == true),
-            isFullscreen: record.isFullscreen ?? prior?.isFullscreen ?? false, isSticky: record.isSticky ?? prior?.isSticky ?? false, opacity: record.alpha,
-            mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max, creationRank: prior?.creationRank ?? state.nextCreationRank,
-            tabGroupID: tabGroupID, process: identity?.process ?? prior?.process, ownerConnection: record.ownerConnectionID ?? prior?.ownerConnection,
-            documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
+    private func recovering(_ watch: UUID?, _ work: () async throws(WindowControlError) -> Void) async {
+        do throws(WindowControlError) { try await work() } catch { retry(after: error, watch: watch) }
     }
 
-    var asksBeforeOthers: Bool { role == NSAccessibility.Role.sheet.rawValue || [NSAccessibility.Subrole.dialog, .systemDialog].map(\.rawValue).contains(subrole) }
+    // --- [EVENTS]
 
-    fileprivate var identity: WindowIdentity {
-        WindowIdentity(
-            ownerPID: pid, process: process, title: title, role: role.map(NSAccessibility.Role.init(rawValue:)), subrole: subrole.map(NSAccessibility.Subrole.init(rawValue:)), tabGroupID: tabGroupID,
-            documentURL: documentURL)
+    func receive(_ event: DesktopEvent, from session: WindowServerSession, watch: UUID) async {
+        let reported = event[case: \.input]?[case: \.trackpadGesture]
+        let gesture = reported?.phase == .cancelled ? nil : reported
+        let isRefused =
+            switch (gesture, inputs.multitouch) {
+            case (let gesture?, let coordinator?): await !coordinator.admits(gesture)
+            default: false
+            }
+        await observe {
+            switch gesture {
+            case let gesture? where isRefused: await withdraw(gesture)
+            case _ where current(watch: watch): await recovering(watch) { () async throws(WindowControlError) in try await reconcile(event, in: session) }
+            default: return
+            }
+        }
+        await observer.retired().async.forEach { task in await task.value }
     }
-}
 
-// --- [POINTER_HIT_TESTING]
+    private func reconcile(_ event: DesktopEvent, in session: WindowServerSession) async throws(WindowControlError) {
+        let watch = observer.windows?.id
+        switch event {
+        case .displaysChanged(let displays, _, _, _, let dock, let observation): try await reconcile(displays, dock: dock, observation: observation, event, in: session)
+        case .keyboardLayoutChanged(let layouts):
+            inputs.layouts = layouts
+            let shortcuts = SystemWindowCommand.switcherShortcuts(on: layouts)
+            inputs.tap?.update { context in context.switcherShortcuts = shortcuts }
+            await apply(observations: [event])
+        case .frontmostChanged(let change):
+            await observeFrontmost(change, in: session)
+            try await refresh(nil, in: session)
+        case .input(.hotKeyAvailabilityChanged): inputs.registrations = await inputs.registrar?.registrationAvailability ?? [:]
+        case .input(.eventTapCutOff(let until)):
+            inputs.tapError = .eventTapCutOff(until: until)
+            logger.error("\(WindowControlError.eventTapCutOff(until: until))")
+            await apply(observations: [.interactionCancelled])
+        case .input(.eventTapRestored): inputs.tapError = nil
+        case .interactionCancelled:
+            inputs.drags = DragConfirmation()
+            await apply(observations: [event])
+        case .input(.dragHover(let hover)) where !hover.grip.isModifierDrag: await confirm(released(hover, in: session), in: session)
+        case .input(.dragHover(let hover)) where hover.phase == .ended: await apply(observations: [.input(.dragHover(released(hover, in: session)))])
+        case .windowServer(.missionControlChanged):
+            await apply(observations: [event])
+            try refreshDragTargets()
+        case .windowServer(.window(let id, .destroyed)), .windowServer(.window(let id, .hidden)): try await reconcileLoss(of: id, in: session)
+        case .windowServer(.frontmostApplicationChanged(let pid)) where pid != ownPID, .windowServer(.application(let pid, isResponsive: true)) where pid == state.frontmostPID:
+            let front = await RunningApplication.observedFrontmost()
+            switch front {
+            case .success(let application?) where application.process.pid == pid:
+                try await reconcile(.frontmostChanged(front), in: session)
+                await apply(observations: current(watch: watch) && state.frontmostPID == pid ? [event] : [])
+            case .success: ()
+            case .failure: try await reconcile(.frontmostChanged(front), in: session)
+            }
+        case .windowServer(.window(_, .reordered)):
+            let ids = try WindowControlError.catching { try ServerConnection.windowIDs(.onscreen) }
+            await apply(observations: [.windowsReordered(ids.map(WindowSnapshot.ID.init(rawValue:)))])
+            try refreshDragTargets()
+        case .windowServer(.window(let id, .moved)), .windowServer(.window(let id, .resized)): try await reconcileGeometry(of: id, after: event, in: session)
+        case .windowServer(.window(let id, .addedToSpace)), .windowServer(.window(let id, .removedFromSpace)):
+            let observed = try await windowObservations([id], in: session)
+            let unconfirmed = observed.isEmpty ? state.windows[.init(rawValue: id)].map { window in window.with { window in window.nativeMembershipConfirmed = false } } : nil
+            await apply(observations: observed + [unconfirmed.map(DesktopEvent.windowObserved), event].compactMap(\.self))
+            try refreshDragTargets()
+        case .windowServer(.window(let id, .shown)), .windowServer(.window(let id, .created)), .windowServer(.window(let id, .titleChanged)): try await refresh([id], after: event, in: session)
+        default: await apply(observations: [event])
+        }
+    }
 
-extension ServerConnection {
-    func hoverCandidate(_ window: WindowSnapshot, from front: pid_t?) async -> WindowRecord? {
-        switch pointerWindow(window) {
-        case (let point, let target)? where await accessibilityWindow(at: point, of: target.ownerPID).map(target.sameOwner(as:)) == true:
+    private func refresh(_ ids: [CGWindowID]?, after event: DesktopEvent? = nil, in session: WindowServerSession) async throws(WindowControlError) {
+        let watch = observer.windows?.id
+        let observed =
+            switch ids {
+            case let ids?: try await windowObservations(ids, in: session)
+            case nil: try await session.observations(registered(in: session), in: state, pending: nil)
+            }
+        try WindowControlError.require(current(watch: watch), .cancelled)
+        await apply(observations: observed + [event].compactMap(\.self))
+        try refreshDragTargets()
+    }
+
+    private func released(_ hover: DragHoverEvent, in session: WindowServerSession) -> DragHoverEvent {
+        let guide = hover.phase == .ended ? hover.dropTarget : nil
+        let isHeld = guide.map { guide -> Bool in
             do throws(WindowServerError) {
-                let focused: CGWindowID? =
-                    switch front {
-                    case let pid?: try await focusedWindow(of: pid)
-                    case nil: nil
-                    }
-                switch focused {
-                case nil: return target
+                let beneath = try session.connection.window(at: hover.cursor, below: hover.grip.window.id, reading: [])
+                return beneath.map { window in guide.window.sameOwner(as: window) && window.bounds == guide.bounds } == true
+            } catch {
+                logger.warning("Could not confirm the window below the drop", error: error)
+                return false
+            }
+        }
+        return isHeld == false ? hover.withoutTargets : hover
+    }
+
+    private func confirm(_ hover: DragHoverEvent, in session: WindowServerSession) async {
+        let isHeld = state.windows[hover.grip.windowID].map(hover.grip.matches) == true
+        let confirmed = inputs.drags.admit(hover, at: .now, askingEvery: state.settings.input.eventTap.drag?.confirmationInterval ?? .zero) {
+            do throws(WindowServerError) { return isHeld ? try session.connection.window(id: hover.grip.window.id, reading: []) : nil } catch {
+                logger.warning("Could not confirm native window movement", error: error)
+                return nil
+            }
+        }
+        inputs.drags = isHeld ? inputs.drags : DragConfirmation()
+        await apply(observations: isHeld ? confirmed.map { hover in .input(.dragHover(hover)) } : [.interactionCancelled])
+    }
+
+    private func reconcileGeometry(of id: CGWindowID, after event: DesktopEvent, in session: WindowServerSession) async throws(WindowControlError) {
+        let record = try await registered([id], in: session, reading: [.spaces])[id: id]
+        let isKnown = record.map { record in state.previousWindow(for: record) != nil && state.windows[.init(rawValue: id)]?.process?.hasExited != true }
+        switch (record, isKnown) {
+        case (let record?, true?):
+            let snapshot = session.snapshot(of: record, in: state)
+            let target = snapshot != nil && state.acceptsDragTarget(record) ? record : nil
+            inputs.tap?.update { context in context.replace(id, with: target) }
+            await apply(observations: [snapshot.map(DesktopEvent.windowObserved) ?? event])
+        case (_?, _): try await refresh([id], after: event, in: session)
+        case (nil, _): inputs.tap?.update { context in context.replace(id, with: nil) }
+        }
+    }
+
+    private func reconcileLoss(of id: CGWindowID, in session: WindowServerSession) async throws(WindowControlError) {
+        let original = state.windows[.init(rawValue: id)]
+        let record = try WindowControlError.catching { try session.connection.window(id: id, reading: .standard) }
+        let isLost =
+            switch (original, record) {
+            case (nil, _): false
+            case (let original?, let record?) where original.matches(record): try WindowControlError.catching { try !WindowServerSession.isLiving(original.process) }
+            case (let original?, let record?) where original.pid == record.ownerPID && (record.ownerConnectionID == nil || original.ownerConnection == nil):
+                throw .windowServer(.unanswered)
+            case (_?, _): true
+            }
+        await retire(isLost ? [id] : [], in: session)
+        let peers = state.windows.values.filter { window in window.pid == original?.pid && window.id.rawValue != id }.map(\.id.rawValue).sorted()
+        try await refresh(peers + (record == nil ? [] : [id]), in: session)
+    }
+
+    // --- [WINDOWS]
+
+    private func retire(_ windows: [CGWindowID], in session: WindowServerSession) async {
+        windows.forEach(session.connection.forget(windowID:))
+        await apply(observations: windows.map { id in .windowServer(.window(id, .destroyed)) })
+    }
+
+    private func registered(
+        _ ids: [CGWindowID]? = nil, in session: WindowServerSession, reading fields: WindowRecord.Fields = .standard, pending: WorkspacePlacementPlan? = nil
+    ) async throws(WindowControlError) -> IdentifiedArrayOf<WindowRecord> {
+        let watch = observer.windows
+        let reading = try WindowControlError.catching { try session.watched(ids, in: state, reading: fields, pending: pending, events: watch?.events) }
+        publication.nest(1)
+        defer { publication.nest(-1) }
+        await retire(reading.gone, in: session)
+        try WindowControlError.require(current(watch: watch?.id), .cancelled)
+        observer.reread(for: reading.missing)
+        return reading.records
+    }
+
+    func windowObservations(in session: WindowServerSession, pending: WorkspacePlacementPlan? = nil) async -> [DesktopEvent] {
+        let watch = observer.windows?.id
+        do throws(WindowControlError) { return try await session.observations(registered(in: session, pending: pending), in: state, pending: pending) } catch {
+            retry(after: error, watch: watch)
+            return []
+        }
+    }
+
+    func windowObservations(_ ids: [CGWindowID], in session: WindowServerSession, reading fields: WindowRecord.Fields = .all) async throws(WindowControlError) -> [DesktopEvent] {
+        ids.isEmpty ? [] : try await session.windowObservations(registered(ids, in: session, reading: fields), in: state)
+    }
+
+    private func refreshWindows(in session: WindowServerSession) async throws(WindowControlError) {
+        let watch = observer.windows?.id
+        let observed = try await session.observations(registered(in: session), in: state, pending: nil)
+        try requireCurrent(watch)
+        await apply(observations: observed)
+        try requireCurrent(watch)
+        try refreshDragTargets()
+        try watchWindows()
+        ready?.resolve()
+    }
+
+    // --- [DISPLAYS]
+
+    func observeTopology(in session: WindowServerSession) async throws(WindowControlError) { try await reconcile(DesktopEvent(DisplayTopology.current(on: session.connection)), in: session) }
+
+    private func reconcile(
+        _ displays: [Display], dock: ProcessInstance?, observation: Display.Observation?, _ event: DesktopEvent, in session: WindowServerSession
+    ) async throws(WindowControlError) {
+        let watch = observer.windows?.id
+        func requireCurrent() throws(WindowControlError) {
+            let isObserved = watch == nil || observation?.isCurrent == true && displays.allSatisfy(\.configuration.isCurrentAttachment)
+            try WindowControlError.require(current(watch: watch) && isObserved, .cancelled)
+        }
+        try requireCurrent()
+        session.wallpaper.invalidate()
+        switch dock {
+        case observer.dock, nil: ()
+        case let dock?: await reconcileParking(after: dock, in: session, whileCurrent: { (try? requireCurrent()) != nil })
+        }
+        let front = await RunningApplication.observedFrontmost()
+        try requireCurrent()
+        observer.displays = observation
+        switch front {
+        case .success(let application?) where application.process.pid == ownPID: ()
+        case .success, .failure: await observeFrontmost(front, in: session)
+        }
+        try requireCurrent()
+        await apply(observations: [event])
+        try requireCurrent()
+        try await refreshWindows(in: session)
+    }
+
+    private func reconcileParking(after dock: ProcessInstance, in session: WindowServerSession, whileCurrent isCurrent: () -> Bool) async {
+        let opening = state.windows
+        do throws(WindowServerError) {
+            let (released, cleanup) = try await session.parkRegistry.reconcileParking()
+            state.forgetParking(
+                released.compactMap { entry in
+                    let original = opening[.init(rawValue: entry.id)]
+                    let isOwned = original.flatMap { window in window.process.flatMap { process in window.ownerConnection.map { connection in entry.matches(process, connection: connection) } } } == true
+                    return isOwned ? original.flatMap(state.current)?.id : nil
+                })
+            switch cleanup {
+            case let failure?: logger.error("Could not release the retired parking Space", error: failure)
+            case nil: observer.dock = isCurrent() ? dock : observer.dock
+            }
+        } catch { logger.error("Could not reconcile parked windows after the Dock changed", error: error) }
+    }
+
+    // --- [FOCUS]
+
+    private func observeFrontmost(_ change: Result<RunningApplication?, ApplicationError>, in session: WindowServerSession) async {
+        let watch = observer.windows?.id
+        observer.follow(observer.focus(of: change.success.flatMap(\.self)))
+        await apply(observations: [.frontmostChanged(change)])
+        switch (change, watch) {
+        case (.success(let application?), let watch?) where observer.focus == nil && current(watch: watch):
+            observer.follow(followFocus(of: application, watch: watch, in: session))
+        case (.success, _): ()
+        case (.failure(let error), _): retry(after: .application(error), watch: watch)
+        }
+    }
+
+    private func followFocus(of application: RunningApplication, watch: UUID, in session: WindowServerSession) -> DesktopObserver.Focus {
+        let id = UUID()
+        return DesktopObserver.Focus(of: application, id: id, Task { [weak self] in
+            do throws(WindowServerError) {
+                try await session.connection.focusedWindowChanges(of: application.process.pid).forEach { change in await self?.observeFocus(change, observation: id, watch: watch, in: session) }
+            } catch { await self?.observeFocus(.failure(error), observation: id, watch: watch, in: session) }
+            await self?.finishFocus(id, watch: watch)
+        })
+    }
+
+    private func finishFocus(_ id: UUID, watch: UUID) {
+        switch observer.focus {
+        case let focus? where focus.id == id && current(watch: watch):
+            observer.follow(nil)
+            observer.reread()
+        case .some, nil: ()
+        }
+    }
+
+    private func observeFocus(_ change: Result<CGWindowID?, WindowServerError>, observation: UUID, watch: UUID, in session: WindowServerSession) async {
+        await observe {
+            func requireCurrent() throws(WindowControlError) -> RunningApplication {
+                let front = state.frontmost?.process
+                let focus = observer.focus.flatMap { focus in focus.id == observation && front == focus.application.process ? focus : nil }
+                return try WindowControlError.require(current(watch: watch) && !Task.isCancelled ? focus?.application : nil, or: .cancelled)
+            }
+            let result = await Result { () async throws(WindowControlError) -> WindowSnapshot.ID? in
+                let application = try requireCurrent()
+                let observed = change.failure == nil ? change.mapError(WindowControlError.windowServer) : await session.readFocus(of: application)
+                let owned = { (id: WindowSnapshot.ID) in self.state.windows[id].flatMap { window in window.process == application.process ? window : nil } }
+                _ = try requireCurrent()
+                switch try observed.get().map(WindowSnapshot.ID.init(rawValue:)) {
                 case let id?:
-                    let active = try self.window(id: id, reading: [])
-                    return switch (active?.ownerPID, active.flatMap(root(of:)), root(of: target)) {
-                    case (let pid?, let frontRoot?, let hitRoot?) where pid == front && frontRoot != hitRoot: target
-                    default: nil
+                    switch owned(id) {
+                    case .some where state.pendingWorkspacePlacement?.expectsWindow(pid: application.process.pid) != true: ()
+                    case .some, nil: try await refresh([id.rawValue], in: session)
                     }
-                }
-            } catch { return nil }
-        default: return nil
-        }
-    }
-
-    private func accessibilityWindow(at point: CGPoint, of pid: pid_t) async -> WindowRecord? {
-        switch try? await accessibility.application(pid: pid).element(at: point) {
-        case let element?: try? await window(for: element, reading: [])
-        case nil: nil
-        }
-    }
-
-    func pointerWindow(_ target: WindowSnapshot) -> (point: CGPoint, record: WindowRecord)? {
-        switch (isPointerFree, CGEvent(source: nil)?.location) {
-        case (true, let point?):
-            hit(at: point).flatMap { hit in
-                switch try? window(id: hit.id, reading: []) {
-                case let window? where target.matches(window) && window.acceptsPointerInput && (hit.ownerConnection == 0 || hit.ownerConnection == window.ownerConnection): (point, window)
-                default: nil
+                    _ = try requireCurrent()
+                    let selected = try WindowControlError.require(owned(id), or: .windowServer(.unanswered))
+                    _ = try WindowControlError.catching { try session.current(selected) }
+                    return id
+                case nil: return nil
                 }
             }
-        default: nil
+            switch result {
+            case .failure(let error) where error == .cancelled: return
+            case .failure(let error): retry(after: error, watch: watch)
+            case .success: ()
+            }
+            await apply(observations: [.focusObserved(result)])
         }
     }
 
-    private var isPointerFree: Bool {
-        CGEventSource.flagsState(.hidSystemState).modifiers.isEmpty && ![CGMouseButton.left, .right, .center].contains { button in CGEventSource.buttonState(.hidSystemState, button: button) }
-    }
-
-    private func root(of window: WindowRecord) -> CGWindowID? {
-        sequence(state: (next: Optional(window), visited: Set<CGWindowID>())) { ancestry -> WindowRecord? in
-            switch ancestry.next {
-            case let current? where current.hasParentInformation && ancestry.visited.insert(current.id).inserted:
-                ancestry.next = current.parentID.flatMap { id in try? self.window(id: id, reading: []) }
-                return current
-            default: return nil
+    func reconcileFocus(_ unconfirmed: [CGWindowID], restoring restored: OrderedSet<LogicalWorkspaceKey>, in session: WindowServerSession) async throws(WindowControlError) {
+        let front = await RunningApplication.observedFrontmost()
+        let application = front.success.flatMap(\.self).flatMap { application in application.process.pid == ownPID ? nil : application }
+        let reading: Result<CGWindowID?, WindowControlError> =
+            switch (application, front.failure) {
+            case (let application?, _): await session.readFocus(of: application)
+            case (nil, let error?): .failure(.application(error))
+            case (nil, nil): .success(nil)
             }
-        }.first { $0.parentID == nil }?.id
+        let observed = try await windowObservations(Array((unconfirmed + [reading.success.flatMap(\.self)].compactMap(\.self)).uniqued()), in: session, reading: .standard)
+        await apply(observations: [.frontmostChanged(front)] + observed)
+        let focused = reading.flatMap { number in
+            Result { () throws(WindowControlError) in
+                try number.map { number throws(WindowControlError) in
+                    let selected = state.windows[.init(rawValue: number)].flatMap { window in window.process == state.frontmost?.process ? window : nil }
+                    return try WindowControlError.catching { try session.current(WindowServerError.require(selected, or: .noSuchProcess)) }
+                }.map { record in WindowSnapshot.ID(rawValue: record.id) }
+            }
+        }
+        _ = try await apply(.focusObserved(focused), reconciling: restored)
     }
 }
 
-// --- [WINDOW_VISIBILITY]
-
-extension WindowRecord {
-    var ownerConnectionID: Int32? {
-        switch ownerConnection {
-        case 0: nil
-        case let id: id
-        }
-    }
-
-    func isClosed(whileOwnerIsHidden isOwnerHidden: Bool, tabGroupID: String?) -> Bool { !isOrderedIn && isMinimized == false && !isOwnerHidden && tabGroupID == nil && spaceIDs?.isEmpty == true }
-
-    func matches(visibleSpaces spaces: some Collection<Tagged<Space, UInt64>>) -> Bool {
-        spaces.isEmpty || isSticky == true || (spaceIDs.map { own in own.contains(where: spaces.contains) } ?? isOrderedIn)
-    }
+extension RunningApplication {
+    @MainActor static func observedFrontmost() -> Result<RunningApplication?, ApplicationError> { Result { () throws(ApplicationError) in try RunningApplication.frontmost } }
 }

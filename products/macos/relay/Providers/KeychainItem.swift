@@ -1,3 +1,4 @@
+internal import Applications
 internal import Encoding
 internal import Files
 internal import Foundation
@@ -49,12 +50,12 @@ nonisolated struct KeychainItem: Equatable, Sendable {
     private static func security(_ arguments: Arguments, input: some InputProtocol = .none) async throws(AccountError) -> String? {
         func code(_ status: OSStatus) -> Int32 { status & 0x00FF_FFFF }
         let invocation = Configuration(
-            executable: .path("/usr/bin/security"), arguments: arguments, environment: .custom([:]), workingDirectory: URL.homeDirectory.filePath,
+            executable: .path("/usr/bin/security"), arguments: arguments, environment: .custom([:]), workingDirectory: FilePath(URL.homeDirectory),
             platformOptions: .session(shutDownWithin: .seconds(2)))
         do throws(ProcessError) { return try await invocation.output(input: input, within: .seconds(15)) } catch {
             return switch error {
             case .exit(_, .exited(code(errSecItemNotFound)), _): nil
-            case .exit(_, .exited(code(errSecInteractionNotAllowed)), _): throw AccountError.keychain(errSecInteractionNotAllowed)
+            case .exit(_, .exited(code(errSecInteractionNotAllowed)), _): throw AccountError.keychain(SecurityStatus(errSecInteractionNotAllowed))
             default: throw AccountError(error)
             }
         }

@@ -30,10 +30,9 @@ public import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let size = frame.bounds.size
         let place = position.point(in: size, following: frame.context.interaction)
-        let color = tint.sRGB(in: frame.context)
         let longest = reach.map(frame.points) ?? Double(hypot(size.width, size.height))
         let shafts = imaging_shafts(
-            lamp: imaging_lamp(at: place, light: .one, radius: lampRadius), light: .init(intensity * color.w * SIMD3(color.x, color.y, color.z)),
+            lamp: imaging_lamp(at: place, light: .one, radius: lampRadius), light: tint.sRGB(in: frame.context).shone(by: intensity),
             reach: Float(longest / Double(max(1, min(size.width, size.height)))), density: density, falloff: falloff, jitter: jitter,
             samples: UInt32(min(frame.reads(), Int(imaging_shafts_sample_limit))), shade: shade, seed: shading_random_seed(seed: seed, stream: "light-rays"))
         let span = CGFloat(shafts.held.density)

@@ -44,7 +44,7 @@ auto body_of(const shading_surface_properties& material, float thickness = 0) ->
                         .backing = {.thickness = thickness, .saturation = 1, .brightness = 1, .opacity = 1},
                         .light = {.white = 100},
                         .outline = {.center = {0.5F, 0.5F}, .stretch = {1, 1}}}},
-        .pixel = 1,
+        .size = {static_cast<float>(side), static_cast<float>(side)},
         .reads = 24,
         .across = shading_texture_wrap_clamp,
         .down = shading_texture_wrap_clamp

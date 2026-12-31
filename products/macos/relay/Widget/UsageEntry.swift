@@ -1,3 +1,4 @@
+internal import Files
 public import Foundation
 internal import MemberwiseInit
 internal import Security
@@ -56,9 +57,9 @@ public import WidgetKit
 }
 
 public struct UsageFile: Sendable {
-    private let url: URL
+    private let file: JSONFile<[UsageEntry]>
 
-    public init(_ url: URL) { self.url = url }
+    public init(_ url: URL) { file = JSONFile(url) }
 
     public static var shared: Self? {
         let groups = SecTaskCreateFromSelf(nil).flatMap { task in SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) } as? [String]
@@ -67,11 +68,10 @@ public struct UsageFile: Sendable {
         }
     }
 
-    public func entries() throws(any Error) -> [UsageEntry] { try JSONDecoder().decode([UsageEntry].self, from: Data(contentsOf: url)) }
+    public func entries() throws(any Error) -> [UsageEntry] { try file.read() ?? [] }
 
     public func publish(_ entries: [UsageEntry]) throws(any Error) {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(entries).write(to: url, options: .atomic)
+        try file.write(entries)
         WidgetCenter.shared.reloadTimelines(ofKind: UsageWidget.kind)
         ControlCenter.shared.reloadControls(ofKind: UsageControl.kind)
     }

@@ -80,12 +80,12 @@ struct MarkdownTests {
 
     @Test func readsTheRolesOfALanguageItKnowsAlone() async {
         let code = "\u{1F600} // note\nlet a = \"b\""
-        let spans = await CodeHighlighter.standard.language("swift").render(code)?.renderingSpans ?? []
+        let spans = await CodeHighlighter.standard.language("swift").spans(of: code) ?? []
         let roles = spans.map { span in "\(span.role) \((code as NSString).substring(with: span.range))" }
         #expect(roles.contains("comment // note") && roles.contains("keyword let"), "\(roles)")
-        let unknown = await CodeHighlighter.standard.highlight("no such language", code)?.renderingSpans
+        let unknown = await CodeHighlighter.standard.spans(of: code, language: "no such language")
         expectNoDifference(unknown, [])
-        let unlabeled = await CodeHighlighter.standard.highlight(nil, code)
+        let unlabeled = await CodeHighlighter.standard.spans(of: code)
         expectNoDifference(unlabeled, nil)
     }
 

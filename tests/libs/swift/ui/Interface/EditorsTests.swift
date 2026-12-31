@@ -21,7 +21,8 @@ struct EditorsTests {
         func viewport(in root: NSView) -> EditorViewport? { root as? EditorViewport ?? root.subviews.firstNonNil { viewport(in: $0) } }
 
         let session = EditorSession(document: EditorDocument(text))
-        let editor = EditorHost(title: "Source", session: session, presentation: session.presentation, mode: .code(nil), configuration: .init(), findQuery: find)
+        let editor = EditorHost(title: "Source", session: session, presentation: session.presentation, mode: .code(nil), configuration: .init()).environment(
+            \.editorBehavior.find, find.map { query in (query, nil) })
         let host = Offscreen().host(editor, size: CGSize(width: 320, height: 160))
         let controller = try #require(viewport(in: host)?.textView.delegate as? EditorTextController)
         withExtendedLifetime(host) { body(controller, session) }
@@ -88,6 +89,36 @@ struct EditorsTests {
         expectNoDifference(pieces.flatMap(\.children).map(\.kind), complete.flatMap(\.children).map(\.kind))
     }
 
+    @MainActor @Test(.timeLimit(.minutes(1))) func aHighlightAskedForBeforeAnEditorWasParkedNeverShowsAfterItReturns() async {
+        let calls = Mutex(0)
+        let (begun, begin) = AsyncStream<Void>.makeStream()
+        let (held, release) = AsyncStream<Void>.makeStream()
+        let (changed, change) = AsyncStream<Void>.makeStream()
+        let provider = CodeHighlighter { _, code in
+            let call = calls.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            begin.yield()
+            _ = call == 1 ? await held.first { @Sendable _ in true } : nil
+            return CodeSyntaxSnapshot(source: code, spans: [CodeSyntaxSpan(range: NSRange(0..<call), role: .keyword)])
+        }
+        let (highlighting, document) = (EditorHighlighting(), EditorDocument("let value"))
+        defer { highlighting.detach() }
+        var shown: [[NSRange]] = []
+        highlighting.onChange = {
+            shown.append(highlighting.spans.map(\.range))
+            change.yield()
+        }
+        highlighting.update(for: document, mode: .code(provider), isParked: false)
+        _ = await begun.first { @Sendable _ in true }
+        highlighting.update(for: document, mode: .code(nil), isParked: true)
+        highlighting.update(for: document, mode: .code(provider), isParked: false)
+        release.yield()
+        _ = await changed.first { @Sendable _ in true }
+        expectNoDifference(shown, [[NSRange(0..<2)]])
+    }
+
     @Test func aTaskNamesTheCharacterBetweenItsBrackets() async {
         let source = "🚀\n\n- [ ] open\n- [x] done\n"
         let (sections, _) = await MarkdownSection.sections(of: source, baseURL: nil, reusing: [:])
@@ -127,8 +158,9 @@ struct EditorsTests {
         let session = EditorSession(document: document)
         "one\ntwo".forEach { character in
             let edit = EditorSourceEdit([.init(range: NSRange(location: document.text.utf16.count, length: 0), text: String(character))])
-            let text = edit.applying(to: document.text)
-            document.commit(text, edit: edit, selection: .init(selections: [NSRange(location: text.utf16.count, length: 0)]), in: session, at: document.version)
+            let change = document.change(edit)
+            let end = NSRange(location: change.text.utf16.count, length: 0)
+            document.commit(change, at: document.version, selecting: .init(selections: [.init(ranges: [end])]), in: session)
         }
         document.undoManager.undo()
         expectNoDifference(document.text, "one\n")
@@ -206,10 +238,11 @@ struct EditorsTests {
         session.select([NSRange(0..<8)])
         session.perform(.toggleFold)
         expectNoDifference(session.folds, [4..<8])
-        session.select([NSRange(6..<7)], scrolls: true)
+        session.select([NSRange(6..<7)])
+        expectNoDifference(session.folds, [4..<8])
+        session.scroll(to: .selection)
         expectNoDifference(session.folds, [])
-        expectNoDifference(session.takeReveal(), NSRange(6..<7))
-        expectNoDifference(session.takeReveal(), nil)
+        expectNoDifference([session.takeScroll()?.target, session.takeScroll()?.target], [.selection, nil])
     }
 
     @MainActor @Test func anEditOfAnotherPaneDuringACompositionLeavesBothWithOneText() throws {
@@ -217,10 +250,22 @@ struct EditorsTests {
             let (view, document) = (controller.scrollView.textView, session.document)
             view.setMarkedText("x", selectedRange: NSRange(1..<1), replacementRange: NSRange(3..<3))
             let edit = EditorSourceEdit([.init(range: NSRange(0..<0), text: "two ")])
-            document.commit("two one", edit: edit, selection: .init(), in: EditorSession(document: document), at: document.version)
+            document.commit(document.change(edit), at: document.version, selecting: .init(), in: EditorSession(document: document))
             view.unmarkText()
             expectNoDifference(document.text, "two one")
             expectNoDifference(view.string, "two one")
+        }
+    }
+
+    @MainActor @Test func textTypedAtTwoCaretsIsTakenBackInOneStep() throws {
+        try withEditor("a\nb") { controller, session in
+            let view = controller.scrollView.textView
+            view.install([1, 3].map { place in EditorSession.Selection(ranges: [NSRange(location: place, length: 0)]) })
+            view.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+            expectNoDifference(session.document.text, "a!\nb!")
+            expectNoDifference(session.selectedRanges, [NSRange(2..<2), NSRange(5..<5)])
+            session.document.undoManager.undo()
+            expectNoDifference(session.document.text, "a\nb")
         }
     }
 

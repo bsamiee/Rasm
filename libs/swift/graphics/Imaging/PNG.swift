@@ -1,4 +1,5 @@
 internal import Compression
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import OrderedCollections
@@ -19,71 +20,97 @@ internal import zlib
     fileprivate var step: Int { channels * (isDeep ? 2 : 1) }
 
     fileprivate var opening: Data {
-        let kinds: [UInt8] = [0, 4, 2, 6]
-        let header = UInt32(width).stored + UInt32(height).stored + Data([isDeep ? 16 : 8, kinds[channels - 1], 0, 0, 0])
-        let scale = pixelsPerMeter == 0 ? Data() : Data.chunk("pHYs", pixelsPerMeter.stored + pixelsPerMeter.stored + Data([1]))
-        let texts = text.map { key, value in
-            value.utf8.allSatisfy { byte in byte < 0x80 } ? Data.chunk("tEXt", Data(key.utf8) + Data([0]) + Data(value.utf8)) : Data.chunk("iTXt", Data(key.utf8) + Data(count: 5) + Data(value.utf8))
+        get throws(RenderingError) {
+            let sides = 1...Int(Int32.max)
+            try RenderingError.require(sides.contains(width) && sides.contains(height) && (1...4).contains(channels), .parameters)
+            try RenderingError.require(text.keys.allSatisfy { key in (1...79).contains(key.utf8.count) }, .parameters)
+            let kinds: [UInt8] = [0, 4, 2, 6]
+            let header = UInt32(width).stored + UInt32(height).stored + Data([isDeep ? 16 : 8, kinds[channels - 1], 0, 0, 0])
+            let color = try isColor ? [Data.chunk("sRGB", Data([0]))] : []
+            let scale = try pixelsPerMeter == 0 ? [] : [Data.chunk("pHYs", pixelsPerMeter.stored + pixelsPerMeter.stored + Data([1]))]
+            let texts = try text.elements.map { key, value throws(RenderingError) in
+                try value.utf8.allSatisfy { byte in byte < 0x80 } ? Data.chunk("tEXt", Data("\(key)\0\(value)".utf8)) : Data.chunk("iTXt", Data(key.utf8) + Data(count: 5) + Data(value.utf8))
+            }
+            let parts = [Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), try .chunk("IHDR", header)] + color + scale + texts + [try .chunk("IDAT", Data([0x78, 0x9C]))]
+            return Data(parts.joined())
         }
-        let parts: [Data] = [Self.signature, .chunk("IHDR", header), isColor ? .chunk("sRGB", Data([0])) : Data(), scale] + texts + [.chunk("IDAT", Data([0x78, 0x9C]))]
-        return Data(joining: parts)
     }
-
-    fileprivate static let signature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 }
 
-public actor PNGWriter {
-    private let picture: PNG
-    private let file: FileHandle
-    private let packing: OutputFilter
-    private var above: [UInt8]
-    private var check = adler32(0, nil, 0)
-    private var lines = 0
+private struct PNGStream {
+    let url: URL
+    let staging: StagingFolder
+    let file: FileHandle
+    let packing: OutputFilter
 
-    public init(_ picture: PNG, to url: URL) throws(RenderingError) {
-        try RenderingError.require(picture.width > 0 && picture.height > 0 && (1...4).contains(picture.channels), .parameters)
-        (self.picture, above) = (picture, Array(repeating: 0, count: picture.width * picture.step))
+    init(_ opening: Data, to url: URL) throws(RenderingError) {
+        let staging = try StagingFolder(beside: url.deletingLastPathComponent())
+        (self.url, self.staging) = (url, staging)
         (file, packing) = try RenderingError.bridging(as: RenderingError.unwritten) {
-            try picture.opening.write(to: url)
-            let file = try FileHandle(forWritingTo: url)
+            let staged = staging.url.appending(component: url.lastPathComponent)
+            try opening.write(to: staged)
+            let file = try FileHandle(forWritingTo: staged)
             _ = try file.seekToEnd()
             let packing = try OutputFilter(.compress, using: .zlib) { packed in
-                switch packed {
-                case let packed?: try file.write(contentsOf: Data.chunk("IDAT", packed))
-                case nil: ()
-                }
+                let chunk = try packed.map { packed throws(RenderingError) in try Data.chunk("IDAT", packed) }
+                try file.write(contentsOf: chunk ?? Data())
             }
             return (file, packing)
         }
     }
 
+    func write(_ rows: [UInt8]) throws(RenderingError) { try RenderingError.bridging(as: RenderingError.unwritten) { try packing.write(rows) } }
+
+    func finish(with check: uLong) throws(RenderingError) {
+        try RenderingError.bridging(as: RenderingError.unwritten) {
+            try packing.finalize()
+            try file.write(contentsOf: Data.chunk("IDAT", UInt32(truncatingIfNeeded: check).stored) + Data.chunk("IEND", Data()))
+            try file.close()
+        }
+        try publish(staging.url.appending(component: url.lastPathComponent), at: url)
+    }
+}
+
+public actor PNGWriter {
+    private let picture: PNG
+    private var stream: PNGStream?
+    private var above: [UInt8]
+    private var filtered: [UInt8] = []
+    private var check = adler32(0, nil, 0)
+    private var lines = 0
+
+    public init(_ picture: PNG, to url: URL) throws(RenderingError) {
+        stream = try PNGStream(picture.opening, to: url)
+        (self.picture, above) = (picture, Array(repeating: 0, count: picture.width * picture.step))
+    }
+
     // --- [ROWS]
 
     public func append(_ samples: [UInt16]) throws(RenderingError) {
-        let bytes = picture.isDeep ? samples.map(\.bigEndian).withUnsafeBytes { bytes in unsafe Array(bytes) } : samples.map(UInt8.init(truncatingIfNeeded:))
-        let (length, step) = (picture.width * picture.step, picture.step)
-        let rows = bytes.count / length
-        try RenderingError.require(bytes.count == rows * length && lines + rows <= picture.height, .parameters)
-        let held = above + bytes
-        let filtered = (1..<rows + 1).flatMap { row -> [UInt8] in
-            [4]
-                + (0..<length).map { place -> UInt8 in
-                    let at = row * length + place
-                    let (left, corner) = place < step ? (0, 0) : (Int(held[at - step]), Int(held[at - length - step]))
-                    return held[at] &- UInt8(Self.nearest(left, Int(held[at - length]), corner))
-                }
+        let (across, length, step) = (picture.width * picture.channels, picture.width * picture.step, picture.step)
+        let rows = samples.count / across
+        try RenderingError.require(rows > 0 && samples.count == rows * across && rows <= picture.height - lines, .parameters)
+        let (isDeep, held) = (picture.isDeep, above)
+        func code(_ place: Int) -> Int {
+            let at = place - length
+            func sample() -> UInt16 { isDeep ? samples[at / 2].bigEndian >> (8 * (at % 2)) : samples[at] }
+            return Int(at < 0 ? held[place] : UInt8(truncatingIfNeeded: sample()))
         }
-        (above, lines, check) = (Array(held.suffix(length)), lines + rows, unsafe adler32(check, filtered, uInt(filtered.count)))
-        try RenderingError.bridging(as: RenderingError.unwritten) {
-            try packing.write(filtered)
-            switch lines == picture.height {
-            case true:
-                try packing.finalize()
-                try file.write(contentsOf: Data.chunk("IDAT", UInt32(truncatingIfNeeded: check).stored) + Data.chunk("IEND", Data()))
-                try file.close()
-            case false: ()
+        filtered.removeAll(keepingCapacity: true)
+        filtered.reserveCapacity(rows * (length + 1))
+        (1...rows).forEach { row in
+            filtered.append(4)
+            (0..<length).forEach { column in
+                let place = row * length + column
+                let (left, corner) = column < step ? (0, 0) : (code(place - step), code(place - length - step))
+                filtered.append(UInt8(truncatingIfNeeded: code(place) - Self.nearest(left, code(place - length), corner)))
             }
         }
+        (0..<length).forEach { column in above[column] = UInt8(code(rows * length + column)) }
+        (lines, check) = (lines + rows, unsafe adler32_z(check, filtered, filtered.count))
+        try stream?.write(filtered)
+        let ended = lines == picture.height ? stream.take() : nil
+        try ended?.finish(with: check)
     }
 
     private static func nearest(_ left: Int, _ above: Int, _ corner: Int) -> Int {
@@ -96,10 +123,11 @@ public actor PNGWriter {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Data {
-    fileprivate static func chunk(_ type: String, _ content: Data) -> Data {
+    fileprivate static func chunk(_ type: String, _ content: Data) throws(RenderingError) -> Data {
+        let length = try RenderingError.require(Int32(exactly: content.count), or: .unmet(.capacity(content.count, limit: Int(Int32.max))))
         let body = Data(type.utf8) + content
-        let check = unsafe body.withUnsafeBytes { bytes in unsafe crc32(0, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(body.count)) }
-        return UInt32(content.count).stored + body + UInt32(truncatingIfNeeded: check).stored
+        let check = unsafe body.withUnsafeBytes { bytes in unsafe crc32_z(0, bytes.bindMemory(to: Bytef.self).baseAddress, body.count) }
+        return UInt32(length).stored + body + UInt32(truncatingIfNeeded: check).stored
     }
 }
 

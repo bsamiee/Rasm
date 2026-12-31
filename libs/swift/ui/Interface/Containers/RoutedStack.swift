@@ -66,45 +66,48 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     }
 
     private struct State: Equatable {
-        var history = NavigationHistory<Entry>()
+        var history = NavigationHistory<Route>()
+        var pages: [NavigationPage] = []
         var presentation: Entry?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.history == rhs.history && lhs.presentation == rhs.presentation && lhs.pages.elementsEqual(rhs.pages, by: ===) }
     }
+
+    fileprivate enum Restoration { case pending, settled, live }
 
     private var state = State()
     private(set) weak var parent: NavigationPage?
     @ObservationIgnored private(set) lazy var root = NavigationPage(in: self)
     @ObservationIgnored fileprivate private(set) var owner: UUID?
-    @ObservationIgnored private(set) var hasNavigated = false
+    @ObservationIgnored fileprivate var restoration = Restoration.pending
     private let presents: @MainActor (Route) -> Bool
 
     public init(_ plan: NavigationPlan<Route> = NavigationPlan(), presents: @escaping @MainActor (Route) -> Bool = { _ in false }) {
         self.presents = presents
-        state = State(history: NavigationHistory(path: plan.path.map(entry)), presentation: plan.presentation.map(entry))
+        state = State(history: NavigationHistory(path: plan.path), pages: plan.path.map { _ in NavigationPage(in: self) }, presentation: plan.presentation.map(entry))
         root.receive(Route.self, by: UUID()) { [weak self] route async throws(any Error) in try self?.show(route).get() }
     }
 
-    public var plan: NavigationPlan<Route> { NavigationPlan(path: state.history.path.map(\.route), presentation: state.presentation?.route) }
-    var entries: [Entry] { state.history.path }
+    public var plan: NavigationPlan<Route> { NavigationPlan(path: state.history.path, presentation: state.presentation?.route) }
+    var entries: [Entry] { zip(state.pages, state.history.path).map(Entry.init) }
     var presented: Entry? { state.presentation }
-    var top: NavigationPage { entries.last?.page ?? root }
+    var top: NavigationPage { state.pages.last ?? root }
 
     private func entry(for route: Route) -> Entry { Entry(page: NavigationPage(in: self), route: route) }
 
     // --- [TRANSITIONS]
 
     @discardableResult public func open(_ plan: NavigationPlan<Route>) -> Result<Void, NavigationError> {
-        let sharedDepth = zip(entries, plan.path).prefix { entry, route in entry.route == route }.count
-        let path = Array(entries.prefix(sharedDepth)) + plan.path.dropFirst(sharedDepth).map(entry)
-        let samePath = path == entries
-        let presentation = samePath && presented?.route == plan.presentation ? presented : plan.presentation.map(entry)
-        return commit(State(history: samePath ? state.history : NavigationHistory(path: path), presentation: presentation))
+        let samePath = plan.path == state.history.path
+        let sheet = samePath && presented?.route == plan.presentation ? presented : plan.presentation.map(entry)
+        return commit(samePath ? state.history : NavigationHistory(path: plan.path), presenting: sheet)
     }
 
     @discardableResult public func show(_ route: Route) -> Result<Void, NavigationError> { presents(route) ? present(route) : push(route) }
 
-    @discardableResult public func push(_ route: Route) -> Result<Void, NavigationError> { commit(State(history: state.history.replacingPath(entries + [entry(for: route)]))) }
+    @discardableResult public func push(_ route: Route) -> Result<Void, NavigationError> { commit(state.history.replacingPath(state.history.path + [route])) }
 
-    @discardableResult public func present(_ route: Route) -> Result<Void, NavigationError> { commit(State(history: state.history, presentation: entry(for: route))) }
+    @discardableResult public func present(_ route: Route) -> Result<Void, NavigationError> { commit(state.history, presenting: entry(for: route)) }
 
     public func canStep(_ direction: NavigationDirection, by count: Int = 1) -> Bool { successor(direction, by: count).map { refusal(of: $0) == nil } ?? false }
 
@@ -112,65 +115,56 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
         successor(direction, by: count).map { commit($0) } ?? .failure(.historyEnded)
     }
 
-    private func successor(_ direction: NavigationDirection, by count: Int) -> State? {
+    private func successor(_ direction: NavigationDirection, by count: Int) -> NavigationHistory<Route>? {
         switch direction {
-        case .back where count > 0: state.history.stepping(.back, by: presented == nil ? count : count - 1).map { State(history: $0) }
-        case .forward where count > 0 && presented == nil:
-            state.history.stepping(.forward, by: count).map { history in
-                State(history: NavigationHistory(path: entries + history.path.suffix(count).map { entry(for: $0.route) }, forward: history.forward))
-            }
+        case .back where count > 0: state.history.stepping(.back, by: presented == nil ? count : count - 1)
+        case .forward where count > 0 && presented == nil: state.history.stepping(.forward, by: count)
         case .back, .forward: nil
         }
     }
 
-    func replacePath(_ updated: [Entry], from rendered: [Entry]?, presenting sheet: Entry?) {
-        switch rendered {
-        case let path? where path == entries && presented == sheet && path.starts(with: updated) && updated.count < path.count: commit(State(history: state.history.replacingPath(updated)))
-        default: break
+    func replacePath(_ updated: [Entry], from rendered: [Entry], presenting sheet: Entry?) {
+        switch updated {
+        case _ where rendered == entries && presented == sheet && rendered.starts(with: updated) && updated.count < rendered.count: commit(state.history.replacingPath(updated.map(\.route)))
+        default: ()
         }
     }
 
-    func dismiss(_ entry: Entry) {
-        switch presented {
-        case let current? where current == entry: commit(State(history: state.history))
-        default: break
+    func replaceSheet(_ updated: Entry?, from rendered: Entry?) {
+        switch (updated, rendered) {
+        case (nil, let shown?) where shown == presented: commit(state.history)
+        default: ()
         }
     }
 
     func retainRoutes(above base: Route?, admitting: (Route) -> Bool) {
-        let path = retaining(entries, after: base, admitting: admitting)
-        let forward = retaining(state.history.forward, after: path.last?.route ?? base, admitting: admitting)
-        let common = zip(entries, path).prefix { current, updated in current == updated }.count
-        let refreshed = Array(path.prefix(common)) + path.dropFirst(common).map { entry(for: $0.route) }
-        let sheet = presented.flatMap { shown in admitting(shown.route) && refreshed == entries ? shown : nil }
-        commit(State(history: NavigationHistory(path: refreshed, forward: forward), presentation: sheet), ignoringLocks: true)
+        let path = retaining(state.history.path, after: base, admitting: admitting)
+        let forward = retaining(state.history.forward, after: path.last ?? base, admitting: admitting)
+        let sheet = presented.flatMap { shown in admitting(shown.route) && path == state.history.path ? shown : nil }
+        commit(NavigationHistory(path: path, forward: forward), presenting: sheet, ignoringLocks: true)
     }
 
-    private func retaining(_ entries: [Entry], after base: Route?, admitting: (Route) -> Bool) -> [Entry] {
-        let valid = entries.filter { entry in admitting(entry.route) }
-        let predecessors: [Route?] = [base] + valid.map(\.route)
-        return zip(predecessors, valid).compactMap { previous, entry -> Entry? in previous == entry.route ? nil : entry }
+    private func retaining(_ routes: [Route], after base: Route?, admitting: (Route) -> Bool) -> [Route] {
+        let valid = routes.filter(admitting)
+        let previous: [Route?] = [base] + valid
+        return zip(previous, valid).compactMap { (previous: Route?, route: Route) -> Route? in previous == route ? nil : route }
     }
 
-    @discardableResult private func commit(_ updated: State, ignoringLocks: Bool = false) -> Result<Void, NavigationError> {
-        switch refusal(of: updated, ignoringLocks: ignoringLocks) {
-        case let refusal?: return .failure(refusal)
-        case nil where updated == state: return .success(())
-        case nil:
-            state = updated
-            hasNavigated = true
-            return .success(())
-        }
+    @discardableResult private func commit(_ history: NavigationHistory<Route>, presenting sheet: Entry? = nil, ignoringLocks: Bool = false) -> Result<Void, NavigationError> {
+        let kept = sharedDepth(with: history)
+        let refusal = refusal(of: history, presenting: sheet, ignoringLocks: ignoringLocks)
+        let pages = state.pages.prefix(kept) + history.path.dropFirst(refusal == nil ? kept : history.path.count).map { _ in NavigationPage(in: self) }
+        let updated = refusal == nil ? State(history: history, pages: Array(pages), presentation: sheet) : state
+        restoration = updated == state ? restoration : .live
+        state = updated
+        return refusal.map(Result.failure) ?? .success(())
     }
 
-    private func refusal(of updated: State, ignoringLocks: Bool = false) -> NavigationError? {
-        let kept = Set((updated.history.path + [updated.presentation].compactMap(\.self)).map(\.id))
-        let isHeld = !ignoringLocks && pages.dropFirst().contains { page in !kept.contains(ObjectIdentifier(page)) && page.isHeld }
-        return switch (parent?.isActive ?? true, isHeld) {
-        case (false, _): .inactive
-        case (true, true): .locked
-        case (true, false): nil
-        }
+    private func sharedDepth(with history: NavigationHistory<Route>) -> Int { zip(state.history.path, history.path).prefix { (shown: Route, next: Route) in shown == next }.count }
+
+    private func refusal(of history: NavigationHistory<Route>, presenting sheet: Entry? = nil, ignoringLocks: Bool = false) -> NavigationError? {
+        let departing = state.pages.dropFirst(sharedDepth(with: history)) + [presented].compactMap { $0 == sheet ? nil : $0?.page }
+        return parent?.isActive == false ? .inactive : !ignoringLocks && departing.contains(where: \.isHeld) ? .locked : nil
     }
 
     // --- [TREE]
@@ -185,12 +179,12 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
 }
 
 extension NavigationRoutes: NavigationStackModel {
-    var pages: [NavigationPage] { [root] + entries.map(\.page) + [sheet].compactMap(\.self) }
+    var pages: [NavigationPage] { [root] + state.pages + [sheet].compactMap(\.self) }
     var sheet: NavigationPage? { presented?.page }
 
     func unwind(to page: NavigationPage) {
         let depth = pages.prefix { $0 !== page }.count
-        commit(State(history: state.history.replacingPath(Array(entries.prefix(depth))), presentation: page === sheet ? presented : nil), ignoringLocks: true)
+        commit(state.history.replacingPath(Array(state.history.path.prefix(depth))), presenting: page === sheet ? presented : nil, ignoringLocks: true)
     }
 
     func detach(from owner: UUID) {
@@ -199,7 +193,7 @@ extension NavigationRoutes: NavigationStackModel {
             parent?.remove(self)
             parent = nil
             self.owner = nil
-        default: break
+        default: ()
         }
     }
 }
@@ -209,40 +203,39 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
     private let root: Root
     private let destination: (Route) -> Destination
     private let showsNativeBackButton: Bool
+    private let allowsSwipeNavigation: Bool
 
     @Environment(\.navigationPage) private var parent
     @State private var mount = NavigationMount()
 
-    public init(_ routes: NavigationRoutes<Route>, showsNativeBackButton: Bool = true, @ContentBuilder root: () -> Root, @ContentBuilder destination: @escaping (Route) -> Destination) {
+    public init(
+        _ routes: NavigationRoutes<Route>, showsNativeBackButton: Bool = true, allowsSwipeNavigation: Bool = true, @ContentBuilder root: () -> Root,
+        @ContentBuilder destination: @escaping (Route) -> Destination
+    ) {
         self.routes = routes
         self.root = root()
         self.destination = destination
         self.showsNativeBackButton = showsNativeBackButton
+        self.allowsSwipeNavigation = allowsSwipeNavigation
     }
 
     public var body: some View {
-        let (renderedPath, renderedSheet) = (routes.entries, routes.presented)
+        let (path, sheet) = (routes.entries, routes.presented)
         let site = NavigationMount.Site(model: ObjectIdentifier(routes), parent: parent.map(ObjectIdentifier.init))
         let owner = mount.site == site ? mount.id : UUID()
-        let isMounted: @MainActor () -> Bool = { [weak mount, weak routes] in mount?.id == owner && routes?.owner == owner && routes?.parent.map(ObjectIdentifier.init) == site.parent }
-        let path = Binding(
-            get: { routes.entries }, set: { updated, transaction in withTransaction(transaction) { routes.replacePath(updated, from: isMounted() ? renderedPath : nil, presenting: renderedSheet) } })
-        let sheet = Binding<NavigationRoutes<Route>.Entry?>(
-            get: { routes.presented },
-            set: { updated, transaction in
-                switch (isMounted(), updated, renderedSheet) {
-                case (true, nil, let entry?): withTransaction(transaction) { routes.dismiss(entry) }
-                default: break
-                }
-            })
+        let mounted: @MainActor () -> NavigationRoutes<Route>? = { [weak mount, weak routes] in mount?.id == owner && routes?.owner == owner ? routes : nil }
+        let swipe = NavigationSwipeTarget(mount: owner, pages: (path + [sheet].compactMap(\.self)).map(\.id))
 
-        return NavigationStack(path: path) {
+        return NavigationStack(path: Binding(get: { routes.entries }, set: { updated, transaction in withTransaction(transaction) { mounted()?.replacePath(updated, from: path, presenting: sheet) } }))
+        {
             root.environment(\.navigationPage, routes.root).navigationDestination(for: NavigationRoutes<Route>.Entry.self) { entry in
                 destination(entry.route).environment(\.navigationPage, entry.page).navigationBarBackButtonHidden(!showsNativeBackButton || entry.page.isHeld)
             }
-        }.swipeNavigation(canStep: { direction in isMounted() && routes.canStep(direction) }, step: { direction in routes.step(direction) }).sheet(item: sheet) { entry in
+        }.modifier(
+            NavigationSwipeModifier(target: allowsSwipeNavigation ? swipe : nil, canStep: { direction in mounted()?.canStep(direction) == true }, step: { direction in mounted()?.step(direction) })
+        ).sheet(item: Binding(get: { routes.presented }, set: { updated, transaction in withTransaction(transaction) { mounted()?.replaceSheet(updated, from: sheet) } })) { entry in
             destination(entry.route).environment(\.navigationPage, entry.page).interactiveDismissDisabled(entry.page.isHeld)
-        }.id(site).onChange(of: site, initial: true) {
+        }.id(site.model).onChange(of: site, initial: true) {
             mount.stack?.detach(from: mount.id)
             routes.attach(to: parent, by: owner)
             (mount.stack, mount.site, mount.id) = (routes, site, owner)
@@ -265,37 +258,47 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
 
 private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: ViewModifier {
     private struct Snapshot: Equatable {
-        let model: ObjectIdentifier
+        let routes: NavigationRoutes<Route>
         let plan: NavigationPlan<Route>
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.routes === rhs.routes && lhs.plan == rhs.plan }
     }
 
     let routes: NavigationRoutes<Route>
-    @Binding var saved: Data?
+    let saved: Binding<Data?>
     let admitting: @MainActor (Route) -> Bool
 
-    @State private var settled: Snapshot?
-
-    private var snapshot: Snapshot { Snapshot(model: ObjectIdentifier(routes), plan: routes.plan) }
+    @Environment(\.actionFailureHandler) private var failureHandler
 
     func body(content: Content) -> some View {
-        content.onChange(of: snapshot, initial: true) { _, current in
-            switch settled {
-            case current: break
-            case _ where settled?.model != current.model && !routes.hasNavigated:
-                switch saved.flatMap({ try? JSONDecoder().decode(NavigationPlan<Route>.self, from: $0) }) {
-                case let restored?: routes.open(restored.keeping(admitting))
-                case nil: break
-                }
-                settled = snapshot
-            default:
-                settled = current
-                saved = (try? JSONEncoder().encode(current.plan)) ?? saved
-            }
-        }
+        content.onChange(of: Snapshot(routes: routes, plan: routes.plan), initial: true) { do { try routes.synchronize(with: saved, admitting: admitting) } catch { failureHandler?.value(error) } }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NavigationRoutes where Route: Codable {
+    fileprivate func synchronize(with saved: Binding<Data?>, admitting: @MainActor (Route) -> Bool) throws(any Error) {
+        switch restoration {
+        case .pending:
+            let restored = Result { try saved.wrappedValue.map { data in try JSONDecoder().decode(NavigationPlan<Route>.self, from: data).keeping(admitting) } }
+            switch (restoration, restored) {
+            case (.pending, .success(let plan)):
+                let opened = plan.map { open($0) }
+                restoration = .settled
+                try opened?.get()
+            case (.pending, .failure(let failure)):
+                restoration = .settled
+                throw failure
+            case (.settled, _), (.live, _): ()
+            }
+        case .live:
+            restoration = .settled
+            saved.wrappedValue = try JSONEncoder().encode(plan)
+        case .settled: ()
+        }
+    }
+}
 
 extension View {
     public func restoringNavigation<Route: Codable>(_ routes: NavigationRoutes<Route>, from saved: Binding<Data?>, admitting: @escaping @MainActor (Route) -> Bool = { _ in true }) -> some View {

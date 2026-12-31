@@ -40,12 +40,13 @@ public struct Pagination: View {
         let current = page.clamped(to: itemCount)
         let last = current.count(of: itemCount)
         let range = current.range(in: itemCount)
+        let choices = Set(sizes + [current.size]).filter { size in size > 0 }.sorted()
         FlowLayout(spacing: theme.spacing.sm, lineSpacing: theme.spacing.xs) {
             range.isEmpty ? Text("0 of \(itemCount)", bundle: .module) : Text("\(range.lowerBound + 1)–\(range.upperBound) of \(itemCount)", bundle: .module)
             last > 1 ? numbers(current.number, last: last) : nil
-            sizes.count > 1
+            choices.count > 1
                 ? Picker(selection: Binding(get: { current.size }, set: { page = current.resized(to: $0, in: itemCount) })) {
-                    ForEach(Set(sizes + [current.size]).sorted(), id: \.self) { size in Text(size, format: .number).tag(size) }
+                    ForEach(choices, id: \.self) { size in Text(size, format: .number).tag(size) }
                 } label: {
                     Text(.perPage)
                 } : nil
@@ -57,7 +58,7 @@ public struct Pagination: View {
         let nearby = [1, max(1, current - 1), current, next, last].uniqued()
         let shown = [1] + nearby.adjacentPairs().flatMap { before, after in after - before == 2 ? [before + 1, after] : [after] }
         return FlowLayout(spacing: theme.spacing.xs) {
-            Button(LocalizedStringResource.previousPage, systemImage: "chevron.backward") { page.number = current - 1 }.disabled(current == 1).help(Text(.previousPage))
+            PageArrow(offset: -1) { page.number = current - 1 }.disabled(current == 1)
             ForEach(shown, id: \.self) { number in
                 let (weight, traits) = number == current ? (Font.Weight.bold, AccessibilityTraits.isSelected) : (.regular, [])
                 number == 1 || shown.contains(number - 1) ? nil : Text(verbatim: "…").accessibilityHidden(true)
@@ -67,52 +68,169 @@ public struct Pagination: View {
                     Text(number, format: .number).fontWeight(weight).accessibilityLabel(Text("Page \(number)", bundle: .module))
                 }.accessibilityAddTraits(traits)
             }
-            Button(LocalizedStringResource.nextPage, systemImage: "chevron.forward") { page.number = next }.disabled(current == last).help(Text(.nextPage))
-        }.labelStyle(.iconOnly).accessibilityElement(children: .contain)
-    }
-}
-
-public struct PageIndicator: View {
-    @Binding private var page: Int
-    private let count: Int
-    private let axis: Axis
-    private let maximumVisible: Int
-
-    @Environment(\.theme) private var theme
-
-    public init(page: Binding<Int>, count: Int, axis: Axis = .horizontal, maximumVisible: Int = 7) {
-        _page = page
-        self.count = max(1, count)
-        self.axis = axis
-        self.maximumVisible = max(1, maximumVisible)
-    }
-
-    public var body: some View {
-        let controls = theme.controls
-        let current = min(max(page, 1), count)
-        let length = min(maximumVisible, count)
-        let first = min(max(current - length / 2, 1), count - length + 1)
-        let last = first - 1 + length
-        let visible = (first...last).prefix(count > 1 ? length : 0)
-        AnyLayout(along: axis, spacing: theme.spacing.xxs) {
-            ForEach(visible, id: \.self) { number in
-                let mark: (diameter: CGFloat, role: SolvedColorScheme.Role, traits: AccessibilityTraits) =
-                    switch number {
-                    case current: (controls.pageIndicatorActiveDiameter, .accent, .isSelected)
-                    case _ where (number == first || number == last) && number != 1 && number != count: (controls.pageIndicatorClippedDiameter, .secondary, [])
-                    default: (controls.pageIndicatorInactiveDiameter, .secondary, [])
-                    }
-                Button {
-                    page = number
-                } label: {
-                    Circle().fill(mark.role).frame(width: mark.diameter, height: mark.diameter).frame(width: controls.pageIndicatorHitTarget, height: controls.pageIndicatorHitTarget).contentShape(
-                        .rect)
-                }.buttonStyle(.plain).contentShape(.focusEffect, Circle()).accessibilityLabel(Text("Page \(number) of \(count)", bundle: .module)).accessibilityAddTraits(mark.traits)
-            }
+            PageArrow(offset: 1) { page.number = next }.disabled(current == last)
         }.accessibilityElement(children: .contain)
     }
 }
 
+public struct PageDot: View {
+    private let isSelected: Bool
+    private let isClipped: Bool
+
+    @Environment(\.theme.controls) private var controls
+
+    public init(isSelected: Bool, isClipped: Bool) { (self.isSelected, self.isClipped) = (isSelected, isClipped) }
+
+    public var body: some View {
+        let diameter = isSelected ? controls.pageIndicatorActiveDiameter : isClipped ? controls.pageIndicatorClippedDiameter : controls.pageIndicatorInactiveDiameter
+        Circle().fill(isSelected ? SolvedColorScheme.Role.accent : .secondary).frame(width: diameter, height: diameter)
+    }
+}
+
+public struct PageIndicator<Mark: View>: View {
+    private struct Movement: Equatable {
+        var id = 0
+        var distance: CGFloat = 0
+        var lap: CGFloat = 0
+    }
+
+    @Binding private var page: Int
+    private let count: Int
+    private let axis: Axis
+    private let maximumVisible: Int
+    private let boundary: RovingBoundary
+    private let showsArrows: Bool
+    private let title: ((Int) -> Text)?
+    private let mark: (Int, Bool, Bool) -> Mark
+
+    @Environment(\.theme) private var theme
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var slots: [Int: CGRect] = [:]
+    @State private var movement = Movement()
+    @State private var heading = 0
+    @Namespace private var strip
+
+    public init(
+        page: Binding<Int>, count: Int, axis: Axis = .horizontal, maximumVisible: Int = 7, boundary: RovingBoundary = .clamp, showsArrows: Bool = false, title: ((Int) -> Text)? = nil,
+        @ContentBuilder mark: @escaping (_ number: Int, _ isSelected: Bool, _ isClipped: Bool) -> Mark = { _, isSelected, isClipped in PageDot(isSelected: isSelected, isClipped: isClipped) }
+    ) {
+        _page = page
+        (self.count, self.axis, self.maximumVisible) = (max(1, count), axis, max(1, maximumVisible))
+        (self.boundary, self.showsArrows, self.title, self.mark) = (boundary, showsArrows, title, mark)
+    }
+
+    private var current: Int { min(max(page, 1), count) }
+
+    private func visible(around number: Int) -> Range<Int> {
+        let length = count > 1 ? min(maximumVisible, count) : 0
+        let first = min(max(number - length / 2, 1), count - length + 1)
+        return first..<first + length
+    }
+
+    public var body: some View {
+        let shown = visible(around: current)
+        let gap = theme.spacing.xxs
+        let hasArrows = showsArrows && count > 1
+        AnyLayout(along: axis, spacing: gap) {
+            hasArrows ? arrow(-1) : nil
+            AnyLayout(along: axis, spacing: gap) { ForEach(shown, id: \.self) { number in button(number, in: shown) } }.coordinateSpace(.named(strip)).overlay(alignment: .topLeading) {
+                (shown.isEmpty ? nil : slots[current - shown.lowerBound]).map { slot in light(in: slot, among: shown) }
+            }
+            hasArrows ? arrow(1) : nil
+        }.onRovingMoveCommand(axes: axis.paging.axes) { delta in
+            switch delta {
+            case .left, .up: step(by: -1)
+            case .right, .down: step(by: 1)
+            case .home: turn(to: 1)
+            case .end: turn(to: count)
+            case .pageUp, .pageDown: false
+            }
+        }.onChange(of: current) { previous, next in
+            let mirror: CGFloat = axis == .horizontal && layoutDirection == .rightToLeft ? -1 : 1
+            let extent = shown.indices.compactMap { index in slots[index - shown.lowerBound] }.reduce(CGRect.null) { extent, slot in extent.union(slot) }.size
+            let lap = CGFloat(heading) * mirror * ((axis == .horizontal ? extent.width : extent.height) + gap)
+            let places = [previous, next].compactMap { number in slots[number - visible(around: number).lowerBound].map { slot in axis == .horizontal ? slot.midX : slot.midY } }
+            (movement, heading) = (Movement(id: movement.id + 1, distance: places.count == 2 ? places[0] - places[1] - lap : 0, lap: lap), 0)
+        }.accessibilityElement(children: .contain)
+    }
+
+    // --- [MARKS]
+
+    private func button(_ number: Int, in shown: Range<Int>) -> some View {
+        let name = title?(number) ?? Text("Page \(number) of \(count)", bundle: .module)
+        return Button {
+            turn(to: number)
+        } label: {
+            drawn(number, isSelected: false, in: shown).frame(minWidth: theme.controls.pageIndicatorHitTarget, minHeight: theme.controls.pageIndicatorHitTarget).contentShape(.rect)
+        }.buttonStyle(.plain).contentShape(.focusEffect, Capsule()).onGeometryChange(for: CGRect.self) { [strip] proxy in
+            proxy.frame(in: .named(strip))
+        } action: { slot in
+            slots[number - shown.lowerBound] = slot
+        }.help(name).accessibilityLabel(name).accessibilityAddTraits(number == current ? .isSelected : []).accessibilityAdjustableAction { direction in step(by: direction == .increment ? 1 : -1) }
+    }
+
+    private func light(in slot: CGRect, among shown: Range<Int>) -> some View {
+        let copy = drawn(current, isSelected: true, in: shown).environment(\.layoutDirection, layoutDirection).frame(width: slot.width, height: slot.height)
+        let (movement, spring) = (self.movement, theme.motion.snappy)
+        return ZStack {
+            copy
+            movement.lap == 0 ? nil : copy.offset(axis.travel(movement.lap))
+        }.motionKeyframes(initialValue: CGFloat.zero, trigger: movement.id) { [axis] view, lead, _ in
+            view.offset(axis.travel(lead))
+        } keyframes: { lead in
+            KeyframeTrack {
+                MoveKeyframe(lead + movement.distance)
+                SpringKeyframe(0, spring: spring)
+            }
+        }.offset(x: slot.minX, y: slot.minY).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped().environment(\.layoutDirection, .leftToRight).allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func drawn(_ number: Int, isSelected: Bool, in shown: Range<Int>) -> Mark {
+        mark(number, isSelected, (number == shown.lowerBound && number > 1) || (number == shown.upperBound - 1 && number < count))
+    }
+
+    private func arrow(_ offset: Int) -> some View {
+        PageArrow(offset: offset, axis: axis) { step(by: offset) }.buttonStyle(.borderless).disabled(boundary == .clamp && current == (offset < 0 ? 1 : count))
+    }
+
+    // --- [PAGING]
+
+    @discardableResult private func step(by offset: Int) -> Bool {
+        let next = RovingFocus.step(in: 1...count, current: current, offset: offset, boundary: boundary) ?? current
+        return turn(to: next, heading: (next - current).signum() == -offset.signum() ? offset.signum() : 0)
+    }
+
+    @discardableResult private func turn(to number: Int, heading: Int = 0) -> Bool {
+        let previous = current
+        page = number
+        self.heading = current == previous ? 0 : heading
+        return number != previous
+    }
+}
+
+struct PageArrow: View {
+    let offset: Int
+    var axis = Axis.horizontal
+    let action: () -> Void
+
+    var body: some View {
+        let (title, systemImage) = offset < 0 ? (LocalizedStringResource.previousPage, axis.paging.previous) : (.nextPage, axis.paging.next)
+        Button(title, systemImage: systemImage, action: action).labelStyle(.iconOnly).help(Text(title))
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Axis {
+    var paging: (axes: Axis.Set, cross: Axis, margins: Edge.Set, previous: String, next: String) {
+        switch self {
+        case .horizontal: (.horizontal, .vertical, .horizontal, "chevron.backward", "chevron.forward")
+        case .vertical: (.vertical, .horizontal, .vertical, "chevron.up", "chevron.down")
+        }
+    }
+
+    fileprivate func travel(_ length: CGFloat) -> CGSize { self == .horizontal ? CGSize(width: length, height: 0) : CGSize(width: 0, height: length) }
+}
 
 extension AnyLayout { init(along axis: Axis, spacing: CGFloat) { self = axis == .horizontal ? Self(HStackLayout(spacing: spacing)) : Self(VStackLayout(spacing: spacing)) } }

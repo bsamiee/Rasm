@@ -22,6 +22,7 @@ public struct SecretField: View {
     @Environment(\.appearsActive) private var appearsActive
     @State private var isRevealed = false
     @State private var caret: NSRange?
+    @State private var place = ViewReference()
     @FocusState private var focus: Focus?
 
     public init(
@@ -32,11 +33,12 @@ public struct SecretField: View {
     public var body: some View {
         HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
             Group {
-                switch isRevealed {
-                case true: TextField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .revealed).onAppear { focus = caret == nil ? focus : .revealed }
-                case false: SecureField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .masked).onAppear { focus = caret == nil ? focus : .masked }
+                if isRevealed {
+                    TextField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .revealed).onAppear { focus = caret == nil ? focus : .revealed }
+                } else {
+                    SecureField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .masked).onAppear { focus = caret == nil ? focus : .masked }
                 }
-            }.textFieldStyle(.plain).textContentType(contentType).autocorrectionDisabled().writingToolsBehavior(.disabled)
+            }.windowAnchor(place.follow).textFieldStyle(.plain).textContentType(contentType).autocorrectionDisabled().writingToolsBehavior(.disabled)
 
             (text.isEmpty ? nil : copyLifetime).map { lifetime in
                 CopyButton(Text(.copySecret)) { NSPasteboard.general.writeSecret(text, expiringAfter: lifetime) != nil }.labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle))
@@ -45,22 +47,34 @@ public struct SecretField: View {
             let toggle: (title: LocalizedStringResource, symbol: String) = isRevealed ? (LocalizedStringResource.hideValue, "eye.slash") : (LocalizedStringResource.showValue, "eye")
             reveal == .never
                 ? nil
-                : IconButton(toggle.title, systemImage: toggle.symbol) { (caret, isRevealed) = (editor?.selectedRange() ?? NSRange(location: text.utf16.count, length: 0), !isRevealed) }.imageScale(
-                    .small
-                ).foregroundStyle(.theme(.secondary)).focused($focus, equals: .toggle).padding(.vertical, -theme.controls.fieldVerticalInset)
+                : IconButton(toggle.title, systemImage: toggle.symbol) {
+                    let (active, end) = (editor, NSRange(location: text.utf16.count, length: 0))
+                    (caret, isRevealed) = active?.hasMarkedText() == true ? (caret, isRevealed) : (active?.selectedRange() ?? (focus == nil ? end : nil), !isRevealed)
+                }.imageScale(.small).foregroundStyle(.theme(.secondary)).focused($focus, equals: .toggle).padding(.vertical, -theme.controls.fieldVerticalInset)
         }.fieldFrame().onChange(of: focus) { previous, current in
             switch (current, caret) {
             case (.masked, let range?), (.revealed, let range?):
-                editor?.setSelectedRange(range)
+                editor.map { editor in Range(range).map { editor.setSelectedRange(NSRange($0.clamped(to: 0..<editor.string.utf16.count))) } }
                 caret = nil
             default: conceal(when: reveal == .untilResigned && current == nil && previous != .masked)
             }
         }.onChange(of: isEnabled && appearsActive) { _, isActive in conceal(when: reveal == .untilResigned && !isActive) }.onChange(of: reveal) { conceal(when: reveal == .never) }
     }
 
-    private var editor: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+    private var editor: NSTextView? { focus == .masked || focus == .revealed ? (unsafe place.view?.window)?.firstResponder as? NSTextView : nil }
 
     private func conceal(when resigned: Bool) { (isRevealed, caret) = (isRevealed && !resigned, resigned ? nil : caret) }
+}
+
+@MainActor private final class SecretExpiry {
+    var observer: NotificationCenter.ObservationToken?
+
+    func finish(on center: NotificationCenter, clearing board: NSPasteboard?, at revision: Int) {
+        observer.take().map { token in
+            center.removeObserver(token)
+            _ = (board?.changeCount == revision ? board : nil)?.clearContents()
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,24 +85,21 @@ extension NSPasteboard.PasteboardType {
 }
 
 extension NSPasteboard {
-    @MainActor func writeSecret(_ secret: String, expiringAfter lifetime: Duration, on clock: some Clock<Duration> = ContinuousClock()) -> Int? {
-        let item = NSPasteboardItem()
-        item.setString(secret, forType: .string)
-        [.concealed, .transient].forEach { item.setData(Data(), forType: $0) }
-        prepareForNewContents(with: .currentHostOnly)
-        let revision = writeObjects([item]) ? changeCount : nil
-        let expiration = clock.now.advanced(by: lifetime)
-        return revision.map { revision in
-            let clear: @MainActor () -> Void = { (self.changeCount == revision ? self : nil)?.clearContents() }
-            let quitting = NotificationCenter.default.addObserver(for: NSApplication.WillTerminateMessage.self) { _ in clear() }
-            Task {
-                defer { NotificationCenter.default.removeObserver(quitting) }
-                switch await Result(catching: { try await clock.sleep(until: expiration, tolerance: nil) }) {
-                case .success: clear()
-                case .failure: ()
-                }
+    @MainActor func writeSecret(
+        _ secret: String, expiringAfter lifetime: Duration, on clock: some Clock<Duration> = ContinuousClock(), center: NotificationCenter = .default
+    ) -> (revision: Int, expiry: Task<Void, Never>)? {
+        replaceText(secret, options: .currentHostOnly, markers: [.concealed, .transient]).map { revision in
+            let deadline = clock.now.advanced(by: lifetime)
+            let pending = SecretExpiry()
+            let expiry = Task { @MainActor in
+                let elapsed = (try? await clock.sleep(until: deadline, tolerance: nil)) != nil
+                pending.finish(on: center, clearing: elapsed && !Task.isCancelled ? self : nil, at: revision)
             }
-            return revision
+            pending.observer = center.addObserver(for: NSApplication.WillTerminateMessage.self) { _ in
+                pending.finish(on: center, clearing: expiry.isCancelled ? nil : self, at: revision)
+                expiry.cancel()
+            }
+            return (revision, expiry)
         }
     }
 }

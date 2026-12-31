@@ -29,7 +29,7 @@
         const float darkness = 1.0F - metal::saturate(luminance(color, float3(record.luminance)));
         const float2 shift = metal::is_null_texture(relief) ? float2(0.0F) : relief_shift(point, record, [&](const float2 at) { return relief.sample(unit_linear, at * pixel); });
         const auto rows = [&](const uint index, const imaging_hatch_layer& layer) {
-            const Dual<2> stray = row_stray(layer, point, 1.0F, branch(record.seed, 3U * uint(imaging_hatch_most_layers) + index));
+            const Dual<2> stray = row_stray(layer, point, float2(1.0F), branch(record.seed, 3U * uint(imaging_hatch_most_layers) + index));
             const auto led = [&](const float2 middle) {
                 const float4 form = bilinear(waves[index], middle * pixel * float2(texture_extent(waves[index])));
                 const float2 along = Orientation::led(form.xyz, record.course.hand, record.course.following).along;
@@ -37,8 +37,8 @@
             };
             const auto followed = [&] { return solved_rows(stripes[index], waves[index], uv, pixel, layer.stagger, Outline_marks{outlines}); };
             const auto alone = [&] {
-                return layer.patch > 0.0F && !metal::is_null_texture(waves[index]) ? patched_hatching(record, layer, point, 1.0F, shift, stray.value, led)
-                                                                                   : straight_hatching(record, layer, point, 1.0F, shift, stray.value);
+                return layer.patch > 0.0F && !metal::is_null_texture(waves[index]) ? patched_hatching(record, layer, point, float2(1.0F), shift, stray.value, led)
+                                                                                   : straight_hatching(record, layer, point, float2(1.0F), shift, stray.value);
             };
             const Hatched_rows<> own = metal::is_null_texture(stripes[index]) ? alone() : Hatched_rows<>{followed(), {}};
             const Ruled_place place = wandered(own.rows.place, stray);

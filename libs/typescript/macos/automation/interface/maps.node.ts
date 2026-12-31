@@ -3,9 +3,9 @@ import { Database } from '@rasm/database/database';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Table } from '@rasm/database/schema/table';
 import type { SqlDialect } from '@rasm/database/sql-dialect';
-import { Array, Context, Duration, Effect, Function, HashMap, Layer, Option, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SynchronizedRef } from 'effect';
+import { Array, Context, Duration, Effect, HashMap, Layer, Option, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SynchronizedRef } from 'effect';
 import { SqlClient } from 'effect/sql';
-import type { Instance } from '#/application/instance';
+import { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client';
 import { InterfaceElement } from '#/interface/element';
 import { InterfaceMap } from '#/interface/map';
@@ -57,7 +57,8 @@ const open = Effect.fn('InterfaceMaps.open')(function* (bundle: string, language
             const [value, next] = change(map);
             const changed = Record.filter(next.containers, (body, locator) => !Option.exists(Record.get(map.containers, locator), (prior) => sameEntry(prior, body)));
             const rows = Record.collect(changed, (locator, body) => ({ bundle, language, locator, body }));
-            const writes = [...(next.application === map.application ? [] : [applications.upsert([{ bundle, language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [containers.upsert(rows)] : [])];
+            const isFirst = Record.isEmptyReadonlyRecord(map.containers) && Array.isReadonlyArrayNonEmpty(rows);
+            const writes = [...(next.application === map.application && !isFirst ? [] : [applications.upsert([{ bundle, language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [containers.upsert(rows)] : [])];
             return (Array.isReadonlyArrayNonEmpty(writes) ? sql.withTransaction(Effect.all(writes)) : Effect.void).pipe(Effect.as([value, next] as const), Effect.provideContext(services));
         });
     return { get: SynchronizedRef.get(state), modify, update: (change: (map: InterfaceMap) => InterfaceMap) => modify((map) => [undefined, change(map)] as const) };
@@ -66,13 +67,18 @@ const make = Effect.fnUntraced(function* (policy?: Parameters<InterfaceMap['obse
     const [client, scope, services] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Storage>()]);
     const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => open(identifier, language) });
     const mapsByInstance: RcMap.RcMap<Watched, OpenMap, Effect.Error<ReturnType<typeof open>>> = yield* RcMap.make({
-        lookup: ({ instance, ...application }: Watched) => RcMap.get(maps, application).pipe(Effect.tap(client.awaitExit(instance).pipe(Effect.ignore, Effect.andThen(RcMap.invalidate(mapsByInstance, { instance, ...application })), Effect.forkIn(scope)))),
+        lookup: ({ instance, ...application }: Watched) => {
+            const retire = RcMap.invalidate(mapsByInstance, { instance, ...application });
+            const departure = client.follow(instance).pipe(
+                Stream.filter(Predicate.not(Option.exists(Instance.isRunning))),
+                Stream.take(1),
+                Stream.runForEach(() => retire),
+            );
+            return Effect.andThen(Effect.forkIn(departure, scope, { startImmediately: true }), RcMap.get(maps, application).pipe(Effect.tapError(() => retire)));
+        },
         idleTimeToLive: Duration.infinity,
     });
-    const use = <A, E>({ instance, identifier, language }: Watched, run: (opened: OpenMap) => Effect.Effect<A, E>) => {
-        const watched = { instance, identifier, language };
-        return RcMap.get(mapsByInstance, watched).pipe(Effect.tapError(Function.constant(RcMap.invalidate(mapsByInstance, watched))), Effect.flatMap(run), Effect.scoped);
-    };
+    const use = <A, E>({ instance, identifier, language }: Watched, run: (opened: OpenMap) => Effect.Effect<A, E>) => RcMap.get(mapsByInstance, { instance, identifier, language }).pipe(Effect.flatMap(run), Effect.scoped);
     const observe = Effect.fnUntraced(function* (watched: Watched, snapshot: InterfaceSnapshot, user: typeof InterfaceSnapshot.User.Type) {
         const changes = yield* use(watched, ({ modify }) => modify((map) => map.observe(snapshot, user, policy)));
         const counts = Record.map(

@@ -1,14 +1,16 @@
 @unsafe @preconcurrency public import CoreFoundation
+private import Dispatch
 public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class DedicatedRunLoopThread: Sendable {
-    public let runLoop: CFRunLoop
+    private let ready = Deferred<CFRunLoop, Never>()
+    private let submissions: DispatchQueue
 
-    public init(name: String, qualityOfService: QualityOfService = .userInitiated) {
-        let ready = Deferred<CFRunLoop, Never>()
-        let thread = Thread {
+    public init(name: String, qualityOfService: QualityOfService = .userInitiated, stackSize: Int? = nil) {
+        submissions = DispatchQueue(label: name)
+        let thread = Thread { [ready] in
             let runLoop: CFRunLoop = CFRunLoopGetCurrent()
             var context = unsafe CFRunLoopSourceContext()
             unsafe context.perform = { _ in }
@@ -16,12 +18,15 @@ public final class DedicatedRunLoopThread: Sendable {
             ready.resolve(runLoop)
             withExtendedLifetime(keepAlive) { CFRunLoopRun() }
         }
-        (thread.name, thread.qualityOfService) = (name, qualityOfService)
+        (thread.name, thread.qualityOfService, thread.stackSize) = (name, qualityOfService, stackSize ?? thread.stackSize)
         thread.start()
-        runLoop = ready.wait().get()
     }
 
-    deinit { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
+    public var runLoop: CFRunLoop { ready.wait().get() }
+
+    deinit { perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
+
+    package func perform(_ work: @escaping @Sendable () -> Void) { submissions.async { [ready] in ready.wait().get().perform(work) } }
 }
 
 @safe package struct RunLoopSource: ~Copyable, Sendable {
@@ -50,12 +55,9 @@ extension CFRunLoop {
     }
 
     package func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
-        switch CFRunLoopGetCurrent() === self {
-        case true: return try work()
-        case false:
-            let result = Deferred<Value, Failure>()
-            perform { result.resolve(with: Result(catching: work)) }
-            return try result.wait().get()
-        }
+        let result = Deferred<Value, Failure>()
+        let submit: (@escaping @Sendable () -> Void) -> Void = CFRunLoopGetCurrent() === self ? { $0() } : perform
+        submit { result.resolve(with: Result(catching: work)) }
+        return try result.wait().get()
     }
 }

@@ -62,13 +62,14 @@ const CrashReport = Schema.Struct({
     virtualMemoryRegionInfo: Schema.optionalKey(Schema.String),
     ...Struct.Record(['faultingThread', 'lastExceptionBacktrace'], Schema.Struct({ image: Schema.optionalKey(Schema.String), imageOffset: Schema.Finite, symbol: Schema.optionalKey(Schema.String), symbolLocation: Schema.optionalKey(Schema.Finite) }).pipe(Schema.Array, Schema.optionalKey)),
 });
+const SpaceType = Schema.Struct({ source: Schema.Literals(['direct', 'iterator', 'dictionary']), code: Schema.Finite.check(Schema.isUint32()), kind: Schema.Literals(['desktop', 'fullscreen', 'system', 'unmanaged', 'tiled', 'unknown']) });
 const Window = Schema.Struct({
     number: InterfaceElement.WindowNumber,
     title: Schema.optionalKey(Schema.String),
     frame: InterfaceElement.Frame,
     onScreen: Schema.Boolean,
     minimized: omitDefault(Schema.Boolean, false),
-    spaces: omitDefault(Schema.Array(Schema.Struct({ id: InterfaceElement.Unsigned, type: Schema.Natural, shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })), []),
+    spaces: omitDefault(Schema.Array(Schema.Struct({ id: InterfaceElement.Unsigned, type: Schema.optionalKey(SpaceType), shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })), []),
     container: Schema.optionalKey(InterfaceElement.Ref),
     kind: Schema.optionalKey(InterfaceElement.cases.container.fields.kind),
     document: Schema.optionalKey(Schema.String),
@@ -106,6 +107,7 @@ class Instance extends Schema.Opaque<Instance>()(
         name: Schema.optionalKey(Schema.String),
         url: Schema.URL,
         language: Schema.optionalKey(Schema.String),
+        referenceScope: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
         launchDate: Schema.optionalKey(Schema.DateTimeUtcFromString),
         usage: Schema.optionalKey(AutomationError.Result(ResourceUsage)),
         powerAssertions: Schema.optionalKey(AutomationError.Result(Schema.Record(Schema.String, Schema.Array(Schema.String)))),
@@ -118,7 +120,7 @@ class Instance extends Schema.Opaque<Instance>()(
     static readonly ActivationState = Schema.TaggedUnion({ background: {}, foreground: {}, restored: { back: Schema.Boolean } });
     static readonly QuitMode = Schema.Literals(['asking', 'saving', 'discarding', 'forcing']);
     static readonly ObservationMode = Schema.Literals(['passive', 'active']);
-    static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string } => instance.language !== undefined, { expected: 'instance with language' }));
+    static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string; readonly referenceScope: string } => instance.language !== undefined && instance.referenceScope !== undefined, { expected: 'instance with language and reference scope' }));
     static readonly windows = State.matchOrElse({ running: Struct.get('windows') }, Array.empty);
     static readonly frontWindow = (state: typeof State.Type) => {
         const presentedWindows = Instance.windows(state).filter(({ presented, kind }) => presented && kind !== 'menu');

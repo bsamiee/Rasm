@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <algorithm>
 #include <array>
 #include <compare>
@@ -21,6 +22,7 @@
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/objects.hxx"
 #include "steps.hxx"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 

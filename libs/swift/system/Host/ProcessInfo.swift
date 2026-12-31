@@ -1,4 +1,3 @@
-internal import CasePathsCore
 internal import Darwin
 internal import Encoding
 internal import Files
@@ -27,15 +26,19 @@ extension ProcessInfo {
 }
 
 extension ProcessInfo.PerformanceLevel {
-    fileprivate init(level: UInt32) throws(HostError) {
-        func count(_ field: String) throws(HostError) -> Int { try Int(Sysctl("hw.perflevel\(level).\(field)").value(as: Int32.self)) }
+    init(level: Int32, from sysctl: (String) -> Sysctl) throws(HostError) {
+        func count(_ field: String) throws(HostError) -> Int { try Int(sysctl("hw.perflevel\(level).\(field)").count()) }
         func cache(_ field: String) throws(HostError) -> Int? {
-            do throws(HostError) { return try count(field) } catch where [.invalidArgument, .noSuchFileOrDirectory].contains(error[case: \.system]?.1) { return nil }
+            do throws(HostError) { return try count(field) } catch .system(_, .noSuchFileOrDirectory), .system(_, .invalidArgument) { return nil }
         }
         try self.init(
-            name: Sysctl("hw.perflevel\(level).name").string(), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"),
+            name: sysctl("hw.perflevel\(level).name").string(), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"),
             logicalCPUMax: count("logicalcpu_max"), l1ICacheSize: cache("l1icachesize"), l1DCacheSize: cache("l1dcachesize"), l2CacheSize: cache("l2cachesize"), l3CacheSize: cache("l3cachesize"),
             cpusPerL2: cache("cpusperl2"), cpusPerL3: cache("cpusperl3"))
+    }
+
+    static func all(from sysctl: (String) -> Sysctl) throws(HostError) -> [Self] {
+        try (0..<sysctl("hw.nperflevels").count()).map { level throws(HostError) in try Self(level: level, from: sysctl) }
     }
 }
 
@@ -49,24 +52,50 @@ extension ProcessInfo {
 
     public var architecture: String { get throws(HostError) { try Sysctl("hw.machine").string() } }
 
+    public var chipBrand: String { get throws(HostError) { try Sysctl("machdep.cpu.brand_string").string() } }
+
     public var isVirtualMachine: Bool { get throws(HostError) { try Sysctl("kern.hv_vmm_present").value(as: Int32.self) != 0 } }
 
-    public var performanceLevels: [PerformanceLevel] { get throws(HostError) { try (0..<Sysctl("hw.nperflevels").value(as: UInt32.self)).map(PerformanceLevel.init(level:)) } }
+    public var performanceLevels: [PerformanceLevel] { get throws(HostError) { try PerformanceLevel.all { name in Sysctl(name) } } }
 
-    public var hardwareUUID: UUID {
+    public var serialNumber: String {
         get throws(HostError) {
-            let host: uuid_t = try unsafe readKernel { buffer throws(HostError) in
-                var wait = timespec()
-                _ = try HostError.catching(fileCall { unsafe gethostuuid(buffer.bindMemory(to: UInt8.self).baseAddress, &wait) }) { code in .system(.hostUUID, code) }
-            }
-            return UUID(uuid: host)
+            let query = HostQuery.registry(kIOPlatformSerialNumberKey)
+            let text: String = try query.decode(registryProperty(kIOPlatformSerialNumberKey, of: "IOPlatformExpertDevice"))
+            return try query.require(text.isEmpty ? nil : text)
         }
     }
 
     public var isClamshellClosed: Bool? {
-        let root = unsafe IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
-        defer { _ = IOObjectRelease(root) }
-        return unsafe IORegistryEntryCreateCFProperty(root, kAppleClamshellStateKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool
+        get throws(HostError) {
+            try registryProperty(kAppleClamshellStateKey, of: "IOPMrootDomain").map { state throws(HostError) in try HostQuery.registry(kAppleClamshellStateKey).decode(state) }
+        }
+    }
+
+    private func registryProperty(_ key: String, of service: String) throws(HostError) -> Any? {
+        switch RegistryEntry(matching: service) {
+        case let entry?: entry[key]
+        case nil: throw .absent(.registry(key))
+        }
+    }
+
+    public var hardwareUUID: UUID { get throws(HostError) { try hostUUID(waiting: nil) } }
+
+    public func hardwareUUID(waiting limit: Duration) throws(HostError) -> UUID { try hostUUID(waiting: limit) }
+
+    func hostUUID(
+        waiting limit: Duration?,
+        query: (inout timespec) throws(Errno) -> uuid_t = { wait throws(Errno) in
+            try unsafe readKernel { buffer throws(Errno) in _ = try fileCall { unsafe gethostuuid(buffer.bindMemory(to: UInt8.self).baseAddress, &wait) } }
+        }
+    ) throws(HostError) -> UUID {
+        var wait =
+            try limit.map { limit throws(HostError) -> timespec in
+                let nanoseconds = Int(limit.components.attoseconds / 1_000_000_000)
+                let seconds = limit.components.seconds > 0 || nanoseconds > 0 ? UInt32(exactly: limit.components.seconds) : nil
+                return timespec(tv_sec: Int(try HostError.require(seconds, or: .outOfRange(.hostUUID, limit / .seconds(1)))), tv_nsec: nanoseconds)
+            } ?? timespec()
+        return UUID(uuid: try HostError.catching(query(&wait)) { code in .system(.hostUUID, code) })
     }
 
     // --- [SYSTEM]
@@ -81,10 +110,23 @@ extension ProcessInfo {
         get throws(HostError) {
             let query = Sysctl("kern.bootsessionuuid")
             let text = try query.string()
-            return switch UUID(uuidString: text) {
-            case let session?: session
-            case nil: throw .unrecognized(.sysctl(query.name), text)
-            }
+            return try HostError.require(UUID(uuidString: text), or: .unrecognized(.sysctl(query.name), text))
         }
+    }
+
+    // --- [ACTIVITY]
+
+    public func withActivity<Value: ~Copyable, Failure: Error>(
+        options: ActivityOptions, reason: String, _ body: () async throws(Failure) -> Value
+    ) async throws(Failure) -> Value {
+        try await withActivity(options: options, reason: reason, begin: beginActivity(options:reason:), end: endActivity(_:), body)
+    }
+
+    func withActivity<Value: ~Copyable, Failure: Error>(
+        options: ActivityOptions, reason: String, begin: (ActivityOptions, String) -> any NSObjectProtocol, end: (any NSObjectProtocol) -> Void, _ body: () async throws(Failure) -> Value
+    ) async throws(Failure) -> Value {
+        let token = begin(options, reason)
+        defer { end(token) }
+        return try await body()
     }
 }

@@ -1,3 +1,5 @@
+internal import Algorithms
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
@@ -47,70 +49,93 @@ private final class EncodedResources: Sendable {
             nonisolated(unsafe) let held = unsafe resources.map { resources in unsafe Unmanaged<AnyObject>.fromOpaque(resources).takeRetainedValue() }
             return EncodedResources(unsafe held)
         }
+        graph.retain(object: self)
         graph.retain(object: encoded)
     }
 }
 
 private final class FrameStream: Sendable {
-    private final class Recording: Sendable {}
+    enum Role: Hashable {
+        case enlargement
+        case interval
+    }
+
+    private final class Recording: Sendable {
+        let queue: any MTL4CommandQueue
+
+        init(on queue: any MTL4CommandQueue) { self.queue = queue }
+    }
+
+    private struct Progress {
+        weak var recording: Recording?
+        weak var follower: AnyObject?
+        var last: (time: Double, revision: UInt64)?
+    }
 
     private struct State {
         var scaler: FrameScaler?
         weak var queue: (any MTL4CommandQueue)?
-        weak var recording: Recording?
-        var last: (time: Double, revision: UInt64)?
+        var roles: [Role: Progress] = [:]
     }
 
-    private let followed: FrameStream?
     private let state = Mutex(State())
 
-    init(following followed: FrameStream? = nil) { self.followed = followed }
-
-    func reset() {
+    func reset(_ role: Role) {
         state.withLock { state in
-            state.queue = nil
-            state.recording = nil
-            state.last = nil
+            let kept = role == .enlargement ? [:] : state.roles.filter { other, _ in other != role }
+            state = kept.isEmpty ? State() : State(scaler: state.scaler, queue: state.queue, roles: kept)
         }
     }
 
-    private func scaler(on device: any MTLDevice) throws(RenderingError) -> FrameScaler {
-        switch followed {
-        case let followed?: return try followed.scaler(on: device)
-        case nil:
-            return try state.withLock { state throws(RenderingError) in
-                switch state.scaler {
-                case let scaler? where scaler.device === device: return scaler
-                case .some, nil:
-                    let scaler = try FrameScaler(on: device)
-                    state.scaler = scaler
-                    return scaler
+    func step(
+        _ role: Role, of follower: some AnyObject & Sendable, at time: Double, after previousTime: Double?, through graph: inout PassGraph,
+        _ encode: (FrameScaler, Bool, inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) {
+        let (revision, recording) = (graph.historyRevision, Recording(on: graph.commandQueue))
+        defer { extendLifetime(recording) }
+        let (scaler, follows) = try state.withLock { state throws(RenderingError) in
+            let queue = recording.queue
+            let live = state.roles.values.compactMap(\.recording?.queue) + [state.queue].compactMap(\.self)
+            try RenderingError.require(state.roles[role]?.recording == nil, .exclusiveFrame)
+            try RenderingError.require(live.allSatisfy { other in other === queue }, .sameQueue)
+            let held = state.scaler.flatMap { scaler in scaler.device === queue.device ? scaler : nil }
+            let scaler: FrameScaler =
+                switch held {
+                case let held?: held
+                case nil: try FrameScaler(on: queue.device)
                 }
-            }
-        }
-    }
-
-    func step(at time: Double, after previousTime: Double?, through graph: inout PassGraph, _ encode: (FrameScaler, Bool, inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
-        let (queue, revision, recording) = (graph.commandQueue, graph.historyRevision, Recording())
-        let scaler = try self.scaler(on: queue.device)
-        let follows = try state.withLock { state throws(RenderingError) in
-            try RenderingError.require(state.recording == nil, .exclusiveFrame)
-            try RenderingError.require(state.queue.map { held in held === queue } ?? true, .sameQueue)
-            state.recording = recording
-            return state.last.map { last in last.time == previousTime && last.revision == revision } ?? false
+            state = held == nil ? State(scaler: scaler) : state
+            let progress = state.roles[role]
+            state.roles[role, default: Progress()].recording = recording
+            return (scaler, state.queue === queue && progress?.follower === follower && progress?.last.map { last in last.time == previousTime && last.revision == revision } == true)
         }
         try encode(scaler, !follows, &graph)
-        state.withLock { state in state.last = nil }
-        graph.onSubmission(of: self) { [self] in
-            state.withLock { state in
-                switch state.recording {
-                case let held? where held === recording:
-                    state.queue = queue
-                    state.last = (time, revision)
-                    state.recording = nil
-                default: ()
-                }
-            }
+        settle(role, recording, on: scaler, Progress(recording: recording, follower: follower))
+        graph.onSubmission(of: follower) { [self] in settle(role, recording, on: scaler, Progress(follower: follower, last: (time, revision)), submitted: recording.queue) }
+    }
+
+    private func settle(_ role: Role, _ recording: Recording, on scaler: FrameScaler, _ progress: Progress, submitted queue: (any MTL4CommandQueue)? = nil) {
+        state.withLock { state in
+            let isCurrent = state.scaler === scaler && state.roles[role]?.recording === recording
+            state = isCurrent ? State(scaler: scaler, queue: queue ?? state.queue, roles: state.roles.merging([role: progress]) { _, next in next }) : state
+        }
+    }
+}
+
+@MemberwiseInit(.public) public struct RenderedFrame: Sendable {
+    public var color: any MTLTexture
+    public var depth: any MTLTexture
+    public var motion: any MTLTexture
+    @Init(label: "from") public var camera: Camera
+    @Init(label: "at") public var time: Double
+    public var jitter: SIMD2<Float> = .zero
+    public var motionScale: SIMD2<Float> = SIMD2(repeating: 1)
+
+    fileprivate var flatView: shading_camera_view {
+        get throws(RenderingError) {
+            var view = try camera.flatView(of: motion)
+            view.jitter = jitter
+            return view
         }
     }
 }
@@ -129,16 +154,10 @@ public final class TemporalUpscaler: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Frame: Sendable {
-        public let color: any MTLTexture
-        public let depth: any MTLTexture
-        public let motion: any MTLTexture
+        @Init(label: "_") public let rendered: RenderedFrame
         @Init(label: "into") public let output: any MTLTexture
-        @Init(label: "at") public let time: Double
         public var previousTime: Double? = nil
-        public var jitter: SIMD2<Float> = .zero
-        public var motionScale: SIMD2<Float> = SIMD2(repeating: 1)
         public var motionIncludesJitter: Bool = false
-        public var depthReversed: Bool = false
         public var reactiveMask: (any MTLTexture)? = nil
         public var exposure: Exposure? = nil
         public var preExposure: Float = 1
@@ -149,25 +168,18 @@ public final class TemporalUpscaler: Sendable {
 
     public init() {}
 
-    public func reset() { stream.reset() }
+    public func reset() { stream.reset(.enlargement) }
 }
 
 public final class TemporalDenoiser: Sendable {
     @MemberwiseInit(.public) public struct Frame: Sendable {
-        public let color: any MTLTexture
-        public let depth: any MTLTexture
-        public let motion: any MTLTexture
+        @Init(label: "_") public let rendered: RenderedFrame
         public let diffuseAlbedo: any MTLTexture
         public let specularAlbedo: any MTLTexture
         public let normal: any MTLTexture
         public let roughness: any MTLTexture
         @Init(label: "into") public let output: any MTLTexture
-        @Init(label: "at") public let time: Double
-        public let worldToView: simd_float4x4
-        public let viewToClip: simd_float4x4
         public var previousTime: Double? = nil
-        public var jitter: SIMD2<Float> = .zero
-        public var motionScale: SIMD2<Float> = SIMD2(repeating: 1)
         public var specularHitDistance: (any MTLTexture)? = nil
         public var denoiseStrengthMask: (any MTLTexture)? = nil
         public var transparencyOverlay: (any MTLTexture)? = nil
@@ -180,7 +192,7 @@ public final class TemporalDenoiser: Sendable {
 
     public init() {}
 
-    public func reset() { stream.reset() }
+    public func reset() { stream.reset(.enlargement) }
 }
 
 public final class FrameInterpolator: Sendable {
@@ -197,17 +209,10 @@ public final class FrameInterpolator: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Frame: Sendable {
-        public let color: any MTLTexture
-        public let depth: any MTLTexture
-        public let motion: any MTLTexture
+        @Init(label: "_") public let rendered: RenderedFrame
+        @Init(label: "after") public let previousTime: Double
         @Init(label: "into") public let output: any MTLTexture
-        @Init(label: "between") public let previousTime: Double
-        @Init(label: "and") public let time: Double
-        public let worldToView: simd_float4x4
-        public let viewToClip: simd_float4x4
         public var previousColor: (any MTLTexture)? = nil
-        public var jitter: SIMD2<Float> = .zero
-        public var motionScale: SIMD2<Float> = SIMD2(repeating: 1)
         public var overlay: (any MTLTexture)? = nil
         public var overlayIncludesColor: Bool = false
         public var distortion: (any MTLTexture)? = nil
@@ -216,22 +221,23 @@ public final class FrameInterpolator: Sendable {
 
     fileprivate let stream: FrameStream
 
-    public init(following scaler: Scaler? = nil) { stream = FrameStream(following: scaler?.stream) }
+    public init(following scaler: Scaler? = nil) { stream = scaler?.stream ?? FrameStream() }
 
-    public func reset() { stream.reset() }
+    public func reset() { stream.reset(.interval) }
 }
 
 // --- [UPSCALING]
 
 extension TemporalUpscaler {
     public func passes(
-        _ frame: Frame, from camera: Camera, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []
+        _ frame: Frame, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []
     ) throws(RenderingError) -> [Pass] {
-        let (isReversed, isWhole) = (camera.order == .reversed, frame.motionScale == .one)
-        try RenderingError.require(!frame.motionIncludesJitter && isWhole && frame.depthReversed == isReversed, .parameters)
-        let view = try reconstruction_frame_motion(camera, after: previous, covering: frame.motion, jitter: frame.jitter)
-        let results: [reconstruction_history_role: (any MTLTexture)?] = [.motion: frame.motion, .reactive: frame.reactiveMask]
-        let moved = reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: frame.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
+        let rendered = frame.rendered
+        try RenderingError.require(!frame.motionIncludesJitter && rendered.motionScale == .one, .parameters)
+        let view = try reconstruction_frame_motion(rendered.camera, after: previous, covering: rendered.motion, jitter: rendered.jitter)
+        let results: [reconstruction_history_role: (any MTLTexture)?] = [.motion: rendered.motion, .reactive: frame.reactiveMask]
+        let moved = try reconstruction_frame_history.live.plan(
+            seeing: view, reading: [.depth: rendered.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
         return [.plan(moved), .upscale(frame, using: self)]
     }
 }
@@ -245,16 +251,10 @@ extension TemporalUpscaler {
 extension reconstruction_region {
     fileprivate init(_ region: MTLRegion) throws(RenderingError) {
         let (origin, size) = (SIMD2(region.origin.x, region.origin.y), SIMD2(region.size.width, region.size.height))
-        try RenderingError.require(region.origin.z == 0 && region.size.depth == 1 && all(origin .>= .zero) && all(size .> .zero), .region)
-        let (corner, extent) = (SIMD2<UInt32>(clamping: origin), SIMD2<UInt32>(clamping: size))
-        self.init(x: corner.x, y: corner.y, width: extent.x, height: extent.y)
-    }
-}
-
-extension shading_camera_view {
-    fileprivate init(_ worldToView: simd_float4x4, _ viewToClip: simd_float4x4, jitter: SIMD2<Float>) {
-        self = shading_camera_view_of(packed_float4x4(rows: worldToView.columns), packed_float4x4(rows: viewToClip.columns))
-        self.jitter = jitter
+        let most = SIMD2(repeating: Int(UInt32.max))
+        let isHeld = all(origin .>= .zero) && all(origin .<= most) && all(size .> .zero) && all(size .<= most)
+        try RenderingError.require(region.origin.z == 0 && region.size.depth == 1 && isHeld, .region)
+        self.init(x: UInt32(origin.x), y: UInt32(origin.y), width: UInt32(size.x), height: UInt32(size.y))
     }
 }
 
@@ -262,43 +262,47 @@ extension shading_camera_view {
 
 extension PassGraph {
     public mutating func encode(_ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler) throws(RenderingError) {
-        let depth = shading_camera_depth(scale: frame.depthReversed ? 1 : -1, offset: 0, empty: 0, reciprocal: 1)
-        let view = shading_camera_view(camera: shading_camera_pose(), depth: depth, jitter: frame.jitter)
+        let rendered = frame.rendered
+        let view = try rendered.camera.view(width: rendered.motion.width, height: rendered.motion.height, jitter: rendered.jitter)
         let content = try frame.inputRegion.map { region throws(RenderingError) in try reconstruction_region(region) } ?? reconstruction_region()
-        try upscaler.stream.step(at: frame.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
+        try upscaler.stream.step(.enlargement, of: upscaler, at: rendered.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
             try unsafe scaler.encode(
-                frame.color, into: frame.output, through: &graph, restarts: restarts, motion: frame.motion, depth: frame.depth, exposure: frame.exposure, reactive: frame.reactiveMask, view: view,
-                motionScale: frame.motionScale, content: content, preExposure: frame.preExposure, motionIncludesJitter: frame.motionIncludesJitter)
+                rendered.color, into: frame.output, through: &graph, restarts: restarts, motion: rendered.motion, depth: rendered.depth, exposure: frame.exposure, reactive: frame.reactiveMask,
+                view: view, motionScale: rendered.motionScale, content: content, preExposure: frame.preExposure, motionIncludesJitter: frame.motionIncludesJitter)
         }
     }
 
     public mutating func encode(_ frame: TemporalDenoiser.Frame, using denoiser: TemporalDenoiser) throws(RenderingError) {
-        let view = shading_camera_view(frame.worldToView, frame.viewToClip, jitter: frame.jitter)
-        try denoiser.stream.step(at: frame.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
+        let rendered = frame.rendered
+        let view = try rendered.flatView
+        try denoiser.stream.step(.enlargement, of: denoiser, at: rendered.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
             let guides = unsafe reconstruction_guides(
                 diffuse_albedo: unretained(frame.diffuseAlbedo), specular_albedo: unretained(frame.specularAlbedo), normal: unretained(frame.normal), roughness: unretained(frame.roughness),
                 reflections: frame.specularHitDistance.map(unretained), strength: frame.denoiseStrengthMask.map(unretained), overlay: frame.transparencyOverlay.map(unretained))
             try withUnsafePointer(to: guides) { guides throws(RenderingError) in
                 try unsafe scaler.encode(
-                    frame.color, into: frame.output, through: &graph, restarts: restarts, motion: frame.motion, depth: frame.depth, exposure: frame.exposure, reactive: frame.reactiveMask,
+                    rendered.color, into: frame.output, through: &graph, restarts: restarts, motion: rendered.motion, depth: rendered.depth, exposure: frame.exposure, reactive: frame.reactiveMask,
                     guides: guides,
                     reading: [frame.diffuseAlbedo, frame.specularAlbedo, frame.normal, frame.roughness, frame.specularHitDistance, frame.denoiseStrengthMask, frame.transparencyOverlay], view: view,
-                    motionScale: frame.motionScale, preExposure: frame.preExposure)
+                    motionScale: rendered.motionScale, preExposure: frame.preExposure)
             }
         }
     }
 
     public mutating func encode(_ frame: FrameInterpolator.Frame, using interpolator: FrameInterpolator) throws(RenderingError) {
-        let view = shading_camera_view(frame.worldToView, frame.viewToClip, jitter: frame.jitter)
+        let rendered = frame.rendered
+        let view = try rendered.flatView
         let content = try frame.inputRegion.map { region throws(RenderingError) in try reconstruction_region(region) } ?? reconstruction_region()
-        try interpolator.stream.step(at: frame.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
+        let seconds = Float(rendered.time - frame.previousTime)
+        try RenderingError.require(seconds.isFinite && seconds > 0, .parameters)
+        try interpolator.stream.step(.interval, of: interpolator, at: rendered.time, after: frame.previousTime, through: &self) { scaler, restarts, graph throws(RenderingError) in
             let interval = unsafe reconstruction_interval(
-                previous: frame.previousColor.map(unretained), overlay: frame.overlay.map(unretained), distortion: frame.distortion.map(unretained), seconds: Float(frame.time - frame.previousTime),
+                previous: frame.previousColor.map(unretained), overlay: frame.overlay.map(unretained), distortion: frame.distortion.map(unretained), seconds: seconds,
                 overlay_composited: frame.overlayIncludesColor ? 1 : 0)
             try withUnsafePointer(to: interval) { interval throws(RenderingError) in
                 try unsafe scaler.encode(
-                    frame.color, into: frame.output, through: &graph, restarts: restarts, motion: frame.motion, depth: frame.depth, interval: interval,
-                    reading: [frame.previousColor, frame.overlay, frame.distortion], view: view, motionScale: frame.motionScale, content: content)
+                    rendered.color, into: frame.output, through: &graph, restarts: restarts, motion: rendered.motion, depth: rendered.depth, interval: interval,
+                    reading: [frame.previousColor, frame.overlay, frame.distortion], view: view, motionScale: rendered.motionScale, content: content)
             }
         }
     }
@@ -334,11 +338,16 @@ extension reconstruction_object_motion {
     public init(_ numbers: Range<UInt32>, previousFromCurrent transform: simd_float4x4, reactivity: Float = 0) {
         self.init(previous_from_current: packed_float4x4(rows: transform.columns), first: numbers.lowerBound, count: UInt32(numbers.count), reactivity: reactivity)
     }
+
+    fileprivate var isStated: Bool {
+        let (x, y, z, w) = previous_from_current.rows
+        return [x, y, z, w].allSatisfy(\.isFinite) && (0...1).contains(reactivity)
+    }
 }
 
 extension reconstruction_frame_motion {
     public init(_ camera: Camera, after previous: Camera? = nil, covering target: any MTLTexture, jitter: SIMD2<Float> = .zero) throws(RenderingError) {
-        try self.init(camera, after: previous, over: SIMD2(target.width, target.height), jitter: jitter)
+        try self.init(camera, after: previous, over: target.extent, jitter: jitter)
     }
 
     public init(_ camera: Camera, after previous: Camera? = nil, over size: SIMD2<Int>, jitter: SIMD2<Float> = .zero) throws(RenderingError) {
@@ -363,13 +372,19 @@ extension reconstruction_frame_history {
     public func plan(
         seeing view: reconstruction_frame_motion, reading pictures: [reconstruction_history_role: (any MTLTexture)?], moved objects: [reconstruction_object_motion] = [],
         writing results: [reconstruction_history_role: any MTLTexture] = [:], making made: Set<reconstruction_history_role> = [], seconds: Float? = nil, following stream: Pass.Plan.Stream? = nil
-    ) -> Pass.Plan {
+    ) throws(RenderingError) -> Pass.Plan {
+        let count = try RenderingError.require(UInt32(exactly: objects.count), or: .unmet(.parameters))
         let rows = objects.sorted { first, second in first.first < second.first }
+        func end(_ row: reconstruction_object_motion) -> UInt64 { UInt64(row.first) + UInt64(row.count) }
+        try RenderingError.require(rows.allSatisfy { row in row.count > 0 && end(row) <= UInt64(UInt32.max) + 1 }, .parameters)
+        try RenderingError.require(rows.adjacentPairs().allSatisfy { row, next in end(row) <= UInt64(next.first) }, .parameters)
+        try RenderingError.require(rows.allSatisfy(\.isStated), .parameters)
         var reading = pictures.resources
-        reading[.objects] = rows.isEmpty ? reading[.objects] : .array(rows)
+        try RenderingError.require(reading[.objects] == nil && (rows.isEmpty || reading[.identifiers] != nil), .requiredInput)
+        reading[.objects] = rows.isEmpty ? nil : .array(rows)
         var frame = self
         frame.accumulation.interval = seconds ?? accumulation.interval
-        frame.view = reconstruction_frame_motion(current: view.current, previous: view.previous, objects: UInt32(clamping: rows.count))
-        return Pass.Plan(unsafe reconstruction_history_plan, frame, reading: reading, writing: results.mapValues { texture in .texture(texture) }, making: made, stream: stream, library: .imaging)
+        frame.view = reconstruction_frame_motion(current: view.current, previous: view.previous, objects: count)
+        return Pass.Plan(unsafe reconstruction_history_plan, frame, reading: reading, writing: results.resources, making: made, stream: stream, library: .imaging)
     }
 }

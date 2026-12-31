@@ -1,3 +1,4 @@
+internal import Concurrency
 public import Containers
 public import CoreGraphics
 internal import Encoding
@@ -75,6 +76,7 @@ internal import Vector
     }
 
     @unsafe private func stations(of scene: simulation_growth_scene, room: Int) throws(RenderingError) -> [field_branch_station] {
+        try RenderingError.checkCancellation()
         var (count, refusal) = unsafe (0, scheduling_refusal())
         let rows = withUnsafePointer(to: scene) { scene in
             unsafe [field_branch_station](unsafeUninitializedCapacity: room) { rows, written in
@@ -96,7 +98,7 @@ internal import Vector
     private func numbers(
         of fields: [Field], on grid: SimulationSpace.Grid, reaching size: SIMD3<Float>, in frame: EffectFrame, over picture: (any MTLTexture)?, using renderer: Renderer
     ) async throws(RenderingError) -> [[Float]] {
-        let ring = renderer.offscreen
+        let ring = try renderer.offscreenRing()
         let targets = try fields.map { field throws(RenderingError) in FieldTarget(field, into: try ring.device.texture(.volume(.r32Float, of: grid.cells, storage: .shared), label: "Effects.Growth"))
         }
         let textures = EffectTextures(source: picture, destination: targets[0].texture, session: ComputeEffectSession(ring: ring))
@@ -105,7 +107,7 @@ internal import Vector
             try graph.write(targets, over: FieldBox(size), showing: content, of: textures, in: frame)
         }
         _ = try await ticket.completion()
-        return targets.map { target in target.texture.numbers }
+        return try targets.map { target throws(RenderingError) in try target.texture.texels(Float.self) }
     }
 }
 
@@ -115,16 +117,6 @@ extension simulation_growth_tip {
     public init(at place: SIMD3<Float>, heading: SIMD3<Float> = .zero, time: Double = 0) { self.init(position: packed_float3(place), heading: packed_float3(heading), time: Float(time)) }
 }
 
-extension packed_float3 { fileprivate func scaled(by factor: Float) -> Self { Self(x: x * factor, y: y * factor, z: z * factor) } }
+extension packed_float3 { fileprivate func scaled(by factor: Float) -> Self { Self(SIMD3<Float>(self) * factor) } }
 
 extension Path { public func places(every spacing: CGFloat) -> [SIMD3<Float>] { VectorSegment.places(along: cgPath, every: Float(spacing)).map { place in SIMD3(place, 0) } } }
-
-extension MTLTexture {
-    fileprivate var numbers: [Float] {
-        let (row, count) = (width * MemoryLayout<Float>.stride, width * height * depth)
-        return unsafe Array(unsafeUninitializedCapacity: count) { numbers, written in
-            unsafe getBytes(numbers.baseAddress.unsafelyUnwrapped, bytesPerRow: row, bytesPerImage: row * height, from: MTLRegionMake3D(0, 0, 0, width, height, depth), mipmapLevel: 0, slice: 0)
-            written = count
-        }
-    }
-}

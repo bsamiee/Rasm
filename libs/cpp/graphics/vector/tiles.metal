@@ -25,11 +25,15 @@ auto counter(device uint& value) -> device metal::atomic_uint& { return reinterp
 
 auto exceed(device uint& maximum) -> void { metal::atomic_store_explicit(&counter(maximum), uint(vector_none), metal::memory_order_relaxed); }
 
-auto increment_count(device uint& total, device uint& maximum) -> uint {
-    const uint slot = metal::atomic_fetch_add_explicit(&counter(total), 1U, metal::memory_order_relaxed);
-    slot == vector_none - 1U ? exceed(maximum) : void();
-    return slot;
+MEANING("First of the rows added to a count, or vector_none where that would pass 32 bits, which ends the counting") auto claimed(device uint& total, device uint& maximum, const ulong wanted = 1UL)
+    -> uint {
+    const uint first = reserved(counter(total), uint(wanted));
+    const bool passes = first + wanted >= vector_none;
+    passes ? exceed(maximum) : void();
+    return passes ? uint(vector_none) : first;
 }
+
+auto held_in(const uint room, const uint first, const uint count) -> bool { return first <= room && count <= room - first; }
 
 auto columns_between(const uint first, const uint end) -> uint { return end > first ? metal::insert_bits(0U, ~0U, first, end - first) : 0U; }
 
@@ -102,9 +106,9 @@ struct Arrangement {
     auto copy_space(const uint at, const uint copy) const -> Placed_space {
         constant vector_batch& batch = batches[at];
         const uint each_repeat = metal::max(batch.placement_count, 1U);
-        const float2 cell = float2(repeat_of(batch, copy));
-        const float shift = metal::abs(metal::fmod(cell.y, 2.0F)) * batch.row_shift;
-        const float2 moved = (cell.x + shift) * float2(batch.column) + cell.y * float2(batch.row);
+        const int2 cell = repeat_of(batch, copy);
+        const float shift = float(as_type<uint>(cell.y) & 1U) * batch.row_shift;
+        const float2 moved = float(cell.x) * float2(batch.column) + shift * float2(batch.column) + float(cell.y) * float2(batch.row);
         const auto stated = [&] { return drawing.placements()[batch.first_placement + copy % each_repeat]; };
         const vector_placement one{{{packed_float2(1.0F, 0.0F), packed_float2(0.0F, 1.0F), packed_float2(0.0F)}}, packed_float4(1.0F)};
         const vector_placement placement = batch.placement_count > 0U ? stated() : one;
@@ -258,7 +262,7 @@ struct Outline_arc_writer {
         const float2 high = metal::max3(start, traced.control, end);
         const float2 control = high.x < region.low.x ? 0.5F * (start + end) : traced.control;
         const auto stored = [&] {
-            const uint slot = increment_count(totals.found.arcs, totals.most);
+            const uint slot = claimed(totals.found.arcs, totals.most);
             slot < capacity ? void(arcs[slot] = {packed_float2(start), packed_float2(control), packed_float2(end), placed, channels}) : void();
         };
         metal::any(low != high) && metal::all(low <= region.high) && high.y >= region.low.y ? stored() : void();
@@ -482,7 +486,7 @@ struct Clip_cover {
     const uint position = grid_index().x;
     const Outline_rows rows{{drawing}, view_spans};
     const auto listed = [&](const uint at, const uint curve, const float2 range, const uint dash) {
-        const uint slot = increment_count(totals.found.pieces, totals.most);
+        const uint slot = claimed(totals.found.pieces, totals.most);
         slot < window.room.pieces ? void(pieces[slot] = {at, curve, dash, range.x, range.y}) : void();
     };
     const auto divided = [&] {
@@ -566,7 +570,7 @@ struct Clip_cover {
             const float reach = metal::max(half_width.x, half_width.y) + part.reach;
             const bool near = metal::all(metal::min3(arc.start, arc.control, arc.end) - reach <= extent) && metal::all(metal::max3(arc.start, arc.control, arc.end) + reach >= 0.0F);
             const auto stored = [&] {
-                const uint slot = increment_count(totals.found.middles, totals.most);
+                const uint slot = claimed(totals.found.middles, totals.most);
                 const float side = run.half_width.x + run.half_width.y < 0.0F ? -1.0F : 1.0F;
                 slot < window.room.middles
                     ? void(middles[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), run.along, packed_float2(half_width), side, field_none})
@@ -619,8 +623,8 @@ struct Clip_cover {
     const uint index = grid_index().x;
     const bool held = index < totals.strips && strips[index].crossed != 0U;
     const uint count = held ? metal::popcount(strips[index].crossed) : 0U;
-    const uint first = reserved(counter(totals.found.tiles), count);
-    const bool fits = held && first + count <= window.room.tiles;
+    const uint first = claimed(totals.found.tiles, totals.most, count);
+    const bool fits = held && held_in(window.room.tiles, first, count);
     fits ? void(strips[index].first_tile = first) : void();
     each(Steps<vector_strip_tiles>(fits ? count : 0U), [&](const uint tile) { tiles[first + tile] = {0, 0U, 0U, vector_none}; });
 }
@@ -656,7 +660,7 @@ struct Clip_cover {
     device vector_totals& totals [[buffer(5)]],
     constant vector_window& window [[buffer(6)]]) {
     struct Counts {
-        uint segments;
+        ulong segments;
         uint most;
         uint dense;
         uint partitioned;
@@ -689,12 +693,13 @@ struct Clip_cover {
     const auto dense = [](const uint segments) { return uint(segments > vector_pixel_segments && segments <= vector_dense_segments); };
     const Counts counts = fold(Steps<vector_strip_tiles>(count), Counts{}, [&](const uint tile, const Counts sum) {
         const uint segments = tiles[strip.first_tile + tile].count;
-        return Counts{metal::addsat(sum.segments, segments), metal::max(sum.most, segments), sum.dense + dense(segments), sum.partitioned + partitioned(segments)};
+        return Counts{sum.segments + segments, metal::max(sum.most, segments), sum.dense + dense(segments), sum.partitioned + partitioned(segments)};
     });
-    const uint slot = reserved(counter(totals.found.segments), counts.segments);
-    const uint first_dense = reserved(counter(totals.dense), counts.dense);
-    const uint first_partitioned = reserved(counter(totals.partitioned), counts.partitioned);
-    const uint first_area = reserved(counter(totals.found.crowded), counts.dense + counts.partitioned);
+    const uint slot = claimed(totals.found.segments, totals.most, counts.segments);
+    const uint first_dense = claimed(totals.dense, totals.most, counts.dense);
+    const uint first_partitioned = claimed(totals.partitioned, totals.most, counts.partitioned);
+    const uint first_area = claimed(totals.found.crowded, totals.most, counts.dense + counts.partitioned);
+    const bool counted = metal::all(uint4(slot, first_dense, first_partitioned, first_area) != uint(vector_none));
     const auto filled = [&](const int winding, const uint from, const uint to) { return winding_filled(winding, rule) ? columns_between(from, to) : 0U; };
     const Walk start{strip.crossed, strip.winding, low, 0U, slot, first_dense, first_partitioned, first_area};
     const Walk ended = fold(Steps<vector_strip_tiles>(count), start, [&](const uint tile, const Walk at) {
@@ -705,7 +710,7 @@ struct Clip_cover {
         const bool late = own.count > vector_dense_segments;
         const uint place = late ? window.room.crowded - 1U - at.partitioned : at.dense;
         tiles[row] = {at.winding, at.slot + own.count, own.count, listed ? at.area : uint(vector_none)};
-        (listed && place < window.room.crowded) ? void(crowded[place] = {strip.placed, row, (base + column) | ((range.first.y + within.y) << 16U)}) : void();
+        (counted && listed && place < window.room.crowded) ? void(crowded[place] = {strip.placed, row, (base + column) | ((range.first.y + within.y) << 16U)}) : void();
         return Walk{
             at.left & (at.left - 1U),
             at.winding + own.backdrop,
@@ -719,9 +724,8 @@ struct Clip_cover {
     });
     const uint covered = held ? ended.covered | filled(ended.winding, ended.next, high) : 0U;
     held ? void(strips[index].covered = covered) : void();
-    reserved(counter(totals.found.references), held && item.paint != vector_none ? metal::popcount(strip.crossed | covered) : 0U);
-    const uint most = counts.segments >= vector_none - slot ? uint(vector_none) : counts.most;
-    metal::atomic_fetch_max_explicit(&counter(totals.most), most, metal::memory_order_relaxed);
+    claimed(totals.found.references, totals.most, held && item.paint != vector_none ? metal::popcount(strip.crossed | covered) : 0U);
+    metal::atomic_fetch_max_explicit(&counter(totals.most), counts.most, metal::memory_order_relaxed);
 }
 
 [[kernel]] void vector_segments(const device vector_placed* const placed [[buffer(0)]],
@@ -744,7 +748,7 @@ struct Clip_cover {
         };
         Tile_walk{placed[held.placed].tiles}(held, cross, [](const int, const uint, const int) {});
     };
-    index < metal::min(totals.found.arcs, window.room.arcs) ? traced() : void();
+    totals.most != vector_none&& index < metal::min(totals.found.arcs, window.room.arcs) ? traced() : void();
 }
 
 [[kernel]] void vector_dense_areas(const device uchar* const drawing [[buffer(0)]],
@@ -796,7 +800,7 @@ struct Clip_cover {
     const uint lane [[thread_index_in_simdgroup]]) {
     const uint row = grid_group(group, uint2(simd_lanes, 1U)).x;
     const uint count = metal::min(totals.found.placed, window.room.placed);
-    const Steps<vector_item_limit / simd_lanes> steps(vector_steps(count, simd_lanes));
+    const Steps<vector_instance_limit / simd_lanes> steps(vector_steps(count, simd_lanes));
     const auto meets = [&](const uint batch) {
         const uint shape = batch * simd_lanes + lane;
         const auto crossed = [&] {
@@ -806,9 +810,9 @@ struct Clip_cover {
         return uint(shape < count && crossed());
     };
     const uint total = metal::simd_sum(fold(steps, 0U, [&](const uint batch, const uint held) { return held + meets(batch); }));
-    const uint first = metal::simd_broadcast_first(metal::simd_is_first() ? metal::atomic_fetch_add_explicit(&counter(totals.found.row_shapes), total, metal::memory_order_relaxed) : 0U);
-    const bool fits = first + total <= window.room.row_shapes;
-    fold(fits ? steps : Steps<vector_item_limit / simd_lanes>(0U), first, [&](const uint batch, const uint slot) {
+    const uint first = metal::simd_broadcast_first(claimed(totals.found.row_shapes, totals.most, lane == 0U ? total : 0U));
+    const bool fits = held_in(window.room.row_shapes, first, total);
+    fold(fits ? steps : Steps<vector_instance_limit / simd_lanes>(0U), first, [&](const uint batch, const uint slot) {
         const uint kept = meets(batch);
         const uint at = slot + metal::simd_prefix_exclusive_sum(kept);
         kept != 0U ? void(shapes[at] = batch * simd_lanes + lane) : void();
@@ -835,7 +839,7 @@ struct Clip_cover {
         uint hidden;
         uint count;
         uint linear;
-        uint steps;
+        ulong steps;
         uint depth;
         Clip_cover clip;
     };
@@ -844,7 +848,7 @@ struct Clip_cover {
     const uint2 grid = window_grid(window);
     const uint2 tile(group.x * simd_lanes + lane, group.y);
     const vector_row_shapes row = rows[group.y];
-    const Steps<vector_item_limit / simd_lanes> steps(vector_steps(row.count, simd_lanes));
+    const Steps<vector_instance_limit / simd_lanes> steps(vector_steps(row.count, simd_lanes));
     const Drawing_block block{drawing};
     const auto strip_of = [&](const uint index) {
         const device vector_placed& shape = placed[shapes[row.first + index]];
@@ -860,8 +864,8 @@ struct Clip_cover {
         return metal::simd_any(bits != 0U) ? transposed(bits, lane) : 0U;
     };
     const uint most = fold(steps, 0U, [&](const uint batch, const uint sum) { return sum + metal::popcount(members_of(batch)); });
-    const uint first = reserved(counter(totals.listed), most);
-    const bool fits = first + most <= window.room.references;
+    const uint first = claimed(totals.listed, totals.most, most);
+    const bool fits = held_in(window.room.references, first, most);
 
     const Tile_region region{levels, placed, strips, nullptr, block, {window, nullptr, nullptr, nullptr}, {}, tile};
     const auto clip_cover = [&](const uint level) {
@@ -889,10 +893,10 @@ struct Clip_cover {
         const uint linear = (flags & vector_level_flags_linear) == 0 ? slot + 2U : !plain ? slot + 1U : hides ? 0U : before.linear;
         (fits && clip.shown) ? void(references[first + before.hidden + before.count] = {shape, here.row}) : void();
         return clip.shown
-                   ? Listing{before.members, before.hidden + (hides ? before.count : 0U), slot + 1U, linear, (hides ? 0U : before.steps) + 1U + 2U * clip.passed, metal::max(before.depth, clip.depth), clip}
+                   ? Listing{before.members, before.hidden + (hides ? before.count : 0U), slot + 1U, linear, (hides ? 1UL : before.steps) + 1UL + 2UL * clip.passed, metal::max(before.depth, clip.depth), clip}
                    : Listing{before.members, before.hidden, before.count, before.linear, before.steps, before.depth, clip};
     };
-    const Listing start{0U, 0U, 0U, 0U, 1U, 0U, {vector_none, 0U, 0U, true, true}};
+    const Listing start{0U, 0U, 0U, 0U, 1UL, 0U, {vector_none, 0U, 0U, true, true}};
     const Listing ended = fold(steps, start, [&](const uint batch, const Listing before) {
         const uint members = members_of(batch);
         const auto among = [](const uint left, const Listing held) { return Listing{left, held.hidden, held.count, held.linear, held.steps, held.depth, held.clip}; };
@@ -901,14 +905,15 @@ struct Clip_cover {
         });
     });
     const bool own = tile.x < grid.x;
-    const uint held_steps = own ? ended.steps * (window.regions + 1U) : 0U;
+    const ulong held_steps = own ? ended.steps * (window.regions + 1U) : 0UL;
     const bool is_deep = own && (held_steps > vector_composite_steps || ended.depth > vector_held_levels);
-    const uint place = reserved(counter(totals.deep), uint(is_deep));
+    const uint place = claimed(totals.deep, totals.most, uint(is_deep));
     const auto stored = [&] {
         const uint at = tile_index(window, tile);
         lists[at] = {first, first + (fits ? ended.hidden : 0U), fits ? ended.count : 0U, ended.linear, is_deep ? place : uint(vector_none)};
         is_deep ? void(deep[place] = at) : void();
-        metal::atomic_fetch_max_explicit(&counter(totals.steps), held_steps, metal::memory_order_relaxed);
+        metal::atomic_fetch_max_explicit(&counter(totals.steps), uint(metal::min(held_steps, vector_none - 1UL)), metal::memory_order_relaxed);
+        held_steps >= vector_none ? exceed(totals.most) : void();
     };
     own ? stored() : void();
 }
@@ -933,7 +938,7 @@ struct Clip_cover {
         const auto cross = [&](const uint2 tile, const Quadratic_curve arc, const auto) {
             const Tile_region region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile_index(window, tile)], tile};
             const auto kept = [&](const Quadratic_curve run) {
-                const uint slot = increment_count(totals.found.edges, totals.most);
+                const uint slot = claimed(totals.found.edges, totals.most);
                 slot < window.room.edges
                     ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), packed_float2(0.0F), packed_float2(0.0F), 1.0F, held.channels})
                     : void();

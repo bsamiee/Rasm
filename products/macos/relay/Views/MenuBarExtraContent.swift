@@ -11,25 +11,18 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct AddAccountMenu: View {
-    let store: AccountStore
-
-    var body: some View {
-        Menu("Add Account", systemImage: "person.badge.plus") { ForEach(Provider.allCases, id: \.self) { provider in Button(provider.name, image: provider.symbol) { store.addAccount(provider) } } }
-            .disabled(!store.canAddAccount)
-    }
-}
-
 struct RelayMenuItems: View {
     let menuBar: MenuBar
 
     var body: some View {
-        AddAccountMenu(store: menuBar.store)
+        let store = menuBar.store
+        Menu("Add Account", systemImage: "person.badge.plus") { ForEach(Provider.allCases) { provider in Button(provider.name, image: provider.symbol) { store.addAccount(provider) } } }.disabled(
+            !store.canAddAccount)
         Divider()
-        Button("Check All Usage Now") { menuBar.store.checkUsage() }.keyboardShortcut("r", modifiers: .command).disabled(!menuBar.store.canCheckUsage)
+        Button("Check All Usage Now") { store.checkUsage() }.keyboardShortcut("r", modifiers: .command).disabled(!store.canCheckUsage)
         switch menuBar.loginStatus {
         case .requiresApproval: Button("Allow Relay to Open at Login…") { Task { await menuBar.openAtLogin(true) } }
-        default: Toggle("Open at Login", isOn: Binding(get: { menuBar.opensAtLogin }, set: { isOn in Task { await menuBar.openAtLogin(isOn) } }))
+        default: Toggle("Open at Login", isOn: Binding(get: { menuBar.loginStatus == .enabled }, set: { isOn in Task { await menuBar.openAtLogin(isOn) } }))
         }
         Button("Quit Relay") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
     }
@@ -43,17 +36,15 @@ private struct AccountMenuItems: View {
     var body: some View {
         let store = menuBar.store
         let connected = model.isConnected(at: store.signInsCheckedAt)
-        switch connected {
-        case true: Toggle(model.isActive ? "Active Account" : "Switch to This Account", isOn: Binding(get: { model.isActive }, set: { _ in store.activate(model) })).disabled(!store.canActivate(model))
-        case false: EmptyView()
+        if connected {
+            Toggle(model.isActive ? "Active Account" : "Switch to This Account", isOn: Binding(get: { model.isActive }, set: { _ in store.activate(model) })).disabled(
+                !store.accepts(.activate, for: model))
         }
-        Button(connected ? "Sign In Again" : "Sign In") { store.signIn(model) }.disabled(!store.canSignIn(model))
+        Button(connected ? "Sign In Again" : "Sign In") { store.signIn(model) }.disabled(!store.accepts(.signIn, for: model))
         Button("Check Usage Now") { store.checkUsage(model) }.disabled(!store.canCheckUsage(model))
+        ReorderButtons(model.id)
         Divider()
-        Button("Move Up") { store.moveAccount(model, toward: .top) }.disabled(store.neighbor(of: model, toward: .top) == nil)
-        Button("Move Down") { store.moveAccount(model, toward: .bottom) }.disabled(store.neighbor(of: model, toward: .bottom) == nil)
-        Divider()
-        Button("Remove Account", role: .destructive, action: remove).disabled(!store.canRemove(model))
+        Button("Remove Account", role: .destructive, action: remove).disabled(!store.accepts(.remove, for: model))
         Divider()
         RelayMenuItems(menuBar: menuBar)
     }
@@ -64,7 +55,7 @@ struct MenuBarExtraContent: View {
     @Environment(\.panelAvailableSize) private var available
     @Environment(\.panelPresentation) private var presentation
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 384
-    @AppStorage(MenuBar.defaultsKeys.provider) private var provider = Provider.claude
+    @AppStorage(MenuBar.selectionKey) private var provider = Provider.claude
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
     let menuBar: MenuBar
@@ -75,7 +66,7 @@ struct MenuBarExtraContent: View {
             ScrollView(.vertical) {
                 accounts(at: context.date).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(.bottom, theme.spacing.xs).frame(maxWidth: .infinity, alignment: .leading)
             }.scrollPosition($scrollPosition).refreshable { await store.checkUsage(of: provider) }.scrollIndicatorsFlash(trigger: presentation?.wrappedValue).scrollEdgeEffectStyle(.soft, for: .all)
-                .safeAreaBar(edge: .top, spacing: 0) { ProviderTabs(provider: $provider).padding([.horizontal, .top], theme.spacing.sm) }.safeAreaBar(edge: .bottom, spacing: 0) {
+                .safeAreaBar(edge: .top, spacing: 0) { tabs.padding([.horizontal, .top], theme.spacing.sm) }.safeAreaBar(edge: .bottom, spacing: 0) {
                     StatusRow(provider: provider, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
                 }.fittedScrollHeight(maxHeight: available.map { size in max(0, size.height) })
         }.frame(width: min(width, available?.width ?? width)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(menuBar: menuBar) }.onChange(of: provider) {
@@ -83,12 +74,17 @@ struct MenuBarExtraContent: View {
         }.onChange(of: presentation?.wrappedValue) { scrollPosition.scrollTo(edge: .top) }.actionPresentation(.init(prominence: .subtle))
     }
 
+    private var tabs: some View {
+        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: provider.icon) }.labelStyle(.iconOnly).tabRowStyle(
+            TabRowStyle(glyphSize: theme.spacing.lg + theme.spacing.xxs, height: theme.spacing.xxl + theme.spacing.xs))
+    }
+
     @ContentBuilder private func accounts(at now: Date) -> some View {
         let store = menuBar.store
         let shown = store.accounts.filter { model in model.provider == provider }
         switch store.phase {
         case .unavailable(let error): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.presentation))
-        case .restored, .connecting, .ready, .stopping:
+        case .connecting, .ready, .stopping:
             switch shown.count {
             case 0:
                 ContentUnavailableView {
@@ -98,19 +94,13 @@ struct MenuBarExtraContent: View {
                 } actions: {
                     Button("Add Account") { store.addAccount(provider) }.disabled(!store.canAddAccount)
                 }
-            default: AccountCards(accounts: shown, menuBar: menuBar, now: now).id(provider)
+            default:
+                let source = provider
+                AccountCards(accounts: shown, menuBar: menuBar, now: now).reorders(shown, isEnabled: store.phase.is(\.ready) && shown.count > 1) { ids, destination in
+                    store.moveAccounts(provider == source ? ids : [], to: destination, in: source)
+                }.id(source)
             }
         }
-    }
-}
-
-private struct ProviderTabs: View {
-    @Environment(\.theme) private var theme
-    @Binding var provider: Provider
-
-    var body: some View {
-        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: provider.icon) }.labelStyle(.iconOnly).tabRowStyle(
-            TabRowStyle(glyphSize: theme.spacing.lg + theme.spacing.xxs, height: theme.spacing.xxl + theme.spacing.xs))
     }
 }
 
@@ -142,14 +132,15 @@ private struct StatusRow: View {
     }
 
     @ContentBuilder private func status(of attempt: SignInAttempt) -> some View {
-        let (help, close): (LocalizedStringKey, () -> Void) = attempt.isRunning ? ("Cancel sign-in", store.cancelSignIn) : ("Dismiss", store.dismissSignIn)
+        let help: LocalizedStringKey = attempt.isRunning ? "Cancel sign-in" : "Dismiss"
         switch attempt.phase {
         case .pending, .cancelling: ProgressView().controlSize(.small).accessibilityHidden(true)
         case .refused: Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
         case .connected: Image(systemName: "checkmark.circle").accessibilityHidden(true)
         }
         Text(description(of: attempt)).fixedSize(horizontal: false, vertical: true)
-        Button(action: close) { Image(systemName: "xmark").accessibilityHidden(true) }.buttonStyle(.surface).disabled(attempt.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
+        Button { store.dismissSignIn(attempt) } label: { Image(systemName: "xmark").accessibilityHidden(true) }
+            .buttonStyle(.surface).disabled(attempt.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
     }
 
     private func description(of attempt: SignInAttempt) -> String {
@@ -167,31 +158,29 @@ private struct StatusRow: View {
 struct AccountCards: View {
     @Environment(\.theme) private var theme
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @State private var removing: (model: AccountModel, store: LoginStore)?
+    @State private var removing: AccountModel?
 
     let accounts: IdentifiedArrayOf<AccountModel>
     let menuBar: MenuBar
     let now: Date
 
+    private var removal: LoginStore? { removing.flatMap { model in menuBar.store.accepts(.remove, for: model) ? model.loginStore : nil } }
+
     var body: some View {
-        VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = (model, model.loginStore) }) }.reorderable() }
-            .accessibilityElement(children: .contain).reorderContainer(for: AccountModel.self, isEnabled: menuBar.store.canReorderAccounts, move: menuBar.store.moveAccounts).task(
-                id: removing?.model.id
-            ) { await confirmRemoval() }
+        VStack(spacing: theme.spacing.xl) {
+            ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = model }).reorderItem(model.id) }.reorderable()
+        }.task(id: removal) { await confirmRemoval() }.onDisappear { removing = nil }
     }
 
     private func confirmRemoval() async {
-        switch removing {
-        case (let model, let store)?:
+        switch (removing, removal) {
+        case let (model?, store?):
             let name = model.account.identifyingName
             let message: LocalizedStringResource = store == .active ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
-            switch await overlays?.confirm("Remove Account", message: message, action: "Remove Account", role: .destructive) {
-            case _ where removing?.model !== model || removing?.store != store: return
-            case true? where !Task.isCancelled: menuBar.store.remove(model, from: store)
-            case true?, false?, nil: ()
-            }
-            removing = nil
-        case nil: ()
+            let remove = Overlay.Answer("Remove Account", role: .destructive, value: { @MainActor @Sendable in menuBar.store.remove(model, from: store) })
+            await overlays?.ask("Remove Account", message: message, answers: [remove, .init("Cancel", role: .cancel, value: {})])?()
+            removing = Task.isCancelled ? removing : nil
+        default: break
         }
     }
 }
@@ -285,7 +274,8 @@ struct AccountCard: View {
         switch (model.running?.kind, model.lastFailure) {
         case (.refresh, _): return ["Checking usage…"]
         case (_, let failure?) where failure.operation == .refresh:
-            let reason = failure.cause.is(\.usageUnavailable) ? "No new data" : failure.cause.presentation
+            let error = failure.cause
+            let reason = error.cause.is(\.usageUnavailable) ? "No new data" : error.presentation
             let retry = model.pendingUsage.retry.flatMap { date in date > now ? "Retry at \(date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).hour().minute()))" : nil }
             return [reason, retry]
         default: return [model.usage == nil ? model.failure?.cause.presentation ?? "Usage unavailable" : nil]
@@ -317,8 +307,8 @@ struct AccountCard: View {
             case (nil, false), (.some, _):
                 let (icon, title, isEnabled, act): (SymbolSource, Text, Bool, (AccountModel) -> Void) =
                     switch signIn {
-                    case .some: (.system("person.crop.circle"), Text("Sign in"), store.canSignIn(model), store.signIn)
-                    case nil: (model.provider.icon, Text("Switch account"), store.canActivate(model), { store.activate($0) })
+                    case .some: (.system("person.crop.circle"), Text("Sign in"), store.accepts(.signIn, for: model), store.signIn)
+                    case nil: (model.provider.icon, Text("Switch account"), store.accepts(.activate, for: model), { store.activate($0) })
                     }
                 Button(action: { act(model) }) { Glyph(icon, size: size) }.buttonStyle(.surface).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled).accessibilityLabel(
                     Text("\(title) for \(accountLabel)")
@@ -359,7 +349,7 @@ struct AccountCard: View {
         } currentValueLabel: {
             Text(window.reading(at: readAt, in: locale, timeZone: timeZone)).foregroundStyle(isCurrent ? theme.colors.secondary : theme.colors.muted).fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
-        }.gaugeStyle(.meter(.init(tint: tint))).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
+        }.gaugeStyle(.meter(.init(tint: tint, currency: isFresh ? .live : .previous))).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
     }
 }
 
@@ -377,5 +367,3 @@ extension Provider {
         }
     }
 }
-
-extension AccountError { var presentation: String { [cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". ") } }

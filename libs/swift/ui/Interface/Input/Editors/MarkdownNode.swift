@@ -9,6 +9,7 @@ struct MarkdownNode: Identifiable, Sendable {
         case text(Int)
     }
 
+    static let empty = Self(id: .text(0), kind: nil, task: nil, text: AttributedString(), picture: nil, children: [])
     private nonisolated(unsafe) static let lineBreak = #/(?i)<br\s*/?>/#
 
     let id: ID
@@ -72,18 +73,16 @@ struct MarkdownSection: Identifiable, Sendable {
     let nodes: [MarkdownNode]
 
     @concurrent static func sections(of source: String, baseURL: URL?, reusing known: [MarkdownBlock: [MarkdownNode]]) async -> (sections: [Self], blocks: [MarkdownBlock: [MarkdownNode]]) {
-        let blocks = MarkdownBlock.blocks(of: source)
-        let nodes = Dictionary(blocks.uniqued().map { block in (block, known[block] ?? MarkdownNode.parse(block.source, baseURL: baseURL)) }, uniquingKeysWith: { first, _ in first })
-        let offsets = blocks.lazy.map(\.utf16Length).reductions(0, +)
-        let sections = zip(blocks, offsets).enumerated().map { index, block in Self(id: index, offset: block.1, nodes: nodes[block.0] ?? []) }
-        return (sections.filter { section in !section.nodes.isEmpty }, nodes)
+        let (pieces, blocks) = await MarkdownBlock.rendered(source, reusing: known) { block in MarkdownNode.parse(block.source, baseURL: baseURL) }
+        let sections = pieces.enumerated().map { index, piece in Self(id: index, offset: piece.offset, nodes: piece.output) }
+        return (sections.filter { section in !section.nodes.isEmpty }, blocks)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MarkdownNode {
-    static func html(of source: String) -> String { MarkdownBlock.blocks(of: source).flatMap { block in parse(block.source, baseURL: nil) }.map(\.html).joined(separator: "\n") }
+    static func html(of source: String) -> String { MarkdownBlock.occurrences(in: source).flatMap { _, block in parse(block.source, baseURL: nil) }.map(\.html).joined(separator: "\n") }
 
     private var html: String {
         let nested = children.map(\.html).joined(separator: "\n")
@@ -101,6 +100,10 @@ extension MarkdownNode {
         }
     }
 
+    var cells: [Int: Self] { Dictionary(children.compactMap { cell in cell.kind?.tableColumn.map { column in (column, cell) } }, uniquingKeysWith: { first, _ in first }) }
+
+    var plainText: String { children.isEmpty ? String(text.characters) : children.map(\.plainText).joined(separator: " ") }
+
     private var firstOrdinal: Int {
         switch children.first?.kind {
         case .listItem(let ordinal)?: ordinal
@@ -112,11 +115,8 @@ extension MarkdownNode {
 
     private func htmlRow(_ columns: [PresentationIntent.TableColumn]) -> String {
         let tag = kind == .tableHeaderRow ? "th" : "td"
-        let cells = columns.enumerated().map { index, column in
-            let cell = children.first { cell in cell.kind == .tableCell(columnIndex: index) }
-            return "<\(tag) align=\"\(column.alignment.html)\">\(cell?.line ?? "")</\(tag)>"
-        }
-        return "<tr>\(cells.joined())</tr>"
+        let cells = cells
+        return "<tr>\(columns.enumerated().map { index, column in "<\(tag) align=\"\(column.alignment.html)\">\(cells[index]?.line ?? "")</\(tag)>" }.joined())</tr>"
     }
 
     private var line: String {

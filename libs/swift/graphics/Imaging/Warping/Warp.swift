@@ -1,3 +1,4 @@
+internal import Encoding
 internal import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
@@ -47,7 +48,7 @@ public struct ImageWarp: FieldFollower, Sendable {
 
         static func joining(_ steps: [Step]) -> Self {
             let bytes = steps.reduce(into: Data()) { chain, step in
-                let header = parameter_step(stride: UInt32(MemoryLayout<parameter_step>.stride + step.bytes.count), reserved: (0, 0, 0))
+                let header = parameter_step(stride: UInt32(clamping: MemoryLayout<parameter_step>.stride + step.bytes.count), reserved: (0, 0, 0))
                 withUnsafeBytes(of: header) { bytes in unsafe chain.append(contentsOf: bytes) }
                 chain.append(step.bytes)
             }
@@ -61,7 +62,7 @@ public struct ImageWarp: FieldFollower, Sendable {
         let reads: [any MTLTexture]
     }
 
-    public var sampling: imaging_warp_sampling
+    public let sampling: imaging_warp_sampling
     public var softened: (any MTLTexture)?
     public var members: [FieldMember<imaging_warp_sampling>]
     private let moments: [[Map]]
@@ -70,6 +71,8 @@ public struct ImageWarp: FieldFollower, Sendable {
         _ sampling: imaging_warp_sampling = .init(.cubic), softened: (any MTLTexture)? = nil, members: [FieldMember<imaging_warp_sampling>] = [],
         maps: (_ seconds: Float) throws(RenderingError) -> [Map]
     ) throws(RenderingError) {
+        let isStated = (1...UInt32(imaging_warp_most_moments)).contains(max(1, sampling.moments)) && (1...UInt32(imaging_warp_most_taps)).contains(sampling.taps)
+        try RenderingError.require(isStated && sampling.frames <= UInt32(imaging_warp_most_frames), .parameters)
         (self.sampling, self.softened, self.members) = (sampling, softened, members)
         moments = try (0..<max(1, sampling.moments)).map { index throws(RenderingError) in try maps(imaging_warp_moment(sampling, index)) }
     }
@@ -78,9 +81,9 @@ public struct ImageWarp: FieldFollower, Sendable {
 // --- [MAPS]
 
 extension ImageWarp.Map {
-    private init<Record: BitwiseCopyable & Sendable>(_ record: Record, _ members: [FieldMember<Record>], rows: Data = Data(), reads: [any MTLTexture] = []) {
+    private init<Record: BitwiseCopyable & Sendable>(_ record: Record, _ members: [FieldMember<Record>], reads: [any MTLTexture] = []) {
         let authored = AuthoredRecord(record, members)
-        self.init { conditions, device throws(RenderingError) in try ImageWarp.followed(authored, by: \imaging_warp_map.fields, behind: rows, reads: reads, under: conditions, on: device) }
+        self.init { conditions, device throws(RenderingError) in try ImageWarp.followed(authored, by: \imaging_warp_map.fields, behind: Data(), reads: reads, under: conditions, on: device) }
     }
 
     private static func stated(_ kind: imaging_warp_map_kind, share: Float, across: imaging_warp_edge, down: imaging_warp_edge) -> imaging_warp_map {
@@ -97,7 +100,11 @@ extension ImageWarp.Map {
         _ rows: some Collection<Row>, share: Float = 1, across: imaging_warp_edge = .open, down: imaging_warp_edge = .open, members: [FieldMember<imaging_warp_rows>] = []
     ) {
         let record = imaging_warp_rows(map: Self.stated(Row.kind, share: share, across: across, down: down), count: UInt32(clamping: rows.count))
-        self.init(record, members, rows: Array(rows).withUnsafeBytes { bytes in unsafe Data(bytes) })
+        let (authored, held, count) = (AuthoredRecord(record, members), Array(rows).withUnsafeBytes { bytes in unsafe Data(bytes) }, rows.count)
+        self.init { conditions, device throws(RenderingError) in
+            try RenderingError.require(count <= Int(imaging_warp_most_rows), .capacity(count, limit: Int(imaging_warp_most_rows)))
+            return try ImageWarp.followed(authored, by: \imaging_warp_map.fields, behind: held, reads: [], under: conditions, on: device)
+        }
     }
 
     public init<Record: WarpPicture & BitwiseCopyable>(
@@ -125,9 +132,11 @@ extension ImageWarp {
         body.count = RecordArena.aligned(body.count)
         body.append(rows)
         body.count = RecordArena.aligned(body.count)
-        let offset = lowered.chain.isEmpty ? nil : UInt32(body.count)
+        let place = try RenderingError.require(MemoryLayout<Record>.place(of: member), or: .unmet(.parameters))
+        let offset = lowered.chain.isEmpty ? nil : UInt32(exactly: body.count)
+        try RenderingError.require(lowered.chain.isEmpty || offset != nil, .parameters)
         let bytes = offset.map { start in
-            body.store(start, at: MemoryLayout<Record>.place(of: member))
+            body.store(start, at: place)
             body.append(lowered.chain)
             pictures.map(\.gpuResourceID).withUnsafeBytes { handles in unsafe body.append(contentsOf: handles) }
             body.count = RecordArena.aligned(body.count)
@@ -139,9 +148,13 @@ extension ImageWarp {
     private func encoded(over source: SIMD2<Int>, frames: Int, on device: (any MTLDevice)?) throws(RenderingError) -> Encoded {
         var stated = Pass.attach(sampling, [(\.softened, softened)])
         (stated.moments, stated.frames, stated.fields) = (UInt32(moments.count), UInt32(clamping: frames), 0)
+        let maps = moments.lazy.map(\.count).max() ?? 0
+        try RenderingError.require(frames <= Int(imaging_warp_most_frames), .capacity(frames, limit: Int(imaging_warp_most_frames)))
+        try RenderingError.require(maps <= Int(imaging_warp_most_maps), .capacity(maps, limit: Int(imaging_warp_most_maps)))
         let isPart = sampling.region.right > sampling.region.left
         stated.region = isPart ? sampling.region : shading_sample_region(left: 0, top: 0, right: Int32(clamping: source.x), bottom: Int32(clamping: source.y))
         let extent = stated.region.size
+        try RenderingError.require(extent.min() > 0, .region)
         func conditions(_ seconds: Float) -> FieldConditions { FieldConditions(extent: extent / extent.min(), time: Double(sampling.time + seconds)) }
         let chains = try Step.joining(
             moments.enumerated().map { index, maps throws(RenderingError) -> Step in
@@ -164,7 +177,7 @@ extension ImageWarp {
         let extent: SIMD2<Int> =
             switch (source, planes.first?.frames.first?.picture) {
             case (let source?, _): source
-            case (nil, let picture?): SIMD2(picture.width, picture.height)
+            case (nil, let picture?): picture.extent
             case (nil, nil): throw .unmet(.requiredInput)
             }
         let writing = try imaging_warp_role.plane.resources(following: targets, beside: [.places: places, .regions: regions, .delays: delays], limit: Int(imaging_warp_most_planes))
@@ -233,7 +246,7 @@ extension imaging_warp_picture {
     }
 }
 
-extension shading_sample_region { fileprivate var size: SIMD2<Float> { SIMD2(Float(right - left), Float(bottom - top)) } }
+extension shading_sample_region { fileprivate var size: SIMD2<Float> { SIMD2(Float(Int64(right) - Int64(left)), Float(Int64(bottom) - Int64(top))) } }
 
 extension packed_float4x4 {
     public static var identity: Self { Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
@@ -246,7 +259,10 @@ extension packed_float4x4 {
 extension Collection<imaging_warp_stroke> {
     fileprivate func brushed<Value>(over picture: SIMD2<Int>, kept: Float = 0, _ run: (UnsafePointer<imaging_warp_brushing>) -> Value) -> Value {
         let work = imaging_warp_brushwork(width: UInt32(clamping: picture.x), height: UInt32(clamping: picture.y), count: UInt32(clamping: count), kept: kept)
-        return Array(self).withUnsafeBufferPointer { strokes in unsafe withUnsafePointer(to: imaging_warp_brushing(work: work, strokes: strokes.baseAddress)) { brushing in unsafe run(brushing) } }
+        func brush(_ strokes: UnsafeBufferPointer<imaging_warp_stroke>) -> Value {
+            unsafe withUnsafePointer(to: imaging_warp_brushing(work: work, strokes: strokes.baseAddress)) { brushing in unsafe run(brushing) }
+        }
+        return withContiguousStorageIfAvailable(brush) ?? Array(self).withUnsafeBufferPointer(brush)
     }
 
     public func detail(over picture: SIMD2<Int>) -> Float { unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_detail(brushing) } }
@@ -261,6 +277,7 @@ extension Pass.Plan {
     ) -> Self {
         let reading = [imaging_warp_strokes_role.earlier: earlier, .shield: shield].resources
         let writing = [imaging_warp_strokes_role.offsets: offsets, .frozen: frozen].resources
+        let strokes = Array(strokes)
         return Self(reading: reading, writing: writing, library: .imaging) { request, storage, size, refusal in
             unsafe strokes.brushed(over: picture, kept: earlier == nil ? 0 : kept) { brushing in unsafe imaging_warp_strokes_plan(brushing, request, storage, size, refusal) }
         }

@@ -25,6 +25,7 @@ struct NotchHover: Equatable, Sendable {
     private var pointerOpenedAt: TimeInterval?
 
     var isOpen: Bool { intent.isEngaged || isOpened || !holds.isEmpty }
+    var pending: HoverIntentState.Pending? { intent.pending }
     var pendingTarget: Bool? { intent.pendingTarget }
 
     func acceptsPress(at time: TimeInterval, after delay: Duration) -> Bool { pointerOpenedAt.map { opened in .seconds(time - opened) >= delay } ?? true }
@@ -35,7 +36,7 @@ struct NotchHover: Equatable, Sendable {
         case (.moved(let place, let isOverOwnWindow), let dwell?): point(inside: regions.contains { $0.includes(place) } || (wasOpen && isOverOwnWindow), dwell)
         case (.regionChanged(let place), let dwell?): point(inside: intent.isInside || regions.contains { $0.includes(place) }, dwell)
         case (.dwelled(let target), .some): intent.complete(target)
-        case (.moved, nil), (.regionChanged, nil), (.dwelled, nil): break
+        case (.moved, nil), (.regionChanged, nil), (.dwelled, nil): ()
         case (.clicked, _), (.opened, _): (mustLeave, isOpened) = (false, true)
         case (.closed, _): (mustLeave, isOpened, intent) = (intent.isInside, false, HoverIntentState())
         case (.stopped, _): (mustLeave, isOpened, intent) = (false, false, HoverIntentState())
@@ -58,20 +59,20 @@ struct NotchHover: Equatable, Sendable {
 }
 
 struct NotchSwipe: Equatable, Sendable {
-    private var travel: CGFloat = 0
-    private var hasFired = true
+    private var travel: CGFloat?
 
-    func next(on event: WheelEvent, isInside: Bool, distance: CGFloat) -> (state: Self, opens: Bool?) {
-        var next = self
-        switch event.timing.stage {
-        case .gesture(.began): (next.travel, next.hasFired) = (event.delta.dy, !isInside)
-        case .gesture(.changed): next.travel += event.delta.dy
-        case .gesture(.ended), .gesture(.cancelled): next.hasFired = true
-        case .ignored, .preview, .impulse, .momentum: break
-        }
-        let fires = !next.hasFired && abs(next.travel) >= distance
-        next.hasFired = next.hasFired || fires
-        return (next, fires ? next.travel > 0 : nil)
+    func next(on event: WheelEvent, isInside: Bool, distance: CGFloat, lineHeight: CGFloat = 1) -> (state: Self, opens: Bool?) {
+        let rise = event.delta.dy.isFinite ? event.delta.dy * (event.unit == .lines ? lineHeight : 1) : 0
+        let (moved, isOver): (CGFloat?, Bool) =
+            switch event.timing.stage {
+            case .gesture(.began): (isInside ? rise : nil, false)
+            case .gesture(.changed): (travel.map { $0 + rise }, false)
+            case .gesture(.ended): (travel.map { $0 + rise }, true)
+            case .gesture(.cancelled): (nil, true)
+            case .ignored, .preview, .impulse, .momentum: (travel, false)
+            }
+        let opens = moved.flatMap { travel in abs(travel) >= distance ? travel > 0 : nil }
+        return (Self(travel: isOver || opens != nil ? nil : moved), opens)
     }
 }
 

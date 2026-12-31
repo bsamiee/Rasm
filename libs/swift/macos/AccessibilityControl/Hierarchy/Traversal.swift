@@ -4,8 +4,10 @@ public import AppKit
 internal import CasePathsCore
 internal import Concurrency
 internal import DequeModule
+internal import Encoding
 internal import MemberwiseInit
 package import OrderedCollections
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,6 +40,7 @@ package struct Traversal<Node: Hashable & Sendable, Match: Sendable>: Sendable {
         @Init(default: false) package let isTruncated: Bool
         @Init(default: nil) package let match: Match?
         @Init(default: true) package let isComplete: Bool
+        @Init(default: false) package let expired: Bool
     }
 
     private let levels: Int?
@@ -96,18 +99,14 @@ package struct Traversal<Node: Hashable & Sendable, Match: Sendable>: Sendable {
         let canEnqueue = pending.count < room && pending.first.map { visit in levels.map { visit.depth < $0 } == true } == true
         let width =
             switch order {
-            case _ where Task.isCancelled: 0
+            case _ where Task.isCancelled || cuts.contains(.deadline): 0
             case .breadthFirst where !canEnqueue: maxWidth
             default: 1
             }
         let wave = Array(pending.prefix(max(0, min(room, remaining, width))))
         pending.removeFirst(wave.count)
         attempted += wave.count
-        let queued =
-            switch order {
-            case .breadthFirst: pending.count
-            case .depthFirst: 0
-            }
+        let queued = order == .breadthFirst ? pending.count : 0
         let capacity = max(0, budget - attempted - queued)
         return wave.map { visit in
             let limit =
@@ -123,12 +122,13 @@ package struct Traversal<Node: Hashable & Sendable, Match: Sendable>: Sendable {
 
     fileprivate mutating func record(_ visits: [Visit], readings: [Reading?]) {
         let answers = zip(visits, readings).compactMap { visit, reading in reading.map { (visit: visit, reading: $0) } }
-        let complete = visits.count == readings.count && answers.count == visits.count && answers.allSatisfy(\.reading.isComplete)
-        let depths = answers.filter(\.reading.isTruncated).map(\.visit.depth)
-        visited += answers.count
-        found += answers.compactMap(\.reading.match)
-        answers.forEach { visit, reading in insert(reading.children, at: visit.depth + 1) }
-        trim(incomplete: !complete, truncatedAt: depths)
+        let timely = answers.filter { !$0.reading.expired }
+        let isComplete = visits.count == readings.count && answers.count == visits.count && timely.allSatisfy(\.reading.isComplete)
+        visited += answers.count { !$0.reading.expired || $0.reading.match != nil }
+        found += answers.filter(\.visit.isCandidate).compactMap(\.reading.match)
+        timely.forEach { visit, reading in insert(reading.children, at: visit.depth + 1) }
+        cuts.formUnion(timely.count < answers.count ? [.deadline] : [])
+        trim(incomplete: !isComplete, truncatedAt: timely.filter(\.reading.isTruncated).map(\.visit.depth))
     }
 
     // --- [FRONTIER]
@@ -161,18 +161,13 @@ public struct TraversalSequence: AsyncSequence, Sendable {
         public static let children = Self.collection(.children)
         public static let parent = Self.element(.parent)
 
-        fileprivate func page(from element: AXUIElement, limit: Int) throws(AccessibilityError) -> (elements: [AXElementHandle], truncated: Bool) {
+        fileprivate func page(from element: AXUIElement, limit: Int) throws(AccessibilityError) -> (slots: [Result<AXElementHandle, AccessibilityError>], truncated: Bool) {
             switch self {
-            case .collection(let attribute):
-                let (elements, truncated) = try element.elements(attribute, limit: limit)
-                return (elements.map(AXElementHandle.init), truncated)
+            case .collection(let attribute): return try element.elementSlots(attribute, limit: limit)
             case .element(let attribute):
-                switch try element.value(attribute) {
-                case nil: return ([], false)
-                case .element? where limit == 0: return ([], true)
-                case .element(let child)?: return ([child], false)
-                default: throw .malformed
-                }
+                let slot = try element.value(attribute).map(\.reference)
+                let isCut = limit == 0 && slot?[case: \.success] != nil
+                return (isCut ? [] : slot.map { [$0] } ?? [], isCut)
             }
         }
     }
@@ -185,66 +180,61 @@ public struct TraversalSequence: AsyncSequence, Sendable {
 
     public struct AsyncIterator: AsyncIteratorProtocol, Sendable {
         fileprivate var source: TraversalSequence
-        fileprivate var expansion: Traversal<AccessibilityControl.Element, Never>.Visit?
-        fileprivate var limits: ArraySlice<TraversalLimit>?
+        private var expansion: Traversal<AccessibilityControl.Element, Never>.Visit?
+        private var events: Deque<Event> = []
+        private var isFinished = false
+
+        fileprivate init(source: TraversalSequence) { self.source = source }
 
         public mutating func next(isolation _: isolated (any Actor)?) async throws(AccessibilityError) -> Event? {
             do throws(AccessibilityError) {
-                switch limits {
-                case let tail? where tail.isEmpty: return nil
-                case .some:
+                while events.isEmpty, let reached = try await advance() { events.append(contentsOf: reached) }
+                return try events.popFirst().map { event throws(AccessibilityError) in
                     try source.client.requireOpen()
-                    return limits?.popFirst().map(Event.limit)
-                case nil:
-                    try source.client.requireOpen()
-                    let deferred = expansion.take()
-                    var event = try await expand(deferred)
-                    while event == nil, let visit = source.traversal.next(maxWidth: 1).first, case let result = try await advance(visit) { event = result }
-                    try source.client.requireOpen()
-                    switch event {
-                    case let event?: return event
-                    case nil:
-                        limits = source.traversal.limits[...]
-                        return limits?.popFirst().map(Event.limit)
-                    }
+                    return event
                 }
             } catch {
-                limits = []
+                (expansion, events, isFinished) = (nil, [], true)
                 throw error.located(file: source.file, line: source.line)
             }
         }
 
-        private mutating func advance(_ visit: Traversal<AccessibilityControl.Element, Never>.Visit) async throws(AccessibilityError) -> Event? {
-            try source.client.requireOpen()
-            switch visit {
-            case _ where visit.isCandidate:
-                expansion = visit
-                return .element(visit.node, depth: visit.depth)
-            default: return try await expand(visit)
+        private mutating func advance() async throws(AccessibilityError) -> [Event]? {
+            switch (expansion.take(), isFinished) {
+            case (let visit?, _): return try await expand(visit)
+            case (nil, true): return nil
+            case (nil, false):
+                try source.client.requireOpen()
+                switch source.traversal.next(maxWidth: 1).first {
+                case let visit? where visit.isCandidate:
+                    expansion = visit
+                    return [.element(visit.node, depth: visit.depth)]
+                case let visit?: return try await expand(visit)
+                case nil:
+                    isFinished = true
+                    return source.traversal.limits.map(Event.limit)
+                }
             }
         }
 
-        private mutating func expand(_ pending: Traversal<AccessibilityControl.Element, Never>.Visit?) async throws(AccessibilityError) -> Event? {
-            switch pending {
-            case nil: return nil
-            case let visit?:
-                do throws(AccessibilityError) {
-                    let relation = source.relationship
-                    let page: (elements: [AXElementHandle], truncated: Bool) =
-                        switch visit.childLimit {
-                        case let limit? where try await source.include(visit.node): try await visit.node.access { element throws(AccessibilityError) in try relation.page(from: element, limit: limit) }
-                        default: ([], false)
-                        }
-                    try source.client.requireOpen()
-                    let bindings = visit.node.bindings(for: OrderedSet(page.elements))
-                    let children = page.elements.compactMap { bindings[$0]?[case: \.success] }
-                    let failure = page.elements.firstNonNil { bindings[$0]?[case: \.failure] }
-                    source.traversal.record([visit], readings: [.init(children: children, isTruncated: page.truncated, isComplete: failure == nil)])
-                    return failure.map { .failure(visit.node, $0.located(file: source.file, line: source.line)) }
-                } catch let error where error.cause != .cancelled {
-                    source.traversal.record([visit], readings: [nil])
-                    return .failure(visit.node, error.located(file: source.file, line: source.line))
-                }
+        private mutating func expand(_ visit: Traversal<AccessibilityControl.Element, Never>.Visit) async throws(AccessibilityError) -> [Event] {
+            do throws(AccessibilityError) {
+                let relation = source.relationship
+                try source.client.requireOpen()
+                let page: (slots: [Result<AXElementHandle, AccessibilityError>], truncated: Bool) =
+                    switch visit.childLimit {
+                    case let limit? where try await source.include(visit.node): try await visit.node.access { element throws(AccessibilityError) in try relation.page(from: element, limit: limit) }
+                    default: ([], false)
+                    }
+                try source.client.requireOpen()
+                let bindings = visit.node.bindings(for: OrderedSet(page.slots.compactMap { $0[case: \.success] }))
+                let children = page.slots.map { slot in slot.flatMap { bindings[$0] ?? .failure(.missing) } }
+                let failures = children.compactMap { $0[case: \.failure] }
+                source.traversal.record([visit], readings: [.init(children: children.compactMap { $0[case: \.success] }, isTruncated: page.truncated, isComplete: failures.isEmpty)])
+                return failures.map { .failure(visit.node, $0.located(file: source.file, line: source.line)) }
+            } catch where error.cause != .cancelled {
+                source.traversal.record([visit], readings: [nil])
+                return [.failure(visit.node, error.located(file: source.file, line: source.line))]
             }
         }
     }
@@ -260,13 +250,9 @@ public struct TraversalSequence: AsyncSequence, Sendable {
 
     package func firstReading<Value>(_ read: (Event) async throws(AccessibilityError) -> Value?) async throws(AccessibilityError) -> Value? {
         var events = makeAsyncIterator()
-        while let event = try await events.next(isolation: #isolation) {
-            switch try await read(event) {
-            case let value?: return value
-            case nil: continue
-            }
-        }
-        return nil
+        var value: Value?
+        while value == nil, let event = try await events.next(isolation: #isolation) { value = try await read(event) }
+        return value
     }
 }
 
@@ -290,6 +276,44 @@ extension Element {
         identifiedBy identifier: String, through relationship: TraversalSequence.Relationship = .children, budget: Int, file: StaticString = #fileID, line: UInt = #line
     ) async throws(AccessibilityError) -> Element? { try await firstMatch(.identifier, equals: identifier, through: relationship, budget: budget, file: file, line: line) }
 
+    public func firstAncestor<Match: Sendable>(
+        reading request: ElementSnapshotRequest, includingRoot: Bool = false, budget: Int, priority: AccessibilityClient.Priority = .medium, timeout: Duration? = nil, file: StaticString = #fileID,
+        line: UInt = #line, _ select: @Sendable (ElementSnapshot<Element>) async throws(AccessibilityError) -> Match?
+    ) async throws(AccessibilityError) -> Match? {
+        let interval = requestTimeout(limitedTo: timeout)
+        let end = interval == .zero ? nil : client.currentInstant().advanced(by: interval)
+        let climbing = request.requiring(.parent)
+        var seen: Set<Element> = []
+        func read(_ element: Element?, requesting request: ElementSnapshotRequest) async throws(AccessibilityError) -> ElementSnapshot<Element>? {
+            switch element.flatMap({ seen.insert($0).inserted ? $0 : nil }) {
+            case nil: return nil
+            case let target?:
+                try AccessibilityError.require(seen.count <= budget, .incomplete(.nodes))
+                return try await ProcessRequests.withDeadline(end) { () async throws(AccessibilityError) in try await target.snapshot(request, priority: priority, file: file, line: line) }
+            }
+        }
+        func ascend(from sample: ElementSnapshot<Element>?) async throws(AccessibilityError) -> ElementSnapshot<Element>? {
+            switch sample.map({ sample in Result { () throws(AccessibilityError) in try sample.value(\.parent) } }) {
+            case nil: try await read(self, requesting: climbing)
+            case .success(let parent)?: try await read(parent, requesting: climbing)
+            case .failure(let error)? where error.cause == .accessibility(AccessibilityStatus(.noValue)): nil
+            case .failure(let error)?: throw error
+            }
+        }
+        func examine(_ sample: ElementSnapshot<Element>) async throws(AccessibilityError) -> Match? {
+            let match = try await ProcessRequests.withDeadline(end) { () async throws(AccessibilityError) in try await select(sample) }
+            try client.requireOpen()
+            try AccessibilityError.require(end.map { client.currentInstant() < $0 } ?? true, .system(.timedOut))
+            return match
+        }
+        do throws(AccessibilityError) {
+            var sample = includingRoot ? nil : try await read(self, requesting: .init(attributes: [.parent], excludingProtectedContent: request.excludingProtectedContent))
+            var match: Match?
+            while match == nil, let ancestor = try await ascend(from: sample) { (sample, match) = (ancestor, try await examine(ancestor)) }
+            return match
+        } catch { throw error.located(file: file, line: line) }
+    }
+
     private func firstMatch(
         _ attribute: NSAccessibility.Attribute, equals text: String, through relationship: TraversalSequence.Relationship = .children, depth: Int? = nil, budget: Int, file: StaticString, line: UInt
     ) async throws(AccessibilityError) -> Element? {
@@ -303,10 +327,7 @@ extension Element {
                     switch event {
                     case .element(let element, _):
                         let value = try await element.access { raw throws(AccessibilityError) in try raw.value(attribute).map { value throws(AccessibilityError) in try value.text.required() } }
-                        return switch value {
-                        case text?: element
-                        default: nil
-                        }
+                        return value == text ? element : nil
                     case .failure(_, let error): throw error
                     case .limit(let limit): throw .incomplete(limit)
                     }
@@ -316,10 +337,8 @@ extension Element {
                 }
             }
             try client.requireOpen()
-            switch (match, failure) {
-            case (nil, let error?): throw error
-            default: return match
-            }
+            try (match == nil ? failure : nil)?.raise()
+            return match
         } catch { throw error.located(file: file, line: line) }
     }
 }

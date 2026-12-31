@@ -44,8 +44,10 @@ public actor ThemeStore {
         public let issues: [Issue]
         fileprivate let contents: [URL: Revision]
 
-        public init(reading directory: URL) throws(InterfaceError) {
-            let listed = try InterfaceError.filing(directory) { try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) } }
+        public init(reading directory: URL) throws(InterfaceError) { try self.init(reading: directory, reusing: nil) }
+
+        fileprivate init(reading directory: URL, reusing previous: Self?) throws(InterfaceError) {
+            let listed = try InterfaceError.filing(directory) { try FileError.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) } }
             let names = (listed ?? []).lazy.filter { file in !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true }.map(
                 \.lastPathComponent
             ).sorted()
@@ -53,8 +55,12 @@ public actor ThemeStore {
                 let file = directory.appending(component: name)
                 return (file: file, data: Result { () throws(InterfaceError) in try ThemeDocument.data(at: file) })
             }
+            let known = Dictionary((previous?.entries ?? [:]).values.map { ($0.file, $0) }) { first, _ in first }
             let documents = reads.map { file, data in
-                let entry = data.flatMap { contents in Result { () throws(InterfaceError) in Entry(document: try ThemeDocument(contents, from: file), file: file, contents: contents) } }
+                let entry = data.flatMap { contents in
+                    known[file].flatMap { $0.contents == contents ? .success($0) : nil }
+                        ?? Result { () throws(InterfaceError) in Entry(document: try ThemeDocument(contents, from: file), file: file, contents: contents) }
+                }
                 return (file: file, entry: entry)
             }
             let saved = documents.compactMap { _, entry in entry[case: \.success] }
@@ -98,7 +104,7 @@ public actor ThemeStore {
     private let discard: @Sendable (URL) throws(FileError) -> Void
     private let fileExecutor = DispatchSerialQueue(label: String(reflecting: ThemeStore.self))
     private var broadcast = ThrowingStream<Catalog, InterfaceError>.Broadcast()
-    private var published: [URL: Revision] = [:]
+    private var published: Catalog?
 
     public init(
         directory: URL, versionLimit: Int = 20, watcherLatency: Duration = .milliseconds(150),
@@ -114,11 +120,13 @@ public actor ThemeStore {
 
     // --- [READING]
 
-    @discardableResult public func read() throws(InterfaceError) -> Catalog {
-        let catalog = try Catalog(reading: directory)
-        switch exchange(&published, with: catalog.contents) {
-        case catalog.contents: break
-        default: broadcast.yield(catalog)
+    @discardableResult public func read() throws(InterfaceError) -> Catalog { try read(at: directory) }
+
+    private func read(at directory: URL) throws(InterfaceError) -> Catalog {
+        let catalog = try Catalog(reading: directory, reusing: published)
+        switch exchange(&published, with: catalog)?.contents {
+        case catalog.contents: ()
+        case .some, nil: broadcast.yield(catalog)
         }
         return catalog
     }
@@ -152,24 +160,23 @@ public actor ThemeStore {
 
     private func save(_ document: ThemeDocument, replacing entry: Entry?, at file: URL, contents: Data? = nil) throws(InterfaceError) -> Entry {
         let id = document.id
-        return try writing(file) { () throws(InterfaceError) in
-            let catalog = try read()
+        return try writing(file) { directory, target throws(InterfaceError) in
+            let catalog = try read(at: directory)
             switch (entry, catalog.entries[id]) {
             case (let entry?, _) where entry.document.id != id: throw .mismatchedReplacement(original: entry.document.id, replacement: id)
-            case (let entry?, let current) where entry.file != file || entry != current: throw .staleDocument(id)
-            case (let entry?, _) where entry.document == document && contents == nil: return entry
+            case (let entry?, let current) where entry.file != target || entry != current: throw .staleDocument(id)
+            case (let entry?, _) where contents == entry.contents || contents == nil && entry.document == document: return entry
             case (nil, _) where catalog.resolutions[id] != nil: throw .duplicateDocument(id)
-            case (nil, _) where catalog.contents.keys.contains(file): throw .staleFile(file)
-            case (_, _): return try write(document, to: file, in: catalog, contents: contents)
+            case (nil, _) where catalog.contents.keys.contains(target): throw .staleFile(target)
+            case (_, _): return try write(document, to: target, in: catalog, at: directory, contents: contents)
             }
         }
     }
 
     @discardableResult public func add(_ document: ThemeDocument) throws(InterfaceError) -> Entry {
-        let file = unusedFile
-        return try writing(file) { () throws(InterfaceError) in
-            let catalog = try read()
-            return try write(catalog.resolutions[document.id] == nil ? document : catalog.copy(of: document), to: file, in: catalog)
+        try writing(unusedFile) { directory, target throws(InterfaceError) in
+            let catalog = try read(at: directory)
+            return try write(catalog.resolutions[document.id] == nil ? document : catalog.copy(of: document), to: target, in: catalog, at: directory)
         }
     }
 
@@ -194,20 +201,20 @@ public actor ThemeStore {
     }
 
     private func trash(_ file: URL, stale: InterfaceError, matching: (Catalog, Revision) -> Bool = { _, _ in true }) throws(InterfaceError) {
-        try writing(file, options: .forDeleting) { () throws(InterfaceError) -> Void in
-            let catalog = try read()
-            switch catalog.contents[file] {
+        try writing(file, options: .forDeleting) { directory, target throws(InterfaceError) -> Void in
+            let catalog = try read(at: directory)
+            switch catalog.contents[target] {
             case let revision? where matching(catalog, revision):
-                try InterfaceError.catching(discard(file)) { failure in .file(file, failure) }
-                try read()
-            default: throw stale
+                try InterfaceError.catching(discard(target)) { failure in .file(target, failure) }
+                _ = try read(at: directory)
+            case .some, nil: throw stale
             }
         }
     }
 
     private var unusedFile: URL { directory.appending(component: UUID().uuidString).appendingPathExtension(for: .json) }
 
-    private func write(_ document: ThemeDocument, to file: URL, in catalog: Catalog, contents: Data? = nil) throws(InterfaceError) -> Entry {
+    private func write(_ document: ThemeDocument, to file: URL, in catalog: Catalog, at directory: URL, contents: Data? = nil) throws(InterfaceError) -> Entry {
         _ = try document.resolve { id in catalog.entries[id]?.document }
         let data =
             switch contents {
@@ -216,38 +223,42 @@ public actor ThemeStore {
             }
         let isStored = catalog.contents.keys.contains(file)
         try InterfaceError.filing(file) { try isStored ? replace(file, with: data) : data.write(to: file, options: .withoutOverwriting) }
-        return switch try read().entries[document.id] {
+        return switch try read(at: directory).entries[document.id] {
         case let saved? where saved.file == file && saved.contents == data: saved
-        default: throw .staleDocument(document.id)
+        case .some, nil: throw .staleDocument(document.id)
         }
     }
 
     private func replace(_ file: URL, with data: Data) throws(any Error) {
         let staging = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
-        defer { _ = Result { try FileManager.default.removeItem(at: staging) } }
+        defer { report(Result { try FileManager.default.removeItem(at: staging) }, "Left a staging folder of a theme behind") }
         let staged = staging.appending(component: file.lastPathComponent)
         try data.write(to: staged)
-        keepVersion(of: file)
+        report(Result { _ = try NSFileVersion.addOfItem(at: file, withContentsOf: file) }, "Kept no earlier version of a theme")
+        report(Result { try Self.versions(of: file).dropFirst(versionLimit).forEach { version in try version.remove() } }, "Left older versions of a theme in place")
         _ = try FileManager.default.replaceItemAt(file, withItemAt: staged)
     }
 
-    private func keepVersion(of file: URL) {
-        let kept = Result {
-            _ = try NSFileVersion.addOfItem(at: file, withContentsOf: file)
-            try Self.versions(of: file).dropFirst(versionLimit).forEach { version in try version.remove() }
-        }
-        switch kept {
-        case .success: break
-        case .failure(let error): Self.logger.warning("Kept no earlier version of a theme", metadata: ["error": "\(error.localizedDescription)"])
+    private func report(_ outcome: Result<Void, any Error>, _ consequence: Logger.Message) {
+        switch outcome {
+        case .success: ()
+        case .failure(let error): Self.logger.warning(consequence, metadata: ["error": "\(error.localizedDescription)"])
         }
     }
 
-    private func writing<Value>(_ file: URL, options: NSFileCoordinator.WritingOptions = [], _ body: () throws(InterfaceError) -> Value) throws(InterfaceError) -> Value {
+    private func writing<Value>(_ file: URL, options: NSFileCoordinator.WritingOptions = [], _ body: (_ directory: URL, _ target: URL) throws(InterfaceError) -> Value) throws(InterfaceError) -> Value
+    {
         try InterfaceError.filing(directory) { try directory.createDirectory() }
         var refusal: NSError?
         var outcome: Result<Value, InterfaceError>?
-        unsafe NSFileCoordinator().coordinate(writingItemAt: directory, options: [], writingItemAt: file, options: options, error: &refusal) { _, _ in
-            outcome = Result { () throws(InterfaceError) in try body() }
+        unsafe NSFileCoordinator().coordinate(writingItemAt: directory, options: [], writingItemAt: file, options: options, error: &refusal) { directory, target in
+            let located = directory.appending(component: target.lastPathComponent)
+            outcome = Result { () throws(InterfaceError) in
+                switch target.standardizedFileURL {
+                case located.standardizedFileURL: try body(directory, located)
+                default: throw .staleFile(target)
+                }
+            }
         }
         return try (outcome ?? .failure(.coordination(directory: directory, file: file, cause: refusal))).get()
     }
@@ -264,7 +275,10 @@ public actor ThemeStore {
         let task = Task { [weak store = self] in
             do throws(InterfaceError) {
                 try await FileEvent.events(of: [directory], latency: latency).mapError { failure in InterfaceError.file(directory, failure) }.forEach { _ throws(InterfaceError) in
-                    _ = try await (Task.isCancelled ? nil : store)?.read()
+                    switch store {
+                    case let store? where !Task.isCancelled: try await store.read()
+                    case .some, nil: ()
+                    }
                 }
                 await store?.finishUpdates()
             } catch { await store?.finishUpdates(throwing: error) }

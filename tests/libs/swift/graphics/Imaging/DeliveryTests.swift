@@ -1,0 +1,67 @@
+internal import CustomDump
+internal import Foundation
+internal import Rendering
+internal import TestSupport
+internal import Testing
+
+@testable internal import Imaging
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private let names = ["first", "second", "third"]
+
+private func delivering(to folder: URL, once ready: () -> Void = {}) async throws(RenderingError) -> [URL] {
+    try await deliver(to: folder) { staging throws(RenderingError) in
+        try RenderingError.bridging(as: RenderingError.unwritten) { try names.forEach { name in try Data("new \(name)".utf8).write(to: staging.appending(component: name)) } }
+        ready()
+        return names
+    }
+}
+
+private func texts(in folder: URL) throws -> [String: String] {
+    let entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+    let files = try entries.filter { entry in try entry.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
+    return try Dictionary(uniqueKeysWithValues: files.map { file in (file.lastPathComponent, try String(contentsOf: file, encoding: .utf8)) })
+}
+
+extension RenderingError {
+    fileprivate var delivery: (published: [String]?, cause: Self) {
+        switch self {
+        case .partialDelivery(let urls, let cause): (urls.map(\.lastPathComponent), cause)
+        default: (nil, self)
+        }
+    }
+
+    fileprivate var isOfTheDisk: Bool { if case .operationFailed(_, .some) = self { true } else { false } }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@Suite(.temporaryFolder) struct DeliveryTests {
+    private let folder: URL
+
+    init() throws { folder = try TemporaryFolder.current.url }
+
+    @Test func filesAppearTogetherInTheOrderTheyAreNamed() async throws {
+        let delivered = try await delivering(to: folder)
+        expectNoDifference(delivered.map(\.lastPathComponent), names)
+        expectNoDifference(try texts(in: folder), ["first": "new first", "second": "new second", "third": "new third"])
+    }
+
+    @Test(arguments: [0, 1]) func aFileThatCannotTakeItsPlaceNamesTheOnesBeforeItAndLeavesTheRest(blocked: Int) async throws {
+        let obstacle = folder.appending(component: names[blocked])
+        try FileManager.default.createDirectory(at: obstacle.appending(component: "inside"), withIntermediateDirectories: true)
+        try Data("old third".utf8).write(to: folder.appending(component: "third"))
+        let delivery = try await #require(throws: RenderingError.self) { try await delivering(to: folder) }.delivery
+        expectNoDifference(delivery.published, blocked == 0 ? nil : Array(names.prefix(blocked)))
+        #expect(delivery.cause.isOfTheDisk)
+        expectNoDifference(try texts(in: folder), ["third": "old third"].merging(names.prefix(blocked).map { name in (name, "new \(name)") }) { _, new in new })
+    }
+
+    @Test func aDeliveryCancelledOnceItsFilesAreReadyPublishesNone() async throws {
+        let folder = folder
+        let delivery = Task { try await delivering(to: folder) { Task.cancelCurrent() } }
+        await #expect(throws: RenderingError.cancelled) { try await delivery.value }
+        expectNoDifference(try texts(in: folder), [:])
+    }
+}

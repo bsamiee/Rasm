@@ -12,49 +12,6 @@ internal import Processes
 public import ServiceLifecycle
 public import UnixSignals
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-@MainActor private final class Delegate: NSObject, NSApplicationDelegate {
-    private enum State {
-        case running
-        case waitingForServices
-        case readyToTerminate
-    }
-
-    private let requests = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    private let prepare: @MainActor (NSApplication) -> Void
-    private let launch: @MainActor (Delegate) async -> Void
-    private var state = State.running
-
-    init(preparing prepare: @escaping @MainActor (NSApplication) -> Void, launch: @escaping @MainActor (Delegate) async -> Void) { (self.prepare, self.launch) = (prepare, launch) }
-
-    var quitting: AsyncStream<Void> { requests.stream }
-
-    func applicationWillFinishLaunching(_: Notification) { prepare(.shared) }
-
-    func applicationDidFinishLaunching(_: Notification) { Task { await launch(self) } }
-
-    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
-        switch state {
-        case .running:
-            state = .waitingForServices
-            requests.continuation.yield()
-            return .terminateLater
-        case .waitingForServices: return .terminateLater
-        case .readyToTerminate: return .terminateNow
-        }
-    }
-
-    func finish(in application: NSApplication) {
-        requests.continuation.finish()
-        switch exchange(&state, with: .readyToTerminate) {
-        case .running: application.terminate(nil)
-        case .waitingForServices: application.reply(toApplicationShouldTerminate: true)
-        case .readyToTerminate: break
-        }
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @MainActor public struct AppLifecycle {
@@ -72,7 +29,7 @@ public import UnixSignals
         case process(identity: AppIdentity = .current, logging: LoggingConfiguration = .init(), watchdog: MainThreadWatchdog.Configuration? = .init())
         case inherited
 
-        package func startupLogger(label: String) -> Logger {
+        fileprivate func startupLogger(label: String) -> Logger {
             switch self {
             case .process(let identity, let logging, _):
                 let (records, _) = Telemetry.makeRecordFactory(identity: identity, filter: LogFilter(roots: []), consoleLevel: .critical, logging: logging)
@@ -82,19 +39,101 @@ public import UnixSignals
         }
     }
 
+    @MainActor final class Delegate: NSObject, NSApplicationDelegate {
+        private enum State {
+            case starting
+            case running(ServiceGroup)
+            case waitingForServices
+            case readyToTerminate
+        }
+
+        private var state = State.starting
+        private var prepare: (@MainActor () -> Void)?
+        private var launch: (@MainActor (Delegate) async -> Void)?
+        private let prepared = Deferred<Void, Never>()
+        private let reopen: @MainActor (NSApplication, Bool) -> Bool
+
+        init(
+            preparing prepare: @escaping @MainActor () -> Void, reopen: @escaping @MainActor (NSApplication, Bool) -> Bool = { _, _ in true },
+            launch: @escaping @MainActor (Delegate) async -> Void
+        ) {
+            (self.prepare, self.reopen, self.launch) = (prepare, reopen, launch)
+        }
+
+        fileprivate var isStarting: Bool { if case .starting = state { true } else { false } }
+
+        func applicationWillFinishLaunching(_: Notification) {
+            prepare.take()?()
+            prepared.resolve()
+        }
+
+        func applicationDidFinishLaunching(_: Notification) {
+            let launch = launch.take()
+            Task {
+                _ = await prepared.outcome()
+                await launch?(self)
+            }
+        }
+
+        func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+            switch state {
+            case .starting, .running: reopen(sender, hasVisibleWindows)
+            case .waitingForServices, .readyToTerminate: false
+            }
+        }
+
+        func attach(_ group: ServiceGroup) -> Bool {
+            let isExpected = isStarting
+            state = isExpected ? .running(group) : state
+            return isExpected
+        }
+
+        func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply { shouldTerminate() }
+
+        func shouldTerminate() -> NSApplication.TerminateReply {
+            switch state {
+            case .starting, .readyToTerminate:
+                state = .readyToTerminate
+                return .terminateNow
+            case .running(let group):
+                state = .waitingForServices
+                Task { await group.triggerGracefulShutdown() }
+                return .terminateLater
+            case .waitingForServices: return .terminateLater
+            }
+        }
+
+        func finish(terminate: () -> Void, reply: () -> Void) {
+            switch exchange(&state, with: .readyToTerminate) {
+            case .running: terminate()
+            case .waitingForServices: reply()
+            case .starting, .readyToTerminate: ()
+            }
+        }
+    }
+
+    struct Operations: Sendable {
+        var discover: @Sendable () throws(HostingError) -> [LaunchdService] = LaunchdService.declared
+        var register: @Sendable (LaunchdService) async throws(HostingError) -> LaunchdService.Registration = { service async throws(HostingError) in try await service.register() }
+    }
+
     private static var processObservabilityInstalled = false
 
     public let scopes: [Any.Type]
     public var loginItems: (@MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService])? = { _ in [] }
-    public var observability: Observability = .process()
+    public var observability: Observability
     public var updates: SoftwareUpdate? = .automatic
     public var disclaimsResponsibility = false
     public var shutdownSignals: [UnixSignal] = [.sigterm, .sigint]
     public var shutdownLimit: Duration?
     public var prepare: @MainActor (NSApplication) -> Void = { _ in }
+    public var reopen: @MainActor (NSApplication, Bool) -> Bool = { _, _ in true }
+    var operations = Operations()
     private let services: @MainActor () throws(any Error) -> [any Service]
 
-    public init(scopes: [Any.Type], services: @escaping @MainActor () throws(any Error) -> [any Service]) { (self.scopes, self.services) = (scopes, services) }
+    public init(scopes: [Any.Type], observability: Observability = .process(), services: @escaping @MainActor () throws(any Error) -> [any Service]) {
+        (self.scopes, self.observability, self.services) = (scopes, observability, services)
+    }
 
     private var scope: String { String(reflecting: scopes.first ?? Self.self) }
 
@@ -106,10 +145,10 @@ public import UnixSignals
             exit(EXIT_FAILURE)
         }
         let app = NSApplication.shared
-        let delegate = Delegate(preparing: prepare) { delegate in
+        let delegate = Delegate(preparing: { prepare(app) }, reopen: reopen) { delegate in
             do throws(HostingError) {
-                try await host(quitting: delegate.quitting)
-                delegate.finish(in: app)
+                try await host(delegate: delegate)
+                delegate.finish(terminate: { app.terminate(nil) }, reply: { app.reply(toApplicationShouldTerminate: true) })
             } catch {
                 Logger(label: scope).critical("Application service failed", error: error)
                 exit(EXIT_FAILURE)
@@ -122,50 +161,57 @@ public import UnixSignals
 
     public func run() async throws(HostingError) {
         try disclaim()
-        try await host(quitting: nil)
+        try await host(delegate: nil)
     }
 
-    private func disclaim() throws(HostingError) {
-        switch disclaimsResponsibility {
-        case true: try HostingError.catching { try ProcessInstance.disclaimResponsibility() }
-        case false: ()
+    private func disclaim() throws(HostingError) { try HostingError.catching(disclaimsResponsibility ? ProcessInstance.disclaimResponsibility : {}) }
+
+    func host(delegate: Delegate?) async throws(HostingError) {
+        switch Result(catching: { () throws(HostingError) in try assemble(for: delegate) }) {
+        case .success(let (group, context)) where delegate?.attach(group) != false:
+            try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await group.run() } }
+        case .failure(let error) where delegate?.isStarting != false: throw error
+        case .success, .failure: ()
         }
     }
 
-    private func host(quitting: AsyncStream<Void>?) async throws(HostingError) {
-        let installed = try Self.installTelemetry(observability: observability, scopes: scopes)
+    private func assemble(for delegate: Delegate?) throws(HostingError) -> (group: ServiceGroup, context: InstrumentationContext) {
+        func expecting<Value>(_ step: () throws(any Error) -> Value) throws(HostingError) -> Value {
+            try HostingError.require(delegate?.isStarting != false, .cancelled)
+            return try HostingError.catching(step)
+        }
+        let installed = try expecting { try Self.installTelemetry(observability: observability, scopes: scopes) }
         let logger = Logger(label: scope)
-        let declared = try loginItems == nil ? [] : LaunchdService.declared()
-        let registration = try HostingError.catching { try loginItems?(declared) ?? [] }
-        let application = try HostingError.catching { try services() }
-        func companions() -> [any Service] {
-            let diagnostics: [any Service] = installed.map { [$0.telemetry.reloader, MetricKitReports(to: logger), Self.diagnostics(to: logger, watchdog: $0.watchdog)] } ?? []
-            let installation =
-                registration.isEmpty
-                ? nil
-                : ClosureService {
-                    do throws(HostingError) { try await Self.register(registration, to: logger) } catch { logger.error("Launchd service registration failed", error: error) }
-                    try await gracefulShutdown()
-                }
-            let background: [(any Service)?] = [updates, installation]
-            return diagnostics + background.compactMap(\.self)
+        let declared = try expecting { try loginItems == nil ? [] : operations.discover() }
+        let registration = try expecting { try loginItems?(declared) ?? [] }
+        let application = try expecting { try services() }
+        let install: @Sendable () async throws(HostingError) -> Void = { () async throws(HostingError) in try await register(registration, to: logger) }
+        let registrar = ClosureService {
+            do throws(HostingError) { try await install() } catch { logger.error("Launchd service registration failed", error: error) }
+            try await gracefulShutdown()
         }
-        let (background, primary): ([any Service], [any Service]) = application.isEmpty ? ([], [ClosureService { try await Self.register(registration, to: logger) }]) : (companions(), application)
-        let stop = quitting.map { notifications in ClosureService { _ = await notifications.cancelOnGracefulShutdown().first { _ in true } } }
-        let held: [ServiceGroupConfiguration.ServiceConfiguration] = ((installed?.telemetry.services ?? []) + background).map { service in .init(service: service) }
-        let managed: [ServiceGroupConfiguration.ServiceConfiguration] = (primary + [stop].compactMap(\.self)).map { service in
+        let diagnostics: [any Service] = installed.map { [$0.telemetry.reloader, MetricKitReports(to: logger), Self.diagnostics(to: logger, watchdog: $0.watchdog)] } ?? []
+        let optional: [(any Service)?] = [updates, registration.isEmpty ? nil : registrar]
+        let companions = (installed?.telemetry.services ?? []) + (application.isEmpty ? [] : diagnostics + optional.compactMap(\.self))
+        let primary: [any Service] = application.isEmpty ? [ClosureService(install)] : application
+        let group = ServiceGroup(configuration: configuration(companions: companions, primary: primary, declared: declared, logger: logger))
+        return (group, InstrumentationContext.current ?? Self.launchContext())
+    }
+
+    private static func launchContext() -> InstrumentationContext {
+        var extracted = InstrumentationContext.topLevel
+        InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &extracted, using: EnvironmentCarrier())
+        return extracted
+    }
+
+    func configuration(companions: [any Service], primary: [any Service], declared: [LaunchdService], logger: Logger) -> ServiceGroupConfiguration {
+        let held: [ServiceGroupConfiguration.ServiceConfiguration] = companions.map { .init(service: $0) }
+        let managed: [ServiceGroupConfiguration.ServiceConfiguration] = primary.map { service in
             .init(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
         }
         var configuration = ServiceGroupConfiguration(services: held + managed, gracefulShutdownSignals: shutdownSignals, logger: logger)
-        configuration.maximumGracefulShutdownDuration = (declared.map(\.shutdownLimit) + [shutdownLimit]).compactMap(\.self).min()
-        let context: InstrumentationContext =
-            InstrumentationContext.current
-            ?? {
-                var extracted = InstrumentationContext.topLevel
-                InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &extracted, using: EnvironmentCarrier())
-                return extracted
-            }()
-        try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() } }
+        configuration.maximumGracefulShutdownDuration = (declared.map(\.shutdownLimit) + [shutdownLimit]).lazy.compactMap(\.self).filter { $0 > .zero }.min()
+        return configuration
     }
 
     private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: Telemetry, watchdog: MainThreadWatchdog.Configuration?)? {
@@ -179,32 +225,25 @@ public import UnixSignals
         }
     }
 
-    private static func register(_ services: [LaunchdService], to logger: Logger) async throws(HostingError) {
-        let result = await services.concurrentMap { service in await Result { () async throws(HostingError) in try await service.register() } }
-        let approvals = result.count { outcome in outcome[case: \.success] == .requestedApproval }
-        switch approvals {
-        case 0: break
-        default:
+    private func register(_ services: [LaunchdService], to logger: Logger) async throws(HostingError) {
+        let results = await services.concurrentMap { [register = operations.register] service in await Result { () async throws(HostingError) in try await register(service) } }
+        switch results.count(where: { $0[case: \.success] == .requestedApproval }) {
+        case 0: ()
+        case let approvals:
             LaunchdService.openSettings()
             logger.notice("Login item approval required", metadata: ["registrations": .stringConvertible(approvals)])
         }
-        let startsAtLogin = zip(services, result).contains { service, outcome in
-            switch outcome {
-            case .success(.registered), .success(.unchanged): service.startsCurrentProcess
-            case .success(.requestedApproval), .success(.awaitingApproval), .failure: false
-            }
+        switch zip(services, results).first(where: { service, outcome in service.startsCurrentProcess && [.registered, .unchanged].contains(outcome[case: \.success]) }) {
+        case .some: NSApp?.disableRelaunchOnLogin()
+        case nil: ()
         }
-        (startsAtLogin ? NSApp : nil)?.disableRelaunchOnLogin()
-        switch HostingError(result.map { $0[case: \.failure] }) {
-        case let failure?: throw failure
-        case nil: break
-        }
+        try HostingError(results.map { $0[case: \.failure] })?.raise()
     }
 
     private static func diagnostics(to logger: Logger, watchdog configuration: MainThreadWatchdog.Configuration?) -> ClosureService {
         let watchdog = configuration.map(MainThreadWatchdog.init)
         return ClosureService {
-            logCrashReports(to: logger)
+            CrashReportMonitor().log(to: logger, now: .now)
             await watchdog?.stalls().cancelOnGracefulShutdown().forEach { stall in
                 let (message, stack): (Logger.Message, Logger.MetadataValue?) =
                     switch stall.phase {
@@ -218,18 +257,5 @@ public import UnixSignals
             }
             try await gracefulShutdown()
         }
-    }
-
-    private nonisolated static func logCrashReports(to logger: Logger) {
-        let defaults = UserDefaults.standard
-        let scan = CrashReportMonitor().scan(since: defaults.object(forKey: CrashReportMonitor.sinceKey) as? Date)
-        scan.failures.forEach { logger.warning("Crash report read failed", error: $0) }
-        scan.reports.forEach { entry in
-            switch entry.json {
-            case .success(let json): logger.critical("Previous crash report", metadata: ["file": "\(entry.report.url.lastPathComponent, privacy: .public)", "report": "\(json, privacy: .private)"])
-            case .failure(let error): logger.warning("Crash report encode failed", error: error)
-            }
-        }
-        defaults.set(scan.scannedAt, forKey: CrashReportMonitor.sinceKey)
     }
 }

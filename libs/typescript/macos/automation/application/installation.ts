@@ -21,7 +21,7 @@ class Installation extends Schema.Opaque<Installation>()(
         documentTypes: Schema.Struct({ role: Schema.optionalKey(Schema.String), extensions: Schema.Array(Schema.String) }).pipe(Schema.Array, optional),
         urlSchemes: Schema.String.pipe(Schema.Array, optional),
         multipleInstancesProhibited: optional(Schema.Boolean),
-        quarantine: optional(Schema.Struct({ type: Schema.optionalKey(Schema.String), agentName: Schema.optionalKey(Schema.String), timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString) })),
+        quarantine: optional(Schema.Struct({ ...Struct.Record(['type', 'agentName', 'agentBundleIdentifier'], Schema.optionalKey(Schema.String)), ...Struct.Record(['originURL', 'dataURL'], Schema.optionalKey(Schema.URL)), timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString) })),
         claim: optional(Schema.Struct({ prefixes: Schema.Array(Schema.String), server: Schema.String, scope: Schema.String })),
         appIntents: Schema.Struct({ identifier: Schema.String, title: Schema.optionalKey(Schema.String), openAppWhenRun: Schema.optionalKey(Schema.Boolean), supportedModes: Schema.Literals(['background', 'immediate', 'deferred', 'dynamic']).pipe(Schema.Array, Schema.optionalKey), parameters: Schema.Array(Schema.Struct({ name: Schema.String, isOptional: Schema.Boolean })) }).pipe(Schema.Array, optional),
         unreadable: omitDefault(Schema.Array(AutomationError.Json), []),

@@ -8,8 +8,16 @@ public import ShadingLayout
 
 @MemberwiseInit(.public) public struct FieldResponse: Equatable, Sendable {
     public struct Knot: Hashable, Sendable {
-        public var at: Float
-        public var value: SIMD4<Float>
+        public var at: Float { didSet { original = oldValue == at ? original : nil } }
+        public var value: SIMD4<Float> { didSet { original = oldValue == value ? original : nil } }
+        fileprivate var original: JSONValue?
+
+        public static func == (left: Self, right: Self) -> Bool { left.at == right.at && left.value == right.value }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(at)
+            hasher.combine(value)
+        }
 
         public init(_ at: Float, _ value: SIMD4<Float>) { (self.at, self.value) = (at, value) }
 
@@ -60,49 +68,75 @@ extension Following {
 
     func held(to limits: ClosedRange<Double>) -> Self {
         let (least, most) = (SIMD4(repeating: Float(limits.lowerBound)), SIMD4(repeating: Float(limits.upperBound)))
-        return with { following in following.response.knots = response.knots.map { knot in .init(knot.at, knot.value.clamped(lowerBound: least, upperBound: most)) } }
+        return with { following in
+            following.response.knots = response.knots.map { knot in
+                let held = knot.value.clamped(lowerBound: least, upperBound: most)
+                return held == knot.value ? knot : .init(knot.at, held)
+            }
+        }
     }
 }
 
 // --- [DESIGNS]
 
 extension FieldResponse {
-    package func stated(lanes count: Int) -> [String: JSONValue] {
-        let points = knots.map { knot in
-            let lanes = (0..<min(count, 4)).map { lane in JSONValue.stated(knot.value[lane]) }
-            return JSONValue.array([.stated(knot.at), .stated(Set(lanes).count == 1 ? [lanes[0]] : lanes)])
+    package func stated(lanes count: Int, includingDefaults: Bool = false) -> [String: JSONValue] {
+        let points = knots.map { knot -> JSONValue in
+            switch knot.original {
+            case let original? where !includingDefaults: return original
+            default: break
+            }
+            let lanes = (0..<min(max(count, 1), 4)).map { JSONValue.stated(knot.value[$0]) }
+            return .array([.stated(knot.at), lanes.dropFirst().allSatisfy { $0 == lanes[0] } ? lanes[0] : .array(lanes)])
         }
-        return ["knots": points.isEmpty ? nil : .array(points), "blend": blend == .smooth ? nil : blend.stated, "measure": measure == .value ? nil : measure.stated].compactMapValues(\.self)
+        return [
+            "knots": !includingDefaults && points.isEmpty ? nil : .array(points), "blend": !includingDefaults && blend == .smooth ? nil : blend.stated,
+            "measure": !includingDefaults && measure == .value ? nil : measure.stated
+        ].compactMapValues(\.self)
     }
 }
 
 extension FieldResponse.Knot {
-    fileprivate init(stated point: JSONValue) throws(RenderingError) {
-        let pair: [[Double]] = (point.list ?? []).map { entry in (entry.list ?? [entry]).compactMap(\.stated) }
-        let value: [Double] = pair.last?.count == 1 ? Array(repeating: pair[pair.count - 1][0], count: 4) : pair.last ?? []
-        switch (pair.count, pair.first?.first, value.count) {
-        case (2, let at?, 1...4):
-            let lanes: [Float] = (value + Array(repeating: 0, count: 4 - value.count)).map { lane in Float(lane) }
-            self.init(Float(at), SIMD4<Float>(lanes))
-        case (_, _, _): throw .refused(.init(.malformed, at: "knots", stating: "\(point.text) is no knot, which states a value of the field, then the value of the control there"))
+    fileprivate init(stated point: JSONValue, at place: String) throws(RenderingError) {
+        func number(_ token: JSONValue, at path: String) throws(RenderingError) -> Float {
+            let value = token.stated.map { number in Float(number) }.flatMap { number in number.isFinite ? number : nil }
+            return try RenderingError.require(value, or: .refused(.init(.malformed, at: path, stating: "A knot needs a finite number at \(path)")))
         }
+        let stated = point.list.flatMap { list in list.count == 2 ? list : nil }
+        let pair = try RenderingError.require(stated, or: .refused(.init(.malformed, at: place, stating: "A knot needs a position and an answer at \(place)")))
+        let at = try number(pair[0], at: "\(place)[0]")
+        let answer = pair[1]
+        let ordinates = answer.list ?? [answer]
+        try RenderingError.require((1...4).contains(ordinates.count), .malformed, at: "\(place)[1]", stating: "An answer needs one to four lanes")
+        let lanes = try ordinates.enumerated().map { index, entry throws(RenderingError) in try number(entry, at: answer.list == nil ? "\(place)[1]" : "\(place)[1][\(index)]") }
+        self.init(at, lanes.count == 1 ? SIMD4(repeating: lanes[0]) : SIMD4(lanes + Array(repeating: 0, count: 4 - lanes.count)))
+        original = point
     }
 }
 
 extension Following: Codable {
-    package func stated(by parts: DesignParts, lanes: Int = 4) throws(RenderingError) -> [String: JSONValue] {
-        let answer = ["field": try parts.stated(field), "lane": lane == .x ? nil : lane.stated, "reach": reach == .texel ? nil : reach.stated].compactMapValues(\.self)
-        return answer.merging(response.stated(lanes: lanes)) { answer, _ in answer }
+    package func stated(by parts: DesignParts, lanes: Int = 4, includingDefaults: Bool = false) throws(RenderingError) -> [String: JSONValue] {
+        let answer: [String: JSONValue?] = [
+            "field": try parts.stated(field), "lane": !includingDefaults && lane == .x ? nil : lane.stated, "reach": !includingDefaults && reach == .texel ? nil : reach.stated,
+            "follows": includingDefaults ? .bool(true) : nil
+        ]
+        return answer.compactMapValues(\.self).merging(response.stated(lanes: lanes, includingDefaults: includingDefaults)) { answer, _ in answer }
     }
 
-    package init(_ stated: JSONValue, by parts: DesignParts) throws(RenderingError) {
-        let knots = try (stated["knots"]?.list ?? []).map { point throws(RenderingError) in try FieldResponse.Knot(stated: point) }
+    package init(_ stated: JSONValue, by parts: DesignParts, at place: String = "") throws(RenderingError) {
+        let path = DesignStep.inner("knots", of: place)
+        let knots: [FieldResponse.Knot]
+        switch stated["knots"] {
+        case nil: knots = []
+        case .array(let points)?: knots = try points.enumerated().map { index, point throws(RenderingError) in try FieldResponse.Knot(stated: point, at: "\(path)[\(index)]") }
+        default: throw .refused(.init(.malformed, at: path, stating: "The knots at \(path) must be a list"))
+        }
         self.init(
             try parts.part(stated["field"] ?? stated), at: knots, blend: try parts.choice("blend", of: stated) ?? .smooth, measure: try parts.choice("measure", of: stated) ?? .value,
             lane: try parts.choice("lane", of: stated) ?? .x, reach: try parts.choice("reach", of: stated) ?? .texel)
     }
 
-    public init(from decoder: any Decoder) throws(any Error) { try self.init(JSONValue(from: decoder), by: DesignParts.of(decoder.userInfo)) }
+    public init(from decoder: any Decoder) throws(any Error) { try self.init(JSONValue(from: decoder), by: DesignParts.of(decoder.userInfo), at: DesignParts.path(for: decoder.codingPath)) }
 
     public func encode(to encoder: any Encoder) throws(any Error) { try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).encode(to: encoder) }
 }

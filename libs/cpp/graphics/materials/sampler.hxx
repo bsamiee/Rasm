@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -11,6 +12,7 @@
 #include "graphics/scheduling/pace.h"
 #include "library.hxx"
 #include "sampler.h"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 

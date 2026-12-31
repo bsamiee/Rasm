@@ -29,6 +29,6 @@ struct NotificationCenterTests {
         center.post(Settled<Source>(), subject: source)
         let read = await Array(numbers.prefix(2))
         expectNoDifference(read, [1, 2])
-        _ = await settled.first { _ in true }
+        #expect(await settled.contains { _ in true })
     }
 }

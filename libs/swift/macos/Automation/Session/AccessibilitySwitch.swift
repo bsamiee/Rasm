@@ -1,5 +1,12 @@
 internal import AccessibilityControl
+internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import Concurrency
+internal import Encoding
 internal import System
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,13 +34,7 @@ enum AccessibilitySwitch: Sendable {
     var isOwed: Bool { self == .enabled || self == .unconfirmed }
     var isServed: Bool { self == .enabled || self == .alreadyEnabled }
 
-    mutating func launched() {
-        self =
-            switch self {
-            case .refused: .available
-            default: self
-            }
-    }
+    mutating func launched() { self = self == .refused ? .available : self }
 
     mutating func wrote(_ enabled: Bool, acknowledged: Result<Bool, AutomationError>, launched: Bool) {
         self =
@@ -57,5 +58,173 @@ enum AccessibilitySwitch: Sendable {
             case (_, false): .available
             }
         return changed
+    }
+
+    func borrowing() -> Self { self == .available ? .alreadyEnabled : self }
+}
+
+protocol AccessibilityAssistance: Actor {
+    associatedtype Timing: Clock<Duration>
+    var assistanceClock: Timing { get }
+    var webContentCompletes: Timing.Instant? { get set }
+    var webContentDelay: Duration { get }
+    var closed: Bool { get }
+    var tracking: ApplicationSession.ObservationMode { get }
+    var launched: Bool { get }
+    var switches: [AccessibilitySwitch.Kind: AccessibilitySwitch] { get set }
+    var assisting: ApplicationAssistance { get }
+    func webAreaReadings(_ ids: [ElementID]) async -> [Result<AXUIElement.Attributes, AccessibilityError>]
+    func readAssistance(_ kinds: [AccessibilitySwitch.Kind]) async throws(AutomationError) -> [Result<Bool, AccessibilityError>]
+    func readAssistance(_ kind: AccessibilitySwitch.Kind, ignoringCircuit: Bool) async throws(AccessibilityError) -> Bool
+    func setAssistance(_ kind: AccessibilitySwitch.Kind, enabled: Bool, ignoringCircuit: Bool) async throws(AccessibilityError)
+    func send(_ message: ApplicationSession.Message)
+}
+
+extension AccessibilityAssistance {
+    private var needsAssistance: Bool { !closed && tracking == .active }
+
+    private var completesWebContent: Bool { switches[.manualAccessibility]?.isServed != true && (switches[.enhancedUserInterface] == .available || assisting.restorationPending) }
+
+    func report(_ failure: AutomationError?) {
+        switch failure {
+        case let failure?: send(.failure(failure))
+        case nil: ()
+        }
+    }
+
+    // --- [ENABLING]
+
+    func enable(_ kind: AccessibilitySwitch.Kind) async -> AutomationError? { await enable(kind) { true } }
+
+    private func enable(_ kind: AccessibilitySwitch.Kind, while isWanted: () -> Bool) async -> AutomationError? {
+        do throws(AutomationError) {
+            return try await assisting.withLock { () async throws(AutomationError) in
+                switch (kind, switches[kind]) {
+                case _ where !needsAssistance || !isWanted(): return nil
+                case (.enhancedUserInterface, _) where assisting.isSuspended:
+                    switches[kind] = switches[kind]?.borrowing()
+                    return nil
+                case (.enhancedUserInterface, _) where assisting.restorationPending: return await restore(while: isWanted)
+                case (_, .available?):
+                    switch await Result(catching: { () async throws(AccessibilityError) in try await readAssistance(kind, ignoringCircuit: false) }) {
+                    case .success(true):
+                        switches[kind] = .alreadyEnabled
+                        return nil
+                    case .failure(let failure) where !failure.isAbsent || failure.cause == .null || failure.cause == .missing: throw AutomationError(failure)
+                    case .success(false), .failure: return needsAssistance && isWanted() ? await write(kind, enabled: true) : nil
+                    }
+                default: return nil
+                }
+            }
+        } catch { return error }
+    }
+
+    private func restore(while isWanted: () -> Bool) async -> AutomationError? {
+        let reading = { [self] () async throws(AccessibilityError) in try await readAssistance(.enhancedUserInterface, ignoringCircuit: true) }
+        let current = await Result(catching: reading)
+        let written: Result<Void, AccessibilityError>? =
+            switch current {
+            case .success(false) where needsAssistance && isWanted():
+                await Result { () async throws(AccessibilityError) in try await setAssistance(.enhancedUserInterface, enabled: true, ignoringCircuit: true) }
+            case .success, .failure: nil
+            }
+        let enabledAt = assistanceClock.now
+        let isUncertain =
+            switch written {
+            case .success?: true
+            case .failure(let failure)?: failure.cause == .unansweredMayHaveRun
+            case nil: false
+            }
+        let confirmed = isUncertain ? await Result(catching: reading) : current
+        switch (confirmed, written) {
+        case (.success(true), _):
+            assisting.relinquish()
+            switches[.enhancedUserInterface] = switches[.enhancedUserInterface]?.borrowing()
+            webContentCompletes = written != nil && needsAssistance ? enabledAt.advanced(by: webContentDelay) : webContentCompletes
+            return nil
+        case (.success(false), nil): return nil
+        case (.success(false), .success?): return .readBack(.bool(false))
+        case (_, .failure(let failure)?): return AutomationError(failure).adding([isUncertain ? confirmed.mapError(AutomationError.init).failure : nil])
+        case (.failure(let failure), _): return AutomationError(failure)
+        }
+    }
+
+    private func write(_ kind: AccessibilitySwitch.Kind, enabled: Bool) async -> AutomationError? {
+        let acknowledged = await Result { () async throws(AccessibilityError) -> Bool in
+            do throws(AccessibilityError) {
+                try await setAssistance(kind, enabled: enabled, ignoringCircuit: !enabled)
+                return true
+            } catch where enabled && error.isAbsent { return false }
+        }.mapError(AutomationError.init)
+        let enabledAt = assistanceClock.now
+        switches[kind]?.wrote(enabled, acknowledged: acknowledged, launched: launched)
+        let completes = kind == .enhancedUserInterface && enabled && needsAssistance && acknowledged == .success(true)
+        webContentCompletes = completes ? enabledAt.advanced(by: webContentDelay) : webContentCompletes
+        return acknowledged.failure.flatMap { failure in !enabled && failure == .system(.noSuchProcess) ? nil : failure }
+    }
+
+    // --- [WEB_CONTENT]
+
+    func completeWebContent(of elements: some Sequence<ElementSnapshot<ElementID>>) async {
+        let isEligible = needsAssistance && completesWebContent
+        let areas = elements.filter { element in isEligible && element.role == .webAreaRole }.map(\.id)
+        let isIncomplete = areas.isEmpty ? false : await webAreaReadings(areas).contains { answer in answer.success?.omitsWebContent == true }
+        report(isIncomplete ? await enable(.enhancedUserInterface) { completesWebContent } : nil)
+    }
+
+    func webContentCompleted() async -> Bool {
+        let expected = webContentCompletes
+        let reached =
+            switch expected {
+            case let instant?: (try? await assistanceClock.sleep(until: instant, tolerance: nil)) != nil
+            case nil: false
+            }
+        let isCompleted = reached && !closed && webContentCompletes == expected
+        webContentCompletes = isCompleted ? nil : webContentCompletes
+        return isCompleted
+    }
+
+    func shifted() async -> Bool {
+        do throws(AutomationError) {
+            return try await assisting.withLock { () async throws(AutomationError) in
+                let kinds = AccessibilitySwitch.Kind.allCases.filter { kind in kind != .enhancedUserInterface || !(assisting.isSuspended || assisting.restorationPending) }
+                let readings = try await readAssistance(kinds)
+                return zip(kinds, readings).compactMap { kind, reading in reading.success.flatMap { served in switches[kind]?.read(served: served) } }.contains(true)
+            }
+        } catch {
+            report(closed || Task.isCancelled ? nil : error)
+            return false
+        }
+    }
+
+    // --- [RELEASE]
+
+    func relinquish() async {
+        webContentCompletes = nil
+        await withTaskCancellationShield {
+            _ = try? await assisting.withLock { await AccessibilitySwitch.Kind.allCases.async.forEach(isolation: self) { kind in report(await release(kind)) } }
+        }
+    }
+
+    private func release(_ kind: AccessibilitySwitch.Kind) async -> AutomationError? {
+        switch (kind, switches[kind]) {
+        case _ where needsAssistance: return nil
+        case (.enhancedUserInterface, let held?) where held.isOwed:
+            assisting.relinquish()
+            return await write(kind, enabled: false)
+        case (.manualAccessibility, let held?) where held.isOwed: return await write(kind, enabled: false)
+        case (_, _): return nil
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AXUIElement.Attributes {
+    fileprivate var omitsWebContent: Bool {
+        switch (self[.chromeAXNodeId]?.observation, self[.languageAttribute]?.observation) {
+        case (.value?, .refused(.attributeUnsupported)?), (.value?, .refused(.noValue)?), (.value?, .null?): true
+        default: false
+        }
     }
 }

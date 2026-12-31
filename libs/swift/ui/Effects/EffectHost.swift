@@ -1,4 +1,4 @@
-internal import Algorithms
+internal import Concurrency
 internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
@@ -11,24 +11,13 @@ internal import Observation
 internal import QuartzCore
 public import Rendering
 public import SwiftUI
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct SceneLighting: Equatable, Sendable {
     let lighting: LayerLighting
+    let size: CGSize
     let space: UUID
-}
-
-@MainActor private final class FrameCursor {
-    private var last: TimeInterval?
-
-    func timing(at moment: TimeInterval, every interval: TimeInterval?) -> EffectContext.FrameTiming {
-        defer { last = moment }
-        return EffectContext.FrameTiming(presentationTimestamp: moment, elapsed: last.map { last in max(0, moment - last) } ?? 0, nominalInterval: interval)
-    }
-
-    func reset() { last = nil }
 }
 
 @MemberwiseInit(.public) public struct EffectEvent: Hashable, Sendable {
@@ -47,173 +36,161 @@ struct EffectPlay {
     let effect: ([EffectEvent]) -> EffectChain
 
     init(origin: UnitPoint, onTap: Bool, limit: Int, margin: CGFloat, effect: @escaping ([EffectEvent]) -> EffectChain) {
-        self.origin = origin
-        self.onTap = onTap
-        self.limit = min(max(0, limit), Self.mostEvents)
-        self.margin = margin
-        self.effect = effect
-    }
-
-    var slots: Int {
-        func inline(_ events: [EffectEvent]) -> Int { effect(events).resolvedPasses(context: .idle, budget: .full).count(where: \.isInline) }
-        let resting = inline([])
-        return resting > 0 ? resting : min(inline([EffectEvent()]) * limit, Self.mostEvents)
+        (self.origin, self.onTap, self.limit, self.margin, self.effect) = (origin, onTap, min(max(0, limit), Self.mostEvents), margin, effect)
     }
 
     func live(_ events: some Sequence<EffectEvent>, at time: TimeInterval, in size: CGSize) -> [EffectEvent] {
         events.lazy.filter { event in
             let chain = effect([event])
-            return !chain.drivers.contains(.clock) || chain.animationWindows(in: EffectFrame(size: size))?.contains { window in time < window.upperBound } ?? true
+            return !chain.drivers.contains(.clock) || chain.windows(in: EffectFrame(size: size))?.contains { window in time < window.upperBound } ?? true
         }.suffix(limit)
+    }
+
+    func shown(_ events: [EffectEvent], movedBy margin: CGFloat) -> EffectChain {
+        effect(events.map { event in EffectEvent(origin: event.origin, location: CGPoint(x: event.location.x + margin, y: event.location.y + margin), start: event.start) })
+    }
+}
+
+@MainActor @Observable private final class EffectPlayback {
+    private static let longestWait = Double(1 << 30)
+
+    private(set) var clock = EffectClock()
+    private(set) var events: [EffectEvent] = []
+    private(set) var demand = EffectDemand()
+    var scene = CGRect.zero
+    var pointer = SurfaceInteraction.idle
+    let grids = FieldGrids()
+    @ObservationIgnored private var last: TimeInterval?
+
+    func timing(at moment: TimeInterval, every interval: TimeInterval?) -> EffectContext.FrameTiming {
+        defer { last = moment }
+        return EffectContext.FrameTiming(presentationTimestamp: moment, elapsed: last.map { last in max(0, moment - last) } ?? 0, nominalInterval: interval)
+    }
+
+    func take(_ next: EffectDemand, ticking: Bool) {
+        last = ticking ? last : nil
+        demand = next
+        demand.steps = events.isEmpty ? 0 : max(demand.steps, next.steps)
+    }
+
+    func run(_ isRunning: Bool) {
+        (clock, last) = (clock.running(isRunning, at: CACurrentMediaTime()), nil)
+        events = isRunning ? events : []
+    }
+
+    func point(_ sample: PointerSample, in unit: CGPoint) {
+        let kept = SurfaceInteraction(normalizedLocation: pointer.normalizedLocation)
+        pointer = sample.isInside ? SurfaceInteraction(phase: .hovered, normalizedLocation: unit, velocity: sample.velocity) : kept
+    }
+
+    func follow(_ last: SurfaceInteraction?, to current: SurfaceInteraction?) {
+        pointer = SurfaceInteraction(phase: pointer.phase, normalizedLocation: current == nil ? last?.normalizedLocation ?? pointer.normalizedLocation : pointer.normalizedLocation)
+    }
+
+    func hover(_ isTracking: Bool) { pointer = isTracking ? pointer : SurfaceInteraction(normalizedLocation: pointer.normalizedLocation) }
+
+    func start(_ play: EffectPlay, at location: CGPoint, in unit: CGPoint) {
+        let time = clock.time(at: CACurrentMediaTime())
+        events = clock.isRunning ? play.live(events + [EffectEvent(origin: UnitPoint(x: unit.x, y: unit.y), location: location, start: time)], at: time, in: scene.size) : events
+    }
+
+    func wait(until moment: Double?, playing play: EffectPlay?) async throws(CancellationError) {
+        let delay = min(max(0, (moment ?? .infinity) - CACurrentMediaTime()), Self.longestWait)
+        do { try await SuspendingClock().sleep(for: .seconds(delay)) } catch { throw CancellationError() }
+        clock = moment.map(clock.reaching) ?? clock
+        events = play?.live(events, at: clock.time(at: CACurrentMediaTime()), in: scene.size) ?? []
     }
 }
 
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     var policy = EffectPolicy()
+    @Environment(\.self) private var environment
     @Environment(\.isEnabled) private var inputEnabled
     @Environment(\.accessibilityDimFlashingLights) private var dimsFlashes
     @Environment(\.suppressesPointerHover) private var suppressesHover
     @Environment(\.surfaceInteractionChannel) private var inheritedChannel
-    @Environment(\.surfaceEffectContext) private var colors
     @Environment(\.sceneLighting?.space) private var space
     @Environment(\.effectFailures) private var failures
     @Environment(\.theme) private var theme
-
     @State private var appeared = false
-    @State private var surfaceSize = CGSize.zero
-    @State private var origin = CGPoint.zero
-    @State private var held = SurfaceInteraction.idle
-    @State private var events: [EffectEvent] = []
-    @State private var clock = EffectClock()
-    @State private var frameCursor = FrameCursor()
-    @State private var grids = FieldGrids()
+    @State private var playback = EffectPlayback()
     @GestureState private var drag: SurfaceInteraction?
-
     let effect: EffectChain
     let drivers: EffectDriver
     let isEnabled: Bool
     var layer: CGRect? = nil
     let trigger: Trigger
-    let play: EffectPlay?
-
-    private var whole: CGRect { layer ?? CGRect(origin: .zero, size: surfaceSize) }
+    var play: EffectPlay? = nil
 
     func body(content: Content) -> some View {
-        let colors = colors.with { shown in shown.headroom = policy.headroom }
-        let visible = appeared && policy.scenePhase != .background && policy.isWindowVisible
-        let budget = policy.budget(isVisible: visible)
-        let active = isEnabled && budget.permitsShaders
-        let motionAllowed = active && visible && policy.motion.permitsMotion && !budget.isPaused
-        let live = motionAllowed ? events : []
+        let isVisible = appeared && policy.scenePhase != .background && policy.isWindowVisible
+        let budget = policy.budget(isVisible: isVisible)
+        let isActive = isEnabled && budget.permitsShaders
+        let runs = isActive && isVisible && policy.motion.permitsMotion && !budget.isPaused
+        let live = runs ? playback.events : []
         let margin = CGFloat(live.count) * (play?.margin ?? 0)
-        let shifted = live.map { event in EffectEvent(origin: event.origin, location: CGPoint(x: event.location.x + margin, y: event.location.y + margin), start: event.start) }
-        let stated = play.map { play in play.effect(shifted) } ?? self.effect
-        let effect = (dimsFlashes ? stated.withoutFlashes : stated).settled(in: colors)
-        let rendersEffect = active && (play == nil || !live.isEmpty)
-        let requested = effect.drivers(context: colors, budget: budget).union(drivers)
-        let drawnSize = CGSize(width: whole.width + 2 * margin, height: whole.height + 2 * margin)
-        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: EffectFrame(size: drawnSize, context: colors, budget: budget))
-        let shown = clock.holding(policy.heldTime)
-        let elapsed = shown.time(at: CACurrentMediaTime())
-        let isAnimating: Bool = windows.map { windows in windows.contains { window in window.contains(elapsed) } } ?? true
-        let clockRunning = motionAllowed && requested.contains(.clock) && isAnimating
-        let boundary: Double? = windows.flatMap { windows in windows.flatMap { window in [window.lowerBound, window.upperBound] }.filter { time in time > elapsed }.min() }
-        let wakeup = motionAllowed ? boundary.flatMap(clock.moment(of:)) : nil
-        let readsPointer = !requested.isDisjoint(with: [.hover, .drag])
-        let admitsLocalInput = active && visible && !policy.effectiveActivity.isPaused && inputEnabled && inheritedChannel == nil
-        let tracksHover = admitsLocalInput && !suppressesHover && requested.contains(.hover)
-        let tracksDrag = admitsLocalInput && requested.contains(.drag)
-        let interaction = readsPointer ? inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? held : .idle
-        let still = colors.with { shown in (shown.time, shown.interaction) = (elapsed, interaction) }
-        let resolved = effect.resolvedPasses(context: still, budget: budget)
-        let ticks = clockRunning && (drivers.contains(.clock) || effect.resolvesOverTime || resolved.contains { pass in pass.isInline && pass.isClocked })
-        let slots = max(play?.slots ?? 0, effect.resolvesOverTime ? 0 : resolved.count(where: \.isInline))
+        let stated = play?.shown(live, movedBy: margin) ?? effect
+        let chain = dimsFlashes ? stated.withoutFlashes : stated
+        let clock = playback.clock.holding(policy.heldTime)
+        let ticks = runs && playback.demand.ticks
+        let readsPointer = !playback.demand.drivers.isDisjoint(with: [.hover, .drag])
+        let admitsInput = isActive && isVisible && !policy.effectiveActivity.isPaused && inputEnabled && inheritedChannel == nil
+        let tracksHover = admitsInput && !suppressesHover && playback.demand.drivers.contains(.hover)
+        let tracksDrag = admitsInput && playback.demand.drivers.contains(.drag)
+        let interaction = readsPointer ? inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? playback.pointer : .idle
         let follow = interaction.isActive ? theme.motion.follow : theme.motion.release
-        func surfaces(_ placement: EffectPass.Placement) -> EffectSurfaces {
-            EffectSurfaces(
-                placement: placement, chain: effect, isEnabled: rendersEffect, context: still, clock: shown, budget: budget, origin: origin, layer: layer, grids: grids, isTicking: clockRunning)
-        }
-        let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !ticks)) { timelineContext in
-            let nominalInterval: TimeInterval? =
-                switch timelineContext.cadence {
+        let wakeup = runs ? playback.demand.boundary.flatMap(clock.moment(of:)) : nil
+        let context = EffectContext(resolving: environment, authoredColors: chain.authoredColors).with { shown in shown.headroom = policy.headroom }
+        let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !ticks)) { timeline in
+            let moment = CACurrentMediaTime()
+            let interval: TimeInterval? =
+                switch timeline.cadence {
+                case .seconds: 1
+                case .minutes: 60
                 case .live: budget.activity.frameInterval
-                case .seconds: 1.0
-                case .minutes: 60.0
                 @unknown default: budget.activity.frameInterval
                 }
-            let timing = ticks ? frameCursor.timing(at: CACurrentMediaTime(), every: nominalInterval) : nil
+            let shown = context.with { shown in
+                (shown.time, shown.frameTiming) = (clock.time(at: moment), ticks ? playback.timing(at: moment, every: interval) : nil)
+            }
             content.padding(margin).motionAnimation(.custom(follow)) { view in
                 view.modifier(
-                    InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots, failures: failures, layer: layer, grids: grids) { eased in
-                        let time = timing.map { timing in clock.time(at: timing.presentationTimestamp) } ?? elapsed
-                        let now = colors.with { shown in (shown.time, shown.interaction, shown.frameTiming) = (time, eased, timing) }
-                        return effect.resolvedPasses(context: now, budget: budget)
-                    })
+                    ResolvedEffects(
+                        interaction: interaction, environment: environment, failures: failures, chain: chain, context: shown, budget: budget, clock: clock, scene: playback.scene.insetBy(dx: -margin, dy: -margin),
+                        layer: layer?.offsetBy(dx: margin, dy: margin), grids: playback.grids, drivers: drivers, steps: playback.demand.steps, isShown: isActive && (play == nil || !live.isEmpty),
+                        runs: runs) { demand in playback.take(demand, ticking: runs && demand.ticks) })
             }.padding(-margin)
         }
-        let measured = timeline.background { surfaces(.background) }.overlay { surfaces(.overlay).allowsHitTesting(false) }.onGeometryChange(for: CGRect.self) { [space] proxy in
-            proxy.bounds(lit: space)
-        } action: { bounds in
-            (surfaceSize, origin) = (bounds.size, bounds.origin)
+        let measured = timeline.onGeometryChange(for: CGRect.self) { [space] proxy in proxy.bounds(lit: space) } action: { bounds in playback.scene = bounds }
+        let hovered = measured.surfaceInteractionDemand(isActive && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in playback.point(sample, in: unit(of: sample.location)) }
+        let dragged = hovered.simultaneousGesture(dragging, isEnabled: tracksDrag)
+        let tapped = dragged.simultaneousGesture(SpatialTapGesture().onEnded { tap in start(at: tap.location) }, isEnabled: runs && inputEnabled && play?.onTap == true)
+        let followed = tapped.onChange(of: trigger) { start(at: origin) }.onChange(of: drag) { last, current in playback.follow(last, to: current) }.onChange(of: tracksHover) { _, isTracking in
+            playback.hover(isTracking)
         }
-        let touched = measured.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in
-            held =
-                sample.isInside
-                ? SurfaceInteraction(phase: .hovered, normalizedLocation: normalized(sample.location), velocity: sample.velocity) : SurfaceInteraction(normalizedLocation: held.normalizedLocation)
-        }.simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
-                interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
-            }, isEnabled: tracksDrag
-        ).simultaneousGesture(SpatialTapGesture().onEnded { tap in start(at: tap.location) }, isEnabled: motionAllowed && play?.onTap == true)
-        return touched.onChange(of: trigger) {
-            switch (motionAllowed, play) {
-            case (true, let play?): start(at: CGPoint(x: play.origin.x * surfaceSize.width, y: play.origin.y * surfaceSize.height))
-            default: ()
-            }
-        }.onChange(of: drag) { last, current in held = current == nil ? SurfaceInteraction(phase: held.phase, normalizedLocation: last?.normalizedLocation ?? held.normalizedLocation) : held }.onAppear
-        { appeared = true }.onDisappear {
-            appeared = false
-            held = .idle
-            updateClock(running: false)
-        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: ticks) { _, running in
-            switch running {
-            case true: ()
-            case false: frameCursor.reset()
-            }
-        }.onChange(of: tracksHover) { _, isTracking in held = isTracking ? held : SurfaceInteraction(normalizedLocation: held.normalizedLocation) }.task(id: wakeup) {
-            switch wakeup {
-            case let wakeup?:
-                let delay = max(0, wakeup - CACurrentMediaTime())
-                switch await Result(catching: { try await SuspendingClock().sleep(for: .seconds(delay)) }) {
-                case .success:
-                    clock = clock.reaching(wakeup)
-                    events = play?.live(events, at: clock.time(at: CACurrentMediaTime()), in: surfaceSize) ?? []
-                case .failure: ()
-                }
-            case nil: ()
-            }
+        return followed.onAppear { appeared = true }.onDisappear {
+            (appeared, playback.pointer) = (false, .idle)
+            playback.run(false)
+        }.onChange(of: runs, initial: true) { _, runs in playback.run(runs) }.task(id: wakeup) { try? await playback.wait(until: wakeup, playing: play) }
+    }
+
+    private var dragging: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
+            interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: unit(of: value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
         }
     }
 
-    private func normalized(_ location: CGPoint) -> CGPoint {
-        switch whole.width.isFinite && whole.height.isFinite && whole.width > 0 && whole.height > 0 {
-        case true: CGPoint(x: (location.x - whole.minX) / whole.width, y: (location.y - whole.minY) / whole.height)
-        case false: CGPoint(x: 0.5, y: 0.5)
-        }
-    }
+    private var origin: CGPoint { play.map { play in CGPoint(x: play.origin.x * playback.scene.width, y: play.origin.y * playback.scene.height) } ?? .zero }
 
-    private func updateClock(running: Bool) {
-        clock = clock.running(running, at: CACurrentMediaTime())
-        frameCursor.reset()
-        events = running ? events : []
+    private func unit(of location: CGPoint) -> CGPoint {
+        let whole = layer ?? CGRect(origin: .zero, size: playback.scene.size)
+        return whole.width > 0 && whole.height > 0 ? CGPoint(x: (location.x - whole.minX) / whole.width, y: (location.y - whole.minY) / whole.height) : CGPoint(x: 0.5, y: 0.5)
     }
 
     private func start(at location: CGPoint) {
-        let time = clock.time(at: CACurrentMediaTime())
-        let place = normalized(location)
-        switch (clock.isRunning, play) {
-        case (true, let play?): events = play.live(events + [EffectEvent(origin: UnitPoint(x: place.x, y: place.y), location: location, start: time)], at: time, in: surfaceSize)
-        default: ()
+        switch play {
+        case let play? where inputEnabled: playback.start(play, at: location, in: unit(of: location))
+        case .some, nil: break
         }
     }
 }
@@ -227,170 +204,135 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
     @MainActor func body(content: Content) -> some View { content.surfaceEffect(effect(animatableData), drivers: drivers, isEnabled: isEnabled) }
 }
 
-@Animatable struct InlineEffects: ViewModifier {
+@Animatable private struct ResolvedEffects: ViewModifier {
     var interaction: SurfaceInteraction
-    let isEnabled: Bool
-    let slots: Int
+    let environment: EnvironmentValues
     let failures: EffectFailures?
+    let chain: EffectChain
+    let context: EffectContext
+    let budget: EffectBudget
+    let clock: EffectClock
+    let scene: CGRect
     let layer: CGRect?
     let grids: FieldGrids
-    let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
+    let drivers: EffectDriver
+    let steps: Int
+    let isShown: Bool
+    let runs: Bool
+    let publish: (EffectDemand) -> Void
 
     func body(content: Content) -> some View {
-        let steps = resolve(interaction).compactMap { pass -> InlineSteps.Step? in
-            switch pass.pass {
-            case .inline(let draw): InlineSteps.Step(draw: isEnabled && pass.isEnabled ? draw : nil, frame: pass.frame)
-            case .surface: nil
+        let sampled = chain.sampled(at: context.time)
+        let colors = chain.resolvesOverTime ? EffectContext(resolving: environment, authoredColors: sampled.authoredColors) : context
+        let shown = colors.with { shown in (shown.time, shown.interaction, shown.frameTiming, shown.headroom) = (context.time, interaction, context.frameTiming, context.headroom) }
+        let frame = EffectFrame(size: scene.size, context: shown, budget: budget).viewed(in: scene, showing: layer, reading: grids.observed)
+        let resolution = EffectResolution(sampled, in: frame, drivers: drivers)
+        let passes = resolution.passes.flatMap(\.steps)
+        let padded = passes.map { step in isShown ? step : .disabled } + repeatElement(.disabled, count: max(0, steps - passes.count))
+        content.modifier(InlinePasses(steps: padded[...], size: scene.size)).background { surfaces(.background, of: resolution, in: shown) }.overlay {
+            surfaces(.overlay, of: resolution, in: shown).allowsHitTesting(false)
+        }.onChange(of: resolution.demand, initial: true) { _, demand in publish(demand) }.onChange(of: resolution.passes.flatMap(\.refusals), initial: true) { _, refusals in failures?.found(refusals) }
+    }
+
+    private func surfaces(_ placement: EffectPass.Placement, of resolution: EffectResolution, in context: EffectContext) -> some View {
+        ZStack {
+            ForEach(resolution.passes.filter { pass in pass.pass.placement == placement }) { pass in
+                EffectSurface(pass: pass, isShown: isShown, isRunning: runs && pass.isRunning, context: context, clock: clock, scene: scene, layer: layer)
             }
         }
-        let empty = InlineSteps.Step(draw: nil, frame: EffectFrame(size: .zero))
-        let all = InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count)), reporting: failures, showing: layer, reading: grids.observed)
-        content.modifier(InlinePassModifier(steps: all, index: 0))
     }
 }
 
-struct EffectSurfaces: View {
-    private struct Shown: Equatable, Sendable {
-        let pass: ResolvedEffectPass.ID
-        let chain: EffectChain
-        let origin: CGPoint
+private struct EffectSurface: View {
+    private struct Drawn: Equatable, Sendable {
+        let id: ResolvedEffectPass.ID
+        let effect: any SurfaceEffect
+        let scene: CGRect
         let layer: CGRect?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.scene == rhs.scene && lhs.layer == rhs.layer && lhs.effect.matches(rhs.effect) }
     }
 
-    @Environment(\.effectFailures) private var failures
-    let placement: EffectPass.Placement
-    let chain: EffectChain
-    let isEnabled: Bool
+    let pass: ResolvedEffectPass
+    let isShown: Bool
+    let isRunning: Bool
     let context: EffectContext
     let clock: EffectClock
-    let budget: EffectBudget
-    let origin: CGPoint
+    let scene: CGRect
     let layer: CGRect?
-    let grids: FieldGrids
-    let isTicking: Bool
 
-    var body: some View {
-        let resolves = isTicking && chain.resolvesOverTime
-        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !resolves)) { _ in
-            let shown = context.with { shown in shown.time = resolves ? clock.time(at: CACurrentMediaTime()) : shown.time }
-            ZStack { ForEach(chain.resolvedPasses(context: shown, budget: budget)) { pass in surface(of: pass, in: shown) } }
-        }
-    }
-
-    @ContentBuilder private func surface(of pass: ResolvedEffectPass, in context: EffectContext) -> some View {
+    @ContentBuilder var body: some View {
         switch pass.pass {
-        case .surface(placement, let configuration, let stated, let pipelines, let limit, let encode):
-            let cadence = pass.isClocked && !isTicking && stated == .display ? EffectPass.Cadence.demand : stated
-            let isShown = isEnabled && pass.isEnabled
-            let program: MetalSurfaceProgram<Shown> = .encoder { graph, drawing throws(RenderingError) in
-                let view = CGRect(origin: drawing.state.origin, size: drawing.frame.bounds.size)
-                try encode(drawing.textures, drawing.frame.viewed(in: view, showing: drawing.state.layer), &graph)
+        case .surface(_, let configuration, let stated, let pipelines, let limit, let encode):
+            let isDrawn = isShown && pass.mask?.isSettled != false
+            let program: MetalSurfaceProgram<Drawn> = .encoder { graph, drawing throws(RenderingError) in
+                let scene = CGRect(origin: drawing.state.scene.origin, size: drawing.frame.bounds.size)
+                try encode(drawing.textures, drawing.frame.viewed(in: scene, showing: drawing.state.layer), &graph)
             }
-            let content = MetalSurfaceContent(state: Shown(pass: pass.id, chain: chain, origin: origin, layer: layer), program: program, cadence: cadence)
-            let time = clock.isRunning && cadence == .display ? clock : clock.holding(context.time)
-            let surface = MetalSurface(content, configuration: configuration, pipelines: pipelines, in: context, by: time).onStatusChange { [failures] status in
-                failures?.found([status.error].compactMap(\.self))
-            }.environment(\.showsSurfaces, isShown).opacity(isShown ? limit?.mix.value ?? 1 : 0)
-            switch limit?.mix.follows {
+            let content = MetalSurfaceContent(
+                state: Drawn(id: pass.id, effect: pass.effect, scene: scene, layer: layer), program: program, cadence: stated == .display && !isRunning && pass.effect.drivers.contains(.clock) ? .demand : stated)
+            let time = isRunning && content.cadence == .display ? clock : clock.holding(context.time)
+            let surface = MetalSurface(content, configuration: configuration, pipelines: pipelines, in: context.restricted(to: pass.effect.authoredColors), by: time).environment(\.showsSurfaces, isDrawn)
+                .opacity(isDrawn ? limit?.mix.value ?? 1 : 0)
+            switch pass.mask {
             case nil: surface
-            case let mask?:
-                surface.mask {
-                    Rectangle().visualEffect { [context, layer, grids = grids.observed] view, proxy in
-                        let frame = EffectFrame(size: proxy.size, context: context).viewed(in: CGRect(origin: .zero, size: proxy.size), showing: layer, reading: grids)
-                        return view.applying(FieldPreview(mask).inlinePass(in: frame), isEnabled: true)
-                    }
-                }
+            case let mask?: surface.mask { Rectangle().visualEffect { view, _ in view.applying(mask, isEnabled: true) } }
             }
-        case .inline, .surface: EmptyView()
+        case .inline, .draws: EmptyView()
         }
     }
 }
 
-@MainActor @Observable final class EffectFailures {
-    private(set) var reported: [RenderingError] = []
+private struct InlinePasses: ViewModifier {
+    let steps: ArraySlice<InlinePass>
+    let size: CGSize
 
-    nonisolated func found(_ refusals: [RenderingError]) {
-        switch refusals.isEmpty {
-        case true: ()
-        case false: Task { @MainActor in reported += refusals.filter { refusal in !reported.contains(refusal) } }
+    func body(content: Content) -> some View {
+        switch (steps.first, steps.startIndex) {
+        case (let step?, 0): drawn(step, over: content.compositingGroup())
+        case (let step?, _): drawn(step, over: content)
+        case (nil, _): content
         }
+    }
+
+    private func drawn(_ step: InlinePass, over content: some View) -> some View {
+        content.visualEffect { [size] view, proxy in view.applying(step, isEnabled: proxy.size == size) }.modifier(Self(steps: steps.dropFirst(), size: size))
+    }
+}
+
+package struct EffectFailures: Sendable {
+    fileprivate final class Mount: Sendable {
+        private let batches: AsyncStream<(source: EffectFailures, errors: [RenderingError])>
+        fileprivate let inbox: AsyncStream<(source: EffectFailures, errors: [RenderingError])>.Continuation
+
+        init() { (batches, inbox) = AsyncStream.makeStream() }
+
+        @MainActor func deliver() async { await batches.forEach { source, errors in errors.lazy.prefix { _ in !Task.isCancelled }.forEach(source.action) } }
+    }
+
+    fileprivate let mount: Mount
+    fileprivate let action: @MainActor (RenderingError) -> Void
+
+    package func found(_ refusals: [RenderingError]) {
+        let distinct = refusals.reduce(into: [RenderingError]()) { distinct, error in distinct += error == .cancelled || distinct.contains(error) ? [] : [error] }
+        mount.inbox.yield((self, distinct))
     }
 }
 
 private struct EffectFailureModifier: ViewModifier {
-    @State private var failures = EffectFailures()
+    @State private var mount = EffectFailures.Mount()
     let action: @MainActor (RenderingError) -> Void
 
     func body(content: Content) -> some View {
-        content.environment(\.effectFailures, failures).onChange(of: failures.reported) { earlier, reported in reported.dropFirst(earlier.count).forEach(action) }
-    }
-}
-
-private final class InlineSteps: Sendable {
-    struct Step: Sendable {
-        let draw: (@Sendable (EffectFrame) -> InlinePass)?
-        let frame: EffectFrame
-    }
-
-    let steps: [Step]
-    private let failures: EffectFailures?
-    private let layer: CGRect?
-    private let grids: FieldGrids
-    private let drawn = Mutex<(bounds: CGRect, passes: [InlinePass])?>(nil)
-
-    init(_ steps: [Step], reporting failures: EffectFailures?, showing layer: CGRect?, reading grids: FieldGrids) {
-        (self.steps, self.failures, self.layer, self.grids) = (steps, failures, layer, grids)
-    }
-
-    func pass(_ index: Int, over bounds: CGRect) -> InlinePass {
-        switch drawn.withLock(\.self) {
-        case let held? where held.bounds == bounds: return held.passes[index]
-        case .some, nil:
-            let passes = passes(over: bounds)
-            drawn.withLock { held in held = (bounds, passes) }
-            failures?.found(passes.compactMap(\.refusal))
-            return passes[index]
-        }
-    }
-
-    private func passes(over bounds: CGRect) -> [InlinePass] {
-        let first: (pass: InlinePass, canvas: CGRect) = (.disabled, bounds)
-        return steps.reductions(first) { last, step in
-            let frame = step.frame.viewed(in: bounds, showing: layer, over: last.canvas, reading: grids)
-            let pass = step.draw?(frame) ?? .disabled
-            let (dx, dy) = (-pass.spread.width, -pass.spread.height)
-            return (pass, last.canvas.union(last.canvas.insetBy(dx: dx, dy: dy).intersection(frame.bounds.insetBy(dx: dx, dy: dy))))
-        }.dropFirst().map(\.pass)
-    }
-}
-
-private struct InlinePassModifier: ViewModifier {
-    @Environment(\.sceneLighting?.space) private var space
-    let steps: InlineSteps
-    let index: Int
-
-    func body(content: Content) -> some View {
-        switch index {
-        case steps.steps.count...: content
-        case 0: drawn(content.compositingGroup())
-        default: drawn(content)
-        }
-    }
-
-    private func drawn(_ content: some View) -> some View {
-        content.visualEffect { [steps, index, space] view, proxy in view.applying(steps.pass(index, over: proxy.bounds(lit: space)), isEnabled: steps.steps[index].draw != nil) }.modifier(
-            Self(steps: steps, index: index + 1))
+        content.environment(\.effectFailures, EffectFailures(mount: mount, action: action)).task(id: ObjectIdentifier(mount)) { await mount.deliver() }.onDisappear { mount = EffectFailures.Mount() }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry var surfaceEffectColors: [EffectColor] = []
     @Entry var sceneLighting: SceneLighting?
-    @Entry var effectFailures: EffectFailures?
-
-    var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
+    @Entry package var effectFailures: EffectFailures?
 }
 
 extension GeometryProxy { func bounds(lit space: UUID?) -> CGRect { CGRect(origin: space.map { space in frame(in: .named(space)).origin } ?? .zero, size: size) } }
@@ -401,9 +343,7 @@ extension View {
     }
 
     public func surfaceEffect(layer: CGRect? = nil, drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effect: () -> EffectChain) -> some View {
-        let chain = effect()
-        return modifier(SurfaceEffectHostModifier(effect: chain, drivers: drivers, isEnabled: isEnabled, layer: layer, trigger: false, play: nil)).environment(
-            \.surfaceEffectColors, chain.authoredColors)
+        modifier(SurfaceEffectHostModifier(effect: effect(), drivers: drivers, isEnabled: isEnabled, layer: layer, trigger: false))
     }
 
     public func surfaceEffectBackground<Source: View>(drivers: EffectDriver = [], isEnabled: Bool = true, @ContentBuilder source: () -> Source, @EffectChain _ effects: () -> EffectChain) -> some View
@@ -458,27 +398,25 @@ extension View {
     public func onEffectFailure(perform action: @escaping @MainActor (RenderingError) -> Void) -> some View { modifier(EffectFailureModifier(action: action)) }
 
     private func playing(_ play: EffectPlay, trigger: some Equatable, isEnabled: Bool) -> some View {
-        modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, play: play)).environment(
-            \.surfaceEffectColors, play.effect([EffectEvent()]).authoredColors)
+        modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, play: play))
     }
 }
 
 extension VisualEffect {
     func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
-        let configuration = pass.configuration
-        let (shader, reach, usage) = configuration ?? (EffectDraw.plain, .zero, .colorEffect)
+        let (shader, reach, usage) = pass.configuration ?? (EffectDraw.plain, .zero, .shapeStyle)
         let radius: CGFloat =
             switch pass {
             case .gaussianBlur(let radius) where isEnabled: radius
-            case .gaussianBlur, .color, .distortion, .layer, .unsupported: 0
+            case .gaussianBlur, .color, .distortion, .layer, .disabled, .awaitingField, .unsupported: 0
             }
-        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect && configuration != nil).distortionEffect(
-            shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect
-        ).layerEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect).blur(radius: radius)
+        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect).distortionEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect).layerEffect(
+            shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect
+        ).blur(radius: radius)
     }
 
     public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
         let active = isEnabled && effect.isEnabled(context: context, budget: budget)
-        return applying(active ? effect.settled(in: context).inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)) : .disabled, isEnabled: active)
+        return applying(active ? effect.settled(in: context).inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)).checked() : .disabled, isEnabled: active)
     }
 }

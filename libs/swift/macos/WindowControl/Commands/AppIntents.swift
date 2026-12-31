@@ -95,6 +95,10 @@ public struct WorkspaceLayoutEntity: AppEntity {
     }
 
     public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: "\(windowCount) windows") }
+
+    fileprivate func apply(using controller: WindowController, onProgress: @Sendable (WorkspacePlacementProgress) -> Void = { _ in }) async throws(WindowControlError) {
+        try await controller.applyWorkspaceLayout(.init(rawValue: id), onProgress: onProgress)
+    }
 }
 
 public struct WorkspaceLayoutEntityQuery: EntityStringQuery, EnumerableEntityQuery {
@@ -144,7 +148,8 @@ public struct ApplyWorkspaceLayoutIntent: ProgressReportingIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Apply Workspace Layout"
-    public static let description: IntentDescription? = IntentDescription("Arranges windows and launches apps for a saved workspace layout, and ends once its windows stand.")
+    public static let description: IntentDescription? = IntentDescription(
+        "Arranges windows and launches apps for a saved layout. Some windows may fail or time out. Applying another layout ends the wait.")
     public static var parameterSummary: some ParameterSummary { Summary("Arrange windows as \(\.$layout)") }
 
     @Parameter(title: "Layout", description: "The saved arrangement of windows.") public var layout: WorkspaceLayoutEntity
@@ -155,7 +160,7 @@ public struct ApplyWorkspaceLayoutIntent: ProgressReportingIntent {
     public init(layout: WorkspaceLayoutEntity) { self.layout = layout }
 
     public func perform() async throws(WindowControlError) -> some IntentResult {
-        try await controller.applyWorkspaceLayout(.init(rawValue: layout.id)) { [progress] placement in
+        try await layout.apply(using: controller) { [progress] placement in
             (progress.totalUnitCount, progress.completedUnitCount) = (Int64(placement.total), Int64(placement.placed + placement.failed))
         }
         return .result()
@@ -166,7 +171,7 @@ public struct CaptureWorkspaceLayoutIntent: AppIntent {
     public static let allowedExecutionTargets: IntentExecutionTargets = .main
     public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Capture Workspace Layout"
-    public static let description: IntentDescription? = IntentDescription("Saves the current arrangement of the desktop or opens a review before saving.")
+    public static let description: IntentDescription? = IntentDescription("Saves the desktop arrangement or opens it for review. Review can continue after this action finishes.")
     public static var parameterSummary: some ParameterSummary { Summary("Save the desktop as \(\.$layoutName)") { \.$review } }
 
     @Parameter(title: "Layout Name", description: "The name the layout is saved under.") public var layoutName: String
@@ -215,10 +220,7 @@ public struct WorkspaceFocusFilter: SetFocusFilterIntent {
     public var displayRepresentation: DisplayRepresentation { layout?.displayRepresentation ?? "No layout" }
 
     public func perform() async throws(WindowControlError) -> some IntentResult {
-        switch layout {
-        case let layout?: try await controller.applyWorkspaceLayout(.init(rawValue: layout.id))
-        case nil: ()
-        }
+        try await layout?.apply(using: controller)
         return .result()
     }
 }

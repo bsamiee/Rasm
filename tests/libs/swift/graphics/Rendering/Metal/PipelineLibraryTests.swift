@@ -64,9 +64,13 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         let pipeline = try await PipelineLibrary.compiled(from: source, on: device).pipeline(for: ComputeRequest("inked"))
         let bindings = try #require(pipeline.reflection?.bindings)
         #expect(bindings.elementsEqual(pipeline.reflection?.bindings ?? []) { first, second in first === second }, "Metal makes new bindings per read, so no layout is ever found again")
-        #expect(throws: RenderingError.unmet(.recordSize(binding: "ink", host: 12, shader: 8))) {
-            try ReflectedArguments(bindings.filter { $0.type == .buffer }, arguments: [.buffer(0): .value(GrownInk(red: 1, green: 0, seed: 0))], stages: .dispatch, device: device)
+        func bound(_ ink: Pass.Argument) throws(RenderingError) -> ReflectedArguments {
+            try ReflectedArguments(bindings.filter { $0.type == .buffer }, arguments: [.buffer(0): ink], stages: .dispatch, device: device)
         }
+        #expect(throws: RenderingError.unmet(.recordSize(binding: "ink", host: 12, shader: 8))) {
+            try bound(.value(GrownInk(red: 1, green: 0, seed: 0), storage: RecordStorage(fields: [.init("red", \.red), .init("green", \.green), .init("seed", \.seed)])))
+        }
+        _ = try bound(.value(SIMD2<Float>(1, 0)))
     }
 
     @Test func aFunctionTheLibraryLacksIsNamed() async throws {

@@ -1,8 +1,5 @@
-internal import Concurrency
 internal import Encoding
-internal import Foundation
 internal import MemberwiseInit
-internal import NIOCore
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,132 +14,72 @@ internal import NIOCore
         case errorObjects(cancelled: JSONRPCError.ErrorObject.Code?)
     }
 
+    public enum Version: String, Codable, Sendable { case two = "2.0" }
+
+    public enum Rules: Sendable { case standard, effect, languageServer, modelContext }
+
     public static let standard = Self()
-    public static let effect = Self(cancel: "@effect/rpc/Interrupt", acknowledge: "@effect/rpc/Ack", idKey: "requestId", failures: .causes)
-    public static let languageServer = Self(framing: .contentLength, cancel: "$/cancelRequest", failures: .errorObjects(cancelled: .requestCancelled))
-    public static let modelContext = Self(cancel: "notifications/cancelled", idKey: "requestId")
+    public static let effect = Self(cancel: "@effect/rpc/Interrupt", acknowledge: "@effect/rpc/Ack", idKey: "requestId", failures: .causes, rules: .effect)
+    public static let languageServer = Self(
+        framing: .contentLength, cancel: "$/cancelRequest", failures: .errorObjects(cancelled: .requestCancelled), allowsBatches: false, rules: .languageServer)
+    public static let modelContext = Self(cancel: "notifications/cancelled", idKey: "requestId", allowsBatches: false, rules: .modelContext)
 
     public var framing: Framing = .lines
     public var cancel: String? = nil
     public var acknowledge: String? = nil
     public var idKey: String = "id"
     public var failures: Failures = .errorObjects(cancelled: nil)
+    public var version: Version? = .two
+    public var allowsBatches: Bool = true
+    public var rules: Rules = .standard
 
-    func message(_ method: String?, about id: JSONValue) -> Message<[String: JSONValue]>? { method.map { method in .call(id: nil, method: method, params: [idKey: id]) } }
+    var uncorrelated: Envelope.ID? { rules == .modelContext ? nil : .null }
 
-    func target(of envelope: Envelope) throws(any Error) -> JSONValue? {
-        switch try envelope.hasParams {
-        case true: try envelope.fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params).stated(JSONValue.self, at: StringCodingKey(stringValue: idKey))
-        case false: nil
-        }
-    }
-}
-
-struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
-    private let framing: Dialect.Framing
-    private let limit: Int
-    private let diagnostics: Bool
-    private var scanned = 0
-    private var announced: Int?
-
-    init(_ framing: Dialect.Framing, limit: Int, diagnostics: Bool = false) { (self.framing, self.limit, self.diagnostics) = (framing, limit, diagnostics) }
-
-    mutating func decode(buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
-        switch (framing, announced) {
-        case (.lines, _): try line(in: &buffer)
-        case (.contentLength, nil): try header(in: &buffer).flatMap { length throws(JSONRPCError) in try body(of: length, in: &buffer) }
-        case (.contentLength, let length?): try body(of: length, in: &buffer)
-        }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        [lhs.cancel, lhs.acknowledge, lhs.idKey].map { $0.map(UTF8Key.init) } == [rhs.cancel, rhs.acknowledge, rhs.idKey].map { $0.map(UTF8Key.init) }
+            && (lhs.framing, lhs.failures, lhs.version, lhs.allowsBatches, lhs.rules) == (rhs.framing, rhs.failures, rhs.version, rhs.allowsBatches, rhs.rules)
     }
 
-    mutating func decodeLast(buffer: inout ByteBuffer, seenEOF: Bool) throws(JSONRPCError) -> ByteBuffer? {
-        let rest = try decode(buffer: &buffer)
-        switch (framing, rest) {
-        case (.lines, nil) where buffer.readableBytes > 0: return buffer.readSlice(length: buffer.readableBytes)
-        case (.contentLength, nil) where seenEOF && (announced != nil || buffer.readableBytes > 0):
-            try JSONRPCError.checkCancellation()
-            throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "The input ended within a \(Dialect.Framing.lengthField) frame")))
-        default: return rest
-        }
-    }
-
-    private mutating func line(in buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
-        let bytes = buffer.readableBytesView
-        let newline = UInt8(ascii: "\n")
-        let prefix = bytes.prefix(limit < bytes.count ? max(0, limit + 1) : bytes.count)
-        switch prefix.dropFirst(scanned).firstIndex(of: newline) {
-        case let end?:
-            scanned = 0
-            defer { buffer.moveReaderIndex(forwardBy: diagnostics ? 0 : 1) }
-            return buffer.readSlice(length: end - bytes.startIndex + (diagnostics ? 1 : 0))
-        case nil where diagnostics && bytes.count > limit:
-            scanned = 0
-            let scalarLimit = 4
-            let boundary = prefix.dropFirst().lastIndex { !UTF8.isContinuation($0) } ?? bytes.dropFirst().prefix(scalarLimit).firstIndex { !UTF8.isContinuation($0) }
-            switch boundary {
-            case let end?: return buffer.readSlice(length: end - bytes.startIndex + (bytes[end] == newline ? 1 : 0))
-            case nil: return bytes.count > scalarLimit ? buffer.readSlice(length: scalarLimit) : nil
+    func control(_ method: String, in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) -> Envelope.Member? {
+        do {
+            return switch UTF8Key(method) {
+            case let name where name == cancel.map(UTF8Key.init): try .interrupt(target(in: fields))
+            case let name where name == acknowledge.map(UTF8Key.init): try .acknowledge(target(in: fields))
+            case UTF8Key("@effect/rpc/Ping") where rules == .effect: .ping
+            case UTF8Key("@effect/rpc/Pong") where rules == .effect: .pong
+            case UTF8Key("@effect/rpc/Eof") where rules == .effect: .eof
+            default: nil
             }
-        case nil:
-            try admit(bytes.count)
-            scanned = bytes.count
-            return nil
-        }
+        } catch let error as DecodingError { return .malformedControl(error) }
     }
 
-    private mutating func header(in buffer: inout ByteBuffer) throws(JSONRPCError) -> Int? {
-        let separator = Dialect.Framing.separator.utf8
-        let header = buffer.readableBytesView.prefix(max(0, limit)).dropFirst(max(0, scanned - separator.count))
-        switch header.firstRange(of: separator) {
-        case nil:
-            try admit(buffer.readableBytes)
-            scanned = buffer.readableBytes
-            return nil
-        case let end?:
-            let size = end.upperBound - buffer.readerIndex
-            scanned = 0
-            let fields = buffer.readString(length: size)?.split(whereSeparator: \.isNewline).lazy.map { field in field.split(separator: ":", maxSplits: 1) }
-            let length = fields?.first { field in field.first?.caseInsensitiveCompare(Dialect.Framing.lengthField) == .orderedSame }?.last.flatMap { text in
-                UInt(text.trimmingCharacters(in: .whitespaces)).flatMap(Int.init(exactly:))
-            }
-            switch length {
-            case let length?: return length
-            case nil: throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "A message header states no \(Dialect.Framing.lengthField)")))
-            }
-        }
-    }
-
-    private mutating func body(of length: Int, in buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
-        try admit(length)
-        let body = buffer.readSlice(length: length)
-        announced = body == nil ? length : nil
-        return body
-    }
-
-    private func admit(_ length: Int) throws(JSONRPCError) {
-        switch length {
-        case ...limit: ()
-        default: throw .overflow(limit: limit)
-        }
+    private func target(in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) -> Envelope.ID {
+        let params = try fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params)
+        let id = try params.allKeys.first { UTF8Key($0.stringValue) == UTF8Key(idKey) }.map { try params.decode(Envelope.ID.self, forKey: $0) }
+        return try DecodingError.require(
+            id.flatMap { rules.allows($0) ? $0 : nil }, or: .dataCorrupted(.init(codingPath: params.codingPath, debugDescription: "Invalid control target \(idKey)")))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Dialect.Framing {
-    fileprivate static let lengthField = "Content-Length"
-    fileprivate static let separator = "\r\n\r\n"
+extension Dialect.Rules {
+    func allows(_ id: Envelope.ID) -> Bool {
+        switch (self, id.value) {
+        case (_, .array), (_, .object), (_, .bool): false
+        case (_, .string): true
+        case (.languageServer, .integer(let value)): Int32(exactly: value) != nil
+        case (.languageServer, _): false
+        case (_, .integer), (_, .unsignedInteger): true
+        case (.modelContext, _): false
+        case (_, .null): true
+        case (_, .number(let value)): value.rounded(.towardZero) != value
+        }
+    }
 
-    func framed(_ message: Data) -> ByteBuffer {
-        let (header, trailer) =
-            switch self {
-            case .lines: ("", "\n")
-            case .contentLength: ("\(Self.lengthField): \(message.count)\(Self.separator)", "")
-            }
-        var frame = ByteBufferAllocator().buffer(capacity: header.utf8.count + message.count + trailer.utf8.count)
-        frame.writeString(header)
-        frame.writeBytes(message.bytes)
-        frame.writeString(trailer)
-        return frame
+    func requireArguments(in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) {
+        let structured = self != .effect && fields.contains(.params) ? fields : nil
+        do { _ = try structured?.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params) }
+        catch DecodingError.typeMismatch where self != .modelContext { _ = try fields.nestedUnkeyedContainer(forKey: .params) }
     }
 }

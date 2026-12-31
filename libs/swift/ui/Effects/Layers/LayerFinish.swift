@@ -20,7 +20,7 @@ public import SwiftUI
     func record(in frame: EffectFrame) -> effect_layer_foil {
         let middle = center.point(in: frame.bounds.size, following: frame.context.interaction)
         return foil.with { foil in
-            (foil.center, foil.span) = (SIMD2(Float(middle.x), Float(middle.y)), Float(max(frame.points(span), Double(frame.context.pixelLength))))
+            (foil.center, foil.span) = (SIMD2(Float(middle.x), Float(middle.y)), Float(max(frame.points(span), Double(frame.pixelSize.width))))
             foil.turn = Float(frame.context.cycle(turnsPerSecond, offset: Double(foil.turn)))
         }
     }
@@ -70,4 +70,3 @@ extension effect_foil_relief {
     }
 }
 
-extension SIMD4<Float> { func shone(by gain: Float) -> packed_float3 { packed_float3(gain * w * SIMD3(x, y, z)) } }

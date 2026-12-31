@@ -15,21 +15,30 @@ struct FieldsTests {
             as [(KeyEquivalent, EventModifiers, String)]) func aShortcutPrintsAsMenusShowIt(key: KeyEquivalent, modifiers: EventModifiers, label: String)
     { expectNoDifference(ShortcutDisplayFormatter.format(KeyboardShortcut(key, modifiers: modifiers)), label) }
 
-    @MainActor @Test func aCopiedSecretIsConcealedAndLeavesUnlessReplaced() async {
+    @MainActor @Test func aCopiedSecretIsConcealedAndLeavesUnlessReplaced() async throws {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         let clock = TestClock()
-        let revision = pasteboard.writeSecret("token", expiringAfter: .seconds(5), on: clock)
-        expectNoDifference(revision, pasteboard.changeCount)
+        let center = NotificationCenter()
+
+        let first = try #require(pasteboard.writeSecret("token", expiringAfter: .seconds(5), on: clock, center: center))
+        expectNoDifference(first.revision, pasteboard.changeCount)
         expectNoDifference(pasteboard.string(forType: .string), "token")
         #expect(pasteboard.types?.contains(.concealed) == true)
         await clock.advance(by: .seconds(5))
+        await first.expiry.value
         expectNoDifference(pasteboard.string(forType: .string), nil)
 
-        _ = pasteboard.writeSecret("second", expiringAfter: .seconds(10), on: clock)
+        let second = try #require(pasteboard.writeSecret("second", expiringAfter: .seconds(10), on: clock, center: center))
         pasteboard.clearContents()
         pasteboard.setString("replacement", forType: .string)
         await clock.advance(by: .seconds(10))
+        await second.expiry.value
         expectNoDifference(pasteboard.string(forType: .string), "replacement")
+
+        let third = try #require(pasteboard.writeSecret("closing", expiringAfter: .seconds(10), on: clock, center: center))
+        center.post(NSApplication.WillTerminateMessage())
+        await third.expiry.value
+        expectNoDifference(pasteboard.string(forType: .string), nil)
     }
 }

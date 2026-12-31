@@ -2,5 +2,10 @@ id: no-environment-self
 valid:
     - 'struct Label: View { @Environment(\.locale) private var locale; var body: some View { Text(locale.identifier) } }'
     - 'struct Exporting: ViewModifier { @Environment(\.self) private var environment; func body(content: Content) -> some View { content.draggable(Picture { picture().environment(\.self, environment) }) } }'
+    - 'struct Swatch: View { @Environment(\.self) private var environment; var body: some View { Preview(picked.resolvedHDR(in: environment), scale: environment.displayScale) } }'
+    - 'struct Sample: View { @SwiftUI.Environment(\.self) private var traits; var body: some View { SampleRow(self.traits, locale: self.traits.locale) } }'
+    - 'struct Row: View { @Environment(\.self) var environment; var body: some View { let copy = environment; Text(copy.locale.identifier) } }'
 invalid:
     - 'struct Label: View { @Environment(\.self) private var environment; var body: some View { Text(environment.locale.identifier) } }'
+    - 'struct Row: View { @SwiftUI.Environment(\.self) private var values; var body: some View { LabelView(locale: self.values.locale) } }'
+    - 'struct Exporting: ViewModifier { @Environment(\.self) var first; @Environment(\.self) var second; func body(content: Content) -> some View { content.overlay(Text(first.locale.identifier)).environment(\.self, second) } }'

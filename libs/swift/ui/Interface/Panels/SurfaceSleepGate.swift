@@ -1,7 +1,7 @@
 internal import Concurrency
 internal import Desktop
-public import Foundation
-public import SwiftUI
+internal import Foundation
+internal import Observation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,104 +29,79 @@ struct SurfaceSleepState: Equatable, Sendable {
 
     @ObservationIgnored var onFailure: (@MainActor (DesktopError) -> Void)?
 
-    @ObservationIgnored private var broadcast = Broadcast<RenderActivity>()
-    @ObservationIgnored private var monitorTask: Task<Void, Never>?
+    @ObservationIgnored private let broadcast = Broadcast<RenderActivity>()
+    @ObservationIgnored private var monitor: Task<Void, Never>?
     @ObservationIgnored private var observation: WindowObservation?
 
     init(initialState: SurfaceSleepState = .awake) { state = initialState }
 
-    isolated deinit { monitorTask?.cancel() }
+    isolated deinit {
+        monitor?.cancel()
+        broadcast.finish()
+    }
 
     var activity: RenderActivity { state.activity }
 
     func activities() -> AsyncStream<RenderActivity> { broadcast.stream() }
 
+    // --- [MONITORING]
+
     func startMonitoring() {
-        monitorTask =
-            monitorTask
+        monitor =
+            monitor
             ?? Task { @MainActor [weak self] in
-                do {
-                    try Task.checkCancellation()
-                    switch Result(catching: { () throws(DesktopError) in try LoginSession.changes() }) {
-                    case .success(let changes):
-                        try await changes.forEach { session in
-                            try Task.checkCancellation()
-                            self?.setSession(session)
-                        }
-                        try Task.checkCancellation()
-                        self?.monitorTask = nil
-                    case .failure(let error):
-                        self?.monitorTask = nil
-                        self?.onFailure?(error)
-                    }
-                } catch { return }
+                switch Result(catching: { () throws(DesktopError) in try LoginSession.changes() }) {
+                case .success(let readings): await readings.prefix { _ in !Task.isCancelled }.forEach { reading in self?.receive(reading) }
+                case .failure(let error): self?.receive(.failure(error))
+                }
+                self?.monitor = Task.isCancelled ? self?.monitor : nil
             }
+    }
+
+    private func receive(_ reading: Result<LoginSession, DesktopError>) {
+        switch reading {
+        case _ where Task.isCancelled: ()
+        case .success(let session): setSession(session)
+        case .failure(let error): onFailure?(error)
+        }
     }
 
     func attach(to observer: WindowObserver) {
         applyWindowState(observer.currentState)
-        observation = WindowObservation(observer) { [weak self] event, windowState in
-            switch event {
-            case .willClose: self?.setOccluded(true)
-            default: self?.applyWindowState(windowState)
-            }
-        }
-    }
-
-    private func applyWindowState(_ windowState: WindowState) {
-        updateState { next in
-            next.isWindowOccluded = windowState.isOccluded
-            next.isWindowMiniaturized = windowState.isMiniaturized
-        }
-    }
-
-    func follow(_ profile: PanelProfile) { updateState { ($0.requestedThrottleHz, $0.staysAboveLockScreen) = (profile.renderThrottleHz, profile.staysAboveLockScreen) } }
-
-    func setOccluded(_ isOccluded: Bool) { updateState { $0.isWindowOccluded = isOccluded } }
-
-    func setSession(_ session: LoginSession) { updateState { $0.session = session } }
-
-    private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
-        var next = state
-        mutate(&next)
-        let previous = state.activity
-        state = next
-        switch next.activity {
-        case previous: break
-        case let activity: broadcast.yield(activity)
-        }
+        observation = WindowObservation(observer) { [weak self] event, windowState in event == .willClose ? self?.setOccluded(true) : self?.applyWindowState(windowState) }
     }
 
     func stopMonitoring() {
-        monitorTask.take()?.cancel()
+        monitor.take()?.cancel()
         observation = nil
     }
 
     func performTeardown() {
         stopMonitoring()
-        broadcast = Broadcast()
-    }
-}
-
-struct PausedTimelineSchedule<Base: TimelineSchedule>: TimelineSchedule {
-    let base: Base
-    let isPaused: Bool
-
-    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> { isPaused ? AnySequence(CollectionOfOne(startDate)) : AnySequence(base.entries(from: startDate, mode: mode)) }
-}
-
-extension PausedTimelineSchedule: Sendable where Base: Sendable {}
-
-public struct ActivityTimelineView<Schedule: TimelineSchedule, Content: View>: View {
-    @Environment(\.renderActivity) private var renderActivity
-
-    private let schedule: Schedule
-    private let content: (TimelineViewDefaultContext) -> Content
-
-    public init(_ schedule: Schedule, @ContentBuilder content: @escaping (TimelineViewDefaultContext) -> Content) {
-        self.schedule = schedule
-        self.content = content
+        broadcast.finish()
     }
 
-    public var body: some View { TimelineView(PausedTimelineSchedule(base: schedule, isPaused: renderActivity.isPaused), content: content) }
+    // --- [STATE]
+
+    private func applyWindowState(_ windowState: WindowState) { updateState { next in (next.isWindowOccluded, next.isWindowMiniaturized) = (windowState.isOccluded, windowState.isMiniaturized) } }
+
+    func follow(_ profile: PanelProfile) { updateState { next in (next.requestedThrottleHz, next.staysAboveLockScreen) = (profile.renderThrottleHz, profile.staysAboveLockScreen) } }
+
+    func setOccluded(_ isOccluded: Bool) { updateState { next in next.isWindowOccluded = isOccluded } }
+
+    func setSession(_ session: LoginSession) { updateState { next in next.session = session } }
+
+    private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
+        var next = state
+        mutate(&next)
+        let previous = state.activity
+        switch next {
+        case state: ()
+        default: state = next
+        }
+        switch next.activity {
+        case previous: ()
+        case let activity: broadcast.yield(activity)
+        }
+    }
 }

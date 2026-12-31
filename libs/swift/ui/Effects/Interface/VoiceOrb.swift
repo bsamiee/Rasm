@@ -1,9 +1,11 @@
+internal import Containers
 internal import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
 public import Rendering
 public import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,34 +43,19 @@ public import SwiftUI
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct VoiceOrb: SurfaceEffect, ComputeEffect {
-    @DefaultedCodable @MemberwiseInit(.public) public struct Fluid: Equatable, Sendable {
-        public var ribbon: EffectColor = .light(SIMD4(0.75, 0.90, 1, 1))
-        public var opacity: ClosedRange<Float> = 0.68...0.96
-        public var frequency: Float = 2
-        public var turbulence: Float = 1
-        public var emission: Float = 1
-        public var ribbonGain: Float = 1
-        public var haloGain: Float = 1
-        public var resting: Float = 0.35
-        public var haze: Float = 0.2
-        public var sheet: Float = 0.18
-        public var swirl: Float = 1.4
-        public var depth: Float = 1.6
-        public var seed: UInt32 = 71
-    }
-
     public var activity: VoiceActivity
     public var listening: EffectColor = .stated(.cyan)
     public var thinking: EffectColor = .stated(.indigo)
     public var speaking: EffectColor = .stated(.mint)
     public var rim: EffectLength = 8
-    public var fluid: Fluid = Fluid()
+    public var ribbon: EffectColor = .light(SIMD4(0.75, 0.90, 1, 1))
+    public var fluid: effect_orb = .voice
     public var skin: LayerMaterial? = .glass(roughness: 0.5)
     public var lighting: LayerLighting = LayerLighting(lamps: [LayerLamp(placement: .distant(toward: SIMD3(-0.48, -0.56, 1), radius: .radians(0.1)), intensity: 0.85)])
 
     private func parts(in frame: EffectFrame) -> [any DrawnEffect] {
         let size = frame.bounds.size
-        let radius: CGFloat = max(min(size.width, size.height) / 2 - CGFloat(frame.points(rim)), frame.context.pixelLength)
+        let radius: CGFloat = max(min(size.width, size.height) / 2 - CGFloat(frame.points(rim)), frame.pixelSize.width)
         let place = CGRect(x: size.width / 2 - radius, y: size.height / 2 - radius, width: 2 * radius, height: 2 * radius)
         let ball = effect_layer_region(place, radii: RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 0)
         let fluid = OrbFluid(orb: self)
@@ -84,18 +71,18 @@ private struct OrbFluid: DrawnEffect, UnkeptEffect {
     let orb: VoiceOrb
 
     func draw(in frame: EffectFrame) -> EffectDraw {
-        let (context, fluid, activity) = (frame.context, orb.fluid, orb.activity)
+        let (context, activity) = (frame.context, orb.activity)
         let mix = SIMD3<Float>(activity.mix)
         let listening: SIMD4<Float> = orb.listening.sRGB(in: context) * mix.x
         let thinking: SIMD4<Float> = orb.thinking.sRGB(in: context) * mix.y
         let speaking: SIMD4<Float> = orb.speaking.sRGB(in: context) * mix.z
         let bands = SIMD3<Float>(activity.bands)
-        let record = effect_orb(
-            color: listening + thinking + speaking, ribbon: fluid.ribbon.sRGB(in: context), bands: .init(x: bands.x, y: bands.y, z: bands.z), level: Float(activity.level),
-            opacity: SIMD2(fluid.opacity.lowerBound, fluid.opacity.upperBound), agitation: mix.y, phase: Float(activity.phase - activity.phase.rounded(.down)), rim: Float(frame.points(orb.rim)),
-            frequency: fluid.frequency, turbulence: fluid.turbulence, emission: fluid.emission, ribbon_gain: fluid.ribbonGain, halo_gain: fluid.haloGain, resting: fluid.resting, haze: fluid.haze,
-            sheet: fluid.sheet, swirl: fluid.swirl, depth: fluid.depth, seed: fluid.seed)
-        return EffectDraw(record)
+        return EffectDraw(
+            orb.fluid.with { fluid in
+                (fluid.color, fluid.ribbon, fluid.rim) = (listening + thinking + speaking, orb.ribbon.sRGB(in: context), Float(frame.points(orb.rim)))
+                (fluid.bands, fluid.level) = (packed_float3(bands), Float(activity.level))
+                (fluid.agitation, fluid.phase) = (mix.y, Float(simd_fract(activity.phase)))
+            })
     }
 }
 
@@ -110,12 +97,10 @@ extension VoiceActivity.State {
 }
 
 extension VoiceOrb {
-    public var authoredColors: [EffectColor] { [listening, thinking, speaking, fluid.ribbon] + lighting.colors }
-    public var drivers: EffectDriver { lighting.drivers }
+    public var authoredColors: [EffectColor] { [listening, thinking, speaking, ribbon] + (skin.map { skin in [skin.color].compactMap(\.self) + lighting.colors } ?? []) }
+    public var drivers: EffectDriver { skin == nil ? [] : lighting.drivers }
 
-    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
-        (0..<(skin == nil ? 1 : 2)).map { index in .inline { frame in parts(in: frame)[index].inlinePass(in: frame) } }
-    }
+    public func passes(in frame: EffectFrame) -> [EffectPass] { [.draws(parts(in: frame).flatMap { part in part.draws(in: frame) })] }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { parts(in: frame).flatMap { part in part.refusals(in: frame) } }
 

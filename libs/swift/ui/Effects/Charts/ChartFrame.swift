@@ -1,6 +1,9 @@
 internal import ChartsLayout
+internal import Concurrency
+internal import Containers
 public import CoreGraphics
 internal import MemberwiseInit
+@unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
@@ -14,9 +17,12 @@ public struct ChartAxis: Equatable, Sendable {
     public init(from lowest: Double, to highest: Double, transfer: shading_value_transfer = .linear) {
         let span = abs(highest - lowest)
         let step = exp2(log2(span).rounded(.up))
-        let isFar = max(abs(lowest), abs(highest)) > 0x1p10 * span
-        origin = transfer == .linear && span > 0 && isFar ? (min(lowest, highest) / step).rounded(.down) * step : 0
-        scale = shading_value_scale(from: Float(lowest - origin), to: Float(highest - origin))
+        let isFar = span > 0 && max(abs(lowest), abs(highest)) > 0x1p10 * span
+        let base = span == 0 ? lowest : isFar ? (min(lowest, highest) / step).rounded(.down) * step : 0
+        let high = Double(Float(base))
+        origin = transfer == .linear && high.isFinite ? high + Double(Float(base - high)) : 0
+        let (low, end) = (Float(lowest - origin), Float(highest - origin))
+        scale = shading_value_scale(from: low, to: lowest != highest && low == end ? .nan : end)
         scale.transfer = transfer
     }
 
@@ -24,6 +30,21 @@ public struct ChartAxis: Equatable, Sendable {
 
     public var lowest: Double { origin + Double(scale.lowest) }
     public var highest: Double { origin + Double(scale.highest) }
+
+    var isProjectable: Bool { origin.isFinite && scale.transfer != .ranked && scale.isProjectable }
+
+    var projection: ComputeEffectSession.Identity { .init(scale.transfer.rawValue, scale.strength, scale.period, scale.lowest > scale.highest, shading_value_scale_axis(scale).z) }
+
+    public func widened(by share: Double) -> Self {
+        let rest = (highest - lowest) * share
+        let (low, high) = (scale.coordinate(of: scale.lowest), scale.coordinate(of: scale.highest))
+        return scale.transfer == .linear
+            ? Self(from: lowest - rest, to: highest + rest)
+            : Self(scale.with { wide in
+                wide.lowest = shading_value_scale_at_coordinate(scale, low - (high - low) * Float(share))
+                wide.highest = shading_value_scale_at_coordinate(scale, high + (high - low) * Float(share))
+            })
+    }
 }
 
 @MemberwiseInit(.public) public struct ChartFrame: Equatable, Sendable {
@@ -39,6 +60,10 @@ public struct ChartAxis: Equatable, Sendable {
 
 extension ChartFrame {
     var origin: SIMD2<Double> { SIMD2(across.origin, up.origin) }
+
+    public func widened(by margin: CGFloat, around size: CGSize) -> Self {
+        Self(across: across.widened(by: Double(margin / size.width)), up: up.widened(by: Double(margin / size.height)), layout: layout)
+    }
 
     public func place(of values: SIMD2<Double>, in area: CGRect) -> CGPoint {
         let measured = SIMD2<Float>(values - origin)
@@ -71,4 +96,52 @@ extension ChartFrame: Ranged {
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { stated(in: frame.bounds).refusals }
 
     public func refusals(of layers: [any ChartLayer], in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(in: frame) + layers.flatMap { layer in layer.refusals(in: frame) } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ChartFrame {
+    public func encode(
+        _ layers: [any ChartLayer], into target: any MTLTexture, size: CGSize, in context: EffectContext, session: ComputeEffectSession, load: MTLLoadAction = .clear, graph: inout PassGraph
+    ) throws(RenderingError) {
+        try requireDrawable(over: size)
+        let page = ChartPage(self, size: size, into: target, in: context, session: session)
+        let passes = try layers.enumerated().map { index, layer throws(RenderingError) in try layer.passes(on: page.instance(index), graph: &graph) }
+        try graph.encode([Pass.render(into: target, load: load, label: "Chart.Ground")] + passes.flatMap(\.self), label: "Chart")
+    }
+
+    @concurrent public func hit(
+        at place: CGPoint, of layers: [any ChartLayer], size: CGSize, reach: Double = 4, raster: SIMD2<Int>? = nil, in context: EffectContext = .idle, on renderer: Renderer? = nil
+    ) async throws(RenderingError) -> ChartHit? {
+        try requireDrawable(over: size)
+        let renderer = try renderer.orShared()
+        let drawing = EffectFrame(bounds: CGRect(origin: .zero, size: size), context: context, raster: raster)
+        let pointer = ChartPointer(
+            frame: self, area: drawing.bounds, place: place, reach: max(0, reach), renderer: renderer, context: context, pixelSize: drawing.pixelSize, ring: try renderer.offscreenRing())
+        func highest(below count: Int) async throws(RenderingError) -> ChartHit? {
+            try RenderingError.checkCancellation()
+            switch try await count > 0 ? layers[count - 1].hit(by: pointer) : nil {
+            case var hit?:
+                hit.layer = count - 1
+                return hit
+            case nil where count > 1: return try await highest(below: count - 1)
+            case nil: return nil
+            }
+        }
+        return try await highest(below: layers.count)
+    }
+}
+
+extension ChartFrame {
+    private func requireDrawable(over size: CGSize) throws(RenderingError) {
+        let isSized = [size.width, size.height].allSatisfy { length in length > 0 && length.isFinite }
+        try RenderingError.require(isSized && across.isProjectable && up.isProjectable, .parameters)
+    }
+}
+
+extension shading_value_scale {
+    var isProjectable: Bool {
+        let (low, high) = (coordinate(of: lowest), coordinate(of: highest))
+        return (highest - lowest).isFinite && (high - low).isFinite && (lowest == highest || low != high) && middle.isFinite && strength > 0 && strength.isFinite
+    }
 }

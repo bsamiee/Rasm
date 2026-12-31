@@ -3,7 +3,8 @@ internal import simd
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-private let d65ToD50 = chromaticAdaptation(from: whiteD65, to: whiteD50)
+private let d65ToD50 = ChromaticAdaptation.bradford.matrix(from: whiteD65, to: whiteD50)
+private let d50ToD65 = d65ToD50.inverse
 private let kappa: Double = 24389 / 27
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,14 +16,18 @@ extension PerceptualColor {
         case cie2000
         case cam16(ViewingConditions)
     }
+}
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PerceptualColor {
     public init(cieLab: SIMD3<Double>, alpha: Double = 1, headroom: Double? = nil) {
         let lightness = (cieLab.x + 16) / 116
         let response = SIMD3(lightness + cieLab.y / 500, lightness, lightness - cieLab.z / 200)
         let cubed = response * response * response
         let straight: SIMD3<Double> = (response * 116 - 16) / kappa
         let relative = cubed.replacing(with: straight, where: response .<= 6.0 / 29)
-        self.init(xyz: d65ToD50.inverse * (relative * whiteD50), alpha: alpha, headroom: headroom)
+        self.init(xyz: d50ToD65 * (relative * whiteD50), alpha: alpha, headroom: headroom)
     }
 
     public var cieLab: SIMD3<Double> {

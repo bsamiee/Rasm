@@ -33,7 +33,7 @@ class Handle(Buffer, Protocol):
 
 
 class Progress(msgspec.Struct, frozen=True, eq=False):
-    """How far one long call has come, read as `done.value` from 0 to 1 and stopped from any thread while it runs."""
+    """How far one long call came, read as `done.value` from 0 to 1 once it has returned, and the request that stops it."""
 
     done: ctypes.c_double = msgspec.field(default_factory=ctypes.c_double)
     stopped: ctypes.c_uint32 = msgspec.field(default_factory=ctypes.c_uint32)

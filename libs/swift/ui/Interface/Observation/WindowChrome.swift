@@ -1,5 +1,7 @@
 public import AppKit
+internal import Foundation
 internal import MemberwiseInit
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,22 +19,47 @@ internal import MemberwiseInit
     public var hasShadow: Bool? = nil
     public var isOpaque: Bool? = nil
     public var ignoresMouseEvents: Bool? = nil
+}
 
-    @MainActor func apply(to window: NSWindow) {
-        func assign<Value>(_ value: Value?, to keyPath: ReferenceWritableKeyPath<NSWindow, Value>) { value.map { window[keyPath: keyPath] = $0 } }
-        assign(titlebarAppearsTransparent, to: \.titlebarAppearsTransparent)
-        assign(titleVisibility, to: \.titleVisibility)
-        assign(isMovableByWindowBackground, to: \.isMovableByWindowBackground)
-        assign(allowsToolTipsWhenApplicationIsInactive, to: \.allowsToolTipsWhenApplicationIsInactive)
-        assign(toolbarStyle, to: \.toolbarStyle)
-        assign(hasShadow, to: \.hasShadow)
-        assign(isOpaque, to: \.isOpaque)
-        assign(ignoresMouseEvents, to: \.ignoresMouseEvents)
+@MainActor private final class WindowStyling {
+    var chrome = WindowChromeConfiguration() { didSet { window?.apply(chrome) } }
+    private weak var window: NSWindow?
+    private var buttonReplacements: NSKeyValueObservation?
 
-        managedButtons.union(hiddenButtons).union(disabledButtons).forEach { kind in
-            let button = window.standardWindowButton(kind)
-            button?.isHidden = hiddenButtons.contains(kind)
-            button?.isEnabled = !disabledButtons.contains(kind)
+    func follow(_ next: NSWindow?) {
+        window = next
+        buttonReplacements = next?.observe(\.styleMask, options: .initial) { [weak self] window, _ in
+            MainActor.assumeIsolated { window.apply(self?.chrome ?? WindowChromeConfiguration(managedButtons: [])) }
         }
     }
 }
+
+private struct WindowChromeModifier: ViewModifier {
+    let chrome: WindowChromeConfiguration
+
+    @State private var styling = WindowStyling()
+
+    func body(content: Content) -> some View { content.observeWindow(onChange: styling.follow).onChange(of: chrome, initial: true) { _, next in styling.chrome = next } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSWindow {
+    fileprivate func apply(_ chrome: WindowChromeConfiguration) {
+        titlebarAppearsTransparent = chrome.titlebarAppearsTransparent ?? titlebarAppearsTransparent
+        titleVisibility = chrome.titleVisibility ?? titleVisibility
+        isMovableByWindowBackground = chrome.isMovableByWindowBackground ?? isMovableByWindowBackground
+        allowsToolTipsWhenApplicationIsInactive = chrome.allowsToolTipsWhenApplicationIsInactive ?? allowsToolTipsWhenApplicationIsInactive
+        toolbarStyle = chrome.toolbarStyle ?? toolbarStyle
+        hasShadow = chrome.hasShadow ?? hasShadow
+        isOpaque = chrome.isOpaque ?? isOpaque
+        ignoresMouseEvents = chrome.ignoresMouseEvents ?? ignoresMouseEvents
+        chrome.managedButtons.union(chrome.hiddenButtons).union(chrome.disabledButtons).forEach { kind in
+            let button = standardWindowButton(kind)
+            button?.isHidden = chrome.hiddenButtons.contains(kind)
+            button?.isEnabled = !chrome.disabledButtons.contains(kind)
+        }
+    }
+}
+
+extension View { public func windowChrome(_ configuration: WindowChromeConfiguration) -> some View { modifier(WindowChromeModifier(chrome: configuration)) } }

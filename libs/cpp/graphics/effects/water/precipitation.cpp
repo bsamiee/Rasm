@@ -176,7 +176,7 @@ auto frame_of(const effect_precipitation_scene& scene, const Storm& storm, const
         .whole = seen.whole,
         .shelter = scene.shelter,
         .seen = seen.seen,
-        .lamp_count = static_cast<std::uint32_t>(borrowed(scene.lamps, scene.lamp_count).size()),
+        .lamp_count = scene.lamp_count,
         .encoding = scene.encoding,
         .wind = storm.wind,
         .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / shading_standard_gravity,
@@ -197,7 +197,7 @@ auto drawable(const effect_precipitation_scene& scene) -> std::expected<void, sc
         accepted(scene.view),
         within_limits(scene, look.nearest, look.sheets, look.rimed, look.shutter, look.focus, look.streak.falloff, look.flash.share, look.flash.moment, look.flash.decay, scene.time),
         within("look.farthest", look.farthest, look.nearest, std::ldexp(double{look.nearest}, effect_precipitation_most_doublings)),
-        within("lamp_count", scene.lamp_count, 0U, effect_precipitation_most_lamps));
+        within("lamp_count", scene.lamp_count, 0U, scene.lamps != nullptr ? std::uint32_t{effect_precipitation_most_lamps} : 0U));
 }
 
 // --- [PASSES]

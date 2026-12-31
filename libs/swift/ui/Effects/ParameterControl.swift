@@ -8,24 +8,25 @@ public import SwiftUI
 public struct ParameterControl: View {
     private let parameter: RecordParameter
     private let title: String
-    @Binding private var value: Double
-    private let onEditingChanged: (Bool) -> Void
+    @Edited private var value: Double
 
     public init(_ parameter: RecordParameter, titled title: String? = nil, value: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
-        (self.parameter, self.title, _value, self.onEditingChanged) = (parameter, title ?? parameter.title, value, onEditingChanged)
+        (self.parameter, self.title, _value) = (parameter, title ?? parameter.title, Edited(value, onEditingChanged: onEditingChanged))
     }
+
+    private var step: Double? { parameter.isWhole ? abs(parameter.shown(parameter.usual.lowerBound + 1) - parameter.shown(parameter.usual.lowerBound)) : nil }
 
     public var body: some View {
         let title = LocalizedStringResource(String.LocalizationValue(title))
-        let shown = Binding(get: { parameter.shown(value) }, set: { number in value = parameter.stored(number) })
-        let scale = NumericScale(in: parameter.shown(parameter.usual), step: parameter.isWhole ? 1 : nil)
+        let shown = $value.map({ stored in parameter.shown(stored) }) { number, _ in parameter.stored(number) }
+        let (track, limits) = (NumericScale(in: parameter.shown(parameter.usual), step: step), parameter.shown(parameter.limits))
         let unit = Text(verbatim: parameter.symbol)
         Group {
-            switch scale.isBounded && !parameter.isSeed {
-            case true: ValueSlider(title, value: shown, scale: scale, limits: parameter.shown(parameter.limits), unit: unit, onEditingChanged: onEditingChanged)
-            case false:
+            if track.isBounded, !parameter.isSeed {
+                ValueSlider(title, value: shown, scale: track, limits: limits, unit: unit)
+            } else {
                 LabeledContent {
-                    NumberField(title, value: shown, scale: scale, unit: unit, onEditingChanged: onEditingChanged)
+                    NumberField(title, value: shown, scale: NumericScale(in: limits, step: step), unit: unit)
                 } label: {
                     Text(title)
                 }
@@ -40,7 +41,8 @@ extension ParameterControl {
     ) {
         switch Record.parameter(member) {
         case let parameter?:
-            let value = Binding(get: { Double(record.wrappedValue[keyPath: member]) }, set: { number in record.wrappedValue[keyPath: member] = Float(number) })
+            let value = Binding(
+                get: { Double(record.wrappedValue[keyPath: member]) }, set: { number, transaction in record.transaction(transaction).wrappedValue[keyPath: member] = Float(number) })
             self.init(parameter, titled: title, value: value, onEditingChanged: onEditingChanged)
         case nil: return nil
         }

@@ -7,7 +7,7 @@ public struct JoinedText: View {
     private struct Separator: TextAttribute {}
 
     private struct Renderer: TextRenderer {
-        func draw(layout: Text.Layout, in context: inout GraphicsContext) { layout.flatMap { line in line.trimming { run in run[Separator.self] != nil } }.forEach { run in context.draw(run) } }
+        func draw(layout: Text.Layout, in context: inout GraphicsContext) { layout.forEach { line in line.trimming { run in run[Separator.self] != nil }.forEach { run in context.draw(run) } } }
     }
 
     private let text: Text

@@ -59,9 +59,9 @@ struct ScrollMotionTests {
 
     @Test func aFrameLastsSinceTheOneBeforeItAndIsCountedOnce() {
         var state = FramePacerState()
-        let ticks = [(16, 16.25), (16.75, 17), (16.75, 16.875)].map { shown, target in state.recordFrame(timestamp: shown, targetTimestamp: target) }
-        expectNoDifference(ticks.map { $0?.duration }, [0.25, 0.75, nil])
-        expectNoDifference(ticks.map { $0?.elapsed }, [0.25, 1, nil])
+        let ticks = [(16, 16.25), (-Double.infinity, 16.75), (16.75, 17), (16.75, 16.875)].map { shown, target in state.recordFrame(timestamp: shown, targetTimestamp: target) }
+        expectNoDifference(ticks.map { $0?.duration }, [0.25, nil, 0.75, nil])
+        expectNoDifference(ticks.map { $0?.elapsed }, [0.25, nil, 1, nil])
     }
 
     @Test(arguments: [(RenderActivity.paused, false), (.active, true)]) func timeStandsStillWhileFramesRest(activity: RenderActivity, isPaused: Bool) {

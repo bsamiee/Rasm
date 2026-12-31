@@ -21,6 +21,15 @@ public import SwiftUI
         }
     }
 
+    private struct Reading: Sendable {
+        let document: ThemeDocument
+        let resolution: Result<ThemeDocument.Resolved, InterfaceError>
+        let parent: ThemeDocument.Resolved?
+        let parents: [ThemeDocument]
+    }
+
+    private static let previews = SharedTasks<ObjectIdentifier, Void, Never>()
+
     public private(set) var draft: ThemeDocument
 
     private(set) var parentThemes: [ThemeDocument] = []
@@ -31,6 +40,8 @@ public import SwiftUI
     private var savedDraft: ThemeDocument?
     private var validation: Result<ThemeDocument.Resolved, InterfaceError>?
     private var observationFailure: InterfaceError?
+    private var failedSave: (draft: ThemeDocument, error: InterfaceError)?
+    @ObservationIgnored private var activation = UUID()
 
     public init(_ source: Source, in store: ThemeStore) {
         self.source = source
@@ -42,13 +53,16 @@ public import SwiftUI
     public var validationError: InterfaceError? { observationFailure ?? validation?[case: \.failure] }
     public var hasChanges: Bool { draft != source.document }
     public var isSaving: Bool { saving != nil }
+    public var saveError: InterfaceError? { failedSave.flatMap { $0.draft == draft ? $0.error : nil } }
+
+    var checkedPreview: ThemeDocument.Resolved? { preview.flatMap { $0.source == draft ? $0 : nil } }
 
     public func edit(_ name: String? = nil, undoManager: UndoManager? = nil, _ change: (inout ThemeDocument) -> Void) {
         var next = draft
         change(&next)
         switch next.id {
         case draft.id where next != draft: restore(next, action: name, undoManager: undoManager)
-        default: break
+        default: ()
         }
     }
 
@@ -60,14 +74,14 @@ public import SwiftUI
         }
         switch action {
         case let action?: undoManager?.setActionName(action)
-        case nil: break
+        case nil: ()
         }
-        draft = document
+        (draft, failedSave) = (document, nil)
     }
 
     public func discardChanges(undoManager: UndoManager? = nil) {
         undoManager?.removeAllActions(withTarget: self)
-        draft = source.document
+        (draft, failedSave) = (source.document, nil)
     }
 
     @discardableResult public func save() async throws(InterfaceError) -> ThemeStore.Entry {
@@ -76,45 +90,54 @@ public import SwiftUI
             case let pending?: throw InterfaceError.saveInProgress(pending.id)
             case nil: draft
             }
-        saving = submitted
+        (saving, failedSave) = (submitted, nil)
         defer { saving = nil }
         let original: ThemeStore.Entry? =
             switch source {
             case .document: nil
             case .saved(let entry): entry
             }
-        let entry = try await store.save(submitted, replacing: original)
-        (savedDraft, draft) = draft == submitted ? (nil, entry.document) : (submitted, draft)
-        source = .saved(entry)
-        return entry
+        do throws(InterfaceError) {
+            let entry = try await store.save(submitted, replacing: original)
+            (savedDraft, draft) = draft == submitted ? (nil, entry.document) : (submitted, draft)
+            source = .saved(entry)
+            return entry
+        } catch {
+            failedSave = draft == submitted ? (submitted, error) : nil
+            throw error
+        }
     }
 
-    fileprivate func observePreview() async {
+    // --- [PREVIEW]
+
+    fileprivate func followPreview() async { _ = await Self.previews.outcome(for: ObjectIdentifier(self)) { await self.observePreview() } }
+
+    private func observePreview() async {
+        let current = UUID()
+        activation = Task.isCancelled ? activation : current
         switch await Result(catching: { () async throws(InterfaceError) in try await store.updates() }) {
-        case .failure(let error) where !Task.isCancelled: observationFailure = error
-        case .failure: break
+        case .failure(let error): publish(.failure(error), during: current)
         case .success(let updates):
-            await combineLatest(Observations { self.draft }, updates.results()).forEach { document, update in
-                switch (Task.isCancelled, document == draft, update) {
-                case (false, _, .failure(let error)): observationFailure = error
-                case (false, true, .success(let catalog)):
-                    let (resolution, followed, parents) = await Self.resolve(document, in: catalog)
-                    switch document {
-                    case draft where !Task.isCancelled:
-                        (parent, parentThemes) = (followed, parents)
-                        validation = resolution
-                        observationFailure = nil
-                    default: break
-                    }
-                case (true, _, _), (false, false, _): break
+            await combineLatest(Observations { self.draft }, updates.results()).prefix { _ in !Task.isCancelled }.forEach { document, update in
+                switch update {
+                case .failure(let error): publish(.failure(error), during: current)
+                case .success(let catalog) where document == draft: publish(.success(await Self.resolve(document, in: catalog)), during: current)
+                case .success: ()
                 }
             }
         }
     }
 
-    @concurrent private static func resolve(
-        _ document: ThemeDocument, in catalog: ThemeStore.Catalog
-    ) async -> (Result<ThemeDocument.Resolved, InterfaceError>, ThemeDocument.Resolved?, [ThemeDocument]) {
+    private func publish(_ reading: Result<Reading, InterfaceError>, during current: UUID) {
+        switch reading {
+        case _ where Task.isCancelled || activation != current: ()
+        case .failure(let error): observationFailure = error
+        case .success(let reading) where reading.document == draft: (validation, parent, parentThemes, observationFailure) = (reading.resolution, reading.parent, reading.parents, nil)
+        case .success: ()
+        }
+    }
+
+    @concurrent private static func resolve(_ document: ThemeDocument, in catalog: ThemeStore.Catalog) async -> Reading {
         let themes = catalog.themes
         let children = Dictionary(grouping: themes.keys) { id in catalog.entries[id]?.document.parent }
         let excluded = Set(
@@ -126,42 +149,58 @@ public import SwiftUI
         let order = [KeyPathComparator(\ThemeDocument.name, comparator: .localizedStandard), KeyPathComparator(\.id.uuidString)]
         let savedResolution = catalog.entries[document.id]?.document == document ? catalog.resolutions[document.id] : nil
         let resolution = savedResolution ?? Result { () throws(InterfaceError) in try document.resolve { id in catalog.entries[id]?.document } }
-        return (resolution, document.parent.flatMap { id in catalog.resolutions[id]?[case: \.success] }, parents.sorted(using: order))
+        let parent = document.parent.flatMap { id in catalog.resolutions[id]?[case: \.success] }
+        return Reading(document: document, resolution: resolution, parent: parent, parents: parents.sorted(using: order))
     }
 }
 
 private struct ThemePreviewModifier: ViewModifier {
     let session: ThemeEditorSession
 
-    func body(content: Content) -> some View { content.modifier(ThemeDocumentModifier(document: session.preview)).task(id: ObjectIdentifier(session)) { await session.observePreview() } }
+    func body(content: Content) -> some View { content.modifier(ThemeDocumentModifier(document: session.preview)).task(id: ObjectIdentifier(session)) { await session.followPreview() } }
 }
 
 private struct StoredThemeModifier: ViewModifier {
-    private struct Failure: Equatable {
+    private struct Selection: Hashable {
         let store: ObjectIdentifier
-        let document: UUID?
-        let reason: ErrorReason
+        let document: UUID
     }
 
     let document: UUID?
     let store: ThemeStore
     let onFailure: (@MainActor (InterfaceError) -> Void)?
 
-    @State private var selection: (store: ObjectIdentifier, catalog: ThemeStore.Catalog?, failure: InterfaceError?)?
+    @State private var applied: (selection: Selection, theme: ThemeDocument.Resolved?, failure: InterfaceError?)?
 
     func body(content: Content) -> some View {
-        let identity = ObjectIdentifier(store)
-        let snapshot = selection.flatMap { $0.store == identity ? $0 : nil }
-        let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.staleDocument(id)) } }
-        let failure = snapshot?.failure ?? resolution?[case: \.failure]
-        let report = failure.map { error in (id: Failure(store: identity, document: document, reason: error.reason), send: { onFailure?(error) }) }
-        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: report?.id, initial: true) { report?.send() }.task(id: identity) {
-            let observed = await Result { () async throws(InterfaceError) in try await store.updates().forEach { catalog in selection = Task.isCancelled ? selection : (identity, catalog, nil) } }
-            switch observed {
-            case .failure(let error) where !Task.isCancelled: selection = (identity, selection.flatMap { held in held.store == identity ? held.catalog : nil }, error)
-            case .success, .failure: break
+        let selection = document.map { document in Selection(store: ObjectIdentifier(store), document: document) }
+        let shown = applied.flatMap { $0.selection == selection ? $0 : nil }
+        return content.modifier(ThemeDocumentModifier(document: shown?.theme)).onChange(of: shown?.failure?.reason) {
+            switch shown?.failure {
+            case let failure?: onFailure?(failure)
+            case nil: ()
+            }
+        }.task(id: selection) {
+            switch selection {
+            case let selection?: await follow(selection)
+            case nil: applied = nil
             }
         }
+    }
+
+    private func follow(_ selection: Selection) async {
+        let ended = await Result { () async throws(InterfaceError) in
+            try await store.updates().forEach { catalog in receive(catalog.resolutions[selection.document] ?? .failure(.staleDocument(selection.document)), for: selection) }
+        }
+        switch ended {
+        case .success: ()
+        case .failure(let error): receive(.failure(error), for: selection)
+        }
+    }
+
+    private func receive(_ outcome: Result<ThemeDocument.Resolved, InterfaceError>, for selection: Selection) {
+        let held = applied.flatMap { $0.selection == selection ? $0.theme : nil }
+        applied = Task.isCancelled ? applied : (selection, outcome[case: \.success] ?? held, outcome[case: \.failure])
     }
 }
 

@@ -1,12 +1,17 @@
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
+internal import EffectsLayout
 internal import Fixtures
+internal import Imaging
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
+internal import Vector
 
 @testable internal import Effects
 
@@ -24,7 +29,64 @@ private let copying = """
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectLibraryTests {
-    @Test func everyFunctionAnEffectDrawsWithCompilesForViewsAndTextures() async {
+    @Test(.gpu) func aLayerOutlineBecomesAPageHeightOnTheLibrariesThatPreparedIt() async throws {
+        let device = try GPU.current.device
+        let renderer = try Renderer(device: device)
+        let ring = renderer.offscreen
+        let effects = try renderer.pipelineLibrary(bundle: EffectLibrary.bundle)
+        let imaging = try renderer.pipelineLibrary(bundle: .imaging)
+        let vector = try renderer.pipelineLibrary(bundle: VectorScene.shaders)
+        let source = try device.texture(.rgba16, 32, 16) { x, _ in x < 16 ? .zero : SIMD4<Float16>(0, 0, 0, 1) }
+        let picture = try device.output(.rgba16, source.width, source.height)
+        let heights = try device.output(.rgba16, source.width, source.height)
+        let frame = EffectFrame(covering: picture, context: EffectContext(destination: .sRGB))
+        let body = LayerBody(
+            outline: .content, surface: nil,
+            styles: [.shadow(.light(SIMD4(0, 0, 0, 1)), radius: 4, offset: CGSize(width: -4, height: 0), opacity: 1), .stroke(RegionLine(thickness: 2), color: .light(SIMD4(1, 1, 1, 1)))])
+        let layer = unsafe Pass.Plan(
+            effect_layer_plan, reading: [effect_layer_role.layer: .texture(source)], writing: [effect_layer_role.picture: .texture(picture)], library: EffectLibrary.planLibrary
+        ) { arena in
+            unsafe effect_layer_drawing(
+                layer: body.lowered(in: frame, storing: picture.pixelFormat, by: arena).layer, finish: nil, margin: frame.margin,
+                size: packed_float2(x: Float(frame.bounds.width), y: Float(frame.bounds.height)), encoding: frame.context.destination.displayEncoding, reads: UInt32(frame.reads()), across: .clamp,
+                down: .clamp)
+        }
+        let relief = ComputeRequest("vector_page_heights")
+        let passes = [Pass.plan(layer), Pass(relief, bindings: Pass.bindings([heights, picture]), library: EffectLibrary.planLibrary)]
+        try await renderer.prepare(passes, on: ring)
+        let distance = ComputeRequest("imaging_distance_field", constants: [Int(imaging_distance_constant_antialiased): .bool(true), Int(imaging_distance_constant_covered): .bool(false)])
+        let owners = [
+            (effects, ComputeRequest("effect_layer_styles")), (imaging, ComputeRequest("imaging_present_convert")), (imaging, ComputeRequest("imaging_downsample")), (imaging, distance),
+            (vector, relief)
+        ]
+        let prepared = try owners.map { library, request in (request, try library.prepared(request)) }
+        let draw = Pass.recorded("Layer outline", filling: heights) { graph throws(RenderingError) in
+            let owner = try graph.renderer
+            #expect(owner === renderer)
+            try graph.encode(passes, using: imaging)
+            let current = try prepared.map { request, _ throws(RenderingError) -> any MTLComputePipelineState in
+                try EffectLibrary.computePipeline(request.function, renderer: owner, constants: request.constants)
+            }
+            #expect(zip(current, prepared).allSatisfy { current, prepared in current === prepared.1 })
+        }
+        switch try renderer.trySubmit([draw], on: ring, bundle: VectorScene.shaders) {
+        case .submitted(let ticket): _ = try await ticket.completion()
+        case .skipped, .mustWait:
+            Issue.record("The prepared drawing could not be submitted immediately on its unused ring")
+            return
+        }
+        let ink = try picture.raster(.rgba16)
+        let page = try heights.raster(.rgba16)
+        #expect(ink[0, 8].w < 0.01)
+        #expect(ink[11, 8].w > ink[0, 8].w)
+        #expect(ink[12, 8].w > ink[11, 8].w)
+        #expect(ink[15, 8].x > 0.95)
+        #expect(ink[24, 8].w == 1)
+        #expect(abs(page[15, 8].x - 16) < 0.05)
+        #expect(abs(page[24, 8].x) < 0.01)
+    }
+
+    @Test(.gpu) func everyFunctionAnEffectDrawsWithCompilesForViewsAndTextures() async {
         await #expect(processExitsWith: .success) {
             try await GPU.withoutShaderValidation { gpu in
                 let device = gpu.device
@@ -49,6 +111,22 @@ struct EffectLibraryTests {
                 try await Renderer.shared(for: device).flushPipelineArchive()
             }
         }
+    }
+
+    @Test(.gpu) func preparingNamesEachPassThatCannotDrawInTheOrderOfTheChain() async {
+        let missing = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "effect_missing_view"), arguments: [])
+        let failures = await EffectLibrary.prewarm(passes: [.disabled, .unsupported(.samplingExtent), .gaussianBlur(radius: 4), .awaitingField("grain"), .color(missing)])
+        expectNoDifference(failures.prefix(2), [.samplingExtent, .unmet(.measuredField("grain"))])
+        expectNoDifference(failures.count, 3)
+    }
+
+    @Test func aPreparationStoppedBeforeItsEndSaysSo() async {
+        let failures = await withTaskGroup(of: [RenderingError].self) { group in
+            group.cancelAll()
+            group.addTask { await EffectLibrary.prewarm(passes: [.disabled]) }
+            return await group.next()
+        }
+        expectNoDifference(failures, [.cancelled])
     }
 
     @Test(.gpu) func aKernelWithAnOptionalOutputCoversTheOneItGetsAndRefusesATextureNamedTwice() async throws {

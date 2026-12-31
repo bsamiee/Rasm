@@ -4,12 +4,14 @@ internal import CoreVideo
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
+internal import Host
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
-internal import Rendering
 internal import Synchronization
 internal import TestSupport
 internal import Testing
+
+@testable internal import Rendering
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -40,6 +42,40 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
     private static let frames: [(OSType, [MTLPixelFormat], [Int])] = [
         (kCVPixelFormatType_32BGRA, [.bgra8Unorm], [16]), (kCVPixelFormatType_64RGBAHalf, [.rgba16Float], [16]), (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [.r8Unorm, .rg8Unorm], [16, 8])
     ]
+
+    // --- [OWNERS]
+
+    @Test func queuesMadeDirectlyOwnTheirContextAndCommandsEvenOverOneRing() throws {
+        let other = try ImagingQueue(ring: queue.ring)
+        #expect(other.ciContext !== queue.ciContext)
+        #expect(other.commandQueue !== queue.commandQueue)
+    }
+
+    @Test func queuesOfOneRendererShareTheContextOfTheirSpaceAndPrecision() throws {
+        let renderer = try Renderer(device: queue.device)
+        let shared = try renderer.imageContext()
+        let contracts = [PixelContract.sdr, .edr, PixelContract(prefersDisplayP3: false), PixelContract(isDeep: true)]
+        let same = try contracts.map { contract in
+            let asked = try renderer.imageContext(color: contract)
+            return [asked.ciContext === shared.ciContext, asked.commandQueue === shared.commandQueue]
+        }
+        expectNoDifference(same, [[true, true], [true, true], [false, false], [false, false]])
+    }
+
+    @Test func criticalPressureEmptiesTheRingOfItsQueueAlone() async throws {
+        let other = try ImagingQueue(device: queue.device, depth: .double)
+        weak var own: (any MTLBuffer)?
+        weak var beside: (any MTLBuffer)?
+        _ = try await queue.ring.submit { graph throws(RenderingError) in own = try graph.buffer(of: UInt8.self, count: 64) }.completion()
+        _ = try await other.ring.submit { graph throws(RenderingError) in beside = try graph.buffer(of: UInt8.self, count: 64) }.completion()
+        try await queue.ring.waitForRetirement()
+        try await other.ring.waitForRetirement()
+        queue.applyMemoryPressure(.warning)
+        #expect(own != nil)
+        queue.applyMemoryPressure(.critical)
+        #expect(own == nil)
+        #expect(beside != nil)
+    }
 
     // --- [ORDER]
 
@@ -82,17 +118,17 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         let bottom = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 4))
         let picture = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 4, width: 8, height: 4)).composited(over: bottom)
         let pyramid = try await queue.pyramid(of: RasterRevision(picture), levels: 3)
-        let pixels = try await self.pixels(of: #require(pyramid.last))
-        #expect(pixels[0, 0].x < 0.3)
-        #expect(pixels[0, 1].x > 0.7)
+        let pixels = try await self.pixels(of: #require(pyramid.levels.last))
+        let (dark, light) = (SIMD4<Float16>(0, 0, 0, 1), SIMD4<Float16>(repeating: 1))
+        expectNoDifference([pixels[0, 0].snapped(to: dark, within: 0.002), pixels[1, 1].snapped(to: light, within: 0.002)], [dark, light])
     }
 
     @Test func aPyramidEndsAtOnePixelAndFadesNoEdge() async throws {
         let picture = CIImage(color: .white).cropped(to: CGRect(x: 3, y: 5, width: 11, height: 5))
         let pyramid = try await queue.pyramid(of: RasterRevision(picture))
-        expectNoDifference(pyramid.map { level in SIMD2(level.width, level.height) }, [SIMD2(11, 5), SIMD2(5, 2), SIMD2(2, 1), SIMD2(1, 1)])
+        expectNoDifference(pyramid.levels.map { level in SIMD2(level.width, level.height) }, [SIMD2(11, 5), SIMD2(5, 2), SIMD2(2, 1), SIMD2(1, 1)])
         let white = SIMD4<Float16>(repeating: 1)
-        let pixels = try await self.pixels(of: #require(pyramid.last))
+        let pixels = try await self.pixels(of: #require(pyramid.levels.last))
         expectNoDifference(pixels[0, 0].snapped(to: white, within: 0.002), white)
     }
 

@@ -246,7 +246,7 @@ public sealed unsafe class MaterialStep {
         => _design.Retained(() => _controls.Filter(held => Counted(_design.Fields, held.Control.field).Exists(step => fields(step.Key))).Choose(held => Path(held.Control)).Distinct().Strict());
 
     private Option<string> Path(field_control control) {
-        int size = (int)control.lanes * control.scalar.Size;
+        int size = control.lanes * control.scalar.Size;
         return control.rows switch {
             0u => Listing.Place(Stage, (int)control.offset, size).Map(static place => place.Path),
             var list => from rows in Listing.Place(Stage, (int)list - 1, sizeof(field_knot_rows))
@@ -297,7 +297,7 @@ public sealed unsafe class MaterialStep {
         field_knot_rows rows = *(field_knot_rows*)(start + list.Offset);
         int entry = list.Entry.IfNone(0);
         nint first = (nint)rows.first;
-        return Listing.Inside(list.Parameter).Filter(_ => (uint)entry < rows.count).Map(row => first + (nint)entry * row.Size);
+        return Listing.Inside(list.Parameter).Filter(_ => entry >= 0 && entry < rows.count).Map(row => first + (nint)entry * row.Size);
     }
 
     private Option<int> Entered(nint record, MaterialPlace list)

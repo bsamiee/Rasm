@@ -18,6 +18,7 @@ namespace Rasm.Materials.Interchange;
 
 public sealed record MaterialX : MaterialFormat {
     public TextureSet Textures { get; init; } = TextureSet.OpenPbr;
+    internal bool IncludeOcclusion { get; init; } = true;
 
     public override string Name => "MaterialX";
 
@@ -41,7 +42,7 @@ public sealed record MaterialX : MaterialFormat {
             IO.liftAsync(env => document.Graph.SaveAsync(stream, SaveOptions.None, env.Token).ToUnit()))))));
 
     public Fin<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> Document(MaterialMaps maps, string stem)
-        => Composed(maps, stem).Map(static composition => (composition.Document, composition.Images));
+        => Composed(maps, stem).Map(composition => composition.Document(IncludeOcclusion));
 
     private Fin<Composition> Composed(MaterialMaps maps, string stem)
         => from valid in Textures.Validated
@@ -132,18 +133,21 @@ public sealed record MaterialX : MaterialFormat {
             _pictures = textures.Textures.Filter(file => file.Channels.Exists(Varies)).Map((file, index) => {
                 string name = string.Create(CultureInfo.InvariantCulture, $"image_{index}");
                 string type = (file.Channels.Count, file.Color) switch {
-                    (1, _) => "float",
-                    (var size, var color) => string.Create(CultureInfo.InvariantCulture, $"{(color ? "color" : "vector")}{size}"),
+                    (4, true) => "color4",
+                    (_, true) => "color3",
+                    (1, false) => "float",
+                    (var size, false) => string.Create(CultureInfo.InvariantCulture, $"vector{size}"),
                 };
                 Seq<LevelRange> ranges = Ranges(file);
-                return new Picture(file, ranges, file.Packed(maps, file.Channels.Bind(lane => Sources(lane.Stored.Property)).Distinct().Strict(), folding.Folded, ranges), name, type, Opened(name, type, file, chart));
+                PackedPicture packed = file.Packed(maps, file.Channels.Bind(lane => Sources(lane.Stored.Property)).Distinct().Strict(), folding.Folded, ranges, static _ => true);
+                return new Picture(file, ranges, packed, name, type, Opened(name, type, file, chart));
             }).Strict();
-            _signals = _pictures.Bind(static picture => picture.File.Channels.Map((lane, index) => (lane.Address, Signal: new Signal(picture, index))))
-                .DistinctBy(static row => row.Address).ToFrozenDictionary(static row => row.Address, static row => row.Signal);
+            _signals = TextureFile.Winners(_pictures.Map(static picture => (picture, picture.File, true))).OrderBy(static row => row.Lane.Channel.Derived)
+                .DistinctBy(static row => row.Lane.Address).ToFrozenDictionary(static row => row.Lane.Address, static row => new Signal(row.Source, row.Index));
         }
 
         internal static Composition Of(MaterialMaps maps, TextureSet textures, string stem) {
-            bool merged = textures.Has(MaterialProperty.Color);
+            bool merged = textures.SharesColor;
             bool parts = !merged && (!maps.Varies(MaterialProperty.Conductor) || textures.Has(MaterialProperty.Conductor));
             bool tinted = !textures.Joins && maps.Matters(MaterialProperty.Haze) && maps.Meets(FidelityCondition.Tinted, MaterialProperty.Haze);
             bool strength = textures.States(MaterialProperty.Emission, 3);
@@ -166,7 +170,7 @@ public sealed record MaterialX : MaterialFormat {
             MaterialProperty.Conductor or MaterialProperty.EdgeTint or MaterialProperty.ConductorWeight when !_folding.Split => false,
             MaterialProperty.Fluorescence or MaterialProperty.FluorescenceBand or MaterialProperty.HazeWithin => false,
             _ when _folding.Joined && property.Owner is MaterialProperty.Haze => false,
-            MaterialProperty.Height or MaterialProperty.CoatHeight => property == Displaced && (_maps.Varies(property) || _maps.Reaches(property)),
+            MaterialProperty.Height or MaterialProperty.CoatHeight => property == Displaced && (Range(property).Varies(0) || Range(property).Most.X is not 0f),
             MaterialProperty.GeometryNormal or MaterialProperty.GeometryCoatNormal => property.Sources.Exists(_maps.Matters),
             _ => _maps.Matters(property, Range(property)) || (property is MaterialProperty.Base && (_maps.States(property) || _ranges.ContainsKey(property))),
         };
@@ -184,12 +188,14 @@ public sealed record MaterialX : MaterialFormat {
                 _ => _pictures.Exists(picture => picture.Packed.Sources.Exists(source => source == (property is MaterialProperty.Height ? Displaced : property))),
             };
 
-        private Seq<LevelRange> Ranges(TextureFile file) => file.Channels.Map((lane, index) => {
+        private Seq<LevelRange> Ranges(TextureFile file) => file.Ranges(lane => {
             LaneRange range = Range(lane.Stored.Property);
-            Seq<int> peers = file.Channels.Filter(peer => peer.Property == lane.Property).Map(static peer => peer.Stored.Index).Strict();
+            Seq<int> peers = file.Channels.Filter(peer => peer.Property == lane.Property && (!lane.Channel.Color || (peer.Index < 3) == (lane.Index < 3)))
+                .Map(static peer => peer.Stored.Index).Strict();
             (float least, float most) = (peers.Map(peer => range.Least[peer]).Min(float.PositiveInfinity), peers.Map(peer => range.Most[peer]).Max(float.NegativeInfinity));
-            return file.Color && index < 3 ? new LevelRange(0f, float.Max(1f, most)) : lane.Limits(color: false).IfNone(() => new LevelRange(peers.Count > 1 && least >= 0f ? 0f : least, most));
-        }).Strict();
+            return lane.Channel.Color && lane.Index < 3 ? new LevelRange(0f, float.Max(1f, most))
+                : lane.Limits.IfNone(() => new LevelRange(peers.Count > 1 && least >= 0f ? 0f : least, most));
+        });
 
         private MaterialExpression Opened(string name, string type, TextureFile file, Option<MaterialExpression> chart) {
             MaterialExpression location = file.Color ? Value(PackedPicture.FileName(_stem, file.Suffix)).Encoded("srgb_texture") : Value(PackedPicture.FileName(_stem, file.Suffix));
@@ -210,7 +216,7 @@ public sealed record MaterialX : MaterialFormat {
 
         private static MaterialExpression Component(Signal signal) {
             string name = string.Create(CultureInfo.InvariantCulture, $"{signal.Picture.Name}_{signal.Component}");
-            MaterialExpression held = signal.Picture.File.Channels.Count is 1 ? signal.Picture.Source
+            MaterialExpression held = signal.Picture.Type is "float" ? signal.Picture.Source
                 : Apply($"ND_extract_{signal.Picture.Type}", name, signal.Picture.Source, Value(signal.Component));
             return signal.Lane.Inverted ? Apply("ND_invert_float", $"{name}_flip", held) : held;
         }
@@ -231,9 +237,9 @@ public sealed record MaterialX : MaterialFormat {
             => from first in Found(property)
                let picture = first.Picture
                let type = IsNormal(property) ? "vector3" : "color3"
-               where first.Component is 0 && picture.File.Channels.Count >= 3 && (first.Range.Low is 0f || IsNormal(property))
-                   && Enumerable.Range(0, 3).Select(index => new Signal(picture, index)).Select((signal, index) => (Signal: signal, Index: index)).All(row =>
-                       row.Signal.Lane.Address == (int)property + row.Index && !row.Signal.Lane.Inverted && row.Signal.Range == first.Range)
+               where first.Component is 0 && picture.File.Channels.Count >= 3 && (IsNormal(property) ? first.Range is { Low: -1f, High: 1f } : first.Range.Low is 0f)
+                   && Enumerable.Range(0, 3).All(index => Found(property, index).Exists(signal =>
+                       ReferenceEquals(signal.Picture, picture) && signal.Component == index && !signal.Lane.Inverted && signal.Range == first.Range))
                select (string.Equals(picture.Type, type, StringComparison.Ordinal) ? picture.Source : Apply($"ND_convert_{picture.Type}_{type}", $"{picture.Name}_rgb", picture.Source), first.Range.High);
 
         private Option<MaterialExpression> Triple(MaterialProperty property) {
@@ -287,53 +293,51 @@ public sealed record MaterialX : MaterialFormat {
                 _ => Apply("ND_mix_surfaceshader", name, branch(true), branch(false), amount.IfNone(static () => Value(0f))),
             };
 
-        internal XDocument Document {
-            get {
-                Seq<(string Port, MaterialExpression Value)> common = [
-                    .. toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Property is not (MaterialProperty.GeometryThinWalled or MaterialProperty.SubsurfaceRadius))
-                        .Bind(channel => channel.Inputs.Map((name, index) => Given(name, index is 0 && channel.Lanes >= 3 ? Triple(channel.Property)
-                            : Scalar(channel.Property, index * 3).Map(value => channel.Unit is parameter_unit.meter ? value.Distance() : value))).Flatten()),
-                    .. Given("transmission_scatter", Triple(MaterialProperty.Scattering)),
-                    .. (Found(MaterialProperty.Dispersion).Map(static signal => (Scale: Component(signal), Most: signal.Range.High))
-                        || Constant(MaterialProperty.Dispersion).Filter(static amount => amount > 0f).Map(static amount => (Scale: Value(1f), Most: amount)))
-                        .Map(static spread => Seq(("transmission_dispersion_scale", spread.Scale), ("transmission_dispersion_abbe_number", Value(1f / spread.Most)))).ToSeq().Flatten(),
-                    .. Radius, .. Direction(MaterialProperty.CoatAnisotropy, "coat"),
-                ];
-                Option<MaterialExpression> tint = Triple(MaterialProperty.Haze).Filter(static color => color.Constant.Map(static value => value.AsVector3()) != Some(Vector3.One));
-                MaterialExpression surface = Mix("highlight", Scalar(MaterialProperty.Haze, 3), broad => {
-                    string lobe = broad ? "haze" : "core";
-                    Seq<(string Port, MaterialExpression Value)> highlight = broad ? [
-                        .. Given("specular_roughness", Scalar(MaterialProperty.HazeRoughness)), .. Direction(MaterialProperty.HazeAnisotropy, lobe),
-                        .. Given("specular_color", tint.Map(color => Tinted("specular", Triple(MaterialProperty.Specular), color))),
-                    ] : Direction(MaterialProperty.Anisotropy, lobe);
-                    return Mix($"{lobe}_material", Scalar(MaterialProperty.Conductor, 3), metal => {
-                        string layer = $"{lobe}_{(metal ? "metal" : "body")}";
-                        Seq<(string Port, MaterialExpression Value)> substrate = (_folding.Split, metal) switch {
-                            (false, _) => [],
-                            (true, false) => [("base_metalness", Value(0f))],
-                            (true, true) => [
-                                ("base_metalness", Value(1f)), ("base_weight", Value(1f)), .. Given("base_color", broad
-                                    ? tint.Map(color => Tinted("conductor", Triple(MaterialProperty.Conductor), color)) || Triple(MaterialProperty.Conductor) : Triple(MaterialProperty.Conductor)),
-                                ("specular_weight", Scalar(MaterialProperty.ConductorWeight).IfNone(static () => Value(1f))),
-                                ("specular_color", Triple(MaterialProperty.EdgeTint).IfNone(static () => Value(Vector3.One))),
-                            ],
-                        };
-                        return Mix(layer, Scalar(MaterialProperty.GeometryThinWalled), thin => Named(Surface, $"{layer}_{(thin ? "sheet" : "solid")}",
-                            (common + highlight + substrate).Add(("geometry_thin_walled", Value(thin))).Filter(static row => !row.Value.IsDefault(Surface, row.Port)).Strict()));
-                    });
+        internal (XDocument Graph, Seq<(string Name, BlobSource Source)> Images) Document(bool includeOcclusion) {
+            Seq<(string Port, MaterialExpression Value)> common = [
+                .. toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Property is not (MaterialProperty.GeometryThinWalled or MaterialProperty.SubsurfaceRadius))
+                    .Bind(channel => channel.Inputs.Map((name, index) => Given(name, index is 0 && channel.Lanes >= 3 ? Triple(channel.Property)
+                        : Scalar(channel.Property, index * 3).Map(value => channel.Unit is parameter_unit.meter ? value.Distance() : value))).Flatten()),
+                .. Given("transmission_scatter", Triple(MaterialProperty.Scattering)),
+                .. (Found(MaterialProperty.Dispersion).Map(static signal => (Scale: Component(signal), Most: signal.Range.High))
+                    || Constant(MaterialProperty.Dispersion).Filter(static amount => amount > 0f).Map(static amount => (Scale: Value(1f), Most: amount)))
+                    .Map(static spread => Seq(("transmission_dispersion_scale", spread.Scale), ("transmission_dispersion_abbe_number", Value(1f / spread.Most)))).ToSeq().Flatten(),
+                .. Radius, .. Direction(MaterialProperty.CoatAnisotropy, "coat"),
+            ];
+            Option<MaterialExpression> tint = Triple(MaterialProperty.Haze).Filter(static color => color.Constant.Map(static value => value.AsVector3()) != Some(Vector3.One));
+            MaterialExpression surface = Mix("highlight", Scalar(MaterialProperty.Haze, 3), broad => {
+                string lobe = broad ? "haze" : "core";
+                Seq<(string Port, MaterialExpression Value)> highlight = broad ? [
+                    .. Given("specular_roughness", Scalar(MaterialProperty.HazeRoughness)), .. Direction(MaterialProperty.HazeAnisotropy, lobe),
+                    .. Given("specular_color", tint.Map(color => Tinted("specular", Triple(MaterialProperty.Specular), color))),
+                ] : Direction(MaterialProperty.Anisotropy, lobe);
+                return Mix($"{lobe}_material", Scalar(MaterialProperty.Conductor, 3), metal => {
+                    string layer = $"{lobe}_{(metal ? "metal" : "body")}";
+                    Seq<(string Port, MaterialExpression Value)> substrate = (_folding.Split, metal) switch {
+                        (false, _) => [],
+                        (true, false) => [("base_metalness", Value(0f))],
+                        (true, true) => [
+                            ("base_metalness", Value(1f)), ("base_weight", Value(1f)), .. Given("base_color", broad
+                                ? tint.Map(color => Tinted("conductor", Triple(MaterialProperty.Conductor), color)) || Triple(MaterialProperty.Conductor) : Triple(MaterialProperty.Conductor)),
+                            ("specular_weight", Scalar(MaterialProperty.ConductorWeight).IfNone(static () => Value(1f))),
+                            ("specular_color", Triple(MaterialProperty.EdgeTint).IfNone(static () => Value(Vector3.One))),
+                        ],
+                    };
+                    return Mix(layer, Scalar(MaterialProperty.GeometryThinWalled), thin => Named(Surface, $"{layer}_{(thin ? "sheet" : "solid")}",
+                        (common + highlight + substrate).Add(("geometry_thin_walled", Value(thin))).Filter(static row => !row.Value.IsDefault(Surface, row.Port)).Strict()));
                 });
-                string identifier = string.Concat(_stem.Select(static value => char.IsAsciiLetterOrDigit(value) ? value : '_'));
-                return Named("ND_surfacematerial", $"material_{identifier}", [
-                    ("surfaceshader", surface),
-                    .. Given("displacementshader", Scalar(Displaced).Map(static height => Apply("ND_displacement_float", "relief", height.Distance()))),
-                ]).Document(_pictures.Map(static picture => picture.Source), Scalar(MaterialProperty.Visibility), FidelityTable.OpenPbr.Statement(_maps, finish: false));
-            }
+            });
+            string identifier = string.Concat(_stem.Select(static value => char.IsAsciiLetterOrDigit(value) ? value : '_'));
+            XDocument graph = Named("ND_surfacematerial", $"material_{identifier}", [
+                ("surfaceshader", surface),
+                .. Given("displacementshader", Scalar(Displaced).Map(static height => Apply("ND_displacement_float", "relief", height.Distance()))),
+            ]).Document(includeOcclusion ? Scalar(MaterialProperty.Visibility) : None, FidelityTable.OpenPbr.Statement(_maps, finish: false));
+            FrozenSet<string> images = graph.Root!.Elements().Where(static node => node.Name.LocalName is "image" or "tiledimage").Select(MaterialExpression.Name).ToFrozenSet(StringComparer.Ordinal);
+            return (graph, _pictures.Filter(picture => images.Contains(picture.Name))
+                .Map(picture => (PackedPicture.FileName(_stem, picture.File.Suffix), (BlobSource)new BlobSource.Writer(picture.Packed.Write))).Strict());
         }
 
         private static MaterialExpression Tinted(string name, Option<MaterialExpression> own, MaterialExpression tint)
             => own.Match(Some: held => Apply("ND_multiply_color3", $"haze_{name}", held, tint), None: () => tint);
-
-        internal Seq<(string Name, BlobSource Source)> Images
-            => _pictures.Map(picture => (PackedPicture.FileName(_stem, picture.File.Suffix), (BlobSource)new BlobSource.Writer(picture.Packed.Write))).Strict();
     }
 }

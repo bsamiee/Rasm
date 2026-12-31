@@ -1,7 +1,7 @@
 """The light reflected and given off by a material in a known mixture of lamps."""
 
 from collections.abc import Callable
-from functools import cache, reduce
+from functools import reduce
 
 import msgspec
 import numpy
@@ -9,7 +9,7 @@ import numpy
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
-from rasm.textures.materials.library import LampResponse, MaterialLibrary
+from rasm.textures.materials.library import packaged_library
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR
 
@@ -41,7 +41,7 @@ class Illumination(msgspec.Struct, frozen=True):
         light = numpy.array([numpy.sum(group, axis=0) for group in lamps.values()], numpy.float32)
         total = light.sum(axis=0)
         weights = light / numpy.where(total > 0.0, total, 1.0)
-        read = self.response or _response()
+        read = self.response or unwrap(packaged_library()).lamp_response
 
         def seen(temperature: float, weight: Plane, /) -> tuple[Plane, Plane]:
             gains, colors = read(temperature, bodies)
@@ -73,12 +73,3 @@ class Illumination(msgspec.Struct, frozen=True):
             "base_color": reflected(maps.returned),
             **({"subsurface_color": reflected(surface.terms["subsurface_color"])} if "subsurface_color" in surface.terms else {}),
         }
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@cache
-def _response() -> LampResponse:
-    """Opens the native library beside the installed listing for a bake read back from files."""
-    return unwrap(MaterialLibrary.open()).lamp_response

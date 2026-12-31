@@ -15,19 +15,14 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
         case toggle(NSAccessibility.Attribute)
         case button(NSAccessibility.Attribute)
 
-        func perform(on window: AXUIElement) throws(AccessibilityError) {
+        func perform(on window: AXUIElement, through worker: ProcessRequests) throws(AccessibilityError) {
             switch self {
             case .attribute(let attribute, let enabled): try window.set(attribute, to: .bool(value: enabled))
-            case .toggle(let attribute):
-                switch try window.value(attribute)?.requiredFlag() {
-                case let enabled?: try window.set(attribute, to: .bool(value: !enabled))
-                case nil: throw .absent
-                }
+            case .toggle(let attribute): try window.set(attribute, to: .bool(value: !window.value(attribute).required(or: .absent).flag.required()))
             case .button(let attribute):
-                switch try window.element(attribute) {
-                case let button?: try button.perform(.press)
-                case nil: throw .absent
-                }
+                let button = try window.element(attribute).required(or: .absent)
+                try button.requireReceiver(worker.pid)
+                try button.perform(.press)
             }
         }
     }
@@ -62,65 +57,44 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
 
     func perform(on element: AXUIElement, windowID: CGWindowID?, through worker: ProcessRequests, menuDepth: Int) throws(AccessibilityError) {
         let route = route
-        do throws(AccessibilityError) {
+        do throws(AccessibilityError) { try route.direct.required(or: .absent).perform(on: element, through: worker) } catch where error.isAbsent && error.cause != .missing {
+            let application = windowID.map { _ in worker.application } ?? element
+            let bar = try application.element(.menuBar).required(or: .absent)
+            let item = try menuItem(NSStringFromSelector(route.selector), under: [bar], visited: [bar], depth: menuDepth, through: worker)
             switch route.direct {
-            case let direct?:
-                try direct.perform(on: element)
-                return
-            case nil: break
+            case .attribute(.fullScreen, let requested)? where try element.value(.fullScreen).required(or: .absent).flag.required() == requested: return
+            default:
+                let focused = try windowID.map { _ throws(AccessibilityError) in try application.element(.focusedWindow)?.associatedWindow(for: worker.pid) }.flatMap(\.self)
+                try AccessibilityError.require(self == .minimizeAll ? windowID == nil : focused == windowID && windowID != nil, .absent)
+                try item.requireReceiver(worker.pid)
+                try item.perform(.press)
             }
-        } catch where error.isAbsent && error.cause != .missing {}
-        let application = windowID.map { _ in worker.application } ?? element
-        let roots: OrderedSet<AXUIElement> =
-            switch try application.element(.menuBar) {
-            case let bar?: [bar]
-            case nil: throw AccessibilityError.absent
-            }
-        let item = try menuItem(NSStringFromSelector(route.selector), under: roots, visited: roots, depth: menuDepth, through: worker)
-        switch route.direct {
-        case .attribute(.fullScreen, let requested)?:
-            switch try element.value(.fullScreen)?.requiredFlag() {
-            case requested?: return
-            case nil: throw .absent
-            case .some: break
-            }
-        default: break
         }
-        switch (self, windowID) {
-        case (.minimizeAll, nil): break
-        case (_, let id?) where try application.element(.focusedWindow)?.associatedWindow(for: worker.pid) == id: break
-        default: throw .absent
-        }
-        try item.perform(.press)
     }
 
     private func menuItem(
         _ identifier: String, under level: OrderedSet<AXUIElement>, visited: OrderedSet<AXUIElement>, depth: Int, through worker: ProcessRequests
     ) throws(AccessibilityError) -> AXUIElement {
         let read = try worker.visit(level.elements) { node throws(AccessibilityError) in
+            try node.requireReceiver(worker.pid)
             let attributes = try node.attributes([.identifier, .children]).answered()
             return (node, try attributes.value(.identifier)?.text, attributes)
         }
         switch read.first(where: { $0.1 == identifier }) {
         case let match?: return match.0
-        case nil where depth > 0 && !read.isEmpty:
-            let following = try read.map { entry throws(AccessibilityError) in try entry.2.elements(.children) }
-            let children = OrderedSet(following.joined()).subtracting(visited)
+        case nil:
+            let children = OrderedSet(try read.map { entry throws(AccessibilityError) in try entry.2.elements(.children) }.joined()).subtracting(visited)
+            try AccessibilityError.require(!children.isEmpty, .absent)
+            try AccessibilityError.require(depth > 0, .incomplete(.depth))
             return try menuItem(identifier, under: children, visited: visited.union(children), depth: depth - 1, through: worker)
-        case nil: throw .absent
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension AttributeValue<AXElementHandle> {
-    func requiredFlag() throws(AccessibilityError) -> Bool {
-        switch flag {
-        case let enabled?: enabled
-        case nil: throw .malformed
-        }
-    }
+extension AXUIElement {
+    fileprivate func requireReceiver(_ pid: pid_t) throws(AccessibilityError) { try AccessibilityError.require((actualProcess ?? process) == pid, .incomplete(.unavailable)) }
 }
 
 extension ServerConnection {
@@ -140,12 +114,7 @@ extension ServerConnection {
         case .close where try await access.closeButton(of: target).map({ $0.isEnabled == false && $0.isFullScreen }) == true:
             try await send(.exitFullScreen)
             do throws(WindowServerError) {
-                try await verification.confirm(clock: clock) { remaining async throws(WindowServerError) in
-                    switch remaining?() {
-                    case let time? where time <= .zero: return false
-                    case let timeout: return try await access.closeButton(of: target, timeout: timeout)?.isEnabled == true
-                    }
-                }
+                try await verification.confirm(clock: clock) { timeout async throws(WindowServerError) in try await access.closeButton(of: target, timeout: timeout)?.isEnabled == true }
                 try await send(action)
             } catch { throw error.afterSubmission }
         default: try await send(action)
@@ -156,18 +125,17 @@ extension ServerConnection {
 extension WindowAccess {
     fileprivate func closeButton(of target: WindowRecord, timeout: Duration? = nil) async throws(WindowServerError) -> (isEnabled: Bool?, isFullScreen: Bool)? {
         try await perform(pid: target.ownerPID, priority: .medium, timeout: timeout) { [self] () throws(WindowServerError) in
-            switch (try workers?(target.ownerPID), processes) {
-            case (let worker?, let processes?):
-                try WindowServerError.catching {
-                    let state: (isEnabled: Bool?, isFullScreen: Bool)?? = try processes.windows(through: worker).read(target.id) { window throws(AccessibilityError) in
+            let worker = try workers?(target.ownerPID)
+            return try WindowServerError.catching {
+                try worker.flatMap { worker throws(AccessibilityError) in
+                    try processes?.windows(through: worker).read(target.id) { window throws(AccessibilityError) -> (isEnabled: Bool?, isFullScreen: Bool)? in
                         let read = try window.attributes([.fullScreen, .closeButton]).answered()
                         return try read.element(.closeButton).map { button throws(AccessibilityError) in
-                            (isEnabled: try button.value(.enabled)?.requiredFlag(), isFullScreen: try read.value(.fullScreen)?.requiredFlag() == true)
+                            try button.requireReceiver(worker.pid)
+                            return (isEnabled: try button.value(.enabled)?.flag.required(), isFullScreen: try read.value(.fullScreen)?.flag.required() == true)
                         }
-                    }
-                    return state.flatMap(\.self)
+                    }.flatMap(\.self)
                 }
-            case (nil, _), (_, nil): nil
             }
         }
     }

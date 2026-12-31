@@ -1,6 +1,8 @@
 public import CasePaths
+public import Concurrency
 public import CoreGraphics
 public import Encoding
+public import Host
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,10 +30,16 @@ internal import MemberwiseInit
     }
 }
 
-@CasePathable @DomainError public enum DesktopError: Hashable {
+@CasePathable @DomainError public enum DesktopError: CancellableError, Hashable {
     case graphics(Call, GraphicsStatus)
     case size(Call, expected: Int, read: Int)
     case unsupported(Display.Mode, on: Display.ID)
+    indirect case cancellationFailed(DesktopError, GraphicsStatus)
+    case notOnConsole
+    case screenLocked
+    case displayAsleep
+    case host(HostError)
+    case cancelled
 
     public enum Call: String, Equatable, Sendable {
         case activeDisplays = "CGGetActiveDisplayList"

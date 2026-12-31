@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
@@ -21,7 +22,67 @@ private let desk = WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 1_0
     return controller
 }
 
+private final class SheetWindow: NSWindow {
+    private var requests: [(sheet: NSWindow, answer: ((NSApplication.ModalResponse) -> Void)?)] = []
+
+    override var sheets: [NSWindow] { requests.map(\.sheet) }
+
+    override func beginSheet(_ sheet: NSWindow, completionHandler answer: ((NSApplication.ModalResponse) -> Void)? = nil) { requests.append((sheet, answer)) }
+
+    override func endSheet(_ sheet: NSWindow, returnCode: NSApplication.ModalResponse) {
+        let ended = requests.filter { request in request.sheet === sheet }
+        requests.removeAll { request in request.sheet === sheet }
+        ended.forEach { request in request.answer?(returnCode) }
+    }
+}
+
+@MainActor @Observable private final class ShownController {
+    var controller: OverlayController
+
+    init(_ controller: OverlayController) { self.controller = controller }
+}
+
+private struct SwappedRoot: View {
+    let shown: ShownController
+
+    var body: some View { WindowRoot(overlays: shown.controller) { Color.clear } }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
+
+@MainActor @Test(.timeLimit(.minutes(1))) func aSheetOfAControllerThatComesBackOutlivesItsFirstMount() async throws {
+    let (first, second) = (OverlayController(), OverlayController())
+    let shown = ShownController(first)
+    let window = SheetWindow(contentRect: CGRect(x: -100_000, y: -100_000, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: SwappedRoot(shown: shown))
+    window.orderBack(nil)
+    defer { window.close() }
+    func isMounted(_ next: OverlayController) async -> Bool {
+        shown.controller = next
+        window.layoutIfNeeded()
+        return await Observations { next.isAttached }.contains(true)
+    }
+    func ask() -> Task<Int?, Never> { Task.immediate { await first.ask("Keep the draft?", answers: [Overlay.Answer("Keep", value: 1)]) } }
+    try #require(await isMounted(first))
+    let abandoned = ask()
+    expectNoDifference(window.sheets.count, 1)
+    try #require(await isMounted(second))
+    #expect(!first.isAttached)
+    try #require(await isMounted(first))
+    let kept = ask()
+    let forgotten = await abandoned.value
+    expectNoDifference(forgotten, nil)
+    let sheet = try #require(window.sheets.first)
+    expectNoDifference(window.sheets.count, 1)
+    window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+    let answer = await kept.value
+    expectNoDifference(answer, 1)
+    try #require(await isMounted(second))
+    first.invalidate()
+    let late = await ask().value
+    expectNoDifference(late, nil)
+}
 
 @MainActor @Test(.timeLimit(.minutes(1))) func presentedContentAnswersItsCaller() async throws {
     let controller = attachedController()
@@ -135,7 +196,7 @@ private let desk = WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 1_0
     let card = controller.present(notice, animated: false) { Text("Saved") }
     controller.place(card.id, at: CGRect(x: 0, y: 0, width: 100, height: 40))
     let (over, below) = (CGPoint(x: 50, y: 20), CGPoint(x: 50, y: 60))
-    expectNoDifference([over, below].map { point in controller.hasCard(at: point, inPanelOf: notice.lane.id) }, [true, false])
+    expectNoDifference([over, below].map { point in controller.hasCard(at: point, inPanel: card.id) }, [true, false])
     expectNoDifference(controller.hasCard(at: over), false)
 }
 
@@ -175,6 +236,13 @@ private let desk = WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 1_0
         (.init(toward: .bottom, distance: 40), CGSize(width: 60, height: 50), .leftToRight, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: -30), .leftToRight, true)
     ] as [(Overlay.Swipe, CGSize, LayoutDirection, Bool)]) func swipeDismissesPastItsDistanceTowardItsEdgeAlone(swipe: Overlay.Swipe, translation: CGSize, direction: LayoutDirection, dismisses: Bool)
 { #expect(swipe.dismisses(at: translation, layoutDirection: direction) == dismisses) }
+
+@Test(
+    arguments: [
+        (.bottom, CGVector(dx: 9, dy: 1), .vertical), (.leading, CGVector(dx: 1, dy: 9), .horizontal), ([.trailing, .bottom], CGVector(dx: 9, dy: 1), .horizontal),
+        ([.trailing, .bottom], CGVector(dx: 1, dy: 9), .vertical)
+    ] as [(Edge.Set, CGVector, Axis)]) func aWheelSwipeFollowsTheWayItSetsOffAmongTheEdgesOffered(edges: Edge.Set, delta: CGVector, axis: Axis)
+{ #expect(Overlay.Swipe(toward: edges).axis(along: delta) == axis) }
 
 @MainActor @Test func openerHearsTheEndOnce() {
     let controller = attachedController()
@@ -318,13 +386,21 @@ private let desk = WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 1_0
 
 @Test func shortScrollsDoNotAddUp() {
     let swipe = Overlay.Swipe(toward: .bottom, distance: 40)
-    let samples = [
-        WheelSample(delta: 30, isPrecise: true, phase: .began, timestamp: 1), WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.05),
-        WheelSample(delta: 25, isPrecise: true, phase: .began, timestamp: 5), WheelSample(delta: 14, isPrecise: true, phase: .changed, timestamp: 5.02),
-        WheelSample(delta: 1, isPrecise: true, phase: .changed, timestamp: 5.04)
-    ]
+    let steps: [(delta: CGFloat, phase: NSEvent.Phase, milliseconds: Int)] = [(30, .began, 1_000), (0, .ended, 1_050), (25, .began, 5_000), (14, .changed, 5_020), (1, .changed, 5_040)]
+    let samples = steps.map { step in WheelSample(delta: step.delta, isPrecise: true, phase: step.phase, timestamp: .milliseconds(step.milliseconds)) }
     let dismissals = samples.reductions((wheel: WheelSequence<CGFloat>.idle, dismisses: false, isConsumed: false)) { step, sample in
-        swipe.receiving(sample, after: step.wheel, layoutDirection: .leftToRight)
+        swipe.receiving(sample, along: .vertical, after: step.wheel, layoutDirection: .leftToRight)
     }.dropFirst().map(\.dismisses)
     expectNoDifference(dismissals, [false, false, false, false, true])
+}
+
+@Test func aScrollOfAnotherWheelLeavesASwipeWhereItIs() {
+    let swipe = Overlay.Swipe(toward: .bottom, distance: 60)
+    let scrolls: [(delta: CGFloat, phase: NSEvent.Phase, milliseconds: Int)] = [(20, .began, 1_000), (40, [], 1_020), (35, .changed, 1_040)]
+    let samples = scrolls.map { scroll in WheelSample(delta: scroll.delta, isPrecise: true, phase: scroll.phase, timestamp: .milliseconds(scroll.milliseconds)) }
+    let steps = samples.reductions((wheel: WheelSequence<CGFloat>.idle, dismisses: false, isConsumed: false)) { step, sample in
+        swipe.receiving(sample, along: .vertical, after: step.wheel, layoutDirection: .leftToRight)
+    }.dropFirst()
+    expectNoDifference(steps.map(\.wheel.pendingPosition), [20, 20, 55])
+    expectNoDifference(steps.map(\.isConsumed), [true, false, true])
 }

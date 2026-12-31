@@ -1,6 +1,5 @@
 public import CasePaths
 public import Concurrency
-internal import CoreServices.AE
 public import Encoding
 public import Files
 public import Foundation
@@ -18,6 +17,7 @@ public import System
     case alreadyRunning
     case multipleInstancesProhibited(running: ProcessInstance)
     case launchTimedOut
+    case terminationTimedOut
     case notRunning
     case refused
     case unsupportedOpenParameters
@@ -67,30 +67,17 @@ public import System
             case (let value as FileError, _, _): .file(value)
             case (let value as ProcessError, _, _): .process(value)
             case (let value as ConstraintError, _, _): .constraint(value)
-            case (_, NSOSStatusErrorDomain, let code?): Self(AppleEventStatus(code, cause: native.userInfo.isEmpty ? nil : native))
             case (_, NSPOSIXErrorDomain, let code?): .system(Errno(rawValue: code))
             default: .foundation(native)
             }
     }
 
-    private init(_ status: AppleEventStatus) {
-        self =
-            switch status.code {
-            case OSStatus(errAEEventNotPermitted), OSStatus(errAEEventWouldRequireUserConsent): .notPermitted(status)
-            case OSStatus(procNotFound), OSStatus(errAETargetAddressNotPermitted): .undelivered(status)
-            case OSStatus(errAEWaitCanceled), OSStatus(errAETimeout), OSStatus(connectionInvalid): .unanswered(status)
-            default: .osa(status)
-            }
+    init(_ error: any Error, status classify: (OSStatus, NSError) -> Self) {
+        let native = error as NSError
+        self = native.domain == NSOSStatusErrorDomain ? Int32(exactly: native.code).map { classify($0, native) } ?? Self(error) : Self(error)
     }
 
-    init(security error: any Error) {
-        let native = error as NSError
-        self =
-            switch (native.domain, Int32(exactly: native.code)) {
-            case (NSOSStatusErrorDomain, let status?): Self(security: status, error: native)
-            default: Self(error)
-            }
-    }
+    init(security error: any Error) { self.init(error) { status, cause in Self(security: status, error: cause) } }
 
     init(security status: OSStatus, error: (any Error)? = nil) {
         self =

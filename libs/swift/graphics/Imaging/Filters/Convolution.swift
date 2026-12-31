@@ -7,20 +7,26 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct ImageCorrelation: Equatable, Sendable {
-    @MemberwiseInit(.public) public struct Filter: Equatable, Sendable {
-        public var size: SIMD2<Int>
-        public var weights: [Float]
-        public var first: SIMD2<Int>? = nil
+    public struct Filter: Equatable, Sendable {
+        public let size: SIMD2<Int>
+        public let weights: [Float]
+        public let first: SIMD2<Int>
+
+        public init(size: SIMD2<Int>, weights: [Float], first: SIMD2<Int>? = nil) throws(RenderingError) {
+            let (most, reach) = (Int(imaging_correlation.tap_limit), Int(Int16.max))
+            let corner = first ?? SIMD2(-(size.x / 2), -(size.y / 2))
+            try RenderingError.require(size.min() > 0 && size.max() <= most && corner.min() >= -reach && corner.max() <= reach && weights.count == size.x * size.y, .parameters)
+            self.init(size, weights, corner)
+        }
+
+        private init(_ size: SIMD2<Int>, _ weights: [Float], _ first: SIMD2<Int>) { (self.size, self.weights, self.first) = (size, weights, first) }
 
         public var transposed: Self {
             let turned = weights.indices.map { at in weights[at % size.y * size.x + at / size.y] }
-            return Self(size: SIMD2(size.y, size.x), weights: turned, first: first.map { corner in SIMD2(corner.y, corner.x) })
+            return Self(SIMD2(size.y, size.x), turned, SIMD2(first.y, first.x))
         }
 
-        fileprivate var record: imaging_correlation_filter {
-            let corner = first ?? SIMD2(-(size.x / 2), -(size.y / 2))
-            return .init(width: UInt32(clamping: size.x), height: UInt32(clamping: size.y), left: Int32(clamping: corner.x), top: Int32(clamping: corner.y))
-        }
+        fileprivate var record: imaging_correlation_filter { .init(width: UInt32(size.x), height: UInt32(size.y), left: Int32(first.x), top: Int32(first.y)) }
     }
 
     public var filters: [Filter]
@@ -33,14 +39,9 @@ public import ShadingLayout
 extension ImageCorrelation {
     public func plan(of picture: any MTLTexture, into answer: any MTLTexture) -> Pass.Plan {
         let (records, weights) = (filters.map(\.record), filters.flatMap(\.weights))
-        return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) {
-            [joining, gain, across, down] request, storage, size, refusal in
-            @unsafe func plan(_ filters: UnsafePointer<imaging_correlation_filter>, _ taps: UnsafePointer<Float>) -> Int {
-                var correlation = unsafe imaging_correlation(
-                    filters: filters, filter_count: records.count, weights: taps, weight_count: weights.count, joining: joining, gain: gain, across: across, down: down)
-                return unsafe imaging_correlation_plan(&correlation, request, storage, size, refusal)
-            }
-            return unsafe plan(records, weights)
+        return unsafe Pass.Plan(imaging_correlation_plan, sampling: [imaging_correlation_role.picture: picture], writing: [.answer: answer]) { [joining, gain, across, down] arena in
+            unsafe imaging_correlation(
+                filters: arena.copy(records), filter_count: records.count, weights: arena.copy(weights), weight_count: weights.count, joining: joining, gain: gain, across: across, down: down)
         }
     }
 }

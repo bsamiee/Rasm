@@ -1,20 +1,11 @@
 internal import CasePathsCore
-internal import CoreFoundation
 internal import CryptoKit
 public import Encoding
+internal import Files
 public import Foundation
 public import LightweightCodeRequirements
 public import Security
 public import System
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-extension SecCSFlags {
-    public static let checkAllArchitectures = Self(rawValue: kSecCSCheckAllArchitectures)
-    public static let checkNestedCode = Self(rawValue: kSecCSCheckNestedCode)
-    public static let strictValidate = Self(rawValue: kSecCSStrictValidate)
-    public static let standardValidation: Self = [.strictValidate, .checkAllArchitectures, .checkNestedCode]
-}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,11 +40,8 @@ public struct CodeSignature: Equatable, Sendable {
         public let values: [String: JSONValue]
 
         public init(values: [String: JSONValue]) { self.values = values }
-
         public func bool(_ key: String) -> Bool? { values[key]?[case: \.bool] }
-
         public func string(_ key: String) -> String? { values[key]?[case: \.string] }
-
         public func strings(_ key: String) -> [String]? { values[key]?[case: \.array]?.compactMap { $0[case: \.string] } }
     }
 
@@ -86,7 +74,7 @@ extension CodeSignature {
     @discardableResult public static func validate(_ file: FilePath, flags: SecCSFlags = .standardValidation) async throws(ApplicationError) -> Self {
         try await blocking { () throws(ApplicationError) in
             let code = try code(at: file)
-            return try Self(validated: code, reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) })
+            return try Self(validated: code, reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) }, flags: flags)
         }
     }
 
@@ -94,76 +82,48 @@ extension CodeSignature {
         try await blocking { () throws(ApplicationError) in try SecStaticCodeCheckValidityWithOnDiskRequirement(code: code(at: file), flags: flags, requirement: requirement).isMatched }
     }
 
-    private static func code(at file: FilePath) throws(ApplicationError) -> SecStaticCode { try copy { unsafe SecStaticCodeCreateWithPath(URL(filePath: file.string) as CFURL, [], $0) } }
+    private static func code(at file: FilePath) throws(ApplicationError) -> SecStaticCode { try copy { unsafe SecStaticCodeCreateWithPath(file.url.resolvingSymlinksInPath() as CFURL, [], $0) } }
 
     // --- [READING]
 
-    init(validated code: SecStaticCode, _ validity: (result: OSStatus, error: CFError?)) throws(ApplicationError) {
-        switch try (validity.result, validity.result == errSecSuccess ? Self(reading: code) : nil) {
-        case (errSecSuccess, let signature?): self = signature
-        case (errSecSuccess, nil): throw .init(security: errSecCSUnsigned)
-        case (let status, _): throw .init(security: status, error: validity.error)
-        }
+    init(validated code: SecStaticCode, _ validity: (result: OSStatus, error: CFError?), flags: SecCSFlags = []) throws(ApplicationError) {
+        try ApplicationError.require(validity.result == errSecSuccess, .init(security: validity.result, error: validity.error))
+        self = try ApplicationError.require(Self(reading: code, flags: flags), or: .init(security: errSecCSUnsigned))
     }
 
-    init?(reading code: SecStaticCode) throws(ApplicationError) {
+    init?(reading code: SecStaticCode, flags: SecCSFlags = []) throws(ApplicationError) {
+        let slots = flags.intersection([.useClassicalSignature, .usePostQuantumSignature])
         let information: CFDictionary = try copy { signing in
-            unsafe SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSContentInformation | kSecCSRequirementInformation), signing)
+            unsafe SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSContentInformation | kSecCSRequirementInformation).union(slots), signing)
         }
-        let location: CFURL = try copy { unsafe SecCodeCopyPath(code, [], $0) }
-        let designated = copied { unsafe SecCodeCopyDesignatedRequirement(code, [], $0) }.value.flatMap { requirement in copied { unsafe SecRequirementCopyString(requirement, [], $0) }.value }
-        let anchor: SecRequirement = try copy { unsafe SecRequirementCreateWithString("anchor apple" as CFString, [], $0) }
-        let directory = SecCSFlags(rawValue: kSecCSDoNotValidateExecutable | kSecCSDoNotValidateResources)
-        try self.init(
-            information as? [String: Any] ?? [:], location: location as URL, designatedRequirement: designated as String?,
-            isApple: SecStaticCodeCheckValidityWithErrors(code, directory, anchor, nil) == errSecSuccess)
+        let fields = try ApplicationError.require(information as? [String: Any], or: .invalidData)
+        switch fields[kSecCodeInfoIdentifier as String] {
+        case .some:
+            let location: CFURL = try copy { unsafe SecCodeCopyPath(code, [], $0) }
+            let designated = copied { unsafe SecCodeCopyDesignatedRequirement(code, [], $0) }.value.flatMap { requirement in copied { unsafe SecRequirementCopyString(requirement, [], $0) }.value }
+            let anchor: SecRequirement = try copy { unsafe SecRequirementCreateWithString("anchor apple" as CFString, [], $0) }
+            let directory = SecCSFlags(rawValue: kSecCSDoNotValidateExecutable | kSecCSDoNotValidateResources)
+            let isApple = SecStaticCodeCheckValidityWithErrors(code, directory, anchor, nil) == errSecSuccess
+            try self.init(fields, location: location as URL, designatedRequirement: designated as String?, isApple: isApple)
+        case nil: return nil
+        }
     }
 
-    init?(_ fields: [String: Any], location: URL, designatedRequirement: String?, isApple: Bool) throws(ApplicationError) {
-        let signature: (identifier: String?, flags: UInt32?, cdHashes: [Data]?, uniqueHash: Data?) = (
-            fields[kSecCodeInfoIdentifier as String] as? String, fields[kSecCodeInfoFlags as String] as? UInt32, fields[kSecCodeInfoCdHashes as String] as? [Data],
-            fields[kSecCodeInfoUnique as String] as? Data
-        )
-        switch signature {
-        case (let identifier?, let flags?, let cdHashes?, let uniqueHash?):
-            try self.init(
-                identifier: identifier, teamIdentifier: fields[kSecCodeInfoTeamIdentifier as String] as? String,
-                bundleIdentifier: (fields[kSecCodeInfoPList as String] as? [String: Any])?[kCFBundleIdentifierKey as String] as? String, location: location,
-                flags: SecCodeSignatureFlags(rawValue: flags), entitlements: Entitlements(fields[kSecCodeInfoEntitlementsDict as String]), cdHashes: cdHashes, uniqueHash: uniqueHash,
-                designatedRequirement: designatedRequirement, certificates: (fields[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []).map(Certificate.init),
-                signed: (fields[kSecCodeInfoTimestamp as String] as? Date).map(SigningDate.certified) ?? (fields[kSecCodeInfoTime as String] as? Date).map(SigningDate.stated), isApple: isApple,
-                notarizationTicket: fields[kSecCodeInfoStapledNotarizationTicket as String] as? Data)
-        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): return nil
-        }
+    init(_ fields: [String: Any], location: URL, designatedRequirement: String?, isApple: Bool) throws(ApplicationError) {
+        func required<Value>(_ key: CFString) throws(ApplicationError) -> Value { try ApplicationError.require(fields[key as String] as? Value, or: .invalidData) }
+        try self.init(
+            identifier: required(kSecCodeInfoIdentifier), teamIdentifier: fields[kSecCodeInfoTeamIdentifier as String] as? String,
+            bundleIdentifier: (fields[kSecCodeInfoPList as String] as? [String: Any])?[kCFBundleIdentifierKey as String] as? String, location: location,
+            flags: SecCodeSignatureFlags(rawValue: required(kSecCodeInfoFlags)), entitlements: Entitlements(fields[kSecCodeInfoEntitlementsDict as String]), cdHashes: required(kSecCodeInfoCdHashes),
+            uniqueHash: required(kSecCodeInfoUnique), designatedRequirement: designatedRequirement,
+            certificates: (fields[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []).map(Certificate.init),
+            signed: (fields[kSecCodeInfoTimestamp as String] as? Date).map(SigningDate.certified) ?? (fields[kSecCodeInfoTime as String] as? Date).map(SigningDate.stated), isApple: isApple,
+            notarizationTicket: fields[kSecCodeInfoStapledNotarizationTicket as String] as? Data)
     }
 }
 
 extension CodeSignature.Entitlements {
-    init(_ dictionary: Any?) throws(ApplicationError) {
-        switch try dictionary.map({ value throws(ApplicationError) in try Self.json(value) }) {
-        case nil: values = [:]
-        case .object(let fields): values = fields
-        case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: throw .invalidData
-        }
-    }
-
-    private static let maximumDepth = 128
-
-    private static func json(_ value: Any, depth: Int = 0) throws(ApplicationError) -> JSONValue {
-        switch value {
-        case _ where depth > maximumDepth: throw .invalidData
-        case is NSNull: .null
-        case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
-        case let number as NSNumber where CFNumberIsFloatType(number): .number(number.doubleValue)
-        case let number as NSNumber: number.compare(NSNumber(value: Int64.max)) == .orderedDescending ? .unsignedInteger(UInt128(number.uint64Value)) : .integer(Int128(number.int64Value))
-        case let text as String: .string(text)
-        case let date as Date: .string(date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
-        case let data as Data: .string(data.base64EncodedString())
-        case let items as [Any]: .array(try items.map { item throws(ApplicationError) in try json(item, depth: depth + 1) })
-        case let fields as [String: Any]: .object(try fields.mapValues { field throws(ApplicationError) in try json(field, depth: depth + 1) })
-        default: throw .invalidData
-        }
-    }
+    init(_ dictionary: Any?) throws(ApplicationError) { values = try ApplicationError.require((try? JSONValue(foundation: dictionary ?? [String: Any]()))?[case: \.object], or: .invalidData) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -171,10 +131,8 @@ extension CodeSignature.Entitlements {
 extension ValidationResult {
     var isMatched: Bool {
         get throws(ApplicationError) {
-            switch signatureIsValid {
-            case true: requirementMatched
-            case false: throw .init(security: failureReason)
-            }
+            try ApplicationError.require(signatureIsValid, .init(security: failureReason))
+            return requirementMatched
         }
     }
 }

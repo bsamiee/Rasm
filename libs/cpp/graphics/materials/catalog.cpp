@@ -12,12 +12,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -81,7 +83,14 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
     const auto kind = case_of<material_parameter_kind>(text_in(row, "kind"));
     const auto scalar = member(row, "scalar") ? case_of<parameter_scalar>(text_in(row, "scalar")) : std::optional{parameter_scalar_float32};
     const auto lanes = static_cast<std::uint32_t>(number_in(row, "lanes"));
+    const auto flags = flags_of(row);
+    const bool combined = is_combined({.flags = flags});
+    const auto splits = [](const glz::generic& choice) static {
+        const auto value = number_in(choice, "value", -1.0);
+        return !(value >= 0.0 && value <= static_cast<double>(std::numeric_limits<std::uint32_t>::max())) || std::is_neq(std::trunc(value) <=> value);
+    };
     const auto build = [&] {
+        const auto [lowest, highest] = finite_range(*scalar);
         const auto bound = [&](std::string_view key, double absent) { return stored(*scalar, number_in(row, key, absent)); };
         const auto least = bound("least", -endless);
         const auto most = bound("most", endless);
@@ -101,8 +110,8 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
             .part = part.empty() ? nullptr : kept(part).c_str(),
             .cases = held.empty() ? nullptr : held.data(),
             .case_count = held.size(),
-            .least = least,
-            .most = most,
+            .least = combined ? std::max(number_in(row, "least", -endless), lowest) : least,
+            .most = combined ? std::min(number_in(row, "most", endless), highest) : most,
             .usual_least = bound("usual_least", least),
             .usual_most = bound("usual_most", most),
             .kind = *kind,
@@ -111,14 +120,21 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
             .offset = static_cast<std::uint32_t>(number_in(row, "offset")),
             .lanes = lanes,
             .count = static_cast<std::uint32_t>(number_in(row, "count")),
-            .flags = flags_of(row),
+            .flags = flags,
             .reserved = 0U,
         };
+    };
+    const auto admitted = [&](const material_parameter& held) {
+        return combined && !combined_limits(held)
+                   ? failure(Cause::invalid, std::format("{}.{} combines the bits {:#x}, and no combination lies within {} to {}", made.name, held.name, combined_mask(held), held.least, held.most))
+                   : std::expected<material_parameter, Failure>{held};
     };
     return !kind || !scalar || lanes > std::tuple_size_v<decltype(Control::lanes)>
                ? failure(
                      Cause::unsupported, std::format("{}.{} is listed as {} of {}, which this library does not read", made.name, text_in(row, "path"), text_in(row, "kind"), text_in(row, "scalar")))
-               : std::expected<material_parameter, Failure>{build()};
+           : combined && std::ranges::any_of(rows_in(row, "cases"), splits)
+               ? failure(Cause::invalid, std::format("{}.{} combines a choice that is no whole number of 32 bits", made.name, text_in(row, "path")))
+               : admitted(build());
 }
 
 auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure> {
@@ -186,6 +202,7 @@ Record_bytes::Record_bytes(const Record_bytes& other)
       pictures{other.pictures},
       controls{other.controls},
       control_lists{other.control_lists},
+      fixed{other.fixed},
       held{other.held},
       held_lists{other.held_lists} {
     linked();
@@ -206,6 +223,8 @@ auto Record_bytes::linked() -> void {
     std::ranges::for_each(pictures, [&](const Picture_slot& slot) { put(at(slot.at).subspan(offsetof(field_picture_slot, path)), slot.path.c_str()); });
     follow(controls, control_lists);
     follow(held, held_lists);
+    const auto answered = [&](const auto& row) { return !std::ranges::contains(fixed, static_cast<std::size_t>(std::get<0>(row))); };
+    varying.assign_range(std::views::enumerate(controls) | std::views::take(fixed.empty() ? 0 : std::ssize(controls)) | std::views::filter(answered) | std::views::values);
 }
 
 auto Record_bytes::list(const Address& place, std::vector<std::byte> bytes) -> std::size_t {
@@ -277,9 +296,14 @@ auto Node::repeats(const Node& earlier) const -> bool {
     const auto direct = [](const Record_bytes& held) static { return held.links.empty() && held.pictures.empty(); };
     const auto bare = [](const Record_bytes& held) static {
         auto data = std::pair{held.record, held.lists};
-        const auto clear = [&](const Address& at, std::size_t offset) { put(std::span{at.list == 0UZ ? data.first : data.second[at.list - 1UZ]}.subspan(at.offset + offset), std::uintptr_t{}); };
-        std::ranges::for_each(held.links, [&](const List_link& link) { clear(link.at, 0UZ); });
-        std::ranges::for_each(held.pictures, [&](const Picture_slot& slot) { clear(slot.at, offsetof(field_picture_slot, path)); });
+        const auto clear = [&](const Address& at, std::size_t offset, const auto& cleared) {
+            put(std::span{at.list == 0UZ ? data.first : data.second[at.list - 1UZ]}.subspan(at.offset + offset), cleared);
+        };
+        std::ranges::for_each(held.links, [&](const List_link& link) { clear(link.at, 0UZ, std::uintptr_t{}); });
+        std::ranges::for_each(held.pictures, [&](const Picture_slot& slot) {
+            clear(slot.at, offsetof(field_picture_slot, path), std::uintptr_t{});
+            clear(slot.at, offsetof(field_picture_slot, form), field_picture_form{});
+        });
         return data;
     };
     const auto& other = earlier.made;

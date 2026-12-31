@@ -1,0 +1,271 @@
+internal import Concurrency
+internal import Darwin
+internal import Encoding
+public import Foundation
+internal import MemberwiseInit
+public import System
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+final class CopyProgress {
+    private let manager: ProgressManager
+    private let elapsed: () -> Duration
+    private let divisor: UInt128
+    private let units: Int
+    private var finished: UInt64 = 0
+    private var current: UInt64 = 0
+
+    init(_ manager: ProgressManager, bytes: UInt64, files: Int, elapsed: @escaping () -> Duration) {
+        let work = max(1, UInt128(bytes) + UInt128(files))
+        let divisor = 1 + ((work - 1) >> (Double.significandBitCount + 1))
+        (self.manager, self.elapsed, self.divisor, units) = (manager, elapsed, divisor, Int(1 + (work - 1) / divisor))
+        (manager.totalByteCount, manager.totalFileCount) = (bytes, files)
+        manager.setCounts { [units] _, total in total = units }
+    }
+
+    func advance(_ copied: UInt64) {
+        current = min(max(current, copied), manager.totalByteCount - finished)
+        publish(finished + current)
+    }
+
+    func finishFile(_ copied: UInt64) {
+        finished += min(max(current, copied), manager.totalByteCount - finished)
+        current = 0
+        manager.completedFileCount = min(manager.completedFileCount + 1, manager.totalFileCount)
+        publish(finished)
+    }
+
+    func finish() {
+        (manager.completedByteCount, manager.completedFileCount, manager.estimatedTimeRemaining) = (manager.totalByteCount, manager.totalFileCount, .zero)
+        manager.setCounts { [units] completed, _ in completed = units }
+    }
+
+    private func publish(_ bytes: UInt64) {
+        let reached = min(Int((UInt128(bytes) + UInt128(manager.completedFileCount)) / divisor), units - 1)
+        let seconds = elapsed() / .seconds(1)
+        let rate = seconds > 0 ? Double(bytes) / seconds : 0
+        let remaining = Double(manager.totalByteCount - bytes) / rate
+        manager.completedByteCount = bytes
+        manager.setCounts { completed, _ in completed = reached }
+        manager.throughput = UInt64(exactly: rate.rounded(.towardZero)) ?? manager.throughput
+        manager.estimatedTimeRemaining = Int64(exactly: remaining.rounded(.towardZero)).map { _ in Duration.seconds(remaining) } ?? manager.estimatedTimeRemaining
+    }
+}
+
+private final class Copying {
+    private struct Survey {
+        var bytes: UInt64 = 0
+        var files = 0
+        var sources: Set<Stat.Identity> = []
+    }
+
+    private let source: FilePath
+    private let destination: FilePath
+    private let options: FilePath.CopyOptions
+    private let ignoresAttribute: ((String) -> Bool)?
+    private let isTree: Bool
+    private let isOccupied: Bool
+    private var sources: Set<Stat.Identity> = []
+    private var progress: CopyProgress?
+    private var quit: (from: FilePath, to: FilePath, cause: Errno?)?
+
+    init(from source: FilePath, to destination: FilePath, options: FilePath.CopyOptions, ignoring ignoresAttribute: ((String) -> Bool)?) throws(FileError) {
+        (self.source, self.destination, self.options, self.ignoresAttribute) = (source, destination, options, ignoresAttribute)
+        let original = try FileError.catching(at: source) { try source.stat(followTargetSymlink: options.followsLinks) }
+        let output = try FileError.catching(at: destination) { try destination.status(followingLinks: options.followsDestination) }
+        let folder = (try? destination.status()).flatMap { status in status.type == .directory ? status.identity : nil }
+        isTree = options.contains(.recursive) && original.type == .directory
+        isOccupied = isTree && folder != nil
+        try FileError.require(!source.isSameFile(as: destination), .system(.invalidArgument, at: destination))
+        try FileError.require(original.type == .directory || output?.type != .directory, .system(.isDirectory, at: destination))
+        let root = try isTree ? FileError.catching(at: source, { try source.resolved() }) : source
+        let places = try isTree ? FileError.catching(at: destination, { try destination.followingLinks() }) : (path: destination, links: [])
+        let overlaps = root.isInside(folder) || (places.links + [places.path]).contains { place in place.isInside(original.identity) }
+        try FileError.require(!isTree || !overlaps, .system(.invalidArgument, at: destination))
+    }
+
+    func run(manager: ProgressManager?, clock: some Clock<Duration>) throws(FileError) {
+        let survey = manager == nil && !isOccupied ? Survey() : try surveyed()
+        sources = isOccupied ? survey.sources : []
+        progress = manager.map { manager in
+            let start = clock.now
+            return CopyProgress(manager, bytes: survey.bytes, files: survey.files) { start.duration(to: clock.now) }
+        }
+        try FileError.checkCancellation()
+        try transfer()
+        progress?.finish()
+    }
+
+    // --- [OVERLAP]
+
+    private func surveyed() throws(FileError) -> Survey {
+        let root = try options.followsLinks ? FileError.catching(at: source, source.resolved) : source
+        var survey = Survey()
+        try root.forEachEntry(descending: isTree) { (path: FilePath, status: Stat) throws(FileError) in
+            try FileError.checkCancellation()
+            let isFollowed = status.type == .symbolicLink && options.followsLinks
+            let reached: Stat = try FileError.catching(at: path) { try path.stat(followTargetSymlink: isFollowed) }
+            let size = options.copiesData && reached.type == .regular ? UInt64(clamping: reached.size) : 0
+            survey.bytes += min(size, .max - survey.bytes)
+            survey.files += status.type == .directory ? 0 : 1
+            survey.sources.formUnion([status.identity, reached.identity])
+        }
+        return survey
+    }
+
+    private func overlaps(_ from: FilePath, _ to: FilePath, isFolder: Bool) -> Bool {
+        let output = sources.isEmpty ? nil : try? to.status(followingLinks: isFolder || options.followsDestination)
+        let link = options.followsLinks && (try? from.status(followingLinks: false))?.type == .symbolicLink ? try? from.resolved() : nil
+        return output.map { output in sources.contains(output.identity) } == true || link?.isInside((try? destination.status())?.identity) == true
+    }
+
+    // --- [TRANSFER]
+
+    private func transfer() throws(FileError) {
+        let state = try unsafe FileError.require(copyfile_state_alloc(), or: .system(.noMemory, at: source))
+        let callback: copyfile_callback_t = { what, stage, state, from, to, context in
+            let incoming = errno
+            defer { errno = incoming }
+            let copying = unsafe context.map { address in unsafe Unmanaged<Copying>.fromOpaque(address).takeUnretainedValue() }
+            return unsafe copying?.receive(what, stage: stage, state: state, from: from, to: to) ?? COPYFILE_QUIT
+        }
+        let bytes = unsafe source.withPlatformString { path in unsafe Array(UnsafeBufferPointer(start: path, count: source.length)) }
+        let name: [CChar] = bytes + (isTree ? [CChar(UInt8(ascii: "/")), 0] : [0])
+        try FileError.withCleanup { () throws(FileError) in
+            try FileError.catching(at: source) {
+                _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(callback, to: UnsafeRawPointer.self)) }
+                _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque()) }
+            }
+            let native = Errno.failure { () throws(Errno) in _ = try fileCall { unsafe destination.withPlatformString { to in unsafe copyfile(name, to, state, options.rawValue) } } }
+            let refused = quit.map { quit in FileError.copyFailed(from: quit.from, to: quit.to, cause: quit.cause ?? native ?? .ioError) }
+            try (refused ?? native.map { cause in FileError.copyFailed(from: source, to: destination, cause: cause) })?.raise()
+        } cleanup: { () throws(FileError) in
+            try FileError.catching(at: destination) { _ = try fileCall { unsafe copyfile_state_free(state) } }
+        }
+    }
+
+    private func receive(_ what: Int32, stage: Int32, state: copyfile_state_t?, from: UnsafePointer<CChar>?, to: UnsafePointer<CChar>?) -> Int32 {
+        let entry = unsafe (from: from.map(FilePath.init(platformString:)) ?? source, to: to.map(FilePath.init(platformString:)) ?? destination)
+        switch (what, stage) {
+        case _ where quit != nil: return COPYFILE_QUIT
+        case _ where Task.isCancelled: return refuse(entry, .canceled)
+        case (COPYFILE_RECURSE_FILE, COPYFILE_START) where overlaps(entry.from, entry.to, isFolder: false): return refuse(entry, .invalidArgument)
+        case (COPYFILE_RECURSE_DIR, COPYFILE_START) where overlaps(entry.from, entry.to, isFolder: true): return refuse(entry, .invalidArgument)
+        case (COPYFILE_COPY_XATTR, COPYFILE_START):
+            let isIgnored = unsafe ignoresAttribute(of: state)
+            return Task.isCancelled ? refuse(entry, .canceled) : isIgnored ? COPYFILE_SKIP : COPYFILE_CONTINUE
+        case (COPYFILE_COPY_XATTR, COPYFILE_ERR) where unsafe !options.contains(.unpack) && ignoresAttribute(of: state): return COPYFILE_CONTINUE
+        case (COPYFILE_RECURSE_ERROR, COPYFILE_ERR):
+            let record = unsafe value(COPYFILE_STATE_RECURSIVE_SRC_FTSENT, of: state, default: UnsafePointer<FTSENT>?.none)
+            return refuse(entry, unsafe record.flatMap { record in unsafe record.pointee.fts_errno == 0 ? nil : Errno(rawValue: record.pointee.fts_errno) })
+        case (_, COPYFILE_ERR): return refuse(entry, nil)
+        case (COPYFILE_COPY_DATA, COPYFILE_PROGRESS): progress?.advance(unsafe copiedBytes(in: state))
+        case (COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
+            let cloned = unsafe value(COPYFILE_STATE_WAS_CLONED, of: state, default: false) ? try? entry.from.stat(followTargetSymlink: false).size : nil
+            progress?.finishFile(unsafe cloned.map { size in UInt64(clamping: size) } ?? copiedBytes(in: state))
+        default: ()
+        }
+        return COPYFILE_CONTINUE
+    }
+
+    private func refuse(_ entry: (from: FilePath, to: FilePath), _ cause: Errno?) -> Int32 {
+        quit = (entry.from, entry.to, cause)
+        return COPYFILE_QUIT
+    }
+
+    private func value<Value: BitwiseCopyable>(_ key: Int32, of state: copyfile_state_t?, default value: Value) -> Value {
+        var value = value
+        _ = unsafe copyfile_state_get(state, UInt32(key), &value)
+        return value
+    }
+
+    private func copiedBytes(in state: copyfile_state_t?) -> UInt64 { UInt64(clamping: unsafe value(COPYFILE_STATE_COPIED, of: state, default: off_t(0))) }
+
+    private func ignoresAttribute(of state: copyfile_state_t?) -> Bool {
+        ignoresAttribute.flatMap { ignores in
+            unsafe value(COPYFILE_STATE_XATTRNAME, of: state, default: UnsafePointer<CChar>?.none).map { name in ignores(unsafe String(cString: name)) }
+        } ?? false
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FilePath {
+    @MemberwiseInit(.public) public struct CopyOptions: OptionSet, Hashable, Sendable {
+        public let rawValue: copyfile_flags_t
+
+        public static let acl = Self(rawValue: copyfile_flags_t(COPYFILE_ACL))
+        public static let stat = Self(rawValue: copyfile_flags_t(COPYFILE_STAT))
+        public static let extendedAttributes = Self(rawValue: copyfile_flags_t(COPYFILE_XATTR))
+        public static let data = Self(rawValue: copyfile_flags_t(COPYFILE_DATA))
+        public static let security = Self(rawValue: copyfile_flags_t(COPYFILE_SECURITY))
+        public static let metadata = Self(rawValue: copyfile_flags_t(COPYFILE_METADATA))
+        public static let all = Self(rawValue: copyfile_flags_t(COPYFILE_ALL))
+        public static let recursive = Self(rawValue: copyfile_flags_t(COPYFILE_RECURSIVE))
+        public static let exclusive = Self(rawValue: copyfile_flags_t(COPYFILE_EXCL))
+        public static let noFollowSource = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW_SRC))
+        public static let noFollowDestination = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW_DST))
+        public static let noFollow = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW))
+        public static let move = Self(rawValue: copyfile_flags_t(COPYFILE_MOVE))
+        public static let unlink = Self(rawValue: copyfile_flags_t(COPYFILE_UNLINK))
+        public static let pack = Self(rawValue: copyfile_flags_t(COPYFILE_PACK))
+        public static let unpack = Self(rawValue: copyfile_flags_t(COPYFILE_UNPACK))
+        public static let clone = Self(rawValue: copyfile_flags_t(COPYFILE_CLONE))
+        public static let cloneForce = Self(rawValue: copyfile_flags_t(COPYFILE_CLONE_FORCE))
+        public static let runInPlace = Self(rawValue: copyfile_flags_t(COPYFILE_RUN_IN_PLACE))
+        public static let dataSparse = Self(rawValue: copyfile_flags_t(COPYFILE_DATA_SPARSE))
+        public static let preserveDestinationTracked = Self(rawValue: copyfile_flags_t(COPYFILE_PRESERVE_DST_TRACKED))
+        public static let verbose = Self(rawValue: copyfile_flags_t(COPYFILE_VERBOSE))
+    }
+
+    public enum CopyIntent: CaseIterable, Sendable {
+        case copy
+        case save
+        case share
+        case sync
+        case backup
+
+        private var value: Int32 {
+            switch self {
+            case .copy: XATTR_OPERATION_INTENT_COPY
+            case .save: XATTR_OPERATION_INTENT_SAVE
+            case .share: XATTR_OPERATION_INTENT_SHARE
+            case .sync: XATTR_OPERATION_INTENT_SYNC
+            case .backup: XATTR_OPERATION_INTENT_BACKUP
+            }
+        }
+
+        public func ignores(_ attribute: String) -> Bool { unsafe xattr_preserve_for_intent(attribute, xattr_operation_intent_t(value)) == 0 }
+    }
+
+    // --- [COPYING]
+
+    @concurrent public func copy(
+        to destination: FilePath, options: CopyOptions, ignoringExtendedAttributes filter: (@Sendable (String) -> Bool)? = nil, subprogress: consuming Subprogress? = nil,
+        clock: some Clock<Duration> = ContinuousClock()
+    ) async throws(FileError) {
+        try FileError.require(filter == nil || options.isDisjoint(with: [.clone, .cloneForce]), .system(.invalidArgument, at: self))
+        try FileError.checkCancellation()
+        let manager = subprogress.take()?.start(totalCount: nil)
+        try await withTaskExecutorPreference(Self.copyQueue) { () async throws(FileError) in
+            try FileError.checkCancellation()
+            try Copying(from: self, to: destination, options: options, ignoring: filter).run(manager: manager, clock: clock)
+        }
+    }
+
+    private static let copyQueue = DispatchQueue(label: "Files.copy", attributes: .concurrent)
+
+    fileprivate func isSameFile(as other: FilePath) -> Bool {
+        [true, false].contains { following in (try? stat(followTargetSymlink: following)).map { own in own.identity == (try? other.status(followingLinks: following))?.identity } == true }
+    }
+
+    fileprivate func isInside(_ folder: Stat.Identity?) -> Bool { folder != nil && ancestors.contains { path in (try? path.status(followingLinks: false))?.identity == folder } }
+}
+
+extension FilePath.CopyOptions {
+    fileprivate var followsLinks: Bool { isDisjoint(with: [.noFollowSource, .clone, .cloneForce]) }
+
+    fileprivate var followsDestination: Bool { isDisjoint(with: [.noFollowDestination, .unlink]) }
+
+    fileprivate var copiesData: Bool { isDisjoint(with: [.pack, .unpack]) && !isDisjoint(with: [.data, .dataSparse, .clone, .cloneForce]) }
+}

@@ -1,9 +1,11 @@
-import CustomDump
-import Foundation
-import Security
-import Testing
+internal import Concurrency
+internal import CustomDump
+internal import Foundation
+internal import LocalAuthentication
+internal import Security
+internal import Testing
 
-@testable import Applications
+@testable internal import Applications
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -53,5 +55,47 @@ struct KeychainTests {
         let saved = Result { () throws(ApplicationError) in try Keychain.stored(add: { adding.popFirst() ?? errSecParam }, update: { updating.popFirst() ?? errSecParam }) }
         #expect(saved == outcome)
         #expect(adding.isEmpty && updating.isEmpty)
+    }
+
+    @Test func aReadTellsAbsenceFromAnUnreadableValueAndARefusal() throws {
+        func matched(_ status: OSStatus, _ value: CFTypeRef? = nil) throws(ApplicationError) -> Data? { try Keychain.matched((status, value)) }
+        let secret = Data("secret".utf8)
+        expectNoDifference(try matched(errSecSuccess, secret as CFData), secret)
+        expectNoDifference(try matched(errSecItemNotFound), nil)
+        #expect(throws: ApplicationError.invalidData) { try matched(errSecSuccess, "secret" as CFString) }
+        #expect(throws: ApplicationError.interactionNotAllowed) { try matched(errSecInteractionNotAllowed) }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anOwnerKeepsItsContextAndHoldsUpNobodyElse() async throws {
+        try await withBlockingCallsMarked { isCurrent in
+            struct Call: Equatable, Sendable {
+                let isBlockingCall: Bool
+                let refusesInteraction: Bool?
+            }
+            let inspect = { @Sendable (context: LAContext?) in Call(isBlockingCall: isCurrent(), refusesInteraction: context?.interactionNotAllowed) }
+            let (quiet, interactive) = (Keychain.Authentication(.nonInteractive), Keychain.Authentication(LAContext()))
+            let (entered, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+            async let held = Keychain.Authentication.asking(quiet) { context in
+                entered.resolve()
+                _ = release.wait()
+                return context.map(ObjectIdentifier.init)
+            }
+            defer { release.resolve() }
+            try await entered.value()
+            let interactively = try await Keychain.Authentication.asking(interactive, inspect)
+            expectNoDifference(interactively, Call(isBlockingCall: true, refusesInteraction: false))
+            let unstated = try await Keychain.Authentication.asking(nil, inspect)
+            expectNoDifference(unstated, Call(isBlockingCall: true, refusesInteraction: nil))
+            let queued = Task { try await Keychain.Authentication.asking(quiet) { _ in Issue.record("A cancelled call ran") } }
+            queued.cancel()
+            release.resolve()
+            await #expect(throws: ApplicationError.cancelled) { try await queued.value }
+            let first = try await held
+            let second = try await Keychain.Authentication.asking(quiet) { context in context.map(ObjectIdentifier.init) }
+            #expect(first != nil)
+            expectNoDifference(second, first)
+            let quietly = try await Keychain.Authentication.asking(quiet, inspect)
+            expectNoDifference(quietly, Call(isBlockingCall: true, refusesInteraction: true))
+        }
     }
 }

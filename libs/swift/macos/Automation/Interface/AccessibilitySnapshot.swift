@@ -27,6 +27,8 @@ struct AccessibilitySnapshot: Editable, Sendable {
     private static let transientRoles: Set<NSAccessibility.Role> = [.sheet, .popover, .drawer, .menu]
     private static let levels = (popUps: Set([CGWindowLevelForKey(.modalPanelWindow), CGWindowLevelForKey(.popUpMenuWindow)]), menuBar: CGWindowLevelForKey(.mainMenuWindow))
 
+    let asked: ContinuousClock.Instant
+    let sequence: Int
     var elements: [ElementSnapshot<ElementID>]
     var roots: [ElementID]
     let windows: [InstanceState.Window]
@@ -40,7 +42,7 @@ struct AccessibilitySnapshot: Editable, Sendable {
     var headers: Set<ElementID> = []
     var prioritized = false
     var recognized: [CGWindowID: [RecognizedText]] = [:]
-    var runs: [ElementID: [Control.Run<ElementID>]] = [:]
+    var runs: [ElementID: [TextRun<ElementID>]] = [:]
     var page: Page?
     var anchors: [ElementID: Anchor] = [:]
 
@@ -74,7 +76,7 @@ struct AccessibilitySnapshot: Editable, Sendable {
         let read = Set(elements.map(\.id))
         let partial = incomplete
         let surfaces = elements.compactMap { element in window(of: element, within: tolerance).map { (number: $0, element: element) } }
-        let covered = Set(surfaces.filter { _, element in partial.contains(element.id) || element.hidesValue || element.children(paging: page).contains(where: read.contains) }.map(\.number))
+        let covered = Set(surfaces.filter { _, element in partial.contains(element.id) || !element.canDisclose || element.children(paging: page).contains(where: read.contains) }.map(\.number))
         let candidates = surfaces.filter { number, element in !covered.contains(number) && (element.role == .window || element.role.map(Self.transientRoles.contains) == true) }
         let owners: [CGWindowID: ElementID?] = Dictionary(candidates.map { ($0.number, Optional($0.element.id)) }) { first, next in first == next ? first : nil }
         let hosts = owners.compactMapValues(\.self)
@@ -105,7 +107,7 @@ extension ElementSnapshot.Field where Reference == ElementID {
     fileprivate var hasCompleteReferences: Bool {
         switch (observation, offset) {
         case (.refused(.noValue), 0), (.refused(.attributeUnsupported), 0): (count ?? 0) == 0 && error?.isAbsent != false && countError?.isAbsent != false
-        case _ where error != nil || countError != nil: false
+        case _ where error != nil || countError != nil || truncated: false
         case (.value(.list(let slots)), 0): (count ?? slots.count) == slots.count && Set(slots.lazy.compactMap(\.element)).count == slots.count
         case (.value(.element), 0): name == .header && (count ?? 1) == 1
         default: false
@@ -114,6 +116,7 @@ extension ElementSnapshot.Field where Reference == ElementID {
 
     fileprivate var unresolved: Bool {
         switch observation {
+        case _ where truncated: true
         case .refused(let status): !status.isAbsent || (count ?? 0) > offset
         case .missing, .unanswered, .malformed, .value(.malformed), .value(.refused), .value(.unresolved), .value(.truncated), .value(.null): true
         case .null: (count ?? 0) > offset || [NSAccessibility.Attribute.role, .subrole, .containsProtectedContent, .parent, .children, .value, .enabled, .position, .size].contains(name)

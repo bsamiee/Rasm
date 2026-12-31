@@ -1,5 +1,6 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Instances } from '@rasm/macos-automation/application/instances';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import { Array, Context, Effect, Equal, Function, HashMap, HashSet, Option, Result, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,6 +12,7 @@ const Bundles = Schema.HashMap(Id, Schema.String);
 const Selection = Schema.Struct({ instance: Id, bundle: Schema.String });
 const Opening = Schema.Struct({ revision: Schema.Natural, candidate: Schema.optionalKey(Selection) });
 const InstanceLease = Schema.TaggedUnion({ using: { instance: Id }, ...Struct.Record(['launching', 'quitting'], { instance: Id, name: Schema.String }) });
+const Issued = Schema.Struct({ watch: Schema.OptionFromOptionalKey(Schema.String.check(Schema.isUUID())), origin: Schema.OptionFromOptionalKey(Schema.TaggedUnion(Struct.Record(['element', 'clipboard'], { locator: InterfaceElement.Locator }))) });
 
 class TargetState extends Schema.Class<TargetState, { readonly brand: unique symbol }>('@rasm/automation-tools/target-state/TargetState')({
     target: Schema.OptionFromOptionalKey(Selection),
@@ -21,10 +23,11 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     departed: Bundles,
     leases: Schema.Array(InstanceLease).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]), { encodingStrategy: 'omit' })),
     opened: Schema.HashSet(Id),
+    issued: Schema.HashMap(Id, Schema.HashMap(InterfaceElement.Ref, Issued)),
 }) {
     static readonly decodeInstance = Schema.decodeUnknownOption(Id);
     static readonly Current = Context.Reference<TargetState>('@rasm/automation-tools/target-state/Current', {
-        defaultValue: () => new TargetState({ target: Option.none(), opening: { revision: 0 }, lastBundle: Option.none(), attached: HashSet.empty(), bundleByInstance: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty() }),
+        defaultValue: () => new TargetState({ target: Option.none(), opening: { revision: 0 }, lastBundle: Option.none(), attached: HashSet.empty(), bundleByInstance: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty(), issued: HashMap.empty() }),
     });
 
     // --- [READS]
@@ -43,8 +46,12 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
         return TargetState.#leased(this);
     }
 
-    isTarget(instance: Id) {
-        return Option.exists(this.selected, (target) => target.instance === instance);
+    isTarget(instance: Id, revision = this.opening.revision) {
+        return revision === this.opening.revision && Option.exists(this.selected, (target) => target.instance === instance);
+    }
+
+    issuedTo(instance: Id, ref: number) {
+        return Option.flatMap(HashMap.get(this.issued, instance), HashMap.get(ref));
     }
 
     isAttached({ instance, url }: { readonly instance: Id; readonly url?: URL | undefined }) {
@@ -68,9 +75,19 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
 
     // --- [TRANSITIONS]
 
-    with(change: Partial<Pick<TargetState, 'target' | 'opening' | 'lastBundle' | 'attached' | 'bundleByInstance' | 'leases' | 'opened'>>) {
+    with(change: Partial<Pick<TargetState, 'target' | 'opening' | 'lastBundle' | 'attached' | 'bundleByInstance' | 'leases' | 'opened' | 'issued'>>) {
         const departed = change.bundleByInstance === undefined ? this.departed : HashMap.removeMany(HashMap.union(this.departed, this.bundleByKnownInstance), HashMap.keys(change.bundleByInstance));
         return new TargetState({ ...this, ...change, departed });
+    }
+
+    issue(instance: Id, refs: Iterable<number>, { watch, originOf, replace = false }: { readonly watch: Option.Option<string>; readonly originOf: (ref: number) => (typeof Issued.Type)['origin']; readonly replace?: boolean | undefined }) {
+        const entries = Array.reduce(refs, Option.getOrElse(HashMap.get(this.issued, instance), HashMap.empty<number, typeof Issued.Type>), (issued, ref) =>
+            HashMap.modifyAt(issued, ref, (prior) => {
+                const isKept = Option.exists(prior, (each) => (Equal.equals(each.watch, watch) ? Option.isSome(each.origin) : !replace));
+                return isKept ? prior : Option.some({ watch, origin: originOf(ref) });
+            }),
+        );
+        return this.with({ issued: HashMap.set(this.issued, instance, entries) });
     }
 
     select({ instance, bundle }: typeof Selection.Type) {
@@ -89,7 +106,7 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
 
     updateInstances({ appeared, disappeared }: { readonly appeared: readonly Instance[]; readonly disappeared: readonly Instance[] }) {
         const instances = disappeared.map(({ instance }) => instance);
-        return this.with({ bundleByInstance: HashMap.union(HashMap.removeMany(this.bundleByInstance, instances), bundlesOf(appeared.filter((row) => this.isAttached(row)))) });
+        return this.with({ issued: HashMap.removeMany(this.issued, instances), bundleByInstance: HashMap.union(HashMap.removeMany(this.bundleByInstance, instances), bundlesOf(appeared.filter((row) => this.isAttached(row)))) });
     }
 
     removeInstances(removed: Iterable<Id>) {
@@ -103,6 +120,7 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
             bundleByInstance: HashMap.removeMany(this.bundleByInstance, instances),
             leases: this.leases.filter(({ instance }) => !HashSet.has(instances, instance)),
             opened: HashSet.difference(this.opened, instances),
+            issued: HashMap.removeMany(this.issued, instances),
         });
     }
 }

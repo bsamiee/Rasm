@@ -3,7 +3,6 @@ public import ChartsLayout
 internal import Color
 internal import Concurrency
 internal import CoreGraphics
-internal import Foundation
 public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -15,12 +14,18 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol ChartLayer: Equatable, Ranged<EffectFrame>, Sendable {
+    var authoredColors: [EffectColor] { get }
+
     func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass]
 
     func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit?
 }
 
 extension ChartLayer {
+    func equals(_ other: any ChartLayer) -> Bool { other as? Self == self }
+
+    public var authoredColors: [EffectColor] { [] }
+
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
 
     public func hit(by _: ChartPointer) throws(RenderingError) -> ChartHit? { nil }
@@ -43,20 +48,28 @@ public struct ChartPointer: Sendable {
     public let place: CGPoint
     public let reach: Double
     public let renderer: Renderer
+    public let context: EffectContext
+    public let pixelSize: CGSize
+    let ring: FrameRing
 
     public var values: SIMD2<Double> { frame.values(at: place, in: area) }
     public var geometry: chart_frame { frame.record(in: area) }
+
+    func holding(_ frame: ChartFrame, reach: Double? = nil) -> Self {
+        Self(frame: frame, area: area, place: place, reach: reach ?? self.reach, renderer: renderer, context: context, pixelSize: pixelSize, ring: ring)
+    }
 }
 
 public struct ChartPage: Sendable {
     public private(set) var frame: ChartFrame
     public let area: CGRect
-    public let pixel: Double
+    public let pixelSize: CGSize
     public let target: any MTLTexture
     public let context: EffectContext
     public let space: PixelColorSpace
     public private(set) var session: ComputeEffectSession
     public let placement: chart_page
+    private let raster: CGRect
 
     public var geometry: chart_frame { frame.record(in: area) }
 
@@ -78,10 +91,13 @@ public struct ChartPage: Sendable {
 // --- [DRAWING]
 
 extension ChartPage {
-    init(_ frame: ChartFrame, size: CGSize, into target: any MTLTexture, in context: EffectContext, session: ComputeEffectSession) {
+    init(_ frame: ChartFrame, size: CGSize, into target: any MTLTexture, in context: EffectContext, session: ComputeEffectSession, under pointer: ChartPointer? = nil) {
         (self.frame, self.target, self.session, self.context) = (frame, target, session, context)
         space = context.destination.stored(in: target.pixelFormat)
-        (area, pixel) = (CGRect(origin: .zero, size: size), Double(size.width) / Double(target.width))
+        area = CGRect(origin: .zero, size: size)
+        let pitch = pointer?.pixelSize ?? EffectFrame(bounds: area, context: context, raster: SIMD2(target.width, target.height)).pixelSize
+        let corner = pointer.map { pointer in CGPoint(x: 0.5 - pointer.place.x / pitch.width, y: 0.5 - pointer.place.y / pitch.height) } ?? .zero
+        (pixelSize, raster) = (pitch, CGRect(origin: corner, size: CGSize(width: size.width / pitch.width, height: size.height / pitch.height)))
         var placement = chart_page(width: Float(size.width), height: Float(size.height), encoding: space.displayEncoding)
         placement.extent = SIMD2(Float(target.width), Float(target.height))
         self.placement = placement
@@ -98,23 +114,25 @@ extension ChartPage {
     ) -> Pass {
         .plan(
             Pass.Plan(
-                planner, record, reading: supplied.merging([.knots: table.knots]) { stated, _ in stated }, writing: [.picture: .texture(target)], library: .bundle(EffectLibrary.bundle),
+                planner, record, reading: supplied.merging([.knots: table.knots]) { stated, _ in stated }, writing: [.picture: .texture(target)], library: EffectLibrary.planLibrary,
                 reaching: table.buffers))
     }
 
     func scaled(
         _ values: any MTLTexture, over lattice: chart_lattice? = nil, colors: ColorScale, tinted tints: (any MTLTexture)? = nil, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil,
-        edge: chart_edge = chart_edge(), sizing: Float = 0, in lane: field_lane = .x, covering coverage: field_lane = .y, graph: inout PassGraph
+        edge: chart_edge = chart_edge(), sizing: Float = 0, in channel: field_lane = .x, covering coverage: field_lane = .y, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let picture = try graph.effectTexture(like: target, format: .rgba16Float, label: "Chart.Picture")
         let extent = SIMD2(Float(target.width), Float(target.height))
-        let scale = extent / SIMD2(Float(area.width), Float(area.height))
+        let scale = SIMD2(Float(1 / pixelSize.width), Float(1 / pixelSize.height))
+        var colors = colors
+        colors.missing.hatch.origin += SIMD2(Float(raster.minX), -Float(raster.minY))
         var laid = unsafe chart_scaled(colors.scale, columns: UInt32(values.width), rows: UInt32(values.height), width: extent.x, height: extent.y)
-        unsafe laid.frame = lattice == nil ? laid.frame : frame.record(in: CGRect(x: 0, y: 0, width: target.width, height: target.height))
+        unsafe laid.frame = lattice == nil ? laid.frame : frame.record(in: raster)
         unsafe laid.lattice = lattice ?? laid.lattice
         unsafe laid.edge = chart_edge(corners: edge.corners * scale.min(), gap: edge.gap * scale, least: edge.least * scale)
         unsafe (laid.sizing, laid.encoding, laid.tone) = (sizing, placement.encoding, .z)
-        return try unsafe [colors.pass(values, in: lane, covering: coverage, lit: light, tinted: tints, into: picture, laid: laid, resolving: context)]
+        return try unsafe [colors.pass(values, in: channel, covering: coverage, lit: light, tinted: tints, into: picture, laid: laid, resolving: context)]
             + ImagePresentation().passes(picture, into: target, load: .load)
     }
 }
@@ -123,8 +141,7 @@ extension ChartPage {
 
 extension ChartPointer {
     func folded<Held: Sendable>(over rows: Range<Int>, from start: Held, _ join: @escaping @Sendable (Held, Int) -> Held) async throws(RenderingError) -> [Held] {
-        let workers = max(1, ProcessInfo.processInfo.activeProcessorCount)
-        return try await rows.chunks(ofCount: max(1, (rows.count - 1) / workers + 1)).concurrentMap { rows async throws(RenderingError) in
+        try await rows.chunks(ofCount: 4096).concurrentMap { rows async throws(RenderingError) -> Held in
             try RenderingError.checkCancellation()
             return rows.reduce(start, join)
         }
@@ -142,14 +159,30 @@ extension ChartPointer {
         return found.reduce(none, nearer)?.row
     }
 
-    func texel(at cell: SIMD2<UInt32>, of picture: any MTLTexture) async throws(RenderingError) -> SIMD4<Float>? {
-        let found = try renderer.device.buffer(copying: SIMD4<Float>(repeating: .nan), label: "Chart.Cell")
-        let ticket = try await renderer.offscreen.submit(label: "Chart.Cell") { graph throws(RenderingError) in
-            let read = EffectLibrary.pass("chart_cell_read", textures: [picture], buffers: [.buffer(found), .value(cell)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
+    func isInked(_ draw: (ChartPage, inout PassGraph) throws(RenderingError) -> [Pass]) async throws(RenderingError) -> Bool {
+        try await read(at: .zero) { graph throws(RenderingError) -> any MTLTexture in
+            let target = try graph.texture(.plane(.rgba16Float, over: .one, usage: [.shaderRead, .shaderWrite, .renderTarget]), label: "Chart.Pick")
+            let page = ChartPage(frame, size: area.size, into: target, in: context, session: ComputeEffectSession(ring: ring), under: self)
+            try graph.encode([Pass.render(into: target, load: .clear, label: "Chart.Pick")] + draw(page, &graph), label: "Chart.Pick")
+            return target
+        }.w > 0
+    }
+
+    func texel(at cell: SIMD2<UInt32>, of picture: any MTLTexture) async throws(RenderingError) -> SIMD4<Float> { try await read(at: cell) { _ in picture } }
+
+    func filled<Row: BitwiseCopyable>(_ count: Int, of _: Row.Type, _ fill: (any MTLBuffer, inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> any MTLBuffer {
+        let rows = try renderer.device.buffer(of: Row.self, count: count, options: .storageModeShared, label: "Chart.Read")
+        let ticket = try await ring.submit(label: "Chart.Read") { graph throws(RenderingError) in try fill(rows, &graph) }
+        _ = try await ticket.completion()
+        try RenderingError.checkCancellation()
+        return rows
+    }
+
+    private func read(at cell: SIMD2<UInt32>, in source: (inout PassGraph) throws(RenderingError) -> any MTLTexture) async throws(RenderingError) -> SIMD4<Float> {
+        let found = try await filled(1, of: SIMD4<Float>.self) { found, graph throws(RenderingError) in
+            let read = EffectLibrary.pass("chart_cell_read", textures: [try source(&graph)], buffers: [.buffer(found), .value(cell)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
             try graph.encode([read], label: "Chart.Cell")
         }
-        _ = try await ticket.completion()
-        let texel = unsafe found.contents().load(as: SIMD4<Float>.self)
-        return texel.w.isNaN && texel.x.isNaN ? nil : texel
+        return unsafe found.contents().load(as: SIMD4<Float>.self)
     }
 }

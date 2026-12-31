@@ -3,6 +3,7 @@ public import CasePaths
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
+internal import Encoding
 public import Foundation
 public import IdentifiedCollections
 internal import MacOSSPI
@@ -14,6 +15,19 @@ public import Tagged
 public enum SpaceLayout: Equatable, Sendable {
     case separate
     case shared(primary: UUID?)
+
+    package func display(for target: NativeSpaceTarget, on displayUUID: UUID?, in displays: [ManagedDisplayRecord]) throws(WindowServerError) -> ManagedDisplayRecord {
+        let candidates: [ManagedDisplayRecord] =
+            switch (self, displayUUID, target) {
+            case (.shared(let primary?), _, _) where displays.contains(where: { $0.displayUUID == primary }): displays.filter { $0.displayUUID == primary }
+            case (.separate, let uuid?, _): displays.filter { $0.displayUUID == uuid }
+            case (.separate, nil, .spaceID(let id)): displays.filter { $0.spaces[id: id] != nil }
+            case (.shared, _, _), (.separate, nil, _): displays
+            }
+        let display = try WindowServerError.require(candidates.first, or: .absent)
+        try WindowServerError.require(candidates.count == 1, .refused)
+        return display
+    }
 }
 
 @MemberwiseInit(.public) public struct ManagedDisplayRecord: Hashable, Sendable {
@@ -31,29 +45,48 @@ public enum SpaceLayout: Equatable, Sendable {
         self.init(displayUUID: displayUUID, spaces: spaces, activation: currentSpaceID.flatMap { id in spaces[id: id] }.map { space in .current(space.id) } ?? .unavailable)
     }
 
-    public var showsFullScreenSpace: Bool { activation.current.flatMap { id in spaces[id: id] }?.isFullscreen == true }
+    fileprivate init(_ uuid: UUID, spaces: IdentifiedArrayOf<SpaceRecord>, identifier: String, on connection: Int32, current: SpaceRecord.ID? = nil) {
+        let identity = identifier as CFString
+        let shown = (SLSManagedDisplayGetCurrentSpace?(connection, identity)).flatMap(SpaceRecord.identifier) ?? current
+        self =
+            SLSManagedDisplayIsAnimating?(connection, identity) == true
+            ? Self(displayUUID: uuid, spaces: spaces, activation: .transitioning) : Self(displayUUID: uuid, spaces: spaces, currentSpaceID: shown)
+    }
 
-    fileprivate var needsRecovery: Bool { spaces.isEmpty || activation == .unavailable }
+    public var showsFullScreenSpace: Bool { activation.current.flatMap { id in spaces[id: id] }?.isFullscreen == true }
 
     public var managedSpaceIDs: [SpaceRecord.ID] { Array(spaces.lazy.filter { $0.kind == .desktop && $0.id != 0 }.map(\.id)) }
 
-    func spaceID(for target: NativeSpaceTarget) -> SpaceRecord.ID? {
+    package func spaceID(for target: NativeSpaceTarget, from source: SpaceRecord.ID? = nil) -> SpaceRecord.ID? {
         switch target {
-        case .space(let ordinal) where ordinal > 0: spaces.prefix { $0.id != 0 && $0.isManaged }.lazy.filter { $0.kind == .desktop }.dropFirst(ordinal - 1).first?.id
-        case .spaceID(let id) where id != 0 && spaces[id: id]?.isManaged == true: id
-        case .previous: adjacentSpace(offsetBy: -1)
-        case .next: adjacentSpace(offsetBy: 1)
-        case .space, .spaceID: nil
+        case .space(let ordinal): ordinal > 0 ? spaces.prefix { $0.id != 0 && $0.isManaged }.lazy.filter { $0.kind == .desktop }.dropFirst(ordinal - 1).first?.id : nil
+        case .spaceID(let id): id != 0 && spaces[id: id]?.isManaged == true ? id : nil
+        case .previous: neighbor(of: source ?? activation.current, offsetBy: -1)
+        case .next: neighbor(of: source ?? activation.current, offsetBy: 1)
         }
     }
 
-    private func adjacentSpace(offsetBy offset: Int) -> SpaceRecord.ID? {
-        activation.current.flatMap { spaces.index(id: $0) }.map { $0 + offset }.flatMap { index in
-            switch index {
-            case _ where spaces.indices.contains(index): spaceID(for: .spaceID(spaces[index].id))
-            default: nil
-            }
+    private func neighbor(of source: SpaceRecord.ID?, offsetBy offset: Int) -> SpaceRecord.ID? {
+        let index = source.flatMap { id in spaceID(for: .spaceID(id)) }.flatMap { id in spaces.index(id: id) }.map { $0 + offset }
+        return index.flatMap { index in spaces.indices.contains(index) ? spaceID(for: .spaceID(spaces[index].id)) : nil }
+    }
+
+    fileprivate var needsRecovery: Bool { spaces.isEmpty || activation == .unavailable || spaces.contains { $0.type == nil } }
+
+    fileprivate func recovering(from description: Self) -> Self {
+        let rows = description.spaces.map { row in spaces[id: row.id] ?? row }
+        return Self(
+            displayUUID: displayUUID, spaces: IdentifiedArray(rows + spaces.elements) { first, _ in first }, activation: activation == .unavailable ? description.activation : activation
+        ).typed { id in description.spaces[id: id]?.type }
+    }
+
+    fileprivate func typed(by read: (SpaceRecord.ID) -> SpaceRecord.TypeCode?) -> Self {
+        let rows = spaces.map { row in
+            var space = row
+            space.type = space.type ?? read(space.id)
+            return space
         }
+        return Self(displayUUID: displayUUID, spaces: IdentifiedArray(uniqueElements: rows), activation: activation)
     }
 }
 
@@ -100,51 +133,26 @@ extension ServerConnection {
         try WindowServerError.checkCancellation()
         let layout = await spaceLayout
         let resolved = try destination(of: target, on: displayUUID, layout: layout)
-        try WindowServerError.checkCancellation()
-        switch resolved.spaceID {
-        case resolved.fromSpaceID: return resolved
-        default:
-            try withQueryConnection { _ throws(WindowServerError) in
-                try WindowServerError.checkCancellation()
-                let status: CGError =
-                    switch (layout, transport.setMainSpace) {
-                    case (.shared, let submit?): submit(sharedConnectionID, resolved.spaceID)
-                    default: transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID)
-                    }
-                try SpaceChange.checkSubmission(status, awaitingObservation: true)
-            }
-            return try await SpaceChange.settled(within: timeout, clock: clock) { [self] in
-                let matches = managedDisplays().filter { $0.displayUUID == resolved.displayUUID }
-                return switch (matches.count, matches.first) {
-                case (1, let display?) where display.activation.current == resolved.spaceID && display.spaceID(for: .spaceID(resolved.spaceID)) != nil: resolved
-                default: nil
-                }
-            }
+        return try await resolved.changed ? perform(resolved, in: layout, settlingWithin: timeout, clock: clock) : resolved
+    }
+
+    private func perform(
+        _ change: NativeSpaceSwitch, in layout: SpaceLayout, settlingWithin timeout: Duration, clock: some Clock<Duration>
+    ) async throws(WindowServerError) -> NativeSpaceSwitch {
+        try requireOpen()
+        let display = layout == .separate ? change.displayUUID : nil
+        try WindowServerError.checkSubmission(transport.setCurrentSpace(sharedConnectionID, display, change.spaceID), awaitingObservation: true)
+        return try await clock.settled(within: timeout) { [self] () throws(WindowServerError) -> NativeSpaceSwitch? in
+            let matches = managedDisplays().filter { $0.displayUUID == change.displayUUID }
+            return matches.count == 1 && matches[0].activation.current == change.spaceID && matches[0].spaceID(for: .spaceID(change.spaceID)) != nil ? change : nil
         }
     }
 
     private func destination(of target: NativeSpaceTarget, on displayUUID: UUID?, layout: SpaceLayout) throws(WindowServerError) -> NativeSpaceSwitch {
-        let displays = try withQueryConnection(transport.managedDisplays)
-        func unique(_ candidates: [ManagedDisplayRecord]) throws(WindowServerError) -> ManagedDisplayRecord {
-            switch (candidates.count, candidates.first) {
-            case (1, let display?): display
-            case (0, _): throw .absent
-            default: throw .refused
-            }
-        }
-        let display: ManagedDisplayRecord =
-            switch (layout, displayUUID, target) {
-            case (.shared(let primary), _, _):
-                switch primary.map({ uuid in displays.filter { $0.displayUUID == uuid } }) {
-                case let matches? where !matches.isEmpty: try unique(matches)
-                default: try unique(displays)
-                }
-            case (.separate, let uuid?, _): try unique(displays.filter { $0.displayUUID == uuid })
-            case (.separate, nil, .spaceID(let id)): try unique(displays.filter { $0.spaces[id: id] != nil })
-            case (.separate, nil, .space), (.separate, nil, .previous), (.separate, nil, .next): try unique(displays)
-            }
-        return switch (display.activation, display.spaceID(for: target)) {
-        case (.current(let current), let spaceID?) where display.spaceID(for: .spaceID(current)) != nil: NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
+        let display = try layout.display(for: target, on: displayUUID, in: withQueryConnection(transport.managedDisplays))
+        switch (display.activation, display.spaceID(for: target)) {
+        case (.current(let current), let spaceID?) where display.spaceID(for: .spaceID(current)) != nil:
+            return NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
         case (.current, _), (.transitioning, _): throw .refused
         case (.unavailable, _): throw .unanswered
         }
@@ -153,7 +161,7 @@ extension ServerConnection {
     public func submitSpaceVisibility(_ visible: Bool, spaceIDs: [SpaceRecord.ID]) throws(WindowServerError) {
         try withQueryConnection { query throws(WindowServerError) in
             let ids = Array(spaceIDs.uniqued())
-            _ = try transport.spacesForChange(Set(ids), on: query)
+            try transport.spacesForChange(Set(ids), on: query)
             try transport.submitVisibility(visible, for: ids, on: sharedConnectionID)
         }
     }
@@ -162,63 +170,55 @@ extension ServerConnection {
 extension ServerTransport {
     func submitVisibility(_ visible: Bool, for ids: [SpaceRecord.ID], on connection: Int32) throws(WindowServerError) {
         try WindowServerError.checkCancellation()
-        switch ids {
-        case []: ()
-        case _ where ids.contains(0): throw .refused
-        default: try SpaceChange.checkSubmission(setSpacesVisible(connection, ids, visible))
-        }
+        try WindowServerError.require(!ids.contains(0), .refused)
+        try WindowServerError.checkSubmission(ids.isEmpty ? .success : setSpacesVisible(connection, ids, visible))
     }
 
     // --- [DISPLAY_ENUMERATION]
 
-    static func queryManagedDisplays(on connectionID: Int32) -> [ManagedDisplayRecord] {
-        let displays: SLSManagedDisplayIterator? = unsafe (SLSWindowQueryWindows?(connectionID, [] as CFArray, (1 << 2) | (1 << 3))?.takeRetainedValue()).flatMap { result in
+    static func queryManagedDisplays(on connection: Int32) -> [ManagedDisplayRecord] {
+        let listed = iteratedDisplays(on: connection)
+        let described = listed.isEmpty || listed.contains(where: \.needsRecovery) ? describedDisplays(on: connection) : []
+        let (sources, descriptions) = (Dictionary(grouping: listed, by: \.displayUUID), Dictionary(grouping: described, by: \.displayUUID))
+        let recovered = listed.map { record in
+            let matches = sources[record.displayUUID]?.count == 1 && record.needsRecovery ? descriptions[record.displayUUID] ?? [] : []
+            return matches.count == 1 ? record.recovering(from: matches[0]) : record
+        }
+        let displays = recovered + described.filter { sources[$0.displayUUID] == nil }
+        return displays.map { display in display.typed { id in SpaceRecord.directType(of: id, on: connection) } }
+    }
+
+    private static func iteratedDisplays(on connection: Int32) -> [ManagedDisplayRecord] {
+        let displays: SLSManagedDisplayIterator? = unsafe (SLSWindowQueryWindows?(connection, [] as CFArray, (1 << 2) | (1 << 3))?.takeRetainedValue()).flatMap { result in
             unsafe SLSWindowQueryResultCopyManagedDisplays?(result)?.takeRetainedValue()
         }
-        let records: [ManagedDisplayRecord] =
-            switch (displays, SLSManagedDisplayIteratorAdvance) {
-            case (let displays?, let advance?):
-                sequence(state: displays) { advance($0) ? $0 : nil }.compactMap { display in
-                    (SLSManagedDisplayIteratorGetUUIDBytes?(display)).map { bytes in
-                        let uuid = withUnsafeBytes(of: bytes) { raw in unsafe UUID(uuid: raw.loadUnaligned(as: uuid_t.self)) }
-                        let rows = IdentifiedArray(spaceRecords(unsafe SLSManagedDisplayIteratorCopyManagedSpaces?(display)?.takeRetainedValue()) ?? []) { first, _ in first }
-                        return managedDisplay(uuid, spaces: rows, identifier: uuid.uuidString, on: connectionID)
-                    }
-                }
-            default: []
-            }
-        switch records {
-        case _ where records.isEmpty || records.contains(where: \.needsRecovery):
-            let descriptions = unsafe SLSCopyManagedDisplaySpaces?(connectionID)?.takeRetainedValue() as? [[String: Any]]
-            let recovered = (descriptions ?? []).compactMap { description -> ManagedDisplayRecord? in
-                (description["Display Identifier"] as? String).flatMap { identifier in
-                    managedDisplayUUID(identifier).map { uuid in
-                        let prior = records.first { $0.displayUUID == uuid }
-                        let rows = (description["Spaces"] as? [[String: Any]] ?? []).compactMap { row in
-                            spaceID(row).map { id in
-                                prior?.spaces[id: id] ?? (row["type"] as? UInt32).map { SpaceRecord(id: id, rawType: $0) } ?? SpaceRecord(confirmed: id, on: connectionID, reading: [])
-                            }
-                        }
-                        let spaces = IdentifiedArray(rows + (prior?.spaces.elements ?? [])) { first, _ in first }
-                        let current = (description["Current Space"] as? [String: Any]).flatMap(spaceID)
-                        return managedDisplay(uuid, spaces: spaces, identifier: identifier, on: connectionID, current: current)
-                    }
+        return switch (displays, SLSManagedDisplayIteratorAdvance) {
+        case (let displays?, let advance?):
+            sequence(state: displays) { advance($0) ? $0 : nil }.compactMap { display in
+                (SLSManagedDisplayIteratorGetUUIDBytes?(display)).map { bytes in
+                    let uuid = withUnsafeBytes(of: bytes) { raw in unsafe UUID(uuid: raw.loadUnaligned(as: uuid_t.self)) }
+                    let rows = spaceRecords(unsafe SLSManagedDisplayIteratorCopyManagedSpaces?(display)?.takeRetainedValue()) ?? []
+                    return ManagedDisplayRecord(uuid, spaces: IdentifiedArray(rows) { first, _ in first }, identifier: uuid.uuidString, on: connection)
                 }
             }
-            let fallback = recovered.keyed(by: \.displayUUID) { _, first, _ in first }
-            let merged = records.lazy.map { record in record.needsRecovery ? fallback[record.displayUUID] ?? record : record }
-            return Array(chain(merged, recovered).uniqued(on: \.displayUUID))
-        default: return records
+        default: []
+        }
+    }
+
+    private static func describedDisplays(on connection: Int32) -> [ManagedDisplayRecord] {
+        let descriptions = unsafe SLSCopyManagedDisplaySpaces?(connection)?.takeRetainedValue() as? [[String: Any]]
+        return (descriptions ?? []).compactMap { description in
+            (description["Display Identifier"] as? String).flatMap { identifier in
+                managedDisplayUUID(identifier).map { uuid in
+                    let rows = (description["Spaces"] as? [[String: Any]] ?? []).compactMap { row in
+                        spaceID(row).map { id in SpaceRecord(id: id, type: (row["type"] as? UInt32).map { SpaceRecord.TypeCode(source: .dictionary, code: $0) }) }
+                    }
+                    let current = (description["Current Space"] as? [String: Any]).flatMap(spaceID)
+                    return ManagedDisplayRecord(uuid, spaces: IdentifiedArray(rows) { first, _ in first }, identifier: identifier, on: connection, current: current)
+                }
+            }
         }
     }
 
     private static func spaceID(_ row: [String: Any]) -> SpaceRecord.ID? { [row["ManagedSpaceID"], row["id64"]].firstNonNil { ($0 as? UInt64).flatMap(SpaceRecord.identifier) } }
-
-    private static func managedDisplay(_ uuid: UUID, spaces: IdentifiedArrayOf<SpaceRecord>, identifier: String, on connection: Int32, current: SpaceRecord.ID? = nil) -> ManagedDisplayRecord {
-        let identity = identifier as CFString
-        return switch SLSManagedDisplayIsAnimating?(connection, identity) {
-        case true?: ManagedDisplayRecord(displayUUID: uuid, spaces: spaces, activation: .transitioning)
-        case false?, nil: ManagedDisplayRecord(displayUUID: uuid, spaces: spaces, currentSpaceID: (SLSManagedDisplayGetCurrentSpace?(connection, identity)).flatMap(SpaceRecord.identifier) ?? current)
-        }
-    }
 }

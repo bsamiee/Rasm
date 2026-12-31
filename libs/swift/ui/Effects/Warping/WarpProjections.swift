@@ -1,12 +1,14 @@
 public import CoreGraphics
+internal import Containers
 internal import Encoding
 internal import Imaging
-internal import ImagingLayout
+public import ImagingLayout
 internal import MemberwiseInit
 internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
+internal import Synchronization
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,7 +25,9 @@ extension Warp {
             let source = transform.inverted()
             let across = SIMD3(Float(source.a), Float(source.b), 0)
             let down = SIMD3(Float(source.c), Float(source.d), 0)
-            return area.isNormal ? [WarpMap(unit: simd_float3x3(across, down, SIMD3(Float(source.tx), Float(source.ty), 1)), in: frame)] : []
+            return area.isNormal
+                ? [WarpMap(unit: simd_float3x3(across, down, SIMD3(Float(source.tx), Float(source.ty), 1)), in: frame)]
+                : [.refused(.refused(.init(.unfit, at: "transform", value: Double(area), stating: "This transform folds the picture onto a line, which no picture can be read back from")), in: frame)]
         }
     }
 
@@ -44,7 +48,9 @@ extension Warp {
             let pinned = corners(topLeft, topRight, bottomRight, bottomLeft)
             let whole = corners(.topLeading, .topTrailing, .bottomTrailing, .bottomLeading)
             let view = inverse ? imaging_warp_corners_pinned(whole, pinned) : imaging_warp_corners_pinned(pinned, whole)
-            return view.fits != 0 ? [WarpMap(imaging_warp_homography(map: .init(), matrix: view.matrix))] : []
+            return view.fits != 0
+                ? [WarpMap(imaging_warp_homography(map: .init(), matrix: view.matrix))]
+                : [.refused(.refused(.init(.unfit, at: "topLeft", stating: "The four corners of a pin go around a shape that bends outward at each of them")), in: frame)]
         }
     }
 
@@ -67,26 +73,13 @@ extension Warp {
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Shake: WarpStep {
-        public var travel: SIMD2<Float> = SIMD2(repeating: 0.001)
-        public var turn: Angle = .degrees(0.05)
-        public var zoom: Float = 0
-        public var sway: Float = 0.8
-        public var tremor: Float = 5
-        public var tremble: Float = 0.25
-        public var coupling: Float = 0.5
-        public var roughness: Float = 0.5
-        public var lacunarity: Float = 2
-        public var octaves: UInt32 = 3
-        public var seed: UInt32 = 0
+        @Init(label: "_") public var shake: imaging_warp_shake = .handheld
         public var share: Varying = 1
 
-        public var drivers: EffectDriver { sway != 0 || tremor != 0 ? .clock : [] }
+        public var drivers: EffectDriver { share.drivers.union(shake.sway != 0 || shake.tremor != 0 ? .clock : []) }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = imaging_warp_shake(
-                amplitude: travel, rotation: Float(turn.radians), zoom: zoom, sway: sway, tremor: tremor, tremble: tremble, coupling: coupling, roughness: roughness, lacunarity: lacunarity,
-                octaves: octaves, seed: seed)
-            return [WarpMap(imaging_warp_homography(map: .init(), matrix: imaging_warp_shake_at(record.held, frame.context.time, frame.bounds.size.extent)), refusals: record.refusals)]
+            [WarpMap(imaging_warp_homography(map: .init(), matrix: imaging_warp_shake_at(shake.held, frame.context.time, frame.bounds.size.extent)), refusals: shake.refusals)]
         }
     }
 }
@@ -107,33 +100,29 @@ extension Warp {
         fileprivate var edges: Edges { self == .equirectangular ? Edges(across: .periodic, down: .clamp) : .mirrored }
 
         fileprivate func layout(extent: SIMD2<Float>) -> shading_camera_lens? {
-            func lens(_ kind: shading_camera_projection, factor: Float = 0, sweep: Angle = .zero, panini: SIMD2<Float> = .zero, size: SIMD2<Float> = .zero) -> shading_camera_lens {
-                shading_camera_lens(
-                    kind: kind, width: UInt32(min(extent.x.rounded(.up), Float(UInt32.max).nextDown)), height: UInt32(min(extent.y.rounded(.up), Float(UInt32.max).nextDown)), center: .zero,
-                    size: size, factor: factor, sweep: Float(sweep.radians), panini: panini, distortion: .init())
-            }
-            func spanning(_ angle: Angle, _ lens: shading_camera_lens, over side: KeyPath<shading_camera_lens, UInt32> = \.width) -> shading_camera_lens {
-                shading_camera_spanning(lens, Float(angle.radians), Float(lens[keyPath: side]))
+            func placed(_ lens: CameraLens, spanning angle: Angle? = nil, over side: KeyPath<shading_camera_lens, UInt32> = \.width, size: SIMD2<Float>? = nil, raised: Float = 0) -> shading_camera_lens {
+                var projection = lens.projection
+                (projection.width, projection.height, projection.size) = (UInt32(extent.x.rounded(.up)), UInt32(extent.y.rounded(.up)), size ?? projection.size)
+                var spanned = angle.map { angle in shading_camera_spanning(projection, Float(angle.radians), Float(projection[keyPath: side])) } ?? projection
+                spanned.center.y = raised
+                return spanned
             }
             func equisolid(sweep: Angle, fullTurn: Float) -> shading_camera_lens {
-                lens(.fisheye, factor: -0.5, sweep: sweep, size: sweep.radians > 0 ? 4 * extent / (extent.min() * fullTurn) : .zero)
+                placed(.fisheye(height: 1, factor: -0.5, sweep: sweep.radians), size: sweep.radians > 0 ? 4 * extent / (extent.min() * fullTurn) : .zero)
             }
             func projected() -> shading_camera_lens {
                 switch self {
-                case .rectilinear(let fieldOfView): return spanning(fieldOfView, lens(.rectilinear))
-                case .equirectangular: return lens(.equirectangular, size: SIMD2(2 * .pi, .pi))
-                case .cylindrical(let sweep, let height):
-                    var raised = spanning(sweep, lens(.cylindrical))
-                    raised.center.y = height
-                    return raised
-                case .equidistant(let sweep): return spanning(sweep, lens(.fisheye, sweep: sweep), over: extent.x < extent.y ? \.width : \.height)
-                case .equisolid(let sweep, let fullTurn): return equisolid(sweep: sweep, fullTurn: fullTurn)
-                case .mirrorBall: return equisolid(sweep: .radians(2 * .pi), fullTurn: 1)
-                case .stereographic(let sweep): return spanning(sweep, lens(.fisheye, factor: 0.5))
-                case .panini(let field, let distance, let compression): return spanning(field, lens(.panini, panini: SIMD2(distance, compression)))
+                case .rectilinear(let fieldOfView): placed(.perspective(height: 1), spanning: fieldOfView)
+                case .equirectangular: placed(.panorama(), size: SIMD2(2 * .pi, .pi))
+                case .cylindrical(let sweep, let height): placed(.cylindrical(height: 1), spanning: sweep, raised: height)
+                case .equidistant(let sweep): placed(.fisheye(height: 1, sweep: sweep.radians), spanning: sweep, over: extent.x < extent.y ? \.width : \.height)
+                case .equisolid(let sweep, let fullTurn): equisolid(sweep: sweep, fullTurn: fullTurn)
+                case .mirrorBall: equisolid(sweep: .radians(2 * .pi), fullTurn: 1)
+                case .stereographic(let sweep): placed(.fisheye(height: 1, factor: 0.5), spanning: sweep)
+                case .panini(let field, let distance, let compression): placed(.panini(height: 1, distance: Double(distance), straightening: Double(compression)), spanning: field)
                 }
             }
-            let lens: shading_camera_lens? = extent.x.isFinite && extent.y.isFinite && extent.min() > 0 ? projected() : nil
+            let lens = extent.min() > 0 && extent.max() < Float(UInt32.max) ? projected() : nil
             return lens.flatMap { lens in shading_camera_exists(lens) ? lens : nil }
         }
     }
@@ -152,9 +141,11 @@ extension Warp {
             let extent = frame.bounds.size.extent
             let about = { (angle: Angle, axis: SIMD3<Float>) in simd_quatf(angle: Float(angle.radians), axis: axis) }
             let turn = about(roll, SIMD3(0, 0, 1)) * about(elevation, SIMD3(1, 0, 0)) * about(-heading, SIMD3(0, 1, 0))
+            func refused(_ place: String) -> [WarpMap] { [.refused(.refused(.init(.unfit, at: place, stating: "No lens spans the angles this projection states")), in: frame)] }
             return switch (output.layout(extent: extent), input.layout(extent: extent)) {
             case (let shown?, let held?): [WarpMap(imaging_warp_lens(map: .init(), output: shown, input: held, turn: turn.inverse.vector))]
-            case (nil, _), (_, nil): []
+            case (nil, _): refused("output")
+            case (_, nil): refused("input")
             }
         }
     }
@@ -164,6 +155,15 @@ extension Warp {
             case distort
             case correct
         }
+
+        private struct Fit: Hashable {
+            let lens: [CGFloat]
+            let direction: Direction
+            let extent: SIMD2<Float>
+            let pixels: SIMD2<Int>
+        }
+
+        private static let fits = Mutex(BoundedCache<Fit, (center: SIMD2<Float>, scale: SIMD2<Float>)>(capacity: 64))
 
         public var k1: CGFloat = -0.18
         public var k2: CGFloat = 0.04
@@ -179,7 +179,8 @@ extension Warp {
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let extent = frame.bounds.size.extent
             let lens = shading_camera_folding(shading_camera_distortion(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3), k4: Float(k4), fold: 0))
-            let window = window(of: lens, extent: extent, pixels: frame.pixels)
+            let key = Fit(lens: [k1, k2, p1, p2, k3, k4, zoom, fit], direction: direction, extent: extent, pixels: frame.pixels)
+            let window = Self.fits.value(forKey: key) { window(of: lens, extent: extent, pixels: frame.pixels) }
             let radius = simd_length(extent) / 2
             func projection(center: SIMD2<Float>, scale: SIMD2<Float>, isBent: Bool) -> shading_camera_lens {
                 shading_camera_lens(

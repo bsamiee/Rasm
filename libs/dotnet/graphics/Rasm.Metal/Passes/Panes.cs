@@ -20,7 +20,7 @@ internal static class Panes {
 
     private static unsafe effect_layer_drawing Drawing(PinnedMemory pins, GlassFilter glazed, PixelExtent extent) {
         (Glass pane, PixelExtent canvas) = (glazed.Pane, glazed.Canvas);
-        Vector2 size = new(canvas.Width, canvas.Height);
+        Vector2 canvasSize = new(canvas.Width, canvas.Height);
         float thickness = (float)pane.Thickness.Pixels(canvas);
         float corner = (float)pane.Corner.Pixels(canvas);
         float bezel = (float)pane.Bezel.Pixels(canvas);
@@ -38,18 +38,20 @@ internal static class Panes {
                     backing = new effect_layer_backing {
                         thickness = thickness, distance = (float)pane.Distance.Pixels(canvas), roughness = pane.BackRoughness, saturation = 1f, brightness = 1f, opacity = 1f,
                     },
-                    light = new effect_layer_light { origin = -size / 2f, white = 100f, lamps = (uint)pane.Lamps.Count },
+                    light = new effect_layer_light { origin = -canvasSize / 2f, white = 100f, lamps = (uint)pane.Lamps.Count },
                     outline = new effect_layer_outline {
                         source = shaped ? effect_layer_outline_source.regions : effect_layer_outline_source.bounds, bezel = new Vector2(bezel, 0f), rise = bezel > 0f ? thickness : 0f,
                         section = new effect_layer_section { edge = 2f, roundness = 0.5f }, center = new Vector2(0.5f), stretch = Vector2.One,
                     },
                     front = Side(pane, canvas, pane.Front, pane.Grain, pins), back = Side(pane, canvas, pane.Back, None, pins), regions = shaped.Flag,
                 },
-                regions = shaped ? pins.Of<effect_layer_region>(new effect_layer_region { rectangle = Vector128.Create(0f, 0f, size.X, size.Y), radii = Vector128.Create(corner), smoothness = 1f }) : null,
+                regions = shaped ? pins.Of<effect_layer_region>(new effect_layer_region {
+                    rectangle = Vector128.Create(0f, 0f, canvasSize.X, canvasSize.Y), radii = Vector128.Create(corner), smoothness = 1f,
+                }) : null,
                 lamps = pins.Of<shading_light>(pane.Lamps.Map(lamp => Atmospheres.Upright(lamp.Placed(Matrix4x4.CreateScale(canvas.ShortSide)))).ToArray()),
             },
-            margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - size.X, glazed.Origin.Y + extent.Height - size.Y),
-            pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across, down = pane.Down,
+            margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - canvasSize.X, glazed.Origin.Y + extent.Height - canvasSize.Y),
+            size = new Vector2(extent.Width, extent.Height), encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across, down = pane.Down,
         };
     }
 

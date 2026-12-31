@@ -18,8 +18,8 @@ private func contrast(_ role: SolvedColorScheme.Role, in appearance: SolvedColor
     return max(ink, paper) / min(ink, paper)
 }
 
-private func isOnBoundary(_ color: PerceptualColor, _ mapped: PerceptualColor) -> Bool {
-    let linear = mapped.linear(.sRGB)
+private func isOnBoundary(of gamut: Gamut, _ color: PerceptualColor, _ mapped: PerceptualColor) -> Bool {
+    let linear = mapped.linear(gamut)
     let nearest = min(linear.min(), 1 - linear.max())
     let moved: Double = abs(mapped.oklch.lightness - color.oklch.lightness)
     return moved < 0.02 && nearest > -1e-9 && nearest < 1e-3
@@ -28,27 +28,25 @@ private func isOnBoundary(_ color: PerceptualColor, _ mapped: PerceptualColor) -
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    let palettes: [(regime: String, chroma: Double, matches: @Sendable (PerceptualColor, PerceptualColor) -> Bool)] = [
-        ("inside", 0.02, { color, mapped in color == mapped }), ("outside", 0.32, isOnBoundary)
-    ]
-    palettes.forEach { regime, chroma, matches in
-        BenchmarkCase("map-gamut", regime, 1_024, "colors", moves: [.instructions, .timed]) { count in
-            (0..<count).map { index in
-                let turn = (Double(index) * 0.618_033_988_75).truncatingRemainder(dividingBy: 1)
-                return PerceptualColor(oklch: .init(lightness: 0.35 + 0.4 * turn, chroma: chroma, hue: turn * 360))
-            }
-        } run: { colors in
-            colors.map { color in color.gamutMapped(to: .sRGB) }
-        } check: { colors, mapped in
-            colors.elementsEqual(mapped, by: matches)
-        }.register()
+    let palettes: [(regime: String, gamut: Gamut, chroma: Double)] = [("inside", .sRGB, 0.02), ("outside", .sRGB, 0.32), ("outside-p3", .displayP3, 0.32)]
+    palettes.forEach { regime, gamut, chroma in
+        let isInside = { @Sendable (color: PerceptualColor) in color.linear(gamut).min() >= 0 && color.linear(gamut).max() <= 1 }
+        BenchmarkCase(
+            "map-gamut", regime, 1_024, "colors", moves: [.instructions, .timed],
+            input: { count in
+                let colors = (0...).lazy.map { index in
+                    let turn = (Double(index) * 0.618_033_988_75).truncatingRemainder(dividingBy: 1)
+                    return PerceptualColor(oklch: .init(lightness: 0.35 + 0.4 * turn, chroma: chroma, hue: turn * 360))
+                }
+                return gamut == .sRGB ? Array(colors.prefix(count)) : Array(colors.filter { color in !isInside(color) }.prefix(count))
+            }, run: .synchronous { colors in colors.map { color in color.gamutMapped(to: gamut) } }
+        ) { colors, mapped in colors.elementsEqual(mapped) { color, mapped in isInside(color) ? color == mapped : isOnBoundary(of: gamut, color, mapped) } }.register()
     }
     Contrast.Preference.allCases.forEach { preference in
-        BenchmarkCase("solve-scheme", preference.rawValue, 1, "scheme", moves: [.instructions, .timed]) { _ in
-            SolvedColorScheme.Configuration(seeds: brand, contrast: preference)
-        } run: { configuration in
-            try SolvedColorScheme(configuration)
-        } check: { configuration, scheme in
+        BenchmarkCase(
+            "solve-scheme", preference.rawValue, 1, "scheme", moves: [.instructions, .timed], input: { _ in SolvedColorScheme.Configuration(seeds: brand, contrast: preference) },
+            run: .synchronous { configuration in try SolvedColorScheme(configuration) }
+        ) { configuration, scheme in
             [SolvedColorScheme.Role.primary, .accent].allSatisfy { role in
                 configuration.contrast(of: role)?.wcag21.map { minimum in [scheme.light, scheme.dark].allSatisfy { appearance in contrast(role, in: appearance) >= minimum } } ?? false
             }

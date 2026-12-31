@@ -1,5 +1,6 @@
 public import CoreFoundation
 public import DarwinExportsABI
+internal import Encoding
 internal import Foundation
 internal import notify
 public import os
@@ -14,23 +15,9 @@ private final class PowerObservation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func logReference(_ log: OpaquePointer) -> Unmanaged<OSLog> { unsafe Unmanaged.fromOpaque(UnsafeRawPointer(log)) }
+// --- [NOTIFICATIONS]
 
-private func isLogSeverity(_ severity: OSLogType) -> Bool {
-    switch severity {
-    case .debug, .info, .default, .error, .fault: true
-    default: false
-    }
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-@c(darwin_notify_relay) @implementation public func relayNotification(_ context: UnsafeMutableRawPointer?) {
-    switch unsafe context {
-    case let name?: _ = unsafe notify_post(name.assumingMemoryBound(to: CChar.self))
-    case nil: ()
-    }
-}
+@c(darwin_notify_relay) @implementation public func relayNotification(_ context: UnsafeMutableRawPointer?) { unsafe notify_post(context?.assumingMemoryBound(to: CChar.self)) }
 
 @c(darwin_low_power_mode_read) @implementation public func readLowPowerMode() -> Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
@@ -45,16 +32,28 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
     unsafe Unmanaged<PowerObservation>.fromOpaque(UnsafeRawPointer(observation)).release()
 }
 
+// --- [NUMBERS]
+
 @c(darwin_cf_number_create_uint64) @implementation public func createNumber(_ value: UInt64) -> CFNumber { NSNumber(value: value) }
 
 @c(darwin_cf_number_read_integer) @implementation public func readInteger(_ number: CFNumber, bits: UnsafeMutablePointer<UInt64>) -> IntegerRepresentation {
-    let integer = CFNumberIsFloatType(number) ? nil : number as NSNumber
-    return integer.map { value in
-        let representation: IntegerRepresentation = value.compare(NSNumber(value: Int64.max)) == .orderedDescending ? .unsigned : .signed
-        unsafe bits.initialize(to: representation == .unsigned ? value.uint64Value : UInt64(bitPattern: value.int64Value))
-        return representation
-    } ?? .invalid
+    let integer: Int128? =
+        switch JSONValue(number as NSNumber) {
+        case .integer(let value): value
+        default: nil
+        }
+    switch (integer.flatMap { Int64(exactly: $0) }, integer.flatMap { UInt64(exactly: $0) }) {
+    case (let signed?, _):
+        unsafe bits.initialize(to: UInt64(bitPattern: signed))
+        return .signed
+    case (nil, let unsigned?):
+        unsafe bits.initialize(to: unsigned)
+        return .unsigned
+    case (nil, nil): return .invalid
+    }
 }
+
+// --- [LOGS]
 
 @c(darwin_unified_log_open) @implementation public func openUnifiedLog(subsystem: UnsafePointer<CChar>, category: UnsafePointer<CChar>) -> OpaquePointer? {
     switch unsafe (String(validatingCString: subsystem), String(validatingCString: category)) {
@@ -69,21 +68,17 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
 
 @c(darwin_unified_log_write) @implementation public func writeUnifiedLog(_ log: OpaquePointer, severity: OSLogType, message: UnsafePointer<CChar>, privacy: UnifiedLogPrivacy) -> Bool {
     let logger = Logger(unsafe logReference(log).takeUnretainedValue())
-    let text = unsafe String(validatingCString: message)
-    switch (isLogSeverity(severity), text, privacy) {
-    case (true, let text?, .private):
-        logger.log(level: severity, "\(text, privacy: .private)")
-        return true
-    case (true, let text?, .public):
-        logger.log(level: severity, "\(text, privacy: .public)")
-        return true
+    let text = unsafe isLogSeverity(severity) ? String(validatingCString: message) : nil
+    switch (privacy, text) {
+    case (.private, let text?): logger.log(level: severity, "\(text, privacy: .private)")
+    case (.public, let text?): logger.log(level: severity, "\(text, privacy: .public)")
     default: return false
     }
+    return true
 }
 
-@c(darwin_unified_log_close) @implementation public func closeUnifiedLog(_ log: OpaquePointer?) {
-    switch unsafe log {
-    case let log?: unsafe logReference(log).release()
-    case nil: ()
-    }
-}
+@c(darwin_unified_log_close) @implementation public func closeUnifiedLog(_ log: OpaquePointer?) { unsafe log.map(logReference)?.release() }
+
+private func logReference(_ log: OpaquePointer) -> Unmanaged<OSLog> { unsafe Unmanaged.fromOpaque(UnsafeRawPointer(log)) }
+
+private func isLogSeverity(_ severity: OSLogType) -> Bool { [.debug, .info, .default, .error, .fault].contains(severity) }

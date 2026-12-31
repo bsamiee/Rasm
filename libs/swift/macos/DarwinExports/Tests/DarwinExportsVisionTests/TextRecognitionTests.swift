@@ -6,24 +6,49 @@ internal import DarwinExportsABI
 internal import Foundation
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct Refusal: Decodable {
+    struct Failure: Decodable {
+        let reason: String
+        let values: [String]
+    }
+
+    private enum CodingKeys: String, CodingKey { case failure = "$error" }
+
+    let failure: Failure
+}
 
 private func recognitionResponse<Response: Decodable>(
     to options: String, for image: CGImage, from recognize: (CGImage, Span<UInt8>, UnsafeMutablePointer<CFString?>) -> RecognitionStatus
 ) throws -> Response {
-    var result: CFString?
     let bytes = Array(options.utf8) + [0xFF]
-    let status = unsafe recognize(image, bytes.span.extracting(droppingLast: 1), &result)
+    let (status, reply) = unsafe withUnsafeTemporaryAllocation(of: CFString?.self, capacity: 1) { slot in
+        let result = unsafe slot.baseAddress.unsafelyUnwrapped
+        let status = unsafe recognize(image, bytes.span.extracting(droppingLast: 1), result)
+        return unsafe (status, result.move() as String?)
+    }
     #expect(status == RecognitionStatus.ready)
-    let json = try #require(result) as String
+    let json = try #require(reply)
     return try JSONDecoder().decode(Response.self, from: Data(json.utf8))
 }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 private struct DocumentResult: Decodable {
     struct Container: Decodable {
-        struct Text: Decodable { let transcript: String }
+        struct Text: Decodable {
+            private enum CodingKeys: CodingKey {
+                case transcript
+                case detectedData
+            }
+
+            let transcript: String
+            let holdsDetectedData: Bool
+
+            init(from decoder: any Decoder) throws(any Error) {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                (transcript, holdsDetectedData) = try (fields.decode(String.self, forKey: .transcript), fields.contains(.detectedData))
+            }
+        }
 
         let text: Text
     }
@@ -54,10 +79,17 @@ private func renderTextImage(_ text: String, height: Int = 160) throws -> CGImag
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TextRecognitionTests {
-    @Test func recognizesSmallTextWithinTheCountedBuffer() throws {
+    @Test(arguments: [("", true), (#","detectsData":false"#, false)]) func recognizesSmallTextWithinTheCountedBuffer(option: String, holdsDetectedData: Bool) throws {
         let image = try renderTextImage("RASM 2026", height: 1600)
-        let document: DocumentResult = try unsafe recognitionResponse(to: #"{"languages":["en-US"],"words":["RASM"]}"#, for: image, from: DarwinExportsABI.recognizeDocument)
-        #expect(document.documents.contains { $0.text.transcript.contains("RASM") })
+        let options = #"{"languages":["en-US"],"words":["RASM"],"minimumTextHeightFraction":0,"level":null\#(option)}"#
+        let found: DocumentResult = try unsafe recognitionResponse(to: options, for: image, from: DarwinExportsABI.recognizeDocument)
+        #expect(found.documents.contains { document in document.text.transcript.contains("RASM") && document.text.holdsDetectedData == holdsDetectedData })
+    }
+
+    @Test func aLanguageVisionReadsNoneOfIsNamedEvenBesideAnEscapedNul() throws {
+        let options = #"{"languages":["en-US","tlh"],"words":["a\u0000b"]}"#
+        let refusal: Refusal = try unsafe recognitionResponse(to: options, for: renderTextImage("RASM"), from: DarwinExportsABI.recognizeText)
+        #expect([refusal.failure.reason] + refusal.failure.values == ["unsupported", "tlh"])
     }
 
     @Test(arguments: ["Accurate", "Fast"]) func recognizesRenderedText(level: String) throws {

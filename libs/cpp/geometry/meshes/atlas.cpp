@@ -428,8 +428,8 @@ auto beyond_borders(const Atlas& atlas, const mesh_window& window, std::uint32_t
         const mesh_window around{
             .x = low(window.x),
             .y = low(window.y),
-            .width = std::min(window.x + window.width + reach, atlas.raster.width) - low(window.x),
-            .height = std::min(window.y + window.height + reach, atlas.raster.height) - low(window.y)
+            .width = window.x + window.width + std::min(reach, atlas.raster.width - window.x - window.width) - low(window.x),
+            .height = window.y + window.height + std::min(reach, atlas.raster.height - window.y - window.height) - low(window.y)
         };
         const auto claim = [&](std::uint32_t border) {
             const auto corners = atlas.texels(border / 3U);

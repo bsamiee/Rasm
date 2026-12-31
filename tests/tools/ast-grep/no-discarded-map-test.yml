@@ -1,0 +1,15 @@
+id: no-discarded-map
+valid:
+    - 'func label() -> String? { name.map { "Named \($0)" } }'
+    - 'func read() { let kept = value.map { decode($0) }; store(kept) }'
+    - 'func run() async throws { _ = try await renderer.run(curtains.map { plan($0) }) }'
+    - 'func add(_ id: ID) { _ = entries.insert(id) }'
+    - 'func send() { value?.send() }'
+invalid:
+    - 'func close() { _ = session.map { $0.close() } }'
+    - 'func close() { _ = state.withLock { $0.take() }.map(release) }'
+    - 'func close() async throws { _ = try await session.map { session throws(Refused) in try await session.close() } }'
+    - 'func scale() { _ = sample.flatMap { throughput.updateValue($0, forKey: name) } }'
+    - 'func enable() { _ = unsafe port.map { CGEvent.tapEnable(tap: $0, enable: true) } }'
+    - 'func close() { _ = session.map { $0.close() } ?? open() }'
+    - 'func close() { let _ = session.map { $0.close() } }'

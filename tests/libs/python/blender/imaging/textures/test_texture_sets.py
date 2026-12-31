@@ -1,38 +1,72 @@
-"""Texture sets of other programs: what a file name tells, which way a normal map runs, and what a file states of the surface."""
+"""Texture sets of other programs: what a file name tells, which way a normal map runs, what a file states of the surface, and the document a set is delivered with."""
 
-from collections.abc import Mapping
-from itertools import starmap
+from collections.abc import Iterable, Mapping, Sequence
 import math
 from pathlib import Path
+from types import MappingProxyType
 
+import msgspec
 import numpy
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 import pytest
 
+from rasm.records.faults import Reason
 from rasm.records.progress import run_steps
-from rasm.testing.outcomes import settled
+from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.listing import Listing
-from rasm.textures.materials.maps import MaterialMaps, Window
+from rasm.textures.materials.maps import MaterialFile, MaterialMaps, Window
 from rasm.textures.materials.profiles import TextureProfile
-from rasm.textures.materials.texture_sets import texture_files, TextureSet
+from rasm.textures.materials.texture_sets import read_plane, texture_files, TextureFile, TextureSet
+from rasm.textures.materialx.documents import read_document
+from rasm.textures.materialx.evaluation import graph_samples
+from rasm.textures.materialx.surfaces import OPENPBR
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _surface(folder: Path, listing: Listing, planes: Mapping[str, NDArray[numpy.float32 | numpy.float64]], /, *, size: tuple[float, float] | None = None) -> MaterialMaps:
-    """Read surface properties from 16-bit PNGs with straight alpha."""
+def _picture(path: Path, plane: NDArray[numpy.float32 | numpy.float64], texts: Mapping[str, str] = MappingProxyType({}), /) -> Path:
+    """Write 16 bits of each channel with straight alpha, and what the file states of itself."""
+    image = OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane, numpy.float32))
+    image.specmod().alpha_channel = plane.shape[-1] - 1 if plane.shape[-1] in {2, 4} else -1
+    image.specmod().attribute("oiio:UnassociatedAlpha", 1)
+    for name, text in texts.items():
+        image.specmod().attribute(name, text)
+    assert image.write(str(path), "uint16"), image.geterror()
+    return path
 
-    def written(name: str, plane: NDArray[numpy.float32 | numpy.float64]) -> Path:
-        path = folder / f"{name}.png"
-        image = OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane, numpy.float32))
-        image.specmod().alpha_channel = plane.shape[-1] - 1 if plane.shape[-1] in {2, 4} else -1
-        image.specmod().attribute("oiio:UnassociatedAlpha", 1)
-        assert image.write(str(path), "uint16"), image.geterror()
-        return path
 
-    paths = sorted(starmap(written, planes.items()))
+def _declared(folder: Path, file: TextureFile, lanes: Sequence[float | NDArray[numpy.float32]], texts: Mapping[str, str] = MappingProxyType({}), /) -> Path:
+    """Write a file of 4 by 4 texels that states its own layout, one value or plane for each channel."""
+    plane = numpy.stack([numpy.broadcast_to(lane, (4, 4)) for lane in lanes], axis=-1)
+    return _picture(folder / f"wall_{file.suffix}.png", plane, {"material:texture": msgspec.json.encode(file).decode(), **texts})
+
+
+def _maps(paths: Iterable[Path], listing: Listing, /, *, size: tuple[float, float] | None = None) -> MaterialMaps:
+    """Read the surface properties a set of files states."""
     return settled(TextureSet.read(paths, listing=listing, size=size).bind(lambda textures: textures.maps(listing=listing)))
+
+
+def _surface(folder: Path, listing: Listing, planes: Mapping[str, NDArray[numpy.float32 | numpy.float64]], /, *, size: tuple[float, float] | None = None) -> MaterialMaps:
+    """Read surface properties from pictures told by their names."""
+    return _maps(sorted(_picture(folder / f"{name}.png", plane) for name, plane in planes.items()), listing, size=size)
+
+
+def _shaded(folder: Path, listing: Listing, name: str, values: Sequence[Sequence[float]], channels: tuple[str, ...], term: str, /) -> tuple[NDArray[numpy.float64], frozenset[str | None]]:
+    """Deliver one property of two covered texels beside a hole in one file, and evaluate a shader input of its document on the two.
+
+    Returns:
+        Values of the input by texel, and the members the delivery loses.
+    """
+    planes = {name: numpy.array([values], numpy.float32), "coverage": numpy.array([[[1.0], [1.0], [0.0]]], numpy.float32)}
+    profile = TextureProfile((TextureFile(suffix="part", channels=channels, depth="UINT16"),))
+    delivery = settled(run_steps(profile.write({"Shell": MaterialMaps.of(listing, planes.items())}, folder)))
+    document = read_document(delivery.paths[-1])
+    (shader,) = document.getNodes(OPENPBR)
+    port = shader.getInput(term)
+    assert port is not None
+    read = graph_samples(document, {"Chart": numpy.zeros((1, 3, 2))}, "Chart", lambda image, _: settled(read_plane(folder / image.file, color=False)))
+    return numpy.asarray(read(port)[0, :2], numpy.float64), frozenset(fault.member for fault in delivery.losses)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -107,12 +141,87 @@ def test_a_color_is_clear_where_no_other_file_says_how_clear(listing: Listing, t
     numpy.testing.assert_allclose(maps["geometry_opacity"], [[[opacity]]], atol=1e-4)
 
 
+@pytest.mark.parametrize(
+    ("layout", "opacity"),
+    [
+        ('{"suffix": "color", "channels": ["color.0", "color.1", "color.2", "wear"], "color": true}', 1.0),
+        ('{"suffix": "color", "channels": ["color.0", "color.1", "color.2"], "color": true}', 1.0),
+        ('{"suffix": "color", "channels": ["color.10"], "color": true}', 0.25),
+        ("rgba", 0.25),
+    ],
+    ids=["wear", "nothing", "a lane nobody has", "no layout"],
+)
+def test_a_declared_layout_says_what_a_fourth_channel_holds(listing: Listing, tmp_path: Path, layout: str, opacity: float) -> None:
+    """Take alpha for the opacity where the text of a file tells no layout, and keep that text."""
+    path = _picture(tmp_path / "leaf_color.png", numpy.full((4, 4, 4), (0.5, 0.5, 0.5, 0.25)), {"material:texture": layout})
+    textures = settled(TextureSet.read((path,), listing=listing))
+    assert textures.fields == {path: {"material:texture": layout}}
+    numpy.testing.assert_allclose(settled(textures.maps(listing=listing))["geometry_opacity"], [[[opacity]]], atol=1e-4)
+
+
+@pytest.mark.parametrize("step", [1, -1], ids=["in order", "reversed"])
+def test_a_raw_lane_counts_before_the_color_body_and_metal_share(listing: Listing, tmp_path: Path, step: int) -> None:
+    """Give the red of the body from its own file and that of the metal from the shared one, with the green and blue of both in a third."""
+    lanes = {("base_color.0",): (0.2,), ("color.0",): (0.8,), ("color.1", "color.2"): (0.4, 0.6, 0.6)}
+    paths = [_declared(tmp_path, TextureFile(suffix=f"part{index}", channels=channels, depth="uint16"), values) for index, (channels, values) in enumerate(lanes.items())]
+    maps = _maps(paths[::step], listing)
+    numpy.testing.assert_allclose(maps["base_color"][0, 0], (0.2, 0.4, 0.6, 1.0), atol=1e-4)
+    numpy.testing.assert_allclose((*maps["conductor"][0, 0, :3], *maps["conductor_weight"][0, 0]), (0.8, 0.4, 0.6, 1.0), atol=1e-4)
+
+
+@pytest.mark.parametrize("step", [1, -1], ids=["in order", "reversed"])
+def test_each_component_comes_from_its_own_best_channel(listing: Listing, tmp_path: Path, step: int) -> None:
+    """Read a varying green between constants, the deeper of two heights in its own range, zero sky as stated, and a rise beside the normal that tells the other."""
+    ramp = numpy.linspace(0.0, 1.0, 16, dtype=numpy.float32).reshape(4, 4)
+    even = {"coat_color.0": 0.2, "coat_color.2": 0.6, "coat_color.3": 0.4, "geometry_opacity.0": 0.25}
+    files: Mapping[TextureFile, tuple[Sequence[float | NDArray[numpy.float32]], Mapping[str, str]]] = {
+        TextureFile(suffix="tint", channels=("coat_color.1", "height"), depth="uint8"): (
+            (ramp, 1.0, 1.0),
+            {"material:height.0": "[0.0, 0.5]", "material:components": msgspec.json.encode(even).decode()},
+        ),
+        TextureFile(suffix="mask", channels=("visibility", "coverage", "height"), depth="uint16"): ((0.0, 0.375, ramp), {"material:height.0": "[-0.01, 0.03]"}),
+        TextureFile(suffix="tilt", channels=("slope.0", "-geometry_normal.1", "geometry_normal.2"), depth="uint16"): ((0.625, 0.2, 0.9), {"material:slope.0": "[-1.0, 1.0]"}),
+    }
+    paths = [_declared(tmp_path, file, *stated) for file, stated in files.items()]
+    textures = settled(TextureSet.read(paths[::step], listing=listing))
+    maps, height = settled(textures.maps(listing=listing)), (0.04 * ramp - 0.01)[..., None]
+    tint = numpy.stack(numpy.broadcast_arrays(0.2, ramp, 0.6, 0.4), axis=-1)
+    expected: Mapping[str, ArrayLike] = {"coat_color": tint, "height": height, "coat_height": height, "coverage": 0.375, "visibility": 0.0, "geometry_opacity": 0.25, "slope": (0.25, 0.75)}
+    assert textures.files == dict(zip(paths, files, strict=True))
+    for name, plane in expected.items():
+        numpy.testing.assert_allclose(maps[name], numpy.broadcast_to(plane, maps[name].shape), atol=1e-4, err_msg=name)
+
+
+@pytest.mark.parametrize(
+    ("best", "code", "other"),
+    [
+        (TextureFile(suffix="b", channels=("-base_metalness",), depth="UINT16"), 0.75, TextureFile(suffix="a", channels=("base_metalness",))),
+        (TextureFile(suffix="b", channels=("-base_metalness",)), 0.75, TextureFile(suffix="a", channels=("base_metalness",), color=True)),
+        (TextureFile(suffix="b", channels=("base_metalness",)), 0.25, TextureFile(suffix="a", channels=("-base_metalness",))),
+        (TextureFile(suffix="a", channels=("base_metalness",)), 0.25, TextureFile(suffix="b", channels=("base_metalness",))),
+        (TextureFile(suffix="b", channels=("conductor.3",), depth="UINT16"), 0.25, TextureFile(suffix="a", channels=("base_metalness",))),
+    ],
+    ids=["more bits", "numbers before a display color", "the usual way round", "the first suffix", "another name of the component"],
+)
+def test_the_better_of_two_declared_channels_is_read(listing: Listing, tmp_path: Path, best: TextureFile, code: float, other: TextureFile) -> None:
+    """Choose the same file for a component whichever comes first."""
+    paths = [_declared(tmp_path, best, (code,)), _declared(tmp_path, other, (0.9,))]
+    assert [_maps(order, listing)["base_metalness"].item() for order in (paths, paths[::-1])] == pytest.approx([0.25, 0.25], abs=1e-4)
+
+
+def test_a_file_of_an_unknown_depth_is_refused(listing: Listing, tmp_path: Path) -> None:
+    """Name the file and the depth it states, as its rank beside another file depends on it."""
+    path = _declared(tmp_path, TextureFile(suffix="metal", channels=("base_metalness",), depth="uint12"), (0.5,))
+    (fault,) = refused(TextureSet.read((path,), listing=listing), Reason.INVALID, subject=str(path))
+    assert (fault.member, fault.cause) == ("depth", "uint12")
+
+
 def test_a_cut_read_again_holds_what_its_set_states(listing: Listing, tmp_path: Path) -> None:
     """Keep the relief, the size and an even property of a written set in one part of it, and metalness beside smoothness in alpha."""
     down, across = (numpy.indices((64, 64), numpy.float32) + 0.5) / 64
     heights = (0.004 * numpy.sin(math.tau * down) * (across > 0.5) + 0.0005 * numpy.sin(math.tau * 8 * across))[..., None]
     values = {"height": heights, "specular_ior": numpy.array([[[1.7]]], numpy.float32), "base_metalness": 0.8 * down[..., None]}
-    delivery = settled(run_steps(TextureProfile.named(listing)["unity"].write(MaterialMaps.of(listing, values.items(), pitch=0.002), tmp_path / "set", "Wave")))
+    delivery = settled(run_steps(TextureProfile.named(listing)["unity"].write({"Wave": MaterialMaps.of(listing, values.items(), pitch=0.002)}, tmp_path / "set")))
     whole = settled(TextureSet.read(delivery.paths, listing=listing))
     (part,) = settled(whole.cut({tmp_path / "part": Window(0, 0, 24, 24)}))
     again = settled(TextureSet.read(part.files, listing=listing))
@@ -121,3 +230,83 @@ def test_a_cut_read_again_holds_what_its_set_states(listing: Listing, tmp_path: 
     numpy.testing.assert_allclose(maps["specular_ior"], [[[1.7]]], atol=1e-6)
     numpy.testing.assert_allclose(maps["base_metalness"], values["base_metalness"][:24, :24], atol=3e-3)
     assert (again.size, maps.repeats) == (pytest.approx((0.048, 0.048)), (False, False))
+
+
+def test_a_cut_keeps_what_names_alone_told(listing: Listing, tmp_path: Path) -> None:
+    """Hold the clearness of a color and the weight of a sheen no file declares, in the pieces and in their files opened again."""
+    lanes = {"leaf_color": (0.5, 0.5, 0.5, 0.25), "leaf_sheen": tuple(1.055 * part ** (1 / 2.4) - 0.055 for part in (0.1, 0.2, 0.4))}
+    paths = [_picture(tmp_path / f"{name}.png", numpy.full((4, 4, len(values)), values)) for name, values in lanes.items()]
+    (part,) = settled(TextureSet.read(paths, listing=listing).bind(lambda whole: whole.cut({tmp_path / "part": Window(0, 0, 2, 2)})))
+    for maps in (settled(part.maps(listing=listing)), _maps(part.files, listing)):
+        numpy.testing.assert_allclose((*maps["geometry_opacity"][0, 0], *maps["fuzz_color"][0, 0]), (0.25, 0.25, 0.5, 1.0, 0.4), atol=1e-3)
+
+
+def test_pieces_of_files_that_share_a_name_stay_apart(listing: Listing, tmp_path: Path) -> None:
+    """Number two pictures that both become PNG, past the number a third one has in its name."""
+    metal, sky = ({"material:texture": msgspec.json.encode(TextureFile(suffix="roughness", channels=(name,))).decode()} for name in ("base_metalness", "visibility"))
+    rows: tuple[tuple[str, float, Mapping[str, str]], ...] = (("leaf_roughness.png", 0.25, metal), ("leaf_roughness.1.png", 0.5, sky), ("leaf_roughness.tif", 0.75, {}))
+    paths = [_picture(tmp_path / name, numpy.full((4, 4, 1), value), texts) for name, value, texts in rows]
+    (part,) = settled(TextureSet.read(paths, listing=listing).bind(lambda whole: whole.cut({tmp_path / "part": Window(0, 0, 2, 2)})))
+    maps = _maps(part.files, listing)
+    assert [maps[name].item() for name in ("base_metalness", "visibility", "specular_roughness")] == pytest.approx([0.25, 0.5, 0.75], abs=1e-4)
+    assert tuple(part.files)[1].name == "leaf_roughness.1.png"
+
+
+@pytest.mark.parametrize("reopened", [False, True], ids=["from memory", "from a file"])
+@pytest.mark.parametrize(
+    ("sky", "covered", "stated", "lost"),
+    [
+        ((0.5, 0.5), (1.0, 1.0), 0.5, False),
+        ((0.0, 0.0), (1.0, 1.0), 0.0, False),
+        ((0.5, 0.0), (1.0, 0.0), 0.5, False),
+        ((1.0, 1.0), (1.0, 1.0), None, False),
+        ((0.5, 0.25), (1.0, 1.0), None, True),
+    ],
+    ids=["half", "none", "half beside a hole", "all", "two shares"],
+)
+def test_a_document_states_what_is_even_and_no_file_holds(
+    listing: Listing, tmp_path: Path, sky: tuple[float, float], covered: tuple[float, float], stated: float | None, *, lost: bool, reopened: bool
+) -> None:
+    """Sink a surface by one height and shade it by its share of the sky, without a picture of either."""
+    planes = {"height": (-0.02, -0.02), "visibility": sky, "coverage": covered}
+    maps = MaterialMaps.of(listing, ((name, numpy.tile(numpy.array(row, numpy.float32), (4, 2))[..., None]) for name, row in planes.items()), pitch=0.001)
+    source = settled(maps.write(tmp_path / "Shell.exr").bind(lambda path: MaterialFile.read(path, listing))) if reopened else maps
+    delivery = settled(run_steps(TextureProfile(()).write({"Shell": source}, tmp_path)))
+    (path,) = delivery.paths
+    document = read_document(path)
+    (relief,), output = document.getNodes("displacement"), document.getOutput("occlusion")
+    seen = None if output is None else graph_samples(document, {}, "", lambda _image, at: at)(output).item()
+    assert (relief.getInputValue("displacement"), seen) == (pytest.approx(-0.02), stated)
+    assert {fault.member for fault in delivery.losses} & {"height", "visibility"} == ({"visibility"} if lost else set())
+
+
+def test_a_surface_is_formed_with_its_share_of_the_sky_for_any_profile(listing: Listing) -> None:
+    """Ask for what the document states beside its shader, though no file of the set holds it."""
+    assert "visibility" in TextureProfile(()).sources(listing)
+
+
+@pytest.mark.parametrize(
+    ("channels", "down", "lost"),
+    [
+        (("geometry_normal.0", "geometry_normal.1", "geometry_normal.2"), (0.5, 0.25), False),
+        (("geometry_normal.0", "geometry_normal.1"), (0.5, 0.25), False),
+        (("slope.0", "slope.1"), (0.5, 0.25), False),
+        (("slope.0", "-geometry_normal.1", "geometry_normal.2"), (0.5, 0.25), False),
+        (("slope.0",), (0.375, 0.375), True),
+    ],
+    ids=["a whole normal", "two parts of a normal", "two slopes", "a slope beside a normal", "one slope"],
+)
+def test_a_document_faces_the_way_its_files_tell(listing: Listing, tmp_path: Path, channels: tuple[str, ...], down: tuple[float, float], *, lost: bool) -> None:
+    """Join a direction from its components, its slopes or some of both, with the mean of the covered texels for a slope no file holds."""
+    across = (0.25, -0.5)
+    normals, losses = _shaded(tmp_path, listing, "slope", ((across[0], 0.5), (across[1], 0.25), (4.0, 4.0)), channels, "geometry_normal")
+    expected = numpy.column_stack((numpy.negative(across), down, (1.0, 1.0)))
+    numpy.testing.assert_allclose(normals, expected / numpy.linalg.norm(expected, axis=-1, keepdims=True), atol=1e-4)
+    assert ("slope" in losses) == lost
+
+
+def test_a_document_joins_one_channel_with_the_covered_means_of_the_others(listing: Listing, tmp_path: Path) -> None:
+    """Keep the green of a file on each texel, and leave the color of a hole out of the red beside it."""
+    colors, losses = _shaded(tmp_path, listing, "base_color", ((0.2, 0.1, 0.6, 1.0), (0.6, 0.5, 0.6, 1.0), (1.0, 1.0, 1.0, 1.0)), ("base_color.1",), "base_color")
+    numpy.testing.assert_allclose(colors, ((0.4, 0.1, 0.6), (0.4, 0.5, 0.6)), atol=1e-4)
+    assert "base_color" in losses

@@ -17,9 +17,6 @@ public import SwiftUI
         public var dragMinimumDistance: CGFloat = 3
         public var readableZoomThreshold: CGFloat = 0.45
         public var alignmentTolerance: CGFloat = 6
-        public var overviewSize: CGSize = CGSize(width: 180, height: 120)
-        public var overviewMargin: CGFloat = 12
-        public var visibilityMargin: CGFloat = 96
     }
 
     @MemberwiseInit(.public) public struct Edge: Equatable, Hashable, Sendable {
@@ -45,6 +42,20 @@ public import SwiftUI
 
         var portClearance: CGFloat { obstacleClearance.isFinite ? max(0, obstacleClearance) : 0 }
 
+        var routing: Self {
+            let length = { (value: CGFloat) in value.isFinite ? max(0, value) : 0 }
+            return Self(
+                curvature: length(curvature), minimumCurvature: length(minimumCurvature), orthogonalCornerRadius: length(orthogonalCornerRadius), obstacleClearance: portClearance,
+                bendPenalty: bendPenalty.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }, hysteresisMargin: length(hysteresisMargin), routingMargin: searchMargin, maximumRouteSteps: maximumRouteSteps)
+        }
+
+        func strokeWidth(_ requested: CGFloat? = nil, isSelected: Bool, focusRing: CGFloat) -> CGFloat {
+            let width = max(minimumLineWidth, requested ?? lineWidth)
+            return isSelected ? max(selectedLineWidthMinimum ?? focusRing, width + selectedLineWidthIncrement) : width
+        }
+
+        func hitWidth(of stroke: CGFloat) -> CGFloat { max(minimumHitWidth, stroke * hitWidthMultiplier) }
+
         func selectedDash(at width: CGFloat) -> [CGFloat] { (selectedDashPattern ?? [width * 2, width * 2.5]).visible }
     }
 
@@ -60,6 +71,10 @@ public import SwiftUI
         public var dragMinimumDistance: CGFloat = 2
         public var snapViewportRadii: ClosedRange<CGFloat> = 10...16
         public var snapSwitchingDistance: CGFloat = 2
+
+        var hitRadius: CGFloat { visibleDiameter() / 2 + hitTargetOutset }
+
+        func visibleDiameter(_ requested: CGFloat? = nil) -> CGFloat { max(minimumDiameter, requested ?? diameter) }
     }
 
     @MemberwiseInit(.public) public struct Lane: Equatable, Hashable, Sendable {
@@ -70,17 +85,24 @@ public import SwiftUI
         public var dotDiameter: CGFloat = 8
     }
 
+    @MemberwiseInit(.public) public struct Overview: Equatable, Hashable, Sendable {
+        public static let standard = Self()
+
+        public var size: CGSize = CGSize(width: 180, height: 120)
+        public var margin: CGFloat = 12
+    }
+
     public static let standard = Self()
 
+    public var visibilityMargin: CGFloat = 96
     public var node: Node = .standard
     public var edge: Edge = .standard
     public var port: Port = .standard
     public var lane: Lane = .standard
+    public var overview: Overview = .standard
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension [CGFloat] { var visible: Self { filter { length in length.isFinite && length >= 0.1 } } }
 
 extension PointerStyle {
     static func interactive(isEnabled: Bool, canActivate: Bool, canDrag: Bool = false, isDragging: Bool = false) -> Self? {

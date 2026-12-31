@@ -62,7 +62,7 @@ public enum IOPolicy: Hashable, Sendable {
 
     public func withApplied<Value, Failure: AggregateError & ClassifyingError>(to scope: Scope? = nil, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
         let (outcome, restored) = try Failure.catching { try applied(to: scope, body) }
-        return try outcome.joined(with: restored)
+        return try outcome.joined(with: restored.map { failure in Failure(failure) })
     }
 
     @_disfavoredOverload public func withApplied<Value, Failure: Error>(to scope: Scope? = nil, _ body: () throws(Failure) -> Value) throws(any Error) -> Value {
@@ -76,10 +76,8 @@ public enum IOPolicy: Hashable, Sendable {
             let previous = try fileCall { getiopolicy_np(type, scope) }
             _ = try fileCall { setiopolicy_np(type, scope, value) }
             let outcome = Result(catching: body)
-            do throws(Errno) {
-                _ = try fileCall { setiopolicy_np(type, scope, previous) }
-                return (outcome, nil)
-            } catch { return (outcome, .system(error, at: nil)) }
+            let restored = Errno.failure { () throws(Errno) in _ = try fileCall { setiopolicy_np(type, scope, previous) } }
+            return (outcome, restored.map { cause in .system(cause, at: nil) })
         }
     }
 }

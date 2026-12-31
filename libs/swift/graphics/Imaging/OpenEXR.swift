@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import OrderedCollections
@@ -50,17 +51,14 @@ internal import zlib
 
 extension OpenEXR {
     public func write(to url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
-        let planes = planes
-        let isStated = width > 0 && height > 0 && !planes.isEmpty && layers.allSatisfy { layer in layer.channels.count <= SIMD4<Float>.scalarCount }
-        try RenderingError.require(isStated && Set(planes.map(\.name)).count == planes.count, .parameters)
-        _ = try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
-            try await store(at: staging.appending(component: url.lastPathComponent), planes, linesAtOnce: linesAtOnce, values)
-            return [url.lastPathComponent]
-        }
+        try await writeFile(at: url) { file async throws(RenderingError) in try await store(at: file, linesAtOnce: linesAtOnce, values) }
     }
 
-    private func store(at url: URL, _ planes: [Plane], linesAtOnce: Int, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
-        let (lines, header) = (compression.lines, header(of: planes))
+    func store(at url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
+        let (planes, lines, sides) = (planes, compression.lines, 1...Int(Int32.max))
+        try RenderingError.require(sides.contains(width) && sides.contains(height) && !planes.isEmpty && layers.allSatisfy { layer in layer.channels.count <= SIMD4<Float>.scalarCount }, .parameters)
+        try RenderingError.require(planes.count <= sides.upperBound / (width * lines * MemoryLayout<Float>.size), .parameters)
+        let header = try header(of: planes)
         let table = (height + lines - 1) / lines * MemoryLayout<UInt64>.size
         let file = try RenderingError.bridging(as: RenderingError.unwritten) {
             try (header + Data(count: table)).write(to: url)
@@ -68,9 +66,8 @@ extension OpenEXR {
             _ = try file.seekToEnd()
             return file
         }
-        defer { _ = Result { try file.close() } }
-        var (offsets, end) = (Data(), UInt64(header.count + table))
-        let step = max(1, linesAtOnce / lines) * lines
+        var (offsets, end) = (Data(capacity: table), UInt64(header.count + table))
+        let step = max(1, min(linesAtOnce, height) / lines) * lines
         try await stride(from: 0, to: height, by: step).async.forEach { start async throws(RenderingError) in
             let rows = start..<min(height, start + step)
             let held = try await values(rows)
@@ -87,31 +84,30 @@ extension OpenEXR {
         try RenderingError.bridging(as: RenderingError.unwritten) {
             try file.seek(toOffset: UInt64(header.count))
             try file.write(contentsOf: offsets)
+            try file.close()
         }
     }
 
     // --- [BLOCKS]
 
     private func block(_ lines: Range<Int>, of planes: [Plane], in values: [[SIMD4<Float>]], from origin: Int) throws(RenderingError) -> Data {
-        var samples = [Float](repeating: 0, count: lines.count * planes.count * width)
-        lines.enumerated().forEach { row, line in
-            planes.enumerated().forEach { place, plane in
-                let (texels, source, target) = (values[plane.layer], (line - origin) * width, (row * planes.count + place) * width)
-                (0..<width).forEach { column in samples[target + column] = texels[source + column][plane.lane] }
-            }
+        var samples: [Float] = []
+        samples.reserveCapacity(lines.count * planes.count * width)
+        lines.forEach { line in
+            let row = ((line - origin) * width)..<((line - origin + 1) * width)
+            planes.forEach { plane in samples.append(contentsOf: values[plane.layer][row].lazy.map { texel in texel[plane.lane] }) }
         }
-        let bytes = samples.withUnsafeBytes { bytes in unsafe Array(bytes) }
-        let packed = try compression == .uncompressed ? bytes : bytes.packed()
-        let kept = packed.count < bytes.count ? packed : bytes
+        let packed = try compression == .uncompressed ? nil : samples.packed()
+        let kept = packed ?? samples.withUnsafeBytes { bytes in unsafe Data(bytes) }
         return Int32(lines.lowerBound).stored + Int32(kept.count).stored + kept
     }
 
     // --- [HEADER]
 
-    private func header(of planes: [Plane]) -> Data {
-        func words(_ numbers: [Int32]) -> Data { Data(joining: numbers.map(\.stored)) }
+    private func header(of planes: [Plane]) throws(RenderingError) -> Data {
+        func words(_ numbers: [Int32]) -> Data { Data(numbers.map(\.stored).joined()) }
         let kind = words([2, 0, 1, 1])
-        let channels = Data(joining: planes.map { plane in plane.name.terminated + kind })
+        let channels = Data(planes.map { plane in plane.name.terminated + kind }.joined())
         let window = words([0, 0, Int32(width) - 1, Int32(height) - 1])
         let stated: [(name: String, type: String, value: Data)] = [
             ("channels", "chlist", channels + [0]), ("compression", "compression", Data([compression.rawValue])), ("dataWindow", "box2i", window), ("displayWindow", "box2i", window),
@@ -119,29 +115,37 @@ extension OpenEXR {
             ("screenWindowWidth", "float", Float(1).bitPattern.stored)
         ]
         let rows = stated + attributes.map { name, text in (name: name, type: "string", value: Data(text.utf8)) }
-        let hasLongNames = (rows.map(\.name) + planes.map(\.name)).contains { name in name.utf8.count > 31 }
+        let lists = [rows.map(\.name), planes.map(\.name)]
+        let isStated = lists.allSatisfy { names in Set(names).count == names.count && names.allSatisfy { name in (1...255).contains(name.utf8.count) && !name.utf8.contains(0) } }
+        try RenderingError.require(isStated && rows.allSatisfy { row in Int32(exactly: row.value.count) != nil }, .parameters)
+        let hasLongNames = lists.joined().contains { name in name.utf8.count > 31 }
         let parts = rows.flatMap { row -> [Data] in [row.name.terminated, row.type.terminated, Int32(row.value.count).stored, row.value] }
-        return Data(joining: [words([20_000_630, hasLongNames ? 0x402 : 2])] + parts + [Data([0])])
+        return Data(([words([20_000_630, hasLongNames ? 0x402 : 2])] + parts + [Data([0])]).joined())
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension [UInt8] {
-    fileprivate func packed() throws(RenderingError) -> Self {
-        let half = (count + 1) / 2
-        func parted(_ index: Int) -> UInt8 { index < half ? self[2 * index] : self[2 * (index - half) + 1] }
-        let changes = indices.map { index in index == 0 ? parted(0) : parted(index) &- parted(index - 1) &+ 128 }
-        var length = compressBound(uLong(count))
-        var packed = Self(repeating: 0, count: Int(length))
-        let status = unsafe compress2(&packed, &length, changes, uLong(count), 4)
-        try RenderingError.require(status == Z_OK, .parameters)
-        return Array(packed.prefix(Int(length)))
+extension [Float] {
+    fileprivate func packed() throws(RenderingError) -> Data? {
+        let half = count * MemoryLayout<Float>.size / 2
+        var changes = [UInt8](repeating: 0, count: 2 * half)
+        indices.forEach { index in
+            let (bits, place) = (self[index].bitPattern, 2 * index)
+            changes[place] = UInt8(truncatingIfNeeded: bits)
+            changes[place + 1] = UInt8(truncatingIfNeeded: bits >> 16)
+            changes[half + place] = UInt8(truncatingIfNeeded: bits >> 8)
+            changes[half + place + 1] = UInt8(truncatingIfNeeded: bits >> 24)
+        }
+        (1..<changes.count).reversed().forEach { index in changes[index] = changes[index] &- changes[index - 1] &+ 128 }
+        var length = compressBound(uLong(changes.count))
+        var packed = [UInt8](repeating: 0, count: Int(length))
+        let status = unsafe compress2(&packed, &length, changes, uLong(changes.count), 4)
+        try RenderingError.require(status == Z_OK, .unwritten(nil))
+        return Int(length) < changes.count ? Data(packed.prefix(Int(length))) : nil
     }
 }
 
 extension FixedWidthInteger { fileprivate var stored: Data { withUnsafeBytes(of: littleEndian) { bytes in unsafe Data(bytes) } } }
 
 extension String { fileprivate var terminated: Data { Data(utf8) + [0] } }
-
-extension Data { init(joining parts: [Data]) { self = parts.reduce(into: Data()) { held, part in held.append(part) } } }

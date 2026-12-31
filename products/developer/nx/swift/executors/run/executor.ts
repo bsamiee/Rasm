@@ -7,6 +7,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Boolean, Duration, Effect, FileSystem, Option, Record, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
 import { runDeveloperTool } from '#/run-developer-tool';
 import { runTests } from '#/run-tests';
+import { XcodeTestPlan } from '#/test-plan';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,17 +42,18 @@ const runExecutor = executor(
     Schema.Struct({
         commands: Schema.Array(Invocation).annotate({ description: 'Invocations as argument lists, run in order up to the first failure' }),
         checks: executor.withDefault(Schema.Array(Invocation), [], 'Invocations run in order after successful commands, collecting all failures'),
-        timeLimit: Schema.Finite.pipe(Schema.optionalKey).annotate({ description: 'Seconds after which a check still running ends with the processes it started' }),
+        timeLimit: Schema.Finite.pipe(Schema.NullOr, Schema.optionalKey).annotate({ description: 'Seconds after which a check ends with its processes. Null clears an inherited deadline' }),
         results: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'One output directory per check in order. Each run replaces the directory with its numbered Xcode result bundles' }),
+        artifact: Schema.optionalKey(XcodeTestPlan.Artifact).annotate({ description: 'Dependency output whose directory Xcode passes to the test runner in the named environment variable' }),
         stage: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Unwatched folder where Xcode stages results. Defaults to the parent of each output directory' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
-        compilerLog: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative file holding the newest Swift compiler invocation of each source the commands of every task naming it compiled' }),
+        compilerLog: Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey).annotate({ description: 'Workspace-relative file holding the latest Swift compiler invocation for each source. Null disables an inherited log' }),
         refresh: Schema.Struct({ folders: Schema.Array(Schema.String), commands: Schema.Array(Invocation).pipe(Schema.optionalKey) })
             .pipe(Schema.optionalKey)
             .annotate({ description: 'Folders of the modules the Swift sources of the checks read, and invocations run to refresh compilerLog when it lacks a checked source or a source it lists below folders changed after it' }),
         outputs: executor.outputs,
     }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
-    function* ({ commands, checks, timeLimit, results = [], stage, sdk, compilerLog, refresh, __unparsed__ }, { root }) {
+    function* ({ commands, checks, timeLimit, results = [], artifact, stage, sdk, compilerLog, refresh, __unparsed__ }, { root, files }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runDeveloperTool(argv, { cwd: root }), ({ stdout }) => stdout.trim());
@@ -60,7 +62,7 @@ const runExecutor = executor(
         const products = (rows: typeof commands, action: string) => new Set(rows.filter((argv) => argv.includes(action)).flatMap((argv) => argv.filter((_, index) => argv[index - 1] === '-testProductsPath').map((path) => resolve(root, path))));
         const paired = products(commands, 'build-for-testing').intersection(products(checks, 'test-without-building'));
         const staged = new Map(yield* Effect.forEach(paired, (path) => Effect.map(fs.makeTempDirectoryScoped({ prefix: 'swift-products-' }), (folder) => [path, join(folder, basename(path))] as const)));
-        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { directory, ...options }: { readonly directory?: string | undefined } & Pick<NonNullable<Parameters<typeof runDeveloperTool>[1]>, 'stdout' | 'timeout'> = {}) => {
+        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { directory, ...options }: Pick<NonNullable<Parameters<typeof runTests>[1]>, 'directory' | 'env' | 'stdout' | 'timeout'> = {}) => {
             const words: Array.NonEmptyReadonlyArray<string> = argv[0] === 'clang-tidy-cache' && __unparsed__.length > 0 ? ['clang-tidy', ...argv.slice(2)] : argv;
             const command = Array.map(words, (word, index) => (words[index - 1] === '-testProductsPath' ? (staged.get(resolve(root, word)) ?? word) : word));
             const extra = argv[0] === program ? __unparsed__ : [];
@@ -69,7 +71,8 @@ const runExecutor = executor(
                 ? runTests(command, { ...execution, directory, extra })
                 : runDeveloperTool([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...extra, ...(directory === undefined ? [] : ['-resultBundlePath', join(directory, '1.xcresult')])], execution);
         };
-        const invocations = UndefinedOr.map(compilerLog, (log) => resolve(root, log));
+        const invocations = UndefinedOr.map(compilerLog ?? undefined, (log) => resolve(root, log));
+        const timeout = UndefinedOr.map(timeLimit ?? undefined, Duration.seconds);
         const sources = new Map(
             yield* Effect.forEach(
                 refresh === undefined ? [] : Array.dedupe(checks.flat().filter((word) => extname(word) === '.swift')),
@@ -136,12 +139,13 @@ const runExecutor = executor(
                       undefined,
                   )
                 : refreshLog(invocations);
+            const env = artifact === undefined ? {} : { [`TEST_RUNNER_${artifact.variable}`]: dirname(resolve(root, yield* NxError.single((yield* files).filter((file) => basename(file) === artifact.output), artifact.output, artifact.variable))) };
             yield* Effect.validate(
                 checks,
                 (argv, index) =>
                     invoke(
                         Array.map(argv, (word) => (word === compilerLog ? (analyzedLog ?? word) : (sources.get(word) ?? word))),
-                        { directory: directories[index]?.[0], timeout: UndefinedOr.map(timeLimit, Duration.seconds) },
+                        { directory: directories[index]?.[0], env, timeout },
                     ),
                 { discard: true },
             ).pipe(Effect.mapError((errors) => errors.flat()));

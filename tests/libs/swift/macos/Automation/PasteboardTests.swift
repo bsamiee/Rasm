@@ -31,7 +31,7 @@ struct PasteboardTests {
         let copies: [Automation::Pasteboard.Content] = [.text(value: "copied"), .styled(value: "copied", html: "<b>copied</b>"), .files(urls: files)]
         try await withPasteboard { name in
             try await copies.async.forEach { content in
-                try await Automation::Pasteboard.write(content, to: name)
+                _ = try await Automation::Pasteboard.write(content, to: name)
                 let read = try await Automation::Pasteboard(reading: true, from: name)
                 expectNoDifference(read.content, content)
             }
@@ -41,7 +41,7 @@ struct PasteboardTests {
     @Test func aPictureOfAnyFormatIsReadAsPNG() async throws {
         let gif = try #require(Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"))
         let read = try await withPasteboard { name in
-            try await Automation::Pasteboard.write(.image(data: gif), to: name)
+            _ = try await Automation::Pasteboard.write(.image(data: gif), to: name)
             return try await Automation::Pasteboard(reading: true, from: name).content
         }
         let picture: Data? =
@@ -75,10 +75,19 @@ struct PasteboardTests {
         content: Automation::Pasteboard.Content
     ) async throws {
         let read = try await withPasteboard { name in
-            try await Automation::Pasteboard.write(.text(value: "kept"), to: name)
+            _ = try await Automation::Pasteboard.write(.text(value: "kept"), to: name)
             await #expect(throws: AutomationError.self) { try await Automation::Pasteboard.write(content, to: name) }
             return try await Automation::Pasteboard(reading: true, from: name).content
         }
         expectNoDifference(read, .text(value: "kept"))
+    }
+
+    @Test func replaceContentsReturnsPreparationAndCarriesItOnRefusal() async throws {
+        try await withPasteboard { name in
+            let board = NSPasteboard(name: name)
+            let preparation = try board.replaceContents(with: ["ok" as NSString], preparing: { _ in 41 }, writing: { _, _ in true })
+            expectNoDifference(preparation, 41)
+            #expect(throws: AutomationError.pasteboardWriteRefused(preparation: 42)) { try board.replaceContents(with: ["fail" as NSString], preparing: { _ in 42 }, writing: { _, _ in false }) }
+        }
     }
 }

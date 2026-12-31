@@ -15,10 +15,8 @@ internal import Testing
 
 @MainActor @Suite(.temporaryFolder) struct MenuBarExtraContentTests {
     private func model(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
-        let identity = try AccountIdentity(accountID: email, organizationID: nil, email: email, plan: "pro")
-        let account = Account(id: UUID(), provider: provider, identity: identity)
         let usage = AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt)
-        let model = AccountModel(account, usage: usage, isStale: signIn != nil, signIn: signIn)
+        let model = AccountModel(.init(account: try .named(email, with: provider, plan: "pro"), usage: usage, usageIsStale: signIn != nil, signIn: signIn))
         model.isActive = isActive
         return model
     }

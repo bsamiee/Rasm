@@ -2,44 +2,44 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
-    "A profile manages %@ on this Mac. Ask whoever manages the Mac to allow it.": {
-      "comment": "Recovery for a permission a configuration profile holds back. The argument is the permission's name in System Settings."
+    "Access to %@ is restricted on this Mac.": {
+      "comment": "Recovery when macOS restricts a capability. The argument is the capability name."
     },
     "Accessibility": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for controlling other applications or posting input events."
     },
     "Automation": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for sending Apple events to another application."
     },
     "Camera": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for camera access."
     },
     "Developer Tools": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for running unsigned developer tools."
     },
     "Files & Folders": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for access to protected folders and volumes."
     },
     "Full Disk Access": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for access to protected files across the Mac."
     },
     "Input Monitoring": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for listening to keyboard and pointer input events."
     },
     "Microphone": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for microphone access."
     },
     "Paste from Other Apps": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for programmatic pasteboard access."
     },
     "Screen & System Audio Recording": {
-      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+      "comment": "Capability name for screen capture."
     },
     "Turn on %@ for %@ in System Settings, under Privacy & Security.": {
-      "comment": "Recovery for a missing permission. The first argument is the permission's name in System Settings, the second the program listed there."
+      "comment": "Recovery for a missing capability. The first argument is the capability name, the second the responsible application."
     },
     "Turn on %@ for this app in System Settings, under Privacy & Security.": {
-      "comment": "Recovery for a missing permission. The argument is the permission's name in System Settings."
+      "comment": "Recovery for a missing capability. The argument is the capability name."
     }
   }
 }

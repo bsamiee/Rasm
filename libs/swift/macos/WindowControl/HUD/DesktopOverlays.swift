@@ -1,19 +1,18 @@
 internal import Algorithms
 internal import CasePaths
-internal import CasePathsCore
-public import CoreGraphics
-public import Desktop
+internal import CoreGraphics
+internal import Desktop
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
 internal import Keyboard
-public import Tagged
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct DesktopOverlays: Equatable, Sendable {
     @CasePathable @dynamicMemberLookup enum Panel: Equatable, Sendable {
-        case radial(RadialState, selection: WindowCommand?, canAdvance: Bool)
+        case radial(RadialMenuPresentation)
         case switcher(SwitcherState)
         case zoneEditor(ZoneEditState)
         case capture(DesktopCaptureEditorModel<WindowSnapshot.ID>)
@@ -23,36 +22,6 @@ struct DesktopOverlays: Equatable, Sendable {
     var preview: ZonePreviewSnapshot?
     var border: WindowSnapshot?
     var navigation: [UUID: WorkspaceNavigation] = [:]
-}
-
-public struct ZonePreviewSnapshot: Equatable, Sendable {
-    public let displayID: Display.ID
-    public let canvasBounds: CGRect
-    public let zoneRects: [CGRect]
-    public let activeIndices: Set<Int>
-    public var spannedIndices: Set<Int> = []
-    var guide: DragDropTarget?
-    var windowFrame: CGRect?
-    var windowCornerRadii: BezelRadii?
-    var displays: [Display] = []
-    var isSnapping = false
-    var cursor: CGPoint?
-
-    var target: CGRect {
-        let union = (spannedIndices.isEmpty ? activeIndices : spannedIndices).lazy.filter(zoneRects.indices.contains).reduce(CGRect.null) { union, index in union.union(zoneRects[index]) }
-        return union.isNull ? canvasBounds : union
-    }
-
-    func surfaces(from entrance: CGRect, padding: CGFloat) -> [(Display.ID, CGRect)] {
-        let coverage = zoneRects.reduce(entrance) { bounds, zone in bounds.union(zone) }.union(target).union(guide?.bounds ?? .null)
-        let footprint = coverage.insetBy(dx: -padding, dy: -padding)
-        return displays.isEmpty
-            ? [(displayID, footprint)]
-            : displays.compactMap { display in
-                let bounds = footprint.intersection(display.bounds)
-                return bounds.isFiniteNonEmpty ? (display.id, bounds) : nil
-            }
-    }
 }
 
 struct StripEdgePeek: Hashable, Sendable {
@@ -118,9 +87,9 @@ struct WorkspaceNavigation: Equatable, Sendable {
                     case (.zone, .layout): false
                     }
                 }
-            switch (peeks.isEmpty, tabs.isEmpty, workspaces.count) {
-            case (true, true, ...1): return nil
-            default: ()
+            switch (peeks.isEmpty && tabs.isEmpty, workspaces.count) {
+            case (true, ...1): return nil
+            default: return
             }
         default: return nil
         }
@@ -135,9 +104,9 @@ extension StripWorkspace {
             let start = track.start - viewport.offset
             let edge: Direction? =
                 switch start {
-                case ...(-track.length): axis.lanes.edges.near
-                case viewportLength...: axis.lanes.edges.far
-                case _ where column.element.members.allSatisfy(parked.contains): start + track.length / 2 < viewportLength / 2 ? axis.lanes.edges.near : axis.lanes.edges.far
+                case ...(-track.length): axis.edges.near
+                case viewportLength...: axis.edges.far
+                case _ where column.element.members.allSatisfy(parked.contains): start + track.length / 2 < viewportLength / 2 ? axis.edges.near : axis.edges.far
                 default: nil
                 }
             return edge.map { side in StripEdgePeek(column: column.element.id, index: column.index, edge: side, titles: column.element.members.compactMap(title)) }
@@ -147,17 +116,10 @@ extension StripWorkspace {
 
 extension DesktopState {
     func command(boundTo event: DesktopEvent) -> WindowCommand? {
-        let link: BindingLink<SystemShortcut>? =
-            switch event {
-            case .input(.hotKey(_, let shortcut, .pressed)): bindings.link(for: shortcut)
-            case .input(.keyChord(let shortcut)): bindings.link(matching: shortcut)
-            default: nil
-            }
-        return link.map { link in
-            switch link.command {
-            case .cycle(let id, _, _): focusedWindowID.flatMap { window in managed[window, default: ManagedWindow()].cycle.cursors[id]?.step } ?? link.command
-            default: link.command
-            }
+        event[case: \.input]?.keyPress(in: bindings, windows: windows).flatMap { link, target in
+            let progress = target.flatMap { window in managed[window.id]?.cycle } ?? .init()
+            return CommandSelection(
+                link.command, shiftHeld: link.trigger.modifiers.contains(.shift), cycling: .resumeCurrent, origin: link.sequenceOriginID, from: progress)?.command
         }
     }
 
@@ -181,7 +143,7 @@ extension DesktopState {
 
     private var workspaceOverlays: DesktopOverlays {
         let border = focusedWindowID.flatMap { id in windows[id] }.flatMap { window in
-            managed[window.id]?.isParked != true && !unresponsive.contains(window.pid) && isProjectedVisible(window) ? window : nil
+            !isParked(window.id) && !unresponsive.contains(window.pid) && isProjectedVisible(window) ? window : nil
         }
         let navigation = displays.lazy.compactMap { display in WorkspaceNavigation(workspaceKey(on: surfaceKey(for: display)), in: self).map { shown in (display.uuid, shown) } }
         return DesktopOverlays(border: border, navigation: Dictionary(navigation) { first, _ in first })

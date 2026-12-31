@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import CustomDump
 internal import Fixtures
 internal import SwiftUI
 internal import TestSupport
@@ -27,9 +28,20 @@ internal import Testing
 
     @Test(arguments: [0, 0.25, 1]) func aMarqueeAndARunningMeterTravelTheOtherWay(progress: Double) throws {
         let marquee = MarqueeRow(content: Rectangle().fill(.red).frame(width: 10, height: 10), gap: 20, distance: 30, travelled: progress)
-        let meter = IndeterminateMark(form: .rule, edge: .leading, tint: AnyShapeStyle(.red), size: size, scale: 0.25, phase: 0.25 + progress / 2)
+        let meter = IndeterminateMark(options: MeterOptions(.rule), tint: AnyShapeStyle(.red), size: size, scale: 0.25, phase: 0.25 + progress / 2)
         try expectMirrored(marquee.frame(maxWidth: .infinity, alignment: .leading), size: size)
         try expectMirrored(meter.frame(maxWidth: .infinity, alignment: .leading), size: size)
+    }
+
+    @Test(
+        arguments: [
+            (.mirrors, .rightToLeft, true), (.mirrors, .leftToRight, false), (.fixed, .rightToLeft, false), (.mirrors(in: .leftToRight), .leftToRight, true),
+            (.mirrors(in: .leftToRight), .rightToLeft, false)
+        ] as [(LayoutDirectionBehavior, LayoutDirection, Bool)]) func aPathReadsWhereItsShapeIsDrawn(behavior: LayoutDirectionBehavior, direction: LayoutDirection, isMirrored: Bool)
+    {
+        let transform = behavior.transform(in: CGRect(x: 40, y: 0, width: 100, height: 20), for: direction)
+        let strip = Path(CGRect(x: 40, y: 0, width: 20, height: 20)).applying(transform)
+        expectNoDifference([strip.contains(CGPoint(x: 50, y: 10)), strip.contains(CGPoint(x: 130, y: 10))], [!isMirrored, isMirrored])
     }
 
     @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft]) func theSecondOfFourRadialItemsStandsOnTheTrailingSide(direction: LayoutDirection) throws {

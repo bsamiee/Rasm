@@ -30,8 +30,8 @@ class Texture(msgspec.Struct, frozen=True):
 
     @property
     def kind(self) -> str:
-        """MaterialX type the channels read as."""
-        return "float" if self.channels == 1 else f"{'color' if self.color else 'vector'}{self.channels}"
+        """MaterialX type the channels read as, a color of fewer than three as one of three, which alone is decoded."""
+        return f"color{max(self.channels, 3)}" if self.color else "float" if self.channels == 1 else f"vector{self.channels}"
 
 
 class SurfaceLane(msgspec.Struct, frozen=True):
@@ -43,24 +43,35 @@ class SurfaceLane(msgspec.Struct, frozen=True):
     high: float = 1.0
 
 
+class Direction(msgspec.Struct, frozen=True):
+    """A direction in the tangent frame that images hold in part.
+
+    - `parts`: Its components to the right, up and outward, `None` for one no image holds. The outward one follows from both others
+    - `slopes`: Rise to the right and down in place of the first two, `None` where `parts` tells it
+    """
+
+    parts: tuple[SurfaceLane | None, SurfaceLane | None, SurfaceLane | None]
+    slopes: tuple[float | SurfaceLane | None, float | SurfaceLane | None]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def surface_document(
     name: str,
-    terms: Mapping[str, tuple[float | SurfaceLane, ...]],
+    terms: Mapping[str, tuple[float | SurfaceLane, ...] | Direction],
     /,
     *,
     uv_map: str | None = None,
     size: tuple[float, float] | None = None,
     height: float | SurfaceLane | None = None,
-    visibility: SurfaceLane | None = None,
+    visibility: float | SurfaceLane | None = None,
 ) -> Document:
     """Builds a document that shades one material with OpenPBR, its lengths given in meters.
 
     Args:
         name: Name of the material.
-        terms: Components of OpenPBR inputs by input name, colors in linear Rec.709, normals and tangents as vectors in the tangent frame.
+        terms: Components of OpenPBR inputs by input name, colors in linear Rec.709, normals and tangents as vectors in the tangent frame, whole or as a `Direction`.
         uv_map: Chart the images were baked on, `None` for images that repeat with the first one.
         size: Meters one repeat covers across and down, where they are known.
         height: Relief of the outer surface in meters.
@@ -103,7 +114,7 @@ def surface_document(
         if not isinstance(lane, SurfaceLane):
             return lane
         source = image(lane.texture)
-        held = source if lane.texture.channels == 1 else network.node("extract", "float", f"{source.getName()}_{lane.index}", **{"in": source}, index=lane.index)
+        held = source if lane.texture.kind == "float" else network.node("extract", "float", f"{source.getName()}_{lane.index}", **{"in": source}, index=lane.index)
         return held if (lane.low, lane.high) == (0.0, 1.0) else network.node("remap", "float", f"{held.getName()}_value", **{"in": held}, outlow=lane.low, outhigh=lane.high)
 
     def joined(components: tuple[float | SurfaceLane, ...], kind: str, label: str, /) -> Feed:
@@ -119,12 +130,36 @@ def surface_document(
             case _:
                 return network.node(f"combine{len(components)}", kind, label, **{f"in{index}": channel(component) for index, component in enumerate(components, 1)})
 
-    def operand(term: str, components: tuple[float | SurfaceLane, ...], /) -> Operand:
+    def directed(term: str, held: Direction, /) -> Node:
+        """Builds a direction out of its parts, as a map encodes it."""
+
+        def part(category: str, label: str, /, **inputs: Operand) -> Node:
+            return network.node(category, "float", f"{term}_{label}", **inputs)
+
+        right, up, outward = (None if component is None else channel(component) for component in held.parts)
+        if outward is None and right is not None and up is not None:
+            flat = network.node("combine2", "vector2", f"{term}_sideways", in1=right, in2=up)
+            left = part("subtract", "left", in1=1.0, in2=part("dotproduct", "square", in1=flat, in2=flat))
+            outward = part("sqrt", "outward", **{"in": part("max", "clipped", in1=left, in2=0.0)})
+        away = 1.0 if None not in held.slopes or outward is None else part("max", "away", in1=outward, in2=0.05)
+
+        def side(label: str, sign: float, rise: float | SurfaceLane | None, told: Node | float | None, /) -> Node | float | None:
+            return told if rise is None else part("multiply", label, in1=channel(_scaled(rise, sign, 0.0)), in2=away)
+
+        rises = {"in1": side("right", -1.0, held.slopes[0], right), "in2": side("up", 1.0, held.slopes[1], up), "in3": away}
+        unit = network.node("normalize", "vector3", f"{term}_unit", **{"in": network.node("combine3", "vector3", f"{term}_parts", **rises)})
+        return network.node("remap", "vector3", f"{term}_encoded", **{"in": unit}, inlow=-1.0)
+
+    def operand(term: str, components: tuple[float | SurfaceLane, ...] | Direction, /) -> Operand:
         """States a length in the unit OpenPBR reads, and a direction as a map encodes it."""
         port, unit = ports[term], OPENPBR_LENGTHS.get(term, "meter")
         kind, encoded = port.getType(), port.hasDefaultGeomPropString()
         gain, offset = (0.5, 0.5) if encoded else (1.0 / length_units()[unit], 0.0)
-        held = joined(tuple(_scaled(component, gain, offset) for component in components), kind, f"{term}_encoded" if encoded else term)
+        held = (
+            directed(term, components)
+            if isinstance(components, Direction)
+            else joined(tuple(_scaled(component, gain, offset) for component in components), kind, f"{term}_encoded" if encoded else term)
+        )
         return network.node("normalmap", kind, term, **{"in": held}) if encoded else Stated(held, unit=OPENPBR_LENGTHS.get(term, ""))
 
     def surface(label: str, /, **fixed: bool) -> Node:
@@ -141,8 +176,9 @@ def surface_document(
     material.setConnectedNode(SURFACE_SHADER_TYPE_STRING, shader)
     if height is not None:
         material.setConnectedNode(DISPLACEMENT_SHADER_TYPE_STRING, network.node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, "relief", displacement=Stated(channel(height), unit="meter")))
-    if visibility is not None and isinstance(seen := channel(visibility), Node):
-        document.addOutput(document.createValidChildName("occlusion"), "float").setConnectedNode(seen)
+    if visibility is not None:
+        seen = channel(visibility)
+        document.addOutput(document.createValidChildName("occlusion"), "float").setConnectedNode(seen if isinstance(seen, Node) else network.node("constant", "float", "visibility", value=seen))
     return document
 
 

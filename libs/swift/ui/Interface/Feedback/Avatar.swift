@@ -80,7 +80,7 @@ public struct Avatar<Artwork: View>: View {
 
         ZStack {
             Circle().fill(tint)
-            switch (artwork, monogram) {
+            switch (artwork, artwork == nil ? monogram : "") {
             case (let artwork?, _): artwork.scaledToFill().frame(width: size, height: size).clipShape(Circle())
             case (nil, ""): Image(systemName: "person.fill").font(.system(size: size * metrics.placeholderSymbolScale)).foregroundStyle(ink)
             case (nil, let monogram):
@@ -175,7 +175,7 @@ private struct AvatarSizing: DynamicProperty {
             case .extraLarge: (.title2, spacing.lg)
             case .regular, _: (.body, spacing.sm)
             }
-        return explicit ?? inherited ?? (theme.typography.font(for: metrics.role).resolve(in: fontContext).pointSize + 2 * metrics.padding)
+        return explicit?.positiveFinite ?? inherited ?? (theme.typography.font(for: metrics.role).resolve(in: fontContext).pointSize + 2 * metrics.padding)
     }
 }
 

@@ -38,7 +38,7 @@ internal import ShadingLayout
 
     var beside: (picture: FieldPicture?, refusal: RenderingError?) {
         let shown = [outline.drawing, heights].shared
-        return (shown.picture?.holding(.data), shown.refusal ?? surface?.material.refusal)
+        return (shown.picture?.holding(.data), shown.refusal ?? surface?.material.cells.failure)
     }
 
     @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {
@@ -53,10 +53,10 @@ internal import ShadingLayout
         let arena = RecordArena()
         let (layer, colors, refusals) = unsafe lowered(in: frame, by: arena)
         let (body, rows, reach) = unsafe withExtendedLifetime(arena) { unsafe layer.laid(in: frame.bounds.size) }
-        let (beside, pixel) = (beside, Float(frame.context.pixelLength))
+        let (beside, pixel) = (beside, Float(max(frame.pixelSize.width, frame.pixelSize.height)))
         func drawn<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = [], refusal: RenderingError? = nil) -> EffectDraw {
             EffectDraw(
-                record, members: members, payload: RecordRows(bytes: rows), colors: colors, picture: beside.picture, reach: .square(max(reach.read, pixel)), spread: .square(max(reach.thrown, pixel)),
+                record, members: members, payload: RecordRows(bytes: rows), palette: colors, picture: beside.picture, reach: .square(max(reach.read, pixel)), spread: .square(max(reach.thrown, pixel)),
                 refusal: beside.refusal ?? refusal, refusals: refusals)
         }
         var draw =
@@ -73,20 +73,22 @@ internal import ShadingLayout
         switch unsafe (beside.refusal, flakes?.scatter.members(at: \effect_layer_finish.flakes).first) {
         case (let refusal?, _): throw refusal
         case (nil, .some): try draw(in: frame).encode(textures, in: frame, into: &graph)
-        case (nil, nil): try graph.encode(plan(from: textures.source, beside: graph.texture(of: beside.picture, over: textures, in: frame), into: textures.destination, in: frame))
+        case (nil, nil): try graph.encode(try plan(from: textures.source, beside: graph.texture(of: beside.picture, over: textures, in: frame), into: textures.destination, in: frame))
         }
     }
 
-    private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) -> Pass.Plan {
+    private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) throws(RenderingError) -> Pass.Plan {
         nonisolated(unsafe) let arena = RecordArena()
         let encoding = frame.context.destination.stored(in: target.pixelFormat).displayEncoding
         let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe [finish.held] } ?? []
+        let (layer, _, refusals) = unsafe lowered(in: frame, storing: target.pixelFormat, by: arena)
+        try RenderingError.require(none: refusals.filter { refusal in refusal.reason == .invalid })
         nonisolated(unsafe) let drawing = unsafe effect_layer_drawing(
-            layer: lowered(in: frame, storing: target.pixelFormat, by: arena).layer, finish: arena.list(finish), margin: frame.margin, pixel: Float(frame.context.pixelLength), encoding: encoding,
+            layer: layer, finish: arena.list(finish), margin: frame.margin, size: packed_float2((frame.canvas ?? frame.bounds).size), encoding: encoding,
             reads: UInt32(frame.reads()), across: edges.across, down: edges.down)
         return Pass.Plan(
-            size: SIMD2(target.width, target.height), reading: [effect_layer_role.layer: source.map { source in .texture(source) }, .beside: picture.map { picture in .texture(picture) }],
-            writing: [effect_layer_role.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)
+            size: SIMD2(target.width, target.height), reading: .pictures([effect_layer_role.layer: source, .beside: picture]),
+            writing: [effect_layer_role.picture: .texture(target)], library: EffectLibrary.planLibrary
         ) { request, storage, bytes, refusal in
             unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
         }
@@ -94,13 +96,14 @@ internal import ShadingLayout
 
     @unsafe func lowered(
         in frame: EffectFrame, storing format: MTLPixelFormat = .rgba16Float, by arena: RecordArena
-    ) -> (layer: effect_layer, colors: [SIMD4<Float>], refusals: [RenderingError.Refusal]) {
+    ) -> (layer: effect_layer, colors: [EffectContext.ResolvedColor], refusals: [RenderingError.Refusal]) {
         let (context, drawn) = (frame.context, surface ?? LayerSurface(backing: LayerBacking(opacity: 0)))
         let shared = surface?.lighting == nil ? context.lighting : nil
-        let lit = (surface?.lighting ?? shared ?? LayerLighting()).records(in: frame, from: shared == nil ? .zero : frame.bounds.origin)
-        let (edge, rows, tile) = (outline.edge(in: frame), styles.lowered(in: context), drawn.material.cells)
-        let stated = unsafe drawn.body(around: edge, covering: outline.liesOverPart ? edge.widest(in: frame) : frame, in: frame, lit: lit.light)
-        var refusals = unsafe stated.refusals
+        let lit = (surface?.lighting ?? shared ?? LayerLighting()).records(in: frame, over: shared == nil ? nil : context.stage, from: shared == nil ? .zero : frame.bounds.origin)
+        let (edge, rows, tile) = (outline.edge(in: frame), styles.lowered(in: context), drawn.material.cells.success ?? Data())
+        var stated = unsafe drawn.body(around: edge, covering: outline.liesOverPart ? edge.widest(in: frame) : frame, in: frame, lit: lit.light)
+        unsafe (stated.regions, stated.styles, stated.lines, stated.light.lamps) = (UInt32(edge.regions.count), UInt32(rows.styles.count), UInt32(rows.lines.count), UInt32(lit.lamps.count))
+        var refusals = unsafe stated.refusals + rows.refusals + [edge.refusal].compactMap { error in error.map { error in .init(.invalid, at: error.refusal?.place, stating: error.refusal?.description ?? "\(error)") } }
         @unsafe func list<Record: BitwiseCopyable>(_ stated: [Record]) -> UnsafeMutablePointer<Record>? {
             var held = stated
             refusals += RecordLayout(of: Record.self).hold(&held)
@@ -108,9 +111,9 @@ internal import ShadingLayout
         }
         @unsafe func drawing(_ corners: [field_section_corner]) -> field_section_corner_rows { unsafe field_section_corner_rows(first: list(corners), count: UInt32(corners.count), offset: 0) }
         var body = unsafe stated.held
-        unsafe (body.regions, body.styles, body.lines, body.light.lamps) = (UInt32(edge.regions.count), UInt32(rows.styles.count), UInt32(rows.lines.count), UInt32(lit.lamps.count))
         unsafe (body.front.pressing.corners, body.back.pressing.corners, body.outline.corners) = (drawing(drawn.front.ribs.corners), drawing(drawn.back.ribs.corners), drawing(drawn.profile.corners))
-        let colors = rows.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) }
+        let space = context.destination.stored(in: format)
+        let colors = rows.colors.map { color in SIMD4<Float16>(color.premultiplied(in: space)) }
         let layer = unsafe effect_layer(
             body: body, regions: list(edge.regions), styles: list(rows.styles), lines: list(rows.lines), lamps: list(lit.lamps), knots: list(rows.knots), sides: list(edge.sides),
             colors: arena.list(colors), tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: shading_surface_tile.self), knot_count: UInt32(rows.knots.count),

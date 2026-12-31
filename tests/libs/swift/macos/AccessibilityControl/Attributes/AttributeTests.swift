@@ -4,6 +4,8 @@ internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
+internal import Processes
+internal import TestSupport
 internal import Testing
 
 @testable internal import AccessibilityControl
@@ -38,7 +40,7 @@ struct AttributeTests {
 
     // --- [BATCH_READS]
 
-    @Test func nativeBatchesPreserveSlotOutcomesAndCorrectRoleHints() async throws {
+    @Test func aBatchKeepsTheOutcomeOfEverySlot() throws {
         let names: [NSAccessibility.Attribute] = [.title, .value, .subrole, .role, .title, .size, .position]
         let refusal = try #require(AXValue.encode(AXError.attributeUnsupported))
         let malformed = try #require(AXValue.encode(CGPoint(x: CGFloat.nan, y: 0)))
@@ -46,38 +48,29 @@ struct AttributeTests {
         let boxed = try #require(AXValue.encode(size))
         let entries: [AnyObject] = ["First" as NSString, kCFNull, refusal, malformed, "Second" as NSString, boxed]
         let raw = entries as CFArray
-        let reply = try AXUIElement.Attributes(answer: .success, names: names, entries: raw.objects, process: nil).answered()
-        expectNoDifference(reply.ordered.map(\.name), names)
+        let reply = try AXUIElement.Attributes(answer: .success, names: names, entries: raw.objects).answered()
+        expectNoDifference(reply.fields.map(\.name), names)
         expectNoDifference(
-            reply.ordered.map(\.observation), [.value(.text(value: "First")), .null, .refused(.attributeUnsupported), .malformed, .value(.text(value: "Second")), .value(.size(value: size)), .missing])
+            reply.fields.map(\.observation), [.value(.text(value: "First")), .null, .refused(.attributeUnsupported), .malformed, .value(.text(value: "Second")), .value(.size(value: size)), .missing])
         expectNoDifference(try reply.value(.title), .text(value: "First"))
         #expect(throws: AccessibilityError.missing) { try reply.value(.position) }
         #expect(reply.values.frame == nil)
-        let surplus = AXUIElement.Attributes(answer: .success, names: [.title, .value], entries: raw.objects, process: nil)
-        expectNoDifference(surplus.ordered.map(\.observation), [.malformed, .malformed])
+        let surplus = AXUIElement.Attributes(answer: .success, names: [.title, .value], entries: raw.objects)
+        expectNoDifference(surplus.fields.map(\.observation), [.malformed, .malformed])
         #expect(throws: AccessibilityError.malformed) { try surplus.answered() }
-        let empty = AXUIElement.Attributes(answer: .success, names: [.title], entries: ([] as CFArray).objects, process: nil)
-        expectNoDifference(try empty.answered().ordered.map(\.observation), [.missing])
-        #expect(throws: AccessibilityError.missing) { try AXUIElement.Attributes(answer: .success, names: [.title], entries: nil, process: nil).answered() }
+        let empty = AXUIElement.Attributes(answer: .success, names: [.title], entries: ([] as CFArray).objects)
+        expectNoDifference(try empty.answered().fields.map(\.observation), [.missing])
+        #expect(throws: AccessibilityError.missing) { try AXUIElement.Attributes(answer: .success, names: [.title], entries: nil).answered() }
+    }
 
-        let profile = ElementSnapshotRequest(attributes: [.role, .title, .selectedText], details: [], rolesByAttribute: [.selectedText: [.textField]], rolesByDetail: [:])
-        let scoped: [NSAccessibility.Attribute] = [.role, .title]
-        let roleReplies: [[String]] = [[NSAccessibility.Role.button.rawValue], [NSAccessibility.Role.textField.rawValue], []]
-        let refresh = try roleReplies.map { roles in
-            let native = roles as CFArray
-            let read = try AXUIElement.Attributes(answer: .success, names: scoped, entries: native.objects, process: nil).answered()
-            return profile.requiresUnscopedRead(after: read)
-        }
-        expectNoDifference(refresh, [false, true, true])
+    // --- [REFERENCES]
 
-        let client = AccessibilityClient()
-        defer { await client.finish() }
-        let element = client.systemWide
-        let request = ElementSnapshotRequest(attributes: [])
-        let direct = try element.rawValue.snapshot(requesting: request)
-        let scheduled = try await element.snapshot(request)
-        #expect(direct.element.observations.isEmpty)
-        #expect(scheduled.observations.isEmpty)
+    @Test func aReferenceThatCannotBeBoundIsNamedByItsPlace() {
+        let fields: [String: AttributeValue<Int>] = ["a": .integer(value: 1), "b": .bool(value: true), "c": .text(value: "Draft"), "d": .element(id: 7), "e": .element(id: 8)]
+        let bound = AttributeObservation<Int>.value(.record(fields: fields)).binding { reference -> Result<String, AccessibilityError>? in reference == 7 ? .failure(.notOpen) : .success("bound") }
+        expectNoDifference(
+            bound.observation, .value(.record(fields: ["a": .integer(value: 1), "b": .bool(value: true), "c": .text(value: "Draft"), "d": .unresolved, "e": .element(id: "bound")])))
+        expectNoDifference(bound.failures, [3: .notOpen])
     }
 
     // --- [TEXT]
@@ -106,16 +99,17 @@ struct AttributeTests {
             subrole: AttributeObservation<AXElementHandle>, flag: AttributeObservation<AXElementHandle>, expected: Result<Bool, AccessibilityError>
         )
     {
-        let read = AXUIElement.Attributes(answer: .success, observations: [.subrole: subrole, .containsProtectedContent: flag], process: nil)
+        let read = AXUIElement.Attributes(answer: .success, fields: [.init(name: .subrole, observation: subrole), .init(name: .containsProtectedContent, observation: flag)])
         expectNoDifference(Result(catching: read.isProtected), expected)
     }
 
     // --- [NOTIFICATIONS]
 
     @Test func aNotificationBindsItsSenderTargetAndNestedReferencesToOneClient() async throws {
-        let client = AccessibilityClient()
+        let process = ProcessInstance(pid: 501, started: 100)
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: .synthetic(process))
         defer { await client.finish() }
-        let application = try client.application(pid: ProcessInfo.processInfo.processIdentifier)
+        let application = try client.application(process)
         let target = client.systemWide
         let field = NSAccessibility.NotificationUserInfoKey.remoteApplicationElements
         let receipt = NSAccessibility.NotificationUserInfoKey.eventSourceUserData

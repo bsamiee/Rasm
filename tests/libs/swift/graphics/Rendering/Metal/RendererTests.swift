@@ -68,6 +68,17 @@ private let shaders = """
         }
     }
 
+    @Test func aRequestIsServedByTheFirstLibraryThatHoldsAllOfIt() async throws {
+        let renderer = try Renderer(device: device)
+        let own = try await PipelineLibrary.compiled(from: shaders, on: device)
+        let served = try ["inked", "rendering_timestamp_primer"].map { name in try renderer.pipelineLibrary(for: ComputeRequest(name), in: .pipeline(own)) }
+        #expect(served[0] === own)
+        #expect(try served[1] === renderer.pipelineLibrary())
+        #expect(throws: RenderingError.functionNotFound(["missing"])) {
+            try renderer.pipelineLibrary(for: RenderRequest(.vertex("panel"), fragment: "missing", attachments: [.unspecialized]), in: .pipeline(own))
+        }
+    }
+
     @Test func drawsWithStageLocalAndSharedBufferSlots() async throws {
         let library = try await PipelineLibrary.compiled(from: shaders, on: device)
         let output = try device.output(.rgba8, 12, 6)
@@ -121,7 +132,7 @@ private let shaders = """
             }
         }
         let (whole, failing) = (passes(failingAt: nil), passes(failingAt: 1))
-        try await renderer.offscreen.held(by: #require(device.makeSharedEvent())) {
+        try await renderer.offscreen.commandQueue.held(by: #require(device.makeSharedEvent())) {
             let run = Task { try await renderer.run(whole) }
             let first = await steps.first { _ in true }
             run.cancel()
@@ -131,6 +142,71 @@ private let shaders = """
         await #expect(throws: RenderingError.unmet(.parameters)) { try await renderer.run(failing) }
         step.finish()
         #expect(await Array(steps) == [0, 1])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCommandThatMissesAValueIsRecordedAgainWithoutTheOneSentBeforeIt() async throws {
+        let (renderer, recorded, found) = (try Renderer(device: device), Recorded<Int>(), Recorded<Int>())
+        @Sendable func cold() throws(RenderingError) -> Int? {
+            try SubmissionWaits.current?.value(for: "cold") { () async throws(RenderingError) in
+                _ = try await renderer.offscreen.submit { _ in }.completion()
+                return 7
+            }
+        }
+        let passes = (0..<3).map { number in
+            Pass.encode(label: "step \(number)") { _ throws(RenderingError) in
+                recorded.append(number)
+                let value = try number == 1 ? cold() : nil
+                [value].compactMap(\.self).forEach(found.append)
+            }
+        }
+        _ = try await renderer.run(passes)
+        #expect(recorded.elements == [0, 1, 1, 2])
+        #expect(found.elements == [7])
+    }
+
+    // --- [TENSORS]
+
+    @Test func slicesOfOneBufferAreCopiedWhereTheirBytesLieApart() async throws {
+        let numbers = (0..<32).map(Float.init) + [Float](repeating: -1, count: 32)
+        let buffer = try device.buffer(numbers)
+        func extents(_ sides: [Int]) throws -> MTLTensorExtents { try #require(MTLTensorExtents(sides)) }
+        func tensor(at offset: Int) throws -> any MTLTensor {
+            let descriptor = MTLTensorDescriptor()
+            (descriptor.dataType, descriptor.usage, descriptor.resourceOptions) = (.float32, .compute, buffer.resourceOptions)
+            (descriptor.dimensions, descriptor.strides) = (try extents([8, 4]), try extents([1, 8]))
+            return try buffer.makeTensor(descriptor: descriptor, offset: offset)
+        }
+        func slice(_ tensor: any MTLTensor, at origin: [Int], over extent: [Int]) throws -> TensorSlice { try TensorSlice(tensor, origin: extents(origin), extent: extents(extent)) }
+        let (first, second) = (try tensor(at: 0), try tensor(at: 32 * MemoryLayout<Float>.stride))
+        let renderer = try Renderer(device: device)
+        let block = try slice(first, at: [2, 1], over: [2, 2])
+        #expect(block.bytes == 16)
+        _ = try await renderer.run([.copy(from: block, to: slice(second, at: [0, 0], over: [2, 2])), .copy(from: slice(second, at: [0, 0], over: [8, 1]), to: slice(second, at: [0, 3], over: [8, 1]))])
+        var expected = numbers
+        expected.replaceSubrange(32..<34, with: [10, 11])
+        expected.replaceSubrange(40..<42, with: [18, 19])
+        expected.replaceSubrange(56..<58, with: [10, 11])
+        #expect(try buffer.values(Float.self, count: numbers.count) == expected)
+        let (from, to) = (try slice(first, at: [0, 0], over: [2, 1]), try slice(first, at: [1, 0], over: [2, 1]))
+        await #expect(throws: RenderingError.unmet(.disjointStorage)) { try await renderer.run([.copy(from: from, to: to)]) }
+        #expect(throws: RenderingError.unmet(.region)) { try slice(first, at: [7, 0], over: [2, 1]) }
+    }
+
+    @Test func aSliceOfAScalePlaneIsMeasuredInItsOwnBlocks() throws {
+        func extents(_ sides: [Int]) throws -> MTLTensorExtents { try #require(MTLTensorExtents(sides)) }
+        let (scales, planes, descriptor) = (MTLTensorAuxiliaryPlaneDescriptor(), MTLTensorAuxiliaryPlaneDescriptorMap(), MTLTensorDescriptor())
+        (scales.dataType, scales.blockFactors) = (.metalFloat8ue8m0, try extents([32, 1]))
+        planes.setDescriptor(scales, for: .scales)
+        (descriptor.dataType, descriptor.usage, descriptor.dimensions) = (.int8, .compute, try extents([64, 8]))
+        let plain = try device.makeTensor(descriptor: descriptor)
+        descriptor.auxiliaryPlanes = planes
+        let scaled = try device.makeTensor(descriptor: descriptor)
+        func bytes(of tensor: any MTLTensor, _ plane: MTLTensorPlaneType, over extent: [Int]) throws -> Double {
+            try TensorSlice(tensor, origin: extents([0, 0]), extent: extents(extent), plane: plane).bytes
+        }
+        #expect(try [bytes(of: scaled, .data, over: [64, 8]), bytes(of: scaled, .scales, over: [2, 8])] == [512, 16])
+        #expect(throws: RenderingError.unmet(.region)) { try bytes(of: scaled, .scales, over: [3, 8]) }
+        #expect(throws: RenderingError.unmet(.parameters)) { try bytes(of: plain, .scales, over: [2, 8]) }
     }
 
     // --- [TIMING]

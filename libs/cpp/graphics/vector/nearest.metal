@@ -143,8 +143,7 @@ struct Node_search {
 
     auto operator()(const Node_reach held) const -> Node_reach {
         const auto searched = [&](const uint row, const Node_reach before) {
-            return region.outlines.over_segments<vector_item_limit>(
-                region.outlines.tiles[row], before, [&](const vector_segment segment, const Node_reach nearest) { return nearer(segment, nearest); });
+            return region.outlines.over_segments<vector_none>(region.outlines.tiles[row], before, [&](const vector_segment segment, const Node_reach nearest) { return nearer(segment, nearest); });
         };
         const Node_reach clipped = region.over_clips(level(), held, searched);
         return node.tile != vector_none ? searched(node.tile, clipped) : clipped;
@@ -324,7 +323,7 @@ struct Painted_order {
         const uint end = list.first + list.count;
         const uint count = end - list.bottom;
         return fold(
-            Steps<vector_item_limit / simd_lanes>(vector_steps(count, simd_lanes)),
+            Steps<vector_instance_limit / simd_lanes>(vector_steps(count, simd_lanes)),
             0U,
             [&](const uint batch, const uint before) {
                 const uint above = batch * simd_lanes + lane;
@@ -349,7 +348,7 @@ struct Painted_order {
             const uint ceiling = metal::simd_max(top);
             return uint2(metal::subsat(ceiling, simd_lanes), visit(ceiling - lane - 1U, lane < ceiling, cursor.y));
         };
-        return fold(Steps<vector_item_limit / simd_lanes>(vector_steps(part.placed_count, simd_lanes)), uint2(part.placed_count, 0U), next, [&](const uint2 cursor) {
+        return fold(Steps<vector_instance_limit / simd_lanes>(vector_steps(part.placed_count, simd_lanes)), uint2(part.placed_count, 0U), next, [&](const uint2 cursor) {
             return cursor.x > 0U && cursor.y < most;
         }).y;
     };

@@ -8,6 +8,11 @@ def exported: {functions: ["material_"], records: ["shading_texture_memory"]};
 
 def joined: (.notes.role[0].symbol? // "material_role_part") != "material_role_part";
 
+def selection($book): .records as $records
+    | {listed: (["material_view"] | map(select(in($records)))), choices: [], looks: [],
+        package: ([$records | to_entries[] | .key as $name | select((.value | joined) or any($book.kinds[]; has($name))) | $name]
+            | contained($book) | map(select(in($records))))};
+
 def part($book; $name):
     . as [$owner, $field] | $book.fields[$owner][$field] as $member
     | (if $owner == $name then [$field] else [$book.fields[$name] | to_entries[] | select(.value.type == $owner and .value.kind == "part") | "\(.key).\($field)"] end) as $paths

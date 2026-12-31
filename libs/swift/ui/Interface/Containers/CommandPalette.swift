@@ -1,4 +1,3 @@
-internal import Accessibility
 internal import Algorithms
 internal import Color
 public import Foundation
@@ -44,88 +43,112 @@ public struct PanelSections<Primary: View, Results: View>: View {
 }
 
 private struct WindowCommandPalette: ViewModifier {
-    private struct Installation: Equatable {
+    private struct Admission: Equatable {
+        let overlays: ObjectIdentifier
+        let center: ObjectIdentifier
         let isAttached: Bool
+        let modal: Overlay.Presentation.ID?
+        let shortcuts: [Command.ID: [CommandShortcut]]
+        let failureHandler: Reference<@MainActor (any Error) -> Void>?
+    }
+
+    private struct Preferences: Equatable {
+        let center: ObjectIdentifier
         let recentLimit: Int
         let recentStorage: String?
-        let modal: Overlay.Presentation.ID?
         let hints: ShortcutHintPolicy
-        let shortcuts: [Command.ID: [CommandShortcut]]
     }
 
     let overlays: OverlayController
     let center: CommandCenter
 
     @Environment(\.theme) private var theme
-    @Environment(\.windowObserver) private var windowObserver
+    @Environment(WindowAttachment.self) private var attachment: WindowAttachment?
     @Environment(\.commandPaletteConfiguration) private var configuration
     @Environment(\.shortcutHints) private var hints
     @Environment(\.commandShortcuts) private var shortcuts
-    @Environment(\.reportActionFailure) private var reportActionFailure
+    @Environment(\.actionFailureHandler) private var failureHandler
     @State private var dispatch = CommandDispatch()
+    @State private var isShown = false
 
     func body(content: Content) -> some View {
         let isAttached = overlays.isAttached
-        let installation = Installation(
-            isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal, hints: hints, shortcuts: shortcuts)
+        let admission = Admission(
+            overlays: ObjectIdentifier(overlays), center: ObjectIdentifier(center), isAttached: isAttached, modal: overlays.modal, shortcuts: shortcuts, failureHandler: failureHandler)
+        let preferences = Preferences(center: ObjectIdentifier(center), recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, hints: hints)
         let (scale, commandPaletteSize) = (theme.motion.scaleFadeFactor, theme.panels.commandPaletteSize)
         let palette = Overlay(.palette) { palette in
             palette.maxWidth = .points(configuration.maxWidth ?? commandPaletteSize.width)
             palette.transition = { AnyTransition(ScaleTransition(scale, anchor: .top).combined(with: .opacity)) }
         }
-
-        center.onFailure =
-            reportActionFailure ?? { [weak overlays] error in
-                overlays?.presentHUD(LocalizedStringResource.commandFailed, subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
-            }
-
         return content.commands(LocalizedStringResource.commands) {
             Command(.palette, LocalizedStringResource.commandPalette, systemImage: "command", shortcuts: configuration.shortcuts, isEnabled: isAttached, recordsRecent: false) {
                 [weak center, weak overlays, configuration] in
-                let chosen: Command.ID? = await overlays?.present(palette) { choose in
+                let chosen: CommandPaletteChoice? = await overlays?.present(palette) { choose in
                     center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
                 }
-                switch (chosen, center) {
-                case (let id?, let center?): center.submit(id)
-                case (nil, _), (_, nil): break
+                switch chosen {
+                case let chosen?: center?.run(chosen.id, along: chosen.route)
+                case nil: ()
                 }
             }
         }.commands(LocalizedStringResource.help, placement: .after(.help)) {
             Command(.shortcuts, LocalizedStringResource.keyboardShortcuts, systemImage: "keyboard", shortcuts: configuration.referenceShortcuts, isEnabled: isAttached, recordsRecent: false) {
                 [weak overlays] in _ = await overlays?.present(palette) { (_: Overlay.Reply<Never>) in ShortcutReference() }
             }
-        }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
-            of: installation, initial: true
-        ) { [overlays] in
-            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage, hints: installation.hints, shortcuts: installation.shortcuts)
-            center.rebuild()
-        }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
+        }.environment(\.commandCenter, center).onChange(of: admission, initial: true) { [overlays, failureHandler] in
+            center.configure(overlays: overlays, shortcuts: admission.shortcuts) { [weak overlays] failure in
+                let report =
+                    failureHandler?.value ?? { [weak overlays] failure in
+                        overlays?.presentHUD(LocalizedStringResource.commandFailed, subtitle: "\(failure.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
+                    }
+                report(failure)
+            }
+        }.onChange(of: preferences, initial: true) { center.configure(recentLimit: preferences.recentLimit, key: preferences.recentStorage, hints: preferences.hints) }.onChange(
+            of: isShown ? attachment?.id : nil, initial: true
+        ) { dispatch.follow(center, in: isShown ? attachment?.window : nil) }.onChange(of: ObjectIdentifier(center)) { dispatch.follow(center, in: isShown ? attachment?.window : nil) }.onAppear {
+            isShown = true
+        }.onDisappear {
+            isShown = false
+            dispatch.follow(center, in: nil)
+        }
     }
+}
+
+struct CommandPaletteChoice: Sendable {
+    let id: Command.ID
+    let route: CommandCenter.Route?
 }
 
 struct CommandPaletteView: View {
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
-    let onSelect: @MainActor (Command.ID) -> Void
+    let onSelect: @MainActor (CommandPaletteChoice) -> Void
     let onDismiss: @MainActor () -> Void
 
-    @Environment(\.locale) private var locale
+    @Environment(\.overlayPresentation) private var presentation
     @State private var query = ""
 
     var body: some View {
-        CommandPaletteResults(
-            results: center.inventory.results(for: query, in: center.groups, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { $0.id != .palette }, center: center,
-            configuration: configuration, query: $query, onSelect: onSelect
-        ).onExitCommand(perform: onDismiss)
+        SearchLocaleReader { locale in
+            let results = center.inventory.results(for: query, in: center.groups, recent: center.recents.ids, recentLimit: center.recentLimit, locale: locale) { command in
+                command.id != .palette && center.uncovers(command.id, dismissing: presentation)
+            }
+            CommandPaletteResults(
+                results: results, labels: results.matcher.labels(of: results.groups.lazy.flatMap(\.commands), in: locale), center: center, configuration: configuration, query: $query,
+                onSelect: onSelect
+            ).onExitCommand(perform: onDismiss)
+        }
     }
 }
 
 private struct CommandPaletteResults: View {
-    let results: (scope: Character?, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])])
+    let results: (scope: Character?, matcher: SearchMatcher, terms: String, groups: [(title: LocalizedStringResource, commands: [Command])])
+    let labels: [Command.ID: (title: Text, subtitle: Text?)]
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
     @Binding var query: String
-    let onSelect: @MainActor (Command.ID) -> Void
+    let onSelect: @MainActor (CommandPaletteChoice) -> Void
 
     @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
@@ -134,27 +157,26 @@ private struct CommandPaletteResults: View {
 
     var body: some View {
         let matches = OrderedDictionary(
-            results.groups.lazy.flatMap { group in group.commands.lazy.map { command in (command.id, (command: command, title: group.title)) } }, uniquingKeysWith: { first, _ in first })
+            results.groups.lazy.flatMap { group in group.commands.lazy.map { command in (command.id, (command: command, title: group.title, route: center.routes[command.id])) } },
+            uniquingKeysWith: { first, _ in first })
         let eligible = matches.keys.filter(center.canSubmit)
         let activeID = activeHighlight(in: eligible)
         let fittedHeight = configuration.maxHeight ?? theme.panels.commandPaletteSize.height
-        let matcher = SearchMatcher(results.terms, locale: locale)
         let scopes = center.groups.compactMap { section in section.scope.prefix.map { prefix in (prefix: prefix, title: section.title) } }.uniqued(on: \.prefix)
         let legend = scopes.isEmpty ? nil : self.legend(scopes)
+        let choose = { (id: Command.ID) in onSelect(CommandPaletteChoice(id: id, route: matches[id]?.route)) }
 
         PanelSections {
-            searchField(eligible: eligible)
+            searchField(eligible: eligible, choose: choose)
         } results: {
-            switch matches.isEmpty {
-            case true: ContentUnavailableView.search(text: results.terms).safeAreaBar(edge: .bottom, spacing: 0) { legend }
-            case false:
-                ListBox(
+            matches.isEmpty ? ContentUnavailableView.search(text: results.terms).safeAreaBar(edge: .bottom, spacing: 0) { legend } : nil
+            matches.isEmpty
+                ? nil
+                : ListBox(
                     Outline(matches.values.map(\.command)), highlighted: $highlightedID, title: { $0.presentation.title }, section: { matches[$0.id]?.title },
-                    canActivate: { eligible.contains($0.id) }, activate: { command in onSelect(command.id) }
-                ) { command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted) }.safeAreaBar(edge: .bottom, spacing: 0) {
-                    legend
-                }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
-            }
+                    canActivate: { eligible.contains($0.id) }, activate: { command in choose(command.id) }
+                ) { command, isHighlighted in commandRow(command, isSelected: activeID == command.id, isHighlighted: isHighlighted) }.safeAreaBar(edge: .bottom, spacing: 0) { legend }
+                    .fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
         }.speaksMatches(matches.count, of: query).onChange(of: query) { highlightedID = eligible.first }.onChange(of: eligible, initial: true) { highlightedID = activeHighlight(in: eligible) }
             .padding(.top, theme.spacing.xxl)
     }
@@ -175,9 +197,9 @@ private struct CommandPaletteResults: View {
         }.textRole(.caption).padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func commandRow(_ command: Command, matcher: SearchMatcher, isSelected: Bool, isHighlighted: Bool) -> some View {
+    private func commandRow(_ command: Command, isSelected: Bool, isHighlighted: Bool) -> some View {
         let presentation = command.presentation
-        let (title, subtitle) = matcher.emphasized(command.candidate(in: locale))
+        let (title, subtitle) = labels[command.id] ?? (Text(presentation.title), presentation.subtitle.map { Text($0) })
         return CollectionRow(title, subtitle: subtitle, isSelected: isSelected, isHighlighted: isHighlighted) {
             presentation.systemImage.map { symbol in
                 Image(systemName: symbol).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
@@ -189,20 +211,9 @@ private struct CommandPaletteResults: View {
 
     private func activeHighlight(in eligible: OrderedSet<Command.ID>) -> Command.ID? { highlightedID.flatMap(eligible.firstIndex(of:)).map { eligible[$0] } ?? eligible.first }
 
-    private func searchField(eligible: OrderedSet<Command.ID>) -> some View {
-        SearchField(configuration.placeholder, text: $query).textRole(.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit {
-            switch activeHighlight(in: eligible) {
-            case let id? where center.canSubmit(id): onSelect(id)
-            default: break
-            }
-        }.onListStep { offset in
-            let next = RovingFocus.step(in: eligible, current: activeHighlight(in: eligible), offset: offset)
-            highlightedID = next ?? highlightedID
-            next.flatMap { id in eligible.firstIndex(of: id).flatMap { index in center.inventory[id].map { (index, $0.presentation.title) } } }.map { index, title in
-                AccessibilityNotification.Announcement(highlighting: title, at: index, of: eligible.count)
-            }?.post()
-            return next != nil
-        }
+    private func searchField(eligible: OrderedSet<Command.ID>, choose: @escaping (Command.ID) -> Void) -> some View {
+        SearchField(configuration.placeholder, text: $query).textRole(.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { activeHighlight(in: eligible).map(choose) }
+            .onListStep(in: eligible, from: activeHighlight(in: eligible), highlighting: $highlightedID, locale: locale) { id in center.inventory[id]?.presentation.title }
     }
 }
 
@@ -210,29 +221,28 @@ private struct CommandPaletteResults: View {
 
 extension EnvironmentValues { @Entry public var commandPaletteConfiguration = CommandPaletteConfiguration() }
 
-extension AccessibilityNotification.Announcement {
-    init(highlighting title: LocalizedStringResource, at index: Int, of count: Int) {
-        var text = AttributedString(localized: "\(String(localized: title)), \(index + 1) of \(count)", bundle: .module)
-        text.accessibilitySpeechAnnouncementPriority = .high
+extension AttributedString {
+    init(_ text: String, emphasizing ranges: [Range<String.Index>]) {
         self.init(text)
+        self[RangeSet(ranges.compactMap { Range<AttributedString.Index>($0, in: self) })].inlinePresentationIntent = .stronglyEmphasized
     }
 }
 
-extension AttributedString {
-    init(_ text: String, emphasizing ranges: [Range<String.Index>]) {
-        let (end, emphasized) = ranges.reduce((text.startIndex, Self())) { partial, range in
-            var match = Self(text[range])
-            match.inlinePresentationIntent = .stronglyEmphasized
-            return (range.upperBound, partial.1 + Self(text[partial.0..<range.lowerBound]) + match)
-        }
-        self = emphasized + Self(text[end...])
+extension SearchableCandidate {
+    func emphasized(_ match: SearchMatcher.Match?) -> (title: Text, subtitle: Text?) {
+        (Text(AttributedString(title, emphasizing: match?.title ?? [])), subtitle.map { Text(AttributedString($0, emphasizing: match?.subtitle ?? [])) })
     }
 }
 
 extension SearchMatcher {
-    func emphasized(_ candidate: SearchableCandidate) -> (title: Text, subtitle: Text?) {
-        let found = isEmpty ? nil : match(candidate)
-        return (Text(AttributedString(candidate.title, emphasizing: found?.title ?? [])), candidate.subtitle.map { Text(AttributedString($0, emphasizing: found?.subtitle ?? [])) })
+    fileprivate func labels(of commands: some Sequence<Command>, in locale: Locale) -> [Command.ID: (title: Text, subtitle: Text?)] {
+        withMatching { _, match in
+            Dictionary(
+                commands.map { command in
+                    let candidate = command.candidate(in: locale)
+                    return (command.id, candidate.emphasized(isEmpty ? nil : match(candidate)))
+                }, uniquingKeysWith: { first, _ in first })
+        }
     }
 }
 

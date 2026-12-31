@@ -139,6 +139,27 @@ layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     );
 
     suite.effect(
+        'opens a category again at the next message where the system gave it no log, and closes the one log it holds',
+        Effect.fnUntraced(function* () {
+            const { writeSpy, closed } = yield* Effect.gen(function* () {
+                const mocks = yield* listen;
+                mocks.opened.mockReturnValueOnce(0n);
+                const write = yield* mocks.log.open('org.example.app');
+                ['lost', 'kept', 'kept too'].forEach((message) => write('topic', 'Error', () => message));
+                return mocks;
+            }).pipe(Effect.scoped);
+            assert.deepStrictEqual(
+                writeSpy.mock.calls.map(([handle, , message]) => [handle, message]),
+                [
+                    [HANDLE, 'kept'],
+                    [HANDLE, 'kept too'],
+                ],
+            );
+            assert.deepStrictEqual(closed.mock.calls, [[HANDLE]]);
+        }),
+    );
+
+    suite.effect(
         'closes its handles with its scope and stops accepting writes through old handles',
         Effect.fnUntraced(function* () {
             const { log, write, writeSpy, closed } = yield* Effect.gen(function* () {

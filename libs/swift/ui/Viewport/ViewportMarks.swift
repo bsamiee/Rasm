@@ -4,7 +4,6 @@ internal import Effects
 internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
-public import SwiftUI
 public import ViewportLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -17,15 +16,15 @@ extension viewport_mark {
     ) { self.init(family: family, ink: ink, material: material, cut: plane, facing: facing, sheet: sheet) }
 
     public static func hatch(
-        angle: Angle = .radians(0.5), wander: Float = 0.2, width: Float = 0.86, crossingFrom onset: Float = 0.2, over softness: Float = 0.2, ink: SIMD4<Float> = SIMD4(0.1, 0.1, 0.12, 1)
+        angle: Float = 0.5, wander: Float = 0.2, width: Float = 0.86, crossingFrom onset: Float = 0.2, over softness: Float = 0.2, ink: SIMD4<Float> = SIMD4(0.1, 0.1, 0.12, 1)
     ) -> [Self] {
-        let first = shading_hatch_family.lines.with { family in (family.angle, family.wander, family.marks.width) = (Float(angle.radians), wander, width) }
-        let second = first.with { family in (family.angle, family.marks.onset, family.marks.full) = (first.angle + .pi / 2, onset, onset + softness) }
+        let first = shading_hatch_family.lines.with { family in (family.angle, family.wander, family.marks.width) = (angle, wander, width) }
+        let second = first.with { family in (family.angle, family.marks.onset, family.marks.full) = (angle + .pi / 2, onset, onset + softness) }
         return [Self(first, ink: ink), Self(second, ink: ink)]
     }
 
-    public static func dots(angle: Angle = .radians(0.5), diameter: Float = 1, ink: SIMD4<Float> = SIMD4(0.1, 0.1, 0.12, 1)) -> [Self] {
-        [Self(.dots.with { family in (family.angle, family.marks.width) = (Float(angle.radians), diameter) }, ink: ink)]
+    public static func dots(angle: Float = 0.5, diameter: Float = 1, ink: SIMD4<Float> = SIMD4(0.1, 0.1, 0.12, 1)) -> [Self] {
+        [Self(.dots.with { family in (family.angle, family.marks.width) = (angle, diameter) }, ink: ink)]
     }
 
     public static func grid(
@@ -55,52 +54,50 @@ extension ViewportSurfaces {
         _ rows: [viewport_mark], as marks: viewport_marks = .drawn, on plane: ViewportPlane = .ground, sheets additional: [ViewportPlane] = [], toned light: (any MTLTexture)? = nil,
         into ink: any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
-        try RenderingError.require(none: viewport_marks.refusals(of: Double(rows.count), at: \.count))
-        let held = rows.map { row in viewport_mark(row.family.held, ink: row.ink, on: row.material, cut: row.cut, facing: row.facing, sheet: row.sheet) }
+        let held = rows.map { row in row.with { row in row.family = row.family.held } }
         let sheets = ([plane] + cuts + additional).map(\.sheet)
-        let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight ?? 0)
-        var record = marks.held
-        (record.camera, record.pixel, record.count) = (try camera.view(of: ink), pixel, UInt32(clamping: held.count))
-        return Pass.Plan(reading: reading([viewport_mark_role.tone: light]), writing: writing([viewport_mark_role.picture: ink]), library: Self.library) { [record] request, storage, size, refusal in
-            held.withUnsafeBufferPointer { rows in
-                sheets.withUnsafeBufferPointer { sheets in
-                    let marking = unsafe viewport_marking(
-                        marks: record, rows: rows.baseAddress.unsafelyUnwrapped, sheets: sheets.baseAddress, whole: shading_camera_view(), scene: scene, visible: visible,
-                        sheet_count: UInt32(sheets.count), reserved: 0)
-                    return withUnsafePointer(to: marking) { marking in unsafe viewport_mark_plan(marking, request, storage, size, refusal) }
-                }
-            }
+        let (views, origin) = (try views, camera.origin)
+        let record = marks.held.with { record in (record.camera, record.pixel, record.count) = (views.local, camera.pixel, UInt32(held.count)) }
+        return unsafe Pass.Plan(viewport_mark_plan, reading: reading([viewport_mark_role.tone: light]), writing: writing([viewport_mark_role.picture: ink]), library: EffectLibrary.planLibrary) {
+            [visible = camera.camera.visibleHeight ?? 0] arena in
+            unsafe viewport_marking(
+                marks: record, rows: arena.copy(held), sheets: arena.copy(sheets), whole: views.whole, scene: (origin.x, origin.y, origin.z), visible: visible, sheet_count: UInt32(sheets.count),
+                reserved: 0)
         }
     }
 
-    public func ghosted(
-        _ rows: [viewport_mark], as marks: viewport_marks = .hidden, behind scene: Points, within tolerance: Float = 0.02, into ink: any MTLTexture, graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] { try marked(rows, as: marks, where: .hidden, behind: [scene], within: tolerance, into: ink, graph: &graph) }
+    public func ghosted(_ rows: [viewport_mark], as marks: viewport_marks = .hidden, behind scene: Points, within tolerance: Float = 0.02, into ink: any MTLTexture) -> [Pass] {
+        [marked(rows, as: marks, where: .hidden, hiding: scene.bound(.scene, .scene_depths), within: tolerance, into: ink)]
+    }
 
     private func marked(
-        _ rows: [viewport_mark], as marks: viewport_marks, where reading: viewport_reading, behind scenes: [Points], within tolerance: Float, into ink: any MTLTexture, graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        let depths = try Self.plane(.rg32Float, SIMD2(ink.width, ink.height), label: "Viewport.Seen", graph: &graph)
+        _ rows: [viewport_mark], as marks: viewport_marks, where reading: viewport_reading, hiding scenes: [viewport_measure_role: any MTLTexture], within tolerance: Float, into ink: any MTLTexture
+    ) -> Pass {
         let measure = viewport_measure.standard.with { measure in (measure.reading, measure.tolerance) = (reading, tolerance) }
         let read = marks.with { marks in marks.weights = packed_float3(x: 1, y: 0, z: 0) }
-        return [.plan(try measured(measure, behindNearest: scenes, into: depths)), .plan(try marked(rows, as: read, toned: depths, into: ink))]
+        return .transient(.plane(.rg32Float, over: ink.extent), label: "Viewport.Seen") { depths throws(RenderingError) in
+            Pass.plan(try measured(Reading(measure), hiding: scenes, into: depths))
+            Pass.plan(try marked(rows, as: read, toned: depths, into: ink))
+        }
     }
 
     public static func capped(
-        _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .radians(.pi / 4)), as marks: viewport_marks = .capped,
-        behind scene: Points? = nil, within tolerance: Float = 0.002, from camera: Camera, pixel: Float = 1, into ink: any MTLTexture, graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        func surfaces(showing work: viewport_batch_flags, keepsPositions: Bool = false) throws(RenderingError) -> Self {
-            try Self(of: meshes, cut: section, showing: work, from: camera, width: ink.width, height: ink.height, pixel: pixel, keepsPositions: keepsPositions, graph: &graph)
-        }
-        let caps = try surfaces(showing: [.solids, .curves])
-        let left: Points? = try section.isNotched ? surfaces(showing: .faces, keepsPositions: scene.map(\.areDepths) ?? false).points : nil
-        let scenes = [scene, left].compactMap(\.self)
-        switch scenes.first {
-        case nil: return [.plan(try caps.marked(rows, as: marks, into: ink))]
-        case .some:
+        _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .pi / 4), as marks: viewport_marks = .capped, behind scene: Points? = nil,
+        within tolerance: Float = 0.002, from camera: ViewportCamera, into ink: any MTLTexture
+    ) -> Pass {
+        .recorded("Viewport.Caps", filling: ink) { graph throws(RenderingError) in
+            func surfaces(showing work: viewport_batch_flags, keeping roles: Set<viewport_surface_role>) throws(RenderingError) -> Self {
+                try Self(of: meshes, cut: section, showing: work, from: camera, width: ink.width, height: ink.height, keeping: roles, graph: &graph)
+            }
+            let depth = try camera.views(over: ink.extent).local.depth
+            let isSigned = depth.reciprocal == 0 && min(depth.offset, depth.offset + depth.scale) <= 0
+            let before = scene?.bound(viewport_measure_role.scene, .scene_depths) ?? [:]
+            let left: viewport_surface_role = before[.scene_depths] != nil || before.isEmpty && isSigned ? .positions : .depths
+            let caps = try surfaces(showing: [.solids, .curves], keeping: [isSigned ? .positions : .depths, .normals, .identities])
+            let faces = try section.isNotched ? surfaces(showing: .faces, keeping: [left]).points.bound(viewport_measure_role.scene, .scene_depths) : [:]
+            let hiding = before.merging(faces) { before, _ in before }
             let full = marks.with { marks in (marks.tone, marks.gamma) = (SIMD2(repeating: -.greatestFiniteMagnitude), 1) }
-            return try caps.marked(rows, as: full, where: .seen, behind: scenes, within: tolerance, into: ink, graph: &graph)
+            try graph.encode(hiding.isEmpty ? .plan(caps.marked(rows, as: marks, into: ink)) : caps.marked(rows, as: full, where: .seen, hiding: hiding, within: tolerance, into: ink))
         }
     }
 }

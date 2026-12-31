@@ -32,6 +32,8 @@ public import ShadingLayout
 
     private var pictures: [FieldPicture] { [current?.electrons, current?.energy].compactMap(\.self) }
 
+    var readsContent: Bool { pictures.readsContent }
+
     public var drivers: EffectDriver { pictures.drivers.union(scene.drivers).union(isMoving ? .clock : []) }
     private var isMoving: Bool { form.folds.life > 0 || form.curls.life > 0 || form.ray_depth > 0 && form.ray_speed != 0 }
 
@@ -47,8 +49,11 @@ public import ShadingLayout
         return unsafe aurora
     }
 
+    private var excess: RenderingError.Refusal? { .count(way.count, within: (current == nil ? 2 : 0)...Int(field_tree_leaf_limit) / 2, at: "way", of: "waypoints") }
+
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        unsafe record(seen: shading_camera_view(), at: frame.context.time, encoding: shading_color_encoding()).refusals + RecordRows(way).refusals
+        let own = unsafe record(seen: shading_camera_view(), at: frame.context.time, encoding: shading_color_encoding()).refusals
+        return [excess].compactMap(\.self) + own + RecordRows(way).refusals
     }
 
     // --- [PASSES]
@@ -56,14 +61,14 @@ public import ShadingLayout
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let given: [effect_aurora_role] = scene.depth == nil ? [.scene] : [.scene, .depth]
         let view = try scene.views(of: frame.pixels, in: frame).seen
-        let isBounded = !scene.readsContent && !pictures.contains { picture in picture.source == .content }
+        let isBounded = !scene.readsContent && !readsContent
         return try isBounded ? plan(seen: view, at: frame.context.time, size: frame.pixels, reading: .expected(given)) { _, _ in .expected }.reach : .whole
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Aurora", into: &graph) { light, target, graph throws(RenderingError) in
             let seen = try scene.pictures(over: textures, in: frame, into: &graph)
-            let given: [effect_aurora_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }]
+            let given: [effect_aurora_role: Pass.Plan.Resource?] = .pictures([.scene: light, .depth: seen.depth])
             let view = try scene.views(of: SIMD2(target.width, target.height), in: frame).seen
             let plan = try plan(seen: view, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]) { picture, _ throws(RenderingError) in
                 .texture(try graph.opened(picture, over: textures, in: frame))
@@ -77,6 +82,8 @@ public import ShadingLayout
         writing: [effect_aurora_role: Pass.Plan.Resource] = [:], encoding: shading_color_encoding = shading_color_encoding(),
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(none: excess)
+        try RenderingError.require(none: unsafe effect_aurora.refusals(of: Double(samples), at: \.samples) + effect_aurora.refusals(of: Double(resolution), at: \.resolution))
         let device = writing.values.lazy.compactMap(\.texture).first?.device
         let stated: [effect_aurora_role: FieldPicture?] = [.current: current?.electrons, .energy: current?.energy]
         let own = try stated.mapValues { picture throws(RenderingError) in try picture.map { picture throws(RenderingError) in try open(picture.holding(.data), device) } }

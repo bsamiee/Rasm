@@ -1,17 +1,23 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Action } from '@rasm/macos-automation/action';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import { Array, Duration, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeStep = Schema.decodeSync(Action.Step);
 const readStep = Schema.decodeUnknownResult(Action.Step);
+const readOutcome = Schema.decodeUnknownResult(Schema.toCodecJson(Action.Outcome));
 const { validate } = Schema.toStandardSchemaV1(Action.Step, { parseOptions: { errors: 'first' } })['~standard'];
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const KEY = { _tag: 'key', key: 'tab' } as const;
 const POINTER = { _tag: 'pointer', pointer: [13, -29] } as const;
+const TRAVEL = 'by of 1 or more, within 32 bits, or [0, 0] to lift one pixel scroll';
+const UNREAD = { _tag: 'AutomationError', reason: 'refused', values: [], message: 'free memory refused' } as const;
+const loaded = (load: unknown) => ({ outcomes: [], state: { _tag: 'running', active: true, status: { _tag: 'responding' }, windows: [] }, released: [], diagnosis: { usage: { $error: UNREAD }, powerAssertions: {}, load, faults: [] } });
+const sampled = (reading: object) => ({ processorsIdle: [0.5, null], vmStatistics: { free_count: -4 }, end: { vmStatistics: { free_count: 12 }, swapUsage: { xsu_used: 0 }, loadAverage: [1.5, 1, 0.5], ...reading } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,6 +29,9 @@ describe('Action.Step', () => {
         { raw: { ...POINTER, pointer: [-2_147_483_647, 2_147_483_647], by: [0.5, 0], unit: 'line' }, decoded: { ...POINTER, pointer: [-2_147_483_647, 2_147_483_647], by: [0.5, 0], unit: 'line', modifiers: [] } },
         { raw: { ...POINTER, by: [2_147_483_646, 0] }, decoded: { ...POINTER, by: [2_147_483_646, 0], modifiers: [] } },
         { raw: { ...POINTER, by: [0, -1] }, decoded: { ...POINTER, by: [0, -1], modifiers: [] } },
+        { raw: { ...POINTER, by: [0, 0], edge: 'up' }, decoded: { ...POINTER, by: [0, 0], edge: 'up', modifiers: [] } },
+        { raw: { ...POINTER, by: [0, 0], edge: 'up', unit: 'pixel', count: 1 }, decoded: { ...POINTER, by: [0, 0], edge: 'up', unit: 'pixel', count: 1, modifiers: [] } },
+        { raw: { _tag: 'key', key: 65_534, edge: 'up' }, decoded: { _tag: 'key', key: 65_534, edge: 'up', modifiers: [] } },
         { raw: { ...POINTER, pointer: [13, -29, 1, -1, 1], path: [[17, -20, 0]] }, decoded: { ...POINTER, pointer: [13, -29, 1, -1, 1], path: [[17, -20, 0]], modifiers: [] } },
         { raw: { ...POINTER, pointer: 17, path: [19] }, decoded: { ...POINTER, pointer: 17, path: [19], modifiers: [] } },
         { raw: { _tag: 'press', at: 5, to: 'text', range: { location: 1, length: 2 } }, decoded: { _tag: 'press', at: 5, to: 'text', range: { location: 1, length: 2 } } },
@@ -44,8 +53,13 @@ describe('Action.Step', () => {
         { raw: { ...POINTER, hold: 6, every: 5 }, expected: 'every at least hold plus jitter' },
         { raw: { ...POINTER, pointer: [-2_147_483_648, 0] }, expected: 'coordinates within 32 bits' },
         { raw: { ...POINTER, path: [[0, 2_147_483_648]] }, expected: 'coordinates within 32 bits' },
-        { raw: { ...POINTER, by: [0.49, 0.1] }, expected: 'by of 1 or more, within 32 bits' },
-        { raw: { ...POINTER, by: [2_147_483_647, 0] }, expected: 'by of 1 or more, within 32 bits' },
+        { raw: { ...POINTER, by: [0.49, 0.1] }, expected: TRAVEL },
+        { raw: { ...POINTER, by: [2_147_483_647, 0] }, expected: TRAVEL },
+        { raw: { ...POINTER, by: [0, 0] }, expected: TRAVEL },
+        { raw: { ...POINTER, by: [0, 0], edge: 'down' }, expected: TRAVEL },
+        { raw: { ...POINTER, by: [0, 0], edge: 'up', unit: 'line' }, expected: TRAVEL },
+        { raw: { ...POINTER, by: [0, 0], edge: 'up', count: 2 }, expected: TRAVEL },
+        { raw: { ...POINTER, by: [0, 0.49], edge: 'up' }, expected: TRAVEL },
         { raw: { ...POINTER, path: [[15, 32]], count: 2 }, expected: 'path without by or count' },
         { raw: { ...POINTER, path: [[15, 32]], by: [0, 2] }, expected: 'path without by or count' },
         { raw: { ...POINTER, pointer: [13, -29, 0.5], path: [[15, 32]] }, expected: 'pen data on every point of a left press without by' },
@@ -59,6 +73,7 @@ describe('Action.Step', () => {
 
     it.each([
         { raw: { ...KEY, count: 0 }, paths: [['count']] },
+        { raw: { ...KEY, key: 65_535 }, paths: [['key']] },
         { raw: { ...POINTER, pointer: [13, -29, 1.01] }, paths: [['pointer', 2]] },
         {
             raw: { ...POINTER, pointer: [13, -29, 0.5, -1.01, 0] },
@@ -72,5 +87,21 @@ describe('Action.Step', () => {
     ])('refuses $raw at $paths', async ({ raw, paths }) => {
         const { issues = [] } = await validate(raw);
         assert.deepStrictEqual<unknown>(Array.dedupe(issues.map(({ path }) => path)), paths);
+    });
+});
+
+describe('Action.Outcome', () => {
+    it.each([
+        { name: 'a measured zero', load: sampled({ memoryFreePercentage: 0 }), percentage: Result.succeed(0) },
+        { name: 'a failed sample beside the readings of its interval', load: sampled({ memoryFreePercentage: { $error: UNREAD } }), percentage: Result.fail('free memory refused') },
+        { name: 'an interval that failed whole', load: { $error: { ...UNREAD, message: 'load refused' } }, percentage: Result.fail('load refused') },
+    ])('tells apart $name in the free memory of a diagnosis', ({ load, percentage }) => {
+        const { diagnosis } = Result.getOrThrow(readOutcome(loaded(load)));
+        const reading = Result.fromNullishOr(diagnosis, () => AutomationError.of({ _tag: 'invalidReply' }, 'diagnosis')).pipe(Result.flatMap((held) => held.load), Result.flatMap(({ end }) => end.memoryFreePercentage), Result.mapError((failure) => failure.message));
+        assert.deepStrictEqual(reading, percentage);
+    });
+
+    it('refuses an interval without its free memory reading', () => {
+        assert.isTrue(Result.isFailure(readOutcome(loaded(sampled({})))));
     });
 });

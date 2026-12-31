@@ -1,9 +1,9 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "numerics/iteration.h"
 #else
@@ -38,14 +38,14 @@ typedef metal::texture3d<float, metal::access::sample> shading_texture_volume;
 #define DEVICE_POINTER(type) const device type*
 #else
 typedef struct shading_texture_table {
-    uint64_t handle;
+    uint64_t handle SLOT(gpu);
 } shading_texture_table;
 
 typedef struct shading_texture_volume {
-    uint64_t handle;
+    uint64_t handle SLOT(gpu);
 } shading_texture_volume;
 
-#define DEVICE_POINTER(type) uint64_t
+#define DEVICE_POINTER(type) SLOT(gpu) uint64_t
 #endif
 
 typedef struct shading_sample_region {

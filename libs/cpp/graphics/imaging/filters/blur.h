@@ -200,7 +200,7 @@ constexpr constant float faintest = 1e-4F;
 struct Site {
     float4 bounds;
     float2 position;
-    float pixel;
+    float2 pitch;
     uint reads;
 };
 
@@ -297,7 +297,7 @@ struct Streamline {
 
 template <typename Place>
 [[gnu::always_inline]] static inline auto inside(const Place site, const float2 at) -> float {
-    const float2 shown = metal::saturate(0.5F + metal::min(at - site.bounds.xy, site.bounds.xy + site.bounds.zw - at) / site.pixel);
+    const float2 shown = metal::saturate(0.5F + metal::min(at - site.bounds.xy, site.bounds.xy + site.bounds.zw - at) / site.pitch);
     return shown.x * shown.y;
 }
 
@@ -395,7 +395,7 @@ static inline auto spread_of(const metal::float2x2 deviations) -> float3 {
 
 template <typename Place>
 [[gnu::always_inline]] static inline auto drawn_at(const Place site) -> float2 {
-    return sample_sequence(as_type<uint2>(int2(metal::floor(site.position / site.pixel))), 0U, 0U)(0U).square;
+    return sample_sequence(as_type<uint2>(int2(metal::floor(site.position / site.pitch))), 0U, 0U)(0U).square;
 }
 
 template <typename Place, typename Levels, typename Weigh>
@@ -530,7 +530,7 @@ template <typename Place, typename Picture, typename Flow>
     const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const float share, const shading_color_gamut gamut = shading_color_gamut_rec709) -> float4 {
     const float farthest = metal::isfinite(record.reach) ? record.reach : metal::length(site.bounds.zw);
     const float length = imaging_path_blur_length(record, record.shutter.seconds > 0.0F ? farthest : 0.0F);
-    const imaging_blur_walk walk{.gap = site.pixel / metal::max(length, site.pixel), .tents = 1U, .stages = 0U, .reach = 1.0F};
+    const imaging_blur_walk walk{.gap = site.pixel() / metal::max(length, site.pixel()), .tents = 1U, .stages = 0U, .reach = 1.0F};
     const auto weighed = [&](const float2 at, const uint) { return entered(picture(at), record.steadiness, 0.0F); };
     const float4 mean = left(along(record, site, weighed, flow, walk, share, gamut), record.steadiness, 0.0F);
     return record.edge == imaging_blur_edge_layer ? kept(mean, picture(site.position).a) : mean;
@@ -560,7 +560,7 @@ template <typename Place, typename Picture, typename Shape>
 [[gnu::always_inline]] static inline auto view(const imaging_blur record, const Place site, const Picture picture, const Shape shape, const float share) -> float4 {
     const auto weighed = [&](const float2 at) { return entered(picture(site.bounds.xy + at), record.steadiness, record.highlights); };
 
-    const One_level level{weighed, site.bounds.zw, metal::max(metal::round(site.bounds.zw / site.pixel), 1.0F)};
+    const One_level level{weighed, site.bounds.zw, metal::max(metal::round(site.bounds.zw / site.pitch), 1.0F)};
     const float4 mean = left(opened(record, site, level, shape, share), record.steadiness, record.highlights);
     return record.edge == imaging_blur_edge_layer ? kept(mean, picture(site.position).a) : mean;
 }

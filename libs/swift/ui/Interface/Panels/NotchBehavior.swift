@@ -16,34 +16,64 @@ internal import SwiftUI
     public func invalidate() { releaseAction.take()?() }
 }
 
+@MainActor private final class DisplayWatch {
+    private let screens: NotificationCenter.ObservationToken
+    private var reconfigurations: Task<Void, Never>?
+
+    init(_ changed: @escaping @MainActor () -> Void, failed: (DesktopError) -> Void) {
+        screens = NotificationCenter.default.addObserver(of: NSApplication.shared, for: NSApplication.DidChangeScreenParametersMessage.self) { _ in changed() }
+        switch Result(catching: Desktop.Display.reconfigurations) {
+        case .success(let changes): reconfigurations = Task { @MainActor in await changes.prefix { _ in !Task.isCancelled }.forEach { _ in changed() } }
+        case .failure(let error): failed(error)
+        }
+    }
+
+    isolated deinit { reconfigurations?.cancel() }
+}
+
 @MainActor @Observable public final class NotchBehavior {
-    private struct Attachment {
+    fileprivate struct Attachment {
         let choice: DisplayChoice
-        let reference: NSScreen?
-        let offscreen: WindowState?
+        var reference: NSScreen?
+        var offscreen: WindowState?
+
+        @MainActor var screen: NSScreen? {
+            offscreen == nil ? choice.screen(orElse: reference.flatMap { PanelPlacementResolver.matchedScreen(displayID: nil, in: NSScreen.screens, fallback: $0) }) : nil
+        }
+    }
+
+    fileprivate struct Admission: Equatable {
+        var staysOpen = false
+        var dwell: HoverDwell?
+        var takesPointer = true
+    }
+
+    struct Placement {
+        fileprivate let attachment: Attachment
+        fileprivate let admission: Admission
+        fileprivate let scene: NotchScene
     }
 
     private(set) var scene = NotchScene()
     private(set) var envelope = CGRect.null
     private(set) var lastDisplayError: DesktopError?
     private var hover = NotchHover()
-    private var staysOpen = false
+    private var admission = Admission()
     public var hidesStrip = false
 
     @ObservationIgnored public var hoverSlop: CGFloat
     @ObservationIgnored public var pressDelay: Duration
     @ObservationIgnored public var swipeDistance: CGFloat?
-    @ObservationIgnored var onChange: (@MainActor () -> Void)?
-    @ObservationIgnored private let clearanceProvider: @MainActor @Sendable (NSScreen) -> MenuBarClearance?
     @ObservationIgnored public var expandedSize: CGSize? { didSet { change { [expandedSize] in $0.openSize = expandedSize } } }
+    @ObservationIgnored var onChange: (@MainActor () -> Void)?
+    @ObservationIgnored var onFailure: (@MainActor (DesktopError) -> Void)?
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let clearanceProvider: @MainActor @Sendable (NSScreen) -> MenuBarClearance?
     @ObservationIgnored private var attachment: Attachment?
     @ObservationIgnored private var fitted: [NotchSlot: FittedSize] = [:]
-    @ObservationIgnored private var dwell: HoverDwell?
     @ObservationIgnored private var swipe = NotchSwipe()
     @ObservationIgnored private var wait: Task<Void, Never>? { didSet { oldValue?.cancel() } }
-    @ObservationIgnored private let clock: any Clock<Duration>
-    @ObservationIgnored private var displayTask: Task<Void, Never>?
-    @ObservationIgnored private var screenParamToken: NotificationCenter.ObservationToken?
+    @ObservationIgnored private var displays: DisplayWatch?
     @ObservationIgnored private var pointerMonitors: [EventMonitor] = []
 
     public init(
@@ -59,91 +89,111 @@ internal import SwiftUI
         scene.openSize = expandedSize
     }
 
-    isolated deinit {
-        displayTask?.cancel()
-        wait?.cancel()
-    }
+    isolated deinit { wait?.cancel() }
 
     public var geometry: NotchGeometry { scene.geometry }
-    public var isExpanded: Bool { staysOpen || hover.isOpen }
+    public var isExpanded: Bool { admission.staysOpen || hover.isOpen }
     public var stage: NotchStage { isExpanded ? .open : scene.peek == nil ? .closed : .peeking }
 
     public static func defaultMenuBarClearance(on screen: NSScreen) -> MenuBarClearance? {
         screen.display().map { display in
             MenuBarClearance(
-                displayID: display.id, menuBarHeight: screen.menuBarHeight, leftOccupiedMaxX: display.bounds.minX, rightOccupiedMinX: display.bounds.maxX,
+                displayID: display.id, displayBounds: display.bounds, menuBarHeight: screen.menuBarHeight, leftOccupiedMaxX: display.bounds.minX, rightOccupiedMinX: display.bounds.maxX,
                 notch: display.notch.map { $0.minX..<$0.maxX })
         }
     }
 
     // --- [PLACEMENT]
 
-    public func bind(to choice: DisplayChoice = .housing) {
-        attachment = Attachment(choice: choice, reference: nil, offscreen: nil)
+    public func bind(to choice: DisplayChoice = .notched) {
+        attachment = Attachment(choice: choice)
+        (swipe, wait) = (NotchSwipe(), nil)
         refreshDisplayGeometry()
     }
 
-    func place(
-        on choice: DisplayChoice, reference: NSScreen?, size: CGSize?, bleed: CGFloat, presentation: NotchPresentation, ignoresPointer: Bool, theme: Theme, direction: LayoutDirection,
-        offscreen: WindowState?
-    ) {
-        attachment = Attachment(choice: choice, reference: reference, offscreen: offscreen)
-        (staysOpen, dwell) = (presentation == .expanded, ignoresPointer ? nil : presentation.dwell)
-        envelope = .null
-        refreshDisplayGeometry { [expandedSize] scene in
-            scene.openSize = size ?? expandedSize
-            (scene.bleed, scene.style, scene.spacing, scene.isRightToLeft) = (bleed.isFinite ? bleed : 0, theme.surface.notch, theme.spacing.sm, direction == .rightToLeft)
-        }
+    func placement(
+        on choice: DisplayChoice, reference: NSScreen?, size: CGSize?, bleed: CGFloat, profile: PanelProfile, theme: Theme, direction: LayoutDirection, offscreen: WindowState?
+    ) -> Placement? {
+        let attachment = Attachment(choice: choice, reference: reference, offscreen: offscreen)
+        var scene = scene
+        scene.openSize = size ?? expandedSize
+        (scene.bleed, scene.style, scene.spacing, scene.isRightToLeft) = (bleed.isFinite ? bleed : 0, theme.surface.notch, theme.spacing.sm, direction == .rightToLeft)
+        scene.geometry = geometry(of: attachment, floating: scene.style.floatingGap)
+        let admission = Admission(staysOpen: profile.notchPresentation == .expanded, dwell: profile.notchPresentation.dwell, takesPointer: !profile.ignoresMouseEvents)
+        return scene.envelope.isFiniteNonEmpty ? Placement(attachment: attachment, admission: admission, scene: scene) : nil
     }
 
-    func measure(_ size: CGSize, of slot: NotchSlot) {
+    func accept(_ placement: Placement) {
+        (attachment, admission, swipe, wait) = (placement.attachment, placement.admission, NotchSwipe(), nil)
+        envelope = .null
+        change(pointerRegion, renewsWait: true) { scene in scene = placement.scene }
+    }
+
+    func measure(_ natural: CGSize?, of slot: NotchSlot) {
         let room = geometry.screenFrame.isEmpty ? nil : geometry.screenFrame.size
-        fitted[slot, default: FittedSize()].follow(size, within: room, at: .seconds(ProcessInfo.processInfo.systemUptime))
-        change { [fitted] in $0.sizes[slot] = fitted[slot]?.value }
+        switch natural {
+        case let size?:
+            fitted[slot, default: FittedSize()].follow(size, within: room, at: .seconds(ProcessInfo.processInfo.systemUptime))
+            change { [fitted] in $0.sizes[slot] = fitted[slot]?.value }
+        case nil: ()
+        }
     }
 
     func peek(_ size: CGSize?) { change { $0.peek = size.flatMap { $0.isPositiveFinite ? $0 : nil } } }
 
-    private func refreshDisplayGeometry(_ configure: (inout NotchScene) -> Void = { _ in }) {
-        let choice = attachment?.offscreen == nil ? attachment?.choice : nil
-        let screen = choice?.screen(orElse: attachment?.reference.flatMap { PanelPlacementResolver.matchedScreen(displayID: nil, in: NSScreen.screens, fallback: $0) })
-        let resolved = screen.map { NotchGeometry.resolve(for: $0, clearance: clearanceProvider($0)) }
-        let offscreen = attachment?.offscreen.map { display in
-            let frame = display.screenFrame.isFiniteNonEmpty ? display.screenFrame : display.screenVisibleFrame
-            return NotchGeometry(screenFrame: frame, backingScaleFactor: display.backingScaleFactor)
-        }
-        change(screen.map { _ in .regionChanged(under: NSEvent.mouseLocation) }) { scene in
-            configure(&scene)
-            scene.geometry = resolved ?? offscreen ?? NotchGeometry()
-            scene.geometry.floatingGap = scene.style.floatingGap
+    func settle(_ settled: NotchScene) {
+        let rest = settled == scene ? settled.envelope : envelope
+        switch rest {
+        case envelope: ()
+        case let rest where rest.isFiniteNonEmpty:
+            envelope = rest
+            onChange?()
+        default: ()
         }
     }
 
-    private func change(_ event: NotchHover.Event? = nil, _ edit: (inout NotchScene) -> Void = { _ in }) {
-        let previous = (scene: scene, stage: stage, target: hover.pendingTarget)
+    private func geometry(of attachment: Attachment?, floating gap: CGFloat) -> NotchGeometry {
+        let resolved = attachment?.screen.map { NotchGeometry.resolve(for: $0, clearance: clearanceProvider($0)) }
+        let offscreen = attachment?.offscreen.map { display in
+            NotchGeometry(screenFrame: display.screenFrame.isFiniteNonEmpty ? display.screenFrame : display.screenVisibleFrame, backingScaleFactor: display.backingScaleFactor)
+        }
+        var geometry = resolved ?? offscreen ?? NotchGeometry()
+        geometry.floatingGap = gap
+        return geometry
+    }
+
+    private var pointerRegion: NotchHover.Event? { displays.map { _ in .regionChanged(under: NSEvent.mouseLocation) } }
+
+    private func refreshDisplayGeometry() {
+        let resolved = geometry(of: attachment, floating: scene.style.floatingGap)
+        change(pointerRegion) { scene in scene.geometry = resolved }
+    }
+
+    private func change(_ event: NotchHover.Event? = nil, renewsWait: Bool = false, _ edit: (inout NotchScene) -> Void = { _ in }) {
+        let previous = (scene: scene, stage: stage, pending: hover.pending)
         var next = scene
         edit(&next)
-        switch next == scene {
-        case false: scene = next
-        case true: break
-        }
         envelope =
             switch next.geometry {
             case let geometry where !geometry.screenFrame.isFiniteNonEmpty: .zero
             case previous.scene.geometry: envelope.union(next.envelope)
             default: next.envelope
             }
+        switch next {
+        case scene: ()
+        default: scene = next
+        }
         switch event {
-        case let event?: hover.receive(event, in: regions, dwell: dwell, at: ProcessInfo.processInfo.systemUptime)
-        case nil: break
+        case let event?: hover.receive(event, in: regions, dwell: admission.takesPointer ? admission.dwell : nil, at: ProcessInfo.processInfo.systemUptime)
+        case nil: ()
         }
-        switch hover.pendingTarget {
-        case previous.target: break
-        case let target: wait = target.map(dwelling)
+        switch hover.pending {
+        case previous.pending where !renewsWait: ()
+        case let pending: wait = pending.map(dwelling)
         }
-        switch previous.scene == scene && previous.stage == stage {
-        case false: onChange?()
-        case true: break
+        switch (scene, stage) {
+        case (previous.scene, previous.stage): ()
+        case (_, _): onChange?()
         }
     }
 
@@ -155,54 +205,39 @@ internal import SwiftUI
         return [region] + (isExpanded ? scene.companions(in: .open, around: frame) : [])
     }
 
-    private func dwelling(to target: Bool) -> Task<Void, Never> {
-        let delay = dwell.map { target ? $0.enterDelay : $0.exitDelay } ?? .zero
-        return Task { [weak self, clock] in
-            switch await Result(catching: { () async throws(any Error) in try await clock.sleep(for: delay) }) {
-            case .success where !Task.isCancelled: self?.change(.dwelled(target: target))
-            case .success, .failure: break
+    private func dwelling(_ pending: HoverIntentState.Pending) -> Task<Void, Never> {
+        Task { [weak self, clock] in
+            switch await Result(catching: { () async throws(any Error) in try await clock.sleep(for: pending.delay) }) {
+            case .success where !Task.isCancelled: self?.change(.dwelled(target: pending.target))
+            case .success, .failure: ()
             }
         }
     }
 
     public func startMonitoring(pointer: PointerEventSource = .appKit) {
-        screenParamToken =
-            screenParamToken
-            ?? NotificationCenter.default.addObserver(of: NSApplication.shared, for: NSApplication.DidChangeScreenParametersMessage.self) { [weak self] _ in self?.refreshDisplayGeometry() }
-        displayTask =
-            displayTask
-            ?? {
-                switch Result(catching: Desktop.Display.reconfigurations) {
-                case .success(let stream):
-                    lastDisplayError = nil
-                    return Task { @MainActor [weak self] in await stream.forEach { _ in self?.refreshDisplayGeometry() } }
-                case .failure(let error):
-                    lastDisplayError = error
-                    return nil
-                }
-            }()
+        switch displays {
+        case .some: ()
+        case nil:
+            lastDisplayError = nil
+            displays = DisplayWatch { [weak self] in
+                self?.refreshDisplayGeometry()
+            } failed: { error in
+                lastDisplayError = error
+                onFailure?(error)
+            }
+        }
         switch pointer {
-        case .appKit where pointerMonitors.isEmpty:
-            dwell = dwell ?? .asymmetric
-            pointerMonitors = [
-                .global(matching: .mouseMoved) { [weak self] _ in self?.follow(NSEvent.mouseLocation) },
-                .local(matching: .mouseMoved) { [weak self] event in
-                    self?.follow(NSEvent.mouseLocation)
-                    return event
-                }
-            ]
-            follow(NSEvent.mouseLocation)
-        case .appKit: follow(NSEvent.mouseLocation)
+        case .appKit:
+            admission.dwell = admission.dwell ?? .asymmetric
+            pointerMonitors = pointerMonitors.isEmpty ? EventMonitor.everywhere(matching: .mouseMoved) { [weak self] _ in self?.follow(NSEvent.mouseLocation) } : pointerMonitors
         case .owner: pointerMonitors = []
         }
+        follow(NSEvent.mouseLocation)
     }
 
     public func stopMonitoring() {
-        displayTask.take()?.cancel()
-        screenParamToken = nil
-        pointerMonitors = []
+        (displays, pointerMonitors, swipe, fitted, wait) = (nil, [], NotchSwipe(), [:], nil)
         change(.stopped)
-        dwell = nil
     }
 
     public func follow(_ point: CGPoint, isOverOwnWindow: () -> Bool = { false }) {
@@ -213,18 +248,15 @@ internal import SwiftUI
 
     func scroll(_ event: WheelEvent, at point: CGPoint) {
         let bar = scene.frame(in: stage).divided(atDistance: scene.barHeight, from: .maxYEdge).slice.insetBy(dx: -hoverSlop, dy: 0)
-        let step = swipe.next(on: event, isInside: bar.includes(point), distance: swipeDistance ?? .infinity)
+        let step = swipe.next(
+            on: event, isInside: bar.includes(point), distance: swipeDistance ?? .infinity, lineHeight: CGEventSource(stateID: .combinedSessionState).map { CGFloat($0.pixelsPerLine) } ?? 1)
         swipe = step.state
-        switch step.opens {
-        case true?: open()
-        case false?: close()
-        case nil: break
-        }
+        change(step.opens.map { opens in opens ? .opened : .closed })
     }
 
     // --- [CONTROL]
 
-    func click() { change(.clicked) }
+    func click() { change(admission.takesPointer ? .clicked : nil) }
 
     public func open() { change(.opened) }
 

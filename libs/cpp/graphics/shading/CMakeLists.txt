@@ -4,6 +4,11 @@ project(rasm-shading VERSION 0.1.0 DESCRIPTION "Compute light, color, fields, no
 
 file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.cpp")
 add_library(${PROJECT_NAME} STATIC ${units})
+if(APPLE)
+    set_source_files_properties(pixel_format.h PROPERTIES LANGUAGE OBJC)
+    target_sources(${PROJECT_NAME} PRIVATE pixel_format.m)
+    target_frameworks(${PROJECT_NAME} PRIVATE Metal Foundation)
+endif()
 target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-parameters)
 target_limits(${PROJECT_NAME})

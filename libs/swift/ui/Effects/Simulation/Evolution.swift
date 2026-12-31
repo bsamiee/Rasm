@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Containers
 internal import CoreGraphics
+internal import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -19,7 +20,30 @@ public struct Evolved<State: Sendable>: Sendable {
     public let share: Double
 }
 
-private struct SolverLane: Hashable, Sendable { let index: Int }
+private struct SolverTrack: Hashable, Sendable { let index: Int }
+
+struct SolverMemory: Sendable {
+    var resources: [any MTLAllocation] = []
+    var streams: [Pass.Plan.Stream] = []
+
+    var allocations: [any MTLAllocation] { resources + streams.flatMap(\.allocations) }
+}
+
+final class SolverRun: Sendable {
+    let identity: ComputeEffectSession.Identity
+    let extent: [Int]
+    let memory: SolverMemory
+    let kept: [SolverMemory]
+    let submitted: Mutex<SolverCourse>
+
+    init(_ identity: ComputeEffectSession.Identity, over extent: [Int], in memory: SolverMemory, keeping kept: [SolverMemory], after earlier: SolverRun?) {
+        (self.identity, self.extent, self.memory, self.kept) = (identity, extent, memory, kept)
+        let course = earlier.map { earlier in earlier.submitted.withLock(\.self).moved(from: earlier.memory, over: earlier.extent, keeping: kept.count) }
+        submitted = Mutex(course ?? SolverCourse(keeping: kept.count))
+    }
+}
+
+// --- [TURNS]
 
 struct SolverSeat: Hashable, Sendable {
     let slot: ComputeEffectSession.Slot
@@ -27,34 +51,140 @@ struct SolverSeat: Hashable, Sendable {
     let reader: ComputeEffectSession.Slot?
 }
 
-struct SolverReader: Sendable {
-    let slot: ComputeEffectSession.Slot
-    let time: Double
-    let takes: Bool
-    var isExact = true
-}
+struct SolverTurn: Sendable {
+    struct Active: Sendable {
+        let scope: ComputeEffectSession.Identity
+        let run: SolverRun
+        let course: SolverCourse
+    }
 
-final class SolverRun: Sendable {
-    let identity: ComputeEffectSession.Identity
-    let extent: [Int]
-    let memory: [any MTLAllocation]
-    let kept: [[any MTLAllocation]]
-    let courses: Mutex<(submitted: SolverCourse, recorded: SolverCourse)>
+    var seats: [SolverSeat: (track: Int, moment: Double)] = [:]
+    var active: [Active] = []
+    var settings: [ComputeEffectSession.Slot: ComputeEffectSession.Identity] = [:]
 
-    init(_ identity: ComputeEffectSession.Identity, over extent: [Int], in memory: [any MTLAllocation], keeping kept: [[any MTLAllocation]], after earlier: SolverRun?) {
-        (self.identity, self.extent, self.memory, self.kept) = (identity, extent, memory, kept)
-        let course = earlier.map { earlier in earlier.courses.withLock { courses in courses.submitted }.moved(from: earlier.memory, over: earlier.extent, keeping: kept.count) }
-        let start = course ?? SolverCourse(keeping: kept.count)
-        courses = Mutex((submitted: start, recorded: start))
+    func course(of run: SolverRun) -> SolverCourse? { active.first { entry in entry.run === run }?.course }
+
+    mutating func keep(_ course: SolverCourse, of run: SolverRun, in scope: ComputeEffectSession.Identity) {
+        let place = active.firstIndex { entry in entry.run === run } ?? active.endIndex
+        active.replaceSubrange(place..<min(place + 1, active.endIndex), with: CollectionOfOne(Active(scope: scope, run: run, course: course)))
+    }
+
+    func without(_ scope: ComputeEffectSession.Identity) -> Self {
+        let kept = seats.filter { seat, _ in !seat.slot.scope.lies(in: scope) && seat.reader?.scope.lies(in: scope) != true }
+        return Self(seats: kept, active: active.filter { entry in !entry.scope.lies(in: scope) }, settings: settings.filter { slot, _ in !slot.scope.lies(in: scope) })
     }
 }
 
-final class StepNote<Value: Sendable>: Sendable {
-    private let held = Mutex<(index: Int, value: Value)?>(nil)
+final class SolverSchedule: Sendable {
+    private struct Pursuit {
+        let screen: Double
+        var seen: Set<[SolverCourse.Mark]> = []
+        var isStalled = false
+    }
 
-    func keep(_ value: Value, at index: Int) { held.withLock { held in held = (index, value) } }
+    private struct State {
+        var revision: UInt64 = 0
+        var generation = 0
+        var submitted = SolverTurn()
+        var recorded = SolverTurn()
+        var pursuit: Pursuit?
+    }
 
-    func value(at index: Int) -> Value? { held.withLock { held in held.flatMap { held in held.index == index ? held.value : nil } } }
+    private let held = Mutex(State())
+
+    var submitted: SolverTurn { held.withLock(\.submitted) }
+
+    func bind(to revision: UInt64) { held.withLock { held in held = held.revision == revision ? held : State(revision: revision, generation: held.generation + 1) } }
+
+    func evict(_ scope: ComputeEffectSession.Identity) {
+        held.withLock { held in
+            (held.submitted, held.recorded, held.pursuit) = (held.submitted.without(scope), held.recorded.without(scope), nil)
+            held.generation += 1
+        }
+    }
+
+    func turn(in graph: borrowing PassGraph) -> SolverTurn {
+        let isOpen = graph.isPrepared(self)
+        return held.withLock { held in isOpen ? held.recorded : SolverTurn(seats: held.submitted.seats) }
+    }
+
+    func record(in graph: inout PassGraph, _ change: (inout SolverTurn) -> Void) {
+        var turn = turn(in: graph)
+        change(&turn)
+        let generation = held.withLock { held in
+            held.recorded = turn
+            return held.generation
+        }
+        graph.onSubmission(of: self) { [self, turn] in publish(turn, at: generation) }
+    }
+
+    private func publish(_ turn: SolverTurn, at generation: Int) {
+        held.withLock { held in held.submitted = held.generation == generation ? turn : held.submitted }
+        turn.active.forEach { entry in entry.run.submitted.withLock { course in course = entry.course } }
+    }
+
+    // --- [PROGRESS]
+
+    func isStalled(toward screen: Double) -> Bool { held.withLock { held in held.pursuit?.screen == screen && held.pursuit?.isStalled == true } }
+
+    func pursue(_ screen: Double, reaching marks: [SolverCourse.Mark], toward next: Double?) {
+        held.withLock { held in
+            var pursuit = held.pursuit.flatMap { pursuit in pursuit.screen == screen ? pursuit : nil } ?? Pursuit(screen: screen)
+            pursuit.isStalled = !pursuit.seen.insert(marks).inserted && next != nil
+            held.pursuit = pursuit
+        }
+    }
+
+    func settle() { held.withLock { held in held.pursuit = nil } }
+}
+
+final class SolverReader: Sendable {
+    @TaskLocal static var current: SolverReader?
+
+    let schedule: SolverSchedule
+    let slot: ComputeEffectSession.Slot
+    let time: Double
+    let takes: Bool
+    private let within: SolverReader?
+    private let exact = Atomic(true)
+
+    init(of schedule: SolverSchedule, in slot: ComputeEffectSession.Slot, at time: Double, taking takes: Bool, within: SolverReader?) {
+        (self.schedule, self.slot, self.time, self.takes, self.within) = (schedule, slot, time, takes, within)
+    }
+
+    var isExact: Bool { exact.load(ordering: .relaxed) }
+
+    func combine(_ isExact: Bool) { exact.logicalAnd(isExact, ordering: .relaxed) }
+
+    func steps(_ slot: ComputeEffectSession.Slot) -> Bool { self.slot == slot || within?.steps(slot) == true }
+}
+
+private struct SoughtScreen: Sendable {
+    @TaskLocal static var current: SoughtScreen?
+
+    let time: Double
+    let schedule: SolverSchedule
+}
+
+final class SubmittedValue<Value: Sendable>: Sendable {
+    private let held: Mutex<(submitted: Value, recorded: Value)>
+
+    init(_ value: Value) { held = Mutex((value, value)) }
+
+    func value(in graph: borrowing PassGraph) -> Value {
+        let isOpen = graph.isPrepared(self)
+        return held.withLock { held in isOpen ? held.recorded : held.submitted }
+    }
+
+    func keep(_ value: Value, in graph: inout PassGraph) {
+        held.withLock { held in held.recorded = value }
+        graph.onSubmission(of: self) { [self] in held.withLock { held in held.submitted = value } }
+    }
+
+    func keep<Entry: Sendable>(_ entry: Entry, at step: Int, in graph: inout PassGraph) where Value == [Int: Entry] {
+        let before = value(in: graph).filter { index, _ in index == step - 1 }
+        keep(before.merging([step: entry]) { _, entry in entry }, in: &graph)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -62,148 +192,182 @@ final class StepNote<Value: Sendable>: Sendable {
 // --- [STEPS]
 
 extension ComputeEffectSession {
-    func solver(_ owner: Any.Type, as id: Int, of settings: Identity, in graph: borrowing PassGraph) throws(RenderingError) -> ComputeEffectSession {
-        let (own, isOpen) = (shared.instance(id), graph.isPrepared(storage))
+    func solver(_ owner: Any.Type, as id: Int, of settings: Identity, in graph: inout PassGraph) throws(RenderingError) -> ComputeEffectSession {
+        let own = shared.instance(id)
         let slot = Slot(scope: own.scope, owner: ObjectIdentifier(owner))
-        let known = storage.held.withLock { held in
-            held.solvers = isOpen ? held.solvers : [:]
-            return exchange(&held.solvers[slot], with: settings)
-        }
+        let known = storage.solvers.turn(in: graph).settings[slot]
         try RenderingError.require(
             known.map { known in known == settings } ?? true, .repeated, at: "id",
             stating: "Two solvers of the type \(owner) differ and would share the state of id \(id). Give one of them an id of its own")
+        storage.solvers.record(in: &graph) { turn in turn.settings[slot] = settings }
         return own
     }
 
     public func evolve<State: Sendable>(
         _ owner: Any.Type, for key: Identity, over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
-        decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,
+        decidedBy past: (@Sendable (SimulationStep) throws(RenderingError) -> Pass.Plan.Past)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,
         step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Evolved<State> {
-        let (reader, sought, seat, taken) = storage.held.withLock { held in
-            let seat = SolverSeat(slot: Slot(scope: scope, owner: ObjectIdentifier(owner)), place: stage.place, reader: held.reader?.slot)
-            return (held.reader, held.sought, seat, held.seats[seat])
-        }
+        let schedule = storage.solvers
+        let reader = SolverReader.current.flatMap { reader in reader.schedule === schedule ? reader : nil }
+        let sought = SoughtScreen.current.flatMap { screen in screen.schedule === schedule ? screen.time : nil }
+        let slot = Slot(scope: scope, owner: ObjectIdentifier(owner))
         let (shown, aim) = (reader?.time ?? time, sought.map { screen in stage.time(at: screen) })
-        try RenderingError.require(clock.reaches(time) && (aim.map(clock.reaches) ?? true), .parameters)
-        let lane = taken?.lane ?? 0
-        let own = sought == nil || lane == 0 ? self : instance(SolverLane(index: lane))
-        let (state, run) = try own.running(owner, for: key, over: extent, keeping: parts, snapshots: clock.mostSnapshots, in: graph, make: make)
-        let (isOpen, again) = (graph.isPrepared(storage), graph.isPrepared(run))
-        var course = run.courses.withLock { courses in again ? courses.recorded : courses.submitted }
         let (goal, moment) = (aim ?? shown, aim ?? time)
+        try RenderingError.require(clock.reaches(time) && (aim.map(clock.reaches) ?? true), .parameters)
+        try RenderingError.require(reader?.steps(slot) != true, .circular, at: "id", stating: "The solver \(owner) waits for a field that waits for the same solver")
+        try RenderingError.require(
+            sought.map(schedule.isStalled) != true, .unfit, at: "time", stating: "The solvers of this picture ask for the same moments again without coming closer to \(sought ?? time) s")
+
+        let seat = SolverSeat(slot: slot, place: stage.place, reader: reader?.slot)
+        let turn = schedule.turn(in: graph)
+        let taken = turn.seats[seat]
+        let track = taken?.track ?? 0
+        let own = sought == nil || track == 0 ? self : instance(SolverTrack(index: track))
+        let (state, run) = try own.running(owner, for: key, over: extent, keeping: parts, snapshots: clock.mostSnapshots, in: graph, make: make)
+        let again = turn.course(of: run)
+        let course = again ?? run.submitted.withLock(\.self)
+
         let isBack: Bool = moment < (taken?.moment ?? course.aim)
         let isAwaited: Bool = aim.map { aim in reader?.takes ?? (clock.tick(reaching: time) >= clock.tick(reaching: aim)) } ?? false
         let isPassed: Bool = isAwaited && !isBack && course.isAhead(of: time, by: clock)
-        let isShared = storage.held.withLock { held in
-            held.seats[seat] = (lane: lane, moment: moment)
-            return held.seats.contains { other, held in other.slot == seat.slot && other != seat && held.lane == lane }
-        }
-        switch isPassed && isShared {
-        case true:
-            storage.held.withLock { held in
-                let lanes = held.seats.compactMap { other, held in other.slot == seat.slot ? held.lane : nil }
-                held.seats[seat] = (lane: (lanes.max() ?? 0) + 1, moment: moment)
-            }
+        let beside = turn.seats.filter { other, _ in other.slot == slot && other != seat }.values.map(\.track)
+        switch beside.max() {
+        case let last? where isPassed && beside.contains(track):
+            schedule.record(in: &graph) { turn in turn.seats[seat] = (track: max(last, track) + 1, moment: moment) }
             return try evolve(owner, for: key, over: extent, keeping: parts, clock: clock, to: time, retakes: retakes, decidedBy: past, into: &graph, make: make, step: step)
-        case false: ()
+        case .some, nil:
+            schedule.record(in: &graph) { turn in
+                turn.seats[seat] = (track: track, moment: moment)
+                turn.keep(course, of: run, in: own.scope)
+            }
         }
-        storage.held.withLock { held in
-            let earlier: [(scope: ComputeEffectSession.Identity, run: SolverRun)] = isOpen ? held.evolved : []
-            held.evolved = again ? earlier : earlier + [(scope: own.scope, run: run)]
-        }
-        graph.onSubmission(of: storage) { [storage] in withExtendedLifetime(storage) {} }
-        graph.onSubmission(of: run) { run.courses.withLock { courses in courses.submitted = courses.recorded } }
-        let isStill = !again && course.aim == goal
-        func passes(of next: SimulationStep, takes: Bool = true) throws(RenderingError) -> (passes: [Pass], isExact: Bool) {
-            let asking = SolverReader(slot: Slot(scope: own.scope, owner: ObjectIdentifier(owner)), time: shown, takes: takes)
-            let outer = storage.held.withLock { held in exchange(&held.reader, with: asking) }
-            defer { storage.held.withLock { held in held.reader = outer } }
-            let passes = try step(state, next, &graph)
-            return (passes, storage.held.withLock { held in held.reader?.isExact ?? true })
-        }
-        func take(_ next: SimulationStep, along way: SolverCourse.Way? = nil) throws(RenderingError) {
-            let read = try passes(of: next, takes: way?.counts ?? true)
-            try EffectLibrary.encode(read.passes, into: &graph, label: String(describing: owner))
-            course.take(next, along: way, isExact: read.isExact)
-        }
-        _ = try course.origin.map { origin throws(RenderingError) in
-            let start = course.reached?.step.time ?? time
-            let whole = [SimulationStep(index: 0, time: start, seconds: 0), SimulationStep(index: 1, time: start, seconds: 1 / clock.stepsPerSecond)]
-            _ = try (origin.extent == extent ? [] : whole).map { next throws(RenderingError) in try EffectLibrary.encode(passes(of: next).passes, into: &graph) }
-            try Self.copy(origin.memory, to: run.memory, into: &graph)
-        }
-        course.origin = nil
+
         let latest: Double? =
             switch (isBack, isAwaited, isPassed) {
             case (true, true, _), (false, _, true): time
             case (true, false, _): max(time, goal)
             case (false, _, false): nil
             }
-        course.begin(at: time, aiming: goal, by: clock, on: stage, toward: sought, again: again, backTo: latest)
-        let way = course.way(to: time, needed: isAwaited && reader != nil, remembering: past)
-        let steps = way.map { way in course.steps(along: way, until: time, needed: sought == nil ? nil : reader?.takes) }
-        switch (way?.begins, way?.slot) {
-        case (true?, _): course.leave()
-        case (_, let slot?):
-            try Self.copy(run.kept[slot], to: run.memory, into: &graph)
-            course.restore(slot)
-        case (_, nil): ()
+        func passes(of next: SimulationStep, takes: Bool = true) throws(RenderingError) -> (passes: [Pass], isExact: Bool) {
+            let asking = SolverReader(of: schedule, in: slot, at: shown, taking: takes, within: reader)
+            let passes = try SolverReader.$current.withValue(asking) { Result { () throws(RenderingError) in try step(state, next, &graph) } }.get()
+            return (passes, asking.isExact)
         }
-        _ = try steps?.map { next throws(RenderingError) in
-            try take(next, along: way)
-            _ = try course.slot(for: next).map { slot throws(RenderingError) in
-                try Self.copy(run.memory, to: run.kept[slot], into: &graph)
-                course.keep(in: slot)
+        func taking(_ next: SimulationStep, along way: SolverCourse.Way? = nil, in course: inout SolverCourse) throws(RenderingError) {
+            let read = try passes(of: next, takes: way?.counts ?? true)
+            try EffectLibrary.encode(read.passes, into: &graph, label: String(describing: owner))
+            course.take(next, along: way, isExact: read.isExact)
+        }
+        func advanced(_ held: SolverCourse) throws(RenderingError) -> SolverCourse {
+            var course = held
+            switch course.origin {
+            case let origin?:
+                let start = course.reached?.step.time ?? time
+                let whole = [SimulationStep(index: 0, time: start, seconds: 0), SimulationStep(index: 1, time: start, seconds: 1 / clock.stepsPerSecond)]
+                try whole.prefix(origin.extent == extent ? 0 : 2).forEach { next throws(RenderingError) in try EffectLibrary.encode(passes(of: next).passes, into: &graph) }
+                try origin.memory.copy(to: run.memory, into: &graph)
+                course.origin = nil
+            case nil: break
             }
+            course.begin(at: time, aiming: goal, by: clock, on: stage, toward: sought, again: again != nil, backTo: latest)
+            let way = try course.way(to: time, needed: isAwaited && reader != nil, remembering: past)
+            let steps = way.map { way in course.steps(along: way, until: time, needed: sought == nil ? nil : reader?.takes) }
+            switch (way?.begins, way?.slot) {
+            case (true?, _): course.leave()
+            case (_, let slot?):
+                try run.kept[slot].copy(to: run.memory, into: &graph)
+                course.restore(slot)
+            case (_, nil): break
+            }
+            try steps?.forEach { next throws(RenderingError) in
+                try taking(next, along: way, in: &course)
+                switch course.slot(for: next) {
+                case let slot?:
+                    try run.memory.copy(to: run.kept[slot], into: &graph)
+                    course.keep(in: slot)
+                case nil: break
+                }
+            }
+            let isWaiting: Bool = sought != nil && !course.isExact(at: time) && !course.isAhead(of: time, by: clock)
+            switch (steps?.isEmpty ?? true, isWaiting, course.reached) {
+            case (true, true, _): _ = try passes(of: clock.step(reaching: time), takes: false)
+            case (true, false, let reached?) where retakes && again == nil && held.aim == goal: try taking(reached.step, in: &course)
+            case _: break
+            }
+            return course
         }
-        let isWaiting: Bool = sought != nil && !course.isExact(at: time) && !course.isAhead(of: time, by: clock)
-        switch (steps?.isEmpty ?? true, isWaiting, course.reached) {
-        case (true, true, _): _ = try passes(of: clock.step(reaching: time), takes: false)
-        case (true, false, let state?) where retakes && isStill: try take(state.step)
-        case _: ()
-        }
-        let isExact = course.isExact(at: time)
-        run.courses.withLock { [course] courses in courses.recorded = course }
-        storage.held.withLock { held in
-            let wasExact = held.reader?.isExact == true
-            held.reader?.isExact = isExact && wasExact
-        }
-        return Evolved(state: state, last: course.reached?.step ?? SimulationStep(index: 0, time: time, seconds: 0), share: course.share(at: time))
+        let settled = try advanced(course)
+        schedule.record(in: &graph) { turn in turn.keep(settled, of: run, in: own.scope) }
+        reader?.combine(settled.isExact(at: time))
+        return Evolved(state: state, last: settled.reached?.step ?? SimulationStep(index: 0, time: time, seconds: 0), share: settled.share(at: time))
     }
 
     private func running<State: Sendable>(
         _ owner: Any.Type, for identity: Identity, over extent: [Int], keeping parts: [Int], snapshots: Int, in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> State
     ) throws(RenderingError) -> (state: State, run: SolverRun) {
-        let (slot, revision) = (Slot(scope: scope, owner: ObjectIdentifier(owner)), graph.historyRevision)
-        let (prior, history) = storage.held.withLock { held in (held.revision == revision ? held.resources[slot]?.value : nil, held.history) }
-        let earlier = (prior as? (state: State, run: SolverRun)).flatMap { prior in prior.run.identity == identity && !prior.run.memory.isEmpty ? prior.run : nil }
+        let history = history
+        let prior = (held(by: owner, in: graph) as? (state: State, run: SolverRun))?.run
+        let earlier = prior.flatMap { prior in prior.identity == identity && !prior.memory.allocations.isEmpty ? prior : nil }
         return try resources(of: owner, for: .init(identity, extent, parts, history, snapshots), in: graph) { allocator throws(RenderingError) in
-            let running = Allocator(on: device, continuing: earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil } ?? [])
+            let running = Allocator(on: device, continuing: earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil })
             let state = try make(running)
             let memory = running.memory
-            let bytes = memory.reduce(0) { total, allocation in total + allocation.allocatedSize }
-            let kept = try (0..<(bytes > 0 ? min(history / bytes, snapshots) : 0)).map { _ throws(RenderingError) -> [any MTLAllocation] in
+            let bytes = memory.allocations.reduce(0) { total, allocation in total + allocation.allocatedSize }
+            let kept = try (0..<(bytes > 0 ? min(history / bytes, snapshots) : 0)).map { _ throws(RenderingError) in
                 let copy = Allocator(on: device)
                 _ = try make(copy)
                 return copy.memory
             }
-            allocator.track(memory + kept.flatMap(\.self))
+            allocator.track(memory.allocations + kept.flatMap(\.allocations))
             return (state: state, run: SolverRun(identity, over: extent, in: memory, keeping: kept, after: earlier))
         }
     }
 
-    private static func copy(_ sources: [any MTLAllocation], to targets: [any MTLAllocation], into graph: inout PassGraph) throws(RenderingError) {
-        func label(of allocation: any MTLAllocation) -> String? { (allocation as? any MTLResource)?.label }
-        let held = Dictionary(grouping: sources, by: label)
-        let pairs = Dictionary(grouping: targets, by: label).flatMap { label, targets in zip(held[label] ?? [], targets) }.filter { source, target in source !== target }
+    // --- [SEEKING]
+
+    private var active: [SolverTurn.Active] { storage.solvers.submitted.active.filter { entry in entry.scope.lies(in: scope) } }
+
+    public var isBehind: Bool { active.contains { entry in entry.course.behind > 0 } }
+
+    public func nextStep(toward time: Double, looping seconds: Double? = nil) -> Double? {
+        active.compactMap { entry in entry.run.submitted.withLock { course in course.next(toward: time, looping: seconds) } }.min()
+    }
+
+    @discardableResult public func render<Value, Failure: Error>(_ frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value) async throws(Failure) -> Value {
+        let (time, loop, schedule) = (frame.context.time, frame.context.loop, storage.solvers)
+        func following(_ shown: Double) async throws(Failure) -> (time: Double, value: Value)? {
+            let next = nextStep(toward: time, looping: loop)
+            schedule.pursue(time, reaching: active.map { entry in entry.run.submitted.withLock(\.mark) }, toward: next)
+            return switch next ?? (shown == time ? nil : time) {
+            case let next?: (time: next, value: try await submit(frame.at(next)))
+            case nil: nil
+            }
+        }
+        func rendered() async throws(Failure) -> Value {
+            let first = nextStep(toward: time, looping: loop) ?? time
+            var shown = (time: first, value: try await submit(frame.at(first)))
+            while let next = try await following(shown.time) { shown = next }
+            return shown.value
+        }
+        schedule.settle()
+        return try await SoughtScreen.$current.withValue(SoughtScreen(time: time, schedule: schedule)) { await Result(catching: rendered) }.get()
+    }
+}
+
+extension SolverMemory {
+    fileprivate func copy(to target: Self, into graph: inout PassGraph) throws(RenderingError) {
+        func held(by memory: Self) -> [any MTLAllocation] { memory.resources + memory.streams.flatMap { stream in stream.recorded(in: graph).allocations } }
+        let (kept, places) = (held(by: self), held(by: target))
+        try RenderingError.require(kept.count == places.count, .matchingExtent)
+        let pairs = zip(kept, places).filter { source, target in source !== target }
         let usages = pairs.flatMap { source, target in [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: target, access: .write(stages: .blit))] }
         try graph.computePass(label: "Effects.Simulation.copy", usages: usages) { scope throws(RenderingError) in
-            pairs.forEach { source, target in
+            try pairs.forEach { source, target throws(RenderingError) in
                 switch (source, target) {
                 case (let source as any MTLBuffer, let target as any MTLBuffer) where source.length == target.length:
                     scope.encoder.copy(sourceBuffer: source, sourceOffset: 0, destinationBuffer: target, destinationOffset: 0, size: source.length)
-                case (let source as any MTLTexture, let target as any MTLTexture) where source.pixelFormat == target.pixelFormat:
+                case (let source as any MTLTexture, let target as any MTLTexture) where source.pixelFormat == target.pixelFormat && source.textureType == target.textureType:
                     let (width, height, depth) = (min(source.width, target.width), min(source.height, target.height), min(source.depth, target.depth))
                     product(0..<min(source.mipmapLevelCount, target.mipmapLevelCount), 0..<min(source.arrayLength, target.arrayLength)).forEach { level, slice in
                         scope.encoder.copy(
@@ -211,36 +375,10 @@ extension ComputeEffectSession {
                             sourceSize: MTLSize(width: max(1, width >> level), height: max(1, height >> level), depth: max(1, depth >> level)), destinationTexture: target, destinationSlice: slice,
                             destinationLevel: level, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
                     }
-                default: ()
+                case (_, _): throw .unmet(.matchingExtent)
                 }
             }
         }
-    }
-
-    // --- [SEEKING]
-
-    private var evolved: [SolverRun] { storage.held.withLock { state in state.evolved.compactMap { entry in entry.scope.lies(in: scope) ? entry.run : nil } } }
-
-    public var isBehind: Bool { evolved.contains { run in run.courses.withLock { courses in courses.submitted.behind > 0 } } }
-
-    public func nextStep(toward time: Double, looping seconds: Double? = nil, after shown: Double? = nil) -> Double? {
-        evolved.compactMap { run in run.courses.withLock { courses in courses.submitted.next(toward: time, looping: seconds, after: shown) } }.min()
-    }
-
-    @discardableResult public func render<Value, Failure: Error>(_ frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value) async throws(Failure) -> Value {
-        let (time, loop) = (frame.context.time, frame.context.loop)
-        let outer = storage.held.withLock { state in exchange(&state.sought, with: time) }
-        defer { storage.held.withLock { state in state.sought = outer } }
-        func following(_ shown: Double) async throws(Failure) -> (time: Double, value: Value)? {
-            switch nextStep(toward: time, looping: loop, after: shown) ?? (shown == time ? nil : time) {
-            case let next?: (time: next, value: try await submit(frame.at(next)))
-            case nil: nil
-            }
-        }
-        let first = nextStep(toward: time, looping: loop) ?? time
-        var shown = (time: first, value: try await submit(frame.at(first)))
-        while let next = try await following(shown.time) { shown = next }
-        return shown.value
     }
 }
 
@@ -271,11 +409,7 @@ extension EffectFrame {
             let isOver = left <= overlap + 1e-9
             let rising = Float(max(0, 1 - left / max(overlap, .leastNormalMagnitude))).eased
             return try (isOver ? [turn, turn + 1] : [turn]).map { part throws(RenderingError) in
-                let index =
-                    switch Int(exactly: part) {
-                    case let number?: number
-                    case nil: throw RenderingError.unmet(.parameters)
-                    }
+                let index = try RenderingError.require(Int(exactly: part), or: .unmet(.parameters))
                 let shift = seconds * part - overlap
                 return (
                     textures.with { held in held.session = textures.session.staged { stage in (stage.shift, stage.turn) = (shift, index) } },
@@ -314,7 +448,7 @@ extension PassGraph {
         case (let layer?, let source?):
             let (light, size) = (try cut(source, to: layer), SIMD2(layer.size.width, layer.size.height))
             let drawn = try effectTexture(like: textures.destination, size: size, label: "Effects.Layer", usage: [.shaderRead, .shaderWrite, .renderTarget])
-            let own = frame.with { own in (own.bounds.origin, own.canvas) = (.zero, nil) }
+            let own = frame.with { own in (own.bounds.origin, own.canvas, own.raster) = (.zero, nil, size) }
             try effect.encode(textures.with { held in (held.source, held.destination) = (light, drawn) }, in: own, into: &self)
             try transferEffect(source, into: textures.destination, context: frame.context)
             try encode(.copy(from: drawn, to: textures.destination, at: layer.origin))

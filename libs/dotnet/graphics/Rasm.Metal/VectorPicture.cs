@@ -35,6 +35,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         public required vector_view Whole { get; init; }
         public required vector_view Shown { get; init; }
         public Option<vector_change> Pending { get; init; }
+        public Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> Paints { get; init; }
     }
 
     private delegate scheduling_status PictureCall(vector_picture* picture, void** error);
@@ -44,7 +45,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private readonly Lock _using = new();
     private Option<Trace> _traced;
-    private Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> _paints;
+    private (Option<Trace> Drawn, Task<Fin<Unit>> Ended) _writing = (None, Task.FromResult(Fin.Succ(unit)));
 
     public uint ViewCapacity { get; init; }
 
@@ -100,42 +101,35 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             let textures = paints.Map(static row => (row.Paint, Texture: row.Lease.Detached())).Strict()
             from shown in IO.lift(() => {
                 lock (_using)
-                    return Traced(rows, textures, Primary(rows.Source), waits: true, partly).Map(trace => {
-                        Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> prior = _paints;
-                        (_traced, _paints) = (Some(trace), paints);
-                        return prior.Iter(static row => row.Lease.Dispose()).Return(Place(trace.Shown));
-                    });
+                    return Traced(rows, textures, Primary(rows.Source), waits: true, partly, paints).Map(static trace => Place(trace.Shown));
             })
             select shown).BracketFail();
 
     private IO<TextureLease> Painted((Picture Paint, Picture Stored) row, Option<ColorEncoding> page)
         => IO.lift(() => {
             lock (_using)
-                return _paints.Find(held => ReferenceEquals(held.Paint, row.Paint) && held.Page == page).Bind(static held => held.Lease.Retain());
+                return _traced.Bind(trace => trace.Paints.Find(held => ReferenceEquals(held.Paint, row.Paint) && held.Page == page)).Bind(static held => held.Lease.Retain());
         }).Bind(found => found.Match(Some: IO.pure, None: () => renderer.Rendered(row.Stored).Bind(frame => IO.lift(() => renderer.Textures.Leased(frame)))));
 
-    private Fin<Trace> Traced(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, vector_picture_role role, bool waits, bool partly = false) {
+    private Fin<Trace> Traced(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, vector_picture_role role, bool waits, bool partly = false,
+        Seq<(Picture Paint, Option<ColorEncoding> Page, TextureLease Lease)> paints = default) {
         using PinnedMemory pins = new();
         (vector_drawing drawing, vector_view whole, UInt128 digest) = rows.Stated(pins, textures);
-        Fin<Trace> result = _traced.Filter(held => partly && held.Source with { Drawing = rows.Source.Drawing } == rows.Source).Match(Some: Changed, None: Full);
+        Fin<Trace> result = _traced.Filter(held => !partly && held.Digest == digest).Map(static held => Fin.Succ(held with { Shown = held.Whole, Pending = None })).IfNone(() =>
+            from allowed in Fault.Unless(waits, MetalReason.Unsupported, nameof(VectorDrawing))
+            from exchanged in Exchanged(drawing)
+            let pending = _traced.Filter(held => partly && held.Source with { Drawing = rows.Source.Drawing } == rows.Source).Bind(Unwritten).Map(before => Joined(before, exchanged.Change))
+            let shown = pending.Map(change => NativeMethods.vector_view_changed(whole, change)).IfNone(whole)
+            from prepared in Place(shown).Traverse(_ => Prepared(exchanged.Picture, shown, role)).As().MapFail(error => {
+                exchanged.Picture.Dispose();
+                return Published(None).Return(error);
+            })
+            select new Trace(exchanged.Picture, rows.Source, [.. rows.Shapes], [.. rows.Owners]) { Digest = digest, Whole = whole, Shown = shown, Pending = pending });
         GC.KeepAlive(textures);
-        return result;
+        return result.Map(trace => trace with { Paints = paints }).Map(trace => Published(Some(trace)).Return(trace));
 
-        Fin<Trace> Full()
-            => _traced.Filter(held => held.Digest == digest).Map(held => Fin.Succ(held with { Shown = held.Whole, Pending = None })).IfNone(() =>
-                from allowed in Fault.Unless(waits, MetalReason.Unsupported, nameof(VectorDrawing))
-                from exchanged in Exchanged(rows, drawing, whole)
-                from prepared in Prepared(exchanged.Trace.Picture, whole, role)
-                let trace = exchanged.Trace with { Digest = digest }
-                let traced = ignore(_traced = Some(trace))
-                select trace);
-
-        Fin<Trace> Changed(Trace held)
-            => from exchanged in Exchanged(rows, drawing, whole)
-               let pending = held.Pending.Map(before => Joined(before, exchanged.Change))
-               let part = pending.Map(change => NativeMethods.vector_view_changed(whole, change)).IfNone(whole)
-               from prepared in Place(part).Traverse(_ => Prepared(exchanged.Trace.Picture, part, role)).As()
-               select exchanged.Trace with { Shown = part, Pending = pending };
+        Option<vector_change> Unwritten(Trace held)
+            => _writing.Drawn.Exists(drawn => ReferenceEquals(drawn, held)) && _writing.Ended is { IsCompletedSuccessfully: true, Result.IsSucc: true } ? Some(s_unchanged) : held.Pending;
 
         static vector_change Joined(vector_change before, vector_change after) {
             (Vector4 least, Vector4 greatest) = (Vector4.Min(before.bounds, after.bounds), Vector4.Max(before.bounds, after.bounds));
@@ -146,13 +140,16 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         }
     }
 
+    private Unit Published(Option<Trace> next) {
+        Option<Trace> prior = _traced;
+        _traced = next;
+        return prior.Iter(static held => held.Paints.Iter(static row => row.Lease.Dispose()));
+    }
+
     private static Option<Rectangle> Place(vector_view part)
         => part.extent[0] is 0 ? None : Some(new Rectangle((int)part.place[0], (int)part.place[1], (int)part.extent[0], (int)part.extent[1]));
 
-    private Fin<Trace> Held() {
-        lock (_using)
-            return _traced.ToFin(Fault.Of(MetalReason.Missing, nameof(Prepare)));
-    }
+    private Fin<Trace> Held() => _traced.ToFin(Fault.Of(MetalReason.Missing, nameof(Prepare)));
 
     private Fin<Unit> Prepared(NativeResource picture, vector_view view, vector_picture_role role) {
         vector_view* shown = &view;
@@ -170,7 +167,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             return status.Answered(error, subject);
         });
 
-    private Fin<(Trace Trace, vector_change Change)> Exchanged(VectorRows rows, vector_drawing drawing, vector_view view) {
+    private Fin<(NativeResource Picture, vector_change Change)> Exchanged(vector_drawing drawing) {
         vector_drawing* stated = &drawing;
         vector_change change = default;
         vector_change* changed = &change;
@@ -182,29 +179,24 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                 void* error = null;
                 return NativeMethods.vector_picture_create((graphics_session*)address, stated, made, &error).Answered(error, nameof(VectorDrawing))
                     .Map(_ => new NativeResource((nint)(*made), static held => NativeMethods.vector_picture_destroy((vector_picture*)held)));
-            }))).Map(picture => {
-                Trace trace = new(picture, rows.Source, [.. rows.Shapes], [.. rows.Owners]) { Whole = view, Shown = view };
-                _traced = Some(trace);
-                return (trace, *changed);
-            });
+            }))).Map(picture => (picture, *changed));
     }
 
     // --- [HITS]
 
     public IO<Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>>> Hits(Seq<Vector2> places, int most = 1, float reach = 0f)
         => places.IsEmpty ? IO.pure(Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>>())
-            : (from held in IO.lift(Held)
-               let rows = most * held.Shapes.Aggregate(1, static (inks, shape) => int.Max(inks, shape.Inks.Count))
-               from points in use(IO.lift(() => renderer.Textures.Leased(places.ToArray())))
-               from found in use(IO.lift(() => renderer.Textures.Leased((nuint)places.Count * (nuint)rows * (nuint)sizeof(vector_hit), MTLResourceOptions.HazardTrackingModeTracked)))
-               from asked in IO.lift(() => {
-                   lock (_using)
-                       return from now in Held()
-                              from whole in Prepared(now.Picture, now.Whole, Primary(now.Source))
-                              from asked in Asked(now.Picture, new vector_query { point_count = (uint)places.Count, hit_count = (uint)rows, reach = reach }, points.Buffer, found.Buffer)
-                              select now;
-               })
-               select Named(asked, new ReadOnlySpan<vector_hit>((void*)found.Buffer.Contents, places.Count * rows), rows, most)).Bracket();
+            : IO.lift(environment => {
+                lock (_using)
+                    return (from held in IO.lift(Held)
+                            let rows = (long)most * held.Shapes.Aggregate(1, static (inks, shape) => int.Max(inks, shape.Inks.Count))
+                            from sized in IO.lift(Fault.Unless(rows > 0 && rows <= int.MaxValue / places.Count, MetalReason.Oversize, (places.Count, rows)))
+                            from points in use(IO.lift(() => renderer.Textures.Leased(places.ToArray())))
+                            from found in use(IO.lift(() => renderer.Textures.Leased((nuint)places.Count * (nuint)rows * (nuint)sizeof(vector_hit), MTLResourceOptions.HazardTrackingModeTracked)))
+                            from asked in IO.lift(() => Prepared(held.Picture, held.Whole, Primary(held.Source)).Bind(_ =>
+                                Asked(held.Picture, new vector_query { point_count = (uint)places.Count, hit_count = (uint)rows, reach = reach }, points.Buffer, found.Buffer)))
+                            select Named(held, new ReadOnlySpan<vector_hit>((void*)found.Buffer.Contents, places.Count * (int)rows), (int)rows, most)).Bracket().RunSafe(environment);
+            });
 
     private static Seq<Seq<(VectorDrawing.Shape Shape, int Place, float Distance, Vector2 Direction)>> Named(Trace trace, ReadOnlySpan<vector_hit> found, int rows, int most)
         => toSeq(found.ToArray().Chunk(rows)).Map(row => toSeq(row.TakeWhile(static hit => hit.copy != NativeMethods.vector_none)
@@ -229,8 +221,19 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         scheduling_attachments* stated = &attachments;
         lock (_using)
             return from held in Held()
-                   from drawn in Place(held.Shown).Traverse(_ => Prepared(held.Picture, held.Shown, vector_picture_role.color).Bind(_ => Called(held.Picture, nameof(PassAttachments), Drawn))).As()
-                   select ignore(_traced = Some(held with { Pending = Some(s_unchanged) }));
+                   from drawn in Place(held.Shown).Traverse(_ =>
+                       from idle in Fault.Unless(_writing.Ended.IsCompleted, MetalReason.Interrupted, nameof(Blend))
+                       from prepared in Prepared(held.Picture, held.Shown, vector_picture_role.color)
+                       from written in Submitted(held)
+                       select written).As()
+                   select unit;
+
+        Fin<Unit> Submitted(Trace held) {
+            Fin<Unit> drawn = Called(held.Picture, nameof(PassAttachments), Drawn);
+            _traced = Some(held with { Pending = None });
+            _writing = (drawn.IsSucc ? _traced : None, commands.EndAsync());
+            return drawn;
+        }
 
         scheduling_status Drawn(vector_picture* picture, void** error) {
             void* retained = null;
@@ -244,9 +247,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     public void Dispose() {
         lock (_using) {
             ignore(_traced.Iter(static held => held.Picture.Dispose()));
-            ignore(_paints.Iter(static held => held.Lease.Dispose()));
-            _paints = [];
-            _traced = None;
+            ignore(Published(None));
         }
     }
 }

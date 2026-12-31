@@ -4,6 +4,7 @@ internal import Concurrency
 internal import ConcurrencyExtras
 internal import Foundation
 internal import IdentifiedCollections
+internal import Keyboard
 internal import Logging
 public import Observation
 internal import OrderedCollections
@@ -15,19 +16,39 @@ let commandLogger = Logger(label: "Interface.Commands")
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private struct CommandContribution: Equatable {
+    struct Offer {
+        let title: LocalizedStringResource
+        let placement: CommandPlacement
+        let commands: IdentifiedArrayOf<Command>
+    }
+
     weak var center: CommandCenter?
     let source: Namespace.ID
     let overlayID: Overlay.Presentation.ID?
     let scopeDepth: Int?
-    let title: LocalizedStringResource
-    let placement: CommandPlacement
     let scope: CommandScope
-    let commands: IdentifiedArrayOf<Command>
-    weak var actions: CommandSectionActions?
+    let offer: Reference<Offer>
+    let failureHandler: Reference<@MainActor (any Error) -> Void>?
+    private(set) var lifetimes: [Command.ID: UUID] = [:]
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.center === rhs.center && lhs.source == rhs.source && lhs.overlayID == rhs.overlayID && lhs.scopeDepth == rhs.scopeDepth && lhs.title == rhs.title && lhs.scope == rhs.scope
-            && lhs.commands.elementsEqual(rhs.commands) { left, right in left.isDeclared(as: right) }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.center === rhs.center && lhs.offer == rhs.offer && lhs.failureHandler == rhs.failureHandler && lhs.isPlaced(as: rhs) }
+
+    @MainActor func register() { center?.register(self) }
+
+    private func isPlaced(as other: Self) -> Bool { source == other.source && overlayID == other.overlayID && scopeDepth == other.scopeDepth && scope == other.scope }
+
+    func isDeclared(as other: Self) -> Bool {
+        isPlaced(as: other) && offer.value.title == other.offer.value.title && offer.value.commands.elementsEqual(other.offer.value.commands) { command, other in command.isDeclared(as: other) }
+    }
+
+    func continuing(_ previous: Self?) -> Self {
+        var next = self
+        next.lifetimes = Dictionary(
+            uniqueKeysWithValues: offer.value.commands.map { command in
+                let continues = previous?.offer.value.commands[id: command.id]?.target == command.target
+                return (command.id, (continues ? previous?.lifetimes[command.id] : nil) ?? UUID())
+            })
+        return next
     }
 }
 
@@ -38,37 +59,31 @@ enum WindowCommandAdmission: Equatable {
 }
 
 @MainActor @Observable public final class CommandCenter {
-    struct Route: Equatable {
+    struct Route: Hashable, Sendable {
+        let lifetime: UUID
         let source: Namespace.ID
         let overlayID: Overlay.Presentation.ID?
-        let target: ConcurrencyExtras.AnyHashableSendable?
         let scopeDepth: Int
-    }
-
-    private struct ExecutionKey: Hashable {
-        let source: Namespace.ID
-        let id: Command.ID
     }
 
     private(set) var groups: [CommandInventory.Section] = []
     private(set) var inventory = CommandInventory([])
-    private(set) var recent: [Command.ID] = []
-    fileprivate private(set) var shortcutSuspensions: Set<ObjectIdentifier> = []
+    private(set) var routes: [Command.ID: Route] = [:]
+    private(set) var recents = RecentCommands(key: nil, in: .standard)
+    private(set) var recentLimit = 0
+    private var runners: [UUID: ActionRun] = [:]
+    fileprivate var shortcutSuspensions: Set<ObjectIdentifier> = []
     fileprivate weak var windowCommands: WindowCommands?
     fileprivate var windowAdmission = WindowCommandAdmission.inactive
     @ObservationIgnored fileprivate weak var windowProbe: NSView?
-    @ObservationIgnored weak var parent: CommandCenter?
+    @ObservationIgnored fileprivate weak var parent: CommandCenter?
     @ObservationIgnored private weak var parentContext: Overlay.Presentation?
-    private var runners: [ExecutionKey: ActionRun] = [:]
-    private(set) var routes: [Command.ID: Route] = [:]
     @ObservationIgnored private var registrations: OrderedDictionary<Namespace.ID, CommandContribution> = [:]
     @ObservationIgnored private weak var overlays: OverlayController?
     @ObservationIgnored private var reportedCollisions: Set<ShortcutCollision> = []
-    @ObservationIgnored private var recentLimit = 0
-    @ObservationIgnored fileprivate var hints = ShortcutHintPolicy()
+    @ObservationIgnored fileprivate private(set) var hints = ShortcutHintPolicy()
     @ObservationIgnored private var shortcuts: [Command.ID: [CommandShortcut]] = [:]
-    @ObservationIgnored private var storage: String?
-    @ObservationIgnored var onFailure: (@MainActor (any Error) -> Void)?
+    @ObservationIgnored private var onFailure: (@MainActor (any Error) -> Void)?
 
     init() {}
 
@@ -78,10 +93,11 @@ enum WindowCommandAdmission: Equatable {
 
     public var sections: [CommandSection] {
         groups.map { group in
-            CommandSection(group.title, placement: group.placement, scope: group.scope) {
+            CommandSection(group.title, placement: placement(of: group), scope: group.scope) {
                 group.ids.compactMap { id in
                     inventory[id].map { command in
-                        var listed = command.answering(isEnabled: canSubmit(id) && allowsWindowRoute(id)) { [weak self] () async throws(any Error) in try await self?.perform(id) ?? false }
+                        var listed = command
+                        listed.isEnabled = canSubmit(id) && allowsWindowRoute(id)
                         listed.shortcuts = inventory.shortcuts(running: command)
                         return listed
                     }
@@ -89,6 +105,8 @@ enum WindowCommandAdmission: Equatable {
             }
         }
     }
+
+    func placement(of group: CommandInventory.Section) -> CommandPlacement { group.source.flatMap { registrations[$0]?.offer.value.placement } ?? .menu }
 
     public var collisions: [ShortcutCollision] { inventory.collisions }
 
@@ -99,20 +117,23 @@ enum WindowCommandAdmission: Equatable {
     var ownsWindowInput: Bool { windowCommands?.selected === self }
     var mayRestoreWindowFocus: Bool { windowCommands?.allowsFocusRestoration(from: self) == true }
     var windowFocusStack: FocusRestoreStack? { windowCommands?.focusStack }
+    var lineage: [CommandCenter] { windowCommands.map { Array($0.lineage(from: self)) } ?? [self] }
     fileprivate var hasModal: Bool { overlays?.modal != nil }
 
     // --- [REGISTRATION]
 
     fileprivate func register(_ contribution: CommandContribution) {
-        registrations[contribution.source] = contribution
-        rebuild()
+        let previous = registrations[contribution.source]
+        registrations[contribution.source] = contribution.continuing(previous)
+        switch previous {
+        case let previous? where previous.isDeclared(as: contribution): ()
+        case .some, nil: rebuild()
+        }
     }
 
     fileprivate func unregister(_ source: Namespace.ID) {
-        switch registrations.removeValue(forKey: source) {
-        case .some: rebuild()
-        case nil: break
-        }
+        registrations.removeValue(forKey: source)
+        rebuild()
     }
 
     func rebuild() {
@@ -123,51 +144,67 @@ enum WindowCommandAdmission: Equatable {
             }
         }.sorted { first, second in first.rank > second.rank }
         let candidates: [(Command.ID, (route: Route, rank: (Int, Int)))] = ranked.flatMap { contribution, rank in
-            contribution.commands.map { command in
-                let route = Route(source: contribution.source, overlayID: contribution.overlayID, target: command.target, scopeDepth: rank.1)
-                return (command.id, (route, rank))
-            }
+            contribution.lifetimes.map { id, lifetime in (id, (Route(lifetime: lifetime, source: contribution.source, overlayID: contribution.overlayID, scopeDepth: rank.1), rank)) }
         }
         let next = Dictionary(candidates, uniquingKeysWith: { first, latest in first.rank == latest.rank ? latest : first }).mapValues(\.route)
-        let retired = runners.filter { key, _ in registrations[key.source]?.commands[id: key.id] == nil }
+        let routed = OrderedDictionary(
+            uniqueKeysWithValues: ranked.map { contribution, _ in
+                (contribution.source, contribution.offer.value.commands.compactMap { command in next[command.id].flatMap { $0.source == contribution.source ? forwarded(command, along: $0) : nil } })
+            })
+        let declared = Set(registrations.values.lazy.flatMap(\.lifetimes.values))
+        let retired = runners.filter { !declared.contains($0.key) }
         routes = next
-        let routed = OrderedDictionary(uniqueKeysWithValues: ranked.map { contribution, _ in (contribution.source, contribution.commands.filter { next[$0.id]?.source == contribution.source }) })
-        inventory = CommandInventory(routed.values.flatMap(\.self), shortcuts: shortcuts)
-        retired.values.forEach { $0.cancel() }
-        let collisions = Set(inventory.collisions).subtracting(reportedCollisions)
-        reportedCollisions.formUnion(collisions)
-        collisions.forEach { collision in
-            let titles = [collision.blocked, collision.command].map { id in inventory[id].map { String(localized: $0.presentation.title) } ?? id.rawValue }
-            commandLogger.warning("\(titles[0]) does not run by \(ShortcutDisplayFormatter.format(collision.shortcut)), as \(titles[1]) has that shortcut")
-        }
+        inventory = CommandInventory(routed.values.flatMap(\.self), shortcuts: shortcuts, reusing: inventory)
+        runners = runners.filter { declared.contains($0.key) }
+        reportCollisions()
 
-        let contributions = registrations.values.filter { $0.scopeDepth != nil }
-        let grouped = OrderedDictionary(grouping: contributions.enumerated()) { entry in
-            contributions.firstIndex { first in first.title == entry.element.title && first.scope == entry.element.scope } ?? entry.offset
+        let grouped = registrations.values.filter { $0.scopeDepth != nil }.groupedByFirst { first, other in
+            let (menu, joined) = (first.offer.value, other.offer.value)
+            return menu.placement.isMenu && joined.placement.isMenu && menu.title == joined.title && first.scope == other.scope
         }
-        groups = grouped.compactMap { offset, entries in
-            let ids = entries.flatMap { _, section in routed[section.source]?.map(\.id) ?? [] }
-            let first = contributions[offset]
-            return ids.isEmpty ? nil : CommandInventory.Section(title: first.title, ids: ids, placement: first.placement, scope: first.scope)
+        groups = grouped.compactMap { contributions in
+            let ids = contributions.flatMap { contribution in routed[contribution.source]?.map(\.id) ?? [] }
+            let first = contributions[0]
+            return ids.isEmpty ? nil : CommandInventory.Section(title: first.offer.value.title, ids: ids, source: first.source, scope: first.scope)
         }
         windowCommands?.reconcile()
+        retired.values.forEach { $0.cancel() }
     }
 
-    func configure(overlays: OverlayController?, recentLimit: Int, storage: String?, hints: ShortcutHintPolicy, shortcuts: [Command.ID: [CommandShortcut]]) {
-        (self.overlays, self.hints, self.shortcuts) = (overlays, hints, shortcuts)
+    private func forwarded(_ command: Command, along route: Route) -> Command {
+        command.action == nil ? command : command.answering { [weak self, id = command.id] () async throws(any Error) in try await self?.perform(id, along: route) ?? false }
+    }
+
+    private func reportCollisions() {
+        let current = Set(inventory.collisions)
+        current.subtracting(exchange(&reportedCollisions, with: current)).forEach { collision in
+            let (blocked, owner) = (title(of: collision.blocked), title(of: collision.command))
+            commandLogger.warning("\(blocked) does not run by \(ShortcutDisplayFormatter.format(collision.shortcut)), as \(owner) has that shortcut")
+        }
+    }
+
+    private func title(of id: Command.ID) -> String { inventory[id].map { String(localized: $0.title) } ?? id.rawValue }
+
+    func configure(overlays: OverlayController, shortcuts: [Command.ID: [CommandShortcut]], onFailure: @escaping @MainActor (any Error) -> Void) {
+        (self.overlays, self.shortcuts, self.onFailure) = (overlays, shortcuts, onFailure)
+        rebuild()
+    }
+
+    func configure(recentLimit: Int, key: String?, hints: ShortcutHintPolicy, defaults: UserDefaults = .standard) {
         self.recentLimit = max(0, recentLimit)
-        let recents = self.storage == storage ? recent : storage.flatMap { UserDefaults.standard.stringArray(forKey: $0) }?.map(Command.ID.init(rawValue:)) ?? []
-        recent = Array(recents.prefix(self.recentLimit))
-        self.storage = storage
+        recents = recents.isKept(under: key, in: defaults) ? recents : RecentCommands(key: key, in: defaults)
+        self.hints = hints
+        windowCommands?.reset()
     }
 
-    fileprivate func connect(_ commands: WindowCommands?) {
-        windowCommands = commands
-        switch commands {
-        case .some: break
-        case nil:
-            shortcutSuspensions.removeAll()
-            runners.values.forEach { $0.cancel() }
+    fileprivate func connect(to commands: WindowCommands) { windowCommands = commands }
+
+    fileprivate func disconnect(from commands: WindowCommands) {
+        switch windowCommands {
+        case let current? where current === commands:
+            windowCommands = nil
+            exchange(&runners, with: [:]).values.forEach { $0.cancel() }
+        case .some, nil: ()
         }
     }
 
@@ -184,12 +221,9 @@ enum WindowCommandAdmission: Equatable {
     fileprivate func removeScope(_ probe: NSView) {
         switch windowProbe {
         case let current? where current === probe:
-            windowProbe = nil
-            parent = nil
-            parentContext = nil
-            windowAdmission = .inactive
+            (windowProbe, parent, parentContext, windowAdmission) = (nil, nil, nil, .inactive)
             windowCommands?.reconcile()
-        default: break
+        case .some, nil: ()
         }
     }
 
@@ -199,21 +233,12 @@ enum WindowCommandAdmission: Equatable {
 
     func allowsWindowRoute(overlay id: Overlay.Presentation.ID?) -> Bool { overlays?.isBlocked(id) != true }
 
+    func uncovers(_ id: Command.ID, dismissing presentation: Overlay.Presentation?) -> Bool { overlays?.isBlocked(routes[id]?.overlayID, uncovering: overlays?.parent(presentation)) != true }
+
     // --- [SHORTCUTS]
 
-    func setShortcutSuspended(_ suspended: Bool, by owner: AnyObject) {
-        let id = ObjectIdentifier(owner)
-        switch (suspended, windowCommands) {
-        case (true, let commands?):
-            _ = shortcutSuspensions.insert(id)
-            commands.reset()
-        case (true, nil): break
-        case (false, _): _ = shortcutSuspensions.remove(id)
-        }
-    }
-
     func hint(for id: Command.ID) -> CommandShortcut? {
-        switch windowCommands?.revealedModifiers {
+        switch windowCommands?.hints.modifiers {
         case let held? where !held.isEmpty && canSubmit(id) && allowsWindowRoute(id):
             KeyWindowCommands.shared.available(inventory[id].flatMap(inventory.shortcut(for:)), in: self).flatMap { shortcut in shortcut.modifiers.isSuperset(of: held) ? .keyboard(shortcut) : nil }
         default: nil
@@ -222,64 +247,68 @@ enum WindowCommandAdmission: Equatable {
 
     // --- [EXECUTION]
 
-    func canSubmit(_ id: Command.ID) -> Bool {
-        let enabled = windowCommands != nil && inventory[id]?.canPerform == true
-        return enabled && runner(for: id)?.isRunning != true
-    }
+    func canSubmit(_ id: Command.ID) -> Bool { windowCommands != nil && inventory[id]?.canPerform == true && runner(for: id)?.isRunning != true }
 
     func execution(for id: Command.ID) -> ExecutionState<any Error> { runner(for: id)?.execution ?? .idle }
 
-    @discardableResult public func run(_ id: Command.ID) -> Bool { allowsWindowRoute(id) && submit(id) }
+    private func runner(for id: Command.ID) -> ActionRun? { routes[id].flatMap { runners[$0.lifetime] } }
 
-    private func perform(_ id: Command.ID) async throws(any Error) -> Bool {
-        let ended = Deferred<Bool, any Error>()
-        return switch allowsWindowRoute(id) && submit(id, onEnd: { outcome in ended.resolve(with: outcome) }) {
-        case true: try await (ended.outcome() ?? .failure(CancellationError())).get()
-        case false: false
-        }
-    }
+    @discardableResult public func run(_ id: Command.ID) -> Bool { run(id, along: routes[id]) }
 
-    @discardableResult func submit(_ id: Command.ID, onEnd: (@MainActor (Result<Bool, any Error>) -> Void)? = nil) -> Bool {
-        switch (canSubmit(id), routes[id]) {
-        case (true, let route?):
-            let key = ExecutionKey(source: route.source, id: id)
-            let runner = runners[key] ?? ActionRun()
-            runners[key] = runner
+    @discardableResult func run(_ id: Command.ID, along route: Route?, onEnd: (@MainActor (Result<Bool, any Error>) -> Void)? = nil) -> Bool {
+        switch route {
+        case let route? where canSubmit(id) && declaration(of: id, along: route) != nil:
+            let (runner, history) = (runners[route.lifetime] ?? ActionRun(), recents)
+            let report = registrations[route.source]?.failureHandler?.value ?? onFailure
+            runners[route.lifetime] = runner
             return runner.start(
+                .ignoreWhileRunning, owner: nil,
                 action: { [weak self] _ async throws(any Error) in
-                    try Task.checkCancellation()
-                    switch self?.activeCommand(id, route: route) {
-                    case let command?: try await command.perform()
-                    case nil: throw CancellationError()
-                    }
+                    let command = self?.declaration(of: id, along: route)
+                    return try await command?.perform() ?? false
                 },
                 onCompletion: { [weak self] outcome in
-                    self?.complete(key, outcome: outcome, reportsFailure: onEnd == nil)
-                    onEnd?(outcome.map { result in result.map { _ in true } } ?? .failure(CancellationError()))
+                    self?.finish(id, along: route, by: runner, as: outcome, in: history)
+                    switch (onEnd, outcome) {
+                    case (let onEnd?, _): onEnd(outcome ?? .failure(CancellationError()))
+                    case (nil, .failure(let failure)?): report?(failure)
+                    case (nil, .success?), (nil, nil): ()
+                    }
                 })
-        default: return false
+        case .some, nil: return false
         }
     }
 
-    private func activeCommand(_ id: Command.ID, route: Route) -> Command? {
-        windowCommands != nil && routes[id] == route && allowsWindowRoute(overlay: route.overlayID) ? inventory[id].flatMap { $0.canPerform ? $0 : nil } : nil
+    private func perform(_ id: Command.ID, along route: Route) async throws(any Error) -> Bool {
+        let ended = Deferred<Bool, any Error>()
+        let isAdmitted = run(id, along: route) { outcome in ended.resolve(with: outcome) }
+        return try await isAdmitted ? (ended.outcome() ?? .failure(CancellationError())).get() : false
     }
 
-    private func runner(for id: Command.ID) -> ActionRun? { routes[id].flatMap { runners[ExecutionKey(source: $0.source, id: id)] } }
+    private func declaration(of id: Command.ID, along route: Route) -> Command? {
+        windowCommands != nil && routes[id] == route && allowsWindowRoute(overlay: route.overlayID) ? registrations[route.source]?.offer.value.commands[id: id] : nil
+    }
 
-    private func complete(_ key: ExecutionKey, outcome: Result<Void, any Error>?, reportsFailure: Bool) {
-        runners[key] = nil
+    private func finish(_ id: Command.ID, along route: Route, by runner: ActionRun, as outcome: Result<Bool, any Error>?, in history: RecentCommands) {
+        runners[route.lifetime] = runners[route.lifetime] === runner ? nil : runners[route.lifetime]
         switch outcome {
-        case .some(.success) where registrations[key.source]?.commands[id: key.id]?.presentation.recordsRecent == true:
-            recent = inventory.recording(key.id, in: recent, limit: recentLimit)
-            switch storage {
-            case let storageKey?: UserDefaults.standard.set(recent.map(\.rawValue), forKey: storageKey)
-            case nil: break
-            }
-        case .some(.failure(let error)) where reportsFailure: (registrations[key.source]?.actions?.reportFailure ?? onFailure)?(error)
-        case .some, nil: break
+        case .success(true)? where history === recents && registrations[route.source]?.lifetimes[id] == route.lifetime && inventory[id]?.recordsRecent == true:
+            history.replace(with: inventory.recording(id, in: history.ids, limit: recentLimit))
+        case .success?, .failure?, nil: ()
         }
     }
+}
+
+@MainActor final class ShortcutSuspension {
+    private weak var center: CommandCenter?
+
+    init(of center: CommandCenter) {
+        self.center = center
+        center.shortcutSuspensions.insert(ObjectIdentifier(self))
+        center.windowCommands?.reset()
+    }
+
+    isolated deinit { center?.shortcutSuspensions.remove(ObjectIdentifier(self)) }
 }
 
 @MainActor @Observable final class KeyWindowCommands {
@@ -288,13 +317,7 @@ enum WindowCommandAdmission: Equatable {
 
     var centers: [CommandCenter] { routing?.keyboardCenters ?? [] }
 
-    fileprivate func update(_ routing: WindowCommands, isKey: Bool) {
-        switch self.routing {
-        case _ where isKey: self.routing = routing
-        case let previous? where previous === routing: self.routing = nil
-        default: break
-        }
-    }
+    fileprivate func update(_ routing: WindowCommands, isKey: Bool) { self.routing = isKey ? routing : self.routing === routing ? nil : self.routing }
 
     func owner(of id: Command.ID) -> CommandCenter? { centers.first { $0.routes[id] != nil } }
 
@@ -309,7 +332,7 @@ enum WindowCommandAdmission: Equatable {
 @MainActor @Observable private final class WindowCommands {
     private struct Registration { weak var center: CommandCenter? }
 
-    private enum PointerSelection {
+    private enum PointerSelection: Equatable {
         case scope(ObjectIdentifier)
         case outsideScopes
     }
@@ -317,32 +340,28 @@ enum WindowCommandAdmission: Equatable {
     private static let registry = NSMapTable<NSWindow, WindowCommands>.weakToWeakObjects()
 
     private(set) weak var selected: CommandCenter?
-    private(set) var revealedModifiers: EventModifiers = []
     let focusStack = FocusRestoreStack()
+    let hints = ShortcutHintReveal()
+    private let focusInput: FocusModalityTracker
 
     @ObservationIgnored private weak var window: NSWindow?
     @ObservationIgnored private weak var observedResponder: NSView?
     @ObservationIgnored private var pointerSelection: PointerSelection?
     @ObservationIgnored private var registrations: OrderedDictionary<ObjectIdentifier, Registration> = [:]
-    @ObservationIgnored private var monitor: EventMonitor?
-    @ObservationIgnored private var observation: WindowObservation?
-    @ObservationIgnored private var responderObservation: NSKeyValueObservation?
-    @ObservationIgnored private var touches: TouchObservation?
-    private let focusInput: FocusModalityTracker
-    @ObservationIgnored private var keys = PhysicalKeys()
+    @ObservationIgnored private var observers: (monitor: EventMonitor, touches: TouchObservation, window: WindowObservation, responder: NSKeyValueObservation)?
+    @ObservationIgnored private var keys = PhysicalKeys(modifiers: PhysicalKeys.heldModifiers)
     @ObservationIgnored private var consumedKeys: Set<UInt16> = []
-    @ObservationIgnored private var heldModifiers: EventModifiers = []
-    @ObservationIgnored private var hintPhase = ShortcutHintPhase.idle
-    @ObservationIgnored private var hintReveal: Task<Void, any Error>?
 
     private init(window: NSWindow) {
         self.window = window
         focusInput = .for(window)
-        self.observedResponder = FocusRestoreStack.unwrapResponder(window.firstResponder)
-        monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in self?.handle(event) == true ? nil : event }
-        touches = TouchObservation(in: window) { [weak self] location in self?.selectScope(at: location) }
-        observation = WindowObservation(for: window) { [weak self] event, _ in self?.handleWindowEvent(event) }
-        responderObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followResponder() } }
+        observedResponder = FocusRestoreStack.unwrapResponder(window.firstResponder)
+        observers = (
+            monitor: EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in self?.handle(event) == true ? nil : event
+            }, touches: TouchObservation(in: window) { [weak self] location in self?.selectScope(at: location) },
+            window: WindowObservation(for: window) { [weak self] event, _ in self?.handleWindowEvent(event) },
+            responder: window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followResponder() } }
+        )
     }
 
     // --- [REGISTRATION]
@@ -351,19 +370,17 @@ enum WindowCommandAdmission: Equatable {
 
     func register(_ center: CommandCenter, for id: ObjectIdentifier) {
         registrations[id] = Registration(center: center)
-        center.connect(self)
+        center.connect(to: self)
         reconcile()
         KeyWindowCommands.shared.update(self, isKey: window?.isKeyWindow == true)
     }
 
     func unregister(_ id: ObjectIdentifier) {
         let center = registrations.removeValue(forKey: id)?.center
-        switch (pointerSelection, center) {
-        case (.scope(let owner), let center?) where owner == ObjectIdentifier(center): pointerSelection = .outsideScopes
-        default: break
-        }
-        (center?.windowCommands === self ? center : nil)?.connect(nil)
-        (registrations.isEmpty ? close : reconcile)()
+        center?.disconnect(from: self)
+        pointerSelection = pointerSelection == center.map { .scope(ObjectIdentifier($0)) } ? pointerSelection.map { _ in .outsideScopes } : pointerSelection
+        reconcile()
+        KeyWindowCommands.shared.update(self, isKey: !registrations.isEmpty && window?.isKeyWindow == true)
     }
 
     private func handleWindowEvent(_ event: WindowEvent) {
@@ -371,30 +388,11 @@ enum WindowCommandAdmission: Equatable {
         case .becameKey, .applicationActivated, .deminiaturized:
             followResponder()
             KeyWindowCommands.shared.update(self, isKey: window?.isKeyWindow == true)
-        case .resignedKey, .applicationDeactivated, .miniaturized:
+        case .resignedKey, .applicationDeactivated, .miniaturized, .willClose:
             reset()
             KeyWindowCommands.shared.update(self, isKey: false)
-        case .willClose: close()
-        default: break
+        default: ()
         }
-    }
-
-    private func close() {
-        switch window {
-        case let window? where Self.registry.object(forKey: window) === self: Self.registry.removeObject(forKey: window)
-        default: break
-        }
-        window = nil
-        observation = nil
-        responderObservation = nil
-        touches = nil
-        pointerSelection = nil
-        monitor.take()?.cancel()
-        reset()
-        let retired = exchange(&registrations, with: [:])
-        retired.values.compactMap(\.center).forEach { center in (center.windowCommands === self ? center : nil)?.connect(nil) }
-        selected = nil
-        KeyWindowCommands.shared.update(self, isKey: false)
     }
 
     // --- [SCOPE]
@@ -410,25 +408,19 @@ enum WindowCommandAdmission: Equatable {
         }
     }
 
-    private func lineage(from center: CommandCenter) -> some Sequence<CommandCenter> {
+    func lineage(from center: CommandCenter) -> some Sequence<CommandCenter> {
         sequence(state: (next: Optional(center), visited: Set<ObjectIdentifier>())) { state in
-            switch state.next {
-            case let scope? where scope.windowCommands === self && state.visited.insert(ObjectIdentifier(scope)).inserted:
-                state.next = scope.parent
-                return scope
-            default: return nil
-            }
+            let scope = state.next.flatMap { $0.windowCommands === self && state.visited.insert(ObjectIdentifier($0)).inserted ? $0 : nil }
+            state.next = scope?.parent
+            return scope
         }
     }
 
     var keyboardCenters: [CommandCenter] {
-        switch (window?.isKeyWindow, selected) {
-        case (true?, let selected?) where selected.windowAdmission == .keyboard:
-            let centers = Array(lineage(from: selected))
-            let reachable = centers.firstIndex(where: \.hasModal).map { centers.prefix(through: $0) } ?? centers[...]
-            return reachable.filter { $0.windowAdmission == .keyboard }
-        default: return []
-        }
+        let owner = selected.flatMap { window?.isKeyWindow == true && $0.windowAdmission == .keyboard ? $0 : nil }
+        let centers = owner.map { Array(lineage(from: $0)) } ?? []
+        let reachable = centers.firstIndex(where: \.hasModal).map { centers.prefix(through: $0) } ?? centers[...]
+        return reachable.filter { $0.windowAdmission == .keyboard }
     }
 
     var suspendsShortcuts: Bool { eligibleCenters.contains { !$0.shortcutSuspensions.isEmpty } }
@@ -455,7 +447,7 @@ enum WindowCommandAdmission: Equatable {
         case let updated where updated !== selected:
             reset()
             selected = updated
-        default: break
+        default: ()
         }
     }
 
@@ -466,12 +458,9 @@ enum WindowCommandAdmission: Equatable {
         switch responder {
         case let updated where updated !== observedResponder:
             observedResponder = updated
-            switch owner(at: responderBounds, among: eligibleCenters) {
-            case .some: pointerSelection = nil
-            case nil: break
-            }
+            pointerSelection = owner(at: responderBounds, among: eligibleCenters) == nil ? pointerSelection : nil
             reconcile()
-        default: break
+        default: ()
         }
     }
 
@@ -495,217 +484,137 @@ enum WindowCommandAdmission: Equatable {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        switch event.type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            switch window {
-            case let window? where event.window === window:
-                followHints(holding: event.modifierFlags, isUsed: true)
-                selectScope(at: event.locationInWindow)
-            default: break
-            }
+        switch (event.type, window) {
+        case (.leftMouseDown, let window?) where event.window === window, (.rightMouseDown, let window?) where event.window === window, (.otherMouseDown, let window?) where event.window === window:
+            followHints(holding: event.modifierFlags, isUsed: true)
+            selectScope(at: event.locationInWindow)
             return false
-        case .keyDown, .keyUp, .flagsChanged:
-            switch window {
-            case let window? where (event.window ?? NSApp.keyWindow) === window && window.isKeyWindow: return handleKeyboard(event, in: window)
-            default: return false
-            }
+        case (.keyDown, let window?) where isDelivered(event, to: window), (.keyUp, let window?) where isDelivered(event, to: window),
+            (.flagsChanged, let window?) where isDelivered(event, to: window):
+            return handleKeyboard(event, in: window)
         default: return false
         }
     }
+
+    private func isDelivered(_ event: NSEvent, to window: NSWindow) -> Bool { (event.window ?? NSApp.keyWindow) === window && window.isKeyWindow }
 
     private func handleKeyboard(_ event: NSEvent, in window: NSWindow) -> Bool {
         followResponder()
         reconcile()
-        let centers = keyboardCenters
-        let editing = (window.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true
-        switch (centers.isEmpty, editing || suspendsShortcuts) {
-        case (false, false): return routeKeyboard(event, in: window, centers: centers)
-        default:
+        switch keyboardCenters {
+        case let centers where centers.isEmpty || window.hasMarkedText || suspendsShortcuts:
             reset()
             return false
+        case let centers: return routeKeyboard(event, in: window, centers: centers)
         }
     }
 
     private func routeKeyboard(_ event: NSEvent, in window: NSWindow, centers: [CommandCenter]) -> Bool {
+        let gained = keys.updateModifiers(keyCode: event.keyCode, flags: event.modifierFlags, isFlagsChanged: event.type == .flagsChanged)
+        followHints(holding: event.modifierFlags, isUsed: event.type != .flagsChanged)
         switch event.type {
         case .keyDown:
             focusInput.recordKeyboardInput(event)
-            followHints(holding: event.modifierFlags, isUsed: true)
             return handleKeyDown(event, in: window, centers: centers)
         case .keyUp:
-            _ = keys.updateModifiers(event)
-            switch keys.hardwareKey(for: event.keyCode) {
-            case let key?:
-                keys.release(key)
-                consumedKeys.remove(key)
-            case nil: break
-            }
+            consumedKeys.remove(keys.release(event.keyCode) ?? event.keyCode)
             return false
-        case .flagsChanged:
-            followHints(holding: event.modifierFlags, isUsed: false)
-            let gained = keys.updateModifiers(event)
+        default:
             let side = gained.isDisjoint(with: PhysicalShortcut.aggregateModifiers) ? gained : nil
-            return !gained.isEmpty && keys.shortcut.map { shortcut in submit(in: centers) { $0.command(matching: shortcut, requiringSideGain: side)?.id } } == true
-        default: return false
+            return !gained.isEmpty && keys.shortcut.map { shortcut in run(in: centers) { $0.command(matching: shortcut, requiringSideGain: side)?.id } } == true
         }
     }
 
     private func handleKeyDown(_ event: NSEvent, in window: NSWindow, centers: [CommandCenter]) -> Bool {
-        _ = keys.updateModifiers(event)
-        switch (event.isARepeat, event.keyCode) {
-        case (true, let code): return keys.hardwareKey(for: code).map(consumedKeys.contains) ?? false
-        case (false, let code) where keys.press(code):
-            let text = window.firstResponder as? NSTextView
-            let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
-            let acceptsText = text?.isEditable == true && modifiers.isDisjoint(with: [.command, .control])
-            let characters = acceptsText ? nil : event.charactersIgnoringModifiers
-            let folded = characters?.lowercased().first
-            let accepted: Bool
-            switch text {
-            case let text? where modifiers == .command && folded == "a" && text.isSelectable:
-                text.selectAll(nil)
-                accepted = true
-            default:
-                let physical = keys.shortcut
-                let choices = modifiers.contains(.numericPad) ? [modifiers, modifiers.subtracting(.numericPad)] : [modifiers]
-                let logical = [characters?.first, folded].compacted().uniqued().flatMap { character in choices.map { CommandShortcut.key(KeyEquivalent(character), modifiers: $0) } }
-                accepted = submit(in: centers) { inventory in physical.flatMap { inventory.command(matching: $0, requiringSideGain: nil)?.id } ?? logical.firstNonNil(inventory.command(runBy:))?.id }
-            }
-            switch accepted {
-            case true: _ = consumedKeys.insert(code)
-            case false: ()
-            }
-            return accepted
-        case (false, _): return false
+        let code = event.keyCode
+        let accepted = !event.isARepeat && keys.press(code) && (selectsAll(event, in: window) || run(in: centers, by: event, in: window))
+        consumedKeys.formUnion(accepted ? [code] : [])
+        return accepted || event.isARepeat && keys.hardwareKey(for: code).map(consumedKeys.contains) == true
+    }
+
+    private func selectsAll(_ event: NSEvent, in window: NSWindow) -> Bool {
+        switch window.firstResponder as? NSTextView {
+        case let text? where text.isSelectable && EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock) == .command && event.charactersIgnoringModifiers?.lowercased() == "a":
+            text.selectAll(nil)
+            return true
+        case .some, nil: return false
         }
     }
 
-    private func submit(in centers: [CommandCenter], matching: (CommandInventory) -> Command.ID?) -> Bool {
-        let match = centers.firstNonNil { center -> (CommandCenter, Command.ID)? in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil }
+    private func run(in centers: [CommandCenter], by event: NSEvent, in window: NSWindow) -> Bool {
+        let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
+        let acceptsText = (window.firstResponder as? NSTextView)?.isEditable == true && modifiers.isDisjoint(with: [.command, .control])
+        let characters = acceptsText ? nil : event.charactersIgnoringModifiers
+        let choices = modifiers.contains(.numericPad) ? [modifiers, modifiers.subtracting(.numericPad)] : [modifiers]
+        let typed: [Character] = Array([characters?.first, characters?.lowercased().first].compacted().uniqued())
+        let logical: [CommandShortcut] = typed.flatMap { character in choices.map { modifiers in CommandShortcut.key(KeyEquivalent(character), modifiers: modifiers) } }
+        let physical = keys.shortcut
+        return run(in: centers) { (inventory: CommandInventory) -> Command.ID? in
+            let pressed = physical.flatMap { shortcut in inventory.command(matching: shortcut, requiringSideGain: nil) }
+            let command = pressed ?? logical.firstNonNil { shortcut in inventory.command(runBy: shortcut) }
+            return command?.id
         }
-        return match.map { center, id in center.run(id) } ?? false
+    }
+
+    private func run(in centers: [CommandCenter], matching: (CommandInventory) -> Command.ID?) -> Bool {
+        centers.firstNonNil { center in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil } }.map { center, id in center.run(id) }
+            ?? false
     }
 
     private func followHints(holding flags: NSEvent.ModifierFlags, isUsed: Bool) {
-        let policy = selected?.hints ?? ShortcutHintPolicy()
-        let previous = hintPhase
-        heldModifiers = EventModifiers(appKitFlags: flags).intersection([.command, .option, .control, .shift])
-        hintPhase = previous.next(holding: heldModifiers, isUsed: isUsed, under: policy)
-        revealedModifiers = hintPhase == .shown ? heldModifiers : []
-        switch (previous, hintPhase) {
-        case (.waiting, .waiting): break
-        case (_, .waiting):
-            hintReveal = Task { [weak self] in
-                try await Task.sleep(for: policy.delay)
-                try Task.checkCancellation()
-                self?.revealHints()
-            }
-        case (_, .idle), (_, .shown), (_, .spent): hintReveal.take()?.cancel()
-        }
+        hints.follow(EventModifiers(appKitFlags: flags).intersection([.command, .option, .control, .shift]), isUsed: isUsed, under: selected?.hints ?? ShortcutHintPolicy())
     }
 
-    private func revealHints() { (hintPhase, revealedModifiers) = (.shown, heldModifiers) }
-
     fileprivate func reset() {
-        keys = PhysicalKeys()
+        keys = PhysicalKeys(modifiers: PhysicalKeys.heldModifiers)
         consumedKeys.removeAll()
         followHints(holding: [], isUsed: false)
     }
 }
 
 @MainActor final class CommandDispatch {
-    private weak var window: NSWindow?
-    private var isMounted = false
     private var routing: WindowCommands?
+    private weak var center: CommandCenter?
 
     isolated deinit { routing?.unregister(ObjectIdentifier(self)) }
 
-    func attach(to window: NSWindow?, center: CommandCenter) {
-        self.window = window
-        reconcile(center)
-    }
-
-    func setMounted(_ mounted: Bool, center: CommandCenter) {
-        isMounted = mounted
-        reconcile(center)
-    }
-
-    private func reconcile(_ center: CommandCenter) {
-        let next: WindowCommands? =
-            switch (isMounted, window) {
-            case (true, let attached?): WindowCommands.mounted(in: attached)
-            default: nil
-            }
-        switch next {
-        case let updated where updated !== routing:
-            let id = ObjectIdentifier(self)
-            routing?.unregister(id)
-            routing = updated
-            updated?.register(center, for: id)
-        default: break
+    func follow(_ next: CommandCenter, in window: NSWindow?) {
+        let mounted = window.map(WindowCommands.mounted(in:))
+        switch mounted {
+        case let current where current === routing && center === next: ()
+        default:
+            routing?.unregister(ObjectIdentifier(self))
+            (routing, center) = (mounted, next)
+            mounted?.register(next, for: ObjectIdentifier(self))
         }
     }
 }
 
-@MainActor private final class CommandSectionActions {
-    var commands: IdentifiedArrayOf<Command> = []
-    var reportFailure: (@MainActor (any Error) -> Void)?
-}
-
 private struct CommandRegistration: ViewModifier {
-    let title: LocalizedStringResource
-    let placement: CommandPlacement
-    let commands: [Command]
+    let offer: Reference<CommandContribution.Offer>
     @Namespace private var source
     @Environment(\.commandCenter) private var center
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.overlayPresentation) private var overlayPresentation
     @Environment(\.commandScopeDepth) private var scopeDepth
     @Environment(\.commandScope) private var scope
-    @Environment(\.reportActionFailure) private var reportActionFailure
+    @Environment(\.actionFailureHandler) private var failureHandler
     @State private var registered: CommandContribution?
-    @State private var actions = CommandSectionActions()
 
     func body(content: Content) -> some View {
-        actions.commands = IdentifiedArray(commands, uniquingIDsWith: { _, latest in latest })
-        actions.reportFailure = reportActionFailure
-        let forwarded = actions.commands.map { command in
-            let id = command.id
-            return command.action == nil
-                ? command
-                : command.answering { [weak actions] () async throws(any Error) in
-                    switch actions?.commands[id: id]?.action {
-                    case let current?: try await current()
-                    case nil: throw CancellationError()
-                    }
-                }
-        }
         let contribution = CommandContribution(
-            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, placement: placement, scope: scope,
-            commands: IdentifiedArray(uniqueElements: forwarded), actions: actions)
-        return content.onAppear { install(contribution) }.onChange(of: contribution) { _, current in
-            switch registered {
-            case .some: install(current)
-            case nil: break
-            }
-        }.onDisappear { install(nil) }
+            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, scope: scope, offer: offer, failureHandler: failureHandler)
+        content.onAppear { install(contribution) }.onChange(of: contribution) { _, next in install(registered.map { _ in next }) }.onDisappear { install(nil) }
     }
 
     private func install(_ next: CommandContribution?) {
-        let previous = registered
-        switch next {
-        case let updated where updated != previous:
-            registered = updated
-            switch previous {
-            case let old? where old.center !== updated?.center || old.source != updated?.source: old.center?.unregister(old.source)
-            default: break
-            }
-            switch updated {
-            case let contribution?: contribution.center?.register(contribution)
-            case nil: break
-            }
-        default: break
+        let previous = registered?.center
+        registered = next
+        switch previous {
+        case let previous? where previous !== next?.center: previous.unregister(source)
+        case .some, nil: ()
         }
+        next?.register()
     }
 }
 
@@ -719,7 +628,7 @@ extension EnvironmentValues {
 
 extension View {
     public func commands(_ title: LocalizedStringResource, placement: CommandPlacement = .menu, @CommandBuilder _ commands: () -> [Command]) -> some View {
-        modifier(CommandRegistration(title: title, placement: placement, commands: commands()))
+        modifier(CommandRegistration(offer: Reference(.init(title: title, placement: placement, commands: IdentifiedArray(commands(), uniquingIDsWith: { _, latest in latest })))))
     }
 
     public func commandScope(_ scope: CommandScope) -> some View { environment(\.commandScope, scope) }

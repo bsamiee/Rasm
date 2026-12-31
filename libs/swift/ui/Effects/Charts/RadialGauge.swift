@@ -33,7 +33,15 @@ public import SwiftUI
 }
 
 extension RadialGauge: Ranged {
-    public func refusals(in place: EffectFrame) -> [RenderingError.Refusal] { frame.refusals(of: layers, in: place) }
+    private static let mostLaps = Double(FrameRing.Configuration.standard.passLimit - 3)
+
+    public func refusals(in place: EffectFrame) -> [RenderingError.Refusal] {
+        let isFinite = [value, range.lowerBound, range.upperBound].allSatisfy(\.isFinite)
+        let lost: [RenderingError.Refusal] = isFinite ? [] : [.init(.invalid, value: value, stating: "A gauge shows a finite value within finite ends")]
+        let crowded: [RenderingError.Refusal] = share <= Self.mostLaps ? [] : [.init(.outside(0...Self.mostLaps), value: share, stating: "The gauge turns more laps than one frame draws")]
+        let closed: [RenderingError.Refusal] = min(width, 1 - margin - (ticks?.length ?? 0)) > 0 ? [] : [.init(.invalid, value: width, stating: "The margin and ticks leave the band no room")]
+        return lost + crowded + closed + frame.refusals(of: layers, in: place)
+    }
 
     var share: Double {
         let whole = range.upperBound - range.lowerBound
@@ -45,15 +53,16 @@ extension RadialGauge: Ranged {
     }
 
     public var layers: [any ChartLayer] {
-        let (done, parts) = (share, Double(max(1, ticks?.count ?? 1)))
+        let (done, parts) = (min(share, Self.mostLaps), Double(max(1, ticks?.count ?? 1)))
         let rim = 1 - margin - (ticks?.length ?? 0)
         let laps = max(1, Int(done.rounded(.up)))
-        let (band, gap) = (min(width, rim / Double(laps)), min(width, rim / Double(laps)) / 8)
+        let band = min(width, rim / (Double(laps) + Double(laps - 1) / 8))
+        let gap = band / 8
         let round = chart_edge(corners: SIMD4(repeating: 0x1p16), gap: .zero, least: .zero)
         func ring(_ lap: Int, to share: Double, _ color: ChartChannel, follow: chart_follow = .row) -> BarLayer {
             let outer = rim - Double(lap) * (band + gap)
             let rows = ChartRows(across: .number(0), up: .number(outer - band), acrossEnd: .number(share * parts), upEnd: .number(outer), color: color)
-            return BarLayer(rows, follow: follow, edge: share < 1 ? round : chart_edge())
+            return BarLayer(rows, follow: follow, edge: share < 1 ? round : chart_edge(), reach: 0)
         }
         let drawn = (0..<(done > 0 ? laps : 0)).map { lap in
             var bar = ring(lap, to: min(max(done - Double(lap), 0), 1), colored(lap, of: done, over: parts), follow: .across)
@@ -65,7 +74,7 @@ extension RadialGauge: Ranged {
             return BarLayer(
                 ChartRows(
                     across: .rows.shifted(by: -half), up: .number(rim), acrossEnd: ChartColumn.rows.shifted(by: half), upEnd: .number(rim + ticks.length), color: .color(ticks.color),
-                    count: ticks.count))
+                    count: ticks.count), reach: 0)
         }
         let bars: [BarLayer] = [ring(0, to: 1, .color(track))] + [marks].compactMap(\.self) + drawn
         return bars

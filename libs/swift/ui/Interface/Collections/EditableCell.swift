@@ -12,21 +12,27 @@ struct CellEdit<Value: Equatable>: Equatable {
 
     mutating func type(_ typed: String, over value: Value, shown: String) { self = typed == shown ? Self() : Self(text: typed, origin: origin ?? value) }
 
-    mutating func commit<Format: ParseableFormatStyle>(to value: Binding<Value>, as format: Format, rule: FieldRule<Value>?, submitting: Bool = true)
+    @MainActor mutating func commit<Format: ParseableFormatStyle>(to value: Binding<Value>, as format: Format, rule: FieldRule<Value>?, submitting: Bool = true)
     where Format.FormatInput == Value, Format.FormatOutput == String {
         let current = value.wrappedValue
         let refused = FieldValidation.invalid(Text(.enterAValidValue))
-        switch text.map({ text in format.value(of: text).map { parsed in (parsed, rule?.evaluate(parsed) ?? .valid) } }) {
-        case (_, let checked)?? where checked.isInvalid: validation = checked
-        case (let parsed, let checked)?? where current == parsed: self = Self(validation: checked)
-        case (let parsed, let checked)?? where current == (conflict ?? origin) && (conflict == nil || submitting):
-            value.wrappedValue = parsed
-            let stored = value.wrappedValue
-            self = stored == parsed || format.format(stored) == format.format(parsed) ? Self(validation: checked) : Self(text: text, validation: refused, origin: origin)
-        case .some(.some): (conflict, validation) = (current, .invalid(Text("This changed to \(format.format(current)) while you typed. Press Return to replace it.", bundle: .module)))
-        case .some(nil): validation = refused
-        case nil: ()
-        }
+        let draft = text.map { text in format.value(of: text).map { parsed in (value: parsed, validation: rule?.evaluate(parsed) ?? .valid) } }
+        let isConfirmed = current == (conflict ?? origin) && (conflict == nil || submitting)
+        let accepted = draft.flatMap { draft in draft.flatMap { isConfirmed && !$0.validation.isInvalid ? $0.value : nil } }
+        value.commit(accepted ?? current)
+        let stored = value.wrappedValue
+        self =
+            switch draft {
+            case nil: self
+            case .some(nil): Self(text: text, validation: refused, origin: origin, conflict: conflict)
+            case (_, let validation)?? where validation.isInvalid: Self(text: text, validation: validation, origin: origin, conflict: conflict)
+            case (let parsed, let validation)?? where parsed == stored || accepted != nil && format.format(stored) == format.format(parsed): Self(validation: validation)
+            case .some(.some) where accepted != nil: Self(text: text, validation: refused, origin: origin)
+            case .some(.some):
+                Self(
+                    text: text, validation: .invalid(Text("This changed to \(format.format(current)) while you typed. Press Return to replace it.", bundle: .module)), origin: origin, conflict: current
+                )
+            }
     }
 }
 
@@ -59,10 +65,8 @@ public struct EditableCell<Format: ParseableFormatStyle>: View where Format.Form
             }.onExitCommand(perform: edit.text.map { _ in { edit = CellEdit() } })
             feedback.caption.map { message in Image(systemName: "exclamationmark.circle").foregroundStyle(theme.colors[feedback.role ?? .destructive]).help(message).accessibilityLabel(message) }
         }.preference(key: FieldDraftKey.self, value: edit.validation).onChange(of: isFocused) { _, focused in
-            switch edit.text {
-            case .some where !focused: edit.commit(to: $value, as: localized, rule: rule, submitting: false)
-            default: break
-            }
+            let leave = { edit.commit(to: $value, as: localized, rule: rule, submitting: false) }
+            (focused ? nil : leave)?()
         }
     }
 }

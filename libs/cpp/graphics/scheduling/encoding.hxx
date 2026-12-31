@@ -37,6 +37,7 @@ namespace graphics::scheduling {
 
 struct Storage : Placement {
     id<MTLAllocation> resource;
+    id<MTLHeap> _Nullable pages{Mapping::pages_of(root)};
     std::size_t step{};
     bool written{};
     bool ordered{};
@@ -62,7 +63,7 @@ struct Residents {
 
     auto add(std::uintptr_t identity, std::uint64_t size) -> void { bytes += sizes.try_emplace(identity, size).second ? size : 0U; }
 
-    auto add(const Storage& storage) -> void { add(storage.identity(), storage.allocation.allocatedSize); }
+    auto add(const Storage& storage) -> void { add(storage.identity(), storage.pages != nil ? storage.pages.allocatedSize : storage.allocation.allocatedSize); }
 
     auto with(std::span<const Storage> accesses) const -> std::uint64_t {
         Residents added{};

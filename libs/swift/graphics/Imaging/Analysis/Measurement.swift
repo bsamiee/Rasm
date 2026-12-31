@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Color
+internal import Encoding
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -24,7 +25,10 @@ internal import simd
 
         fileprivate var bins: Int { Int(drawing.scope.columns) * Int(drawing.scope.rows) * Int(drawing.scope.planes) }
 
-        public static func role(_ role: imaging_measurement_role, of scope: Int) -> imaging_measurement_role? { imaging_measurement_role(rawValue: imaging_scope_role(UInt32(scope), role)) }
+        public static func role(_ role: imaging_measurement_role, of scope: Int) -> imaging_measurement_role? {
+            let isNamed = (0..<Int(imaging_scope_limit)).contains(scope) && [.drawing, .counts, .cells].contains(role)
+            return isNamed ? imaging_measurement_role(rawValue: imaging_scope_role(UInt32(scope), role)) : nil
+        }
     }
 
     public struct Reading: Sendable {
@@ -58,8 +62,8 @@ internal import simd
         public let tones: [SIMD4<Float>]
         public let patches: [SIMD4<Float>]
 
-        fileprivate init(_ held: Held, to asked: PictureMeasurement) {
-            let texels = held.tables.mapValues { table in table.rgba32FloatTexels() }
+        fileprivate init(_ held: Held, to asked: PictureMeasurement) throws(RenderingError) {
+            let texels = try held.tables.mapValues { table throws(RenderingError) in try table.rgba32FloatTexels() }
             func table(_ role: imaging_measurement_role) -> [SIMD4<Float>] { texels[role] ?? [] }
             func rows(_ role: imaging_measurement_role) -> [Reading] { table(role).chunks(ofCount: Int(imaging_measured_columns)).map(Reading.init) }
             let colors = table(.palette)
@@ -81,6 +85,7 @@ internal import simd
         let tallies: (any MTLBuffer)?
 
         init(_ asked: PictureMeasurement, on device: any MTLDevice) throws(RenderingError) {
+            try asked.requireStated(on: device)
             let rows = SIMD2(Int(imaging_measured_columns), asked.rows.count)
             let sizes: [imaging_measurement_role: SIMD2<Int>?] = [
                 .readings: rows, .followed: asked.followed.map { _ in rows }, .ranks: asked.ranks.map { ranks in SIMD2(ranks.shares.count, 1) },
@@ -88,8 +93,7 @@ internal import simd
                 .patches: asked.patches.map { patches in SIMD2(Int(patches.columns), Int(patches.rows)) }
             ]
             tables = try sizes.compactMapValues(\.self).mapValues { size throws(RenderingError) in try device.texture(width: size.x, height: size.y, storage: .shared) }
-            let bins = asked.scopes.lazy.map(\.bins).reduce(0, +)
-            tallies = bins == 0 ? nil : try device.buffer(of: UInt32.self, count: bins, options: .storageModeShared)
+            tallies = asked.tallyBytes == 0 ? nil : try device.buffer(of: UInt32.self, count: asked.tallyBytes / MemoryLayout<UInt32>.stride, options: .storageModeShared)
         }
 
         var resources: [imaging_measurement_role: Pass.Plan.Resource] {
@@ -98,6 +102,8 @@ internal import simd
             return resources
         }
     }
+
+    private static let mostRows = 1 << 14
 
     public var rows: [imaging_measured]
     public var isSingleColumn = false
@@ -112,14 +118,44 @@ internal import simd
     public var samples: UInt32 = 0
     public var part: imaging_part = .init()
 
+    // --- [LIMITS]
+
+    private var tallyBytes: Int { scopes.lazy.map(\.bins).reduce(0, +) * MemoryLayout<UInt32>.stride }
+
+    private func requireStated(on device: any MTLDevice) throws(RenderingError) {
+        try RenderingError.require((1...Self.mostRows).contains(rows.count), .capacity(rows.count, limit: Self.mostRows))
+        try RenderingError.require(ranks.map { ranks in (1...Int(imaging_ranks_limit)).contains(ranks.shares.count) } ?? true, .capacity(ranks?.shares.count ?? 0, limit: Int(imaging_ranks_limit)))
+        try RenderingError.require(scopes.count <= Int(imaging_scope_limit), .capacity(scopes.count, limit: Int(imaging_scope_limit)))
+        let (sides, marks) = (1...imaging_scope_most_bins, scopes.lazy.map(\.marks.count).max() ?? 0)
+        let isStated = scopes.allSatisfy { scope in
+            let held = scope.drawing.scope
+            return sides.contains(held.columns) && sides.contains(held.rows) && (1...imaging_scope_planes).contains(held.planes) && scope.size.min() >= 0 && scope.size.max() <= Int(UInt32.max)
+        }
+        try RenderingError.require(isStated, .parameters)
+        try RenderingError.require(marks <= Int(imaging_scope_most_marks), .capacity(marks, limit: Int(imaging_scope_most_marks)))
+        try RenderingError.require(tallyBytes <= device.maxBufferLength, .capacity(tallyBytes, limit: device.maxBufferLength))
+    }
+
+    private func tallies(in resource: Pass.Plan.Resource) throws(RenderingError) -> (buffer: (any MTLBuffer)?, offset: Int, length: Int, bytes: [UInt8]) {
+        switch resource {
+        case .buffer(let buffer, let offset, let length, _, _): (buffer, offset, offset < 0 ? 0 : min(length ?? .max, buffer.length - offset), [])
+        case .bytes(let bytes, _, _): (nil, 0, bytes.count, bytes)
+        case .texture, .destination, .expected: throw .unmet(.requiredInput)
+        }
+    }
+
     // --- [PLANS]
 
     public func plan(
         of picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource] = [:], writing: [imaging_measurement_role: Pass.Plan.Resource] = [:],
         making: Set<imaging_measurement_role> = [], stream: Pass.Plan.Stream? = nil
-    ) -> Pass.Plan {
+    ) throws(RenderingError) -> Pass.Plan {
+        try requireStated(on: picture.device)
+        let counts = [reading[.tallies], writing[.tallies].flatMap { counts in counts.buffer == nil ? nil : counts }].compactMap(\.self)
+        let rooms = try counts.map(tallies)
+        try RenderingError.require(rooms.allSatisfy { room in room.length >= tallyBytes }, .capacity(tallyBytes, limit: rooms.map(\.length).min() ?? 0))
         let read = reading.merging([.picture: .texture(picture)]) { _, scene in scene }
-        return unsafe Pass.Plan(imaging_measurement_plan, size: SIMD2(picture.width, picture.height), reading: read, writing: writing, making: making, stream: stream, library: .imaging) { arena in
+        return unsafe Pass.Plan(imaging_measurement_plan, size: picture.extent, reading: read, writing: writing, making: making, stream: stream, library: .imaging) { arena in
             let ranked = unsafe ranks.map { ranks in unsafe imaging_ranks(shares: arena.copy(ranks.shares), count: ranks.shares.count, order: ranks.order, lanes: ranks.takesLanes ? 1 : 0) }
             let views = unsafe scopes.map { scope in
                 unsafe imaging_scope_view(drawing: scope.drawing, marks: arena.buffer(scope.marks), mark_count: scope.marks.count, width: UInt32(scope.size.x), height: UInt32(scope.size.y))
@@ -144,22 +180,27 @@ internal import simd
         asking.isSingleColumn = false
         let held = try frames.map { _ throws(RenderingError) in try Held(asking, on: renderer.device) }
         let passes = try zip(frames, held).map { frame, result throws(RenderingError) -> [Pass] in
-            let pass = Pass.plan(asking.plan(of: frame.picture, reading: frame.reading, writing: result.resources, stream: stream))
-            return switch (frame.reading[.tallies], result.tallies) {
-            case (nil, _), (_, nil): [pass]
-            case (.buffer(let source, let offset, _, _)?, let target?): [pass, .copy(from: source, to: target, size: target.length, sourceOffset: offset)]
-            case (.bytes(let bytes, _, _)?, let target?): [pass, .copy(from: try renderer.device.buffer(copying: bytes.span), to: target, size: target.length)]
-            case (.texture?, _), (.expected?, _): throw .unmet(.requiredInput)
+            let pass = Pass.plan(try asking.plan(of: frame.picture, reading: frame.reading, writing: result.resources, stream: stream))
+            switch (try frame.reading[.tallies].map(asking.tallies), result.tallies) {
+            case (nil, _), (_, nil): return [pass]
+            case (let given?, let target?):
+                let source: any MTLBuffer =
+                    switch given.buffer {
+                    case let buffer?: buffer
+                    case nil: try renderer.device.buffer(copying: given.bytes.span)
+                    }
+                return [pass, .copy(from: source, to: target, size: target.length, sourceOffset: given.offset)]
             }
         }
         _ = try await renderer.run(Array(passes.joined()))
-        return held.map { held in Answers(held, to: asking) }
+        return try held.map { held throws(RenderingError) in try Answers(held, to: asking) }
     }
 
     public static func digest(of picture: any MTLTexture, using renderer: Renderer) async throws(RenderingError) -> SIMD4<UInt32> {
         let words = try renderer.device.buffer(copying: SIMD4<UInt32>.zero)
-        _ = try await renderer.run([.plan(Self(rows: [.init()]).plan(of: picture, writing: [.digest: .buffer(words)]))])
-        return unsafe words.contents().load(as: SIMD4<UInt32>.self)
+        let plan = try Self(rows: [.init()]).plan(of: picture, writing: [.digest: .buffer(words)])
+        _ = try await renderer.run([.plan(plan)])
+        return withExtendedLifetime(words) { words in unsafe words.contents().load(as: SIMD4<UInt32>.self) }
     }
 }
 
@@ -190,29 +231,36 @@ extension imaging_measured {
 }
 
 extension imaging_scope {
-    public static func histogram(of pixels: imaging_measured, bins: Int, perStop: Float, from start: Float = 1, toe: Float = 1) -> Self {
-        Self(
-            kind: .histogram, columns: UInt32(bins), rows: 1, planes: UInt32(imaging_scope_planes), levels: .init(stops: 1, start: start, bins: perStop, toe: toe), to_plane: .init(), seed: 0,
+    public static func histogram(of pixels: imaging_measured, bins: Int, perStop: Float, from start: Float = 1, toe: Float = 1) throws(RenderingError) -> Self {
+        let size = try bounded(SIMD2(bins, 1))
+        return Self(
+            kind: .histogram, columns: size.x, rows: size.y, planes: UInt32(imaging_scope_planes), levels: .init(stops: 1, start: start, bins: perStop, toe: toe), to_plane: .init(), seed: 0,
             pixels: pixels)
     }
 
-    public static func waveform(of pixels: imaging_measured, size: SIMD2<Int>) -> Self {
-        Self(
-            kind: .waveform, columns: UInt32(size.x), rows: UInt32(size.y), planes: UInt32(imaging_scope_planes), levels: .init(stops: 0, start: 0, bins: Float(size.y), toe: 0), to_plane: .init(),
-            seed: 0, pixels: pixels)
-    }
-
-    public static func vectorscope(of pixels: imaging_measured, size: SIMD2<Int>, toYPbPr transform: packed_float4x4, magnification: Float) -> Self {
-        plane(of: pixels, size: size, placing: transform, by: simd_float4x4(.zero, SIMD4(magnification, 0, 0, 0), SIMD4(0, magnification, 0, 0), SIMD4(0.5, 0.5, 0, 1)))
-    }
-
-    public static func chromaticity(of pixels: imaging_measured, size: SIMD2<Int>, toXYZ transform: packed_float4x4) -> Self {
-        plane(of: pixels, size: size, placing: transform, by: simd_float4x4(SIMD4(1, 0, 0, 1), SIMD4(0, 1, 0, 1), SIMD4(0, 0, 0, 1), .zero))
-    }
-
-    private static func plane(of pixels: imaging_measured, size: SIMD2<Int>, placing color: packed_float4x4, by place: simd_float4x4) -> Self {
-        let columns = (place * simd_float4x4(color.rows.0, color.rows.1, color.rows.2, color.rows.3)).columns
+    public static func waveform(of pixels: imaging_measured, size: SIMD2<Int>) throws(RenderingError) -> Self {
+        let size = try bounded(size)
         return Self(
-            kind: .plane, columns: UInt32(size.x), rows: UInt32(size.y), planes: 1, levels: .init(), to_plane: .init(rows: (columns.0, columns.1, columns.2, columns.3)), seed: 0, pixels: pixels)
+            kind: .waveform, columns: size.x, rows: size.y, planes: UInt32(imaging_scope_planes), levels: .init(stops: 0, start: 0, bins: Float(size.y), toe: 0), to_plane: .init(), seed: 0,
+            pixels: pixels)
+    }
+
+    public static func vectorscope(of pixels: imaging_measured, size: SIMD2<Int>, toYPbPr transform: packed_float4x4, magnification: Float) throws(RenderingError) -> Self {
+        try plane(of: pixels, size: size, placing: transform, by: simd_float4x4(.zero, SIMD4(magnification, 0, 0, 0), SIMD4(0, magnification, 0, 0), SIMD4(0.5, 0.5, 0, 1)))
+    }
+
+    public static func chromaticity(of pixels: imaging_measured, size: SIMD2<Int>, toXYZ transform: packed_float4x4) throws(RenderingError) -> Self {
+        try plane(of: pixels, size: size, placing: transform, by: simd_float4x4(SIMD4(1, 0, 0, 1), SIMD4(0, 1, 0, 1), SIMD4(0, 0, 0, 1), .zero))
+    }
+
+    private static func bounded(_ size: SIMD2<Int>) throws(RenderingError) -> SIMD2<UInt32> {
+        try RenderingError.require(size.min() > 0 && size.max() <= Int(imaging_scope_most_bins), .capacity(size.max(), limit: Int(imaging_scope_most_bins)))
+        return SIMD2<UInt32>(truncatingIfNeeded: size)
+    }
+
+    private static func plane(of pixels: imaging_measured, size: SIMD2<Int>, placing color: packed_float4x4, by place: simd_float4x4) throws(RenderingError) -> Self {
+        let size = try bounded(size)
+        let columns = (place * simd_float4x4(color.rows.0, color.rows.1, color.rows.2, color.rows.3)).columns
+        return Self(kind: .plane, columns: size.x, rows: size.y, planes: 1, levels: .init(), to_plane: .init(rows: (columns.0, columns.1, columns.2, columns.3)), seed: 0, pixels: pixels)
     }
 }

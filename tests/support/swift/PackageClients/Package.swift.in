@@ -1,0 +1,68 @@
+// swift-tools-version: 6.4;(experimentalCGen)
+import Foundation
+import PackageDescription
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+let workspace = URL(filePath: "@CHECKOUT@", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
+let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
+let product = { (name: String) in Target.Dependency.product(name: name, package: workspaceIdentity) }
+let presets = Target.PluginUsage.plugin(name: "PresetsPlugin", package: workspaceIdentity)
+let digest = Target.PluginUsage.plugin(name: "InterfaceDigestPlugin", package: workspaceIdentity)
+let importer = SwiftSetting.unsafeFlags(["-Xcc", "-std=c2y"])
+let rendering = @RENDERING@
+let local = @LOCAL@
+let settings: [SwiftSetting] = [importer] + (rendering ? [.define("HAS_RENDERING")] : [])
+let parameters = product("ParametersLayout")
+let headers = product("NativeHeaders")
+let surfaces = [product("Meshes"), parameters, product("@HEADERS@")]
+let interfaces = surfaces + [product("Denoising"), product("SchedulingLayout")]
+let libcxx = Context.environment["LIBCXX_HEADERS"].map { headers in
+    ["-nostdinc++", "-fexperimental-library", "-isystem", headers, "-imacros", "c++/v1/__config_site", "-D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE"]
+}
+
+// --- [TARGETS] -------------------------------------------------------------------------
+
+let coatingTargets: [Target] = local ? [] : [
+    .target(
+        name: "CoatLayout", dependencies: [parameters, headers], exclude: ["studio/coat.json"], publicHeadersPath: ".",
+        cxxSettings: [.unsafeFlags(["-std=c++2d", "-fno-cxx-modules"] + (libcxx ?? []))], plugins: [presets]),
+    .target(
+        name: "Coatings", dependencies: ["CoatLayout", parameters, rendering ? product("Rendering") : headers], packageAccess: false,
+        swiftSettings: settings + [.define("PRESETS_CoatLayout")], plugins: [presets])
+]
+let libraries: [Target] = [
+    .target(name: "Surface", dependencies: surfaces, packageAccess: false, swiftSettings: [importer]),
+    .target(name: "MeshDigest", dependencies: surfaces, packageAccess: false, swiftSettings: [importer, .define("INTERFACE_DIGEST_Meshes")], plugins: [digest])
+] + (rendering ? [
+    .target(
+        name: "SurfaceDigest", dependencies: interfaces, packageAccess: false, cSettings: [.define("INTERFACE_DIGEST_Meshes")],
+        swiftSettings: [importer, .unsafeFlags(["-Xcc", "-DINTERFACE_DIGEST_Meshes"]), .define("INTERFACE_DIGEST_Denoising")], plugins: [digest]),
+    .target(
+        name: "SurfaceDigests", dependencies: interfaces, packageAccess: false, swiftSettings: [importer, .define("INTERFACE_DIGEST_Meshes"), .define("INTERFACE_DIGEST_Denoising")],
+        plugins: [digest]),
+    .target(name: "Recording", dependencies: ["Effects", "Rendering", "SimulationLayout"].map(product), packageAccess: false, swiftSettings: [importer]),
+    .target(
+        name: "Halos", dependencies: ["Effects", "Rendering"].map(product), exclude: ["Metal"], packageAccess: false, swiftSettings: [importer],
+        plugins: ["IncludePlugin", .plugin(name: "MetalShaderPlugin", package: workspaceIdentity)])
+] : [])
+let hosted: [Target] = rendering ? [
+    .plugin(name: "IncludePlugin", capability: .buildTool()),
+    .testTarget(
+        name: "HaloMetalTests", dependencies: ["Halos"] + ["Effects", "Fixtures", "Rendering", "TestSupport"].map(product), packageAccess: false,
+        swiftSettings: [importer], linkerSettings: [.linkedFramework("Metal")])
+] : []
+let coatings: [Target.Dependency] = local ? [product("Coatings")] : ["Coatings", "CoatLayout"]
+let graphics: [Target.Dependency] = rendering
+    ? ["SurfaceDigest", "Halos"] + ["Effects", "Materials", "MaterialsLayout", "Rendering", "SchedulingLayout", "VectorLayout"].map(product)
+    : []
+let reader = Target.executableTarget(name: "PackageReader", dependencies: coatings + ["Surface", "MeshDigest"] + graphics, packageAccess: false, swiftSettings: settings)
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+let package = Package(
+    name: "Client", platforms: [.macOS(.v27)],
+    products: libraries.map { .library(name: $0.name, targets: [$0.name]) }
+        + (local ? [] : [.library(name: "Coatings", targets: ["Coatings", "CoatLayout"])]) + [.executable(name: reader.name, targets: [reader.name])],
+    dependencies: [.package(path: workspace.path(percentEncoded: false))],
+    targets: coatingTargets + libraries + hosted + [reader])

@@ -36,6 +36,19 @@ public struct TransitionPair: Sendable {
     public let stage: TransitionStage
     public let maps: TransitionMaps
     public let pixels: (source: shading_color_pixel, destination: shading_color_pixel, output: shading_color_pixel)
+    let session: ComputeEffectSession?
+
+    fileprivate func texture(of grid: TransitionFieldGrid, for role: effect_transition_role, in graph: borrowing PassGraph) throws(RenderingError) -> any MTLTexture {
+        switch session {
+        case let session?:
+            try session.instance(role.rawValue).resources(of: TransitionFieldGrid.self, for: .init(grid), in: graph) { allocator throws(RenderingError) -> any MTLTexture in
+                let texture = try grid.texture(on: allocator.device)
+                allocator.track(texture)
+                return texture
+            }
+        case nil: try grid.texture(on: output.device)
+        }
+    }
 }
 
 extension RenderedTransition {
@@ -44,14 +57,15 @@ extension RenderedTransition {
     public func encode(
         from source: any MTLTexture, progress: Double, rate: Double? = nil, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
         reading maps: TransitionMaps = TransitionMaps(), pixels: (source: shading_color_pixel?, destination: shading_color_pixel?, output: shading_color_pixel?) = (nil, nil, nil),
-        in frame: EffectFrame? = nil
+        in frame: EffectFrame? = nil, session: ComputeEffectSession? = nil
     ) throws(RenderingError) {
         let stage = TransitionStage(progress: progress, rate: rate, frame: frame ?? EffectFrame(covering: output))
         let arriving = destination.map { image in shading_color_pixel.stated(pixels.destination, in: image.pixelFormat) } ?? .init()
+        let fades = stage.frame.budget.prefersTransitionCrossfade
         let pair = TransitionPair(
-            source: source, destination: destination, output: output, stage: stage, maps: maps,
-            pixels: (.stated(pixels.source, in: source.pixelFormat), arriving, .stated(pixels.output, in: output.pixelFormat)))
-        try stage.frame.budget.prefersTransitionCrossfade ? PictureTransition<FlatGeometry>.crossfade.encode(pair, into: &graph) : encode(pair, into: &graph)
+            source: source, destination: destination, output: output, stage: stage, maps: fades ? TransitionMaps() : maps,
+            pixels: (.stated(pixels.source, in: source.pixelFormat), arriving, .stated(pixels.output, in: output.pixelFormat)), session: session)
+        try fades ? PictureTransition<FlatGeometry>.crossfade.encode(pair, into: &graph) : encode(pair, into: &graph)
     }
 }
 
@@ -61,7 +75,7 @@ extension TransitionExposure {
         func picture(_ label: String, in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture { try graph.effectTexture(like: pair.source, format: .rgba16Float, label: label) }
         func light(in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
             let first = try picture("Transition.Light", in: &graph)
-            try graph.encode(ImagePresentation.copy(pair.source, into: first, color: .init(from: pair.pixels.source, to: pixels)))
+            try graph.transferEffect(pair.source, into: first, from: pair.pixels.source, to: pixels)
             return first
         }
         switch self {
@@ -83,7 +97,7 @@ extension TransitionExposure {
             let signal =
                 try glitch.map { glitch throws(RenderingError) in
                     let torn = try picture("Transition.Signal", in: &graph)
-                    _ = try graph.encode(glitch.plan(of: first, holding: pixels, following: pair.maps.motion, into: torn))
+                    try graph.encode(glitch.plan(of: first, holding: pixels, following: pair.maps.motion, into: torn))
                     return torn
                 } ?? first
             let played = try picture("Transition.Tape", in: &graph)
@@ -93,7 +107,7 @@ extension TransitionExposure {
             let plan = Pass.Plan(
                 unsafe imaging_video_plan, video, size: SIMD2(first.width, first.height), reading: [imaging_video_role.picture: .texture(signal)], writing: [.seen: .texture(played)], library: .imaging
             )
-            _ = try graph.encode(plan)
+            try graph.encode(plan)
             return (.played, played)
         }
     }
@@ -102,7 +116,7 @@ extension TransitionExposure {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension shading_color_pixel {
-    fileprivate static func stated(_ encoding: Self?, in format: MTLPixelFormat) -> Self {
+    static func stated(_ encoding: Self?, in format: MTLPixelFormat) -> Self {
         switch (encoding, format) {
         case (let value?, _): value.stored(in: format)
         case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .init(), alpha: .premultiplied)
@@ -136,10 +150,10 @@ extension PictureTransition: RenderedTransition {
         try RenderingError.require(!stage.changes || record.scene.flow.carried == 0 || maps.motion != nil || motion != nil, .requiredInput)
         try RenderingError.require(!stage.changes || record.scene.camera.parallax == .zero || (maps.sourceDepth != nil && maps.destinationDepth != nil), .requiredInput)
         let arriving = try stage.changes ? arrival(record, over: pair, into: &graph) : nil
-        let scattered = try (Geometry.code == .shatter && maps.labels == nil && record.shatter.sites > 0 ? density : nil).map { field throws(RenderingError) in
-            Pass.Plan.Resource.texture(try laid(field, at: 0, over: pair, label: "Transition.Density", into: &graph), version: UInt64(bitPattern: Int64(field.hashValue)))
+        let scattered = try (stage.changes && Geometry.code == .shatter && maps.labels == nil && record.shatter.sites > 0 ? density : nil).map { field throws(RenderingError) in
+            try laid(field, at: 0, over: pair, label: "Transition.Density", into: &graph)
         }
-        let gridded = try (maps.motion == nil ? motion : nil).map { grid throws(RenderingError) in try grid.texture(on: output.device) }
+        let gridded = try (stage.changes && maps.motion == nil ? motion : nil).map { grid throws(RenderingError) in try pair.texture(of: grid, for: .motion, in: graph) }
         let drift = maps.motion ?? gridded
         record.scene.motion = (maps.motion == nil ? motion?.field : nil) ?? record.scene.motion.stated(over: 1)
         record.scene.returning = record.scene.returning.stated(over: -1)
@@ -149,7 +163,7 @@ extension PictureTransition: RenderedTransition {
         let footprint = withUnsafePointer(to: record) { transition in unsafe effect_transition_footprint(transition, extent) }
         let shrinks = stage.changes && (footprint > 1 || record.scene.frame.taps > 1)
         let filtered = { (image: any MTLTexture, pixels: shading_color_pixel, graph: inout PassGraph) throws(RenderingError) in
-            try shrinks ? pyramid(image, pixels: pixels, footprint: footprint, graph: &graph) : (texture: image, pixels: pixels)
+            try shrinks ? filterable(image, pixels: pixels, footprint: footprint, graph: &graph) : (texture: image, pixels: pixels)
         }
         let first = try filtered(pair.source, pair.pixels.source, &graph)
         let second = try pair.destination.map { image throws(RenderingError) in try filtered(image, pair.pixels.destination, &graph) }
@@ -157,19 +171,17 @@ extension PictureTransition: RenderedTransition {
         let exposure = try (stage.changes && Geometry.code == .flat ? maps.exposure : nil).map { exposure throws(RenderingError) in try exposure.shown(over: pair, into: &graph) }
         let sources: [effect_transition_role: (any MTLTexture)?] = [
             .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth, .second_depth: maps.destinationDepth, .guide: arriving,
-            .labels: Geometry.code == .shatter ? maps.labels : nil
+            .labels: Geometry.code == .shatter ? maps.labels : nil, .density: scattered
         ]
         let fields = sources.merging(exposure.map { [$0.0: $0.1] } ?? [:]) { given, _ in given }
-        let overlaps = fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }
-        let target = try overlaps ? graph.effectTexture(like: output, label: "Transition.Picture") : output
-        let reading = fields.compactMapValues(\.self).mapValues { image in Pass.Plan.Resource.texture(image) }
-        let dense: [effect_transition_role: Pass.Plan.Resource] = scattered.map { field in [.density: field] } ?? [:]
+        let isStaged = !output.allows(.shaderWrite) || fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }
+        let target = try isStaged ? graph.effectTexture(like: output, format: output.pixelFormat.working, label: "Transition.Picture") : output
         let written: [effect_transition_role: (any MTLTexture)?] = [.picture: target, .arrival: moments]
         let plan = unsafe Pass.Plan(
-            effect_transition_plan, record, size: SIMD2(output.width, output.height), reading: reading.merging(dense) { given, _ in given },
-            writing: written.compactMapValues(\.self).mapValues { image in Pass.Plan.Resource.texture(image) }, library: .bundle(EffectLibrary.bundle))
-        _ = try graph.encode(plan)
-        try graph.encode(overlaps ? ImagePresentation.copy(target, into: output) : [])
+            effect_transition_plan, record, size: SIMD2(output.width, output.height), reading: .pictures(fields), writing: .pictures(written),
+            library: .bundle(EffectLibrary.bundle))
+        try graph.encode(plan)
+        try graph.transferEffect(target, into: output, from: pair.pixels.output, to: pair.pixels.output)
     }
 
     private func arrival(_ record: effect_transition, over pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
@@ -177,7 +189,7 @@ extension PictureTransition: RenderedTransition {
         let outlined = record.geometry == .container && record.container.drawn != 0
         switch (guide, pair.maps.guide) {
         case _ where !outlined && (wipe.influence <= 0 || wipe.light.x != wipe.light.y): return nil
-        case (.sampled(let grid, _)?, _): return try grid.texture(on: pair.output.device)
+        case (.sampled(let grid, _)?, _): return try pair.texture(of: grid, for: .guide, in: graph)
         case (.field(let field, _)?, _): return try laid(field, at: pair.stage.frame.context.time, over: pair, label: "Transition.Guide", into: &graph)
         case (_, let texture?): return texture
         default: throw .unmet(.requiredInput)
@@ -191,25 +203,12 @@ extension PictureTransition: RenderedTransition {
     }
 }
 
-private func pyramid(_ source: any MTLTexture, pixels: shading_color_pixel, footprint: Float, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: shading_color_pixel) {
-    let levels = Int(log2(min(max(1, footprint), Float(max(source.width, source.height)))).rounded(.up)) + 1
-    let needsFilterableFormat = !source.device.supports32BitFloatFiltering && [.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
-    let linearize = !pixels.filtersLinearly || needsFilterableFormat
-    switch (levels, linearize) {
-    case (...source.mipmapLevelCount, false): return (source, pixels)
-    default:
-        let format = linearize ? PixelContract.sdr.pixelFormat(for: .working) : source.pixelFormat
-        let pyramid = try MipPyramid(width: source.width, height: source.height, pixelFormat: format, levels: levels, in: &graph)
-        var scene = effect_transition_scene()
-        (scene.frame.source, scene.frame.taps) = (pixels, 1)
-        let passes = try pyramid.passes { base throws(RenderingError) in
-            switch (linearize, source.makeTextureView(pixelFormat: source.pixelFormat, textureType: .type2D, levels: 0..<1, slices: 0..<1)) {
-            case (true, _): EffectLibrary.pass("effect_transition_flat", textures: [base, source], buffers: [.value(scene)])
-            case (false, let first?): Pass.copy(from: first, to: base)
-            case (false, nil): throw .unavailable(.texture(width: source.width, height: source.height))
-            }
-        }
-        try EffectLibrary.encode(passes, into: &graph)
-        return (pyramid.texture, linearize ? shading_color_pixel() : pixels)
+private func filterable(_ source: any MTLTexture, pixels: shading_color_pixel, footprint: Float, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: shading_color_pixel) {
+    let levels = Int(log2(min(max(1, footprint), Float(source.extent.max()))).rounded(.up)) + 1
+    let (format, linear) = (source.pixelFormat.working(on: source.device), shading_color_pixel())
+    return switch (levels, pixels.filtersLinearly && source.pixelFormat.canFilter(on: source.device)) {
+    case (...source.mipmapLevelCount, true): (source, pixels)
+    case (_, true): (try graph.pyramid(of: source, levels: levels, pixelFormat: format), pixels)
+    case (_, false): (try graph.pyramid(of: source, levels: levels, pixelFormat: format, converting: (from: pixels, to: linear)), linear)
     }
 }

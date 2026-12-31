@@ -45,6 +45,7 @@ public struct FileDropZone<Content: View>: View {
     @State private var isTargeted = false
     @State private var isImporterPresented = false
     @State private var refusal: FieldValidation = .valid
+    @State private var attempt: UUID?
     @FocusState private var isFocused: Bool
 
     public init(policy: FileDropPolicy = FileDropPolicy(), isInteractive: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool, @ContentBuilder content: @escaping (_ isTargeted: Bool) -> Content)
@@ -62,35 +63,40 @@ public struct FileDropZone<Content: View>: View {
             }
         }.frame(maxWidth: .infinity).padding(metrics.contentPadding ?? theme.spacing.md)
         return Group {
-            switch isInteractive {
-            case true:
+            if isInteractive {
                 Button {
                     isImporterPresented = true
                 } label: {
                     content.contentShape(Rectangle())
-                }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().onKeyPress(.return) {
+                }.buttonStyle(.plain).onFieldKey([.return], phases: .down) { _ in
                     isImporterPresented = isEnabled
-                    return isEnabled ? .handled : .ignored
+                    return isEnabled
                 }
-            case false: content
+            } else {
+                content.focusable(isEnabled, interactions: .edit)
             }
-        }.surface(isTargeted ? .wash(.highlight) : .control(isInteractive: isInteractive), in: theme.surfaceShape(.card)).fileDropBorder(isTargeted: isTargeted, showsIdleBorder: true).fileDropTarget(
-            policy: policy, isTargeted: $isTargeted, onDrop: onDrop
-        ).focusVisibleRing(isFocused: isFocused, tier: .card).fileImporter(
-            isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple
-        ) { result in
+        }.focused($isFocused).focusEffectDisabled().pasteDestination(for: URL.self, action: receive) { urls in isEnabled ? urls.filter(\.isFileURL) : [] }.surface(
+            isTargeted ? .wash(.highlight) : .control(isInteractive: isInteractive), in: theme.surfaceShape(.card)
+        ).fileDropBorder(isTargeted: isTargeted, showsIdleBorder: true).modifier(FilePromiseDropModifier(policy: policy, isTargeted: $isTargeted, admit: admit, onDrop: onDrop)).focusVisibleRing(
+            isFocused: isFocused, tier: .card
+        ).fileImporter(isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple) { result in
             switch result {
-            case .success(let urls):
-                refusal = .valid
-                receive(urls)
-            case .failure(let error): refusal = .invalid(Text(verbatim: error.localizedDescription))
+            case .success(let urls): receive(urls)
+            case .failure(let error): admit()(error)
             }
-        }.pasteDestination(for: URL.self, action: receive).modifier(FieldCaption()).fieldValidation(refusal).onChange(of: isTargeted) { refusal = .valid }.onChange(of: isEnabled) { _, enabled in
-            isImporterPresented = enabled && isImporterPresented
-        }.motionAnimation(.micro, value: isTargeted)
+        }.modifier(FieldCaption()).fieldValidation(refusal).onChange(of: isEnabled) { isImporterPresented = isEnabled && isImporterPresented }.motionAnimation(.micro, value: isTargeted)
     }
 
-    private func receive(_ urls: [URL]) { _ = isEnabled && policy.deliver(urls, to: onDrop) }
+    private func admit() -> @MainActor (any Error) -> Void {
+        let id = UUID()
+        (attempt, refusal) = (id, .valid)
+        return { error in refusal = attempt == id ? refusal.merging(with: .invalid(Text(verbatim: error.localizedDescription))) : refusal }
+    }
+
+    private func receive(_ urls: [URL]) {
+        _ = admit()
+        _ = isEnabled && policy.deliver(urls, to: onDrop)
+    }
 }
 
 extension FileDropZone where Content == Never {
@@ -145,11 +151,14 @@ private struct FileDropBorderModifier: ViewModifier {
 private struct FileDropOverlayModifier: ViewModifier {
     let policy: FileDropPolicy
     let isEnabled: Bool
+    let onFailure: (@MainActor (any Error) -> Void)?
     let onDrop: @MainActor ([URL]) -> Bool
 
     @State private var isTargeted = false
 
-    func body(content: Content) -> some View { content.fileDropTarget(policy: policy, isEnabled: isEnabled, isTargeted: $isTargeted, onDrop: onDrop).fileDropBorder(isTargeted: isTargeted) }
+    func body(content: Content) -> some View {
+        content.fileDropTarget(policy: policy, isEnabled: isEnabled, isTargeted: $isTargeted, onFailure: onFailure, onDrop: onDrop).fileDropBorder(isTargeted: isTargeted)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -157,9 +166,9 @@ private struct FileDropOverlayModifier: ViewModifier {
 extension EnvironmentValues { @Entry public var fileDropZoneMetrics = FileDropZoneMetrics.standard }
 
 extension View {
-    public func fileDropZoneOverlay(policy: FileDropPolicy = FileDropPolicy(), isEnabled: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool) -> some View {
-        modifier(FileDropOverlayModifier(policy: policy, isEnabled: isEnabled, onDrop: onDrop))
-    }
+    public func fileDropZoneOverlay(
+        policy: FileDropPolicy = FileDropPolicy(), isEnabled: Bool = true, onFailure: (@MainActor (any Error) -> Void)? = nil, onDrop: @escaping @MainActor ([URL]) -> Bool
+    ) -> some View { modifier(FileDropOverlayModifier(policy: policy, isEnabled: isEnabled, onFailure: onFailure, onDrop: onDrop)) }
 
     fileprivate func fileDropBorder(isTargeted: Bool, showsIdleBorder: Bool = false) -> some View { modifier(FileDropBorderModifier(isTargeted: isTargeted, showsIdleBorder: showsIdleBorder)) }
 }

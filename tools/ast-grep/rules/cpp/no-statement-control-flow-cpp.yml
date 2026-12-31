@@ -70,12 +70,13 @@ utils:
         not:
             any:
                 - inside: { stopBy: end, kind: field_declaration }
+                - precedes: { regex: '^:' }
                 - all:
                       - follows: &quote { stopBy: { not: { any: [{ kind: identifier }, { regex: '^,$' }] } }, regex: '^"$' }
                       - precedes: *quote
         any:
-            - { kind: 'identifier, type_identifier, field_identifier, statement_identifier', regex: '^(?:if|switch|for|while|do)$' }
-            - { any: [{ pattern: if }, { pattern: switch }, { pattern: for }, { pattern: while }, { pattern: do }], inside: { kind: ERROR } }
+            - { kind: 'identifier, type_identifier, field_identifier, statement_identifier', regex: '^(?:if|for|while|do)$' }
+            - { any: [{ pattern: if }, { pattern: for }, { pattern: while }, { pattern: do }], inside: { kind: ERROR } }
 rule:
     pattern: $$STATEMENT
     any:

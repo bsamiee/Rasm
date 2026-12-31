@@ -24,10 +24,7 @@ internal import simd
     }
 
     @safe public struct Fog: Codable, Sendable {
-        private enum CodingKeys: String, CodingKey {
-            case held = "form"
-            case colors, glow, follows
-        }
+        private enum CodingKeys: CodingKey { case form, colors, glow, follows }
 
         fileprivate struct Bound: Sendable {
             let colors: UInt32
@@ -35,7 +32,7 @@ internal import simd
             let followed: SkyTextures.Followed?
         }
 
-        private var held: HeldRecord<effect_sky_fog>
+        private var stated: AuthoredRecord
 
         public var colors: FieldPicture
         public var glow: FieldPicture? = nil
@@ -43,7 +40,7 @@ internal import simd
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            unsafe held = try fields.decode(forKey: .held)
+            stated = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .form), as: effect_sky_fog.self)
             colors = try fields.decode(forKey: .colors)
             glow = try fields.decode(forKey: .glow, default: glow)
             follows = try fields.decode(forKey: .follows, default: follows)
@@ -51,18 +48,18 @@ internal import simd
 
         public func encode(to encoder: any Encoder) throws(any Error) {
             var fields = encoder.container(keyedBy: CodingKeys.self)
-            try unsafe fields.encode(held, forKey: .held)
+            try fields.encode(stated, forKey: .form)
             try fields.encode(colors, forKey: .colors)
             try fields.encode(glow, forKey: .glow)
             try fields.encode(follows, forKey: .follows)
         }
 
         @safe public var form: effect_sky_fog {
-            get { unsafe held.record }
-            set { unsafe held.record = newValue }
+            get { unsafe stated.stated() }
+            set { stated = unsafe AuthoredRecord(newValue) }
         }
 
-        @safe public init(_ form: effect_sky_fog, in colors: FieldPicture, glow: FieldPicture? = nil) { unsafe (held, self.colors, self.glow) = (HeldRecord(form), colors, glow) }
+        @safe public init(_ form: effect_sky_fog, in colors: FieldPicture, glow: FieldPicture? = nil) { unsafe (stated, self.colors, self.glow) = (AuthoredRecord(form), colors, glow) }
 
         public init(
             in colors: FieldPicture, visibility: Float = 300, from start: Float = 10, to end: Float = .infinity, height: Float = .infinity, thickness: Float = 100,
@@ -72,11 +69,11 @@ internal import simd
             unsafe (fog.paint.extinction, fog.paint.absorbed) = (.init(x: -1, y: -1, z: -1), 1)
             unsafe (fog.paint.forward, fog.paint.lean, fog.toward) = (sunGlow, lean, .init(simd_normalize(sun)))
             unsafe (fog.extinction, fog.height, fog.thickness, fog.profile) = (log(20) / visibility, height, thickness, profile)
-            unsafe (fog.start, fog.cutoff, fog.samples) = (start, end.isFinite ? end : 0, UInt32(clamping: samples))
+            unsafe (fog.start, fog.cutoff, fog.samples) = (start, end.isFinite ? end : 0, UInt32(samples))
             self.init(fog, in: colors)
         }
 
-        fileprivate var refusals: [RenderingError.Refusal] { unsafe held.record.refusals }
+        fileprivate var refusals: [RenderingError.Refusal] { stated.refusals }
 
         fileprivate func bound(at time: Double, among textures: inout SkyTextures) throws(RenderingError) -> Bound {
             let named = (colors: try textures.number(of: colors), glow: try glow.map { glow throws(RenderingError) in try textures.number(of: glow) } ?? 0)
@@ -85,7 +82,7 @@ internal import simd
         }
 
         @unsafe fileprivate func record(_ bound: Bound, in arena: RecordArena) -> effect_sky_fog {
-            var record = unsafe held.record
+            var record = form
             unsafe (record.colors, record.glow, record.pictures) = (bound.colors, bound.glow, bound.followed?.first ?? 0)
             unsafe record.fields = bound.followed.map { followed in unsafe UnsafeRawPointer(arena.copy(followed.record.chain)) }
             return unsafe record.held
@@ -117,6 +114,11 @@ internal import simd
         return EffectDriver(above + fogs.compactMap { fog in fog.follows?.field.drivers })
     }
 
+    private var readsContent: Bool {
+        let followed = fogs.contains { fog in fog.follows?.field.readsContent == true }
+        return scene.readsContent || painted.readsContent || followed || clouds?.readsContent == true || aurora?.readsContent == true
+    }
+
     public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
         var turned = night ?? Night()
         let stated = withUnsafePointer(to: place) { place in withUnsafeMutablePointer(to: &turned.form) { form in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }) } }
@@ -129,7 +131,21 @@ internal import simd
         let above: [[RenderingError.Refusal]] = [
             air.refusals, bodies.flatMap(\.form.refusals), towns.flatMap(\.refusals), night?.form.refusals ?? [], aurora?.refusals(in: frame) ?? [], fogs.flatMap(\.refusals), clouds?.refusals ?? []
         ]
-        return Array((stated + above).joined())
+        return excess + (stated + above).joined()
+    }
+
+    private var excess: [RenderingError.Refusal] {
+        let counts: [(value: Int, most: Int, name: String)] = [
+            (bodies.count, Int(effect_sky_most_bodies), "bodies"), (towns.count, Int(effect_sky_most_towns), "towns"), (fogs.count, Int(effect_sky_most_fogs), "fogs"),
+            (night?.stars.count ?? 0, Int(effect_sky_most_stars), "stars")
+        ]
+        return counts.compactMap { count in RenderingError.Refusal.count(count.value, within: 0...count.most, at: count.name) }
+    }
+
+    private func requireScene() throws(RenderingError) {
+        let steps = unsafe effect_sky_scene.refusals(of: Double(samples), at: \.samples)
+        try RenderingError.require(none: excess + effect_sky_air.refusals(of: Double(air.count), at: \.count) + steps)
+        try clouds?.admit()
     }
 
     // --- [PASSES]
@@ -137,9 +153,7 @@ internal import simd
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let given: [effect_sky_role: Bool] = [.scene: true, .depth: scene.depth != nil, .aurora: aurora != nil]
         let view = try scene.views(of: frame.pixels, in: frame).seen
-        let clouded: [FieldPicture] = clouds?.textures ?? []
-        let isBounded = !scene.readsContent && !(painted + clouded).contains { picture in picture.source == .content }
-        return try isBounded ? plan(seen: view, at: frame.context.time, size: frame.pixels, reading: .expected(given.filter { _, isRead in isRead }.keys)) { _, _ in .expected }.reach : .whole
+        return try readsContent ? .whole : plan(seen: view, at: frame.context.time, size: frame.pixels, reading: .expected(where: given)) { _, _ in .expected }.reach
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -156,11 +170,12 @@ internal import simd
             }
             let seen = try scene.pictures(over: textures, in: frame, into: &graph)
             let cover = try graph.texture(laying: cover?.holding(.data), over: textures, in: frame)
-            let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
+            let given: [effect_sky_role: Pass.Plan.Resource?] = .pictures([.scene: light, .depth: seen.depth, .aurora: curtains])
             let drawn = with { sky in sky.cover = cover.map { cover in .texture(cover) } }
-            let stream = try textures.session.resources(of: Self.self, for: .init(target.width, target.height), in: graph) { _ in TimedStream() }
-            let interval = stream.interval(to: frame.context.time, in: &graph)
-            let plan = try drawn.plan(seen: view, at: frame.context.time, after: interval, reading: given, writing: [.picture: .texture(target)], following: frame.held == nil ? stream.stream : nil) {
+            let stream =
+                try frame.held == nil
+                ? textures.session.resources(of: Self.self, for: .init(target.width, target.height), in: graph) { _ in TimedStream() }.proposed(at: frame.context.time, in: &graph) : nil
+            let plan = try drawn.plan(seen: view, at: frame.context.time, after: stream?.interval ?? 0, reading: given, writing: [.picture: .texture(target)], following: stream?.stream) {
                 picture, _ throws(RenderingError) in .texture(try graph.opened(picture, over: textures, in: frame))
             }
             try graph.encode(plan)
@@ -172,6 +187,7 @@ internal import simd
         writing: [effect_sky_role: Pass.Plan.Resource] = [:], making: Set<effect_sky_role> = [], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
+        try requireScene()
         let map = writing[.radiance] != nil || making.contains(.radiance)
         let picture = !map || writing[.picture] != nil || writing[.sky] != nil || !making.isDisjoint(with: [.picture, .sky])
         try RenderingError.require(aurora == nil || (!picture || given[.aurora, default: nil] != nil) && (!map || given[.curtains, default: nil] != nil), .requiredInput)
@@ -180,7 +196,7 @@ internal import simd
         var named = try SkyTextures(bound: clouds?.textures ?? [])
         let above = try clouds?.decks.map { deck throws(RenderingError) in try unsafe named.followed(deck.form, deck.members, at: time) }
         let veils = try fogs.map { fog throws(RenderingError) in try fog.bound(at: time, among: &named) }
-        let faces = try bodies.prefix(picture ? Int(effect_sky_most_bodies) : 0).map { body throws(RenderingError) in try held(body.face) }
+        let faces = try (picture ? bodies : []).map { body throws(RenderingError) in try held(body.face) }
         let rows: [effect_sky_role: [Pass.Plan.Resource?]] = [.faces: faces, .cloud_textures: try named.bound.map { picture throws(RenderingError) in try held(picture) }]
         let numbered = rows.flatMap { first, pictures in
             pictures.enumerated().compactMap { index, picture -> (effect_sky_role, Pass.Plan.Resource?)? in effect_sky_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, picture) } }
@@ -195,7 +211,7 @@ internal import simd
         ]
         let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
         let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
-        return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
+        return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: EffectLibrary.planLibrary) { [self] request, storage, bytes, refusal in
             withScene(seen: view, at: time, after: interval, under: above, through: veils, shadedBy: cast?.record, encoding: encoding, most: most) { scene in
                 unsafe effect_sky_plan(scene, request, storage, bytes, refusal)
             }
@@ -205,6 +221,7 @@ internal import simd
     public func lighting(
         seen view: shading_camera_view, at time: Double = 0, side: Int = 512, using renderer: Renderer
     ) async throws(RenderingError) -> (radiance: any MTLTexture, lamps: [shading_light]) {
+        try requireScene()
         try RenderingError.require(side > 0 && side.nonzeroBitCount == 1, .parameters)
         func texture(_ format: MTLPixelFormat, levels: Bool) throws(RenderingError) -> any MTLTexture {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: side, height: side, mipmapped: levels)
@@ -218,22 +235,28 @@ internal import simd
             return (light, try sky.plan(seen: view, at: time, writing: [.sphere: .texture(light)]))
         }
         let radiance = try texture(.rgba32Float, levels: true)
-        let count = min(bodies.count, Int(effect_sky_most_bodies))
+        let count = bodies.count
         let lights = try count > 0 ? renderer.device.buffer(of: shading_light.self, count: count, options: .storageModeShared) : nil
         var outputs: [effect_sky_role: Pass.Plan.Resource] = [.radiance: .texture(radiance)]
         outputs[.lights] = lights.map { .buffer($0) }
         let sky = try plan(seen: view, at: time, reading: [.curtains: curtains.map { .texture($0.0) }], writing: outputs)
         _ = try await renderer.run([curtains.map { Pass.plan($0.1) }, .plan(sky)].compactMap(\.self))
-        let lamps = lights.map { buffer in (0..<count).map { index in unsafe buffer.contents().load(fromByteOffset: index * MemoryLayout<shading_light>.stride, as: shading_light.self) } }
+        let lamps = lights.map { buffer in unsafe Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: shading_light.self), count: count)) }
         return (radiance, lamps ?? [])
     }
 
-    public func lamps(seen view: shading_camera_view) -> [shading_light] {
-        withScene(seen: view, at: 0, after: 0, under: nil, through: [], shadedBy: nil, encoding: shading_color_encoding(), most: .infinity) { scene in
-            unsafe Array(unsafeUninitializedCapacity: Int(effect_sky_most_bodies)) { lights, count in
-                count = unsafe lights.baseAddress.map { lights in unsafe Int(effect_sky_lights_read(scene, lights)) } ?? 0
+    public func lamps(seen view: shading_camera_view) throws(RenderingError) -> [shading_light] {
+        try requireScene()
+        let expected = bodies.count
+        let lamps: [shading_light] = withScene(seen: view, at: 0, after: 0, under: nil, through: [], shadedBy: nil, encoding: shading_color_encoding(), most: .infinity) { scene in
+            unsafe Array(unsafeUninitializedCapacity: expected) { lights, count in
+                let capacity = lights.count
+                let written = unsafe Int(effect_sky_lights_read(scene, lights.baseAddress, capacity))
+                count = written == expected ? expected : 0
             }
         }
+        try RenderingError.require(lamps.count == expected, .parameters)
+        return lamps
     }
 
     @safe private func withScene<Answer>(
@@ -242,27 +265,17 @@ internal import simd
     ) -> Answer {
         var scene = unsafe effect_sky_scene()
         unsafe (scene.air, scene.view, scene.encoding, scene.time) = (air, view, encoding, Float(time))
-        unsafe (scene.count, scene.town_count) = (Self.lay(bodies.map(\.form), in: &scene.bodies), Self.lay(towns, in: &scene.towns))
-        unsafe (scene.discs, scene.samples, scene.exposure, scene.most) = (showsBodies ? 1 : 0, UInt32(clamping: samples), exposure, most)
+        unsafe (scene.count, scene.town_count) = (bodies.map(\.form).laid(in: &scene.bodies), towns.laid(in: &scene.towns))
+        unsafe (scene.discs, scene.samples, scene.exposure, scene.most) = (showsBodies ? 1 : 0, UInt32(samples), exposure, most)
         var stars = night?.form ?? effect_sky_night()
-        (stars.count, stars.time) = (UInt32(clamping: night?.stars.count ?? 0), Float(time))
+        (stars.count, stars.time) = (UInt32(night?.stars.count ?? 0), Float(time))
         let arena = RecordArena()
         let painted = unsafe zip(fogs, veils).map { fog, bound in unsafe fog.record(bound, in: arena) }
         let drawing = unsafe above.flatMap { rows in unsafe clouds.map { clouds in unsafe clouds.record(rows, at: time, after: interval, in: arena) } }
         unsafe scene.shade = UnsafePointer(arena.list(cast))
         unsafe scene.clouds = UnsafePointer(arena.list(drawing))
         unsafe scene.night = UnsafePointer(arena.list(night.map { _ in stars.held }))
-        unsafe (scene.fogs, scene.fog_count) = (UnsafePointer(arena.list(painted)), UInt32(clamping: painted.count))
+        unsafe (scene.fogs, scene.fog_count) = (UnsafePointer(arena.list(painted)), UInt32(painted.count))
         return withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scene.held, read) }
-    }
-
-    private static func lay<Row: BitwiseCopyable, Rows>(_ rows: [Row], in held: inout Rows) -> UInt32 {
-        withUnsafeMutableBytes(of: &held) { held in
-            rows.withUnsafeBytes { rows in
-                let laid = unsafe UnsafeRawBufferPointer(rebasing: rows.prefix(held.count))
-                unsafe held.copyMemory(from: laid)
-                return UInt32(clamping: laid.count / MemoryLayout<Row>.stride)
-            }
-        }
     }
 }

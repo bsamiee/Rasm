@@ -124,6 +124,7 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Charts.Metal/Rasm.Skia.Charts.Metal.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>

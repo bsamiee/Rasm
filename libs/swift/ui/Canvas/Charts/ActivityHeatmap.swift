@@ -1,3 +1,4 @@
+internal import Accessibility
 internal import Algorithms
 internal import Charts
 internal import Color
@@ -25,8 +26,10 @@ struct ActivityCalendar: Equatable, Sendable {
 
     let calendar: Calendar
     let dates: Range<Date>
+    let lastDay: Date
     let weekCount: Int
     let entries: OrderedDictionary<Date, ActivityDay>
+    private let active: [Int]
     private let firstWeek: DateInterval
 
     init?(_ input: Input) {
@@ -41,9 +44,11 @@ struct ActivityCalendar: Equatable, Sendable {
             let held = known.filter { start, _ in dates.contains(start) }.sorted { lhs, rhs in lhs.0 < rhs.0 }
             self.calendar = calendar
             self.dates = dates
+            lastDay = days[1].start
             firstWeek = weeks[0]
             weekCount = 1 + max(0, calendar.dateComponents([.weekOfYear], from: weeks[0].start, to: weeks[1].start + weeks[1].duration / 2).weekOfYear ?? 0)
             entries = OrderedDictionary(held) { _, latest in latest }
+            active = entries.values.lazy.map(\.count).filter { count in count > 0 }.sorted()
         default: return nil
         }
     }
@@ -55,8 +60,7 @@ struct ActivityCalendar: Equatable, Sendable {
 
     func days(inWeek index: Int) -> [Date] {
         let middle = (0..<weekCount).contains(index) ? calendar.date(byAdding: .weekOfYear, value: index, to: firstWeek.start + firstWeek.duration / 2) : nil
-        let week = middle.flatMap { middle in calendar.dateInterval(of: .weekOfYear, for: middle) }.map { week in (week.start..<week.end).clamped(to: dates) }
-        return week.map { week in week.isEmpty ? [] : [week.lowerBound] + calendar.dates(byAdding: .day, startingAt: week.lowerBound, in: week) } ?? []
+        return middle.map { calendar.days(inWeekContaining: $0).filter(dates.contains) } ?? []
     }
 
     func week(of date: Date) -> Int? {
@@ -69,8 +73,7 @@ struct ActivityCalendar: Equatable, Sendable {
     func moved(_ date: Date, byDays days: Int) -> Date? { calendar.date(byAdding: .day, value: days, to: date).flatMap { date in dates.contains(date) ? calendar.startOfDay(for: date) : nil } }
 
     func levels(steps: Int, thresholds: [Int]?) -> (Int) -> Int {
-        let active = entries.values.lazy.map(\.count).filter { count in count > 0 }.sorted()
-        let quantiles = active.isEmpty ? [] : (1..<max(1, steps - 1)).map { step in active[step * active.count / (steps - 1)] }
+        let quantiles = active.isEmpty || thresholds != nil ? [] : (1..<max(1, steps - 1)).map { step in active[step * active.count / (steps - 1)] }
         let limits = thresholds?.sorted() ?? quantiles
         return { count in count > 0 ? min(steps - 1, 1 + limits.partitioningIndex { limit in limit > count }) : 0 }
     }
@@ -78,42 +81,63 @@ struct ActivityCalendar: Equatable, Sendable {
 
 private struct ActivityCell {
     let week: Int
-    let ratio: Double
     let weekday: Int
     let color: SwiftUI.Color
     let date: Date
     let readings: ActivityReadings
 
-    var start: Double { Double(week) + (1 - ratio) / 2 }
-    var end: Double { Double(week) + (1 + ratio) / 2 }
+    var start: Double { readings.span(of: week).lowerBound }
+    var end: Double { readings.span(of: week).upperBound }
+    var isHidden: Bool { readings.exposed(week) == nil }
     var label: String { readings.label(of: date) }
     var value: String { readings.value(of: date) }
 }
 
-private struct ActivityReadings: ChartReadings {
+struct ActivityReadings: ChartReadings {
     let model: ActivityCalendar
     let locale: Locale
+    var ratio = 1.0
+    var window = -Double.infinity...Double.infinity
+
+    func span(of week: Int) -> ClosedRange<Double> { Double(week) + (1 - ratio) / 2...Double(week) + (1 + ratio) / 2 }
+
+    func exposed(_ week: Int) -> ClosedRange<Double>? {
+        let shown = span(of: week).clamped(to: window)
+        return shown.lowerBound < shown.upperBound ? shown : nil
+    }
 
     var axes: Axis.Set { [.horizontal, .vertical] }
-    var positions: [Date] { [model.dates.lowerBound, model.calendar.startOfDay(for: model.dates.upperBound - 1)] }
+    var positions: [Date] { model.dates.lowerBound == model.lastDay ? [model.lastDay] : [model.dates.lowerBound, model.lastDay] }
 
-    func position(at point: CGPoint, in proxy: ChartProxy) -> Date? { proxy.value(at: point, as: (Double, Int).self).flatMap { week, weekday in model.date(week: week, weekday: weekday) } }
+    func position(at point: CGPoint, in proxy: ChartProxy) -> Date? {
+        proxy.value(at: point, as: (Double, Int).self).flatMap { week, weekday in
+            let row = proxy.positionRange(forY: weekday).map { row in abs(2 * point.y - row.lowerBound - row.upperBound) <= CGFloat(ratio) * (row.upperBound - row.lowerBound) }
+            return model.date(week: week, weekday: weekday).flatMap { date in row == true && exposed(Int(week))?.contains(week) == true ? date : nil }
+        }
+    }
 
-    func coordinate(of position: Date, in proxy: ChartProxy) -> CGFloat? { model.week(of: position).flatMap { week in proxy.position(forX: Double(week) + 0.5) } }
+    func coordinate(of position: Date, in proxy: ChartProxy) -> CGFloat? { model.week(of: position).flatMap(exposed).flatMap { shown in proxy.position(forX: shown.midpoint) } }
+
+    func marks(of position: Date, in proxy: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)] {
+        proxy.position(forY: model.calendar.component(.weekday, from: position)).map { row in [(row, AnyShapeStyle(.foreground))] } ?? []
+    }
 
     func reading(of position: Date, in _: Locale) -> ChartReading? {
         model.dates.contains(position) ? ChartReading(heading: label(of: position), entries: [ChartReading.Entry(text: value(of: position))]) : nil
     }
 
     func neighbor(of position: Date, toward direction: MoveCommandDirection) -> Date? {
-        switch direction {
+        func beside(_ weeks: Int) -> Date? { model.week(of: position).flatMap { week in model.date(week: Double(week + weeks), weekday: model.calendar.component(.weekday, from: position)) } }
+        return switch direction {
         case .up: model.moved(position, byDays: -1)
         case .down: model.moved(position, byDays: 1)
-        case .left: model.moved(position, byDays: -7)
-        case .right: model.moved(position, byDays: 7)
+        case .left: beside(-1)
+        case .right: beside(1)
         @unknown default: nil
         }
     }
+
+    func adjacent(to position: Date, direction: AccessibilityAdjustmentDirection) -> Date? { model.moved(position, byDays: direction == .increment ? 1 : -1) }
 
     func label(of date: Date) -> String {
         model.entries[date]?.label?.resolved(in: locale) ?? date.formatted(Date.FormatStyle(locale: locale, calendar: model.calendar, timeZone: model.calendar.timeZone).month().day().year())
@@ -122,30 +146,22 @@ private struct ActivityReadings: ChartReadings {
     func value(of date: Date) -> String { model.entries[date]?.count.formatted(.number.locale(locale)) ?? LocalizedStringResource("No Activity", bundle: .module).resolved(in: locale) }
 }
 
-public struct ActivityHeatmap: View {
-    @Environment(\.chartDescription) private var description
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.locale) private var locale
-    @Environment(\.zonedCalendar) private var environmentCalendar
-    @State private var model: (input: ActivityCalendar.Input, calendar: ActivityCalendar?)?
-    @State private var pinned: Date?
-    @State private var scrollWeek = 0.0
+@MemberwiseInit(.public) public struct ActivityHeatmap: View {
+    @Init(.ignore) @Environment(\.chartDescription) private var description
+    @Init(.ignore) @Environment(\.chartStyle.heatmap.fillRatio) private var fillRatio
+    @Init(.ignore) @Environment(\.layoutDirection) private var layoutDirection
+    @Init(.ignore) @Environment(\.locale) private var locale
+    @Init(.ignore) @Environment(\.displayedCalendar) private var environmentCalendar
+    @Init(.ignore) @State private var model: (input: ActivityCalendar.Input, calendar: ActivityCalendar?)? = nil
+    @Init(.ignore) @State private var pinned: Date? = nil
+    @Init(.ignore) @State private var scrollWeek = 0.0
 
-    private let days: [ActivityDay]
-    private let range: ClosedRange<Date>
-    private let calendar: Calendar?
-    private let colors: [SwiftUI.Color]
-    private let selection: Binding<Date?>?
-    private let scroll: Binding<Double>?
-
-    public init(_ days: [ActivityDay], range: ClosedRange<Date>, calendar: Calendar? = nil, colors: [SwiftUI.Color] = [], selection: Binding<Date?>? = nil, scroll: Binding<Double>? = nil) {
-        self.days = days
-        self.range = range
-        self.calendar = calendar
-        self.colors = colors
-        self.selection = selection
-        self.scroll = scroll
-    }
+    @Init(.public, label: "_") private let days: [ActivityDay]
+    @Init(.public) private let range: ClosedRange<Date>
+    @Init(.public, default: nil) private let calendar: Calendar?
+    @Init(.public, default: []) private let colors: [SwiftUI.Color]
+    @Init(.public, default: nil) private let selection: Binding<Date?>?
+    @Init(.public, default: nil) private let scroll: Binding<Double>?
 
     private var title: LocalizedStringResource { description?.title ?? LocalizedStringResource("Activity Heatmap", bundle: .module) }
 
@@ -154,7 +170,7 @@ public struct ActivityHeatmap: View {
         let calendar = model.flatMap { model -> ActivityCalendar?? in model.input == input ? .some(model.calendar) : nil } ?? ActivityCalendar(input)
         Group {
             switch calendar {
-            case let calendar?: heatmap(ActivityReadings(model: calendar, locale: calendar.calendar.locale ?? locale))
+            case let calendar?: heatmap(ActivityReadings(model: calendar, locale: calendar.calendar.locale ?? locale, ratio: min(1, max(0, fillRatio))))
             case nil: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "calendar")
             }
         }.onChange(of: input, initial: true) { model = (input, calendar) }
@@ -182,20 +198,21 @@ public struct ActivityHeatmap: View {
         let highest = model.entries.max { lhs, rhs in lhs.value.count < rhs.value.count }
         let summary = highest.map { date, day in LocalizedStringResource("Most on \(readings.label(of: date)): \(day.count.formatted(.number.locale(locale)))", bundle: .module) }
         return ChartSpeech(
-            title: title.resolved(in: locale), summary: (description?.summary ?? summary)?.resolved(in: locale),
-            axisTitles: (LocalizedStringResource("Date", bundle: .module).resolved(in: locale), count), valueRange: 0...Double(max(1, highest?.value.count ?? 1)),
-            valueText: { [locale] value in value.formatted(.number.locale(locale)) }, layoutDirection: layoutDirection,
-            content: {
+            title: title.resolved(in: locale), valueTitle: count, valueRange: 0...Double(max(1, highest?.value.count ?? 1)), valueText: { [locale] value in value.formatted(.number.locale(locale)) },
+            layoutDirection: layoutDirection,
+            content: { [locale, description] in
                 let start = model.dates.lowerBound
-                let points = model.entries.map { date, day -> (x: ChartSpeech.Place, y: Double?) in (.number(date.timeIntervalSince(start)), Double(day.count)) }
-                let axis: ChartSpeech.Axis = .numeric(range: 0...model.dates.upperBound.timeIntervalSince(start)) { offset in readings.label(of: model.calendar.startOfDay(for: start + offset)) }
-                return (axis, [ChartSpeech.Series(name: count, isContinuous: false, points: points)])
+                let points = model.entries.map { date, day in AXDataPoint(x: date.timeIntervalSince(start), y: Double(day.count)) }
+                let axis = ChartSpeech.numbers(LocalizedStringResource("Date", bundle: .module).resolved(in: locale), over: 0...model.lastDay.timeIntervalSince(start)) { offset in
+                    readings.label(of: model.calendar.startOfDay(for: start + offset))
+                }
+                return (axis, [AXDataSeriesDescriptor(name: count, isContinuous: false, dataPoints: points)], (description?.summary ?? summary)?.resolved(in: locale))
             })
     }
 }
 
 private struct ActivityViewport: View {
-    @Environment(\.chartStyle.heatmap.cellSize) private var cellSize
+    @Environment(\.chartStyle.heatmap) private var heatmap
     @Environment(\.theme) private var theme
     @State private var capacity = 1
 
@@ -209,29 +226,37 @@ private struct ActivityViewport: View {
     private var left: Double { min(max(0, scroll.isFinite ? scroll : 0), Double(weekCount - visibleCount)) }
 
     var body: some View {
-        let first = Int(left)
-        let weekWidth = max(theme.spacing.sm, cellSize * CGFloat(theme.typography.scale?.rawValue ?? 1))
-        ActivityMarks(readings: readings, colors: colors, weeks: max(0, first - 1)...min(weekCount - 1, first + visibleCount)).chartScrollableAxes(weekCount > visibleCount ? .horizontal : [])
-            .chartXVisibleDomain(length: Double(visibleCount)).chartScrollPosition(x: Binding(get: { left }, set: { week in scroll = week })).chartOverlay { proxy in
-                GeometryReader { geometry in
-                    let width = ChartPlotFrames(proxy, in: geometry)?.container.width ?? 0
-                    Color.clear.onChange(of: width, initial: true) { capacity = max(1, Int(exactly: (width / weekWidth).rounded(.down)) ?? 1) }
-                }.allowsHitTesting(false).accessibilityHidden(true)
-            }.chartInspection(readings, selection: selected).onChange(of: selected.wrappedValue) { _, date in reveal(date) }
+        let weekWidth = max(theme.spacing.sm, heatmap.cellSize * CGFloat(theme.typography.scale?.rawValue ?? 1))
+        let window = left...left + Double(visibleCount)
+        let readings = ActivityReadings(model: readings.model, locale: readings.locale, ratio: readings.ratio, window: window)
+        let shown = max(0, Int(left) - 1)...min(weekCount - 1, Int(window.upperBound.rounded(.up)))
+        ActivityMarks(readings: readings, colors: colors, weeks: shown).chartScrollableAxes(weekCount > visibleCount ? .horizontal : []).chartXVisibleDomain(length: Double(visibleCount))
+            .chartScrollPosition(x: Binding(get: { left }, set: { week in scroll = week })).chartInspection(
+                readings, selection: selected,
+                drawing: { _, frames in
+                    let measured = frames.flatMap { frames in Int(exactly: (frames.container.width / weekWidth).rounded(.down)) } ?? 1
+                    SwiftUI.Color.clear.onChange(of: measured, initial: true) { capacity = max(1, measured) }
+                }
+            ).accessibilityScrollStatus(status(of: readings), isEnabled: weekCount > visibleCount).onChange(of: selected.wrappedValue) { _, date in reveal(date) }.onChange(
+                of: visibleCount, initial: true
+            ) { reveal(selected.wrappedValue) }
+    }
+
+    private func status(of readings: ActivityReadings) -> Text {
+        let weeks = (Int(left)...min(weekCount - 1, Int(left) + visibleCount)).filter { week in readings.exposed(week) != nil }
+        let days = [weeks.first, weeks.last].compactMap(\.self).flatMap(readings.model.days(inWeek:)).map(readings.label(of:))
+        return Text(LocalizedStringResource("\(days.first ?? "")–\(days.last ?? "")", bundle: .module))
     }
 
     private func reveal(_ date: Date?) {
-        switch date.flatMap(readings.model.week(of:)).map(Double.init) {
-        case let week? where !(left..<left + Double(visibleCount)).contains(week): scroll = min(week, Double(weekCount - visibleCount))
-        case .some, nil: ()
-        }
+        let week = date.flatMap(readings.model.week(of:)).map(Double.init)
+        scroll = week.map { week in min(max(left, week + 1 - Double(visibleCount)), week) } ?? scroll
     }
 }
 
 private struct ActivityMarks: View {
     @Environment(\.chartStyle) private var chartStyle
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.resolvedPalette) private var palette
     @Environment(\.theme) private var theme
 
     let readings: ActivityReadings
@@ -241,7 +266,6 @@ private struct ActivityMarks: View {
     private var model: ActivityCalendar { readings.model }
 
     private var ramp: [SwiftUI.Color] {
-        let palette = theme.colors.resolved(for: colorScheme, contrast: contrast)
         let mixed = chartStyle.heatmap.usableStops.map { stop in palette[.surface].mixed(with: palette[.accent], ratio: stop, in: .oklab).swiftUIColor }
         return colors.isEmpty ? mixed : colors
     }
@@ -253,7 +277,7 @@ private struct ActivityMarks: View {
         axes(
             Chart {
                 RectanglePlot(cells(ramp: ramp), xStart: .value(week, \.start), xEnd: .value(week, \.end), y: .value(weekday, \.weekday), height: .ratio(CGFloat(chartStyle.heatmap.fillRatio)))
-                    .foregroundStyle(\.color).accessibilityLabel(\.label).accessibilityValue(\.value)
+                    .foregroundStyle(\.color).accessibilityLabel(\.label).accessibilityValue(\.value).accessibilityHidden(\.isHidden)
             }.chartXScale(domain: 0...Double(model.weekCount), range: .plotDimension(padding: 0), type: .linear).chartYScale(domain: Array(model.weekdays.reversed()), type: .category)
         ).chartLegend(position: .bottom, alignment: .trailing) { chartStyle.legend == .hidden ? nil : legend(ramp) }.background(theme.colors.canvas)
     }
@@ -262,9 +286,7 @@ private struct ActivityMarks: View {
         let level = model.levels(steps: ramp.count, thresholds: chartStyle.heatmap.thresholds)
         return weeks.flatMap { week in
             model.days(inWeek: week).map { date in
-                ActivityCell(
-                    week: week, ratio: chartStyle.heatmap.fillRatio, weekday: model.calendar.component(.weekday, from: date), color: ramp[level(model.entries[date]?.count ?? 0)], date: date,
-                    readings: readings)
+                ActivityCell(week: week, weekday: model.calendar.component(.weekday, from: date), color: ramp[level(model.entries[date]?.count ?? 0)], date: date, readings: readings)
             }
         }
     }

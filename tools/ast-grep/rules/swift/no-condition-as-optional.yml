@@ -1,0 +1,12 @@
+language: swift
+severity: error
+utils:
+    certain: { any: [{ kind: self_expression }, { kind: tuple_expression, regex: '^\(\s*\)$' }] }
+rule:
+    kind: ternary_expression
+    any:
+        - all: [{ has: { field: if_true, matches: certain } }, { has: { field: if_false, kind: nil_literal } }]
+        - all: [{ has: { field: if_true, kind: nil_literal } }, { has: { field: if_false, matches: certain } }]
+    has: { field: condition, pattern: $CONDITION }
+    inside: { kind: tuple_expression, inside: { kind: navigation_expression, field: target } }
+message: '`$CONDITION` decides whether this member runs, and the `nil` is made to carry it. Give the condition to the operation that owns the state, or return the work from the transition that decides it. Select a value with a ternary'

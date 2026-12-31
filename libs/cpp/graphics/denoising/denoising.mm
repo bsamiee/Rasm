@@ -514,12 +514,15 @@ private:
     auto encode(const denoising_request& request, Layout& layout) -> std::expected<void, Failure> {
         const auto ready = layout.passes | std::views::join;
         const auto span = 1.0 / static_cast<double>(std::ranges::distance(ready));
-        const bool waited = followed(request);
         const auto perform = [&](const auto& entry) {
             const auto& [index, filter] = entry;
-            Progress progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span};
-            filter.setProgressMonitorFunction(waited ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, waited ? &progress : nullptr);
-            waited ? filter.execute() : filter.executeAsync();
+            const auto follow = [&] {
+                Progress progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span};
+                filter.setProgressMonitorFunction(advanced, &progress);
+                filter.execute();
+                filter.setProgressMonitorFunction(nullptr, nullptr);
+            };
+            followed(request) ? follow() : filter.executeAsync();
             return answered(device_);
         };
         return copy(layout.entering | std::views::join).and_then([&] { return each(std::views::enumerate(ready), perform); }).and_then([&] {

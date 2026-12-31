@@ -193,5 +193,6 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
     internal SemanticModel Model(SyntaxTree tree)
         => _facts.Models.GetOrAdd(tree, source => Compilation.GetSemanticModel(source));
 
-    internal IOperation? Operation(SyntaxNode node, CancellationToken token) => Model(node.SyntaxTree).GetOperation(node, token);
+    internal IOperation? Operation(SyntaxNode node, CancellationToken token)
+        => Compilation.ContainsSyntaxTree(node.SyntaxTree) ? Model(node.SyntaxTree).GetOperation(node, token) : null;
 }

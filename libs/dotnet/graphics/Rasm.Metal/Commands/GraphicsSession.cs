@@ -61,14 +61,12 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
         Fin<HashMap<uint, IMTLResource>> Encode(graphics_session* session, graphics_shaders* shaders, graphics_stream* frames) {
             using PinnedMemory pins = new();
-            Seq<PlannedResource> resources = read + written;
-            graphics_resource[] roles = new graphics_resource[resources.Map(static resource => (int)resource.Role + 1).Max(0)];
-            Option<IMTLResource>[] given = new Option<IMTLResource>[roles.Length];
-            foreach (PlannedResource resource in resources)
-                ignore(resource.Object.Iter(held => {
-                    given[resource.Role] = resource.Object;
-                    roles[resource.Role] = new() { @object = (void*)(nint)held.Handle, offset = resource.Offset, version = resource.Version };
-                }));
+            Seq<PlannedResource> resources = written + read;
+            Option<PlannedResource>[] given = [.. toSeq(Range(0, resources.Map(static resource => (int)resource.Role + 1).Max(0)))
+                .Map(role => resources.Find(resource => resource.Role == role && resource.Object.IsSome))];
+            graphics_resource[] roles = [.. given.Select(static held => held.Bind(static resource => resource.Object.Map(known => new graphics_resource {
+                @object = (void*)(nint)known.Handle, offset = resource.Offset, version = resource.Version,
+            })).IfNone(default(graphics_resource)))];
             graphics_operation stated = new() {
                 planner = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)operation.Planner,
                 record = (void*)operation.Record(pins), shaders = shaders, stream = frames,
@@ -81,10 +79,9 @@ internal sealed unsafe class GraphicsSession : IDisposable {
                 ? Prepare().Bind(_ => Write()) : error);
             GC.KeepAlive(reached);
             return recorded.Map(_ => {
-                for (int i = 0; i < roles.Length; i++)
-                    if (given[i].IsNone && roles[i].@object is not null)
-                        given[i] = Optional(Runtime.GetINativeObject<IMTLResource>((nint)roles[i].@object, owns: true)).Map(stream.Resources.Hold);
-                return toHashMap(written.Choose(resource => given[resource.Role].Map(held => (resource.Role, held))));
+                Option<IMTLResource>[] held = [.. roles.Select((role, at) => given[at].Bind(static resource => resource.Object)
+                    || Optional(Runtime.GetINativeObject<IMTLResource>((nint)role.@object, owns: true)).Map(stream.Resources.Hold))];
+                return toHashMap(written.Choose(resource => held[resource.Role].Map(known => (resource.Role, known))));
             });
 
             Fin<Unit> Write() => Written(stream, operation.Name, (commands, retained, error) => NativeMethods.graphics_session_record(session, call, 1u, commands, retained, error));

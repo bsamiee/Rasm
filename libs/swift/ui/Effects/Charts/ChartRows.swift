@@ -1,6 +1,6 @@
 internal import Algorithms
 internal import ChartsLayout
-public import Interface
+public import Color
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -34,7 +34,7 @@ internal import SwiftUI
     public var shape: ChartColumn = .number(0)
     public var radius: ChartChannel = .number(3)
     public var turn: ChartChannel = .number(0)
-    public var color: ChartChannel = .color(.theme(\.primaryInk))
+    public var color: ChartChannel = .color(.theme(.primary))
     public var opacity: ChartChannel = .number(1)
     public var count: Int? = nil
 }
@@ -51,50 +51,62 @@ struct ChartTable {
 
 // --- [ROWS]
 
-extension ChartRows: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { channels.flatMap(\.scale.refusals) } }
+extension ChartRows: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { channels.flatMap(\.refusals) } }
 
 extension ChartRows {
     fileprivate var channels: [ChartChannel] { [radius, turn, color, opacity] }
 
     fileprivate var columns: [ChartColumn] { [across, up, acrossEnd, upEnd, shape].compactMap(\.self) }
 
+    var authoredColors: [EffectColor] { channels.compactMap(\.scale).flatMap(\.authoredColors) }
+
+    var range: Range<Int> { across.firstRow..<(across.firstRow + (count ?? 0)) }
+
     func joined(by others: ChartColumn...) -> Self {
-        let read = columns + channels.map(\.column) + others
-        let first = read.map(\.firstRow).max() ?? 0
-        let counts = chain(read.lazy.map(\.count), [count]).compacted()
-        var joined = self
-        (joined.across, joined.up, joined.count) = (across.counted(from: first), up.counted(from: first), max(0, counts.min() ?? 1))
-        (joined.acrossEnd, joined.upEnd) = (acrossEnd?.counted(from: first), upEnd?.counted(from: first))
-        return joined
+        let read: [ChartColumn] = columns + channels.map(\.column) + others
+        let first: Int = read.map(\.firstRow).max() ?? 0
+        let ends: [Int] = read.compactMap { column in column.count.map { count in column.firstRow + count } } + [count].compacted().map { count in first + count }
+        return sliced(to: first..<max(first, ends.min() ?? first + 1))
     }
+
+    func sliced(to rows: Range<Int>) -> Self {
+        Self(
+            across: across.sliced(to: rows), up: up.sliced(to: rows), acrossEnd: acrossEnd?.sliced(to: rows), upEnd: upEnd?.sliced(to: rows), shape: shape.sliced(to: rows),
+            radius: radius.sliced(to: rows), turn: turn.sliced(to: rows), color: color.sliced(to: rows), opacity: opacity.sliced(to: rows), count: rows.count)
+    }
+
+    func spans(since earlier: Self?) -> [(current: Self, earlier: Self)] {
+        let (current, prior) = (joined(), earlier?.joined() ?? joined())
+        let ends = [current.range, prior.range].flatMap { rows in [rows.lowerBound, rows.upperBound] }.sorted()
+        return ends.adjacentPairs().map { first, end in first..<end }.compactMap { rows in
+            let (now, before) = (current.range.clamped(to: rows), prior.range.clamped(to: rows))
+            return now.isEmpty && before.isEmpty ? nil : (current.sliced(to: now), prior.sliced(to: before))
+        }
+    }
+}
+
+extension ChartChannel {
+    var refusals: [RenderingError.Refusal] {
+        scale.refusals + (scale?.scale.transfer == .ranked ? [RenderingError.Refusal(.unsupported, stating: "Ranked chart colors require a picture")] : [])
+    }
+
+    func sliced(to rows: Range<Int>) -> Self { Self(column.sliced(to: rows), on: scale) }
 }
 
 // --- [READING]
 
 extension ChartChannel {
-    func reader(on renderer: Renderer) async throws(RenderingError) -> @Sendable (Int) -> Double {
-        let number = try await column.reader(on: renderer)
-        let (knots, scale): ([field_knot], shading_value_scale) = (scale?.knots(in: .idle) ?? [], scale?.scale ?? shading_value_scale(from: 0, to: 1))
-        return { row in
-            let value = number(row) ?? 0
-            switch knots.count {
-            case 0: return value
-            case 1: return Double(knots[0].value.x)
-            default:
-                let share = scale.share(of: Float(value))
-                let after = min(max(knots.partitioningIndex { knot in knot.at > share }, 1), knots.count - 1)
-                let (low, high) = (knots[after - 1], knots[after])
-                let way = high.at > low.at ? min(max((share - low.at) / (high.at - low.at), 0), 1) : 1
-                return Double(low.value.x + way * (high.value.x - low.value.x))
-            }
-        }
+    func reader(by pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> SIMD4<Float>? {
+        let (number, answer) = (try await column.reader(using: pointer.ring), scale?.answer(in: pointer.context))
+        return { row in number(row).flatMap { value in answer.map { answer in answer(Float(value)) } ?? SIMD4(repeating: Float(value)) } }
     }
 }
 
 extension ChartRows {
-    func reader(on renderer: Renderer) async throws(RenderingError) -> @Sendable (Int) -> (low: SIMD2<Double>, high: SIMD2<Double>)? {
-        let (left, bottom) = (try await across.reader(on: renderer), try await up.reader(on: renderer))
-        let (right, top) = (try await acrossEnd?.reader(on: renderer) ?? left, try await upEnd?.reader(on: renderer) ?? bottom)
+    func reader(by pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> (low: SIMD2<Double>, high: SIMD2<Double>)? {
+        let (ring, origin) = (pointer.ring, pointer.frame.origin)
+        let (left, bottom) = (try await across.reader(using: ring, from: origin.x), try await up.reader(using: ring, from: origin.y))
+        let (right, top) = (try await acrossEnd?.reader(using: ring, from: origin.x) ?? left, try await upEnd?.reader(using: ring, from: origin.y) ?? bottom)
         return { row in
             switch (left(row), bottom(row), right(row), top(row)) {
             case (let x?, let y?, let right?, let top?): (SIMD2(x, y), SIMD2(right, top))
@@ -102,23 +114,15 @@ extension ChartRows {
             }
         }
     }
-
-    func hit(row: Int, on renderer: Renderer) async throws(RenderingError) -> ChartHit? {
-        let place = try await reader(on: renderer)(row)
-        let value = try await color.column.count == nil ? nil : color.column.number(at: row, on: renderer)
-        let heading = try await acrossEnd == nil && upEnd == nil ? turn.reader(on: renderer)(row) : nil
-        return place.map { low, high in
-            ChartHit(row: row, across: min(low.x, high.x)...max(low.x, high.x), up: min(low.y, high.y)...max(low.y, high.y), value: value, turn: heading.map { heading in .radians(heading) })
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ChartPage {
-    func table(of states: [ChartRows] = [], beside others: [ChartChannel] = []) -> ChartTable {
+extension ChartFrame {
+    func table(of states: [ChartRows] = [], beside others: [ChartChannel] = [], in context: EffectContext) throws(RenderingError) -> ChartTable {
         let groups = states.map(\.channels)
         let stated = others + groups.joined()
+        try RenderingError.require(stated.compactMap(\.scale).allSatisfy { colors in colors.isDrawable && colors.scale.transfer != .ranked }, .parameters)
         let knots: [[field_knot]] = stated.map { channel in channel.scale?.knots(in: context) ?? [] }
         let firsts: [Int] = knots.map(\.count).reductions(0) { first, count in first + count }
         let channels = zip(stated, zip(firsts, knots)).map { channel, held in
@@ -126,7 +130,7 @@ extension ChartPage {
             return chart_channel(
                 column: channel.column.measured(), ranks: shading_texture_table(handle: 0), scale: scale, first: UInt32(held.0), knots: UInt32(held.1.count), blend: channel.scale?.blend ?? .linear)
         }
-        let (across, up) = (frame.across.origin, frame.up.origin)
+        let (across, up) = (across.origin, up.origin)
         let starts = groups.map(\.count).reductions(others.count, +)
         let rows = zip(states, starts).map { state, first in
             chart_rows(

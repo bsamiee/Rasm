@@ -5,8 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <numbers>
-#include <optional>
 #include <ranges>
 #include <vector>
 
@@ -102,23 +102,24 @@ auto glow_of(const shading_light_rig_lamp& lamp) -> imaging_rig_glow {
 }
 
 auto planned(const imaging_rig_picture& picture, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return sized(request).transform([&] {
-        const auto glows = std::views::indices(picture.rig->lamps.count + 1U)
-                           | std::views::transform([&](std::uint32_t index) {
-                                 const auto lamp = shading_light_rig_lamp_at(picture.rig, picture.daylight, index);
-                                 return std::isfinite(lamp.stops) ? std::optional{glow_of(lamp)} : std::nullopt;
-                             })
-                           | std::views::join
-                           | std::ranges::to<std::vector>();
+    const auto own = picture.rig->lamps.count;
+    auto active = std::views::concat(std::views::indices(own), std::views::single(own))
+                  | std::views::transform([&](std::uint32_t index) { return shading_light_rig_lamp_at(picture.rig, picture.daylight, index); })
+                  | std::views::filter([](const shading_light_rig_lamp& lamp) static { return std::isfinite(lamp.stops); });
+    const auto counted = [&] {
+        const auto count = std::ranges::distance(active);
+        return within("rig.lamps", count, 0U, imaging_rig_most_glows).transform([&] { return static_cast<std::uint32_t>(count); });
+    };
+    return sized(request).and_then([&] { return within("rig.lamps", own, 0U, picture.rig->lamps.first != nullptr ? own : 0U); }).and_then(counted).transform([&](std::uint32_t count) {
         auto rig = *picture.rig;
-        rig.lamps = {.count = static_cast<std::uint32_t>(glows.size())};
+        rig.lamps = {.count = count};
         rig.cards = {};
         rig.gradient.x = rig.mirrored != 0U ? -rig.gradient.x : rig.gradient.x;
         rig.sky = shading_light_rig_sky(picture.rig, picture.daylight);
         rig.sky.gel.color = shading_gel_color(rig.sky.temperature, rig.sky.gel);
         rig.rim.gel.color = shading_gel_color(0.0F, rig.rim.gel);
         Plan plan{request, imaging_relighting_role_picture};
-        plan.output({.function = "imaging_rig_picture"}, as_role(imaging_relighting_role_picture, plan.picture()), {.records = {Record{rig, glows}}});
+        plan.output({.function = "imaging_rig_picture"}, as_role(imaging_relighting_role_picture, plan.picture()), {.records = {Record{rig, active | std::views::transform(glow_of)}}});
         return plan;
     });
 }

@@ -360,14 +360,17 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         native, text = self.library.native, ctypes.c_char_p()
         return native.call("material_design_weave_read", "design", self.handle, place.encode(), ctypes.byref(text)).map(lambda _: (text.value or b"").decode())
 
-    def changes(self, other: Self | None = None, /) -> tuple[str, ...]:
-        """Lists the places where another design differs, or those that differ from the presets this one stands on."""
+    def changes(self, other: Self | None = None, /) -> Outcome[tuple[str, ...]]:
+        """Lists the places where another design of its library differs, or those that differ from the presets this one stands on."""
         if other is None:
-            return tuple(dict.fromkeys(f"{step.place}.{path}" for step in (*self.fields.values(), *self.steps) for path in sorted(step.changed)))
-        read = self.library.native.functions["material_design_changes_read"]
-        places = (ctypes.c_char_p * msgspec.convert(read(self.handle, other.handle, None, 0), int))()
-        read(self.handle, other.handle, places, len(places))
-        return tuple(place.decode() for place in places if place is not None)
+            return Ok(tuple(dict.fromkeys(f"{step.place}.{path}" for step in (*self.fields.values(), *self.steps) for path in sorted(step.changed))))
+        count, read = ctypes.c_size_t(), partial(self.library.native.call, "material_design_changes_read", "design", self.handle, other.handle)
+
+        def named(_: None, /) -> Outcome[tuple[str, ...]]:
+            places = (ctypes.c_char_p * count.value)()
+            return read(places, len(places), ctypes.byref(count)).map(lambda _: tuple(place.decode() for place in places if place is not None))
+
+        return read(None, 0, ctypes.byref(count)).bind(named)
 
     # --- [USES]
 

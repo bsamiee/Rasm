@@ -59,11 +59,11 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
 
     internal bool Color { get; init; }
     internal bool Wide { get; init; }
-    internal bool Whole { get; init; }
+    internal Vector4 Whole { get; init; }
     internal LaneFit Colors { get; init; }
     internal LaneFit Second { get; init; }
 
-    internal static SurfacePicture Normal { get; } = new("normal", [MaterialProperty.Slope], static point => Facing(point.slope)) { Whole = true };
+    internal static SurfacePicture Normal { get; } = new("normal", [MaterialProperty.Slope], static point => Facing(point.slope)) { Whole = Vector4.One };
 
     internal static SurfacePicture Light { get; } = new("emissive", [MaterialProperty.Emission, MaterialProperty.Coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
 
@@ -78,6 +78,8 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
 }
 
 internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps, LaneRange Range) {
+    private static readonly MaterialMaps s_single = MaterialMaps.Of(MaterialValues.Empty).ThrowIfFail();
+
     internal Vector4 Scale { get; } = Fitted(Picture, Range);
 
     internal Vector4 Bias { get; } = new(0f, Picture.Second is LaneFit.Span ? Range.Least.Y : 0f, 0f, 0f);
@@ -102,8 +104,8 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
 
     internal PackedPicture Packed {
         get {
-            Vector4 varies = Picture.Whole ? Vector4.One : new(Lane(0), Lane(1), Lane(2), Range.Varies(3) ? 1f : 0f);
-            return new(Picture.Suffix, Maps, Picture.Sources, Picture.Sample, varies / Scale, Vector4.One - varies - varies * Bias / Scale) {
+            Vector4 written = Vector4.Max(Picture.Whole, new(Lane(0), Lane(1), Lane(2), Range.Varies(3) ? 1f : 0f));
+            return new(Picture.Suffix, IsMap ? Maps : s_single, Picture.Sources, IsMap ? Picture.Sample : _ => Value, written / Scale, Vector4.One - written - written * Bias / Scale) {
                 Color = Picture.Color, Alpha = Range.Varies(3), Depth = Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8,
             };
 

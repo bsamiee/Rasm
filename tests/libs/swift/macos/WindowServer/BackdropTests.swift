@@ -12,25 +12,20 @@ internal import Testing
 struct BackdropTests {
     // --- [MATERIAL]
 
-    @Test func aBackdropKeepsTheSystemsNormalizingFilterAndReplacesTheRest() throws {
-        let (root, sampled, tint) = (CALayer(), CABackdropLayer(), CALayer())
-        (root.sublayers, sampled.filters) = ([sampled, tint], ["sdrNormalize", "gaussianBlur", "colorSaturate"].compactMap { type in CAFilter(type: type) })
-        try #require(root.show(Backdrop(blurRadius: 16, saturation: 1.8)))
-        let filters = try #require(sampled.filters as? [CAFilter])
-        expectNoDifference(filters.map(\.type), ["sdrNormalize", "colorSaturate", "gaussianBlur", "colorBrightness"])
-        expectNoDifference(filters[2].value(forKey: "inputRadius") as? Double, 16)
+    @Test func aBackdropKeepsTheSystemsNormalizingFilterAndItsOwnUntilOneIsRefused() throws {
+        let sampled = CABackdropLayer()
+        sampled.filters = ["sdrNormalize", "gaussianBlur", "colorSaturate"].compactMap { type in CAFilter(type: type) }
+        let normalizing = (sampled.filters as? [CAFilter])?.first
+        let shown = try #require(sampled.sample(Backdrop(blurRadius: 16, saturation: 1.8), in: .zero))
+        expectNoDifference(shown.map(\.type), ["sdrNormalize", "colorSaturate", "gaussianBlur", "colorBrightness"])
+        #expect(shown.first === normalizing)
+        expectNoDifference(layerFilterNumber(shown[2], for: ca_filter_input_radius()), 16)
         expectNoDifference(sampled.scale, 0.25)
-        expectNoDifference([sampled.isHidden, tint.isHidden], [false, true])
-    }
-
-    @Test func theSameBackdropShownAgainKeepsItsFilters() throws {
-        let (root, sampled) = (CALayer(), CABackdropLayer())
-        root.sublayers = [sampled]
-        try #require(root.show(Backdrop(blurRadius: 16)))
-        let first = try #require(sampled.filters as? [CAFilter])
-        try #require(root.show(Backdrop(blurRadius: 16)))
-        let second = try #require(sampled.filters as? [CAFilter])
-        expectNoDifference(second.map(ObjectIdentifier.init), first.map(ObjectIdentifier.init))
+        let again = try #require(sampled.sample(Backdrop(blurRadius: 16, saturation: 1.8), in: .zero))
+        expectNoDifference(again.map(ObjectIdentifier.init), shown.map(ObjectIdentifier.init))
+        #expect(sampled.sample(Backdrop(blurRadius: .nan), in: .zero) == nil)
+        expectNoDifference((sampled.filters as? [CAFilter])?.map(ObjectIdentifier.init), shown.map(ObjectIdentifier.init))
+        expectNoDifference(sampled.scale, 0.25)
     }
 
     @Test(arguments: [(4, 1), (8, 1), (16, 0.25), (64, 0.125)] as [(Double, Double)]) func aSmallRadiusIsBlurredFromASharpCapture(radius: Double, scale: Double) {
@@ -49,21 +44,15 @@ struct BackdropTests {
         expectNoDifference(strength(0, faded), 0)
     }
 
-    @Test func aFadingBlurIsFittedAgainWhenItsLayerChangesSize() throws {
-        let (root, sampled) = (CALayer(), CABackdropLayer())
-        (root.sublayers, root.bounds) = ([sampled], CGRect(x: 0, y: 0, width: 100, height: 48))
+    @Test func aFadingBlurIsFittedAgainOnlyWhenItsLayerChangesSize() throws {
+        let sampled = CABackdropLayer()
         let backdrop = Backdrop(fade: EdgeInsets(top: 0, leading: 0, bottom: 24, trailing: 0))
-        let shown = { try #require(sampled.filters as? [CAFilter]) }
-        try #require(root.show(backdrop))
-        let first = try shown()
-        try #require(root.show(backdrop))
-        let kept = try shown()
-        try #require(root.show(backdrop, isRefitted: true))
-        let refitted = try shown()
-        expectNoDifference(first.map(\.type), ["colorSaturate", "variableBlur", "colorBrightness"])
-        #expect(first[1].value(forKey: "inputMaskImage") != nil)
-        expectNoDifference(kept.map(ObjectIdentifier.init), first.map(ObjectIdentifier.init))
-        #expect(refitted[1] !== first[1])
+        let size = CGSize(width: 100, height: 48)
+        let shown = try [false, false, true].map { isRefitted in try #require(sampled.sample(backdrop, in: size, isRefitted: isRefitted)) }
+        expectNoDifference(shown[0].map(\.type), ["colorSaturate", "variableBlur", "colorBrightness"])
+        #expect(layerFilterHasMask(shown[0][1]))
+        expectNoDifference(shown[1].map(ObjectIdentifier.init), shown[0].map(ObjectIdentifier.init))
+        #expect(shown[2][1] !== shown[0][1])
     }
 
     // --- [WITHIN_WINDOW]
@@ -78,23 +67,11 @@ struct BackdropTests {
 
     // --- [LUMINANCE]
 
-    @Test func aSilentLayerIsPutInAgainFiveTimesInARow() {
-        var silence = SilenceWatch()
-        let restarts = (0..<7).map { _ in silence.needsRestart(after: 0, isVisible: true) }
-        expectNoDifference(restarts, [true, true, true, true, true, false, false])
-    }
-
-    @Test func aReadingStartsTheCountAgain() {
-        var silence = SilenceWatch()
-        let restarts = [0, 0, 0, 0, 0, 3, 0].map { readings in silence.needsRestart(after: readings, isVisible: true) }
-        expectNoDifference(restarts, [true, true, true, true, true, false, true])
-    }
-
-    @Test func aCoveredWindowIsNotSilent() {
+    @Test func aSilentLayerIsPutInAgainFiveTimesInARowAndACoveredOneNever() {
         var silence = SilenceWatch()
         let covered = (0..<9).map { _ in silence.needsRestart(after: 0, isVisible: false) }
-        let uncovered = silence.needsRestart(after: 0, isVisible: true)
+        let restarts = [0, 0, 0, 0, 0, 0, 3, 0].map { readings in silence.needsRestart(after: readings, isVisible: true) }
         expectNoDifference(covered, Array(repeating: false, count: 9))
-        expectNoDifference(uncovered, true)
+        expectNoDifference(restarts, [true, true, true, true, true, false, false, true])
     }
 }

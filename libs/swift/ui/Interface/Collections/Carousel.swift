@@ -134,24 +134,26 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
 
     private var current: PageStrip<Item>.Stop? { strip.stop(for: selection.wrappedValue, nearest: held) }
 
+    private var index: Int { current.flatMap { stop in strip.items.index(id: stop.id) } ?? 0 }
+
     public var body: some View {
-        let stop = current
+        let shown = current
         let count = strip.items.count
-        let index = stop.flatMap { strip.items.index(id: $0.id) } ?? 0
-        let next = advance(from: stop)
+        let next = advance(from: shown)
         AnyLayout(along: axis.paging.cross, spacing: theme.spacing.sm) {
-            scroller(at: stop).accessibilityScrollAction { edge in turn(to: page(edge == .top || edge == .leading ? -1 : 1)) }.accessibilityScrollStatus(
+            scroller(at: shown).accessibilityScrollAction { edge in turn(to: page(edge == .top || edge == .leading ? -1 : 1)) }.accessibilityScrollStatus(
                 Text("Page \(index + 1) of \(count)", bundle: .module), isEnabled: count > 1)
             HStack(spacing: theme.spacing.xs) {
                 controls.contains(.indicator)
-                    ? PageIndicator(page: Binding(get: { index + 1 }, set: { page in turn(to: strip.stop(for: strip.items[page - 1].id, nearest: current)) }), count: count, axis: axis) : nil
+                    ? PageIndicator(page: Binding(get: { index + 1 }, set: { page in turn(to: stop(at: page - 1)) }), count: count, axis: axis, boundary: strip.laps > 1 ? .wrap : .clamp) : nil
                 interval == nil || !controls.contains(.playback) ? nil : playback
             }
         }.task(id: next) {
-            switch next {
-            case let next? where (try? await clock.sleep(for: next.interval)) != nil && !Task.isCancelled: turn(to: next.destination)
-            case .some, nil: break
-            }
+            do {
+                try await clock.sleep(for: next?.interval ?? .zero)
+                try Task.checkCancellation()
+            } catch { return }
+            turn(to: next == advance(from: current) ? next?.destination : nil)
         }.accessibilityElement(children: .contain)
     }
 
@@ -174,10 +176,7 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
                 position?.value = value
             }.onScrollPhaseChange { _, phase in
                 isScrolling = phase.isScrolling
-                switch phase {
-                case .idle: withTransaction(\.disablesAnimations, true) { held = current.map(strip.resting) }
-                default: ()
-                }
+                withTransaction(\.disablesAnimations, true) { held = phase == .idle ? current.map(strip.resting) : held }
             }.onHoverIntent { isHovered = $0 }.overlay { controls.contains(.arrows) ? arrows : nil }
     }
 
@@ -199,10 +198,11 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     private var arrows: some View {
         let isVisible = isEnabled && strip.items.count > 1 && (isHovered || isFocused)
         return AnyLayout(along: axis, spacing: theme.spacing.sm) {
-            Button(LocalizedStringResource.previousPage, systemImage: axis.paging.previous) { turn(to: page(-1)) }.disabled(page(-1) == nil).help(Text(.previousPage))
+            PageArrow(offset: -1, axis: axis) { turn(to: page(-1)) }.disabled(page(-1) == nil)
             Spacer(minLength: 0)
-            Button(LocalizedStringResource.nextPage, systemImage: axis.paging.next) { turn(to: page(1)) }.disabled(page(1) == nil).help(Text(.nextPage))
-        }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(theme.spacing.sm).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).motionAnimation(.snappy, value: isVisible)
+            PageArrow(offset: 1, axis: axis) { turn(to: page(1)) }.disabled(page(1) == nil)
+        }.buttonStyle(.bordered).padding(theme.spacing.sm).disabled(!isVisible).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).accessibilityHidden(!isVisible).motionAnimation(
+            .snappy, value: isVisible, fallback: .fade)
     }
 
     // --- [PAGING]
@@ -217,13 +217,17 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
 
     private func page(_ offset: Int) -> PageStrip<Item>.Stop? { current.flatMap { stop in strip.stop(offset, from: stop) } }
 
+    private func stop(at index: Int) -> PageStrip<Item>.Stop? { strip.items.indices.contains(index) ? strip.stop(for: strip.items[index].id, nearest: current) : nil }
+
     private func show(_ stop: PageStrip<Item>.Stop?) {
-        held = stop ?? held
-        selection.wrappedValue = stop?.id ?? selection.wrappedValue
+        let target = stop.flatMap { stop in strip.items[id: stop.id] == nil ? nil : stop }
+        selection.commit(target?.id ?? selection.wrappedValue)
+        let accepted = selection.wrappedValue
+        held = strip.stop(for: accepted, nearest: target?.id == accepted ? target : held)
     }
 
     @discardableResult private func turn(to stop: PageStrip<Item>.Stop?) -> Bool {
-        withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { show(stop) }
+        withAnimation(theme.motion.animation(.snappy, policy: motionPolicy, fallback: .cut)) { show(stop) }
         return stop != nil
     }
 
@@ -231,20 +235,9 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
         switch delta {
         case .left, .up: turn(to: page(-1))
         case .right, .down: turn(to: page(1))
-        case .home: turn(to: strip.stop(for: strip.items.first?.id, nearest: current))
-        case .end: turn(to: strip.stop(for: strip.items.last?.id, nearest: current))
+        case .home: turn(to: stop(at: 0))
+        case .end: turn(to: stop(at: strip.items.count - 1))
         case .pageUp, .pageDown: false
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Axis {
-    fileprivate var paging: (axes: Axis.Set, cross: Axis, margins: Edge.Set, previous: String, next: String) {
-        switch self {
-        case .horizontal: (.horizontal, .vertical, .horizontal, "chevron.backward", "chevron.forward")
-        case .vertical: (.vertical, .horizontal, .vertical, "chevron.up", "chevron.down")
         }
     }
 }

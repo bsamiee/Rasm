@@ -56,9 +56,9 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_wave_profile {
     shading_wave_profile_square
 } shading_wave_profile;
 
-typedef enum shading_octaves_limit : uint32_t { shading_octaves_limit_count = 24U, shading_octaves_limit_cells = 12U } shading_octaves_limit;
+typedef enum __attribute__((enum_extensibility(closed))) shading_octaves_limit : uint32_t { shading_octaves_limit_count = 24U, shading_octaves_limit_cells = 12U } shading_octaves_limit;
 
-typedef enum shading_noise_limit : uint32_t { shading_noise_limit_stages = 4U, shading_noise_limit_shards = 8U } shading_noise_limit;
+typedef enum __attribute__((enum_extensibility(closed))) shading_noise_limit : uint32_t { shading_noise_limit_stages = 4U, shading_noise_limit_shards = 8U } shading_noise_limit;
 
 typedef struct SUBJECT(pattern) shading_octaves {
     float detail PARAMETER(parameter_unit_one, 0.0F, shading_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);

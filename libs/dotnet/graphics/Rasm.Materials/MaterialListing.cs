@@ -166,7 +166,7 @@ internal closed record MaterialParameter {
         internal Option<(Seq<Seq<double>> Values, double Times)> Moved(Seq<Seq<double>> held, double part) {
             Option<(Seq<Seq<double>> Values, double Times)> moved = this switch {
                 Word => None,
-                Choice { Cases: var cases, Flags: var flags } => Some((Each(value => Next(cases, flags, (long)value)), 1d)),
+                Choice choice => Some((Each(value => choice.Next((long)value)), 1d)),
                 Entry or Surface or Field or Number { Seed: true } => Some((Each(static value => value > 0d ? value - 1d : value + 1d), 1d)),
                 Color when held.ForAll(static lanes => lanes.Count >= 3) => Some((Lit(), 1d / part)),
                 Color or Number => Some((Shifted(), Whole ? 1d : 1d / part)),
@@ -193,13 +193,6 @@ internal closed record MaterialParameter {
                 return tones.Map(tone => Color.To(new Unicolour(tone.Configuration, ColourSpace.Oklab, tone.Oklab.L + step, tone.Oklab.A, tone.Oklab.B, tone.Alpha.A), Lanes)
                     .Map(Within).Strict()).Strict();
             }
-
-            static double Next(Seq<MaterialCase> cases, bool several, long value) {
-                long first = cases.Head.Map(static held => held.Value).IfNone(value);
-                return several
-                    ? cases.Find(held => (value & held.Value) != held.Value).Map(held => value | held.Value).IfNone(value & ~first)
-                    : cases.Find(held => held.Value > value).Map(static held => held.Value).IfNone(first);
-            }
         }
     }
 
@@ -223,6 +216,18 @@ internal closed record MaterialParameter {
 
     internal sealed record Choice(Seq<MaterialCase> Cases) : Valued {
         public bool Flags { get; init; }
+
+        internal Seq<MaterialCase> Switches => Cases.Filter(static held => held.Value is not 0L);
+
+        internal string Named(long bits) {
+            Seq<MaterialCase> named = Cases.Find(held => held.Value == bits).Match(Some: static held => Seq(held), None: () => Switches.Filter(held => (bits & held.Value) == held.Value).Strict());
+            return named.Fold(0L, static (value, held) => value | held.Value) == bits ? string.Join(", ", named.Map(static held => held.Title)) : bits.ToString(CultureInfo.InvariantCulture);
+        }
+
+        internal long Next(long value)
+            => (Flags ? (Switches.Map(held => value | held.Value) + Switches.Map(held => value & ~held.Value))
+                    .Find(next => next != value && Least.ForAll(low => next >= low) && Most.ForAll(high => next <= high))
+                : (Cases.Find(held => held.Value > value) || Cases.Head).Map(static held => held.Value)).IfNone(value);
     }
 
     internal sealed record Entry([property: JsonPropertyName("part")] string List) : Valued;

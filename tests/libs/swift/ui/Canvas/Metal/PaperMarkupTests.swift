@@ -1,11 +1,11 @@
-import AppKit
+internal import AppKit
 internal import Canvas
-import CoreGraphics
-import Foundation
-import PaperKit
-import PencilKit
-import TestSupport
-import Testing
+internal import CoreGraphics
+internal import Foundation
+internal import PaperKit
+internal import PencilKit
+internal import TestSupport
+internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

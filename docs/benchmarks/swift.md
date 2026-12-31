@@ -1,10 +1,12 @@
 # [SWIFT_BENCHMARKS]
 
-Swift suites under `tests/benchmarks/swift/` run `ordo-one/benchmark` through `BenchmarkSupport`. Use `docs/benchmarks/gate.md` for configurations and metric names, and `docs/Swift.md` for manifests.
+Swift suites in `tests/benchmarks/swift/` use `ordo-one/benchmark` through `BenchmarkSupport`. See [comparisons](gate.md) for shared statistics and [Swift](../Swift.md#03-manifests) for manifest settings.
 
 ## [01]-[PACKAGES]
 
-`ordo-one/malloc-interposer` counts allocations in the `counted` phase. Stack capture runs separately because it adds work and allocations per sample.
+`BenchmarkPlugin` generates an entry point for each of the 6 executables. Keep the shared `BenchmarkSupport` target and `BenchmarkSupportTests` free of that plugin. All 8 targets inherit `defaultSwiftSettings` through `.defaults` and set the C2y importer flags on the target. Apply `UntypedThrows` to support and the executables.
+
+For `counted`, the `AllocationCounting` trait enables `MallocInterposer` on the benchmark dependency. Omit its default traits to keep the interposer out of ordinary timing. Counted builds use `.build-AllocationCounting`. `nx upgrade` resolves every trait into `Package.resolved`.
 
 ## [02]-[LAYOUT]
 
@@ -12,33 +14,48 @@ Swift suites under `tests/benchmarks/swift/` run `ordo-one/benchmark` through `B
 tests/benchmarks/swift/
 ├── Benchmarks/<Suite>/          # Suites that run without a Metal host
 ├── Benchmarks/MetalBenchmarks/  # Workloads on a Metal 4 device, one file per kind of picture
-└── Support/                     # Benchmark cases, phases, and units
+├── Support/                     # Benchmark cases, phases and units
+└── Tests/BenchmarkSupportTests/  # Registration, measurement selection, answers and cleanup
 ```
 
-- `nx build <Suite>` builds one executable with the Release flags used by `nx bench <Suite>`. Use `nx check swift-benchmarks` for the full package
-- `InterfaceBenchmarks` draws a graph on Canvas. Its grid needs the shader library even when the suite runs without a window
-- The manifest maps trait `AllocationCounting` to the dependency's `MallocInterposer` trait and leaves out `.defaults`
-- `Package.resolved` pins the packages of every trait, as `nx upgrade` resolves with all of them on
-- Recorded inputs sit in `Fixtures/` of their suite, beside the script that records them
+- `nx test swift-benchmarks` runs `BenchmarkSupportTests` without starting a measurement phase or requiring a host
+- `nx check swift-benchmarks` compiles every executable and the support tests. `nx build <Suite>` takes the Release flags of `nx bench <Suite>`
+- Only `MetalBenchmarks` needs a Metal host. `InterfaceBenchmarks` still needs the Canvas grid’s shader resource for offscreen drawing
+- `DataBenchmarks` copies `Fixtures/session.jsonl` into its bundle and excludes `Fixtures/record-session.sh`
+- Supply recordings, accounts, windows and input sequences as fixtures. Keep private hosted Materials artifacts out of benchmarks
 
 ## [03]-[CASES]
 
-In this headless `BenchmarkCase`, `Lookup.nearest` queries the spatial index for each point. `nearestByScan` supplies reference distances after measurement.
+`Lookup.nearest` queries the spatial index for each point. After measurement, `nearestByScan` supplies reference distances.
 
 ```swift
-BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instructions, .timed], input: { Lookup(rectangles: $0) }, run: \.nearest) { lookup, found in
+BenchmarkCase(
+    "find-nearest", "scattered", 100_000, "rectangles", moves: [.instructions, .timed],
+    input: { Lookup(rectangles: $0) }, run: .synchronous(\.nearest)
+) { lookup, found in
     found.elementsEqual(lookup.nearestByScan) { nearest, wanted in abs(nearest - wanted) < 1e-9 }
 }.register()
 ```
 
-- Names read `<operation>/<regime>/<size>-<unit>`, and exports write `_` for `/`
-- Use `moves` to select the phases that measure the cost a change can affect
-- Each series reuses one input. After measurement, `run` uses that input once more and `check` compares the answer
-- Derive the expected value independently from a formula, a plain search or recorded bytes
-- Release the input's resources in `register(teardown:)`. Teardown runs even when the final call or comparison fails
-- `BenchmarkCase` sets `maxDuration` to 100 ms for `instructions` and `counted`, and 1 s for `timed`
-- Work with a clock of its own hands its readings to `timedBy`. They replace `wall_ns` and `cpu_ns` over 240 calls, so both builds see the same frames
-- Timed runs refuse a Mac in Low Power Mode or above its nominal thermal state
+- Name cases `<operation>/<regime>/<size>-<unit>`. Exports replace `/` with `_`
+- Select the costs a change can affect in `moves`. Use `.synchronous` for pure work and `.asynchronous` for overlapping work or submission
+- Use `.onMainActor` for offscreen UI work so the runner isolates the measured closure itself. Setup and comparison may suspend
+- Reuse one fixture throughout a series. Rotate or reset state so each operation does equivalent work
+- Release partial acquisitions in setup. A setup failure can bypass teardown
+- After success run one extra untimed operation. Compare its result to a formula, a plain search or recorded bytes at that sequence position
+- After a failed warm-up or sample skip further operations, readings and comparison
+- `register(measuring:teardown:)` takes the fixture once and shields cleanup from cancellation. Preserve the first failure alongside cleanup errors
+
+### [03.1]-[MEASUREMENT]
+
+`Measurement.current` reads `BENCHMARK_MODE` once per process. Omitting it selects `timed`. An unknown mode fails. Only timing reads thermal state and Low Power Mode. A state above nominal or Low Power Mode emits one `refused: <reason>` line per cause and returns `nil`. Data consults that selection before reading its recording. Refusal skips registration, setup, warm-up, samples, the answer and teardown.
+
+- Nx reports `Refused` before interpreting the exit status. Missing measurements are a separate failure
+- For an accepted mode outside a case’s `moves`, `configuration.skip` omits the case
+- After 3 warm-up iterations, take up to 10,000 samples in 100 ms for `instructions` or `counted`, or in 1 second for `timed`
+- Custom `timedBy` readings replace `wall_ns` and `cpu_ns` only in `timed`. Stop at 240 iterations or 10 seconds, whichever comes first
+- Preserve the regime, size, input sequence, work and metrics across revisions. A new case establishes a baseline
+- Histogram exports preserve frequencies and lose frame order. Compare distributions and keep ordering assertions in the fixtures
 
 ## [04]-[METAL]
 
@@ -48,7 +65,7 @@ BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instr
 Self(Blur(radius: 64), "64-points").shows(detail: 0.0007...0.004)
 ```
 
-For a sequence of passes, prepare the resources once and return a closure that records each frame. This atlas holds 32 outlines in four rows of eight tiles.
+Prepare resources once and return a closure recording each frame. This atlas holds 32 outlines in 4 rows of 8 tiles.
 
 ```swift
 Self(GlyphAtlas.self, "32-outlines") { stage in
@@ -57,34 +74,41 @@ Self(GlyphAtlas.self, "32-outlines") { stage in
 }.shows(size: SIMD2(512, 256), light: 0.05...2, detail: 0.01...1, changed: 0.8...1)
 ```
 
-- Names read `<Type>/<choice>/<size>-pixels`. The initializer takes the type from the effect or the supplied metatype
-- Rows differ by a branch, a kernel or a loop count of the shader. A second size of one loop is the same row, and so is a chain of effects each measured alone
-- Use `Self(passes: VectorScene.self, choice) { … }` when a frame supplies its passes directly
-- Cases measure time by default. Use `.shows(moving: [.timed, .instructions])` or `.shows(moving: [.timed, .counted])` when the choice also affects work on the host
-- Calls that return to the host (`VectorDrawing`, `SurfaceLumaSensor`, `PipelineLibrary`) are plain `BenchmarkCase` values in `HostCalls.swift`
+- Name cases `<Type>/<choice>/<size>-pixels`. Use the effect’s type or supply a metatype
+- Vary a shader branch, kernel or loop count. Changing size alone or chaining individually measured effects repeats a case
+- Use `Self(passes: VectorScene.self, choice) { … }` for frames that supply passes directly
+- Default to timing. Add `.shows(moving: [.timed, .instructions])` or `[.timed, .counted]` for choices that also affect host work
+- `HostCalls.swift` registers `VectorDrawing`, `SurfaceLumaSensor` and `PipelineLibrary` directly as `BenchmarkCase` values
 
-Frames:
-- `gpu_ns` is the time from the start to the end of the GPU work of a frame, less the gaps between its commands. The display and other apps move the wall clock and leave it alone
-- Queue events start a frame after the one before it has ended, and one frame always waits, which keeps the GPU at its clock
-- Frames run until the medians of two windows of 8 agree within 5%. A case that never settles fails, as in C++
-- `gpu_peak_bytes` is the most device memory the frames held at once beyond the pictures the workload was given, and `gpu_allocated_bytes` what the device holds more than when they settled
-- A slower `gpu_ns` finds its pass in the C++ case of the same plan, which reports `pass_<kernel>_ns`
-- `step` counts the frames from 0, moves time by 1/60 s and alternates between two photographs
+### [04.1]-[SUBMISSIONS]
 
-Answers:
-- After measurement the output is filled with NaN and one more frame drawn, so a texel nothing writes, or a picture kept from an earlier frame, fails
-- `shows` states three ranges against the photograph: its light, its detail (mean step between neighbors) and the share of texels changed
-- Work the ranges out from the published curve or the geometry on that photograph, never from a reading. Formulas per texel belong to the test suites
-- `Subject` picks the photograph, a cutout for effects reading alpha, or a banded ramp
+Prepare pictures, sessions, geometry and maps once. Record public passes with `EffectLibrary.bundle` and preserve each nested pass’s source. Measure fresh pipeline specialization separately from repeated lookup or frame recording. Match the device, archives, format, extent, input and output. Disable capture, validation and the HUD during timing.
+
+- `Stage.Subject` selects a photograph, an alpha cutout or a banded ramp. The default destination is 1,920 × 1,080 in half precision
+- Start `step` at 0. Alternate cool and warm pictures and advance time by 1/60 second per accepted submission
+- Queue events order frames. Submit one successor before waiting for the previous frame
+- Retain each accepted ticket until completion. On cancellation or failure drain outstanding tickets under cancellation shielding
+- `gpu_ns` counts overlapping GPU work once and excludes idle gaps. Reject nonfinite intervals, overlap between frames and nonpositive durations
+- Compare upper medians of consecutive groups of 8 completed frames. Warm-up must settle within 5% in at most 64 retries
+- Sample `device.currentAllocatedSize` at completion. Clamp negative differences to zero for both byte metrics
+- `gpu_peak_bytes` tracks the largest sampled increase since setup, including warm-up. Peaks between completions can go unseen
+- `gpu_allocated_bytes` measures the increase over the settled sample with one successor in flight. Use `counted` for host allocations
+- To isolate an increase in `gpu_ns`, read `pass_<kernel>_ns` in the C++ case for the same plan
+
+### [04.2]-[PICTURES]
+
+After the extra operation, finish the pending frame. Fill the output with NaNs, save the photograph for the next step, then submit and await that frame. Read both pictures outside measurement. Require matching nonempty dimensions and finite RGBA across the whole output, including the last row and column.
+
+- `shows` bounds relative light, relative detail and the share of changed pixels. Reference light and detail must be finite and nonzero
+- Compare RGB means for light and mean absolute horizontal and vertical RGB differences for detail
+- Count a pixel as changed when any component differs by more than 1/255
+- Derive ranges from the published curve or the geometry on that photograph. Keep per-texel formulas in the test suites
 
 ## [05]-[RUNS]
 
-`@rasm/nx-swift` infers a project per benchmark executable, hosted on `metal` where it links Metal, and targets without `BenchmarkPlugin` run without a comparison:
+`nx bench <Suite>` compares the working tree with the merge base of `HEAD` and `defaultBase`. Select another ref with `--base=<ref>`. Keep filtered options after `--` as described in [the comparison guide](gate.md). Each round runs `instructions`, `counted`, then `timed` per checkout. Start with the base and alternate order on the same host.
 
-| [INDEX] | [CONFIGURATION] | [PHASES]                                                                                                      |
-| :-----: | :-------------- | :------------------------------------------------------------------------------------------------------------ |
-|  [01]   | Default         | `instructions`, `counted`, then `timed` in each round, alternating the merge base of `base` and the workspace |
-|  [02]   | `stacks`        | `counted` with `--allocation-stacks`                                                                          |
+`nx bench <Suite> -c stacks` runs the working tree alone in `counted` mode with `--allocation-stacks`. Capture stacks separately because collection adds work and allocations per sample. Companion executables without `BenchmarkPlugin` run in Release without a comparison.
 
 | [INDEX] | [NATIVE]                                            | [METRIC]                                                | [PHASE]        |
 | :-----: | :-------------------------------------------------- | :------------------------------------------------------ | :------------- |
@@ -95,151 +119,233 @@ Answers:
 |  [05]   | `wallClock`, `cpuTotal`                             | `wall_ns`, `cpu_ns`                                     | `timed`        |
 |  [06]   | Readings of a Metal frame                           | `gpu_ns`, `gpu_peak_bytes`, `gpu_allocated_bytes`       | `timed`        |
 
-- A comparison replaces earlier `*.bench.json` files in its output folder with `<project>.bench.json`. Other suites use `<suite>/<case>` names
-- Merge-base trees build in their own scratch path under `.cache/` of the merge-base checkout, reusing the user's SwiftPM downloads and build cache
-- Nx rejects scaled headers, partial sets of native metrics within a phase and any metric exported twice for one case, even across phases
-- Failures the benchmark output reports behind a clean exit fail the run too
-- On macOS, Nx forms `--triple` from the compiler's unversioned triple and the deployment target in each checkout's benchmark manifest
-- Both sides use the `Release` value of `SWIFT_OPTIMIZATION_LEVEL` when `XCODE_XCCONFIG_FILE` supplies it
-- An increase in the worst observation of `live_bytes` or `retain_release_delta` fails the comparison
-- Swift counts depend on the compiler, so every count stays a paired metric and no case holds a counted assertion
-- Profilers attach to a built executable started directly with `BENCHMARK_MODE` and `--filter`
+- Each comparison replaces previous `*.bench.json` files with `<project>.bench.json`. Cases from another suite use `<suite>/<case>`
+- Merge-base builds use their own scratch under `.cache/` in that checkout and share the user’s SwiftPM downloads and compilation cache
+- Nx rejects scaled headers, incomplete native metric sets within a phase and duplicate metrics for a case, even across phases
+- Failures reported in benchmark output fail the run even with a clean exit
+- Nx combines the compiler’s unversioned triple with the deployment target in each checkout’s benchmark manifest
+- Both sides use the Release value of `SWIFT_OPTIMIZATION_LEVEL` when `XCODE_XCCONFIG_FILE` supplies it
+- Any increase in the worst observation of `live_bytes` or `retain_release_delta` fails the comparison
+- Keep compiler-dependent counts as paired metrics. Omit counted assertions from correctness cases
+- Attach profilers to a built executable started directly with `BENCHMARK_MODE` and `--filter`
 
 ## [06]-[SUITES]
 
-Each case group names the production change that turns it red and the metric that change moves first:
-- `Appearance` `map-gamut`: `Gamut.maximumChroma(lightness:hue:)` takes more steps, or `gamutMapped` drops its in-gamut return (`instructions`)
-- `Appearance` `solve-scheme`: `corrected(_:)` rebuilds the scheme per bisection probe (`instructions`)
-- `ConcurrencyRPC` `broadcast-messages`: `Broadcast.yield` copies its continuations into a new array per message (`alloc_count`)
-- `ConcurrencyRPC` `answer-requests`: `Connection` or `Server` handles one request at a time, or flushes a socket per byte range (`wall_ns`)
-- `Data` `encode-lines`: `encodeLine` copies the line again to append its newline (`alloc_bytes`)
-- `Data` `decode-lines`: `JSONValue.init(from:)` tries a rare kind ahead of `String` and `Double`, each miss throwing `typeMismatch` (`alloc_count`)
-- `Data` `rank-commands`: `SearchIndex.ranked` copies a row before its letters admit it, or sorts every hit in place of the best (`instructions`)
-- `Data` `index-commands`: `SearchIndex.init` splits a keyword or subtitle again that an earlier row holds (`instructions`)
-- `Data` `insert-past-capacity`: `BoundedCache.insert` searches every entry for the one used longest ago (`instructions`)
-- `Interface` `find-nearest`: `SpatialIndex.nearest` visits every leaf in place of the closer branch (`instructions`)
-- `Interface` `flow-tags`: `FlowLayout` measures each tag again for every line (`instructions`)
-- `Interface` `pan-graph`: `GraphCanvas` routes edges again or evaluates nodes out of sight for each step of its viewport (`instructions`)
-- `Interface` `show-notices`: `OverlaySchedule` sorts its waiting requests again for each one it admits, or `OverlayController` draws every card for one that waits (`instructions`)
-- `Interface` `step-list`: `ListBox` flattens and filters every row for each step of its highlight, or evaluates rows out of sight (`instructions`)
-- `Interface` `type-character`: `CodeEditor` copies or scans the whole text for each key (`alloc_bytes`)
-- `WindowLayout` `fill-free-space`: `largestEmptyRect` searches linearly in place of `partitioningIndex` (`instructions`)
-- `WindowLayout` `swipe-strip`: `geometry(reusing:)` solves its columns again for each offset, or `retaining` rebuilds unchanged ones (`instructions`)
-- `WindowLayout` `drag-window`: `TilePlacement.filling` solves the areas of a container once per child (`instructions`)
-- `Filters` `Blur`: `imaging_blur_plan` reads the whole picture for a large radius in place of its smaller levels, or `lens` stops gathering from a smaller picture (`gpu_ns`)
-- `Filters` `ImageEffectChain`: the picture is copied once more before, between or after its effects (`gpu_ns`, `gpu_peak_bytes`)
-- `Filters` `Sharpen`, `EdgeMatte`: a neighbor is read more than once (`gpu_ns`)
-- `Filters` `GuidedFilter`: `imaging_guided_filter_plan` averages at full size for a large radius (`gpu_ns`)
-- `Filters` `LocalTone`: `imaging_local_tone_plan` builds more levels than its details read, or finds the haze in one wide window in place of doubling steps (`gpu_ns`)
-- `Filters` `Debanding`: the ring is read where the center lies past the threshold already (`gpu_ns`)
-- `Filters` `EdgeAntialias`: the search stops scaling by the sample budget, or `protected` reads its picture at each step of it (`gpu_ns`)
-- `Camera` `Defocus`: `imaging_defocus_plan` gathers its widest reach where the picture is sharp (`gpu_ns`)
-- `Camera` `Diffraction`: the star is drawn again in place of the one its session keeps (`gpu_ns`)
-- `Camera` `MotionBlur`: `imaging_path_blur_plan` takes the reads of the longest path at every length, or weighs a spectrum for white light (`gpu_ns`)
-- `Camera` `CameraMotionBlur`: `imaging_motion_blur_expose` looks at every moment where nothing moves (`gpu_ns`)
-- `Camera` `Glare`: `imaging_glare_plan` gathers its lobes from the whole picture in place of its smaller levels (`gpu_ns`)
-- `Camera` `LensFlare`: `flare_elements` works out an element past the end of its light (`gpu_ns`)
-- `Camera` `LightShafts`: `imaging_shafts_sample_limit` samples are taken at every budget (`gpu_ns`)
-- `Camera` `Relight`: `imaging_relight` derives normals per lamp (`gpu_ns`)
-- `Color` `Grade`: `imaging_color_run` works out steps the grade has none of (`gpu_ns`), or the steps are laid out again for each frame (`instructions` of `exposure`)
-- `Color` `Grade`, `exposure-by-field`: `fields_answered` walks the fields again for each step of the grade (`gpu_ns`)
-- `Color` `Grade`, `bayer`, `blue-noise` and `white-noise`: `imaging_dither_thresholds::threshold` works out every kind of threshold for the one it uses (`gpu_ns`)
-- `Color` `GainMap`: `show` converts a picture that is in linear light already, or `measure-rgb` weighs light where the map holds three channels (`gpu_ns`)
-- `Color` `ColorMatch`: the fit ignores its count of samples (`gpu_ns`)
-- `Film` `WornFilm`: a part of the wear the film has none of is still worked out at each pixel (`gpu_ns`), or its marks are placed again for each frame (`instructions` of `marks`)
-- `Film` `FilmPhotograph`: `imaging_film_plan` develops the table of its stock again for each frame (`gpu_ns`)
-- `Film` `DisplayFace`, `PlayedVideo`: `imaging_video_plan` solves the signal of a clip that reaches its display without one (`gpu_ns`)
-- `Film` `BlockGlitch`: `Glitch::place` visits blocks where nothing breaks, or drags them where no picture of motion is given (`gpu_ns`)
-- `Film` `Datamosh`: `imaging_codec_smoothing` takes the shown picture and the clean one in passes of their own (`gpu_ns`)
-- `Film` `SavedPicture`: its textures come from outside the graph, new for each frame (`gpu_peak_bytes`)
-- `Painting` `Mosaic`: rows are found by form where they run even (`gpu_ns`)
-- `Painting` `GlyphMosaic`: its sheet of characters is loaded again for each frame (`gpu_peak_bytes`)
-- `Painting` `Kuwahara`: `imaging_kuwahara_plan` gathers its widest brush where the picture is even (`gpu_ns`)
-- `Painting` `Contours`: `imaging_structure_plan` averages directions over a 2D window in place of two passes (`gpu_ns`)
-- `Painting` `HatchedLines`: `hatched` finds the rows of a layer that lays no ink at the pixel, or `relief_shift` takes a gradient of many taps in place of one central difference (`gpu_ns`)
-- `Painting` `Painting`: `imaging_paint_plan` runs its rounds at full size in place of a grid for each scale (`gpu_ns`)
-- `Painting` `Stipple`: `imaging_stipple_plan` finds nearest dots twice a round (`gpu_ns`)
-- `Painting` `PrintedSheet`: `imaging_print_plan` solves its tables of inks, films and thresholds again for each frame, or a second copy scans the sheet again (`gpu_ns`)
-- `Painting` `HalftonePrint`: `halftone_applied` separates the color again for each plate in place of once for four (`gpu_ns`)
-- `Warping` `Warp`: `Effect_mask` reads a picture for a warp that has none, or traces moments a still picture does not need (`gpu_ns`)
-- `Warping` `Lattice`: `warp_landed` solves every cell in place of those whose bounds hold the pixel (`gpu_ns`)
-- `Warping` `Displacement`: `Table_plane` reads the layer where the map holds a texture (`gpu_ns`)
-- `Warping` `Motion`: `Motion_reader` weighs four texels where all are trusted (`gpu_ns`)
-- `Warping` `Brush`: `StrokePlanes` lays the settled strokes again while the last one grows (`gpu_ns`)
-- `Warping` `ImageWarp`: each of its planes walks the maps by itself (`gpu_ns`)
-- `Warping` `PixelSort`: `imaging_sort_plan` ranks whole rows where a run has a limit (`gpu_ns`)
-- `Warping` `Ripple`: `drawn(effect_ripples)` visits ripples that have died away (`gpu_ns`)
-- `Warping` `Emboss`: `drawn(effect_emboss)` reads the layer where the strength is 0 (`gpu_ns`)
-- `Warping` `DrivenEffect`: `fields_answered` walks the fields of a control at each read of the layer in place of once a pixel (`gpu_ns`)
-- `Transitions` `PictureTransition`: `effect_transition_plan` works out a wipe, a wave or a scatter its look has none of, or builds a pyramid for a picture that nothing shrinks or blurs (`gpu_ns`)
-- `Transitions` `PictureTransition`, `defocus`: `pyramid` builds the full mip chain in place of the levels of the footprint (`gpu_ns`)
-- `Transitions` `PictureTransition`, `morph-by-motion`: `carried_along` reads the motion of a picture that nothing carries (`gpu_ns`)
-- `Transitions` `PictureTransition`, `depth`: `sighted` visits 64 depths at every setting (`gpu_ns`)
-- `Transitions` `PictureTransition`, `16-cracks`, `blast` and `crazed-pane`: `effect_shatter_tiles` lists every part in every tile (`gpu_ns`)
-- `Transitions` `PictureParticles`: `sorting` leaves its pieces to be sorted again in each frame (`gpu_ns`)
-- `Layers` `LayerBody`: `effect_layer_body` softens the layer when frost is 0, or visits 32 lamps at every count (`gpu_ns`)
-- `Layers` `LayerBody`, `foil` and `glitter`: `groove_light` splits light where no groove sends it to the eye, or `LayerFlakes.scatter` takes more levels (`gpu_ns`)
-- `Layers` `LayerBody`, `ants` and `joined`: `effect_layer_plan` measures an outline its regions already state (`gpu_ns`)
-- `Layers` `LayerBody`, `beaded`: `beaded` visits cells whose drops do not reach the pixel (`gpu_ns`)
-- `Layers` `LayerBody`, `160-beads`: `regions_joined` measures beads too far from the pixel to join it (`gpu_ns`)
-- `Layers` `IndirectLight`: `effect_indirect_light_plan` traces every level where the reach needs one, or drops its map of empty tiles (`gpu_ns`)
-- `Layers` `AlphaOutline`: `imaging_distance_plan` stores wider sites or walks a column twice (`gpu_ns`)
-- `Layers` `RegionSheet`: `effect_layer_sheet_plan` draws each group on its own in place of one draw for those that read the same pictures (`gpu_ns`, `instructions`)
-- `Backgrounds` every scene: a background loops to its limit at every count of points, curtains, strands or ridges (`gpu_ns`)
-- `Backgrounds` `Ornament`: `Ornament.Pattern.rows` builds its rows again for each frame (`instructions` of `fine-stars`)
-- `Backgrounds` `NoiseField`: `imaging_density_step` works out a bend, a vortex or a sun the field has none of (`gpu_ns`)
-- `Interface` every mark: a loupe magnifies the content under a lens another one hides, a level visits sides past the ones its path has, a front asks its wipe more than five times a pixel, or an orb takes more than `effect_orb_steps` steps (`gpu_ns`)
-- `Sky` `Sky`: `effect_sky_plan` integrates scattered light per pixel in place of its tables, or marches the clouds at the size of the picture in place of their `share` (`gpu_ns`)
-- `Water` `Precipitation`: `effect_precipitation_drawn` visits every sheet at each pixel in place of the cells a ray meets (`gpu_ns`)
-- `Water` `PaneDrops`: a drop searches every other in place of its neighboring cells, or the pane draws its picture in each step (`gpu_ns`)
-- `Water` `Caustics`: a wave that lies still is summed with the ones that move (`gpu_ns`)
-- `Water` `OceanSurface`: `simulation_ocean_spectrum` runs each frame in place of once for a sea (`gpu_ns`)
-- `Water` `LiquidParticles`: density rounds are added per substep (`gpu_ns`)
-- `Ground` `GroundWeather`: a dry or snowed place walks a reflection it does not show (`gpu_ns`)
-- `Ground` `GroundCover`: `effect_ground_cover_blades` ignores its distance thinning (`gpu_ns`)
-- `Simulation` `Fluid`: `refinement` is taken for the velocity as well, which solves the pressure on the cells of the smoke (`gpu_ns`)
-- `Simulation` `Waves`: a lower `stable_crossing` in `simulation_waves_plan` divides a step into more passes (`gpu_ns`)
-- `Simulation` `Reaction`: `simulation_reaction_advance` takes one step a pass in place of four (`gpu_ns`), or `Reaction` keys its state on time and allocates it again (`alloc_count`)
-- `Particles` `ParticleSystem`: a flock heeds every particle in place of those in the cells around it, or a step runs over its whole room in place of the living (`gpu_ns`)
-- `Particles` `Population`: `effect_population_layer` visits cells that none of its elements reach (`gpu_ns`)
-- `Particles` `Ribbons`: `evolve` keys ribbons by their time and allocates their stations again (`alloc_count`)
-- `Particles` `TrailAgents`: cache keys on time reallocate agents and fields (`alloc_count`)
-- `Charts` `SeriesLayer`: a line draws every sample in place of its buckets, or each line takes a pass of its own (`gpu_ns`, `instructions`)
-- `Charts` `SeriesLayer`, `40-lines-in-chalk-1-live`: `ChartSignal.append` writes more than the new samples, or each line takes a page of its own (`gpu_ns`, `instructions`)
-- `Charts` `WaveformLayer`: samples are reduced again for each of its three bars (`gpu_ns`)
-- `Charts` `MarkLayer`: a layer uploads its columns again for each frame (`instructions` of `16384-marks`), or `chart_marks_plan` draws marks that lie outside the page or have given way to their cells (`gpu_ns`)
-- `Charts` `MarkLayer`, `131072-points`: `chart_bins_add` runs for each cell over all points (`gpu_ns`)
-- `Charts` `BarLayer`: `chart_bars_fragment` works out a glow for bars that have none (`gpu_ns`)
-- `Charts` `RadialGauge`: `chart_bars_fragment` works out a cushion for flat bars, or each tick takes a draw of its own (`gpu_ns`, `instructions`)
-- `Charts` `PictureLayer`: `chart_scaled_colors` takes neighbor taps in place of the analytic corner (`gpu_ns`)
-- `Charts` `PictureRing`: `PictureRing.appending` rewrites the ring per append (`gpu_ns`)
-- `Charts` `TrailLayer`: `chart_flow_trails` walks a trail before its birth or past its tail (`gpu_ns`)
-- `Charts` `StreakLayer`: `chart_flow_streaks` steps past its stated length, or its noise is drawn again for each frame (`gpu_ns`)
-- `Charts` `ScaledColors`: `graphics::imaging::between` searches on past a match no eye can tell apart (`gpu_ns`)
-- `Vector` `VectorScene`: `VectorScene.prepared` runs its counting passes again for a scene it holds, or a changed scene counts more than twice (`instructions`)
-- `Vector` `GlyphAtlas`: `vector_multichannel_distance` visits every arc of an outline in place of the branches near its texel (`gpu_ns`)
-- `Vector` `GlyphField`: a letter visits every curve of its outline in place of those in its band (`gpu_ns`), or `GlyphField` writes its outlines again for each frame (`instructions`)
-- `Vector` `VectorLine`: each line takes a draw of its own (`gpu_ns`), or a curve is flattened again for each frame (`instructions`)
-- `Vector` `VectorDeposit`: `vector_deposit` evaluates the page or the grain more than once a pixel (`gpu_ns`)
-- `Vector` `HandDrawing`: rows are solved at full size, or a drawing goes to the GPU once for each layer (`gpu_ns`, `instructions`)
-- `Vector` `VectorDrawing`: `VectorRows` copies an outline again for each shape that names it (`alloc_bytes`)
-- `Surfaces` `ViewportMesh`: a cap or a layer takes a pass for each part (`gpu_ns`), or a swept tube draws triangles its poles close to a line (`gpu_ns`)
-- `Surfaces` `ViewportLines`: `ViewportLines.drafted` states room for lines outside the picture (`gpu_peak_bytes`), or samples a line at more than one place per point of its length (`gpu_ns`)
-- `Surfaces` `ViewportSplats`: `effect_splat_sprites` works out the harmonics of splats the box leaves out (`gpu_ns`)
-- `Surfaces` `ViewportAcceleration`: `viewport_exposed` traces to the closest hit in place of any hit, or a pass is spent for each sun (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `occluded` and `shadowed`: the march takes its limit of steps at every setting (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `bounced`: light is gathered in a new stream for each frame (`alloc_count`)
-- `Surfaces` `ViewportSurfaces`, `relieved`: `viewport_relieved` samples the far ring densely (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `outlined`: `viewport_marked` searches the full outline square (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `mirrored`: `viewport_reflected` marches linearly in place of the depth pyramid (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `hatched`, `dotted` and `ruled`: `viewport_marked` evaluates every plane of its frame, or finds the ground again, for each mark (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `toned`: `viewport_toned` turns its view basis per pixel, or evaluates highlights at 0 (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `measured`: `viewport_measured` derives normals from positions, or `Value_colors` averages every knot of its colors in place of those a pixel spans (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `textured`: `viewport_textured` samples planes whose weight is 0, or the levels of a kept picture are made again (`gpu_ns`)
-- `Surfaces` `ColorScale`: `chart_scaled_colors` filters readings whose cells match its pixels (`gpu_ns`)
-- `Surfaces` `ViewportSurfaces`, `hill-shaded`: `viewport_measured` works the slope out for each lamp (`gpu_ns`)
-- `Surfaces` `Renderer`: passes with timestamps between them are split into encoders of their own (`gpu_ns`)
-- In `Surfaces` and `ComputeEffectSession`, `MipPyramid.passes` reduces each level from level 0 (`gpu_ns`)
-- `Surfaces` `reconstruction_frame_history`: `reconstruction_history_plan` splits depth and motion into separate dispatches (`gpu_ns`)
-- `HostCalls` `SurfaceLumaSensor`: `SurfaceLumaSensor.reduce` ignores bounded sampling (`wall_ns`)
-- `HostCalls` `PipelineLibrary`: shader helpers inline or unroll further, so a first frame waits longer for its pipeline (`wall_ns`)
+Use these cases to locate extra work in production. Each entry identifies the first metric likely to move. Compare only cases present with equivalent work on both revisions.
+
+### [06.1]-[APPEARANCE_AND_CONCURRENCY]
+
+- `map-gamut` — extra chroma searches inside and outside sRGB and outside Display P3 (`instructions`)
+- `solve-scheme` — `corrected(_:)` rebuilding a scheme at every bisection probe (`instructions`)
+
+Compare drained streams with a bounded slow reader and vary request concurrency in `ConcurrencyRPCBenchmarks`.
+
+- `broadcast-messages/drained` — copying continuations for each of 1,024 messages with 1 and 16 readers (`alloc_count`)
+- `broadcast-messages/slow-reader` delays one of 16 readers until finish. Retaining more than its newest 8 messages raises `alloc_bytes`
+- `answer-requests/socket` — serial replies or extra flushes at 1 and 64 concurrent requests (`wall_ns`)
+
+### [06.2]-[DATA]
+
+- `encode-lines` — extra copying in `encodeLine` to append a newline (`alloc_bytes`)
+- `decode-lines` — `typeMismatch` throws when `JSONValue.init(from:)` tries rare kinds before `String` and `Double` (`alloc_count`)
+- `rank-commands` varies result limits for prefix and fuzzy queries over 100,000 candidates to expose sorting every match (`instructions`)
+- `index-commands` — `SearchIndex.init` splitting repeated keywords or subtitles again (`instructions`)
+- `insert-past-capacity` adds 64 fresh keys at 64 and 16,384 residents. Scanning for the oldest entry raises `instructions`
+- `replace-resident` alternates payloads on 64 resident keys at both capacities. Rebuilding storage raises `alloc_bytes`
+
+### [06.3]-[INTERFACE_AND_WINDOW_LAYOUT]
+
+In `InterfaceBenchmarks`, watch `instructions` for work repeated across visible elements and `alloc_bytes` for copies.
+
+- `find-nearest` — `SpatialIndex.nearest` visiting every leaf instead of pruning by distance
+- `flow-tags` — `FlowLayout` measuring every tag again for each line
+- `pan-graph` — `GraphCanvas` rerouting edges or evaluating offscreen nodes on each viewport step
+- `show-notices` — `OverlaySchedule` sorting the queue on each admission or `OverlayController` redrawing every card for a waiting request
+- `step-list` — `ListBox` flattening and filtering all rows per highlight step or evaluating offscreen rows
+- `type-character` — `CodeEditor` copying or scanning the whole text for each key (`alloc_bytes`)
+- `theme-roles` reads 1,024 repeated or cycling roles. Rebuilding conversions or lookup tables raises `instructions` and `alloc_count`
+- `append-series` interleaves 10,000 samples across 2 series. Rebuilding earlier groups per batch raises `instructions` and `alloc_bytes`
+
+In `WindowLayoutBenchmarks`, each of these changes raises `instructions`.
+
+- `fill-free-space` — linear search in `largestEmptyRect` where `partitioningIndex` can locate a boundary
+- `swipe-strip` — `geometry(reusing:)` solving columns for each offset or `retaining` rebuilding unchanged columns
+- `drag-window` — `TilePlacement.filling` solving the same container once per child
+- `route-wheel` sends 768 supplied packets through capture and momentum to expose repeated admission on each change
+
+### [06.4]-[FILTERS]
+
+For Metal workloads below, watch `gpu_ns` unless an entry names another metric. The first 6 families share [ImageEffects.swift](../../tests/benchmarks/swift/Benchmarks/MetalBenchmarks/ImageEffects.swift).
+
+- `Blur` — full-size reads for a large radius in `imaging_blur_plan` or `lens`
+- `ImageEffectChain` — extra copies before, between or after effects (`gpu_ns` and `gpu_peak_bytes`)
+- `Sharpen` and `EdgeMatte` — repeated reads of the same neighbor
+- `GuidedFilter` — `imaging_guided_filter_plan` averaging at full size for a large radius
+- `LocalTone` — unused levels or a wide haze window replacing doubling steps in `imaging_local_tone_plan`
+- `Debanding` — ring reads after the center already passes the threshold
+- `EdgeAntialias` — searches that ignore the sample budget or read the `protected` picture every step
+
+### [06.5]-[CAMERA]
+
+- `Defocus` — `imaging_defocus_plan` gathering at maximum radius in sharp regions
+- `Diffraction` — redrawing the star held by the session
+- `MotionBlur` — `imaging_path_blur_plan` taking maximum samples for short paths or weighting a spectrum for white light
+- `CameraMotionBlur` — `imaging_motion_blur_expose` sampling every moment in still regions
+- `Glare` — `imaging_glare_plan` gathering lobes at full resolution instead of smaller levels
+- `LensFlare` — `flare_elements` evaluating an element beyond the reach of its light
+- `LightShafts` — taking `imaging_shafts_sample_limit` samples at every budget
+- `Relight` — `imaging_relight` deriving normals for each lamp
+
+### [06.6]-[COLOR]
+
+- `Grade` — `imaging_color_run` evaluating absent steps. Rebuilding step layouts per frame also raises `instructions` on `exposure`
+- `exposure-by-field` — `fields_answered` walking the fields for every grading step
+- `bayer`, `blue-noise` and `white-noise` — `imaging_dither_thresholds::threshold` computing every threshold kind
+- `GainMap` — `show` converting linear light again or `measure-rgb` weighting luminance for a 3-channel map
+- `ColorMatch` — fitting without regard to the sample count
+
+### [06.7]-[FILM]
+
+- `WornFilm` — per-pixel work for absent wear. Repositioning marks every frame also raises `instructions` on `marks`
+- `FilmPhotograph` — `imaging_film_plan` rebuilding the stock table per frame
+- `DisplayFace` and `PlayedVideo` — `imaging_video_plan` computing a signal the clip bypasses
+- `BlockGlitch` — `Glitch::place` visiting intact blocks or moving them without a motion picture
+- `Datamosh` — `imaging_codec_smoothing` using separate passes for the shown and clean pictures
+- `SavedPicture` — new textures allocated outside the graph every frame (`gpu_peak_bytes`)
+
+### [06.8]-[PAINTING]
+
+- `Mosaic` — form-based row selection on even rows
+- `GlyphMosaic` — reloading the glyph sheet per frame (`gpu_peak_bytes`)
+- `Kuwahara` — `imaging_kuwahara_plan` using the widest brush on uniform regions
+- `Contours` — `imaging_structure_plan` averaging over a 2D window instead of 2 separable passes
+- `HatchedLines` — `hatched` evaluating inkless rows or `relief_shift` taking extra gradient samples beyond a central difference
+- `Painting` — `imaging_paint_plan` running all rounds at full size instead of using a grid per scale
+- `Stipple` — `imaging_stipple_plan` finding the nearest dots twice per round
+- `PrintedSheet` — `imaging_print_plan` rebuilding ink, film and threshold tables per frame or rescanning the sheet for a second copy
+- `HalftonePrint` — `halftone_applied` separating colors per plate instead of once for 4 plates
+
+### [06.9]-[WARPING]
+
+- `Warp` — `Effect_mask` reading an absent picture or tracing time samples for a still one
+- `Lattice` — `warp_landed` solving cells whose bounds exclude the pixel
+- `Displacement` — `Table_plane` reading the layer where the map already holds a texture
+- `Motion` — `Motion_reader` weighting 4 texels when all are trusted
+- `Brush` — `StrokePlanes` redrawing settled strokes while the last grows
+- `ImageWarp` — each plane traversing the maps separately
+- `PixelSort` — `imaging_sort_plan` ranking whole rows for bounded runs
+- `Ripple` — `drawn(effect_ripples)` visiting expired ripples
+- `Emboss` — `drawn(effect_emboss)` reading the layer at zero strength
+- `DrivenEffect` — `fields_answered` traversing control fields per layer read instead of once per pixel
+
+### [06.10]-[TRANSITIONS]
+
+- `PictureTransition` — `effect_transition_plan` computing unused wipes, waves or scatter, or building a pyramid without scaling or blur
+- `defocus` — `pyramid` building mip levels beyond the footprint
+- `morph-by-motion` — `carried_along` reading motion for a stationary picture
+- `depth` — `sighted` visiting 64 depths at every setting
+- `16-cracks`, `blast` and `crazed-pane` — `effect_shatter_tiles` listing every part in every tile
+- `PictureParticles` — `sorting` reordering the same pieces every frame
+
+### [06.11]-[LAYERS]
+
+- `LayerBody` — `effect_layer_body` softening layers at zero frost or visiting 32 lamps at every count
+- `foil` and `glitter` — `groove_light` splitting light outside visible grooves or `LayerFlakes.scatter` taking extra levels
+- `ants` and `joined` — `effect_layer_plan` measuring an outline already defined by regions
+- `beaded` — `beaded` visiting cells whose drops miss the pixel
+- `160-beads` — `regions_joined` measuring beads beyond joining distance
+- `IndirectLight` — `effect_indirect_light_plan` tracing all levels for short reaches or discarding the empty-tile map
+- `AlphaOutline` — `imaging_distance_plan` storing wider sites or walking a column twice
+- `RegionSheet` — `effect_layer_sheet_plan` splitting groups that share pictures into separate draws (`gpu_ns` and `instructions`)
+
+### [06.12]-[BACKGROUNDS_AND_MARKS]
+
+- Background scenes — looping to the maximum count of points, curtains, strands or ridges
+- `Ornament` — `Ornament.Pattern.rows` rebuilding rows per frame (`instructions` on `fine-stars`)
+- `NoiseField` — `imaging_density_step` computing an absent bend, vortex or sun
+- `PixelLoupe` — magnifying content hidden by another lens
+- `LiquidLevel` — visiting sides beyond the end of its path
+- `FrontMark` — evaluating its wipe more than 5 times per pixel
+- `VoiceOrb` — exceeding `effect_orb_steps`
+
+### [06.13]-[AIR_WATER_AND_GROUND]
+
+- `Sky` — `effect_sky_plan` integrating scattered light per pixel instead of using tables or ignoring cloud resolution `share`
+- `Precipitation` — `effect_precipitation_drawn` visiting every sheet instead of the cells along a ray
+- `PaneDrops` — searching beyond neighboring cells or drawing the pane’s picture at every step
+- `Caustics` — summing stationary waves with moving ones
+- `OceanSurface` — running `simulation_ocean_spectrum` every frame instead of once per sea
+- `LiquidParticles` — adding density rounds per substep
+- `GroundWeather` — tracing reflections on dry or snow-covered ground
+- `GroundCover` — `effect_ground_cover_blades` ignoring distance thinning
+
+### [06.14]-[SIMULATION_AND_PARTICLES]
+
+- `Fluid` — applying smoke `refinement` to velocity and solving pressure on the denser smoke grid
+- `Waves` — lowering `stable_crossing` in `simulation_waves_plan` and splitting a step into extra passes
+- `Reaction` — `simulation_reaction_advance` taking 1 step per pass instead of 4. Keying state by time also raises `alloc_count`
+- `ParticleSystem` — searching beyond neighboring cells or iterating over capacity instead of live particles
+- `Population` — `effect_population_layer` visiting cells beyond every element’s reach
+- `Ribbons` — `evolve` keying ribbons by time and reallocating stations (`alloc_count`)
+- `TrailAgents` — keying caches by time and reallocating agents and fields (`alloc_count`)
+
+### [06.15]-[CHARTS]
+
+- `SeriesLayer` — drawing samples individually instead of in buckets or using one pass per line (`gpu_ns` and `instructions`)
+- `40-lines-in-chalk-1-live` — `ChartSignal.append` rewriting old samples or allocating one page per line (`gpu_ns` and `instructions`)
+- Continuous and broken runs — drawing every sample within a bucket (`gpu_peak_bytes` and `gpu_ns`)
+- `WaveformLayer` — repeating reduction for each of 3 bars
+- `MarkLayer` — `chart_marks_plan` drawing offscreen marks or marks replaced by cells. Reuploading columns raises `instructions` on `16384-marks`
+- `131072-points` — `chart_bins_add` scanning all points for every cell
+- `BarLayer` — `chart_bars_fragment` evaluating absent glow
+- `RadialGauge` — `chart_bars_fragment` cushioning flat bars or using one draw per tick (`gpu_ns` and `instructions`)
+- `PictureLayer` — `chart_scaled_colors` sampling neighbors instead of calculating the corner analytically
+- `PictureRing` — `PictureRing.appending` rewriting the ring on each append
+- `TrailLayer` — `chart_flow_trails` walking a trail before birth or beyond its tail
+- `StreakLayer` — `chart_flow_streaks` exceeding the stated length or regenerating noise per frame
+- `ScaledColors` — `graphics::imaging::between` searching past a perceptually indistinguishable match
+
+### [06.16]-[VECTOR]
+
+- `VectorScene` — `VectorScene.prepared` recounting a retained scene or counting a changed one more than twice (`instructions`)
+- Full and cropped draws — redrawing unaffected tiles after an edit to one of 1,024 shapes
+- `GlyphAtlas` — `vector_multichannel_distance` visiting every arc instead of nearby branches
+- `GlyphField` — visiting curves outside the letter’s band. Rewriting outlines every frame also raises `instructions`
+- `VectorLine` — issuing one draw per line. Flattening curves every frame also raises `instructions`
+- `VectorDeposit` — `vector_deposit` evaluating the page or grain more than once per pixel
+- `HandDrawing` — solving rows at full size or uploading a drawing per layer (`gpu_ns` and `instructions`)
+
+### [06.17]-[SURFACES]
+
+- `ViewportMesh` — issuing a cap or layer pass per part or drawing triangles collapsed at tube poles
+- `ViewportLines` — taking more than one sample per point of length. Reserving offscreen lines in `drafted` raises `gpu_peak_bytes`
+- `ViewportSplats` — `effect_splat_sprites` computing harmonics outside the box
+- `ViewportAcceleration` — `viewport_exposed` tracing to the closest hit when any hit suffices or issuing a pass per sun
+
+For `ViewportSurfaces`, compare each rendering choice separately.
+
+- `occluded` and `shadowed` — marching the maximum step count at every setting
+- `bounced` — creating a new light stream per frame (`alloc_count`)
+- `relieved` — `viewport_relieved` densely sampling the far ring
+- `outlined` — `viewport_marked` searching the full outline square
+- `mirrored` — `viewport_reflected` marching linearly instead of using the depth pyramid
+- `hatched`, `dotted` and `ruled` — `viewport_marked` evaluating every plane or finding the ground again for each mark
+- `toned` — `viewport_toned` rotating the view basis per pixel or evaluating highlights at zero strength
+- `measured` — `viewport_measured` deriving normals from positions or `Value_colors` averaging knots outside the pixel’s span
+- `textured` — `viewport_textured` sampling planes at zero weight or rebuilding levels of a retained picture
+- `hill-shaded` — `viewport_measured` calculating slope per lamp
+
+Neighboring passes share the same stage.
+
+- `ColorScale` — `chart_scaled_colors` filtering readings whose cells already match the pixels
+- `Renderer` — splitting passes into separate encoders for timestamps
+- `ComputeEffectSession` — `MipPyramid.passes` reducing every level from level 0
+- `reconstruction_frame_history` — `reconstruction_history_plan` splitting depth and motion into separate dispatches
+
+### [06.18]-[HOST_CALLS]
+
+- `VectorDrawing` — `VectorRows` copying an outline per shape that uses it (`alloc_bytes`)
+- `SurfaceLumaSensor` — `SurfaceLumaSensor.reduce` ignoring bounded sampling (`wall_ns`)
+- `PipelineLibrary` — extra shader inlining or unrolling delaying a fresh specialization (`wall_ns`)
+
+Driver caches can serve a fresh specialization. Measure repeated `pipeline(for:)` lookup separately with a prepared request.

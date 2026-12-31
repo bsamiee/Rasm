@@ -34,6 +34,12 @@ typedef struct imaging_warp_pinned {
 static_assert(sizeof(imaging_warp_shake) == 48U && alignof(imaging_warp_shake) == 4U);
 static_assert(sizeof(imaging_warp_corners) == 32U && sizeof(imaging_warp_pinned) == 68U && alignof(imaging_warp_pinned) == 4U);
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET(imaging_warp_shake, handheld) = {
+    .amplitude = {0.001F, 0.001F}, .rotation = 0.00087266463F, .sway = 0.8F, .tremor = 5.0F, .tremble = 0.25F, .coupling = 0.5F, .roughness = 0.5F, .lacunarity = 2.0F, .octaves = 3U
+};
+
 #ifndef __METAL_VERSION__
 
 typedef struct imaging_warp_row {

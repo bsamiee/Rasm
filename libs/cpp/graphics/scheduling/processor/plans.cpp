@@ -8,6 +8,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -25,6 +26,7 @@
 #include "graphics/emulation/raster.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
 
 #pragma clang assume_nonnull begin
 
@@ -154,19 +156,25 @@ auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::u
         const bool available = resource.source == scheduling_source_next && std::ranges::none_of(resources, claimed);
         const auto given = required || available ? data::outcomes::find(supplied, resource.role, &Supplied::role) : std::nullopt;
         const auto missing = [&] { return failure(Cause::failed, std::format("the plan reads role {}, which nothing supplies", resource.role)); };
-        return data::outcomes::require(!required || given, missing).and_then([&] {
-            const auto placed = given                                              ? Held{.image = given->image, .buffer = borrowed(static_cast<std::byte*>(given->buffer), resource.bytes)}
-                                : resource.kind == scheduling_resource_kind_buffer ? Held{.buffer = buffers.emplace_back(resource.bytes)}
-                                                                                   : Held{.image = &rasters.emplace_back(shape_of(resource)).image()};
-            const auto made = resource.source == scheduling_source_prepared ? borrowed(resource.made) : std::nullopt;
-            return each(made, [&](const scheduling_plan& nested) {
-                const Supplied output{.role = resource.role, .image = placed.image, .buffer = placed.buffer.data()};
-                return run(nested, std::views::concat(std::views::single(output), supplied) | std::ranges::to<std::vector>(), workers);
-            }).transform([&] { return placed; });
+        return data::outcomes::require(!required || given, missing).transform([&] {
+            return given                                              ? Held{.image = given->image, .buffer = borrowed(static_cast<std::byte*>(given->buffer), resource.bytes)}
+                   : resource.kind == scheduling_resource_kind_buffer ? Held{.buffer = buffers.emplace_back(resource.bytes)}
+                                                                      : Held{.image = &rasters.emplace_back(shape_of(resource)).image()};
         });
     };
     return data::outcomes::traverse(resources, place).and_then([&](const std::vector<Held>& held) {
-        return each(borrowed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, held, workers); });
+        const auto output = [](const auto& row) static {
+            const auto& [resource, made] = row;
+            return Supplied{.role = resource.role, .image = made.image, .buffer = made.buffer.data()};
+        };
+        const auto prepare = [&](std::span<const scheduling_resource> outputs) {
+            const auto places = std::span{held}.subspan(static_cast<std::size_t>(std::ranges::distance(resources.data(), outputs.data())), outputs.size());
+            const auto given = std::views::concat(std::views::zip(outputs, places) | std::views::transform(output), supplied) | std::ranges::to<std::vector>();
+            return each(borrowed(outputs.front().made), [&](const scheduling_plan& nested) { return run(nested, given, workers); });
+        };
+        return each(preparations_of(resources), prepare).and_then([&] {
+            return each(borrowed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, held, workers); });
+        });
     });
 }
 

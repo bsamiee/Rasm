@@ -24,7 +24,7 @@ const LaunchEvent = Schema.TaggedUnion({
     opened: { reply: AppleEventValue },
     failed: { failure: AutomationError.Json },
 });
-const LoginSession = Schema.Struct({ ...Struct.Record(['onConsole', 'locked', 'asleep'], Schema.Boolean), secureInput: Schema.optionalKey(Schema.Struct({ frontmostWhenEnabled: Schema.optionalKey(Schema.Int) })) });
+const LoginSession = Schema.Struct({ ...Struct.Record(['onConsole', 'asleep'], Schema.Boolean), locked: Schema.optionalKey(Schema.Boolean), secureInput: Schema.optionalKey(Schema.Struct({ frontmostWhenEnabled: Schema.optionalKey(Schema.Int) })) });
 const openParameters = AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({})));
 const StepOutcome = Action.StepOutcome.mapFields(({ tried, popUps, disturbed, ...fields }) => ({ ...fields, tried: tried.schema.to, popUps: popUps.schema.to, disturbed: disturbed.schema.to }));
 
@@ -94,7 +94,7 @@ class AutomationRpcs extends RpcGroup.make(
     static readonly Event = Schema.TaggedUnion({
         installations: Installation.Listing.fields,
         instances: { read: Instance.pipe(Schema.Array, AutomationError.Result) },
-        changed: { read: AutomationError.Result(InstanceEvent) },
+        changed: { referenceScope: Instance.fields.referenceScope.schema, read: AutomationError.Result(InstanceEvent) },
         observed: { instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, user: InterfaceSnapshot.User, observation: InterfaceSnapshot },
         session: { read: AutomationError.Result(LoginSession) },
     });

@@ -5,8 +5,8 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Test func aSavedDisplayChoiceComesBackAndOneOfANewerBuildIsTheHousing() throws {
-    let choices: [DisplayChoice] = [.housing, .focused, .menuBar, .id(UUID())]
+@Test func aSavedDisplayChoiceComesBackAndOneOfANewerBuildIsNotched() throws {
+    let choices: [DisplayChoice] = [.notched, .focused, .menuBar, .id(UUID())]
     expectNoDifference(try JSONDecoder().decode([DisplayChoice].self, from: JSONEncoder().encode(choices)), choices)
-    expectNoDifference(try JSONDecoder().decode([DisplayChoice].self, from: Data(#"["largest"]"#.utf8)), [.housing])
+    expectNoDifference(try JSONDecoder().decode([DisplayChoice].self, from: Data(#"["largest"]"#.utf8)), [.notched])
 }

@@ -84,8 +84,6 @@ constexpr constant uint lens_draw = 3U * (material_most_bounces + 2U);
 constexpr constant uint clear_panes = 8U;
 constexpr constant float shortest_step = 0x1p-18F;
 
-enum : uint { guide_normals, guide_diffuse, guide_specular, guide_depths, guide_motions, guide_roughness, guide_reflections, guide_changes, guide_planes };
-
 auto has_state(const material_path& path, const material_path_state state) -> bool { return (path.state & state) != 0U; }
 
 }
@@ -914,13 +912,20 @@ auto camera_ray(constant material_path_view& view, const uint2 pixel) -> Ray {
 }
 
 template <bool Traces>
+struct Geometry {};
+
+template <>
+struct Geometry<true> {
+    metal::raytracing::instance_acceleration_structure shapes;
+    constant metal::raytracing::intersection_function_buffer_arguments* openings;
+};
+
+template <bool Traces>
 struct Scene {
     constant material_path_view* view;
     const device material_tables* tables;
     constant shading_light* lights;
-    metal::raytracing::instance_acceleration_structure shapes;
-    constant metal::raytracing::intersection_function_buffer_arguments* openings;
-    constant uint* faces;
+    Geometry<Traces> geometry;
 
     // --- [RAYS]
 
@@ -932,7 +937,7 @@ struct Scene {
         tracer.assume_curve_basis(metal::raytracing::curve_basis::catmull_rom);
         tracer.assume_curve_type(metal::raytracing::curve_type::round);
         tracer.accept_any_intersection(payload.shadows);
-        const auto met = tracer.intersect({origin, direction, 0.0F, reach}, shapes, *openings, tables, payload);
+        const auto met = tracer.intersect({origin, direction, 0.0F, reach}, geometry.shapes, *geometry.openings, tables, payload);
         const bool strand = met.type == metal::raytracing::intersection_type::curve;
         const bool raised = met.type == metal::raytracing::intersection_type::bounding_box;
         const auto found = [&] {
@@ -958,7 +963,7 @@ struct Scene {
         const float3 from = (origin - float3(shape.frame.origin)) * axes;
         const float3 way = direction * axes;
         return fold(
-            Steps<plane_most_faces>(*faces),
+            Steps<plane_most_faces>(tables->faces),
             Hit{},
             [&](const uint primitive, const thread Hit& held) {
                 const Hit found = relief_met(tables->parts[shape.first], primitive, from, way, {0.0F, metal::min(held.distance, reach)}, beneath, shadow, [](const thread Hit&) { return true; });
@@ -1275,7 +1280,7 @@ struct Scene {
 
     // --- [GUIDES]
 
-    auto guide(const metal::array<metal::texture2d<float, metal::access::write>, guide_planes> planes,
+    auto guide(const metal::array<metal::texture2d<float, metal::access::write>, material_guide_count> planes,
         const metal::texture2d<uint, metal::access::write> identities,
         const uint2 target,
         const Ray ray,
@@ -1304,23 +1309,34 @@ struct Scene {
             const uint piece = part.objects != nullptr ? part.objects[touched.primitive] : 0U;
             return touched.missed() ? uint4(0U) : uint4(viewport_identity_packed({named.object + piece, part.material, named.cut}), 0U, 0U);
         };
-        put(planes[guide_normals], [&] { return float4(at.texel.frame[2], 0.0F); });
-        put(planes[guide_diffuse], [&] { return float4(shown.reflectance(0), 1.0F); });
-        put(planes[guide_specular], [&] { return float4(shown.reflectance(1), 1.0F); });
-        put(planes[guide_depths], [&] { return float4(found ? camera.depth.stored(now.depth) : camera.depth.empty); });
-        put(planes[guide_motions], moved);
-        put(planes[guide_roughness], [&] { return float4(metal::sqrt(metal::sqrt(at.texel.variance()))); });
-        put(planes[guide_reflections], [&] { return float4(found ? metal::min(reflection(), float(HALF_MAX)) : 0.0F); });
-        put(planes[guide_changes], [&] { return float4(float(changed)); });
+        put(planes[material_guide_normals], [&] { return float4(at.texel.frame[2], 0.0F); });
+        put(planes[material_guide_diffuse], [&] { return float4(shown.reflectance(0), 1.0F); });
+        put(planes[material_guide_specular], [&] { return float4(shown.reflectance(1), 1.0F); });
+        put(planes[material_guide_depths], [&] { return float4(found ? camera.depth.stored(now.depth) : camera.depth.empty); });
+        put(planes[material_guide_motions], moved);
+        put(planes[material_guide_roughness], [&] { return float4(metal::sqrt(metal::sqrt(at.texel.variance()))); });
+        put(planes[material_guide_reflections], [&] { return float4(found ? metal::min(reflection(), float(HALF_MAX)) : 0.0F); });
+        put(planes[material_guide_changes], [&] { return float4(float(changed)); });
         put(identities, identity);
     }
 };
 
+}
+
 // --- [PICTURES]
 
+struct Scene_inputs {
+    const device material_tables* tables [[buffer(material_slot_tables)]];
+    constant material_path_view* view [[buffer(material_slot_view)]];
+    constant shading_light* lights [[buffer(material_slot_lights)]];
+
+    template <bool Traces>
+    auto scene(const Geometry<Traces> geometry) const -> Scene<Traces> { return {view, tables, lights, geometry}; }
+};
+
 struct Gathered_light {
-    metal::texture2d<float, metal::access::read_write> picture;
-    metal::texture2d<float, metal::access::read_write> reflected;
+    metal::texture2d<float, metal::access::read_write> picture [[texture(material_plane_radiance)]];
+    metal::texture2d<float, metal::access::read_write> reflected [[texture(material_plane_reflected)]];
 
     auto gather(const uint frame, const bool opens, const uint2 target, const Seen_light light, const float covered) const -> void {
         const float share = 1.0F / (float(frame) + 1.0F);
@@ -1333,6 +1349,19 @@ struct Gathered_light {
         metal::is_null_texture(reflected) ? void() : joined(reflected, light.mirrored);
     }
 };
+
+struct Shaded_planes {
+    metal::array<metal::texture2d<float, metal::access::write>, material_guide_count> guides [[texture(material_plane_guides)]];
+    metal::texture2d<uint, metal::access::write> identities [[texture(material_plane_identities)]];
+    metal::texture2d<float, metal::access::write> places [[texture(material_plane_places)]];
+    metal::texture2d<float, metal::access::write> steps [[texture(material_plane_steps)]];
+    metal::texture2d<uint, metal::access::write> parts [[texture(material_plane_parts)]];
+    metal::texture2d<float, metal::access::write> depths [[texture(material_plane_depths)]];
+    metal::texture2d_array<float, metal::access::read> formed_rows [[texture(material_plane_formed_rows)]];
+    metal::texture2d<uint, metal::access::read> formed_parts [[texture(material_plane_formed_parts)]];
+};
+
+namespace {
 
 // --- [CHARTS]
 
@@ -1653,68 +1682,46 @@ traced_row(const uint row, const uint height) -> uint {
 }
 
 template <bool Traces>
-[[kernel]] void traced(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
-    metal::texture2d<float, metal::access::read_write> reflected [[texture(1)]],
-    const metal::raytracing::instance_acceleration_structure shapes [[buffer(0)]],
-    const device material_tables& tables [[buffer(1)]],
-    constant material_path_view& view [[buffer(2)]],
-    constant shading_light* lights [[buffer(3)]],
-    constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]],
-    device material_path* paths [[buffer(5)]],
-    constant uint& faces [[buffer(6)]]) {
+static inline auto traced(const Scene<Traces> scene, const Gathered_light light, device material_path* paths) -> void {
+    constant material_path_view& view = *scene.view;
     const uint2 index = grid_position();
     const uint2 pixel(index.x, traced_row(index.y, view.view.camera.lens.height));
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
     const uint slot = view.rounds > 1U ? (index.y - view.row) * view.view.camera.lens.width + index.x : 0U;
     const bool lasts = view.round + 1U < view.rounds;
-    const Scene<Traces> scene{&view, &tables, lights, shapes, &openings, &faces};
     const auto advanced = [&](const material_path& start) {
         const material_path path = scene.traced(pixel, start);
         const bool ended = !lasts || !has_state(path, material_path_state_alive);
         lasts ? void(paths[slot] = ended ? material_path{} : path) : void();
-        ended ? Gathered_light{picture, reflected}.gather(view.frame, true, target, {float3(path.radiance), float3(path.reflected)}, float(path.bounce > 0U)) : void();
+        ended ? light.gather(view.frame, true, target, {float3(path.radiance), float3(path.reflected)}, float(path.bounce > 0U)) : void();
     };
     const material_path held = view.round == 0U ? scene.opened(pixel) : paths[slot];
     has_state(held, material_path_state_alive) ? advanced(held) : void();
 }
 
 template <bool Traces>
-[[kernel]] void shaded(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
-    metal::texture2d<float, metal::access::read_write> reflected [[texture(1)]],
-    const metal::array<metal::texture2d<float, metal::access::write>, guide_planes> guides [[texture(2)]],
-    metal::texture2d<uint, metal::access::write> identities [[texture(10)]],
-    metal::texture2d<float, metal::access::write> places [[texture(11)]],
-    metal::texture2d<float, metal::access::write> steps [[texture(12)]],
-    metal::texture2d<uint, metal::access::write> parts [[texture(13)]],
-    metal::texture2d<float, metal::access::write> depths [[texture(14)]],
-    metal::texture2d_array<float, metal::access::read> formed_rows [[texture(15)]],
-    metal::texture2d<uint, metal::access::read> formed_parts [[texture(16)]],
-    const metal::raytracing::instance_acceleration_structure shapes [[buffer(0)]],
-    const device material_tables& tables [[buffer(1)]],
-    constant material_path_view& view [[buffer(2)]],
-    constant shading_light* lights [[buffer(3)]],
-    constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]],
-    const device packed_float3* corners [[buffer(5)]],
-    constant uint& faces [[buffer(6)]]) {
+static inline auto shaded(const Scene<Traces> scene, const Gathered_light light, const Shaded_planes planes) -> void {
+    constant material_path_view& view = *scene.view;
+    const device material_tables& tables = *scene.tables;
     const uint2 pixel = grid_position();
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
-    const bool guiding = metal::is_null_texture(picture);
-    const Ray ray = guiding ? world_ray(view.view, sample_position(pixel)) : camera_ray(view, pixel);
+    const bool guiding = view.shading == material_shading_guides;
+    const bool forming = view.shading == material_shading_points;
+    const Ray ray = guiding || forming ? world_ray(view.view, sample_position(pixel)) : camera_ray(view, pixel);
     const uint key = pixel_key(view, pixel);
-    const Formed_rows formed{formed_rows, formed_parts, view.formed};
-    const Scene<Traces> scene{&view, &tables, lights, shapes, &openings, &faces};
+    const Formed_rows formed{planes.formed_rows, planes.formed_parts, view.formed};
     const Hit hit = scene.met(ray.origin, ray.direction, INFINITY, key);
     const Patch patch = hit.missed() ? Patch{} : scene.patch(hit, ray.origin, ray.direction);
     const auto shown = [&]() __attribute__((always_inline)) {
-        const float2 apart = metal::abs(camera_pixel(view.view, float4(patch.point, 1.0F)).point - sample_position(pixel));
-        const Formed_rows seen = with<&Formed_rows::held>(formed, metal::all(apart <= 1.0F) ? formed.held : 0UL);
-        return hit.missed() ? Shading_point{} : shown_point(seen, tables, hit.part, view.view, pixel, patch, -ray.direction);
+        const bool nearby = formed.held != 0UL && metal::all(metal::abs(camera_pixel(view.view, float4(patch.point, 1.0F)).point - sample_position(pixel)) <= 1.0F);
+        const Formed_rows seen = with<&Formed_rows::held>(formed, nearby ? formed.held : 0UL);
+        return shown_point(seen, tables, hit.part, view.view, pixel, patch, -ray.direction);
     };
     const auto pointed = [&] {
-        const float3 corner = hit.missed() ? float3(0.0F) : float3(corners[hit.part]);
-        const metal::float2x2 footprint = pixel_footprint(view.view, sample_position(pixel), patch);
+        const float3 corner = hit.missed() ? float3(0.0F) : float3(tables.corners[hit.part]);
+        const metal::float2x2 footprint = corner.z != 0.0F && !hit.strand ? pixel_footprint(view.view, sample_position(pixel), patch) : metal::float2x2(0.0F);
         const float4 step(footprint[0], footprint[1]);
-        const bool seen = corner.z != 0.0F && !hit.strand && present(step) && metal::determinant(footprint) != 0.0F;
+        const bool seen = present(step) && metal::determinant(footprint) != 0.0F;
         const auto body = [&] {
             const metal::float3x3 frame = transform(tables.instances[hit.instance].frame.axes);
             const float3 scale(metal::length(frame[0]), metal::length(frame[1]), metal::length(frame[2]));
@@ -1723,40 +1730,57 @@ template <bool Traces>
             const float3 dx = local(tangent * footprint[0]);
             const float3 dy = local(tangent * footprint[1]);
             const float outward = metal::copysign(1.0F, metal::dot(metal::cross(dx, dy), local(patch.plane.outward)));
-            places.write(float4(float3(corner.xy, 0.0F) + scale * patch.local, 1.0F), pixel);
-            steps.write(float4(dx.xy, dy.xy), pixel);
-            depths.write(float4(dx.z, dy.z, outward, 0.0F), pixel);
+            planes.places.write(float4(float3(corner.xy, 0.0F) + scale * patch.local, 1.0F), pixel);
+            planes.steps.write(float4(dx.xy, dy.xy), pixel);
+            planes.depths.write(float4(dx.z, dy.z, outward, 0.0F), pixel);
         };
         const auto plane = [&] {
-            places.write(float4(corner.xy + patch.place, 0.0F, float(seen)), pixel);
-            steps.write(step, pixel);
+            planes.places.write(float4(corner.xy + patch.place, 0.0F, float(seen)), pixel);
+            planes.steps.write(step, pixel);
         };
         (seen && corner.z < 0.0F) ? body() : plane();
-        parts.write(seen ? hit.part : ~0U, pixel);
+        planes.parts.write(seen ? hit.part : ~0U, pixel);
     };
     const auto surfaces = [&] {
         const Shading_point front = hit.missed() ? Shading_point{} : make_shading_point<visible_rows>(tables.parts[hit.part], patch, -ray.direction);
         const Shown_surface seen = scene.shown(ray, hit, front, key);
         const auto guided = [&] {
-            const bool direct = seen.hit.distance == hit.distance && formed.shows(pixel, hit.part);
-            scene.guide(guides, identities, target, ray, hit, front, direct ? with<&Shown_surface::at>(seen, shown()) : seen, key);
+            const bool direct = !hit.missed() && seen.hit.distance == hit.distance && formed.shows(pixel, hit.part);
+            scene.guide(planes.guides, planes.identities, target, ray, hit, front, direct ? with<&Shown_surface::at>(seen, shown()) : seen, key);
         };
         const auto gathered = [&] {
             const float3 color = metal::min(seen.reflectance(0) + seen.reflectance(1), 1.0F);
-            Gathered_light{picture, reflected}.gather(view.frame, true, target, {color, seen.hit.missed() ? float3(0.0F) : seen.at.texel.frame[2]}, float(!seen.hit.missed()));
+            light.gather(view.frame, true, target, {color, seen.hit.missed() ? float3(0.0F) : seen.at.texel.frame[2]}, float(!seen.hit.missed()));
         };
         guiding ? guided() : gathered();
     };
     const auto lit = [&] {
-        const Shading_point at = shown();
+        const Shading_point at = hit.missed() ? Shading_point{} : shown();
         const float covered = hit.missed() ? 0.0F : Traces ? 1.0F : at.texel.surface.opacity;
         const bool opens = view.round == 0U;
-        Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, hit, covered), covered * float(opens));
+        light.gather(view.frame, opens, target, scene.lit(ray, at, hit, covered), covered * float(opens));
     };
-    !metal::is_null_texture(places) ? pointed() : guiding || view.surfaces != 0U ? surfaces() : lit();
+    forming ? pointed() : guiding || view.shading == material_shading_surfaces ? surfaces() : lit();
 }
 
-INSTANTIATE("material_traced", kernel, traced, true);
-INSTANTIATE("material_traced_plane", kernel, traced, false);
-INSTANTIATE("material_shaded", kernel, shaded, true);
-INSTANTIATE("material_shaded_plane", kernel, shaded, false);
+[[kernel]] void material_traced(const Scene_inputs inputs,
+    const Gathered_light light,
+    const metal::raytracing::instance_acceleration_structure shapes [[buffer(material_slot_instances)]],
+    constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(material_slot_openings)]],
+    device material_path* paths [[buffer(material_slot_paths)]]) {
+    traced(inputs.scene(Geometry<true>{shapes, &openings}), light, paths);
+}
+
+[[kernel]] void material_traced_plane(const Scene_inputs inputs, const Gathered_light light, device material_path* paths [[buffer(material_slot_paths)]]) {
+    traced(inputs.scene(Geometry<false>{}), light, paths);
+}
+
+[[kernel]] void material_shaded(const Scene_inputs inputs,
+    const Gathered_light light,
+    const Shaded_planes planes,
+    const metal::raytracing::instance_acceleration_structure shapes [[buffer(material_slot_instances)]],
+    constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(material_slot_openings)]]) {
+    shaded(inputs.scene(Geometry<true>{shapes, &openings}), light, planes);
+}
+
+[[kernel]] void material_shaded_plane(const Scene_inputs inputs, const Gathered_light light, const Shaded_planes planes) { shaded(inputs.scene(Geometry<false>{}), light, planes); }

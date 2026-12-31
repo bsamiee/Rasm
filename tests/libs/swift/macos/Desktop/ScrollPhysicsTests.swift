@@ -49,7 +49,7 @@ struct ScrollPhysicsTests {
             input: Gen.double(in: -4_000...4_000), Gen.double(in: 0...1), Gen.int(in: 0...20),
             perform: { speed, smoothing, count in
                 let estimator = (0...count).map { Double($0) / 64 }.reduce(VelocityEstimator(.smoothed(weight: smoothing))) { estimator, time in
-                    estimator.recording(CGPoint(x: speed * time, y: -2 * speed * time), at: time)
+                    estimator.recording(CGPoint(x: speed * time, y: -2 * speed * time), at: .seconds(time))
                 }
                 let reached = speed * (1 - pow(1 - smoothing, Double(count)))
                 #expect(abs(estimator.velocity.dx - reached) < 1e-6)
@@ -59,18 +59,33 @@ struct ScrollPhysicsTests {
 
     @Test(
         arguments: [
-            (CGPoint(x: 30, y: 60), 1.375, true), (CGPoint(x: 30, y: 60), 1.376, false), (CGPoint(x: 30, y: 60), 1.125, false), (CGPoint(x: 30, y: 60), 1, false),
-            (CGPoint(x: 30, y: 60), .infinity, false), (CGPoint(x: CGFloat.nan, y: 60), 1.25, false)
-        ] as [(CGPoint, TimeInterval, Bool)]) func aPauseOrAnUnreadableSampleBringsThePointerToRest(location: CGPoint, time: TimeInterval, isMoving: Bool)
+            (CGPoint(x: 30, y: 60), Duration.milliseconds(1_375), true), (CGPoint(x: 30, y: 60), .milliseconds(1_376), false), (CGPoint(x: 30, y: 60), .milliseconds(1_125), false),
+            (CGPoint(x: 30, y: 60), .milliseconds(1_125) + .microseconds(10), false), (CGPoint(x: 30, y: 60), .seconds(1), false), (CGPoint(x: CGFloat.nan, y: 60), .milliseconds(1_250), false)
+        ] as [(CGPoint, Duration, Bool)]) func aPauseOrAnUnreadableSampleBringsThePointerToRest(location: CGPoint, time: Duration, isMoving: Bool)
     {
-        let estimator = VelocityEstimator(.smoothed(weight: 0.5, gap: 0.25)).recording(.zero, at: 1).recording(CGPoint(x: 10, y: 20), at: 1.125).recording(location, at: time)
+        let estimator = VelocityEstimator(.smoothed(weight: 0.5, gap: .milliseconds(250))).recording(.zero, at: .seconds(1)).recording(CGPoint(x: 10, y: 20), at: .milliseconds(1_125)).recording(
+            location, at: time)
         expectNoDifference(estimator.velocity != .zero, isMoving)
     }
 
     @Test func aWindowMeasuresFromItsFirstSampleToItsLast() {
-        let samples = [(0, 0), (0.05, 10), (0.1, 40)] as [(Double, Double)]
-        let estimator = samples.reduce(VelocityEstimator(.window(seconds: 0.08))) { estimator, sample in estimator.recording(CGPoint(x: sample.1, y: 0), at: sample.0) }
+        let samples: [(Duration, Double)] = [(.zero, 0), (.milliseconds(50), 10), (.milliseconds(100), 40)]
+        let estimator = samples.reduce(VelocityEstimator(.window(.milliseconds(80)))) { estimator, sample in estimator.recording(CGPoint(x: sample.1, y: 0), at: sample.0) }
         #expect(abs(estimator.velocity.dx - 600) < 1e-6)
-        expectNoDifference(estimator.velocity(releasedAt: CGPoint(x: 40, y: 0), time: 0.3), .zero)
+        expectNoDifference(estimator.velocity(releasedAt: CGPoint(x: 40, y: 0), time: .milliseconds(300)), .zero)
+    }
+
+    @Test(arguments: [VelocityEstimator.Method.window(.milliseconds(80)), .smoothed(weight: 1, gap: .milliseconds(80))]) func releaseVelocityKeepsTheInclusiveDeadlineAndDropsJustPastIt(
+        method: VelocityEstimator.Method
+    ) throws {
+        let moving = VelocityEstimator(method).recording(.zero, at: .milliseconds(120))
+        let exact = try #require(moving.velocity(releasedAt: CGPoint(x: 8, y: 0), time: .milliseconds(200)))
+        #expect(abs(exact.dx - 100) < 1e-9)
+        expectNoDifference(moving.velocity(releasedAt: CGPoint(x: 8, y: 0), time: .milliseconds(200) + .nanoseconds(1)), nil)
+
+        let stationary = VelocityEstimator(method).recording(.zero, at: .milliseconds(40)).recording(CGPoint(x: 8, y: 0), at: .milliseconds(120))
+        let held = try #require(stationary.velocity(releasedAt: CGPoint(x: 8, y: 0), time: .milliseconds(200)))
+        #expect(abs(held.dx - 100) < 1e-9)
+        expectNoDifference(stationary.velocity(releasedAt: CGPoint(x: 8, y: 0), time: .milliseconds(200) + .nanoseconds(1)), .zero)
     }
 }

@@ -6,30 +6,42 @@ public protocol AggregateError: DomainError {
 }
 
 extension AggregateError {
-    public init?(_ failures: [Self?]) {
-        let errors = failures.compactMap(\.self).flatMap(\.errors)
-        switch errors.count {
+    public var errors: [Self] { reason.aggregated?.compactMap { $0 as? Self } ?? [self] }
+
+    public init?(_ failures: [Self?]) { self.init(constituents: failures.flatMap { $0?.constituents ?? [] }) }
+
+    fileprivate var constituents: [Self] {
+        let failures = errors
+        return failures.isEmpty ? [self] : failures
+    }
+
+    fileprivate init?(constituents: [Self]) {
+        switch constituents.count {
         case 0: return nil
-        case 1: self = errors[0]
-        default: self = .aggregate(errors)
+        case 1: self = constituents[0]
+        default: self = .aggregate(constituents)
         }
     }
 
     public func adding(_ others: [Self?]) -> Self { Self([self] + others) ?? self }
 
     public static func combine<each Value>(_ results: repeat Result<each Value, Self>) throws(Self) -> (repeat each Value) {
-        var failures: [Self?] = []
-        for result in repeat each results { failures.append(result.failure) }
-        switch Self(failures) {
-        case let failure?: throw failure
-        case nil: return (repeat try (each results).get())
-        }
+        var failures: [Self] = []
+        for result in repeat each results { failures.append(contentsOf: result.failure?.constituents ?? []) }
+        try Self(constituents: failures)?.raise()
+        return (repeat try (each results).get())
     }
 
-    public static func withCleanup<Value>(_ body: () throws(Self) -> Value, cleanup: () throws(Self) -> Void) throws(Self) -> Value { try combine(Result(catching: body), Result(catching: cleanup)).0 }
+    public static func withCleanup<Value: ~Copyable>(_ body: () throws(Self) -> Value, cleanup: () throws(Self) -> Void) throws(Self) -> Value {
+        let result = Result(catching: body)
+        let finished = withTaskCancellationShield { Result(catching: cleanup) }
+        return try result.joined(with: finished.failure)
+    }
 
-    public static func withCleanup<Value>(_ body: () async throws(Self) -> Value, cleanup: () async throws(Self) -> Void) async throws(Self) -> Value {
-        try await combine(Result(catching: body), withTaskCancellationShield { await Result(catching: cleanup) }).0
+    public static func withCleanup<Value: ~Copyable>(_ body: () async throws(Self) -> Value, cleanup: () async throws(Self) -> Void) async throws(Self) -> Value {
+        let result = await Result(catching: body)
+        let finished = await withTaskCancellationShield { await Result(catching: cleanup) }
+        return try result.joined(with: finished.failure)
     }
 }
 
@@ -37,19 +49,27 @@ extension AggregateError {
 
 extension Sequence {
     public func mapCollectingErrors<Value, Failure: AggregateError>(_ transform: (Element) throws(Failure) -> Value) throws(Failure) -> [Value] {
-        let results = map { element in Result { () throws(Failure) in try transform(element) } }
-        return switch Failure(results.map(\.failure)) {
-        case let failure?: throw failure
-        case nil: try results.map { result throws(Failure) in try result.get() }
+        var failures: [Failure] = []
+        let values = compactMap { element -> Value? in
+            do throws(Failure) { return .some(try transform(element)) } catch {
+                failures.append(contentsOf: error.constituents)
+                return nil
+            }
         }
+        try Failure(constituents: failures)?.raise()
+        return values
     }
 }
 
-extension Result where Failure: AggregateError {
-    fileprivate var failure: Failure? {
-        switch self {
-        case .success: nil
-        case .failure(let error): error
+extension Result where Success: ~Copyable, Failure: AggregateError {
+    package consuming func joined(with cleanup: Failure?) throws(Failure) -> Success {
+        switch cleanup {
+        case nil: return try get()
+        case let cleanup?:
+            switch consume self {
+            case .success: throw cleanup
+            case .failure(let body): throw body.adding([cleanup])
+            }
         }
     }
 }

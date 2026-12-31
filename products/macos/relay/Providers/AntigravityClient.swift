@@ -25,7 +25,6 @@ nonisolated struct AntigravityLogin: ProviderLogin {
     }
 
     private static let keyringPrefix = "go-keyring-base64:"
-    private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
 
     let document: Data
     let refreshToken: String
@@ -33,7 +32,7 @@ nonisolated struct AntigravityLogin: ProviderLogin {
     let renewed: Date?
 
     init?(_ document: Data) throws(AccountError) {
-        let fields = try AccountError.catching { try Self.decoder.decode(Fields.self, from: document) }
+        let fields = try AccountError.catching { try JSONDecoder.snakeCase.decode(Fields.self, from: document) }
         switch fields.token?.refreshToken {
         case let token? where !token.isEmpty:
             identity = try AccountIdentity(accountID: fields.idTokenEmail?.lowercased(), organizationID: nil, email: fields.idTokenEmail, plan: nil)
@@ -82,11 +81,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
         let disabled: Bool?
     }
 
-    private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
-
     let command: Command
-
-    static func decode(_ data: Data) throws(AccountError) -> Self { try AccountError.catching { try decoder.decode(Self.self, from: data) } }
 
     func usage(observedAt: Date) throws(AccountError) -> AccountUsage {
         let reported = command.data.groups.flatMap { group in
@@ -146,13 +141,14 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
         let login: AntigravityLogin? =
             switch store == .active ? try await Self.activeItem.read() : nil {
             case let password?: try AntigravityLogin(password: password, of: Self.activeItem)
-            case nil: try Self.loginFile(in: home(of: store)).contents().flatMap(AntigravityLogin.init)
+            case nil: try AccountError.catching { try Self.loginFile(in: home(of: store)).contents() }.flatMap(AntigravityLogin.init)
             }
         return login.map(StoredLogin.held) ?? .ended(.missing, of: nil)
     }
 
     func write(_ login: AntigravityLogin, to store: LoginStore) async throws(AccountError) {
         let file = Self.loginFile(in: home(of: store))
+        try AccountError.checkCancellation()
         try await withTaskCancellationShield { () async throws(AccountError) in
             switch store {
             case .active: try await Self.activeItem.write(login.password)
@@ -189,10 +185,10 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
             })
     }
 
-    func endLogin(of account: Account, in store: LoginStore) async throws(AccountError) {
-        switch (try await read(store).hasLoginToRemove(of: account, in: store), store) {
-        case (true, .active): try await tool.run(["logout"], in: locations.home, within: Self.usageLimit, output: .discarded)
-        default: break
+    func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) {
+        switch store {
+        case .active: try await tool.run(["logout"], in: locations.home, within: Self.usageLimit, output: .discarded)
+        case .saved: _ = try AccountError.catching { try Self.loginFile(in: home(of: store)).remove() }
         }
     }
 
@@ -208,22 +204,29 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
     }
 
     private func report(in home: URL) async throws(AccountError) -> AccountUsage {
+        try AccountError.checkCancellation()
         let directory = Self.dataDirectory(in: home)
         _ = try AccountError.catching { try directory.appending(path: "log", directoryHint: .isDirectory).remove() }
         do throws(AccountError) {
             let printed = try await tool.run(["usage", "--json"], try Self.isolation(in: home), in: home, within: Self.usageLimit, output: .data(limit: Configuration.outputByteLimit))
-            return try AntigravityUsageReport.decode(printed).usage(observedAt: Date())
-        } catch {
-            let log = try directory.appending(path: "cli.log").contents().map { data in String(decoding: data, as: UTF8.self) }
-            throw log?.contains("\"invalid_grant\"") == true && !error.isCancellation ? AccountError.signInRequired(.antigravity, .ended) : error
+            return try AccountError.catching { try JSONDecoder.snakeCase.decode(AntigravityUsageReport.self, from: printed) }.usage(observedAt: Date())
+        } catch where !error.isCancellation && !Task.isCancelled {
+            switch Result(catching: { () throws(FileError) in try directory.appending(path: "cli.log").contents() }) {
+            case .success(let log?) where String(decoding: log, as: UTF8.self).contains("\"invalid_grant\""): throw error.replacingCause(with: .signInRequired(.antigravity, .ended))
+            case .success: throw error
+            case .failure(let unread): throw error.adding([AccountError(unread)])
+            }
         }
     }
 
     // --- [PROCESSES]
 
     private static func isolation(in home: URL) throws(AccountError) -> [Subprocess.Environment.Key: String?] {
-        try home.createDirectory(permissions: .ownerReadWriteExecute)
-        return ["HOME": home.filePath.string, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"]
+        let directory = try AccountError.catching {
+            try home.createDirectory(permissions: .ownerReadWriteExecute)
+            return try home.localPath.string
+        }
+        return ["HOME": directory, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"]
     }
 }
 

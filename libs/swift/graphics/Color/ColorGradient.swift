@@ -15,7 +15,16 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         @Init(default: UUID()) public let id: UUID
     }
 
-    public var stops: IdentifiedArrayOf<Stop> { didSet { stops = Self.ordered(stops) } }
+    struct Sample {
+        let id: UUID?
+        let location: Double
+        let color: PerceptualColor
+        let components: [CGFloat]
+    }
+
+    private struct ProjectionFailure: Error {}
+
+    public var stops: IdentifiedArrayOf<Stop> { didSet { stops = Self.normalized(stops) } }
     public var interpolation: PerceptualColor.Interpolation
 
     public init(stops: some Sequence<Stop> = [], interpolation: PerceptualColor.Interpolation = .oklch(.shorter)) {
@@ -43,6 +52,11 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         return IdentifiedArray(bounded.sorted { lhs, rhs in lhs.location < rhs.location }) { first, _ in first }
     }
 
+    private static func normalized(_ stops: IdentifiedArrayOf<Stop>) -> IdentifiedArrayOf<Stop> {
+        let locations = chain(chain([0], stops.lazy.map(\.location)), [1])
+        return locations.adjacentPairs().allSatisfy { earlier, later in earlier <= later } ? stops : ordered(stops)
+    }
+
     public func distributed() -> Self { Self(distributing: stops, interpolation: interpolation) }
 
     // --- [SAMPLING]
@@ -57,92 +71,177 @@ public struct ColorGradient: Codable, Hashable, Sendable {
 
     public func average(ignoringAlpha: Bool = false) -> PerceptualColor? {
         let source = ignoringAlpha ? Self(stops: stops.lazy.map { stop in Stop(color: stop.color.withAlpha(1), location: stop.location, id: stop.id) }, interpolation: interpolation) : self
-        let samples = source.approximated(in: .linear).stops
-        let ends = [samples.first.map { stop in (stop.color, 0.0) }, samples.last.map { stop in (stop.color, 1.0) }].compacted()
-        let points = (ends.prefix(1) + samples.map { stop in (stop.color, stop.location) } + ends.dropFirst()).map { color, location in (SIMD4(color.xyz * color.alpha, color.alpha), location) }
-        let area = points.adjacentPairs().reduce(SIMD4<Double>.zero) { area, pair in area + (pair.0.0 + pair.1.0) * ((pair.1.1 - pair.0.1) / 2) }
-        let headroom = samples.lazy.filter { stop in stop.color.alpha > 0 }.compactMap(\.color.headroom).max()
-        return samples.isEmpty ? nil : area.w > 0 ? PerceptualColor(xyz: SIMD3(area.x, area.y, area.z) / area.w, alpha: area.w, headroom: headroom) : .clear
+        let samples = source.sampled(samplesPerSegment: interpolation == .linear ? 1 : 1 << 10) { color in
+            (color, [])
+        } chord: { start, end, ratio in
+            start.color.mixed(with: end.color, ratio: ratio, in: .linear)
+        } emission: { sample in
+            (location: sample.location, color: sample.color)
+        }
+        let (leading, trailing) = (samples.prefix(1).map { sample in (location: 0.0, color: sample.color) }, samples.suffix(1).map { sample in (location: 1.0, color: sample.color) })
+        let intervals = (leading + samples + trailing).adjacentPairs().filter { start, end in start.location < end.location }
+        let area = intervals.reduce(SIMD4<Double>.zero) { area, interval in area + mean(interval.0.color, interval.1.color) * (interval.1.location - interval.0.location) }
+        let ends: [PerceptualColor] = intervals.flatMap { start, end in [start.color, end.color] }
+        let headroom: Double? = ends.lazy.filter { color in color.alpha > 0 }.compactMap(\.headroom).max()
+        return switch (samples.count, area.w > 0) {
+        case (0, _): nil
+        case (1, true): samples[0].color
+        case (_, true): PerceptualColor(xyz: SIMD3(area.x, area.y, area.z) / area.w, alpha: area.w, headroom: headroom)
+        case (_, false): .clear
+        }
     }
 
     public func evenlySpaced(_ count: Int, resolution: Int = 1 << 7) -> [PerceptualColor] {
         let steps = max(resolution, 1)
-        let samples = (0...steps).compactMap { step in color(at: Double(step) / Double(steps)) }
-        let travelled = samples.adjacentPairs().reductions(0.0) { total, pair in
-            total + max(pair.0.composited(over: .black).deltaE(to: pair.1.composited(over: .black)), pair.0.composited(over: .white).deltaE(to: pair.1.composited(over: .white)))
+        let grid = (0...steps).map { step in Double(step) / Double(steps) }
+        let interior = stops.adjacentPairs().flatMap { left, right in
+            [0.25, 0.5, 0.75].map { share in left.location + (right.location - left.location) * share }.filter { location in location > left.location && location < right.location }
         }
-        return samples.isEmpty
+        let knots = (grid + stops.map(\.location) + interior).sorted().uniqued().flatMap { location in
+            let tied = stops[stops.partitioningIndex { stop in stop.location >= location }...].prefix(2)
+            let isJump = location > 0 && tied.count == 2 && tied.allSatisfy { stop in stop.location == location }
+            let colors = (isJump ? tied.prefix(1).map(\.color) : []) + [color(at: location)].compacted()
+            return colors.map { color in (location: location, color: color) }
+        }
+        let travelled = knots.adjacentPairs().reductions(0.0) { total, pair in total + pair.0.color.visibleDistance(to: pair.1.color) }
+        func sample(at distance: Double) -> PerceptualColor? {
+            let end = min(travelled.partitioningIndex { reached in reached >= distance }, knots.count - 1)
+            let start = max(end - 1, 0)
+            let share = (distance - travelled[start]) / (travelled[end] - travelled[start])
+            let location = knots[start].location + (knots[end].location - knots[start].location) * share
+            return travelled[end] > distance && location < knots[end].location ? color(at: location) : knots[end].color
+        }
+        return stops.isEmpty
             ? []
             : (0..<max(count, 0)).compactMap { index in
-                let target = (travelled.last ?? 0) * (count > 1 ? Double(index) / Double(count - 1) : 0.5)
-                let above = min(max(travelled.partitioningIndex { distance in distance >= target }, 1), travelled.count - 1)
-                let step = travelled[above] - travelled[above - 1]
-                return color(at: (Double(above - 1) + (step > 0 ? (target - travelled[above - 1]) / step : 0)) / Double(travelled.count - 1))
+                index > 0 && index == count - 1 ? knots.last?.color : sample(at: (travelled.last ?? 0) * (count > 1 ? Double(index) / Double(count - 1) : 0.5))
             }
     }
+
+    // --- [APPROXIMATION]
 
     public func approximated(in space: PerceptualColor.Interpolation, premultiplied: Bool = true, maximumDeltaE: Double = PerceptualColor.jnd / 4, samplesPerSegment: Int = 1 << 10) -> Self {
-        func samples() -> [(color: PerceptualColor, location: Double)] {
-            sampled(maximumDeltaE: maximumDeltaE, samplesPerSegment: samplesPerSegment) { from, to, ratio in from.mixed(with: to, ratio: ratio, in: space, premultiplied: premultiplied) }
+        func approximation() -> Self {
+            let samples = sampled(maximumDeltaE: maximumDeltaE, samplesPerSegment: samplesPerSegment) { color in
+                (color, [])
+            } chord: { start, end, ratio in
+                start.color.mixed(with: end.color, ratio: ratio, in: space, premultiplied: premultiplied)
+            } emission: { sample in
+                Stop(color: sample.color, location: sample.location, id: sample.id ?? UUID())
+            }
+            var result = self
+            result.interpolation = space
+            result.stops = IdentifiedArray(uniqueElements: samples)
+            return result
         }
-        return space == interpolation && premultiplied ? self : Self(stops: samples().lazy.map { color, location in Stop(color: color, location: location) }, interpolation: space)
+        return space == interpolation && premultiplied ? self : approximation()
     }
 
-    private func sampled(maximumDeltaE: Double, samplesPerSegment: Int, chord: (PerceptualColor, PerceptualColor, Double) -> PerceptualColor) -> [(color: PerceptualColor, location: Double)] {
+    func sampled<Output, Failure: Error>(
+        maximumDeltaE: Double = PerceptualColor.jnd / 4, samplesPerSegment: Int, projection: (PerceptualColor) throws(Failure) -> (color: PerceptualColor, components: [CGFloat]),
+        chord: (Sample, Sample, Double) throws(Failure) -> PerceptualColor, emission: (Sample) throws(Failure) -> Output
+    ) throws(Failure) -> [Output] {
         let limit = maximumDeltaE > 0 ? maximumDeltaE : PerceptualColor.jnd / 4
-        func departs(_ exact: PerceptualColor, from left: PerceptualColor, to right: PerceptualColor, at ratio: Double) -> Bool {
-            let (expected, approximate) = (chord(exact, exact, 0), chord(left, right, ratio))
-            return [PerceptualColor.black, .white].contains { backdrop in expected.composited(over: backdrop).deltaE(to: approximate.composited(over: backdrop)) > limit }
+        func projected(_ color: PerceptualColor, at location: Double, id: UUID? = nil) throws(Failure) -> Sample {
+            let shown = try projection(color)
+            return Sample(id: id, location: location, color: shown.color, components: shown.components)
         }
-        func subdivided(_ segment: (left: Stop, right: Stop), from lower: Double, _ left: PerceptualColor, to upper: Double, _ right: PerceptualColor, budget: Int) -> [(PerceptualColor, Double)] {
-            func position(_ ratio: Double) -> Double { lower + (upper - lower) * ratio }
-            func exact(_ ratio: Double) -> PerceptualColor { mixed(segment.left, segment.right, ratio: position(ratio)) }
-            let middle = exact(0.5)
-            let isCurved = budget > 1 && (departs(middle, from: left, to: right, at: 0.5) || [0.25, 0.75].contains { ratio in departs(exact(ratio), from: left, to: right, at: ratio) })
-            return isCurved
-                ? subdivided(segment, from: lower, left, to: position(0.5), middle, budget: budget / 2)
-                    + subdivided(segment, from: position(0.5), middle, to: upper, right, budget: budget - budget / 2)
-                : [(left, segment.left.location + (segment.right.location - segment.left.location) * lower)]
+        func run(from left: Stop, to right: Stop, _ first: Sample, _ last: Sample) throws(Failure) -> [Output] {
+            var outputs: [Output] = []
+            func middle(_ start: Sample, _ end: Sample) throws(Failure) -> Sample? {
+                let location = start.location + (end.location - start.location) / 2
+                let ratio = (location - left.location) / (right.location - left.location)
+                return try location > start.location && location < end.location ? projected(mixed(left, right, ratio: ratio), at: location) : nil
+            }
+            func departs(_ sample: Sample?, _ start: Sample, _ end: Sample) throws(Failure) -> Bool {
+                let distance = try sample.map { sample throws(Failure) in
+                    try sample.color.visibleDistance(to: chord(start, end, (sample.location - start.location) / (end.location - start.location)))
+                }
+                return distance.map { distance in distance > limit } ?? false
+            }
+            func division(_ start: Sample, _ end: Sample, _ known: Sample?) throws(Failure) -> (center: Sample, lower: Sample?, upper: Sample?)? {
+                let center = try known == nil ? middle(start, end) : known
+                let bendsAtCenter = try departs(center, start, end)
+                let lower = try bendsAtCenter ? nil : center.flatMap { center throws(Failure) in try middle(start, center) }
+                let bendsBelow = try departs(lower, start, end)
+                let upper = try bendsAtCenter || bendsBelow ? nil : center.flatMap { center throws(Failure) in try middle(center, end) }
+                let bendsAbove = try departs(upper, start, end)
+                return bendsAtCenter || bendsBelow || bendsAbove ? center.map { center in (center, lower, upper) } : nil
+            }
+            func visit(_ start: Sample, _ end: Sample, _ known: Sample? = nil, budget: Int) throws(Failure) {
+                switch try budget > 1 ? division(start, end, known) : nil {
+                case let (center, lower, upper)?:
+                    try visit(start, center, lower, budget: budget / 2)
+                    try visit(center, end, upper, budget: budget - budget / 2)
+                case nil: outputs.append(try emission(start))
+                }
+            }
+            try visit(first, last, budget: left.location < right.location ? samplesPerSegment : 1)
+            return outputs
         }
-        let body = stops.adjacentPairs().flatMap { left, right in subdivided((left, right), from: 0, left.color, to: 1, right.color, budget: left.location < right.location ? samplesPerSegment : 1) }
-        return body + stops.suffix(1).map { stop in (stop.color, stop.location) }
+        let authored = try stops.map { stop throws(Failure) in (stop: stop, sample: try projected(stop.color, at: stop.location, id: stop.id)) }
+        let runs = try authored.adjacentPairs().map { pair throws(Failure) in try run(from: pair.0.stop, to: pair.1.stop, pair.0.sample, pair.1.sample) }
+        let last = try authored.suffix(1).map { end throws(Failure) in try emission(end.sample) }
+        return runs.flatMap(\.self) + last
     }
 
-    // --- [CONVERSIONS]
+    // --- [QUARTZ]
 
     public func cgGradient(in space: CGColorSpace? = nil, maximumDeltaE: Double = PerceptualColor.jnd / 4, samplesPerSegment: Int = 1 << 10) -> CGGradient? {
-        (space ?? extendedLinearDisplayP3).flatMap { space in
-            func components(_ color: PerceptualColor) -> [CGFloat] { color.cgColor.converted(to: space, intent: .relativeColorimetric, options: nil)?.components ?? [] }
-            let isConvertible = components(.black).count == space.numberOfComponents + 1
-            let source = isConvertible ? (stops.count == 1 ? Self(colors: [stops[0].color, stops[0].color], interpolation: interpolation) : self) : Self()
-            func blended(_ from: PerceptualColor, _ to: PerceptualColor, _ ratio: Double) -> PerceptualColor {
-                let channels = zip(components(from), components(to)).map { start, end in start + (end - start) * CGFloat(ratio) }
-                return unsafe CGColor(colorSpace: space, components: channels).flatMap(PerceptualColor.init(cgColor:)) ?? from
-            }
-            let isLinear = space == extendedLinearDisplayP3
-            let samples = source.sampled(maximumDeltaE: maximumDeltaE, samplesPerSegment: samplesPerSegment) { from, to, ratio in
-                isLinear ? from.mixed(with: to, ratio: ratio, in: .linear, premultiplied: false) : blended(from, to, ratio)
-            }
-            let (channels, locations) = (samples.flatMap { sample in components(sample.color) }, samples.map { sample in CGFloat(sample.location) })
-            let headroom = samples.lazy.compactMap(\.color.headroom).max().map(Float.init)
-            let bright = headroom.flatMap { headroom in unsafe CGGradient(headroom: headroom, colorSpace: space, colorComponents: channels, locations: locations, count: locations.count) }
-            return switch (locations.isEmpty, bright) {
-            case (true, _): nil
-            case (false, let gradient?): gradient
-            case (false, nil): unsafe CGGradient(colorSpace: space, colorComponents: channels, locations: locations, count: locations.count)
-            }
+        (space ?? extendedLinearDisplayP3).flatMap { space in try? drawn(in: space, maximumDeltaE: maximumDeltaE, samplesPerSegment: samplesPerSegment) }
+    }
+
+    static func row(_ components: [CGFloat]?, in space: CGColorSpace) -> [CGFloat]? {
+        components.flatMap { values in values.count == space.numberOfComponents + 1 && values.allSatisfy(\.isFinite) ? values : nil }
+    }
+
+    private func drawn(in space: CGColorSpace, maximumDeltaE: Double, samplesPerSegment: Int) throws(ProjectionFailure) -> CGGradient? {
+        try ProjectionFailure.require([CGColorSpaceModel.monochrome, .rgb, .cmyk, .XYZ].contains(space.model), ProjectionFailure())
+        let isDirect = space == extendedLinearDisplayP3
+        func complete(_ components: [CGFloat]?) throws(ProjectionFailure) -> [CGFloat] { try ProjectionFailure.require(Self.row(components, in: space), or: ProjectionFailure()) }
+        func represented(_ components: [CGFloat], headroom: Double?) throws(ProjectionFailure) -> PerceptualColor {
+            let color = unsafe CGColor(colorSpace: space, components: components).flatMap(PerceptualColor.init(cgColor:))
+            let shown = try ProjectionFailure.require(color, or: ProjectionFailure())
+            return PerceptualColor(xyz: shown.xyz, alpha: shown.alpha, headroom: headroom)
+        }
+        func converted(_ color: PerceptualColor) throws(ProjectionFailure) -> (color: PerceptualColor, components: [CGFloat]) {
+            let components = try complete(color.wideCGColor?.converted(to: space, intent: .relativeColorimetric, options: nil)?.components)
+            return (try represented(components, headroom: color.headroom), components)
+        }
+        func direct(_ color: PerceptualColor) throws(ProjectionFailure) -> (color: PerceptualColor, components: [CGFloat]) {
+            let linear = color.linear(.displayP3)
+            return (color, try complete([linear.x, linear.y, linear.z, color.alpha].map { value in CGFloat(value) }))
+        }
+        let samples: [Sample] = try sampled(maximumDeltaE: maximumDeltaE, samplesPerSegment: samplesPerSegment, projection: isDirect ? direct : converted) { start, end, ratio throws(ProjectionFailure) in
+            func mixture() -> [CGFloat] { zip(start.components, end.components).map { from, to in from + (to - from) * CGFloat(ratio) } }
+            return try isDirect ? start.color.mixed(with: end.color, ratio: ratio, in: .linear, premultiplied: false) : represented(complete(mixture()), headroom: nil)
+        } emission: { sample throws(ProjectionFailure) in
+            sample
+        }
+        let isSolid = samples.count == 1
+        let rows: [Sample] = isSolid ? samples + samples : samples
+        let locations: [CGFloat] = isSolid ? [0, 1] : samples.map { sample in CGFloat(sample.location) }
+        let components: [CGFloat] = rows.flatMap(\.components)
+        let holdsPeak = space.model == .rgb && (CGColorSpaceUsesITUR_2100TF(space) || CGColorSpaceUsesExtendedRange(space))
+        let peak: Double? = holdsPeak ? samples.lazy.compactMap(\.color.headroom).max() : nil
+        return switch (rows.isEmpty, peak) {
+        case (true, _): nil
+        case (false, let peak?): unsafe CGGradient(headroom: Float(peak), colorSpace: space, colorComponents: components, locations: locations, count: locations.count)
+        case (false, nil): unsafe CGGradient(colorSpace: space, colorComponents: components, locations: locations, count: locations.count)
         }
     }
 }
 
-@MemberwiseInit(.public) public struct GradientFill: Codable, Hashable, Sendable {
-    public enum Geometry: Codable, Hashable, Sendable {
-        case linear(angleDegrees: Double = 90)
-        case radial(center: CGPoint = CGPoint(x: 0.5, y: 0.5), startRadiusRatio: Double = 0, endRadiusRatio: Double = 1)
-        case angular(center: CGPoint = CGPoint(x: 0.5, y: 0.5), angleDegrees: Double = 90)
-        case mesh(ColorMesh)
-    }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public var gradient: ColorGradient
-    public var geometry: Geometry = .linear()
+extension PerceptualColor {
+    fileprivate func visibleDistance(to other: Self) -> Double {
+        max(composited(over: .black).deltaE(to: other.composited(over: .black)), composited(over: .white).deltaE(to: other.composited(over: .white)))
+    }
+}
+
+private func mean(_ first: PerceptualColor, _ second: PerceptualColor) -> SIMD4<Double> {
+    let (left, right) = (SIMD4(first.xyz * first.alpha, first.alpha), SIMD4(second.xyz * second.alpha, second.alpha))
+    let sum = left + right
+    return (sum / 2).replacing(with: left / 2 + right / 2, where: abs(sum) .> .greatestFiniteMagnitude)
 }

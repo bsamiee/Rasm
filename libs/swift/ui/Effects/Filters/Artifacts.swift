@@ -27,6 +27,6 @@ public import Rendering
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let record = imaging_antialias(light: .init(), threshold: threshold, search: max(1, UInt32(Double(searchLength) * frame.budget.sampleScale)), encoded: 0)
-        return EffectDraw(record, picture: protection, reach: .square(Float(record.search) * Float(frame.context.pixelLength)))
+        return EffectDraw(record, picture: protection?.holding(.data), reach: CGSize(Float(record.search) * frame.pixelSize.extent))
     }
 }

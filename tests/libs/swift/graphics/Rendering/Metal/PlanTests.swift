@@ -1,3 +1,5 @@
+internal import Concurrency
+internal import Darwin
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import SchedulingLayout
@@ -13,13 +15,55 @@ private let shaders = """
 
     kernel void begun(constant uint& digit [[buffer(0)]], device uint& number [[buffer(1)]]) { number = digit; }
     kernel void appended(constant uint& digit [[buffer(0)]], device uint& number [[buffer(1)]], constant uint& before [[buffer(2)]]) { number = before * 10 + digit; }
+    kernel void painted(metal::texture2d<float, metal::access::write> picture [[texture(0)]], uint2 at [[thread_position_in_grid]]) { picture.write(1, at); }
     """
+
+private enum Role: UInt32 {
+    case digit
+    case number
+}
+
+extension scheduling_resource {
+    @unsafe fileprivate init(_ kind: scheduling_resource_kind, _ source: scheduling_source, _ role: Role, format: scheduling_format = scheduling_format_any, side: UInt32 = 0, identity: UInt64 = 1) {
+        unsafe self.init()
+        unsafe (self.kind, self.source, self.role, self.format, self.identity) = (kind, source, role.rawValue, format, identity)
+        unsafe (extent, bytes) = kind == .buffer ? ((0, 0, 0), UInt64(MemoryLayout<UInt32>.stride)) : ((side, side, 1), 0)
+    }
+}
+
+extension scheduling_plan {
+    private static let room = 1_024
+
+    @unsafe fileprivate static func write(_ function: StaticString, over side: UInt32 = 1, binding bound: [(scheduling_resource, scheduling_access)], at storage: UnsafeMutableRawPointer?) -> Int {
+        let arguments = unsafe bound.enumerated().map { index, binding in
+            let (resource, access) = unsafe binding
+            var argument = unsafe scheduling_argument()
+            unsafe (argument.kind, argument.slot, argument.resource, argument.access) = (resource.kind == .buffer ? .buffer : .texture, UInt32(index), UInt32(index + 1), access)
+            return unsafe argument
+        }
+        return unsafe storage.map { storage in
+            var free = unsafe storage + MemoryLayout<Self>.stride
+            func list<Element>(_ elements: [Element]) -> UnsafePointer<Element> {
+                let first = unsafe free.alignedUp(for: Element.self).bindMemory(to: Element.self, capacity: elements.count)
+                unsafe first.initialize(from: elements, count: elements.count)
+                unsafe free = UnsafeMutableRawPointer(first + elements.count)
+                return unsafe UnsafePointer(first)
+            }
+            let pass = unsafe scheduling_pass(
+                function: UnsafeRawPointer(function.utf8Start).assumingMemoryBound(to: CChar.self), linked: nil, linked_count: 0, chain: nil, constants: nil, constant_count: 0,
+                arguments: list(arguments), argument_count: arguments.count, draw: nil, grid: (side, side, 1), origin: (0, 0, 0), unit: .threads, group: (0, 0, 0), cut: [], counted: 0,
+                counted_offset: 0, weight: 0, block: 0)
+            var plan = unsafe Self()
+            unsafe (plan.resources, plan.resource_count, plan.passes, plan.pass_count) = (list(bound.map(\.0)), bound.count, list([pass]), 1)
+            unsafe storage.storeBytes(of: plan, as: Self.self)
+            return unsafe free - storage
+        } ?? room
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct PlanTests: Sendable {
-    private enum Role: UInt32 { case digit, number }
-
     private let stream = Pass.Plan.Stream()
     private let kernels: PipelineLibrary
 
@@ -27,40 +71,13 @@ private let shaders = """
 
     private var number: UInt32? { get throws(AllocationError) { try stream.submitted.states(of: Role.number).current?.buffer?.values(UInt32.self, count: 1).first } }
 
-    private func appending(_ digit: UInt32, at step: Int? = nil) -> Pass.Plan {
+    private func appending(_ digit: UInt32, at step: Int? = nil, identity: UInt64 = 1) -> Pass.Plan {
         Pass.Plan(reading: [Role.digit: .array([digit])], stream: stream, step: step, library: .pipeline(kernels)) { request, storage, _, _ in
             let isKept = unsafe request.pointee.kept & 1 == 1
-            return unsafe storage.map { storage in unsafe Self.write(appending: isKept, at: storage) } ?? 0
+            let begun = unsafe [(scheduling_resource(.buffer, .caller, .digit), scheduling_access.read), (scheduling_resource(.buffer, .next, .number, identity: identity), .written)]
+            return unsafe scheduling_plan.write(
+                isKept ? "appended" : "begun", binding: begun + (isKept ? [(scheduling_resource(.buffer, .previous, .number, identity: identity), .read)] : []), at: storage)
         }
-    }
-
-    private static func write(appending isKept: Bool, at storage: UnsafeMutableRawPointer) -> Int {
-        var free = unsafe storage + MemoryLayout<scheduling_plan>.stride
-        func list<Element>(_ elements: [Element]) -> UnsafePointer<Element> {
-            let first = unsafe free.alignedUp(for: Element.self).bindMemory(to: Element.self, capacity: elements.count)
-            unsafe first.initialize(from: elements, count: elements.count)
-            unsafe free = UnsafeMutableRawPointer(first + elements.count)
-            return unsafe UnsafePointer(first)
-        }
-        let bound: [(source: scheduling_source, role: Role)] = [(.caller, .digit), (.next, .number)] + (isKept ? [(.previous, .number)] : [])
-        let resources = unsafe bound.map { source, role in
-            var resource = unsafe scheduling_resource()
-            unsafe (resource.kind, resource.source, resource.role, resource.bytes, resource.identity) = (.buffer, source, role.rawValue, UInt64(MemoryLayout<UInt32>.stride), 1)
-            return unsafe resource
-        }
-        let arguments = unsafe bound.enumerated().map { index, binding in
-            var argument = unsafe scheduling_argument()
-            unsafe (argument.kind, argument.slot, argument.resource, argument.access) = (.buffer, UInt32(index), UInt32(index + 1), binding.source == .next ? .written : .read)
-            return unsafe argument
-        }
-        let function: StaticString = isKept ? "appended" : "begun"
-        let pass = unsafe scheduling_pass(
-            function: UnsafeRawPointer(function.utf8Start).assumingMemoryBound(to: CChar.self), linked: nil, linked_count: 0, chain: nil, constants: nil, constant_count: 0, arguments: list(arguments),
-            argument_count: arguments.count, draw: nil, grid: (1, 1, 1), origin: (0, 0, 0), unit: .threads, group: (0, 0, 0), cut: [], counted: 0, counted_offset: 0, weight: 0, block: 0)
-        var plan = unsafe scheduling_plan()
-        unsafe (plan.resources, plan.resource_count, plan.passes, plan.pass_count) = (list(resources), resources.count, list([pass]), 1)
-        unsafe storage.storeBytes(of: plan, as: scheduling_plan.self)
-        return unsafe free - storage
     }
 
     // --- [STREAMS]
@@ -69,15 +86,12 @@ private let shaders = """
         let output = try kernels.device.buffer([UInt32(0), 0])
         let steps = [UInt32(1), 2, 3].enumerated().map { step, digit in appending(digit, at: step) }
         _ = try await FrameRing.alone(on: kernels.device).submit { graph throws(RenderingError) in
-            _ = try steps.map { step throws(RenderingError) in try graph.encode(step) }
+            try steps.encodeEach { step throws(RenderingError) in try graph.encode(step) }
             let (before, current) = stream.recorded(in: graph).states(of: Role.number, at: steps.count - 1)
             let stride = MemoryLayout<UInt32>.stride
-            _ = try [before, current].enumerated().map { place, state throws(RenderingError) in
-                switch state?.buffer {
-                case let buffer?: try graph.encode(.copy(from: buffer, to: output, size: stride, targetOffset: stride * place))
-                case nil: throw .unmet(.requiredInput)
-                }
-            }
+            let buffers = [before?.buffer, current?.buffer].compactMap(\.self)
+            try RenderingError.require(buffers.count == 2, .requiredInput)
+            try zip(0..., buffers).encodeEach { place, buffer throws(RenderingError) in try graph.encode(.copy(from: buffer, to: output, size: stride, targetOffset: stride * place)) }
         }.completion()
         #expect(try output.values(UInt32.self, count: 2) == [12, 123])
     }
@@ -87,7 +101,7 @@ private let shaders = """
         @Sendable func pass(_ digit: UInt32) -> Pass { .awaiting { _, _ in [.plan(appending(digit))] } }
         _ = try await renderer.run([pass(1)])
         _ = try await renderer.run([pass(2)])
-        let sent = try await renderer.offscreen.inTurn { () async throws(RenderingError) in
+        let sent = try await renderer.offscreen.turn.withLock { () async throws(RenderingError) in
             let sent = ([3, 4] as [UInt32]).map { digit in Task(executorPreference: executor) { try await renderer.run([pass(digit)]) } }
             executor.runUntilIdle()
             return sent
@@ -105,5 +119,101 @@ private let shaders = """
         }
         _ = try await renderer.run([.plan(appending(1)), awaited])
         #expect(try number == 12)
+    }
+
+    @Test func aPairWhoseIdentityChangesStartsAgain() async throws {
+        let renderer = try Renderer(device: kernels.device)
+        _ = try await renderer.run([.plan(appending(1)), .plan(appending(2)), .plan(appending(3, identity: 2)), .plan(appending(4, identity: 2))])
+        #expect(try number == 34)
+    }
+
+    @Test func aStreamEmptiedWhileAFrameIsRecordedRefusesThatFrame() async throws {
+        let ring = try FrameRing.alone(on: kernels.device)
+        await #expect(throws: RenderingError.cancelled) {
+            try await ring.submit { graph throws(RenderingError) in
+                try graph.encode(appending(1))
+                stream.removeAll()
+            }
+        }
+        #expect(try number == nil)
+        _ = try await ring.submit { graph throws(RenderingError) in try graph.encode(appending(2)) }.completion()
+        #expect(try number == 2)
+    }
+
+    @Test func aPreparedResultIsReplacedOnceItsFrameFinishesAndTheOneBeforeItMayLookItUpAsItGoes() throws {
+        let (history, freed) = (FrameHistory(device: kernels.device), Recorded<Int?>())
+        let key = PreparedResources.Key(bundles: [], pipelines: nil, shape: 0, outputs: [], inputs: [])
+        @Sendable func held() -> Int? { history.prepared.value(for: key)?.resources[0]?.buffer?.length }
+        func committed(_ buffer: any MTLBuffer) -> PlanChanges {
+            var changes = PlanChanges(revision: history.revision)
+            changes.prepared = [key: PreparedResources.Outputs([0: .buffer(buffer)])]
+            changes.commit(in: history, isFinal: true)
+            return changes
+        }
+        func watched() throws -> any MTLBuffer {
+            let page = Int(getpagesize())
+            let bytes = UnsafeMutableRawPointer.allocate(byteCount: page, alignment: page)
+            let buffer = unsafe kernels.device.makeBuffer(bytesNoCopy: bytes, length: page, options: .storageModeShared) { bytes, _ in
+                unsafe bytes.deallocate()
+                freed.append(held())
+            }
+            return try #require(buffer)
+        }
+        try committed(watched()).finish(in: history)
+        let second = committed(try kernels.device.buffer([UInt64(0)]))
+        #expect(held() == 8)
+        #expect(freed.elements == [])
+        second.finish(in: history)
+        #expect(freed.elements == [8])
+        let third = committed(try kernels.device.buffer([UInt32(0)]))
+        #expect(held() == 4)
+        third.fail(in: history)
+        #expect(held() == 8)
+    }
+
+    // --- [DESTINATIONS]
+
+    private func painting(_ picture: Pass.Plan.Resource, as kind: scheduling_resource_kind = .plane, in format: scheduling_format = scheduling_format_any) -> Pass.Plan {
+        Pass.Plan(size: SIMD2(4, 4), writing: [Role.number: picture], library: .pipeline(kernels)) { _, storage, _, _ in
+            unsafe scheduling_plan.write("painted", over: 4, binding: [(scheduling_resource(kind, .caller, .number, format: format, side: 4), .written)], at: storage)
+        }
+    }
+
+    @Test func aPictureNobodySuppliedIsMadeInTheFormatItsCallerNames() async throws {
+        let results = try await painting(.destination(format: .rgba16Float)).run(label: "Painted", on: .alone(on: kernels.device))
+        let picture = try #require(results[Role.number]?.texture)
+        #expect(picture.pixelFormat == .rgba16Float)
+        #expect(SIMD2(picture.width, picture.height) == SIMD2(4, 4))
+    }
+
+    @Test(
+        arguments: [(.invalid, .plane, scheduling_format_any), (.rgba16Float, .plane, scheduling_format_rgba8_unorm), (.rgba16Float, .buffer, scheduling_format_any)]
+            as [(MTLPixelFormat, scheduling_resource_kind, scheduling_format)]) func aFormatThePlanCannotWriteIsRefused(
+            format: MTLPixelFormat, kind: scheduling_resource_kind, stated: scheduling_format
+        ) async throws
+    {
+        let ring = try FrameRing.alone(on: kernels.device)
+        await #expect(throws: RenderingError.unmet(.pixelFormat(format))) { try await painting(.destination(format: format), as: kind, in: stated).run(label: "Painted", on: ring) }
+    }
+
+    // --- [RESULTS]
+
+    @Test(
+        arguments: [
+            (8, 12, nil, .success([11, 23, 47])), (8, nil, nil, .success([11, 23, 47, 99])), (8, 12, 1..<3, .success([23, 47])), (8, 12, 2..<2, .success([])), (8, 10, 0..<2, .success([11, 23])),
+            (8, 12, 1..<4, .failure(.unmet(.region))), (8, 10, nil, .failure(.unmet(.region))), (-4, 8, nil, .failure(.unmet(.region))), (.max, 8, nil, .failure(.unmet(.region)))
+        ] as [(Int, Int?, Range<Int>?, Result<[UInt32], RenderingError>)]) func theRowsOfAResultAreTheWholeOnesInsideItsPlace(
+            offset: Int, length: Int?, rows: Range<Int>?, expected: Result<[UInt32], RenderingError>
+        ) throws
+    {
+        let results = Pass.Plan.Results(resources: [Role.number.rawValue: .buffer(try kernels.device.buffer([UInt32(98), 98, 11, 23, 47, 99]), offset: offset, length: length)])
+        let read = Result { () throws(RenderingError) in try unsafe results.rows(of: UInt32.self, for: Role.number, in: rows) }
+        #expect(read == expected)
+    }
+
+    @Test func aResultNobodyWroteOrCanReadIsRefused() throws {
+        let results = Pass.Plan.Results(resources: [Role.number.rawValue: .buffer(try kernels.device.buffer(of: UInt32.self, count: 1, options: .storageModePrivate))])
+        #expect(throws: RenderingError.unmet(.storageMode(.shared))) { try unsafe results.rows(of: UInt32.self, for: Role.number) }
+        #expect(throws: RenderingError.unavailable(.plan)) { try unsafe results.rows(of: UInt32.self, for: Role.digit) }
     }
 }

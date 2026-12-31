@@ -1,77 +1,109 @@
 internal import Encoding
 internal import Foundation
+internal import Instrumentation
 internal import Metrics
 internal import OTelSemanticConventions
 internal import Tracing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Incoming<Request: Decodable & Sendable>: DecodableWithConfiguration, Sendable {
+struct Incoming: Sendable {
     struct Call: Sendable {
         let method: String
         let version: String?
-        let parent: String?
-        let request: Result<Request, JSONRPCError>
+        let context: InstrumentationContext
     }
 
-    case call(id: JSONValue, Call)
-    case notification(Result<Request, JSONRPCError>)
-    case interrupt(target: JSONValue)
-    case ack(target: JSONValue)
-    case ignored
-
-    init(from decoder: any Decoder, configuration dialect: Dialect) throws(any Error) {
-        let envelope = try Envelope(from: decoder)
-        self =
-            switch envelope.kind {
-            case .call(nil, dialect.cancel), .call(.null, dialect.cancel): try dialect.target(of: envelope).map(Self.interrupt) ?? .ignored
-            case .call(nil, dialect.acknowledge), .call(.null, dialect.acknowledge): try dialect.target(of: envelope).map(Self.ack) ?? .ignored
-            case .call(nil, let method): .notification(Self.request(method, in: envelope))
-            case .call(let id?, let method): try .call(id: id, Call(method: method, version: envelope.version?.rawValue, parent: envelope.traceParent, request: Self.request(method, in: envelope)))
-            case .result, .failure: .ignored
-            }
-    }
-
-    private static func request(_ method: String, in envelope: Envelope) -> Result<Request, JSONRPCError> {
-        Result { () throws(any Error) in
-            switch try envelope.hasParams {
-            case true: try Request(from: MethodDecoder(method: method, fields: envelope.fields, userInfo: envelope.userInfo))
-            case false: try JSONDecoder.wire.decode(Request.self, from: JSONEncoder().encode([method: [String: String]()]))
-            }
-        }.mapError { error in .malformed(method: method, error as? DecodingError ?? .dataCorrupted(.init(codingPath: envelope.fields.codingPath, debugDescription: "", underlyingError: error))) }
-    }
+    let perform: @Sendable (Peer, Envelope.ID?) async throws(any Error) -> Data?
 }
 
-private struct MethodDecoder: Decoder {
+// --- [METHODS]
+
+private final class MethodDecoder: Decoder {
     let method: String
-    let fields: KeyedDecodingContainer<Envelope.Key>
+    let codingPath: [any CodingKey]
     let userInfo: [CodingUserInfoKey: Any]
+    let arguments: any Decoder
+    private(set) var isRecognized: Bool?
 
-    var codingPath: [any CodingKey] { fields.codingPath }
+    init(_ method: String, in envelope: Envelope) throws(any Error) {
+        let hasArguments = try envelope.fields.contains(.params) && !envelope.fields.decodeNil(forKey: .params)
+        (self.method, codingPath, userInfo) = (method, envelope.fields.codingPath, envelope.userInfo)
+        arguments = try hasArguments ? envelope.fields.superDecoder(forKey: .params) : envelope.emptyArguments()
+    }
 
-    func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedDecodingContainer<Key> { KeyedDecodingContainer(MethodContainer<Key>(method: method, base: fields)) }
+    func matches(_ key: any CodingKey) -> Bool {
+        let isExact = UTF8Key(key.stringValue) == UTF8Key(method)
+        isRecognized = isRecognized == true || isExact
+        return isExact
+    }
 
-    func unkeyedContainer() throws(any Error) -> any UnkeyedDecodingContainer { throw mismatch() }
+    func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedDecodingContainer<Key> {
+        isRecognized = isRecognized ?? false
+        return KeyedDecodingContainer(MethodContainer(decoder: self, allKeys: [Key(stringValue: method)].compactMap(\.self).filter(matches)))
+    }
 
-    func singleValueContainer() throws(any Error) -> any SingleValueDecodingContainer { throw mismatch() }
+    func unkeyedContainer() throws(DecodingError) -> any UnkeyedDecodingContainer { throw mismatch }
 
-    private func mismatch() -> DecodingError { .typeMismatch([String: Any].self, DecodingError.Context(codingPath: codingPath, debugDescription: "Expected keyed method container")) }
+    func singleValueContainer() throws(DecodingError) -> any SingleValueDecodingContainer { throw mismatch }
+
+    private var mismatch: DecodingError { .typeMismatch([String: Any].self, .init(codingPath: codingPath, debugDescription: "Expected a keyed method container")) }
 }
 
-private struct MethodContainer<Key: CodingKey>: KeyedDecodingAdapter {
-    let method: String
-    let base: KeyedDecodingContainer<Envelope.Key>
+private struct MethodContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
+    let decoder: MethodDecoder
+    let allKeys: [Key]
 
-    var allKeys: [Key] { [Key(stringValue: method)].compactMap(\.self) }
+    var codingPath: [any CodingKey] { decoder.codingPath }
 
-    func contains(_ key: Key) -> Bool { key.stringValue == method }
+    func contains(_ key: Key) -> Bool { decoder.matches(key) }
 
-    func prepareKey(_ key: Key) throws(any Error) -> Envelope.Key {
-        switch key.stringValue {
-        case method: .params
-        default: throw DecodingError.keyNotFound(key, DecodingError.Context(codingPath: codingPath, debugDescription: "Key \(key.stringValue) does not match method \(method)"))
+    func superDecoder(forKey key: Key) throws(any Error) -> any Decoder {
+        try DecodingError.require(contains(key), .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Key \(key.stringValue) does not match method \(decoder.method)")))
+        return decoder.arguments
+    }
+
+    func superDecoder() -> any Decoder { decoder.arguments }
+
+    func decodeNil(forKey key: Key) throws(any Error) -> Bool { try superDecoder(forKey: key).singleValueContainer().decodeNil() }
+    func decode(_ type: Int128.Type, forKey key: Key) throws(any Error) -> Int128 { try superDecoder(forKey: key).singleValueContainer().decode(type) }
+    func decode(_ type: UInt128.Type, forKey key: Key) throws(any Error) -> UInt128 { try superDecoder(forKey: key).singleValueContainer().decode(type) }
+
+    func decode<Value: Decodable>(_ type: Value.Type, forKey key: Key) throws(any Error) -> Value {
+        switch try superDecoder(forKey: key) {
+        case let empty as EmptyArguments<Envelope.Key>: try type.init(from: empty)
+        case let arguments: try arguments.singleValueContainer().decode(type)
         }
     }
+
+    func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws(any Error) -> KeyedDecodingContainer<NestedKey> {
+        try superDecoder(forKey: key).container(keyedBy: type)
+    }
+
+    func nestedUnkeyedContainer(forKey key: Key) throws(any Error) -> any UnkeyedDecodingContainer { try superDecoder(forKey: key).unkeyedContainer() }
+}
+
+private struct EmptyArguments<Key: CodingKey>: Decoder, KeyedDecodingAdapter {
+    let codingPath: [any CodingKey]
+    let userInfo: [CodingUserInfoKey: Any]
+    let object: any Decoder
+    let base: KeyedDecodingContainer<Key>
+
+    var allKeys: [Key] { [] }
+
+    func contains(_: Key) -> Bool { false }
+
+    func prepareKey(_ key: Key) throws(DecodingError) -> Key { throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Missing parameter \(key.stringValue)")) }
+
+    func superDecoder() -> any Decoder { self }
+
+    func container<Nested: CodingKey>(keyedBy type: Nested.Type) throws(any Error) -> KeyedDecodingContainer<Nested> {
+        KeyedDecodingContainer(EmptyArguments<Nested>(codingPath: codingPath, userInfo: userInfo, object: object, base: try object.container(keyedBy: type)))
+    }
+
+    func unkeyedContainer() throws(any Error) -> any UnkeyedDecodingContainer { try object.unkeyedContainer() }
+
+    func singleValueContainer() throws(any Error) -> any SingleValueDecodingContainer { try object.singleValueContainer() }
 }
 
 private struct TraceContextCarrier: Extractor { func extract(key: String, from carrier: [String: String]) -> String? { carrier[key] } }
@@ -79,58 +111,86 @@ private struct TraceContextCarrier: Extractor { func extract(key: String, from c
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Envelope {
-    fileprivate var traceParent: String? {
-        get throws(any Error) {
-            let (trace, span, sampled) = try (
-                fields.decodeIfPresent(String.self, forKey: .traceId), fields.decodeIfPresent(String.self, forKey: .spanId), fields.decodeIfPresent(Bool.self, forKey: .sampled)
-            )
-            return trace.flatMap { trace in span.map { span in "00-\(trace)-\(span)-\(sampled == false ? "00" : "01")" } }
+    fileprivate func emptyArguments() throws(any Error) -> any Decoder {
+        let object = try JSONDecoder().read(Data(#"{"params":{}}"#.utf8)) { decoder in try decoder.container(keyedBy: Key.self).superDecoder(forKey: .params) }
+        return EmptyArguments(codingPath: fields.codingPath + [Key.params], userInfo: userInfo, object: object, base: try object.container(keyedBy: Key.self))
+    }
+
+    func incoming(_ method: String, _ read: (String, Self) throws(any Error) -> Incoming) -> Result<Incoming, JSONRPCError> {
+        Result { () throws(any Error) in
+            try JSONRPCError.require(!method.utf8.starts(with: "rpc.".utf8), .methodNotFound(method))
+            try dialect.rules.requireArguments(in: fields)
+            return try read(method, self)
+        }.mapError { error in
+            switch error {
+            case JSONRPCError.refused(let object): .refused(object)
+            case let failure as DecodingError: .malformed(method: method, failure)
+            default: .malformed(method: method, .dataCorrupted(.init(codingPath: fields.codingPath + [Key.params], debugDescription: "Invalid parameters", underlyingError: error)))
+            }
         }
+    }
+
+    func request<Request: Decodable>(_ type: Request.Type = Request.self, method: String) throws(any Error) -> Request {
+        let decoder = try MethodDecoder(method, in: self)
+        do { return try type.init(from: decoder) }
+        catch where decoder.isRecognized == false && dialect.failures != .causes && !(error is JSONRPCError) { throw JSONRPCError.methodNotFound(method) }
     }
 }
 
 extension Incoming.Call {
-    func recorded(under id: JSONValue, _ respond: () async -> (error: any Error, code: JSONRPCError.ErrorObject.Code?)?) async {
-        let system = "jsonrpc"
-        let name: String? =
-            switch request {
-            case .success: method
-            case .failure: nil
-            }
+    init(_ method: String?, in envelope: Envelope) {
+        let fields = envelope.dialect.rules == .effect ? envelope.fields : nil
+        let (trace, span) = (try? fields?.decodeIfPresent(String.self, forKey: .traceId), try? fields?.decodeIfPresent(String.self, forKey: .spanId))
+        let flags = (try? fields?.decodeIfPresent(Bool.self, forKey: .sampled)) == false ? "00" : "01"
+        let parent = trace.flatMap { trace in span.map { span in ["traceparent": "00-\(trace)-\(span)-\(flags)"] } }
         var context = InstrumentationContext.current ?? .topLevel
-        parent.map { parent in InstrumentationSystem.instrument.extract(["traceparent": parent], into: &context, using: TraceContextCarrier()) }
-        await Tracing.withSpan(name ?? system, context: context, ofKind: .server) { span in
+        InstrumentationSystem.instrument.extract(parent ?? [:], into: &context, using: TraceContextCarrier())
+        self.init(method: method ?? "_OTHER", version: envelope.dialect.version?.rawValue, context: context)
+    }
+
+    func recorded(under id: Envelope.ID, _ respond: () async -> (error: any Error, code: JSONRPCError.ErrorObject.Code?)?) async {
+        await Tracing.withSpan(method, context: context, ofKind: .server) { span in
             let started = ContinuousClock.now
-            span.attributes.rpc.system.name = .init(rawValue: system)
-            span.attributes.rpc.method = name
-            span.attributes.jsonrpc.protocol.version = version
-            span.attributes.jsonrpc.request.id =
-                switch id {
+            await record(respond(), on: span, under: id, since: started)
+        }
+    }
+
+    func record(_ failure: (error: any Error, code: JSONRPCError.ErrorObject.Code?), under id: Envelope.ID) {
+        Tracing.withSpan(method, context: context, ofKind: .server) { span in record(failure, on: span, under: id, since: .now) }
+    }
+
+    private func record(
+        _ failure: (error: any Error, code: JSONRPCError.ErrorObject.Code?)?, on span: any Tracing::Span, under id: Envelope.ID, since started: ContinuousClock.Instant
+    ) {
+        let system = "jsonrpc"
+        let status = failure?.code?.rawValue.description
+        let raised: (any Error)? = failure.map { failure in (failure.error as? Defect)?.error ?? failure.error }
+        let cause = raised?.isCancellation == true ? nil : raised
+        let errorType = cause.map { cause in status ?? JSONRPCError(cause).reason.name }
+        span.updateAttributes { attributes in
+            attributes.rpc.system.name = .init(rawValue: system)
+            attributes.rpc.method = method
+            attributes.rpc.response.statusCode = status
+            attributes.jsonrpc.protocol.version = version
+            attributes.jsonrpc.request.id =
+                switch id.value {
                 case .string(let text): text
                 case .integer(let integer): integer.description
                 case .unsignedInteger(let integer): integer.description
-                case .number(let number): Int64(exactly: number)?.description ?? number.description
+                case .number(let number): number.description
                 case .null, .bool, .array, .object: nil
                 }
-            let failed: [(String, String)]
-            switch await respond() {
-            case (let error, let code)? where !(error is CancellationError) && !Task.isCancelled:
-                let cause = (error as? Defect)?.error ?? error
-                let status = code?.rawValue.description
-                let errorType = status ?? JSONRPCError(cause).reason.name
-                name.map { _ in span.recordError(cause) }
-                span.setStatus(SpanStatus(code: .error))
-                span.attributes.error.type = .init(rawValue: errorType)
-                span.attributes.rpc.response.statusCode = status
-                failed =
-                    switch status {
-                    case let status?: [(OTelAttribute.error.type, status), (OTelAttribute.rpc.response.statusCode, status)]
-                    case nil: [(OTelAttribute.error.type, errorType)]
-                    }
-            default: failed = []
-            }
-            let dimensions: [(String, String)] = [(OTelAttribute.rpc.system.name, system), (OTelAttribute.rpc.method, name ?? "_OTHER"), ("unit", "s")] + failed
-            Metrics::Timer(label: "rpc.server.call.duration", dimensions: dimensions).record(duration: started.duration(to: .now))
+            attributes.error.type = errorType.map { name in .init(rawValue: name) }
         }
+        switch cause {
+        case let cause?:
+            span.recordError(cause)
+            span.setStatus(SpanStatus(code: .error))
+        case nil: ()
+        }
+        let stated: [(String, String?)] = [(OTelAttribute.error.type, errorType), (OTelAttribute.rpc.response.statusCode, status)]
+        let answered: [(String, String)] = stated.compactMap { name, value in value.map { value in (name, value) } }
+        let dimensions: [(String, String)] = [(OTelAttribute.rpc.system.name, system), (OTelAttribute.rpc.method, method), ("unit", "s")] + answered
+        Metrics::Timer(label: "rpc.server.call.duration", dimensions: dimensions).record(duration: started.duration(to: .now))
     }
 }

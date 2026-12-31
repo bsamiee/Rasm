@@ -104,28 +104,19 @@ extension KeyedEncodingContainer {
 extension Error {
     public var underlyingErrors: [any Error] {
         switch self {
-        case let failure as any DomainError: return failure.underlyingErrors
-        default:
-            let info = (self as? any CustomNSError)?.errorUserInfo ?? (self as NSError).userInfo
-            return [info[NSUnderlyingErrorKey] as? any Error].compactMap(\.self) + (info[NSMultipleUnderlyingErrorsKey] as? [Any] ?? []).compactMap { $0 as? any Error }
+        case let failure as any DomainError: failure.underlyingErrors
+        default: (self as NSError).underlyingErrors
         }
     }
 
     public func causes(maximumDepth: Int = 2, underlying: (any Error) -> [any Error] = { $0.underlyingErrors }) -> [ErrorCause] {
-        var found: [ErrorCause] = []
-        var pending: ArraySlice<ErrorCause> = [ErrorCause(error: self, parent: nil, depth: 0)]
-        while let cause = pending.popFirst() {
-            let parent = found.endIndex
-            found.append(cause)
-            let children = cause.depth < maximumDepth ? underlying(cause.error) : []
-            pending.append(
-                contentsOf: children.compactMap { error -> ErrorCause? in
-                    let child = ErrorCause(error: error, parent: parent, depth: cause.depth + 1)
-                    return switch child.identity {
-                    case let id? where sequence(first: parent, next: { found[$0].parent }).contains(where: { found[$0].identity == id }): nil
-                    default: child
-                    }
-                })
+        var found = [ErrorCause(error: self, parent: nil, depth: 0)]
+        let parents = (found.startIndex...).lazy.prefix { $0 < found.endIndex && found[$0].depth < maximumDepth }
+        parents.forEach { parent in
+            let cause = found[parent]
+            let ancestors = sequence(first: parent, next: { found[$0].parent }).lazy.compactMap { found[$0].identity }
+            let children = underlying(cause.error).lazy.map { ErrorCause(error: $0, parent: parent, depth: cause.depth + 1) }
+            children.filter { $0.identity.map(ancestors.contains) != true }.forEach { found.append($0) }
         }
         return found
     }

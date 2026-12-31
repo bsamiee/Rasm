@@ -21,10 +21,10 @@
 #include "data/parameters/vectors.h"
 #include "flow.h"
 #include "flow.hxx"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "graphics/shading/pixel_format.h"
 #include "graphics/simulation/world.h"
 #include "graphics/simulation/world.hxx"
 

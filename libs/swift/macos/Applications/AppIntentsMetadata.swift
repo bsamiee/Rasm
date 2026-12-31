@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppIntents
+internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
@@ -20,11 +21,17 @@ private struct Extract: Decodable {
         let title: Title?
         let openAppWhenRun: Bool?
         let supportedModes: Int?
-        let parameters: [Installation.AppIntent.Parameter]
+        let parameters: [Installation.AppIntent.Parameter]?
     }
 
     let actions: [String: Action]?
     let includes: [String]?
+
+    static func read(_ owner: Bundle, by decoder: JSONDecoder) throws(ApplicationError) -> [Self] {
+        try ["extract.actionsdata", "extract.packagedata"].compactMap { name in owner.resourceURL?.appending(components: "Metadata.appintents", name) }.map { file throws(ApplicationError) in
+            try ApplicationError.catching { try file.contents().map { data in try decoder.decode(Self.self, from: data) } }
+        }.compactMap(\.self)
+    }
 }
 
 extension Installation {
@@ -60,38 +67,47 @@ extension Installation {
 
 extension Installation.AppIntent {
     static func declared(by application: Bundle) throws(ApplicationError) -> [Self] {
-        let frameworks = [application.privateFrameworksURL, application.sharedFrameworksURL].compactMap(\.self)
-        let extensions: [Bundle] = try [application.builtInPlugInsURL, application.bundleURL.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self).map {
-            (folder: URL) throws(ApplicationError) -> [URL] in
-            try ApplicationError.catching {
-                try (folder.ifPresent { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentTypeKey]) } ?? []).filter {
-                    (entry: URL) throws(any Error) -> Bool in try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true
-                }.sorted { (first: URL, second: URL) -> Bool in first.lastPathComponent < second.lastPathComponent }
-            }
-        }.joined().compactMap { (entry: URL) -> Bundle? in Bundle(url: entry) }
-        let batches = sequence(state: (owners: OrderedSet([application] + extensions), next: 0)) { (state: inout (owners: OrderedSet<Bundle>, next: Int)) -> Result<[Self], ApplicationError>? in
-            state.owners.elements.dropFirst(state.next).first.map { owner in
+        let decoder = JSONDecoder()
+        let folders = [application.builtInPlugInsURL, application.bundleURL.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self)
+        let extensions = try folders.map { folder throws(ApplicationError) in try applicationExtensions(in: folder) }.joined()
+        let owners = OrderedDictionary(([application] + extensions).map { owner in (location(of: owner), owner) }) { first, _ in first }
+        let batches = sequence(state: (owners: owners, next: 0)) { state -> Result<[Self], ApplicationError>? in
+            state.owners.values.elements.dropFirst(state.next).first.map { owner in
                 state.next += 1
-                return Result { () throws(ApplicationError) -> [Self] in
-                    let extracts: [Extract] = try ["extract.actionsdata", "extract.packagedata"].compactMap { name in owner.resourceURL?.appending(components: "Metadata.appintents", name) }.map {
-                        file throws(ApplicationError) -> Extract? in try ApplicationError.catching { try file.ifPresent { try JSONDecoder().decode(Extract.self, from: Data(contentsOf: file)) } }
-                    }.compactMap(\.self)
-                    state.owners.append(
-                        contentsOf: extracts.flatMap { extract in extract.includes ?? [] }.compactMap { include in
-                            Int(include.prefix(while: \.isNumber)).flatMap { length in
-                                frameworks.firstNonNil { folder in Bundle(url: folder.appending(component: include.drop(while: \.isNumber).prefix(length)).appendingPathExtension(for: .framework)) }
-                            }
-                        })
-                    return extracts.flatMap { extract in (extract.actions ?? [:]).values }.sorted(using: KeyPathComparator(\.identifier)).map { action in
-                        let modes = action.supportedModes.map(IntentModes.init(rawValue:))
-                        return Self(
-                            identifier: action.identifier, title: action.title.map { title in owner.localizedString(forKey: title.key, value: title.defaultValue, table: title.table) },
-                            openAppWhenRun: action.openAppWhenRun, supportedModes: modes.map { modes in Mode.allCases.filter { mode in modes.isSuperset(of: mode.option) } },
-                            parameters: action.parameters)
+                return Result { () throws(ApplicationError) in
+                    try ApplicationError.checkCancellation()
+                    let extracts = try Extract.read(owner, by: decoder)
+                    let folders = [owner, application].flatMap { bundle in [bundle.privateFrameworksURL, bundle.sharedFrameworksURL].compactMap(\.self) }
+                    let included = extracts.flatMap { extract in extract.includes ?? [] }.compactMap { include in
+                        let digits = include.prefix(while: \.isNumber)
+                        let name = include.dropFirst(digits.count).utf8.prefix(Int(digits) ?? 0)
+                        return folders.lazy.compactMap { folder in
+                            name.count == Int(digits) ? Bundle(url: folder.appending(component: String(decoding: name, as: UTF8.self)).appendingPathExtension(for: .framework)) : nil
+                        }.first
                     }
+                    state.owners.merge(included.map { framework in (location(of: framework), framework) }) { known, _ in known }
+                    let actions = extracts.flatMap { extract in (extract.actions ?? [:]).sorted { first, second in first.key < second.key }.map(\.value) }
+                    return actions.sorted { first, second in first.identifier < second.identifier }.map { action in Self(action, of: owner) }
                 }
             }
         }
         return try OrderedSet(batches.map { batch throws(ApplicationError) in try batch.get() }.joined()).elements
+    }
+
+    private static func location(of bundle: Bundle) -> URL { Installation.resolvedDirectory(bundle.bundleURL) }
+
+    private static func applicationExtensions(in folder: URL) throws(ApplicationError) -> [Bundle] {
+        try ApplicationError.catching {
+            let entries = try FileError.ifPresent(folder) { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentTypeKey]) } ?? []
+            return try entries.filter { entry in try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true }
+                .sorted { first, second in first.lastPathComponent < second.lastPathComponent }.compactMap { entry in Bundle(url: entry) }
+        }
+    }
+
+    private init(_ action: Extract.Action, of owner: Bundle) {
+        let modes = action.supportedModes.map(IntentModes.init(rawValue:))
+        self.init(
+            identifier: action.identifier, title: action.title.map { title in owner.localizedString(forKey: title.key, value: title.defaultValue, table: title.table) },
+            openAppWhenRun: action.openAppWhenRun, supportedModes: modes.map { modes in Mode.allCases.filter { mode in modes.isSuperset(of: mode.option) } }, parameters: action.parameters ?? [])
     }
 }

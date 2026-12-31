@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import DequeModule
 public import Rendering
 internal import Synchronization
@@ -5,86 +6,124 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class ClipPlayer: Sendable {
-    private struct Wanted: Sendable {
-        let source: ClipEdit.Source
-        let isAhead: Bool
+    private struct Channel: Hashable, Sendable {
+        let reading: ClipEdit.Reading
+        let eye: ImageFrame.Eye?
     }
 
-    private struct State: Sendable {
-        var asked: [ClipEdit.Reading: Duration] = [:]
-        var shown: [ClipEdit.Reading: ClipEdit.Shot] = [:]
-        var wanted: Deque<Wanted> = []
-        var isReading = false
-        var failure: RenderingError?
+    private struct Track: Sendable {
+        let prefetch = Prefetch()
+        var asked: Duration?
+        var shown: ClipEdit.Shot?
+        private var demand: Demand?
+        private var late: Demand?
 
-        mutating func next() -> Wanted? {
-            let completed = wanted.prefix { $0.source.made != nil }.count
-            wanted.removeFirst(completed)
-            isReading = !wanted.isEmpty
-            return wanted.popFirst()
+        mutating func ask(_ source: ClipEdit.Source?, isJump: Bool) -> Demand? {
+            let held = source.flatMap { source in demand.flatMap { demand in demand.source.shows(source) ? demand : nil } }
+            let pending = [late, held == nil ? demand : nil].lazy.compactMap(\.self).first { other in other.result == nil }
+            shown = late?.shot ?? shown
+            late = isJump ? nil : pending
+            demand = held ?? source.map(Demand.init)
+            return demand
         }
+
+        mutating func accept(_ shot: ClipEdit.Shot) { (shown, late) = (shot, nil) }
     }
 
     public let edit: ClipEdit
     private let shares: Float
-    private let prefetch: Duration
+    private let ahead: Duration
+    private let tracks = Mutex<[Channel: Track]>([:])
+
+    public init(_ edit: ClipEdit, subframes: UInt32 = 64, prefetch: Duration = .milliseconds(500)) { (self.edit, shares, ahead) = (edit, Float(max(subframes, 1)), prefetch) }
+
+    public func picture(at time: Duration) throws(RenderingError) -> (picture: ImageTexture, isExact: Bool)? {
+        let (shot, isExact) = try shot(.picture, at: time)
+        return shot.map { shot in (shot.picture, isExact) }
+    }
+
+    package func shot(_ reading: ClipEdit.Reading, at time: Duration, eye: ImageFrame.Eye? = nil) throws(RenderingError) -> (shot: ClipEdit.Shot?, isExact: Bool) {
+        let channel = Channel(reading: reading, eye: eye)
+        let source = try source(on: channel, at: time)
+        let (pace, prefetch) = tracks.withLock { tracks in
+            var track = tracks[channel] ?? Track()
+            let asked = exchange(&track.asked, with: time) ?? time
+            tracks[channel] = track
+            return (time - asked, track.prefetch)
+        }
+        let isJump = max(pace, .zero - pace) > ahead / 2
+        let coming = try coming(on: channel, after: time, by: pace)
+        let (demand, shown) = tracks.withLock { tracks in (tracks[channel]?.ask(source, isJump: isJump), tracks[channel]?.shown) }
+        prefetch.replace(pace == .zero ? nil : coming, isJump: isJump)
+        switch (source, demand?.result) {
+        case (nil, _): return (nil, true)
+        case (_, .failure(let error)?): throw error
+        case (let source?, nil): return (shown ?? source.clip.latest(reading, eye: eye), false)
+        case (let source?, .success(let made)?):
+            let shot = ClipEdit.Shot(picture: made.picture, pace: source.pace)
+            tracks.withLock { tracks in tracks[channel]?.accept(shot) }
+            source.clip.show(shot, for: source.look)
+            return (shot, true)
+        }
+    }
+
+    private func source(on channel: Channel, at time: Duration) throws(RenderingError) -> ClipEdit.Source? {
+        try edit.source(of: channel.reading, at: time, eye: channel.eye, shares: shares)
+    }
+
+    private func coming(on channel: Channel, after time: Duration, by pace: Duration) throws(RenderingError) -> [ClipEdit.Source] {
+        let direction = pace < .zero ? -1 : 1
+        let (step, half) = (pace * direction, ahead / 2)
+        let offsets = step == .zero || step > half ? [] : Array(sequence(first: step) { offset in offset <= half ? offset * 2 : nil })
+        let later = try offsets.map { offset throws(RenderingError) in try source(on: channel, at: time + offset * direction) }
+        let entry = try offsets.isEmpty ? nil : edit.entry(of: channel.reading, from: time, toward: time + ahead * direction, eye: channel.eye, shares: shares)
+        return (later + [entry]).compactMap(\.self)
+    }
+}
+
+private final class Demand: Sendable {
+    let source: ClipEdit.Source
+    private let outcome = Deferred<ClipEdit.Shot, RenderingError>()
+    private let read: Task<Void, Never>
+
+    init(_ source: ClipEdit.Source) {
+        self.source = source
+        read = Task { [outcome] in outcome.resolve(with: await Result { () async throws(RenderingError) in try await source.shot() }) }
+    }
+
+    deinit { read.cancel() }
+
+    var result: Result<ClipEdit.Shot, RenderingError>? { outcome.result ?? source.made.map(Result.success) }
+
+    var shot: ClipEdit.Shot? { try? result?.get() }
+}
+
+private final class Prefetch: Sendable {
+    private struct State: Sendable {
+        var wanted: Deque<ClipEdit.Source> = []
+        var reader: Task<Void, Never>?
+    }
+
     private let state = Mutex(State())
 
-    public init(_ edit: ClipEdit, subframes: UInt32 = 64, prefetch: Duration = .milliseconds(500)) { (self.edit, shares, self.prefetch) = (edit, Float(max(subframes, 1)), prefetch) }
+    deinit { state.withLock(\.reader)?.cancel() }
 
-    public func picture(at time: Duration) throws(RenderingError) -> (picture: ImageTexture, isExact: Bool)? { try shot(.picture, at: time).map { shot, isExact in (shot.picture, isExact) } }
-
-    package func shot(_ reading: ClipEdit.Reading, at time: Duration) throws(RenderingError) -> (shot: ClipEdit.Shot, isExact: Bool)? {
-        let source = try edit.source(of: reading, at: time, shares: shares)
-        let made = source?.made
-        let pace = state.withLock { state in time - (state.asked.updateValue(time, forKey: reading) ?? time) }
-        let ahead = try coming(after: time, by: pace).map { time throws(RenderingError) in try edit.source(of: reading, at: time, shares: shares) }
-        let later = ahead.compactMap { $0.map { source in Wanted(source: source, isAhead: true) } }
-        let (starts, shown, failure) = state.withLock { state -> (Bool, ClipEdit.Shot?, RenderingError?) in
-            state.wanted.removeAll { wanted in wanted.source.look.reading == reading && (pace != .zero || !wanted.isAhead) }
-            source.map { source in state.wanted.prepend(Wanted(source: source, isAhead: false)) }
-            state.wanted.append(contentsOf: later)
-            state.shown[reading] = made ?? state.shown[reading]
-            return (!state.wanted.isEmpty && !exchange(&state.isReading, with: true), state.shown[reading], state.failure)
-        }
-        switch starts {
-        case true: Task { await read() }
-        case false: ()
-        }
-        switch (source, made, failure) {
-        case (nil, _, _): return nil
-        case (_, let made?, _): return (made, true)
-        case (_, nil, let error?): throw error
-        case (let source?, nil, nil):
-            let latest = source.clip.latest(reading).map { picture in ClipEdit.Shot(picture: picture, pace: source.pace) }
-            return (shown ?? latest).map { shot in (shot, false) }
+    func replace(_ sources: [ClipEdit.Source]?, isJump: Bool) {
+        let coming = AsyncStream<ClipEdit.Source>(unfolding: { [weak self] in self?.next() })
+        state.withLock { state in
+            let (reader, obsolete) = isJump ? (nil, state.reader) : (state.reader, nil)
+            obsolete?.cancel()
+            state.wanted = sources.map { sources in Deque(sources) } ?? state.wanted
+            state.reader = reader ?? Task { await coming.forEach { source in _ = await Result { () async throws(RenderingError) in try await source.shot() } } }
         }
     }
 
-    private func coming(after time: Duration, by pace: Duration) -> [Duration] {
-        let direction = pace < .zero ? -1 : 1
-        let (step, half) = (pace * direction, prefetch / 2)
-        switch step {
-        case let step where step == .zero || step > half: return []
-        default:
-            let steps = sequence(first: step) { offset in offset <= half ? offset * 2 : nil }
-            let entry = edit.entry(from: time, toward: time + prefetch * direction)
-            return steps.map { time + $0 * direction } + [entry].compactMap(\.self)
-        }
-    }
-
-    private func read() async {
-        while let wanted = state.withLock({ state in state.next() }) {
-            let made = await Result { () async throws(RenderingError) in try await wanted.source.shot() }
-            state.withLock { state in
-                switch made {
-                case .success(let shot):
-                    state.failure = nil
-                    let reading = wanted.source.look.reading
-                    state.shown[reading] = wanted.isAhead ? state.shown[reading] : shot
-                case .failure(let error): (state.failure, state.wanted) = (error, [])
-                }
-            }
+    private func next() -> ClipEdit.Source? {
+        state.withLock { state in
+            let next = Task.isCancelled ? nil : state.wanted.first { source in source.made == nil }
+            state.wanted.removeFirst(next.flatMap { next in state.wanted.firstIndex(of: next) }.map { index in index + 1 } ?? 0)
+            state.reader = next == nil && !Task.isCancelled ? nil : state.reader
+            return next
         }
     }
 }

@@ -22,7 +22,7 @@ public static class SkyLamps {
             effect_sky_scene seen = Atmospheres.Lit(sky, new Camera(Matrix4x4.CreateTranslation(place), new LensProjection.Equirectangular(PixelExtent.Reference), None));
             shading_light[] lights = new shading_light[sky.Lights.Count];
             fixed (shading_light* first = lights)
-                return lights.Length is 0 ? [] : Distant(lights.AsMemory(0, (int)NativeMethods.effect_sky_lights_read(&seen, first)));
+                return Distant(lights.AsMemory(0, (int)NativeMethods.effect_sky_lights_read(&seen, first, (nuint)lights.Length)));
         }
 
         public IO<(TextureLease Map, Quaternion Turn)> Radiance(MetalRenderer renderer, EffectContext context, int side = 512, Seq<CloudFields> fields = default) {

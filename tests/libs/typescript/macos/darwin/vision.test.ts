@@ -10,7 +10,7 @@ import { Raster } from '@rasm/pdf/content/raster';
 import { PdfError } from '@rasm/pdf/errors';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
-import { Effect, Fiber, Layer, Schema } from 'effect';
+import { Effect, Fiber, Layer, Schema, Struct } from 'effect';
 import { Assert, TestClock } from 'effect/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,6 +35,7 @@ const BOUNDS = [
 const LINE = { text: 'Cell', quad: QUAD, words: [{ text: 'Cell', quad: QUAD }], confidence: 0.72, languages: ['en'] };
 const TEXT = { transcript: 'Cell', bounds: BOUNDS, lines: [LINE] };
 const CONTAINER = { text: TEXT, bounds: BOUNDS, paragraphs: [], tables: [], lists: [], barcodes: [] };
+const FAILED = { _tag: 'DarwinExportsError', reason: 'vision', values: [], message: 'vision failed', recoverySuggestion: 'try a smaller image', cause: { name: 'VNErrorDomain', message: 'internal error' } };
 
 const textRequest = { languages: [ENGLISH], words: [], level: 'Fast' } as const;
 
@@ -169,6 +170,35 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
     );
 
     suite.effect(
+        'keeps what Vision says of a failure and its cause',
+        Effect.fnUntraced(function* () {
+            const { vision } = yield* mockVision({ $error: FAILED });
+            const { reason } = yield* Effect.flip(vision.recognizeText(IMAGE, textRequest));
+            assert.deepStrictEqual<unknown>([reason.cause, reason.description], [FAILED, 'vision failed']);
+        }),
+    );
+
+    suite.effect(
+        'gives up a request still waiting for an earlier one at its own deadline, before it takes an image',
+        Effect.fnUntraced(function* () {
+            const writers = yield* Ffi.scopedStack;
+            const { functions } = yield* Ffi;
+            const imaged = vi.spyOn(functions, 'CGImageCreate');
+            const { vision, closed, job } = yield* mockVision([LINE], darwin_vision_status_ready, (writer) => {
+                writers.adopt(writer, closeSync);
+            });
+            const earlier = yield* vision.recognizeText(IMAGE, textRequest).pipe(Effect.forkChild({ startImmediately: true }));
+            const waiting = yield* vision.recognizeDocument(IMAGE, { timeout: '1 second' }).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+            yield* TestClock.adjust('1 second');
+            assert.strictEqual((yield* Fiber.join(waiting)).reason._tag, 'TimedOut');
+            assert.deepStrictEqual<unknown>([imaged.mock.calls.length, closed.mock.calls], [1, []]);
+            writers.dispose();
+            assert.strictEqual((yield* Fiber.join(earlier)).length, 1);
+            assert.deepStrictEqual(closed.mock.calls, [[job]]);
+        }),
+    );
+
+    suite.effect(
         'interrupts its caller when Vision cancels the request',
         Effect.fnUntraced(function* () {
             const { vision } = yield* mockVision({ $error: { _tag: 'DarwinExportsError', reason: 'cancelled', values: [], message: 'cancelled' } });
@@ -194,14 +224,29 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
     );
 
     suite.effect(
-        'gives the payload of a barcode as its bytes',
+        'gives the payload of a barcode as its bytes, a confidence of zero, and the lists left closed in each document alone',
         Effect.fnUntraced(function* () {
-            const { vision } = yield* mockVision({ documents: [{ ...CONTAINER, barcodes: [{ symbology: 'qr', payloadData: 'AID/' }] }] });
+            const code = { symbology: 'qr', confidence: 0, supplementalCompositeType: 'gs1TypeA' };
+            const { vision } = yield* mockVision({ documents: [{ ...CONTAINER, barcodes: [{ ...code, payloadData: 'AID/' }], unexpandedListIndices: [1] }, CONTAINER] });
             const { documents } = yield* vision.recognizeDocument(IMAGE);
-            assert.deepStrictEqual(
-                documents.map(({ barcodes }) => barcodes),
-                [[{ symbology: 'qr', payloadData: Uint8Array.of(0, 128, 255) }]],
+            assert.deepStrictEqual<unknown>(
+                documents.map(({ barcodes, unexpandedListIndices }) => [barcodes, unexpandedListIndices]),
+                [
+                    [[{ ...code, payloadData: Uint8Array.of(0, 128, 255) }], [1]],
+                    [[], undefined],
+                ],
             );
+        }),
+    );
+
+    suite.effect.each([
+        { range: [4, 2], fault: 'end before they start' },
+        { range: [0, Number.MAX_SAFE_INTEGER], fault: 'are more than a number counts' },
+    ])(
+        'refuses a table cell whose rows $range $fault',
+        Effect.fnUntraced(function* ({ range }) {
+            const { vision } = yield* mockVision({ documents: [{ ...CONTAINER, tables: [{ cells: [{ rows: range, columns: [0, 0], content: CONTAINER }] }] }] });
+            assert.strictEqual((yield* Effect.flip(vision.recognizeDocument(IMAGE))).reason._tag, 'InvalidData');
         }),
     );
 
@@ -260,6 +305,45 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
         }),
     );
 
+    suite.effect(
+        'reads the words of a cell without bounds once, beside its table, so they decide no direction of the table',
+        Effect.fnUntraced(function* () {
+            const content = (text: string, from: number, to: number) => {
+                const quad = { upperLeft: [from, 2], upperRight: [to, 2], lowerLeft: [from, 6], lowerRight: [to, 6] };
+                const line = { text, quad, words: [{ text, quad }], confidence: 0.9, languages: [] };
+                return { ...Struct.omit(CONTAINER, ['bounds']), text: { transcript: text, lines: [line] } };
+            };
+            const cells = [
+                { rows: [0, 0], columns: [0, 0], content: content('א', 0, 3) },
+                {
+                    rows: [0, 0],
+                    columns: [1, 1],
+                    content: {
+                        ...content('A', 4, 8),
+                        bounds: [
+                            [4, 2],
+                            [4, 4],
+                        ],
+                    },
+                },
+            ];
+            const tables = [
+                {
+                    bounds: [
+                        [0, 2],
+                        [8, 4],
+                    ],
+                    cells,
+                },
+            ];
+            const recognized = yield* recognizeImage({ request: 'Documents' }, { documents: [{ ...CONTAINER, text: { transcript: '', lines: [] }, paragraphs: [content('Z', 12, 16).text], tables }] });
+            assert.deepStrictEqual<readonly string[]>(
+                recognized.words.map(({ text }) => text),
+                ['A', 'א', 'Z'],
+            );
+        }),
+    );
+
     suite.effect.each([
         {
             page: 'blocks side by side on a page that leans',
@@ -315,18 +399,31 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
     );
 
     suite.effect(
-        'keeps a text line of readable words or its transcript and drops one blank or without a confidence',
+        'keeps a text line by its words, or by its transcript where a word covers no area, and drops one blank, without a confidence or without an area',
         Effect.fnUntraced(function* () {
-            const recognized = yield* recognizeImage({ request: 'Text', level: 'Fast', words: ['Cell'] }, [LINE, { text: 'noise', confidence: 0.2, quad: QUAD, words: [], languages: [] }, { text: '   ', confidence: 0.9, quad: QUAD, words: [], languages: [] }, { text: 'unscored', quad: QUAD, words: [], languages: [] }]);
+            const flat = { ...QUAD, lowerLeft: [2, 7], lowerRight: [2, 7] };
+            const turned = { upperLeft: QUAD.lowerLeft, upperRight: QUAD.lowerRight, lowerLeft: QUAD.upperLeft, lowerRight: QUAD.upperRight };
+            const line = { confidence: 0.2, quad: QUAD, words: [], languages: [] };
+            const recognized = yield* recognizeImage({ request: 'Text', level: 'Fast', words: ['Cell'] }, [
+                LINE,
+                { ...line, text: 'noise' },
+                { ...line, text: 'two words', words: [{ text: 'two', quad: QUAD }, { text: 'words', quad: flat }] },
+                { ...line, text: 'turned', quad: turned },
+                { ...line, text: '   ' },
+                { ...line, text: 'flat', quad: flat },
+                { ...Struct.omit(line, ['confidence']), text: 'unscored' },
+            ]);
             assert.deepStrictEqual(
                 recognized.blocks.map(({ _tag }) => _tag),
-                ['Paragraph', 'Paragraph'],
+                ['Paragraph', 'Paragraph', 'Paragraph', 'Paragraph'],
             );
             assert.deepStrictEqual(
                 recognized.words.map(({ text, confidence }) => ({ text, confidence })),
                 [
                     { text: 'Cell', confidence: 0.72 },
                     { text: 'noise', confidence: 0.2 },
+                    { text: 'two words', confidence: 0.2 },
+                    { text: 'turned', confidence: 0.2 },
                 ],
             );
         }),

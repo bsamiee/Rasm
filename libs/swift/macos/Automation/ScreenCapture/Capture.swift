@@ -13,6 +13,19 @@ internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public struct PositiveInteger: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: Int
+
+    public init?(rawValue: Int) {
+        switch rawValue {
+        case 1...: self.rawValue = rawValue
+        default: return nil
+        }
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) { rawValue = try decoder.decode(within: 1...) }
+}
+
 public struct Capture: Encodable, Sendable {
     @CasePathable @dynamicMemberLookup @TaggedDecodable public enum Source: Hashable, Sendable {
         case windows(numbers: [CGWindowID])
@@ -20,31 +33,10 @@ public struct Capture: Encodable, Sendable {
         case region(frame: CGRect, window: CGWindowID? = nil)
     }
 
-    public struct LongestSide: RawRepresentable, Decodable, Sendable {
-        public let rawValue: Int
-
-        public init?(rawValue: Int) {
-            switch rawValue {
-            case 1...: self.rawValue = rawValue
-            default: return nil
-            }
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Annotation: Decodable, Sendable {
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Annotation: Decodable, Sendable {
         public let frame: CGRect
         public let label: String
-    }
-
-    struct Milliseconds: Decodable, Sendable {
-        let duration: Duration
-
-        init(from decoder: any Decoder) throws(any Error) { duration = .milliseconds(try decoder.decode(within: Double.leastNonzeroMagnitude...(Duration.seconds(Int64.max) / .milliseconds(1)))) }
-    }
-
-    @TaggedDecodable enum Mode: Sendable {
-        case still(annotations: [Capture.Annotation], text: Bool?, names: Bool?)
-        case recording(keyFrameLimit: Recording.KeyFrameLimit, duration: Capture.Milliseconds, movie: URL?)
+        public let window: CGWindowID?
     }
 
     private enum CodingKeys: CodingKey {
@@ -69,7 +61,7 @@ public struct Capture: Encodable, Sendable {
     public internal(set) var document: URL?
     public internal(set) var activation: ApplicationSession.ActivationState?
     public internal(set) var recognized: Recognition?
-    public internal(set) var generatedNames: Result<[PictureName], AutomationError>?
+    public internal(set) var generatedNames: Result<[GeneratedLabel], AutomationError>?
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -87,14 +79,14 @@ public struct Capture: Encodable, Sendable {
         try fields.encodeIfPresent(generatedNames, forKey: .generatedNames)
     }
 
-    public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {
+    public static func scale(_ data: Data, longestSide: PositiveInteger) async throws(AutomationError) -> CGImage {
         try await AutomationError.catching { try await ImageSource.data(data).decode(longestSide: longestSide.rawValue) }
     }
 
     public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching { try image.encoded() } }
 
-    public static func screen(longestSide: LongestSide? = nil) async throws(AutomationError) -> [Result<Self, AutomationError>] {
-        try await LoginSession.require()
+    public static func screen(longestSide: PositiveInteger? = nil) async throws(AutomationError) -> [Result<Self, AutomationError>] {
+        _ = try await AutomationError.catching { try await LoginSession.require() }
         return try await granted { () async throws(AutomationError) in
             let content: SCShareableContent = try await CapturePlan.shareable()
             return await content.displays.concurrentMap { display in
@@ -113,11 +105,7 @@ public struct Capture: Encodable, Sendable {
     static func granted<Value>(_ work: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         do throws(WindowServerError) { try await CaptureTurns.shared.requireAccess() } catch {
             switch error {
-            case .privacy(.notDetermined):
-                switch await Permission.request([.screenCapture]).first {
-                case let failure?: throw .privacy(failure)
-                case nil: break
-                }
+            case .privacy(.notDetermined): try await Permission.request([.screenCapture]).first.map(AutomationError.privacy)?.raise()
             default: throw AutomationError(error)
             }
         }
@@ -130,21 +118,21 @@ public struct Capture: Encodable, Sendable {
 
 extension ApplicationSession {
     public func capture(
-        _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false,
+        _ source: Capture.Source, longestSide: PositiveInteger? = nil, annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false,
         nameControls: Bool = false
     ) async throws(AutomationError) -> (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?) {
         try requireOpen()
-        try await LoginSession.require()
+        _ = try await AutomationError.catching { try await LoginSession.require() }
         return try await Capture.granted { () async throws(AutomationError) in
             let spoken: Locale.Language = language
             let readsPixels = recognizeText || nameControls
             let captureSide = readsPixels ? nil : longestSide
             let (shots, activation, restored) = try await withCaptureSource(source) {
-                let targets = await capturePlan(source, showing: true).map { entry in entry.map { plan in (plan, nameControls ? namelessPictures(in: plan.windows) : nil) } }
+                let targets = await capturePlan(source, showing: true).map { entry in entry.map { plan in (plan, nameControls ? unlabeledControls(in: plan.windows) : nil) } }
                 return await targets.concurrentMap { entry in
                     await Result { () async throws(AutomationError) in
-                        let (plan, pictures) = try entry.get()
-                        return (shot: try await plan.capture(longestSide: captureSide), windows: plan.windows, pictures: pictures)
+                        let (plan, controls) = try entry.get()
+                        return (shot: try await plan.capture(longestSide: captureSide), windows: plan.windows, controls: controls)
                     }
                 }
             }
@@ -152,27 +140,23 @@ extension ApplicationSession {
             let recognitionPolicy = policy.recognition
             let frames: [Result<Capture, AutomationError>] = await shots.concurrentMap { shot in
                 await Result { () async throws(AutomationError) -> Capture in
-                    let (captured, windows, pictures) = try shot.get()
+                    let (captured, windows, controls) = try shot.get()
                     let raw = captured.image
                     let sized: CGImage =
-                        switch (readsPixels, longestSide) {
-                        case (true, let side?): try await AutomationError.catching { try await raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
-                        case (false, _), (true, nil): raw
+                        switch longestSide {
+                        case let side? where readsPixels: try await AutomationError.catching { try await raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
+                        case .some, nil: raw
                         }
-                    let recognized: Recognition? =
-                        switch recognizeText {
-                        case true:
-                            try await Recognition.recognize(
-                                in: raw, frame: captured.frame, language: spoken, purpose: .capture(delivered: CGSize(width: sized.width, height: sized.height)), policy: recognitionPolicy)
-                        case false: nil
-                        }
-                    let names: Result<[PictureName], AutomationError>? =
-                        switch pictures {
-                        case let pictures?: await Result { () async throws(AutomationError) in try await PictureName.names(of: pictures, in: raw, showing: captured.frame, language: spoken) }
+                    let purpose = Recognition.Purpose.capture(delivered: CGSize(width: sized.width, height: sized.height))
+                    let recognized = try await recognizeText
+                        ? Recognition.recognize(in: raw, frame: captured.frame, language: spoken, purpose: purpose, policy: recognitionPolicy) : nil
+                    let names: Result<[GeneratedLabel], AutomationError>? =
+                        switch controls {
+                        case let controls?: await Result { () async throws(AutomationError) in try await GeneratedLabel.labels(for: controls, in: raw, showing: captured.frame, language: spoken) }
                         case nil: nil
                         }
                     return Capture(
-                        image: try sized.annotated(with: annotations, in: captured.frame, style: annotationStyle), frame: captured.frame, windows: windows, backingStore: captured.backingStore,
+                        image: try sized.annotated(with: annotations, in: captured.frame, windows: windows, style: annotationStyle), frame: captured.frame, windows: windows, backingStore: captured.backingStore,
                         document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized, generatedNames: names)
                 }
             }
@@ -192,14 +176,13 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         switch source {
         case .element(.control(let ref)) where requiresMenuPresentation(for: ref):
-            try await presenting([ref], foreground: nil, validating: true) { _ async throws(AutomationError) in try await work() }
+            try await presenting([ref], foreground: nil, validating: true) { _, _ async throws(AutomationError) in try await work() }
         default: (try await work(), nil, nil)
         }
     }
 
     func recognizeText(in windows: [CGWindowID], labels: Set<String>) async throws(AutomationError) -> [CGWindowID: [RecognizedText]] {
-        let language = self.language
-        let recognitionPolicy = policy.recognition
+        let (language, recognitionPolicy, windows) = (self.language, policy.recognition, Array(windows.uniqued()))
         let reads: [Result<[RecognizedText], AutomationError>] =
             try await windows.isEmpty
             ? []
@@ -223,16 +206,5 @@ extension ApplicationSession {
         ) { first, _ in first }
     }
 }
-
-extension ClosedRange {
-    func admitting(_ value: Bound, at codingPath: [any CodingKey] = []) throws(DecodingError) -> Bound {
-        switch contains(value) {
-        case true: value
-        case false: throw .dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "\(value) lies outside \(self)"))
-        }
-    }
-}
-
-extension Decoder { func decode<Value: Decodable & Comparable>(within bounds: ClosedRange<Value>) throws(any Error) -> Value { try bounds.admitting(Value(from: self), at: codingPath) } }
 
 extension Collection { fileprivate var nonEmpty: Self? { isEmpty ? nil : self } }

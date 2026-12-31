@@ -66,11 +66,11 @@ typedef struct SUBJECT(form) chart_flow {
 } chart_flow;
 
 typedef struct SUBJECT(motion) chart_trails {
-    packed_float2 life PARAMETER(parameter_unit_second, 0x1p-10F, INFINITY, "Shortest and longest time a trail lasts before another starts near its place") USUAL(1.0F, 8.0F);
+    packed_float2 life PARAMETER(parameter_unit_second, 0x1p-10F, __FLT_MAX__, "Shortest and longest time a trail lasts before another starts near its place") USUAL(1.0F, 8.0F);
     float tail PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of its way that a trail shows behind its head") USUAL(0.2F, 3.0F);
     float pace PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Page a vector of length 1 crosses in a second. Below 0 it runs back");
-    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment that is drawn. Trails depend on it alone, so a clip can be drawn in any order");
-    uint32_t stations PARAMETER(parameter_unit_one, 2U, chart_trail_most_stations, "Points each trail is drawn through") USUAL(8U, 32U);
+    float time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment that is drawn. Trails depend on it alone, so a clip can be drawn in any order");
+    uint32_t stations PARAMETER(parameter_unit_one, 0U, chart_trail_most_stations, "Points each trail is drawn through. Zero and one both draw a two-point path") USUAL(8U, 32U);
     float density PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the places that hold a trail, drawn anew for each life");
     float thickness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the width of the stroke") USUAL(0.5F, 2.0F);
     float strength PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the opacity of a trail up to 1, and on its light past that") USUAL(0.0F, 4.0F);
@@ -91,16 +91,35 @@ static_assert(sizeof(chart_arrow) == 16U && alignof(chart_arrow) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Texels from one arrow to the next along one axis") static inline float chart_flow_pitch(const float spacing, const float step) {
-    const float level = SCALAR(log2)(spacing * SCALAR(fabs)(step));
-    return SCALAR(exp2)(SCALAR(floor)(level + 0.5F));
+MEANING("Texels from one arrow to the next along one axis, 0 where the step or the spacing gives none") static inline float chart_flow_pitch(const float spacing, const float step) {
+#ifdef __METAL_VERSION__
+#pragma METAL fp math_mode(safe)
+#endif
+    const float distance = spacing * SCALAR(fabs)(step);
+    const float pitch = SCALAR(exp2)(SCALAR(floor)(SCALAR(log2)(distance) + 0.5F));
+    return distance >= __FLT_MIN__ && pitch <= __FLT_MAX__ ? pitch : 0.0F;
 }
 
-MEANING("Columns and rows of arrows that cover a page") MEMBER(chart_flow, arrows(self:width:height:)) static inline packed_float2 chart_flow_arrows_over(
+MEANING("Arrows that cover a length of the page along one axis, 0 where there are none, or more than whole texels can number") static inline float chart_flow_count(
+    const float corner, const float step, const float spacing, const float length) {
+#ifdef __METAL_VERSION__
+#pragma METAL fp math_mode(safe)
+#endif
+    const float limit = 2147483648.0F;
+    const float pitch = chart_flow_pitch(spacing, step);
+    const float count = SCALAR(ceil)(length * (SCALAR(fabs)(step) / pitch)) + 1.0F;
+    const float first = SCALAR(floor)(corner / pitch);
+    const float farthest = SCALAR(fabs)(first) + count + 0.5F;
+    const bool planned = pitch > 0.0F && length > 0.0F && count < 16777216.0F && farthest < limit && farthest * pitch + 0.5F * SCALAR(fmax)(pitch, 1.0F) < limit;
+    return planned ? count : 0.0F;
+}
+
+MEANING("Columns and rows of arrows that cover a page, both 0 where either axis has none") MEMBER(chart_flow, arrows(self:width:height:)) static inline packed_float2 chart_flow_arrows_over(
     const chart_flow flow, const float width, const float height) {
-    const float across = width * SCALAR(fabs)(flow.step.x) / chart_flow_pitch(flow.spacing, flow.step.x);
-    const float down = height * SCALAR(fabs)(flow.step.y) / chart_flow_pitch(flow.spacing, flow.step.y);
-    const packed_float2 arrows = {SCALAR(ceil)(across) + 1.0F, SCALAR(ceil)(down) + 1.0F};
+    const float columns = chart_flow_count(flow.corner.x, flow.step.x, flow.spacing, width);
+    const float rows = chart_flow_count(flow.corner.y, flow.step.y, flow.spacing, height);
+    const bool planned = columns > 0.0F && rows > 0.0F && columns < 4294967296.0F / rows;
+    const packed_float2 arrows = {planned ? columns : 0.0F, planned ? rows : 0.0F};
     return arrows;
 }
 
@@ -117,14 +136,15 @@ typedef struct chart_flow_drawing {
 
 static_assert(sizeof(chart_flow_drawing) == 232U && alignof(chart_flow_drawing) == 8U);
 
-MEANING("Bytes of a buffer the plan fills for a page, 0 for a picture") MEMBER(chart_flow_drawing, size(self:width:height:of:)) static inline size_t chart_flow_size(
-    const chart_flow_drawing drawing, const float width, const float height, const chart_flow_role role) {
+MEANING("Bytes of a buffer the plan fills for a page, 0 for a picture and for trails or arrows it refuses") MEMBER(chart_flow_drawing, size(self:width:height:of:)) static inline size_t
+chart_flow_size(const chart_flow_drawing drawing, const float width, const float height, const chart_flow_role role) {
     const packed_float2 arrows = chart_flow_arrows_over(drawing.flow, width, height);
-    const size_t places = STATIC_CAST(size_t, arrows.x) * STATIC_CAST(size_t, arrows.y);
+    const size_t count = STATIC_CAST(size_t, arrows.x) * STATIC_CAST(size_t, arrows.y);
     const size_t stations = drawing.trails.stations > 2U ? drawing.trails.stations : 2U;
+    const size_t places = stations <= chart_trail_most_stations && count <= UINT32_MAX / stations ? count : 0U;
     switch (role) {
     case chart_flow_role_arrows:
-        return places * sizeof(chart_arrow);
+        return count * sizeof(chart_arrow);
     case chart_flow_role_joints:
         return places * stations * sizeof(vector_joint);
     case chart_flow_role_distances:

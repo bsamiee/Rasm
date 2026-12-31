@@ -1,6 +1,6 @@
+internal import Accessibility
 internal import Algorithms
 internal import Color
-internal import ColorUI
 internal import CoreText
 internal import Encoding
 internal import Foundation
@@ -19,21 +19,26 @@ private enum EditedColor: Hashable {
         }
     }
 
-    func drawn(in palette: ResolvedPalette) -> (color: PerceptualColor, adjustment: ResolvedPalette.Adjustment?) {
+    func drawn(in environment: EnvironmentValues) -> DrawnColor {
+        let palette = environment.resolvedPalette
         switch self {
-        case .role(let role): (palette[role], palette.adjustments[role])
-        case .token(let token): (palette[token], palette.adjustment(of: token))
+        case .role(let role):
+            let fill = SolvedColorScheme.Role.fills.first { fill in fill.label == role }.map { fill in palette[fill.rest].composited(over: palette.visibleCanvas) }
+            return DrawnColor(color: palette[role], adjustment: palette.adjustments[role], ground: fill ?? palette.visibleCanvas, requirement: palette.requirements[role])
+        case .token(let token):
+            let drawn = palette.drawn(token, in: environment)
+            return DrawnColor(color: drawn.color, adjustment: drawn.adjustment.flatMap { $0.isVisible ? $0 : nil }, ground: drawn.ground, requirement: palette.requirement(of: token))
         }
     }
+}
 
-    func options(in palette: ResolvedPalette) -> ColorOptions {
-        let (ground, required): (PerceptualColor, Contrast?) =
-            switch self {
-            case .role(let role): (palette[.canvas].withAlpha(1), palette.requirements[role])
-            case .token(let token): (palette.ground(of: token), palette.requirement(of: token))
-            }
-        return ColorOptions(backdrop: required == nil ? nil : ground, contrast: required ?? .text)
-    }
+private struct DrawnColor {
+    let color: PerceptualColor
+    let adjustment: ResolvedPalette.Adjustment?
+    let ground: PerceptualColor
+    let requirement: Contrast?
+
+    var options: ColorOptions { ColorOptions(backdrop: requirement == nil ? nil : ground, contrast: requirement ?? .text) }
 }
 
 public struct ThemeEditor<Preview: View>: View {
@@ -47,8 +52,6 @@ public struct ThemeEditor<Preview: View>: View {
     @State private var edited: EditedColor = .role(.accent)
     @State private var fontRole: Typography.Role = .body
     @State private var reducesTransparency: Bool?
-    @State private var saveRequest: UUID?
-    @State private var saveError: (draft: ThemeDocument, error: InterfaceError)?
 
     private let session: ThemeEditorSession
     private let tokens: [ColorToken]
@@ -62,53 +65,21 @@ public struct ThemeEditor<Preview: View>: View {
 
     public init(_ session: ThemeEditorSession, tokens: [ColorToken] = []) where Preview == ThemePreview { self.init(session, tokens: tokens) { ThemePreview() } }
 
-    private var appearance: (ColorScheme, ColorSchemeContrast) { layer.traits ?? (systemScheme, systemContrast) }
+    private var appearance: (scheme: ColorScheme, contrast: ColorSchemeContrast) { layer.traits ?? (systemScheme, systemContrast) }
 
     private var transparency: Binding<Bool> { $reducesTransparency[default: systemReducesTransparency] }
 
     private var draft: Binding<ThemeDocument> { Binding(get: { session.draft }, set: { updated in session.edit(undoManager: undoManager) { $0 = updated } }) }
 
     public var body: some View {
-        let (scheme, contrast) = appearance
         let split = HSplitView {
             editor
-            preview.themeDocument(session).environment(\.colorScheme, scheme).environment(\._colorSchemeContrast, contrast).environment(\._accessibilityReduceTransparency, transparency.wrappedValue)
+            preview.themeDocument(session).transformEnvironment(\.self) { environment in environment.show(appearance, reducesTransparency: transparency.wrappedValue) }
         }
-        let inset = split.safeAreaInset(edge: VerticalEdge.bottom) { editingControls }
-        let observed = inset.onChange(of: session.validationError?.reason) { (previous: ErrorReason?, next: ErrorReason?) in
-            switch next {
-            case nil where saveError?.error.reason == previous: saveError = nil
-            default: break
-            }
-        }
-        return observed.task(id: saveRequest) {
-            switch saveRequest {
-            case nil: break
-            case .some:
-                let submitted = session.draft
-                saveError = nil
-                defer { saveRequest = nil }
-                do throws(InterfaceError) { try await session.save() } catch { saveError = (submitted, error) }
-            }
-        }
+        return split.safeAreaBar(edge: .bottom, spacing: 0) { ThemeEditorFooter(session: session).id(ObjectIdentifier(session)) }
     }
 
     // --- [SECTIONS]
-
-    private var editingControls: some View {
-        let error = session.validationError ?? saveError.flatMap { $0.draft == session.draft ? $0.error : nil }
-        let message = error.map { Text(verbatim: $0.localizedDescription).font(inherited.typography.callout).foregroundStyle(inherited.colors.secondary) }
-        let undo = Button(LocalizedStringResource("Undo", bundle: .module), systemImage: "arrow.uturn.backward") { undoManager?.undo() }
-        let redo = Button(LocalizedStringResource("Redo", bundle: .module), systemImage: "arrow.uturn.forward") { undoManager?.redo() }
-        return HStack(spacing: inherited.spacing.item) {
-            message
-            Spacer()
-            undo.disabled(undoManager?.canUndo != true)
-            redo.disabled(undoManager?.canRedo != true)
-            Button(LocalizedStringResource("Revert Changes", bundle: .module)) { session.discardChanges(undoManager: undoManager) }.disabled(!session.hasChanges || session.isSaving)
-            Button(LocalizedStringResource("Save", bundle: .module)) { saveRequest = UUID() }.keyboardShortcut(.defaultAction).disabled(session.isSaving || saveRequest != nil)
-        }.padding(inherited.spacing.contentPadding).background(.bar)
-    }
 
     private var editor: some View {
         let theme = session.preview?.applying(to: inherited) ?? inherited
@@ -116,7 +87,7 @@ public struct ThemeEditor<Preview: View>: View {
         return Form {
             identity
             palette(following: followed)
-            colors(theme.colors)
+            ThemeColorSection(draft: draft, layer: $layer, edited: $edited, transparency: transparency, document: session.preview, appearance: appearance, tokens: tokens)
             layout(theme, following: followed)
             typography(theme.typography, following: followed.typography)
         }.formStyle(.grouped)
@@ -143,52 +114,11 @@ public struct ThemeEditor<Preview: View>: View {
         }
         return Section {
             InheritedPicker(LocalizedStringResource("Scheme", bundle: .module), selection: draft.variant, inherited: variant, values: SolvedColorScheme.Variant.allCases) { Text($0.title) }
-            ForEach(ThemeDocument.Seed.allCases, id: \.self) { seed in ColorField(seed.title, color: color(seed), options: ColorOptions(supportsOpacity: false)) }
+            ForEach(ThemeDocument.Seed.allCases, id: \.self) { seed in ColorField(seed.title, color: color(seed), options: ColorOptions(supportsOpacity: false)).editCommit(.atEnd).undoable(nil) }
+            ForEach(session.checkedPreview?.solvedPalette?.standardScheme.statusFindings ?? [], id: \.self, content: StatusFinding.init)
             Button(LocalizedStringResource("Reset Palette Seeds", bundle: .module)) { draft.seeds.wrappedValue = [:] }.disabled(session.draft.seeds.isEmpty)
         } header: {
             Text("Palette", bundle: .module)
-        }
-    }
-
-    private func colors(_ palette: Palette) -> some View {
-        let (scheme, contrast) = appearance
-        let drawn = palette.resolved(for: scheme, contrast: contrast)
-        let shown = palette.variants(for: layer)
-        let (color, adjustment) = edited.drawn(in: drawn)
-        return Section {
-            Picker(LocalizedStringResource("Appearance", bundle: .module), selection: $layer) {
-                ForEach(ThemeDocument.Appearance.allCases, id: \.self) { appearance in Text(appearance.title).tag(appearance) }
-            }
-            Toggle(LocalizedStringResource("Reduce Transparency", bundle: .module), isOn: transparency)
-            Picker(LocalizedStringResource("Role", bundle: .module), selection: $edited) {
-                ForEach(chain(SolvedColorScheme.Role.allCases.lazy.map(EditedColor.role), tokens.lazy.map(EditedColor.token)), id: \.self) { choice in
-                    Label {
-                        choice.title
-                    } icon: {
-                        shown.contains { choice.drawn(in: $0.palette).adjustment != nil } ? Image(systemName: "circle.lefthalf.filled") : nil
-                    }.tag(choice)
-                }
-            }
-            ColorField(
-                LocalizedStringResource("Color", bundle: .module), color: draft[dynamicMember: \.[edited, in: layer]][default: adjustment?.authored ?? color], options: edited.options(in: drawn))
-            ForEach(shown, id: \.appearance) { shown in edited.drawn(in: shown.palette).adjustment.map { adjustment in correction(adjustment, in: shown.appearance) } }
-            Button(LocalizedStringResource("Reset Color", bundle: .module)) { draft.wrappedValue[edited, in: layer] = nil }.disabled(session.draft[edited, in: layer] == nil)
-        } header: {
-            Text("Colors", bundle: .module)
-        }
-    }
-
-    private func correction(_ adjustment: ResolvedPalette.Adjustment, in appearance: ThemeDocument.Appearance) -> some View {
-        let color = adjustment.solution.color
-        return LabeledContent {
-            HStack(spacing: inherited.spacing.item) {
-                ColorChip(color: color).frame(width: inherited.colorEditor.swatchSize, height: inherited.colorEditor.swatchSize).accessibilityHidden(true)
-                Button(LocalizedStringResource("Use This Color", bundle: .module)) { draft.wrappedValue[edited, in: appearance] = color }
-            }
-        } label: {
-            Text("Drawn As", bundle: .module)
-            Text(appearance.title)
-            adjustment.solution.isMet ? nil : Text("No shade of this color is readable here.", bundle: .module)
         }
     }
 
@@ -236,7 +166,7 @@ public struct ThemeEditor<Preview: View>: View {
         let input = Binding(get: { selection.wrappedValue.map(number) ?? inherited }, set: { selection.wrappedValue = value($0) ?? selection.wrappedValue })
         return LabeledContent(title) {
             HStack {
-                TextField(title, value: input, format: .number).labelsHidden()
+                NumberField(title, value: input).labelsHidden().editCommit(.atEnd).undoable(nil)
                 Button {
                     selection.wrappedValue = nil
                 } label: {
@@ -271,6 +201,120 @@ public struct ThemeEditor<Preview: View>: View {
             number(LocalizedStringResource("Tracking", bundle: .module), selection: style.tracking, inherited: preview.styles[role]?.tracking ?? 0, number: \.self, value: { $0 })
             InheritedPicker(LocalizedStringResource("Line Height", bundle: .module), selection: style.lineHeight, inherited: followed.styles[role]?.lineHeight, values: heights) { Text($0.title) }
             Text("The quick brown fox jumps over the lazy dog.", bundle: .module).textRole(role).environment(\.configuredTheme.typography, preview)
+        }
+    }
+}
+
+private struct ThemeEditorFooter: View {
+    let session: ThemeEditorSession
+
+    @Environment(\.theme) private var theme
+    @Environment(\.undoManager) private var undoManager
+
+    var body: some View {
+        let error = session.validationError ?? session.saveError
+        VStack(alignment: .leading, spacing: theme.spacing.item) {
+            error.map { Text(verbatim: $0.localizedDescription).font(theme.typography.callout).foregroundStyle(theme.colors.secondary) }
+            FlowLayout(horizontalAlignment: .trailing, spacing: theme.spacing.item) {
+                Button(LocalizedStringResource("Undo", bundle: .module), systemImage: "arrow.uturn.backward") { undoManager?.undo() }.disabled(undoManager?.canUndo != true)
+                Button(LocalizedStringResource("Redo", bundle: .module), systemImage: "arrow.uturn.forward") { undoManager?.redo() }.disabled(undoManager?.canRedo != true)
+                Button(LocalizedStringResource("Revert Changes", bundle: .module)) { session.discardChanges(undoManager: undoManager) }.disabled(!session.hasChanges || session.isSaving)
+                AsyncActionButton(LocalizedStringResource("Save", bundle: .module), concurrency: .ignoreWhileRunning, cancelsOnDisappear: false) {
+                    _ = await Result { () async throws(InterfaceError) in try await session.save() }
+                }.keyboardShortcut(.defaultAction).disabled(session.isSaving)
+            }.frame(maxWidth: .infinity, alignment: .trailing)
+        }.padding(theme.spacing.contentPadding).onChange(of: error?.reason, initial: true) {
+            switch error {
+            case let error?: AccessibilityNotification.Announcement(error.localizedDescription).post()
+            case nil: ()
+            }
+        }
+    }
+}
+
+private struct StatusFinding: View {
+    let finding: SolvedColorScheme.Finding
+
+    var body: some View {
+        switch (finding.target, finding.shortfall) {
+        case (.role(let role), .distinction(let other, let measured, let minimum)):
+            LabeledContent {
+                Text("\(Text(measured, format: .number.precision(.fractionLength(2)))) of \(Text(minimum, format: .number.precision(.fractionLength(2))))", bundle: .module).monospacedDigit()
+            } label: {
+                Label {
+                    Text("\(Text(role.title)) looks like \(Text(other.title))", bundle: .module)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                }
+                Text(finding.mode == .dark ? AppearanceChoice.dark.title : AppearanceChoice.light.title)
+            }
+        case (_, _): EmptyView()
+        }
+    }
+}
+
+private struct ThemeColorSection: View {
+    let draft: Binding<ThemeDocument>
+    let layer: Binding<ThemeDocument.Appearance>
+    let edited: Binding<EditedColor>
+    let transparency: Binding<Bool>
+    let document: ThemeDocument.Resolved?
+    let appearance: (scheme: ColorScheme, contrast: ColorSchemeContrast)
+    let tokens: [ColorToken]
+
+    @Environment(\.self) private var environment
+
+    private func drawing(in traits: (scheme: ColorScheme, contrast: ColorSchemeContrast)) -> EnvironmentValues {
+        var drawing = environment
+        drawing.show(traits, reducesTransparency: transparency.wrappedValue)
+        drawing.theme = document?.applying(to: environment.theme) ?? environment.theme
+        return drawing
+    }
+
+    var body: some View {
+        let layers = layer.wrappedValue == .all ? ThemeDocument.Appearance.resolvedCases : [layer.wrappedValue]
+        let shown = layers.compactMap { appearance in appearance.traits.map { traits in (appearance: appearance, environment: drawing(in: traits)) } }
+        let choices = chain(SolvedColorScheme.Role.allCases.lazy.map(EditedColor.role), tokens.lazy.map(EditedColor.token))
+        let results = Dictionary(choices.map { choice in (choice, shown.map { (appearance: $0.appearance, drawn: choice.drawn(in: $0.environment)) }) }) { first, _ in first }
+        let choice = edited.wrappedValue
+        let selected = results[choice]?.first { $0.appearance.traits.map { $0 == appearance } == true }?.drawn ?? choice.drawn(in: drawing(in: appearance))
+        Section {
+            Picker(LocalizedStringResource("Appearance", bundle: .module), selection: layer) {
+                ForEach(ThemeDocument.Appearance.allCases, id: \.self) { appearance in Text(appearance.title).tag(appearance) }
+            }
+            Toggle(LocalizedStringResource("Reduce Transparency", bundle: .module), isOn: transparency)
+            Picker(LocalizedStringResource("Role", bundle: .module), selection: edited) {
+                ForEach(choices, id: \.self) { choice in
+                    Label {
+                        choice.title
+                    } icon: {
+                        results[choice]?.contains { $0.drawn.adjustment != nil } == true ? Image(systemName: "circle.lefthalf.filled") : nil
+                    }.tag(choice)
+                }
+            }
+            ColorField(
+                LocalizedStringResource("Color", bundle: .module), color: draft[dynamicMember: \.[choice, in: layer.wrappedValue]][default: selected.adjustment?.authored ?? selected.color],
+                options: selected.options
+            ).editCommit(.atEnd).undoable(nil)
+            ForEach(results[choice] ?? [], id: \.appearance) { result in result.drawn.adjustment.map { adjustment in correction(adjustment, in: result.appearance) } }
+            Button(LocalizedStringResource("Reset Color", bundle: .module)) { draft.wrappedValue[choice, in: layer.wrappedValue] = nil }.disabled(
+                draft.wrappedValue[choice, in: layer.wrappedValue] == nil)
+        } header: {
+            Text("Colors", bundle: .module)
+        }
+    }
+
+    private func correction(_ adjustment: ResolvedPalette.Adjustment, in appearance: ThemeDocument.Appearance) -> some View {
+        let color = adjustment.solution.color
+        return LabeledContent {
+            HStack(spacing: environment.theme.spacing.item) {
+                ColorChip(color: color).frame(width: environment.theme.colorEditor.swatchSize, height: environment.theme.colorEditor.swatchSize).accessibilityHidden(true)
+                Button(LocalizedStringResource("Use This Color", bundle: .module)) { draft.wrappedValue[edited.wrappedValue, in: appearance] = color }
+            }
+        } label: {
+            Text("Drawn As", bundle: .module)
+            Text(appearance.title)
+            adjustment.solution.isMet ? nil : Text("No shade of this color is readable here.", bundle: .module)
         }
     }
 }
@@ -317,6 +361,14 @@ public struct ThemePreview: View {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    fileprivate mutating func show(_ traits: (scheme: ColorScheme, contrast: ColorSchemeContrast), reducesTransparency: Bool) {
+        var appearance = resolvedAppearance
+        (appearance.colorScheme, appearance.contrast, appearance.reduceTransparency) = (traits.scheme, traits.contrast, reducesTransparency)
+        appearance.apply(to: &self)
+    }
+}
 
 extension ThemeDocument {
     fileprivate subscript(color: EditedColor, in appearance: Appearance) -> PerceptualColor? {

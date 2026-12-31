@@ -1,5 +1,7 @@
 internal import CasePathsCore
+internal import Concurrency
 internal import CustomDump
+internal import Encoding
 internal import Files
 internal import Fixtures
 internal import Foundation
@@ -48,8 +50,10 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206250899", isWritten: false), (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206250900", isWritten: true),
         (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206250999", isWritten: true), (launched: "2026-11-30 16:53:26.2509 -0600", started: "1796079206251000", isWritten: false),
         (launched: "2026-11-30 16:53:26.0000 -0600", started: "1796079206000099", isWritten: true), (launched: "2026-11-30 16:53:26.0000 -0600", started: "1796079206000100", isWritten: false),
-        (launched: "2026-11-30 16:53:26 -0600", started: "1796079205999999", isWritten: false), (launched: "2026-11-30 16:53:26 -0600", started: "1796079206250942", isWritten: true),
-        (launched: "2026-11-30 16:53:26 -0600", started: "1796079207000000", isWritten: false), (launched: nil, started: "1796079206250942", isWritten: false)
+        (launched: "2026-11-30 16:53:26.250900 -0600", started: "1796079206250900", isWritten: true), (launched: "2026-11-30 16:53:26.250900 -0600", started: "1796079206250901", isWritten: false),
+        (launched: "2026-11-30 16:53:26.2509001 -0600", started: "1796079206250900", isWritten: false), (launched: "2026-11-30 16:53:26 -0600", started: "1796079205999999", isWritten: false),
+        (launched: "2026-11-30 16:53:26 -0600", started: "1796079206250942", isWritten: true), (launched: "2026-11-30 16:53:26 -0600", started: "1796079207000000", isWritten: false),
+        (launched: nil, started: "1796079206250942", isWritten: false)
     ]) func matchesAProcessStartedWithinTheLastDigitOfItsLaunch(launched: String?, started: String, isWritten: Bool) throws {
         let file = folder.appending(component: "Launch.ips")
         try CrashReportFixture.write(to: file, pid: 42, captured: "2026-11-30 16:55:31.5007 -0600", launched: launched)
@@ -131,6 +135,28 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         expectNoDifference(report.faultingThread, [StackFrame(image: "libsystem_c.dylib", imageOffset: 504_960, symbol: "abort", symbolLocation: 148), StackFrame(image: nil, imageOffset: 2)])
         expectNoDifference(report.lastExceptionBacktrace, [StackFrame(image: "Editor", imageOffset: 3)])
         expectNoDifference(report.exception?.signal, "SIGABRT")
+    }
+
+    @Test func anUnfinishedReportFailsAndArrivesOnceItIsWhole() async throws {
+        let file = folder.appending(component: "Worker.ips")
+        try Data("{\"bug_type\":\"309\"}\n{".utf8).write(to: file)
+        var reads = CrashReport.written(since: .distantPast, in: folder).makeAsyncIterator()
+        func delivered() async throws -> pid_t? {
+            while let read = try await reads.next(isolation: #isolation) {
+                switch read.success {
+                case let report?: return report.pid
+                case nil: continue
+                }
+            }
+            return nil
+        }
+        let unfinished = try await reads.next(isolation: #isolation)
+        expectNoDifference(unfinished?.failure?[case: \.decoding]?.1?.lastComponent?.string, "Worker.ips")
+        try CrashReportFixture.write(to: file, pid: 42, captured: spellings[0].captured)
+        let whole = try await delivered()
+        try CrashReportFixture.write(to: folder.appending(component: "Other.ips"), pid: 43, captured: spellings[0].captured)
+        let next = try await delivered()
+        expectNoDifference([whole, next], [42, 43])
     }
 
     @Test func awaitsAReportNoLongerThanAsked() async throws {

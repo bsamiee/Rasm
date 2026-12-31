@@ -22,8 +22,8 @@ struct AttributeValueCodecTests {
         let native = value.record?["rows"]?.list
         expectNoDifference(native?.firstIndex(of: .real(value: 2.5)), 2)
         expectNoDifference(native?.firstIndex(of: .malformed), 1)
-        let observation = InterfaceQuery.Results.Observation<AXElementHandle>.value(value: value)
-        let wire = try JSONValue(encoding: observation.compactMap { _ -> ElementReference? in nil })
+        let observation = InterfaceQuery.Results.Observation<AXElementHandle>.read(.value(value))
+        let wire = try JSONValue(encoding: observation.resolving { _ -> ElementReference? in nil })
         let rows = try #require(wire["value"]?["fields"]?["rows"]?["values"]?.array)
         expectNoDifference(rows, [.object(["_tag": .string("real"), "value": .number(1.5)]), .object(["_tag": .string("malformed")]), .object(["_tag": .string("real"), "value": .number(2.5)])])
     }
@@ -51,7 +51,7 @@ struct AttributeValueCodecTests {
     @Test func aReturnedElementCanBeQueriedPressedOrCaptured() throws {
         let slot = ElementReference.Slot(session: UUID(), slot: 3)
         let parent = ElementReference.bound(slot)
-        let answer = InterfaceQuery.Results.Attribute(name: NSAccessibility.Attribute.parent.rawValue, observation: .value(value: .element(id: parent)))
+        let answer = InterfaceQuery.Results.Attribute(name: NSAccessibility.Attribute.parent.rawValue, observation: .read(.value(.element(id: parent))))
         let read = try JSONValue(encoding: answer)
         let reference = try #require(read["observation"]?["value"]?["id"])
         expectNoDifference(reference, .object(["session": .string(slot.session.uuidString), "slot": .integer(Int128(slot.slot))]))

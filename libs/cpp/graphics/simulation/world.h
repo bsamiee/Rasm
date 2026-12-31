@@ -35,6 +35,8 @@ typedef struct REFERENCE simulation_frame simulation_frame;
 
 [[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") scheduling_status simulation_interface_verify(uint64_t digest);
 
+typedef __typeof__(&simulation_interface_verify) simulation_interface_verifier;
+
 [[gnu::nothrow]] MEANING("Opens on the caller's queue. Each call waits for all earlier work on that queue and holds back all later work, so a texture or buffer needs no event between the caller and "
                          "a solver. Work on another queue does") scheduling_status
 simulation_library_open(METAL_OBJECT(MTL4CommandQueue) queue,

@@ -51,7 +51,7 @@ INSTANTIATE_EFFECT(effect_spotlight);
     -> Group_vertex {
     const effect_layer_group group = groups[index];
     const float2 half_size = 0.5F * group.rectangle.zw;
-    const float bleed = 2.0F * canvas.pixel;
+    const float bleed = 2.0F * metal::max(canvas.texel.x, canvas.texel.y);
     const float2 outer = half_size + group.reach + bleed;
     const float2 inner = group.opening < 0.0F ? float2(0.0F) : metal::max(half_size - group.opening - bleed, 0.0F);
     const uint side = (corner >> 1U) & 3U;
@@ -72,8 +72,9 @@ template <bool Bodied>
     const device auto* const record = reinterpret_cast<const device effect_layer_body*>(bodies + group.body);
     const effect_layer_body body = *record;
     const device half4* const colors = group.colors == 0U ? nullptr : reinterpret_cast<const device half4*>(bodies + group.colors);
-    const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors, step_after<effect_layer_body>(record)};
-    const Texture_layer layer{picture, {}, group.rectangle, canvas.pixel, group.across, group.down};
+    const float2 pitch(canvas.texel);
+    const auto site = with<&Site::color_count>(Site{group.rectangle, in.point, pitch, canvas.encoding, image, float4(0.0F), colors, step_after<effect_layer_body>(record)}, group.color_count);
+    const Texture_layer layer{picture, {}, group.rectangle, pitch, group.across, group.down};
     return group.opacity * stored(site, laid_out<Bodied, true>(body, Layer_site<Texture_layer>{site, layer}));
 }
 

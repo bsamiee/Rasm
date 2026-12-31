@@ -7,41 +7,53 @@ private enum FittedWidth: Layout {
     case limited(CGFloat)
     case balanced(precision: CGFloat)
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        subviews.first.map { content in
-            let ideal = content.sizeThatFits(.unspecified)
-            switch self {
-            case .limited(let limit):
-                let width = min(ideal.width, proposal.width ?? limit, limit)
-                return content.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
-            case .balanced(let precision):
-                let wrapped = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-                let lines = (wrapped.height / ideal.height).rounded()
-                let minimum = (ideal.width / lines / precision).rounded(.down)
-                switch (Int(exactly: minimum), Int(exactly: (wrapped.width / precision).rounded(.up))) {
-                case (let lower?, let upper?) where lines > 1 && lower < upper:
-                    let width = (lower..<upper).partitioningIndex { width in content.sizeThatFits(ProposedViewSize(width: CGFloat(width) * precision, height: nil)).height <= wrapped.height }
-                    return CGSize(width: min(wrapped.width, CGFloat(width) * precision), height: wrapped.height)
-                default: return wrapped
-                }
-            }
-        } ?? .zero
+    struct Measurement {
+        let room: ProposedViewSize
+        let proposal: ProposedViewSize
     }
 
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    private func fitted(_ content: LayoutSubview, in room: ProposedViewSize) -> ProposedViewSize {
+        let ideal = content.sizeThatFits(.unspecified)
+        switch self {
+        case .limited(let limit): return ProposedViewSize(width: min(ideal.width, room.width ?? limit, limit), height: room.height)
+        case .balanced(let precision):
+            let wrapped = content.sizeThatFits(ProposedViewSize(width: room.width, height: nil))
+            let height = { (width: CGFloat) in content.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+            let lines = ideal.height.positiveFinite.map { line in (wrapped.height / line).rounded() } ?? 1
+            let steps: Range<Int> =
+                switch (Int(exactly: (ideal.width / lines / precision).rounded(.down)), Int(exactly: (wrapped.width / precision).rounded(.up))) {
+                case (let lower?, let upper?) where lines > 1 && lines.isFinite && lower < upper: lower..<upper
+                default: 0..<0
+                }
+            let narrowest = min(wrapped.width, CGFloat(steps.partitioningIndex { step in height(CGFloat(step) * precision) <= wrapped.height }) * precision)
+            return ProposedViewSize(width: !steps.isEmpty && height(narrowest) <= wrapped.height ? narrowest : room.width, height: nil)
+        }
+    }
+
+    func makeCache(subviews _: Subviews) -> Measurement? { nil }
+
+    private func proposal(in room: ProposedViewSize, _ subviews: Subviews, cache: inout Measurement?) -> ProposedViewSize {
+        let proposal = cache.flatMap { measured in measured.room == room ? measured.proposal : nil } ?? subviews.first.map { content in fitted(content, in: room) } ?? room
+        cache = Measurement(room: room, proposal: proposal)
+        return proposal
+    }
+
+    func sizeThatFits(proposal room: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) -> CGSize {
+        let proposal = proposal(in: room, subviews, cache: &cache)
+        return subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal room: ProposedViewSize, subviews: Subviews, cache: inout Measurement?) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: proposal(in: room, subviews, cache: &cache))
     }
 }
 
-private struct TruncationHelp: ViewModifier {
-    let text: Text
-    @State private var isCut = false
+private struct IdealWidthProbe: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { subviews.first?.sizeThatFits(proposal) ?? .zero }
 
-    func body(content: Content) -> some View {
-        content.overlayPreferenceValue(Text.LayoutKey.self) { layouts in
-            let isTruncated = layouts.contains { $0.layout.isTruncated }
-            Color.clear.allowsHitTesting(false).accessibilityHidden(true).onChange(of: isTruncated, initial: true) { _, isTruncated in isCut = isTruncated }
-        }.help(isCut ? text : Text(verbatim: ""))
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let ideal = CGSize(width: subviews.first?.sizeThatFits(.unspecified).width ?? 0, height: 0)
+        zip(subviews, [bounds.size, ideal]).forEach { subview, size in subview.place(at: bounds.origin, proposal: ProposedViewSize(size)) }
     }
 }
 
@@ -58,5 +70,10 @@ extension View {
         return layout { self }
     }
 
-    public func helpWhenTruncated(_ text: Text) -> some View { modifier(TruncationHelp(text: text)) }
+    func reportsIdealWidth(@ContentBuilder to report: @escaping (CGFloat) -> some View) -> some View {
+        IdealWidthProbe {
+            self
+            GeometryReader { proxy in report(proxy.size.width) }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
 }

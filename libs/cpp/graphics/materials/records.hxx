@@ -139,6 +139,12 @@ struct Seat {
     std::size_t offset{};
 };
 
+struct Placed_value {
+    Seat seat;
+    std::reference_wrapper<const material_parameter> parameter;
+    std::reference_wrapper<Value> value;
+};
+
 // --- [STEPS]
 
 struct Input {
@@ -192,10 +198,11 @@ struct Importer {
     std::reference_wrapper<const Catalog> catalog;
     std::span<const material_node> surfaces{};
     std::span<const material_node> fields{};
+    std::span<const Node> originals MEANING("Nodes the fields were described from, where the library holds them"){};
     std::span<const std::string> added{};
     std::uint32_t seed{};
 
-    auto step(const material_node& node, const std::string& place) const -> std::expected<Step, Refusal>;
+    auto step(const material_node& node, const std::string& place, std::optional<const Node&> original = {}) const -> std::expected<Step, Refusal>;
 
     auto source(std::uint32_t number, const std::string& at) const -> std::expected<Source, Refusal>;
 };
@@ -300,9 +307,9 @@ auto each_value(auto& record, const auto& visit, const auto& wanted, const auto&
     walk(record, {});
 }
 
-auto values_in(Record& record [[clang::lifetimebound]], const auto& wanted) -> std::vector<std::tuple<Seat, const material_parameter&, Value&>> {
-    std::vector<std::tuple<Seat, const material_parameter&, Value&>> made;
-    each_value(record, [&](Seat seat, const material_parameter& parameter, Value& value) { made.emplace_back(std::move(seat), parameter, value); }, wanted);
+auto values_in(Record& record [[clang::lifetimebound]], const auto& wanted) -> std::vector<Placed_value> {
+    std::vector<Placed_value> made;
+    each_value(record, [&](Seat seat, const material_parameter& parameter, Value& value) { made.push_back({.seat = std::move(seat), .parameter = parameter, .value = value}); }, wanted);
     return made;
 }
 
@@ -343,11 +350,13 @@ auto each_pair(Record& record, std::optional<const Record&> other, const Visit& 
 
 // --- [COMPARISON]
 
+auto alike(const material_parameter& parameter, const Control& one, const Control& other) -> bool;
+
 auto alike(const material_parameter& parameter, const Value& one, const Value& other) -> bool;
 
 // --- [BOUNDARY]
 
-auto answered(std::optional<void* _Nullable&> error, std::expected<void, scheduling::Failure> outcome) noexcept -> scheduling_status;
+auto answered(std::optional<void* _Nullable&> error, const std::expected<void, scheduling::Failure>& outcome) noexcept -> scheduling_status;
 
 auto answer(void* _Nullable* _Nullable error, auto operation) noexcept -> scheduling_status { return answered(data::outcomes::borrowed(error), scheduling::contain(std::move(operation))); }
 

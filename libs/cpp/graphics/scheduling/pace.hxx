@@ -39,15 +39,16 @@ public:
 
     ~Turn();
 
-    auto enter() -> std::expected<void, Failure> { return acquire(false); }
+    auto enter() -> std::expected<void, Failure> {
+        return acquire(false).transform([](std::chrono::steady_clock::time_point) static {});
+    }
 
-    auto commit() -> std::expected<void, Failure> { return acquire(true); }
-
+    auto commit() -> std::expected<void, Failure>;
     auto land(double measured = 0.0) -> Taken;
     auto left() const -> double;
 
 private:
-    auto acquire(bool committing) -> std::expected<void, Failure>;
+    auto acquire(bool committing) -> std::expected<std::chrono::steady_clock::time_point, Failure>;
 
     std::shared_ptr<scheduling_clock> clock_;
     scheduling_pace pace_;

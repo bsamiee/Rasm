@@ -10,6 +10,8 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#elifdef __cplusplus
+#include <bit>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -53,7 +55,7 @@ static_assert(sizeof(field_knot) == 20U && sizeof(field_knot_rows) == 16U && siz
 
 // --- [CONTROLS]
 
-typedef enum __attribute__((enum_extensibility(closed))) field_reach : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_reach : uint16_t {
     field_reach_texel,
     field_reach_piece MEANING("Once for a whole piece, at its middle and over its size, and once for the whole surface where there are none"),
     field_reach_element MEANING("Once for each element of a scatter, at its place"),
@@ -66,28 +68,76 @@ typedef struct field_control {
     uint32_t field MEANING("Field followed, counted from 1");
     field_lane lane;
     field_reach reach;
+    uint16_t lanes MEANING("Number of consecutive scalars to write, from 1 to 4");
     uint32_t offset MEANING("Place of the control in its record, or in the row that holds it");
-    uint32_t lanes;
+    uint32_t mask
+        MEANING("Allowed bits of a combined choice, 0 for an ordinary number. A nonzero mask requires ordered inclusive limits that are whole submasks exact in the scalar, uint32_t and float");
     parameter_scalar scalar;
     uint32_t rows MEANING("Place in the record of the list the control lies in, counted from 1, 0 for the record itself");
     uint32_t row;
-    float least MEANING("Lower limit of the answer in the unit of the control. Equal limits leave it unrestricted");
+    float least MEANING("Lower limit of the answer in the unit of the control. Equal limits force that choice when masked and leave an ordinary number unrestricted");
     float most MEANING("Upper limit of the answer in the unit of the control");
 #ifdef __METAL_VERSION__
     auto operator()(const Field_sample& followed, float moved = 0.0F) const -> float4;
     auto hidden(const Field_sample& followed) const -> float;
 
-    auto bounded(const float4 answer) const -> float4 { return least < most ? metal::clamp(answer, least, most) : answer; }
-
+    auto bounded(float4 answer) const -> float4;
     auto store(float4 answer, thread uchar* record) const -> void;
 #endif
 } field_control;
 
-static_assert(sizeof(field_control) == 64U && alignof(field_control) == 8U && __builtin_offsetof(field_control, offset) == 36U);
-
-#ifdef __METAL_VERSION__
+static_assert(sizeof(field_control) == 64U && alignof(field_control) == 8U && __builtin_offsetof(field_control, field) == 24U && __builtin_offsetof(field_control, lanes) == 34U);
+static_assert(__builtin_offsetof(field_control, mask) == 40U && __builtin_offsetof(field_control, row) == 52U && __builtin_offsetof(field_control, most) == 60U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+
+// --- [COMBINED_CHOICES]
+
+METAL_INLINE uint32_t submask_width(const uint32_t value) {
+#ifdef __METAL_VERSION__
+    return 32U - metal::clz(value);
+#else
+    return static_cast<uint32_t>(std::bit_width(value));
+#endif
+}
+
+METAL_INLINE uint32_t submask_kept(const uint32_t value, const uint32_t precision) {
+    const uint32_t width = submask_width(value);
+    return ~0U << (width > precision ? width - precision : 0U);
+}
+
+METAL_INLINE uint32_t submask_below(const uint32_t mask, const uint32_t value, const uint32_t precision) {
+    const uint32_t width = submask_width(value & ~mask);
+    const uint32_t found = width == 0U ? value : mask & (value | ((1U << (width - 1U)) - 1U));
+    return found & submask_kept(found, precision);
+}
+
+METAL_INLINE uint32_t submask_above(const uint32_t mask, const uint32_t value, const uint32_t precision) {
+    const uint32_t choices = mask & submask_kept(value, precision);
+    return value > choices ? 0U : choices - submask_below(choices, choices - value, 32U);
+}
+
+MEANING("Allowed choice nearest an answer, the even one of two as near") METAL_INLINE float combined_answer(const float answer, const field_control& control) {
+#ifdef __METAL_VERSION__
+#pragma METAL fp math_mode(safe)
+#endif
+    const auto nearest = [&] {
+        const uint32_t precision = control.scalar == parameter_scalar_float16 ? 11U : 24U;
+        const uint32_t whole = static_cast<uint32_t>(answer);
+        const float fraction = answer - static_cast<float>(whole);
+        const uint32_t below = submask_below(control.mask, whole, precision);
+        const uint32_t above = submask_above(control.mask, whole + static_cast<uint32_t>(fraction > 0.0F), precision);
+        const float past = 2.0F * fraction - static_cast<float>(static_cast<int64_t>(above - whole) - static_cast<int64_t>(whole - below));
+        return static_cast<float>(past > 0.0F || (past >= 0.0F && (below & ~above & 1U) != 0U) ? above : below);
+    };
+    return !(answer > control.least) ? control.least : answer >= control.most ? control.most : nearest();
+}
+
+#endif
+
+#ifdef __METAL_VERSION__
 
 // --- [RESPONSES]
 
@@ -201,6 +251,11 @@ inline auto field_response::operator()(const Dual<2> field) const -> Dual<2> { r
 
 // --- [CONTROLS]
 
+inline auto field_control::bounded(const float4 answer) const -> float4 {
+    const auto chosen = [&](const int index) { return uint(index) < lanes ? combined_answer(answer[index], *this) : 0.0F; };
+    return mask != 0U ? lanes_of<4, float>(chosen) : least < most ? metal::clamp(answer, least, most) : answer;
+}
+
 inline auto field_control::operator()(const Field_sample& followed, const float moved) const -> float4 {
     const Field_sample source = followed.routed(lane);
     const float4 levels = source.value + moved;
@@ -233,7 +288,7 @@ inline auto field_control::store(const float4 answer, thread uchar* const record
         }
     }();
     const uint size = parameter_scalar_size(scalar);
-    each(Steps<4U>(lanes), [&](const uint index) {
+    each(Steps<4U>(uint(lanes)), [&](const uint index) {
         const auto word = as_type<uchar4>(words[index]);
         each(Steps<sizeof(uint)>(size), [&](const uint part) { record[offset + index * size + part] = word[part]; });
     });

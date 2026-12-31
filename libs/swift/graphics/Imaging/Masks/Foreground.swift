@@ -22,7 +22,8 @@ public final class ForegroundWindows: Sendable {
     private let halvings: Int
 
     public init(size: SIMD2<Int>, halved halvings: Int, keepingCoverage: Bool, make: (SIMD2<Int>, MTLPixelFormat) throws(RenderingError) -> any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(size.min() > 0 && (1..<Int.bitWidth - 1).contains(halvings), .parameters)
+        let most = Int.bitWidth - 1 - Int(shading_grid_longest_side).leadingZeroBitCount
+        try RenderingError.require(size.min() > 0 && (1...most).contains(halvings), .parameters)
         (self.size, self.halvings) = (size, halvings)
         let small = (size &+ ((1 << halvings) - 1)) &>> SIMD2(repeating: halvings)
         light = try make(small, .rgba32Float)
@@ -77,7 +78,7 @@ public final class ForegroundWindows: Sendable {
         let role: imaging_foreground_role = scene == nil ? .cutout : .composed
         try graph.encode(
             Pass.Plan(
-                unsafe imaging_foreground_plan, settings, size: SIMD2(picture.width, picture.height),
+                unsafe imaging_foreground_plan, settings, size: picture.extent,
                 sampling: [imaging_foreground_role.picture: picture, .matte: matte, .scene: scene, .front: front, .back: back, .coverage: current.coverage?.previous], writing: [role: output]))
     }
 }
@@ -101,7 +102,7 @@ extension imaging_foreground {
         var record = self
         (record.motion, record.interval) = (motion?.field ?? shading_motion_field(), interval)
         return Pass.Plan(
-            unsafe imaging_foreground_plan, record, size: SIMD2(picture.width, picture.height),
+            unsafe imaging_foreground_plan, record, size: picture.extent,
             sampling: [imaging_foreground_role.picture: picture, .matte: matte, .scene: scene, .cutout: parts?.cutout, .backdrop: parts?.backdrop, .motion: motion?.picture], writing: results,
             stream: stream, step: step)
     }

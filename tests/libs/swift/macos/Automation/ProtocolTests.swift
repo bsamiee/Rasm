@@ -1,6 +1,5 @@
 internal import AccessibilityControl
 internal import AppKit
-internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CoreGraphics
@@ -8,12 +7,15 @@ internal import CustomDump
 internal import Desktop
 internal import Encoding
 internal import Foundation
+internal import JSONRPC
+internal import Keyboard
+internal import OrderedCollections
 internal import Search
 internal import TestSupport
 internal import Testing
 
+@testable internal import Applications
 @testable internal import Automation
-@testable internal import JSONRPC
 @testable internal import Processes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -139,7 +141,7 @@ private func pagedInspection() throws -> InterfaceQuery.Results {
                 ])), parameterizedAttributes: EncodedResult(Result<[String], AutomationError>.failure(.refused)), limits: [.array], error: nil,
             attributeNames: EncodedResult(Result<[String], Never>.success(["AXChildren", "AXValue"])), writability: ["AXValue": EncodedResult(Result<Bool, Never>.success(false))]),
         .init(
-            reference: child, depth: 1, source: .recovered, frame: nil, attributes: [.init(name: "AXValue", observation: .malformed)], edges: [], actions: nil, parameterizedAttributes: nil,
+            reference: child, depth: 1, source: .recovered, frame: nil, attributes: [.init(name: "AXValue", observation: .read(.malformed))], edges: [], actions: nil, parameterizedAttributes: nil,
             limits: [], error: nil)
     ]
     return .init(matches: [], visited: 2, limits: [.results, .array], inspection: .init(root: root, nodes: nodes, unbound: 2, xml: #"<hierarchy root="0" visited="2"/>"#))
@@ -156,13 +158,37 @@ private func performedAction(for steps: [ActionStep]) -> ApplicationSession.Perf
                 popUps: [.init(window: 202, closed: true)], scrolled: .init(horizontal: 0, vertical: 0.5, rows: 25, showing: [.init(index: 0, label: "Row 0")]),
                 resolved: .init(ref: 2, effect: .pressed), evidence: .init(ref: 2, change: .value), openedContainer: 10,
                 disturbed: [.init(invariant: .windowOrder, repaired: true), .init(invariant: .keyWindow, repaired: false)])), .failure(.noChangeSeen),
-        .success(.init(proof: .delivered, route: .window(number: 101), inputDelivery: .init(posted: 2, processReceipt: true, receivedEvent: 2, uncertain: false))), .failure(.cancelled)
+        .success(.init(proof: .delivered, route: .window(number: 101), inputDelivery: .init(posted: 2, processReceipt: true, receivedEvent: 2, uncertain: false))),
+        .success(.init(proof: .accepted, pasteboardPreparation: 41)), .failure(.cancelled)
     ]
     return .init(
         outcomes: performed + steps.dropFirst(performed.count).map { _ in .success(.init(proof: .skipped, blockedBy: performed.count - 1)) },
         state: .running(.init(status: .launching, active: true, windows: [], usage: nil, statusItems: nil)), diagnosis: nil,
-        written: .success([URL(filePath: "/tmp/saved.txt", directoryHint: .notDirectory)]), pasteboard: .failure(.refused), pasteboardChange: .init(before: 6, after: 7, attribution: .unknown),
+        written: .success([URL(filePath: "/tmp/saved.txt", directoryHint: .notDirectory)]), pasteboard: .failure(.refused), pasteboardChange: .init(before: 40, after: 43, attribution: .unknown),
         frames: .failure(.disabled), released: [.unanswered])
+}
+
+private func encodedValue(_ value: some Encodable, using encoder: JSONEncoder) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value)) }
+
+private func observedControl(
+    ref: Int, locator: Locator, kind: Control.Kind, role: NSAccessibility.Role, frame: CGRect? = nil, value: AttributeValue<Int>? = nil, options: [Control.Option]? = nil, shortcut: KeyChord? = nil
+) -> Control {
+    Control(
+        ref: ref, locator: locator, kind: kind, role: role, subrole: nil, presentation: .init(label: nil, labels: nil, section: nil, help: nil, frame: frame),
+        interaction: .init(
+            value: value, valueDescription: nil, composing: nil, enabled: nil, focused: nil, selected: nil, options: options, range: nil, orientation: nil, opens: nil, opensPopup: nil, popup: nil,
+            expanded: nil, actions: nil, alternateUIVisible: nil, invalid: nil, required: nil, current: nil), menu: .init(mark: nil, shortcut: shortcut, separated: nil, alternate: nil),
+        collection: .init(level: nil, index: nil, parent: nil, disclosedBy: nil, total: nil, sort: nil, column: nil, scroll: nil),
+        text: .init(placeholder: nil, selectedTextRanges: nil, numberOfCharacters: nil, insertionPointLineNumber: nil, runs: nil), sources: .init())
+}
+
+private func observedContainer(
+    ref: Int, locator: Locator, kind: Container.Kind, document: URL? = nil, frame: CGRect? = nil, modal: Bool = false, prompting: Bool = false, truncated: Bool = false, controls: [Control] = []
+) -> Container {
+    Container(
+        ref: ref, locator: locator, kind: kind, title: nil, help: nil, document: document, edited: nil, fullScreen: nil, minimized: nil, loaded: nil, loadingProgress: nil, window: nil, frame: frame,
+        layer: nil, closed: false, modal: modal, prompting: prompting, focused: nil, parent: nil, default: nil, cancel: nil, close: nil, windowButtons: nil, text: [], textSources: [], runs: nil,
+        truncated: truncated, opaque: false, controls: controls)
 }
 
 private let changes: [InstanceEvent.Change] = [
@@ -179,6 +205,33 @@ private let changes: [InstanceEvent.Change] = [
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ProtocolTests {
+
+    // --- [INSTALLATIONS]
+
+    @Test(.temporaryFolder) func aListingReadsACopyAgainOnlyWhereItsLastReadingIsIncomplete() async throws {
+        let folder = try TemporaryFolder.current.url
+        let copies = try ["Canvas", "Easel"].map { name in
+            let contents = folder.appending(components: "\(name).app", "Contents", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            try PropertyListEncoder().encode(["CFBundleIdentifier": "com.example.\(name)"]).write(to: contents.appending(component: "Info.plist"))
+            return try Installation(at: contents.deletingLastPathComponent())
+        }
+        let (canvas, easel) = (copies[0], copies[1])
+        let reads = Recorded<URL>()
+        func listed(reusing previous: [URL: ClaimedInstallation] = [:]) async throws -> [ClaimedInstallation] {
+            let summaries = try await ClaimedInstallation.summaries(.init(installations: copies, unreadable: []), reusing: previous) { installation, _ async throws(ApplicationError) in
+                reads.append(installation.url)
+                return Installation.Metadata(installation: installation, scriptable: installation == easel ? .failure(.refused) : .success(true), quarantine: .success(nil), appIntents: nil)
+            }
+            return summaries.installations
+        }
+        let first = try await listed()
+        expectNoDifference(first.map(\.metadata.installation), copies)
+        expectNoDifference(Set(reads.elements), [canvas.url, easel.url])
+        let again = try await listed(reusing: Dictionary(uniqueKeysWithValues: first.map { row in (row.metadata.installation.url, row) }))
+        expectNoDifference(again.map(\.metadata.installation), copies)
+        expectNoDifference(Array(reads.elements.dropFirst(2)), [easel.url])
+    }
 
     // --- [REQUESTS]
 
@@ -216,8 +269,9 @@ struct ProtocolTests {
     func refusesAStepThatTakesFocusReplacesWithNoTextOrHoldsNothing(text: String) { #expect(throws: DecodingError.self) { try read(ActionStep.self, text) } }
 
     @Test func aRecordingLastsTheMillisecondsItStates() throws {
+        let mode = try read(AutomationRequest.CaptureMode.self, #"{"_tag":"recording","keyFrameLimit":4,"duration":1500}"#)
         let length: Duration? =
-            switch try read(Capture.Mode.self, #"{"_tag":"recording","keyFrameLimit":4,"duration":1500}"#) {
+            switch mode {
             case .recording(_, let duration, _): duration.duration
             case .still: nil
             }
@@ -238,7 +292,9 @@ struct ProtocolTests {
         raw: [String: JSONValue]
     ) async throws {
         let method = try #require(raw["method"]?.string)
-        let message = try JSONEncoder.wire.encode(Message.call(id: .string("recorded"), method: method, params: raw["params"]))
+        let envelope: [String: JSONValue] = ["jsonrpc": .string("2.0"), "id": .string("recorded"), "method": .string(method)].merging(raw["params"].map { ["params": $0] } ?? [:]) { _, latest in latest
+        }
+        let message = try JSONEncoder().encode(JSONValue.object(envelope))
         let (replies, reply) = AsyncStream<Data>.makeStream()
         try await confirmation("Decoded \(method)") { decoded in
             defer { reply.finish() }
@@ -272,24 +328,50 @@ struct ProtocolTests {
         ] as [(InputRoute.Kind?, InputRoute.Kind?, [InputRoute.Kind])]) func triesNoRouteOutsideTheOnesAllowed(first: InputRoute.Kind?, last: InputRoute.Kind?, routes: [InputRoute.Kind])
     { expectNoDifference(Array(InputRoute.Kind.allowed(from: first, through: last)), routes) }
 
-    @Test func writesEachInstanceChangeWithLabelsBesideTag() throws {
-        let changes: [InstanceEvent.Change] = [
-            .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping, source: .accessibility)), .status(status: .launching),
-            .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
-            .announced(text: "Exported", priority: .high)
-        ]
-        expectNoDifference(
-            try written(changes),
-            #"[{"_tag":"hidden","hidden":true},{"_tag":"started","name":"Finder"},{"_tag":"status","status":{"_tag":"unresponsive","source":"accessibility","thread":"sleeping"}},{"_tag":"status","status":{"_tag":"launching"}},{"_tag":"prompting","answers":[],"cancel":8,"container":4,"default":7,"kind":"dialog","text":["Save changes?"],"title":"Save"},{"_tag":"announced","priority":"high","text":"Exported"}]"#
-        )
-    }
-
     @Test func writesEachInstanceEventAsTheClientReadsIt() throws {
         let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
         let events: [Result<InstanceEvent, AutomationError>] =
             changes.enumerated().map { index, change in .success(InstanceEvent(instance: process, sequence: index + 1, at: eventDate, change: change)) } + [.failure(.disabled)]
         let recorded = try RecordedMessages.recorded.get().pushes.filter { $0["_tag"] == .string("changed") }.map { push in try #require(push["read"]) }
-        expectNoDifference(try JSONDecoder().decode([JSONValue].self, from: JSONEncoder.wire.encode(events.map(EncodedResult.init))), recorded)
+        let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
+        expectNoDifference(try JSONDecoder().decode([JSONValue].self, from: encoder.encode(events.map(EncodedResult.init))), recorded)
+    }
+
+    @Test func writesObservedSnapshotsAsTheClientReadsThem() throws {
+        let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
+        let scope = try #require(UUID(uuidString: "00000000-0000-4000-8000-000000000042"))
+        let mainLocator = Locator(steps: [.init(role: .element(.window), key: .identifier(value: "main"))])
+        let ok = observedControl(
+            ref: 1, locator: Locator(steps: mainLocator.steps + [.init(role: .element(.button), key: .identifier(value: "ok"))]), kind: .action, role: .button,
+            frame: CGRect(x: 10, y: 20, width: 80, height: 28), shortcut: KeyChord(.code(Key.unmappedCode), [.command]))
+        let show = observedControl(
+            ref: 2, locator: Locator(steps: mainLocator.steps + [.init(role: .element(.checkBox), key: .identifier(value: "show"))]), kind: .toggle, role: .checkBox, value: .bool(value: true),
+            shortcut: KeyChord(.code(Key.unmappedCode), []))
+        let units = observedControl(
+            ref: 3, locator: Locator(steps: mainLocator.steps + [.init(role: .element(.popUpButton), key: .identifier(value: "units"))]), kind: .choice, role: .popUpButton,
+            value: .text(value: "Millimeters"), options: [.init(label: "Inches", ref: 10, help: nil), .init(label: "Millimeters", ref: 11, help: nil)])
+        let saveLocator = Locator(steps: mainLocator.steps + [.init(role: .element(.sheet), key: .identifier(value: "save"))])
+        let firstDocument = URL(filePath: "/tmp/work/draft.canvas", directoryHint: .notDirectory)
+        let secondDocument = URL(filePath: "/tmp/work/Blue Harbor.CANVAS", directoryHint: .notDirectory)
+        let remoteDocument = try #require(URL(string: "https://example.com/Review.PDF"))
+        let openedAt = Date(timeIntervalSince1970: 1_775_044_800)
+
+        var reports = SessionRegistry.Reports()
+        try [false, true].forEach { flag in
+            let main = observedContainer(
+                ref: 0, locator: mainLocator, kind: .window, document: firstDocument, frame: CGRect(x: 0, y: 0, width: 800, height: 600), modal: flag, truncated: flag, controls: [ok, show, units])
+            let other = observedContainer(ref: 1, locator: Locator(steps: [.init(role: .element(.window), key: .identifier(value: "other"))]), kind: .window, document: secondDocument)
+            let save = observedContainer(ref: 2, locator: saveLocator, kind: .sheet, document: remoteDocument, modal: true, prompting: true)
+            let open: OrderedDictionary<Int, Container> = [0: main, 1: other, 2: save]
+            let observation = try InterfaceSnapshot(main, in: open, build: nil, opener: nil, opened: openedAt, at: eventDate, locator: { _ in mainLocator })
+            let snapshot = ApplicationSession.SessionSnapshot(
+                instance: process, identifier: "com.apple.TextEdit", language: "en", observation: observation, user: .init(username: "alice", fullName: "Alice Doe", homedir: "/Users/alice"))
+            _ = reports.append(.observation(snapshot), referenceScope: scope)
+        }
+        let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
+        let encoded = try reports.notifications.map { notification in try encodedValue(notification, using: encoder) }
+        let recorded = try RecordedMessages.recorded.get().pushes.filter { $0["_tag"] == .string("observed") }.map(JSONValue.object)
+        expectNoDifference(encoded, recorded)
     }
 
     @Test(.timeLimit(.minutes(1))) func writesSubscriptionItemsInWireOrderAndFinishesWithNull() async throws {

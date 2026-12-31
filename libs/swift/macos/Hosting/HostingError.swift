@@ -25,6 +25,7 @@ public import System
     case registrationStatus(LaunchdService.Kind, SMAppService.Status, underlying: (any Error)?)
     case activationRefused(NSApplication.ActivationPolicy)
     case observabilityInstalled
+    case unavailablePreferences(String)
     case source(any Error)
     indirect case at(URL, HostingError)
     case aggregate([Self])

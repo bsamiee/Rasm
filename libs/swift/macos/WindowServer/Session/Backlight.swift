@@ -1,5 +1,5 @@
 internal import Algorithms
-internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 public import Desktop
@@ -19,23 +19,26 @@ public enum Backlight: Hashable, Sendable {
 
     public static var keyboards: [Self] {
         keyboardClient.withLock { client in
-            let ids = client?.keyboards()?.map(\.uint64Value) ?? []
+            let ids = client?.keyboards()?.compactMap { number in JSONValue(number).integer.flatMap { UInt64(exactly: $0) } } ?? []
             let (external, builtIn) = ids.partitioned { id in client?.isBuiltIn(id) == true }
             return (builtIn + external).map(Self.keyboard)
         }
     }
 
     public var level: Float? {
+        let reading: Float?
         switch self {
         case .display(let id):
-            var level: Float = 0
+            var level = Float.nan
             let status = unsafe DisplayServicesCanChangeBrightness?(id.rawValue) == true ? DisplayServicesGetBrightness?(id.rawValue, &level) : nil
-            return status == .success ? level : nil
-        case .keyboard(let id): return Self.keyboardClient.withLock { client in client?.brightness(of: id) }
+            reading = status == .success ? level : nil
+        case .keyboard(let id): reading = Self.keyboardClient.withLock { client in client?.brightness(of: id) }
         }
+        return reading.flatMap { (0...1).contains($0) ? $0 : nil }
     }
 
     public func setLevel(_ level: Float) throws(WindowServerError) {
+        try WindowServerError.require((0...1).contains(level), .init(CGError.illegalArgument))
         let status: CGError =
             switch self {
             case .display(let id): DisplayServicesSetBrightness?(id.rawValue, level) ?? .notImplemented
@@ -57,7 +60,7 @@ public actor BacklightDimmer {
 
         func levels(from start: Float, to end: Float) -> some RandomAccessCollection<Float> {
             let span = duration.lowerBound + (duration.upperBound - duration.lowerBound) * Double(min(1, abs(end - start)))
-            let count = interval > .zero ? max(1, Int(exactly: (span / interval).rounded()) ?? 1) : 1
+            let count = interval > .zero && start != end ? max(1, Int(exactly: (span / interval).rounded()) ?? 1) : 1
             return (1...count).lazy.map { index in
                 let left = 1 - Float(index) / Float(count)
                 return end + (start - end) * left * left
@@ -92,20 +95,30 @@ public actor BacklightDimmer {
 
     private func move(_ target: (Float) -> Float) async throws(WindowServerError) -> Float? {
         try WindowServerError.checkCancellation()
+        latest &+= 1
+        let request = latest
+        defer { goal = request == latest ? nil : goal }
         switch read() {
-        case let start?:
-            let end = min(max(target(start), 0), 1)
-            latest += 1
-            let request = latest
+        case let start? where (0...1).contains(start):
+            let requested = target(start)
+            try WindowServerError.require(requested.isFinite, .init(CGError.illegalArgument))
+            let end = min(max(requested, 0), 1)
             goal = end
-            defer { goal = request == latest ? nil : goal }
-            var levels = transition.levels(from: start, to: end).async.makeAsyncIterator()
-            while let level = await levels.next(isolation: #isolation), request == latest {
-                try write(level)
-                try await WindowServerError.catching { try await clock.sleep(for: transition.interval) }
-            }
+            let changes = transition.levels(from: start, to: end).drop(while: { $0 == start })
+            try WindowServerError.checkCancellation()
+            try changes.first.map(write)
+            do throws(any Error) {
+                for (previous, level) in changes.adjacentPairs() where previous != level {
+                    try await clock.sleep(for: transition.interval)
+                    try WindowServerError.checkCancellation()
+                    switch request {
+                    case latest: try write(level)
+                    default: return end
+                    }
+                }
+            } catch { throw WindowServerError(error) }
             return end
-        case nil: return nil
+        default: return nil
         }
     }
 }

@@ -20,48 +20,37 @@ internal import Observation
         }
     }
 
-    public static let shared = {
-        let tablet = Tablet()
-        tablet.listen()
-        return tablet
-    }()
+    public static let shared = observing()
+    private static var live = SharedInstance<Tablet>()
 
     public private(set) var tools: [Int: Tool] = [:]
-    @ObservationIgnored private(set) var hovering: Contact.Pen?
     @ObservationIgnored private var monitor: EventMonitor?
     @ObservationIgnored private var resignation: NotificationCenter.ObservationToken?
 
     init() {}
 
+    static func observing() -> Tablet {
+        live.value {
+            let tablet = Tablet()
+            tablet.listen()
+            return tablet
+        }
+    }
+
     private func listen() {
-        monitor = EventMonitor.local(matching: [
-            .tabletProximity, .tabletPoint, .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged,
-            .otherMouseUp
-        ]) { [weak self] event in
-            self?.receive(event)
+        monitor = EventMonitor.local(matching: .tabletProximity) { [weak self] event in
+            self?.receive(
+                Tool(
+                    deviceType: event.pointingDeviceType, capabilityMask: event.capabilityMask, uniqueID: event.uniqueID == 0 ? nil : event.uniqueID, pointingDeviceID: event.pointingDeviceID,
+                    systemTabletID: event.systemTabletID), of: event.deviceID, isEntering: event.isEnteringProximity)
             return event
         }
         resignation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { [weak self] _ in self?.tools.removeAll() }
     }
 
-    private func receive(_ event: NSEvent) {
-        hovering = Contact.Pen(event)
-        switch event.tabletSubtype {
-        case .tabletProximity:
-            receive(
-                Tool(
-                    deviceType: event.pointingDeviceType, capabilityMask: event.capabilityMask, uniqueID: event.uniqueID == 0 ? nil : event.uniqueID, pointingDeviceID: event.pointingDeviceID,
-                    systemTabletID: event.systemTabletID), of: event.deviceID, isEntering: event.isEnteringProximity)
-        default: ()
-        }
-    }
-
     func receive(_ tool: Tool, of device: Int, isEntering: Bool) {
-        switch (isEntering, tools[device]) {
-        case (true, let current) where current != tool: tools[device] = tool
-        case (false, let current?) where current.matches(tool): tools[device] = nil
-        case (true, _), (false, _): ()
-        }
+        let current = tools[device]
+        tools[device] = isEntering ? tool : current?.matches(tool) == true ? nil : current
     }
 }
 
@@ -87,24 +76,17 @@ extension Contact {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Contact.Pen {
+    private static let mouseEvents: NSEvent.EventTypeMask = [
+        .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp
+    ]
+
     @MainActor init?(_ event: NSEvent) {
-        switch event.tabletSubtype {
-        case .tabletPoint:
+        switch event.type {
+        case let type where type == .tabletPoint || Self.mouseEvents.contains(NSEvent.EventTypeMask(type: type)) && event.subtype == .tabletPoint:
             self.init(
-                device: event.deviceID, tool: Tablet.shared.tools[event.deviceID], tilt: event.tilt, rotation: CGFloat(event.rotation), tangentialPressure: CGFloat(event.tangentialPressure),
+                device: event.deviceID, tool: Tablet.observing().tools[event.deviceID], tilt: event.tilt, rotation: CGFloat(event.rotation), tangentialPressure: CGFloat(event.tangentialPressure),
                 buttons: event.buttonMask, position: SIMD3(event.absoluteX, event.absoluteY, event.absoluteZ))
         default: return nil
-        }
-    }
-}
-
-extension NSEvent {
-    fileprivate var tabletSubtype: EventSubtype? {
-        switch type {
-        case .tabletPoint: .tabletPoint
-        case .tabletProximity: .tabletProximity
-        case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp: subtype
-        default: nil
         }
     }
 }

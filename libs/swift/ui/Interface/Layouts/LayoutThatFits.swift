@@ -4,12 +4,12 @@ public import SwiftUI
 
 public struct LayoutThatFits: Layout {
     public struct CacheData: ~Sendable {
-        fileprivate let layout: LayoutThatFits
+        fileprivate let layouts: [AnyLayout]
         fileprivate var layoutCaches: [AnyLayout.Cache]
-        fileprivate var selection: (proposal: ProposedViewSize, index: Int, size: CGSize)?
+        fileprivate var selection: (axes: Axis.Set, proposal: ProposedViewSize, index: Int, size: CGSize)?
 
         fileprivate consuming func refreshed(subviews: LayoutSubviews) -> Self {
-            layoutCaches.indices.forEach { index in layout.layouts[index].updateCache(&layoutCaches[index], subviews: subviews) }
+            layoutCaches.indices.forEach { index in layouts[index].updateCache(&layoutCaches[index], subviews: subviews) }
             selection = nil
             return self
         }
@@ -31,14 +31,9 @@ public struct LayoutThatFits: Layout {
         self.init(collected, in: axes)
     }
 
-    private func reusable(_ cache: consuming CacheData) -> CacheData? {
-        switch cache.layout.axes {
-        case axes where layouts.isTriviallyIdentical(to: cache.layout.layouts): cache
-        default: nil
-        }
-    }
+    private func reusable(_ cache: consuming CacheData) -> CacheData? { layouts.isTriviallyIdentical(to: cache.layouts) ? cache : nil }
 
-    public func makeCache(subviews: Subviews) -> CacheData { CacheData(layout: self, layoutCaches: layouts.map { layout in layout.makeCache(subviews: subviews) }) }
+    public func makeCache(subviews: Subviews) -> CacheData { CacheData(layouts: layouts, layoutCaches: layouts.map { layout in layout.makeCache(subviews: subviews) }) }
 
     public func updateCache(_ cache: inout CacheData, subviews: Subviews) { cache = reusable(consume cache)?.refreshed(subviews: subviews) ?? makeCache(subviews: subviews) }
 
@@ -75,10 +70,10 @@ public struct LayoutThatFits: Layout {
         }
     }
 
-    private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> (proposal: ProposedViewSize, index: Int, size: CGSize)? {
+    private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> (axes: Axis.Set, proposal: ProposedViewSize, index: Int, size: CGSize)? {
         cache = reusable(cache) ?? makeCache(subviews: subviews)
         switch (cache.selection, layouts.indices.last) {
-        case (let selection?, _) where selection.proposal == proposal: return selection
+        case (let selection?, _) where selection.axes == axes && selection.proposal == proposal: return selection
         case (_, nil): return nil
         case (_, let last?):
             let maxWidth = axes.contains(.horizontal) ? proposal.width ?? .infinity : .infinity
@@ -92,7 +87,7 @@ public struct LayoutThatFits: Layout {
                     return size.width <= maxWidth && size.height <= maxHeight
                 } ?? last
             let size = layouts[index].sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[index])
-            cache.selection = (proposal, index, size)
+            cache.selection = (axes, proposal, index, size)
             return cache.selection
         }
     }

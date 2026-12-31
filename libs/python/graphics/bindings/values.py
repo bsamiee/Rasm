@@ -400,14 +400,14 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Error(Fault.of(Reason.OUTSIDE, at.text, held, member="a mapping with its stage, a volume or the name of a field"))
 
     def _follow(self, fields: _Fields, member: Field, present: object, follows: Mapping[str, object], at: _Place, /) -> Outcome[object]:
-        """Has a number follow a field, and gives what it is without."""
+        """Has a number follow a field, and gives what it is without. No response names the bits its own answer may take."""
         interface, controls = self.listing.interface, fields.controls
         if controls is None:
             return Error(Fault.of(Reason.OUTSIDE, at.text, follows["field"], member="a number alone"))
         lanes = tuple(lane.type for lane in interface.records[member.type].fields) if member.type in interface.records else (member.type,) * member.count
         response = {name: held for name, held in follows.items() if name in {"blend", "measure"}}
         others = {name: held for name, held in follows.items() if name not in {"field", "value", "knots", *response}}
-        target = {"offset": at.offset, "lanes": len(lanes), "scalar": interface.scalars[lanes[0]], "rows": at.rows, "row": at.row}
+        target = {"offset": at.offset, "lanes": len(lanes), "mask": 0, "scalar": interface.scalars[lanes[0]], "rows": at.rows, "row": at.row}
         control, outside = self.structure("field_control")(), _Place(at.text)
 
         def written(field: int, knots: tuple[tuple[float, float | tuple[float | None, ...]], ...], /) -> Outcome[ctypes.Structure]:

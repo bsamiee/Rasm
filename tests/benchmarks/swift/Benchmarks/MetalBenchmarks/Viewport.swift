@@ -26,7 +26,7 @@ private let up = packed_float3(x: 0, y: 1, z: 0)
 extension Stage {
     fileprivate func surface(_ distance: (SIMD2<Float>) -> Float = Stage.hills, _ normal: (SIMD2<Float>) -> SIMD3<Float> = Stage.normal) async throws(any Error) -> ViewportSurfaces {
         let normals = try await picture(.rgba32) { place in SIMD4(normal(place), 1) }
-        return ViewportSurfaces(points: .depths(try await depths(distance)), normals: normals, color: photograph(at: 0), camera: try camera())
+        return ViewportSurfaces(points: .depths(try await depths(distance)), normals: normals, color: photograph(at: 0), camera: ViewportCamera(try camera()))
     }
 
     fileprivate func boxes() throws(RenderingError) -> [ViewportMesh] {
@@ -88,10 +88,10 @@ extension Workload {
 
     private static func mesh(
         _ regime: String, of meshes: @escaping @Sendable (Stage) throws(RenderingError) -> [ViewportMesh],
-        _ draw: @escaping @Sendable (_ meshes: [ViewportMesh], _ camera: Camera, _ stage: Stage, _ graph: inout PassGraph) throws(RenderingError) -> Void
+        _ draw: @escaping @Sendable (_ meshes: [ViewportMesh], _ camera: ViewportCamera, _ stage: Stage, _ graph: inout PassGraph) throws(RenderingError) -> Void
     ) -> Self {
         Self(ViewportMesh.self, regime) { stage in
-            let (meshes, cameras) = (try meshes(stage), [try stage.camera(), try stage.camera(moved: 0.08)])
+            let (meshes, cameras) = (try meshes(stage), [ViewportCamera(try stage.camera()), ViewportCamera(try stage.camera(moved: 0.08))])
             return { step, graph throws(RenderingError) in
                 try graph.encode(.render(into: stage.output, load: .clear))
                 try draw(meshes, cameras[step % cameras.count], stage, &graph)
@@ -115,14 +115,14 @@ extension Workload {
         let section = ViewportSection([ViewportPlane(origin: SIMD3(0, 0, -3.3), normal: SIMD3(0, 0, 1), across: SIMD3(1, 0, 0))].compactMap(\.self))
         mesh(
             "\(side * side)-boxes-hatched-where-cut", of: { stage throws(RenderingError) in try stage.boxes() },
-            { boxes, camera, stage, graph throws(RenderingError) in try graph.encode(ViewportSurfaces.capped(boxes, cut: section, from: camera, into: stage.output, graph: &graph)) })
+            { boxes, camera, stage, graph throws(RenderingError) in try graph.encode(ViewportSurfaces.capped(boxes, cut: section, from: camera, into: stage.output)) })
         let layers: KeyValuePairs<String, viewport_layers> = ["xray": .xray, "glass": .glass]
         layers.map { name, layers in
             Self(ViewportMesh.self, "\(side * side)-boxes-as-\(name)") { stage in
                 let (boxes, surface) = (try stage.boxes(), try await stage.surface())
                 return { step, graph throws(RenderingError) in
                     try graph.encode(ImagePresentation.copy(stage.photograph(at: step), into: stage.output))
-                    try graph.encode(.plan(surface.layered(boxes, as: layers, over: stage.output, graph: &graph)))
+                    try graph.encode(surface.layered(boxes, as: layers, over: stage.output))
                 }
             }.shows(light: 0.1...2, detail: 0.1...3, changed: 0.05...1)
         }
@@ -147,7 +147,7 @@ extension Workload {
             let pen = ViewportLines.Pen(width: 2, color: SIMD4(0.95, 0.95, 0.98, 1), sketch: .pencil)
             let hidden = ViewportLines.Pen(color: SIMD4(0.5, 0.5, 0.6, 0.5), style: VectorStrokeStyle(dashes: [6, 4], space: .pixels), sketch: fading)
             return { _, graph throws(RenderingError) in
-                try graph.encode(drawn.drafted(by: pen, hidden: hidden, behind: surface.points, from: surface.camera, into: stage.output, load: .clear, graph: &graph))
+                try graph.encode(drawn.drafted(by: [ViewportLines.Rule(visible: pen, hidden: hidden)], behind: surface, from: surface.camera, into: stage.output, load: .clear))
             }
         }.shows(light: 0.001...1.5, detail: 0.001...3, changed: 0.9...1)
         let (count, degree) = (16_384, 3)
@@ -160,7 +160,7 @@ extension Workload {
             let terms = (degree + 1) * (degree + 1)
             let harmonics = (0..<(terms * splats.count)).map { index in index.isMultiple(of: terms) ? SIMD3<Float>.random(in: 0.3..<0.9, using: &random) : SIMD3(0.05, -0.04, 0.03) }
             let (cloud, surface) = (try ViewportSplats(splats, harmonics: harmonics, degree: degree, on: stage.device), try await stage.surface())
-            return { _, graph throws(RenderingError) in try graph.encode(surface.splatted(cloud, into: stage.output, graph: &graph)) }
+            return { _, graph throws(RenderingError) in try graph.encode(surface.splatted(cloud, into: stage.output)) }
         }.shows(light: 0.005...2.5, detail: 0.001...3, changed: 0.9...1)
 
         // --- [DAYLIGHT]
@@ -194,11 +194,11 @@ extension Workload {
             let (surface, stream) = (try await stage.surface(), Pass.Plan.Stream())
             return { step, graph throws(RenderingError) in
                 let wide = viewport_occlusion.standard.with { record in (record.occlusion.radius, record.occlusion.frame) = (1.2, UInt32(step)) }
-                try graph.encode(surface.bounced(stage.photograph(at: step), by: wide, into: stage.output, following: stream, graph: &graph))
+                try graph.encode(surface.bounced(stage.photograph(at: step), by: wide, into: stage.output, following: stream))
             }
         }.shows(moving: [.timed, .counted], light: 1e-7...1, detail: 1e-7...1, changed: 0.9...1)
         Self(ViewportSurfaces.self, "relieved-at-an-edge") { stage in
-            let surface = ViewportSurfaces(points: .depths(try await stage.depths { place in place.x < 0.5 ? 2 : 4 }), camera: try stage.camera())
+            let surface = ViewportSurfaces(points: .depths(try await stage.depths { place in place.x < 0.5 ? 2 : 4 }), camera: ViewportCamera(try stage.camera()))
             return { step, graph throws(RenderingError) in try graph.encode(.plan(surface.relieved(.edged, over: stage.photograph(at: step), into: stage.output))) }
         }.shows(light: 0.99...1, detail: 0.99...1.01, changed: 0.001...0.02)
         surface("relieved-in-creases") { surface, stage, step, graph throws(RenderingError) in try graph.encode(.plan(surface.relieved(.creased, over: stage.photograph(at: step), into: stage.output)))
@@ -206,9 +206,7 @@ extension Workload {
         Self(ViewportSurfaces.self, "outlined-behind") { stage in
             let (surface, part) = (try await stage.surface(), try await stage.surface { place in Stage.hills(place + SIMD2(0.07, 0)) })
             let marks = viewport_marks.hidden.with { marks in (marks.outline, marks.outline_width) = (ink, 3) }
-            return { _, graph throws(RenderingError) in
-                try graph.encode(part.ghosted(viewport_mark.dots(diameter: 0.7, ink: ink), as: marks, behind: surface.points, into: stage.output, graph: &graph))
-            }
+            return { _, graph throws(RenderingError) in try graph.encode(part.ghosted(viewport_mark.dots(diameter: 0.7, ink: ink), as: marks, behind: surface.points, into: stage.output)) }
         }.shows(light: 1e-5...2, detail: 1e-6...4, changed: 0.9...1)
         Self(ViewportSurfaces.self, "mirrored-32-steps") { stage in
             let floor = { @Sendable (place: SIMD2<Float>) in place.y > 0.5 ? Float(3).squareRoot() / (2 * place.y - 1) : .infinity }
@@ -246,7 +244,7 @@ extension Workload {
             "slope": (slope, ColorScale(0...(.pi), colors: heat)), "aspect": (aspect, ColorScale(0...(2 * .pi), colors: heat)), "reflected-lines": (mirrored, .reflectionLines())
         ]
         measures.map { name, row in
-            surface("measured-as-\(name)") { surface, stage, _, graph throws(RenderingError) in try graph.encode(surface.colored(by: row.measure, in: row.colors, into: stage.output, graph: &graph)) }
+            surface("measured-as-\(name)") { surface, stage, _, graph throws(RenderingError) in try graph.encode(surface.colored(by: .init(row.measure), in: row.colors, into: stage.output)) }
         }
         let maps: KeyValuePairs<String, viewport_texture_map> = ["color": .color, "normal": .normal]
         maps.map { name, map in
@@ -265,11 +263,11 @@ extension Workload {
             return { _, graph throws(RenderingError) in try graph.encode(colors.pass(values, around: labels, into: stage.output)) }
         }.shows(light: 0.05...2.5, detail: 1e-3...3, changed: 0.8...1)
         Self(ViewportSurfaces.self, "hill-shaded-by-3-lamps") { stage in
-            let (heights, colors) = (try await stage.waves(), ColorScale(0...(.pi / 2), colors: heat))
+            let (terrain, colors) = (TerrainLines(heights: try await stage.waves(), cell: .one, rise: 2.5), ColorScale(0...(.pi / 2), colors: heat))
             let lights: [(toward: SIMD3<Float>, weight: Float)] = [(SIMD3(0.6, 0.5, 0.9), 0.6), (SIMD3(-0.5, 0.4, 0.8), 0.25), (SIMD3(0.1, -0.7, 0.7), 0.15)]
             return { _, graph throws(RenderingError) in
-                let ground = try ViewportSurfaces(over: heights, cell: .one, rise: 2.5, width: stage.size.x, height: stage.size.y, graph: &graph)
-                try graph.encode(ground.hillshaded(in: colors, by: lights, into: stage.output, graph: &graph))
+                let ground = try ViewportSurfaces(over: terrain, width: stage.size.x, height: stage.size.y, graph: &graph)
+                try graph.encode(ground.hillshaded(in: colors, under: lights, into: stage.output))
             }
         }.shows(light: 0.02...2.5, detail: 1e-5...2, changed: 0.8...1)
         Self(passes: Renderer.self, "4-passes-timed", timingPasses: true) { stage in
@@ -279,10 +277,9 @@ extension Workload {
         let levels = 5
         let reductions: KeyValuePairs<String, imaging_pyramid_reduction> = ["mean": .mean, "least": .least]
         reductions.map { name, reduction in
-            Self(ComputeEffectSession.self, "\(levels)-levels-of-the-\(name)") { stage in
-                let session = ComputeEffectSession(device: stage.device)
-                return { step, graph throws(RenderingError) in
-                    let pyramid = try session.pyramid(of: stage.photograph(at: step), levels: levels, reduction: reduction, into: &graph)
+            Self(MipPyramid.self, "\(levels)-levels-of-the-\(name)") { stage in
+                { step, graph throws(RenderingError) in
+                    let pyramid = try graph.pyramid(of: stage.photograph(at: step), levels: levels, reduction: reduction)
                     let last = try MipPyramid(pyramid).levels[levels - 1]
                     try graph.encode(ImagePresentation(blend: .disabled).passes(last, into: stage.output))
                 }

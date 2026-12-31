@@ -11,6 +11,8 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct PlayedVideo: ComputeEffect {
+    private enum CodingKeys: CodingKey { case path, display, view, yearsPerPicture, later, drives, tile, wall, clock }
+
     private struct Settings: Equatable, Sendable {
         let record: imaging_video
         let roles: Set<imaging_video_role>
@@ -33,51 +35,66 @@ internal import Synchronization
 
     public var drivers: EffectDriver { EffectDriver(drives.map(\.drivers) + [.clock, [later, tile, wall].compactMap(\.self).drivers]) }
 
+    private var steadied: Self { with { video in video.view = (view ?? imaging_display_view(display)).unshuttered } }
+
     public var withoutFlashes: Self {
-        with { video in
-            video.changes = EffectChanges { [changes] video, time in
-                changes?(&video, at: time)
-                video.view?.shutter = 0
+        let recipe = changes.map { changes in
+            EffectChanges<Self> { video, time in
+                changes(&video, at: time)
+                video = video.steadied
             }
         }
+        return steadied.with { video in video.changes = recipe }
     }
 
-    private var frames: SimulationClock {
+    private func moved(at time: Double, in context: EffectContext) -> Self { with { [changes] video in changes?(&video, at: context.looped(time)) } }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        let video = moved(at: frame.context.time, in: frame.context)
+        let crowded = RenderingError.Refusal.count(video.drives.count, within: 0...Self.driving.count, at: "drives")
+        let parts: [[RenderingError.Refusal]] = [[crowded].compactMap(\.self), video.path.refusals, video.display.refusals, video.view?.refusals ?? []]
+        return Array(parts.joined())
+    }
+
+    private func frames() throws(RenderingError) -> SimulationClock {
         let raster = path.standard.raster
-        return clock ?? SimulationClock(stepsPerSecond: raster.lines > 0 ? 1 / (Double(raster.line) * Double(raster.lines)) : 60_000 / 1001)
+        let period = raster.lines > 0 ? Double(raster.line) * Double(raster.lines) : 1001.0 / 60_000
+        try RenderingError.require(clock != nil || period.isFinite && period > 0, .unfit, at: "path.standard.raster", stating: "Lines of a raster take a finite time above 0")
+        return clock ?? SimulationClock(stepsPerSecond: 1 / period)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (light, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
-        try RenderingError.require(drives.count <= Self.driving.count, .capacity(drives.count, limit: Self.driving.count))
-        let changed = { @Sendable (time: Double) -> PlayedVideo in with { [changes] video in changes?(&video, at: time) } }
         func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_video_role: any MTLTexture] {
-            let video = changed(frame.context.looped(frame.context.time))
-            let drawn = try video.drives.map { field throws(RenderingError) in try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame) }
+            let video = moved(at: frame.context.time, in: frame.context)
+            let driven = try video.driven().mapValues { field throws(RenderingError) in try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame) }
             let beside: [imaging_video_role: (any MTLTexture)?] = [
                 .later: try graph.texture(laying: video.later, as: encoding, over: textures, in: frame),
-                .tile: try textures.leveled(graph.texture(of: video.tile, as: encoding, over: textures, in: frame), into: &graph),
+                .tile: try graph.leveled(graph.texture(of: video.tile, as: encoding, over: textures, in: frame)),
                 .wall: try graph.texture(laying: video.wall, as: encoding, atAnySize: true, over: textures, in: frame)
             ]
-            return beside.compactMapValues(\.self).merging(zip(Self.driving, drawn)) { own, _ in own }
+            return beside.compactMapValues(\.self).merging(driven) { own, _ in own }
         }
-        let stated = { @Sendable (read: [imaging_video_role: any MTLTexture]?, step: SimulationStep, picture: any MTLTexture, stream: Pass.Plan.Stream?) -> Pass.Plan in
-            let time = frame.context.looped(step.time)
-            let video = changed(time)
-            return video.plan(of: light, beside: read ?? Dictionary(uniqueKeysWithValues: video.roles.map { role in (role, light) }), at: time, step, into: picture, on: stream)
+        let stated = { @Sendable (read: [imaging_video_role: any MTLTexture]?, step: SimulationStep, picture: any MTLTexture, stream: Pass.Plan.Stream?) throws(RenderingError) -> Pass.Plan in
+            let video = moved(at: step.time, in: frame.context)
+            let standing = Dictionary(uniqueKeysWithValues: try video.roles().map { role in (role, light) })
+            return video.plan(of: light, beside: read ?? standing, at: frame.context.looped(step.time), step, into: picture, on: stream)
         }
-        let isChanging = changes != nil
         let answered = Mutex<(settings: Settings, past: Pass.Plan.Past)?>(nil)
-        let past = { @Sendable (step: SimulationStep) -> Pass.Plan.Past? in
-            let video = changed(frame.context.looped(step.time))
-            let settings = Settings(record: video.record(over: light, at: 0, step), roles: video.roles)
+        let past = { @Sendable [isChanging = changes != nil] (step: SimulationStep) throws(RenderingError) -> Pass.Plan.Past in
+            let video = moved(at: step.time, in: frame.context)
+            let settings = Settings(record: video.record(over: light, at: 0, step), roles: try video.roles())
             let held = answered.withLock { answered in answered.flatMap { answered in answered.settings == settings ? answered.past : nil } }
-            let asked = held ?? (try? stated(nil, step, light, nil).past)
-            asked.map { past in answered.withLock { answered in answered = (settings, past) } }
-            return asked.map { past in Pass.Plan.Past(pictures: past.pictures, carried: isChanging ? past.carried : 0) }
+            let asked =
+                switch held {
+                case let held?: held
+                case nil: try stated(nil, step, light, nil).past
+                }
+            answered.withLock { answered in answered = (settings, asked) }
+            return Pass.Plan.Past(pictures: asked.pictures, carried: isChanging ? asked.carried : 0)
         }
-        let shown = try textures.streamed(Self.self, for: .init(light.pixelFormat), like: light, by: frames, reading: read(in:_:), decidedBy: past, in: frame, into: &graph) {
-            step, picture, stream, read, _ in stated(read, step, picture, stream)
+        let shown = try textures.streamed(Self.self, for: .init(light.pixelFormat), like: light, by: frames(), reading: read(in:_:), decidedBy: past, in: frame, into: &graph) {
+            step, picture, stream, read, _ throws(RenderingError) in try stated(read, step, picture, stream)
         }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
@@ -89,9 +106,14 @@ internal import Synchronization
         return played
     }
 
-    private var roles: Set<imaging_video_role> {
+    private func driven() throws(RenderingError) -> [imaging_video_role: Field] {
+        try RenderingError.require(count: drives.count, within: 0...Self.driving.count, at: "drives")
+        return Dictionary(uniqueKeysWithValues: zip(Self.driving, drives))
+    }
+
+    private func roles() throws(RenderingError) -> Set<imaging_video_role> {
         let own: [imaging_video_role: FieldPicture?] = [.later: later, .tile: tile, .wall: wall]
-        return Set(own.compactMapValues(\.self).keys).union(Self.driving.prefix(drives.count))
+        return try Set(own.compactMapValues(\.self).keys).union(driven().keys)
     }
 
     private func plan(
@@ -99,7 +121,7 @@ internal import Synchronization
     ) -> Pass.Plan {
         let reading = pictures.merging([path.standard.raster.lines > 0 ? .picture : .shown: light]) { _, light in light }
         return Pass.Plan(
-            unsafe imaging_video_plan, record(over: light, at: time, step), size: SIMD2(light.width, light.height), reading: reading.mapValues { .texture($0) }, writing: [.seen: .texture(picture)],
+            unsafe imaging_video_plan, record(over: light, at: time, step), size: SIMD2(light.width, light.height), reading: .pictures(reading), writing: [.seen: .texture(picture)],
             stream: stream, step: step.index, library: .imaging)
     }
 }

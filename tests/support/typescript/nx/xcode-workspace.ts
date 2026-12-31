@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Effect, Formatter, Predicate, Record, Stream } from 'effect';
+import process from 'node:process';
+import { Effect, Formatter, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { Workspace } from '#/workspace';
 
@@ -9,6 +11,8 @@ const plistNode = (value: unknown): Xml.Element =>
     Predicate.isReadonlyObject(value) ? { name: 'dict', attributes: {}, children: Record.toEntries(value).flatMap(([key, entry]) => [{ name: 'key', attributes: {}, children: [key] }, plistNode(entry)]) } : { name: 'string', attributes: {}, children: [Predicate.isString(value) ? value : Formatter.formatJson(value)] };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const decodeLaunches = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ action: Schema.String, args: Schema.Array(Schema.String), origin: Schema.optionalKey(Schema.String), env: Schema.Record(Schema.String, Schema.String) }))));
 
 const packaged = (target: string, folder: string) => `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:${folder}"/>`;
 
@@ -74,6 +78,59 @@ const test = Workspace.it
                 ].join(''),
             }),
     )
+    .extend('recordXcode', ({ workspace }) => (
+        attempts: readonly {
+            readonly failures?: readonly object[];
+            readonly restart?: boolean;
+            readonly missing?: boolean;
+            readonly status?: number;
+            readonly attachments?: Readonly<Record<string, string>>;
+        }[],
+        variables: readonly string[] = [],
+    ) => {
+        const path = (name: string) => join(workspace.root, name);
+        workspace.write({
+            'script.json': Formatter.formatJson({ attempts, variables }),
+            'launches.json': '[]',
+            'runner.mjs': `
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import process from 'node:process';
+
+const args = process.argv.slice(2);
+const option = (flag) => args.find((_, index) => args[index - 1] === flag);
+const { attempts, variables } = JSON.parse(readFileSync('script.json', 'utf-8'));
+const launches = JSON.parse(readFileSync('launches.json', 'utf-8'));
+const action = args[0] === 'xcresulttool' ? args[3] : args[0];
+const products = option('-testProductsPath');
+const origin = products === undefined || action === 'build-for-testing' ? undefined : readFileSync(join(products, 'origin'), 'utf-8');
+const env = Object.fromEntries(variables.map((name) => [name, process.env[name]]));
+writeFileSync('launches.json', JSON.stringify([...launches, { action, args, origin, env }]));
+const execute = () => {
+    const index = launches.filter((launch) => launch.action === 'test-without-building').length;
+    const { failures = [], restart, missing, status = 0, attachments } = attempts[index] ?? { missing: true, status: 91 };
+    const bundle = option('-resultBundlePath');
+    restart && console.log('Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.');
+    const files = { 'summary.json': JSON.stringify({ testFailures: failures }), ...attachments };
+    missing || mkdirSync(bundle, { recursive: true });
+    missing || Object.entries(files).forEach(([file, contents]) => writeFileSync(join(bundle, file), contents));
+    process.exitCode = status;
+};
+const actions = {
+    'build-for-testing': () => {
+        mkdirSync(products, { recursive: true });
+        writeFileSync(join(products, 'origin'), products);
+    },
+    'test-without-building': execute,
+    summary: () => process.stdout.write(readFileSync(join(option('--path'), 'summary.json'), 'utf-8')),
+};
+actions[action]();
+`,
+        }).commands(Struct.Record(['xcodebuild', 'xcrun'], `exec '${process.execPath}' '${path('runner.mjs')}' "$@"`));
+        const launches = () => decodeLaunches(readFileSync(path('launches.json'), 'utf-8'));
+        const runs = () => launches().filter(({ action }) => action === 'test-without-building').map(({ args }) => args.slice(1, args.indexOf('-resultBundlePath')));
+        return { launches, runs, path };
+    })
     .extend('xcode', { scope: 'file' }, ({ plist, swiftpm, application, scheme }) => ({
         '.gitignore': '.build\n',
         ...swiftpm({
@@ -108,8 +165,18 @@ const test = Workspace.it
     }))
     .extend('signed', { scope: 'file' }, ({ xcode, swiftpm, plist }) => ({
         ...xcode,
-        ...swiftpm({ 'packages/signer/Package.swift': 'let package = Package(name: "Signer", products: [.executable(name: "signer-cli", targets: ["Signer"])], targets: [.executableTarget(name: "Signer", exclude: ["Info.plist", "Signer.entitlements"])])\n' }),
-        'packages/signer/Sources/Signer/main.swift': 'print("signer")\n',
+        ...swiftpm({
+            'packages/signer/Package.swift': `let package = Package(
+    name: "Signer",
+    products: [.executable(name: "signer-cli", targets: ["Signer"])],
+    targets: [
+        .target(name: "SignerSupport", path: "Sources", exclude: ["Signer"]),
+        .executableTarget(name: "Signer", dependencies: ["SignerSupport"], exclude: ["Info.plist", "Signer.entitlements"])
+    ])
+`,
+        }),
+        'packages/signer/Sources/Support.swift': 'public let executable = "signer"\n',
+        'packages/signer/Sources/Signer/main.swift': 'import SignerSupport\nprint(executable)\n',
         'packages/signer/Sources/Signer/Info.plist': plist({ CFBundleShortVersionString: '1.0.0' }),
         'packages/signer/Sources/Signer/Signer.entitlements': plist({}),
     }))
@@ -117,14 +184,36 @@ const test = Workspace.it
         '.gitignore': '.cache/\n.nx/\nnode_modules/\nswift-args.log\n',
         ...swiftpm({
             'packages/core/Package.swift': 'let package = Package(name: "CorePkg", platforms: [.macOS(.v27)], products: [.library(name: "Core", targets: ["Core"])], targets: [.target(name: "Core")])\n',
-            'packages/bench-plugin/Package.swift': 'let package = Package(name: "BenchmarkSupport", platforms: [.macOS(.v27)], products: [.plugin(name: "BenchmarkPlugin", targets: ["BenchmarkPlugin"])], targets: [.plugin(name: "BenchmarkPlugin", capability: .buildTool(), path: "Plugins/BenchmarkPlugin")])\n',
-            'tests/benchmarks/swift/Package.swift':
-                'let package = Package(\n    name: "swift-benchmarks",\n    platforms: [.macOS(.v27)],\n    products: [.executable(name: "SmoothnessHost", targets: ["SmoothnessHost"])],\n    dependencies: [.package(path: "../../../packages/core"), .package(path: "../../../packages/bench-plugin")],\n    targets: [\n        .executableTarget(name: "CoreBenchmarks", dependencies: [.product(name: "Core", package: "core")], path: "Benchmarks/CoreBenchmarks", plugins: [.plugin(name: "BenchmarkPlugin", package: "bench-plugin")]),\n        .executableTarget(name: "SmoothnessHost", dependencies: [.product(name: "Core", package: "core")], path: "Sources/SmoothnessHost"),\n    ]\n)\n',
+            'packages/bench-plugin/Package.swift': 'let package = Package(name: "BenchmarkTools", platforms: [.macOS(.v27)], products: [.plugin(name: "BenchmarkPlugin", targets: ["BenchmarkPlugin"])], targets: [.plugin(name: "BenchmarkPlugin", capability: .buildTool(), path: "Plugins/BenchmarkPlugin")])\n',
+            'tests/benchmarks/swift/Package.swift': `let package = Package(
+    name: "swift-benchmarks",
+    platforms: [.macOS(.v27)],
+    products: [.executable(name: "SmoothnessHost", targets: ["SmoothnessHost"])],
+    traits: [.trait(name: "AllocationCounting")],
+    dependencies: [.package(path: "../../../packages/core"), .package(path: "../../../packages/bench-plugin")],
+    targets: [
+        .target(name: "BenchmarkSupport", path: "Support"),
+        .executableTarget(name: "CoreBenchmarks", dependencies: ["BenchmarkSupport", .product(name: "Core", package: "core")], path: "Benchmarks/CoreBenchmarks", plugins: [.plugin(name: "BenchmarkPlugin", package: "bench-plugin")]),
+        .executableTarget(name: "DataBenchmarks", dependencies: ["BenchmarkSupport"], path: "Benchmarks/DataBenchmarks",
+                          exclude: ["Fixtures/record-session.sh"], resources: [.copy("Fixtures/session.jsonl")],
+                          plugins: [.plugin(name: "BenchmarkPlugin", package: "bench-plugin")]),
+        .executableTarget(name: "MetalBenchmarks", dependencies: ["BenchmarkSupport"], path: "Benchmarks/MetalBenchmarks", linkerSettings: [.linkedFramework("Metal")], plugins: [.plugin(name: "BenchmarkPlugin", package: "bench-plugin")]),
+        .executableTarget(name: "SmoothnessHost", dependencies: [.product(name: "Core", package: "core")], path: "Sources/SmoothnessHost"),
+        .testTarget(name: "BenchmarkSupportTests", dependencies: ["BenchmarkSupport"]),
+    ]
+)
+`,
         }),
         'packages/core/Sources/Core/Core.swift': 'public let coreValue = 42\n',
         'packages/bench-plugin/Plugins/BenchmarkPlugin/Plugin.swift': 'import PackagePlugin\n@main struct BenchmarkPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
-        'tests/benchmarks/swift/Benchmarks/CoreBenchmarks/main.swift': 'import Core\nprint(coreValue)\n',
+        'tests/benchmarks/swift/Support/Measurement.swift': 'public let sampleCount = 20\n',
+        'tests/benchmarks/swift/Benchmarks/CoreBenchmarks/main.swift': 'import BenchmarkSupport\nimport Core\nprint(coreValue, sampleCount)\n',
+        'tests/benchmarks/swift/Benchmarks/DataBenchmarks/DataBenchmarks.swift': 'import BenchmarkSupport\nimport Foundation\n@main struct Cases { static func main() { print(sampleCount, Bundle.module.url(forResource: "session", withExtension: "jsonl") != nil) } }\n',
+        'tests/benchmarks/swift/Benchmarks/DataBenchmarks/Fixtures/session.jsonl': '{"frame":1}\n',
+        'tests/benchmarks/swift/Benchmarks/DataBenchmarks/Fixtures/record-session.sh': 'exit 1\n',
+        'tests/benchmarks/swift/Benchmarks/MetalBenchmarks/MetalBenchmarks.swift': 'import BenchmarkSupport\n@main struct Cases { static func main() { print(sampleCount) } }\n',
         'tests/benchmarks/swift/Sources/SmoothnessHost/main.swift': 'import Core\nprint(coreValue)\n',
+        'tests/benchmarks/swift/Tests/BenchmarkSupportTests/MeasurementTests.swift': 'import BenchmarkSupport\nimport Testing\n\n@Test func value() { #expect(sampleCount == 20) }\n',
     }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

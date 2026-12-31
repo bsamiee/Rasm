@@ -33,6 +33,7 @@ public struct ColorSwatchBar: View {
     private let onSelect: ((ColorSwatch) -> Void)?
 
     @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
 
     public init(_ swatches: [ColorSwatch], selection: PerceptualColor? = nil, showsWeights: Bool = false, onSelect: ((ColorSwatch) -> Void)? = nil) {
         (self.swatches, self.selection, self.showsWeights, self.onSelect) = (swatches, selection, showsWeights, onSelect)
@@ -41,15 +42,17 @@ public struct ColorSwatchBar: View {
     public var body: some View {
         FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
             ForEach(swatches.enumerated(), id: \.offset) { _, swatch in
-                switch onSelect {
-                case let onSelect?:
-                    Button {
-                        onSelect(swatch)
-                    } label: {
-                        tile(swatch)
-                    }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.control))
-                case nil: tile(swatch)
-                }
+                Group {
+                    if let onSelect {
+                        Button {
+                            onSelect(swatch)
+                        } label: {
+                            tile(swatch)
+                        }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.control))
+                    } else {
+                        tile(swatch).focusable(isEnabled, interactions: .edit)
+                    }
+                }.copyable([swatch.color.swiftUIColor])
             }
         }
     }
@@ -67,8 +70,9 @@ public struct ColorSwatchBar: View {
                     .opacity(size)
             }
             showsWeights ? weight?.font(theme.typography.caption2.monospacedDigit()).foregroundStyle(.theme(.secondary)) : nil
-        }.draggable(swatch.color.swiftUIColor).copyable([swatch.color.swiftUIColor]).help(Text(verbatim: swatch.color.formatted(.hex))).accessibilityElement(children: .ignore).accessibilityLabel(name)
-            .accessibilityValue(weight ?? Text(verbatim: "")).accessibilityAddTraits(isSelected ? .isSelected : [])
+        }.draggable(swatch.color.swiftUIColor).help(Text(verbatim: swatch.color.formatted(.hex))).accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue(
+            weight ?? Text(verbatim: "")
+        ).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

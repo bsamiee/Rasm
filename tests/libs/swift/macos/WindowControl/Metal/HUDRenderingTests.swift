@@ -42,7 +42,7 @@ internal import simd
 
     @Test(arguments: [SIMD2(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)].enumerated().map { slot, way in (slot, way) }) func theMenuColorsTheChosenSlotAlone(slot: Int, way: SIMD2<Int>) async throws
     {
-        let looks = OverlayLooks(menu: { part, _ in
+        let appearance = OverlayAppearance(menu: { part, _ in
             switch part {
             case .ring: [LayerBody(surface: nil, styles: [.fill(.stated(.blue))])]
             case .slot(_, isLit: true): [LayerBody(surface: nil, styles: [.fill(.stated(.red))])]
@@ -52,7 +52,8 @@ internal import simd
         let metrics = RadialMetrics(outerRadius: 26, innerRadius: 10, deadzoneRadius: 6, commitRadius: 10)
         let configuration = RadialMenuConfiguration(cornerRadius: 26, thickness: 16)
         let state = RadialState(origin: .zero, slotCount: 4, currentSlot: slot)
-        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), metrics: metrics, configuration, looks: looks))
+        let sectors = RadialSector.ring((0..<4).map(DesktopPolicy.RadialPlacement.slot), metrics: metrics)
+        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), metrics: metrics, configuration, sectors: sectors, lit: slot, appearance: appearance))
         let ways = [way, SIMD2(-way.y, way.x), 0 &- way, SIMD2(way.y, -way.x)]
         let slots = ways.map { way in image[32 + 18 * way.x, 32 + 18 * way.y] }
         expectNoDifference(slots.map { pixel in pixel.x > 4 * pixel.z }, [true, false, false, false])
@@ -61,10 +62,11 @@ internal import simd
     }
 
     @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
-        let looks = OverlayLooks(menu: { part, _ in part == .step(1) ? [LayerBody(surface: nil, styles: [.fill(.stated(.green))])] : [] })
+        let appearance = OverlayAppearance(menu: { part, _ in part == .step(1) ? [LayerBody(surface: nil, styles: [.fill(.stated(.green))])] : [] })
         let metrics = RadialMetrics(outerRadius: 28, innerRadius: 6, deadzoneRadius: 5, commitRadius: 5, ringStepWidth: 8)
         let state = RadialState(origin: .zero, slotCount: 4, currentSlot: 0, ringIndex: 1, maxVisitedRing: 2)
-        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), metrics: metrics, RadialMenuConfiguration(cornerRadius: 28, thickness: 22), looks: looks))
+        let configuration = RadialMenuConfiguration(cornerRadius: 28, thickness: 22)
+        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), metrics: metrics, configuration, sectors: [], lit: nil, appearance: appearance))
         #expect(image[32, 16].y > image[32, 19].y)
     }
 
@@ -72,14 +74,14 @@ internal import simd
         let bounds = CGRect(x: 0, y: 0, width: 64, height: 64)
         let target = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: bounds), at: CGPoint(x: 60, y: 32), using: .default)
         let preview = ZonePreviewSnapshot(displayID: 1, canvasBounds: bounds, zoneRects: [bounds], activeIndices: [0], guide: target)
-        let looks = OverlayLooks(zone: { part, _ in
+        let appearance = OverlayAppearance(zone: { part, _ in
             switch part {
             case .zone: [LayerBody(surface: nil, styles: [.fill(.stated(.red))])]
             case .drop(_, isChosen: true): [LayerBody(surface: nil, styles: [.fill(.stated(.green))])]
             case .drop(_, isChosen: false): []
             }
         })
-        let image = try await drawn(preview.groups(placing: bounds, in: bounds, ZonePreviewConfiguration(), looks: looks))
+        let image = try await drawn(preview.groups(placing: bounds, in: bounds, ZonePreviewConfiguration(), appearance: appearance))
         let (chosen, middle, above) = (image[58, 32], image[32, 32], image[32, 5])
         #expect(chosen.y > 2 * chosen.x)
         #expect(middle.x > 2 * middle.y && above.x > 2 * above.y)
@@ -144,7 +146,7 @@ internal import simd
         let window = WindowSnapshot(
             id: 1, pid: 100, bundleID: "com.example.Editor", appName: "Editor", title: "Document", frame: CGRect(x: 12, y: 20, width: 40, height: 24), displayID: 1, spaceID: 1,
             cornerRadii: .uniform(4))
-        let styles = configuration.standardLook(of: window).map { style in isStill ? style.still : style }
+        let styles = configuration.defaultLayers(of: window).map { style in isStill ? style.still : style }
         return try await drawn(styles.map { layer in RegionGroup(frame: window.frame, layer: layer.with { layer in layer.outline = .rounded(.even(4)) }) }, at: time)
     }
 

@@ -73,4 +73,24 @@ struct PixelContractTests {
         #expect(Set(levels).count > 1)
         expectNoDifference(levels.filter { level in abs(level - 0.5) * Float(1 << bitDepth) > 1 }, [])
     }
+
+    // --- [STORAGE]
+
+    @Test(arguments: [(.RGBX16, false, 8), (.rgbXh, true, 8), (.rgbXf, true, 16)] as [(CIFormat, Bool, Int)])
+    func aPictureWithoutAlphaIsChargedForTheLaneItSkips(format: CIFormat, isLinear: Bool, bytesPerPixel: Int) async throws {
+        let space = try #require(CGColorSpace(name: isLinear ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.displayP3))
+        let picture = CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 3, height: 2))
+        await #expect(throws: RenderingError.unmet(.capacity(6, limit: 5))) {
+            try await context.cgImage(of: picture, in: picture.extent, format: format, colorSpace: space, within: PixelBudget(bytes: 6 * bytesPerPixel - 1))
+        }
+        let drawn = try await context.cgImage(of: picture, in: picture.extent, format: format, colorSpace: space, within: PixelBudget(bytes: 6 * bytesPerPixel))
+        expectNoDifference([drawn.width, drawn.height, drawn.bitsPerPixel], [3, 2, bytesPerPixel * UInt8.bitWidth])
+    }
+
+    @Test func samplesThatDoNotFillAPixelAreRefusedBeforeTheirDestinationIsMade() async throws {
+        let picture = try column([0.5])
+        await #expect(throws: RenderingError.unmet(.parameters)) {
+            try await context.samples(Float.self, of: picture, in: picture.extent, format: .RGBAf) { _ throws(RenderingError) in throw .renderFailed(nil) }
+        }
+    }
 }

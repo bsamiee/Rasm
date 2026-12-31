@@ -1,6 +1,8 @@
 internal import Concurrency
 internal import Darwin
+internal import Files
 internal import Foundation
+internal import Host
 internal import MemberwiseInit
 public import Metal
 public import Testing
@@ -15,26 +17,24 @@ public struct GPU: CaseResource {
         @Init(.public, escaping: true) fileprivate let isMet: @Sendable (any MTLDevice) -> Bool
     }
 
-    private static let bootSession = String(unsafeUninitializedCapacity: 64) { bytes in
-        var size = bytes.count
-        return unsafe sysctlbyname("kern.bootsessionuuid", bytes.baseAddress, &size, nil, 0) == 0 ? size - 1 : 0
-    }
-    private static let turn = MachineLock(URL(filePath: "/tmp/gpu-tests.lock"), epoch: bootSession)
     private static let commands = Watchdog(limit: .seconds(3))
 
     public let device: any MTLDevice
     public let queue: any MTL4CommandQueue
+    private let turn: MachineLock
 
     private static let shared = Result {
+        let epoch = try ProcessInfo.processInfo.bootSessionUUID
         let device = try #require(MTLCreateSystemDefaultDevice(), "This host has no Metal device")
-        return Self(device: device, queue: try #require(device.makeMTL4CommandQueue(), "\(device.name) has no Metal 4 queue"))
+        let queue = try #require(device.makeMTL4CommandQueue(), "\(device.name) has no Metal 4 queue")
+        return Self(device: device, queue: queue, turn: MachineLock(URL(filePath: "/tmp/gpu-tests.lock"), epoch: epoch.uuidString))
     }
 
     public static func provide(_ need: Need, to body: @Sendable (Self) async throws -> Void) async throws {
         let gpu = try shared.get()
         try #require(need.isMet(gpu.device), "\(gpu.device.name) lacks \(need.feature)")
         switch held {
-        case nil: try await turn.withLock(recover: gpu.expectAnswer) { try await body(gpu) }
+        case nil: try await gpu.turn.withLock(recover: gpu.expectAnswer) { try await body(gpu) }
         case .some: try await body(gpu)
         }
     }
@@ -48,16 +48,22 @@ public struct GPU: CaseResource {
         try #require(isExitTest, "Shader validation can change only in a dedicated exit test")
         let setting = "MTL_SHADER_VALIDATION"
         let previous = ProcessInfo.processInfo.environment[setting]
-        _ = unsafe unsetenv(setting)
-        defer { previous.map { value in _ = unsafe setenv(setting, value, 1) } }
-        try await provide(.metal4, to: body)
+        _ = try fileCall { unsafe unsetenv(setting) }
+        try await Result { try await provide(.metal4, to: body) }.get {
+            _ = try fileCall {
+                switch previous {
+                case let value?: unsafe setenv(setting, value, 1)
+                case nil: unsafe unsetenv(setting)
+                }
+            }
+        }
     }
 
-    package func recoverAfterChildExit() async throws { try await Self.turn.recoverBorrower { try await submit() } }
+    package func recoverAfterChildExit() async throws { try await turn.recoverBorrower { try await submit() } }
 
     private func expectAnswer(after holder: String) async throws {
+        Issue.record("\(holder) left GPU work unfinished. Waiting for a recovery command.", severity: .warning)
         try await submit("The recovery command after \(holder)")
-        Issue.record("\(holder) held the GPU and ended unfinished, and the GPU answers again", severity: .warning)
     }
 }
 
@@ -70,8 +76,8 @@ extension GPU {
     ) async throws {
         try await Self.commands.run(work, sourceLocation: sourceLocation) {
             try Task.checkCancellation()
-            let allocator = try #require(device.makeCommandAllocator())
-            let commands = try #require(device.makeCommandBuffer())
+            let allocator = try #require(device.makeCommandAllocator(), sourceLocation: sourceLocation)
+            let commands = try #require(device.makeCommandBuffer(), sourceLocation: sourceLocation)
             let residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
             residency.addAllocations(allocations)
             residency.commit()
@@ -95,18 +101,19 @@ extension GPU {
     public func dispatch(
         _ kernel: String, in library: any MTLLibrary, over threads: MTLSize, buffers: [any MTLBuffer] = [], textures: [any MTLTexture] = [], sourceLocation: SourceLocation = #Testing::sourceLocation
     ) async throws {
-        let function = try #require(library.makeFunction(name: kernel), "The library holds no \(kernel)")
+        let function = try #require(library.makeFunction(name: kernel), "The library holds no \(kernel)", sourceLocation: sourceLocation)
         let descriptor = MTLComputePipelineDescriptor()
         (descriptor.computeFunction, descriptor.shaderValidation) = (function, .enabled)
         let (pipeline, _) = try await device.makeComputePipelineState(descriptor: descriptor, options: [])
+        try #require(pipeline.shaderValidation == .enabled, "\(kernel) compiled with shader validation \(pipeline.shaderValidation)", sourceLocation: sourceLocation)
         let layout = MTL4ArgumentTableDescriptor()
         (layout.maxBufferBindCount, layout.maxTextureBindCount) = (buffers.count, textures.count)
         let arguments = try device.makeArgumentTable(descriptor: layout)
         buffers.enumerated().forEach { index, buffer in arguments.setAddress(buffer.gpuAddress, index: index) }
         textures.enumerated().forEach { index, texture in arguments.setTexture(texture.gpuResourceID, index: index) }
         defer { withExtendedLifetime((pipeline, arguments)) {} }
-        try await submit(resident: buffers + textures, sourceLocation: sourceLocation) { commands in
-            let encoder = try #require(commands.makeComputeCommandEncoder())
+        try await submit(kernel, resident: buffers + textures, sourceLocation: sourceLocation) { commands in
+            let encoder = try #require(commands.makeComputeCommandEncoder(), sourceLocation: sourceLocation)
             let width = pipeline.threadExecutionWidth
             encoder.setComputePipelineState(pipeline)
             encoder.setArgumentTable(arguments)

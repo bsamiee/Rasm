@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import EffectsLayout
 internal import Encoding
 internal import Imaging
@@ -43,30 +44,32 @@ internal import SwiftUI
 
     private func record(
         in frame: EffectFrame, stored encoding: shading_color_encoding = .init()
-    ) -> (glare: imaging_glare, causes: [imaging_glare_cause], reach: Double, refusals: [RenderingError.Refusal]) {
-        let light = tint.sRGB(in: frame.context)
+    ) -> (glare: imaging_glare, causes: [imaging_glare_cause], reach: Double, refusals: [RenderingError.Refusal], excess: RenderingError?) {
         let stated = causes.map { cause in cause.stated(in: frame) }
-        let side = Float(max(1, min(frame.bounds.width, frame.bounds.height)) / frame.context.pixelLength)
-        let turned = max(Float(frame.points(radian) / frame.context.pixelLength), .leastNormalMagnitude)
+        let (side, turned) = (Float(frame.pixels(.share(1))), max(Float(frame.pixels(radian)), .leastNormalMagnitude))
         let spreads = stated.map { part in imaging_glare_caused(part.cause, side, turned) }
-        let lobes = spreads.reduce(0) { held, spread in held + Int(spread.count) }
-        let most = Int(imaging_glare_lobe_limit)
+        let lobes = spreads.reductions(0) { held, spread in held + Int(spread.count) }.dropFirst()
+        let (most, room) = (Int(imaging_glare_lobe_limit), Int(imaging_glare_cause_limit))
+        let crowded = lobes.enumerated().first { index, count in index >= room || count > most }
         let glare = imaging_glare(
             spreads.reduce(.init(), imaging_glare_with), through: air.map { air in imaging_glare_air(extinction: .init(air.extinction), distance: air.meters, asymmetry: air.asymmetry) } ?? .clear,
-            radian: turned, above: threshold, knee: knee, tint: light.w * SIMD3(light.x, light.y, light.z), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: veil,
+            radian: turned, above: threshold, knee: knee, tint: SIMD3(tint.sRGB(in: frame.context).shone(by: 1)), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: veil,
             restraint: UInt32(clamping: restraint), from: encoding, to: encoding)
         let longest = Double(max(frame.bounds.width, frame.bounds.height))
         let reach = stated.reduce(air == nil ? 0 : longest) { held, part in max(held, part.reach ?? longest) }
-        let crowded = RenderingError.Refusal(.outside(0...Double(most)), at: "causes", stating: "The causes of a glare make \(lobes) lobes, and one glare holds \(most)")
-        let refusals: [RenderingError.Refusal] = stated.flatMap(\.refusals)
-        return (glare, stated.map(\.cause), min(reach, longest), lobes > most ? refusals + [crowded] : refusals)
+        let excess = crowded.map { index, count in
+            RenderingError.refused(.init(.outside(0...Double(most)), at: "causes[\(index)]", stating: "One glare takes \(room) causes and \(most) lobes, and this cause brings it to \(index + 1) and \(count)"))
+        }
+        return (glare, stated.map(\.cause), min(reach, longest), stated.flatMap(\.refusals), excess)
     }
 
-    public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (glare, _, reach, refusals) = record(in: frame)
+    public func draw(in frame: EffectFrame) -> EffectDraw { frame.context.reduceHighlightingEffects ? .unchanged : spread(in: frame) }
+
+    private func spread(in frame: EffectFrame) -> EffectDraw {
+        let (glare, _, reach, refusals, excess) = record(in: frame)
         let depth = Varying(1, follows: air?.depth).members(at: \effect_glare.meters, reach: .element)
         let members = Varying(1, follows: from).members(at: \effect_glare.from, reach: .element) + dirt.members(at: \effect_glare.glare.dirt) + depth
-        return EffectDraw(effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(reach)), dithers: true, refusals: refusals)
+        return EffectDraw(effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(reach)), dithers: true, refusal: excess, refusals: refusals)
     }
 
     // --- [TEXTURES]
@@ -79,8 +82,9 @@ internal import SwiftUI
     private func plan(
         in frame: EffectFrame, stored encoding: shading_color_encoding = .init(), size: SIMD2<Int>? = nil, over whole: SIMD2<Int>? = nil, halved halvings: Int = 0,
         reading: [imaging_glare_role: Pass.Plan.Resource?], writing: [imaging_glare_role: Pass.Plan.Resource] = [:]
-    ) -> Pass.Plan {
-        let (glare, causes, _, _) = record(in: frame, stored: encoding)
+    ) throws(RenderingError) -> Pass.Plan {
+        let (glare, causes, _, _, excess) = record(in: frame, stored: encoding)
+        try excess?.raise()
         let part = frame.part ?? (.init(), whole.map { size in shading_kernel_origin(size) } ?? .init())
         return glare.held.plan(size: size, by: causes, reading: reading, halved: halvings, from: part.origin, in: part.whole, writing: writing)
     }
@@ -88,28 +92,33 @@ internal import SwiftUI
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let light: [imaging_glare_role] = frame.held == nil ? [.scene] : [.scene, .far]
         let read: [imaging_glare_role] = light + Array(fields.keys)
-        return try plan(in: frame, size: frame.pixels, halved: frame.held?.halvings ?? 0, reading: .expected(read)).reach
+        return try frame.context.reduceHighlightingEffects ? .zero : plan(in: frame, size: frame.pixels, halved: frame.held?.halvings ?? 0, reading: .expected(read)).reach
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try frame.context.reduceHighlightingEffects
+            ? graph.transferEffect(textures.content(), into: textures.destination, context: frame.context) : spread(textures, in: frame, into: &graph)
+    }
+
+    private func spread(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let encoding = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding
         let read = try fields.mapValues { field throws(RenderingError) in try graph.picture(of: field, over: textures, in: frame) }
-        let far = try frame.survey.map { survey throws(RenderingError) in
-            try textures.standing(Self.self, [imaging_glare_role.far: .rgba16Float], size: survey.small, in: graph).mapValues { texture in Pass.Plan.Resource.texture(texture) }
+        let far = try frame.survey.map { survey throws(RenderingError) -> [imaging_glare_role: Pass.Plan.Resource] in
+            .pictures(try textures.standing(Self.self, [imaging_glare_role.far: .rgba16Float], size: survey.small, in: graph))
         }
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+        try textures.filter(in: frame, into: &graph) {
             input, output, _ throws(RenderingError) in
-            let light = read.merging([.scene: input]) { _, light in light }.mapValues { texture in Pass.Plan.Resource?.some(.texture(texture)) }
+            let light: [imaging_glare_role: Pass.Plan.Resource?] = .pictures(read.merging([.scene: input]) { _, light in light })
             let picture: [imaging_glare_role: Pass.Plan.Resource] = [.picture: .texture(output)]
             return switch (frame.survey, far) {
             case (let survey?, let far?) where survey.isTaken:
                 [
-                    .plan(plan(in: frame.covering(survey.size), stored: encoding, over: survey.size, halved: survey.halvings, reading: light, writing: far)),
-                    .plan(plan(in: frame, stored: encoding, reading: light, writing: picture))
+                    .plan(try plan(in: frame.covering(survey.size), stored: encoding, over: survey.size, halved: survey.halvings, reading: light, writing: far)),
+                    .plan(try plan(in: frame, stored: encoding, reading: light, writing: picture))
                 ]
-            case (let survey?, let far?): [.plan(plan(in: frame, stored: encoding, halved: survey.halvings, reading: light.merging(far.mapValues(Optional.some)) { _, far in far }, writing: picture))]
-            case (nil, _), (_, nil): [.plan(plan(in: frame, stored: encoding, reading: light, writing: picture))]
+            case (let survey?, let far?): [.plan(try plan(in: frame, stored: encoding, halved: survey.halvings, reading: light.merging(far.mapValues(Optional.some)) { _, far in far }, writing: picture))]
+            case (nil, _), (_, nil): [.plan(try plan(in: frame, stored: encoding, reading: light, writing: picture))]
             }
         }
     }
@@ -118,7 +127,7 @@ internal import SwiftUI
 extension Glare.Cause {
     fileprivate func stated(in frame: EffectFrame) -> (cause: imaging_glare_cause, reach: Double?, refusals: [RenderingError.Refusal]) {
         let side = Double(max(1, min(frame.bounds.width, frame.bounds.height)))
-        let least = Float(frame.context.pixelLength / side) / 1024
+        let least = Float(frame.pixelSize.width / side) / 1024
         let length = { (length: EffectLength) in max(Float(frame.points(length) / side), least) }
         let lengths = { (size: EffectLength, channels: SIMD3<Float>) in packed_float3(pointwiseMax(length(size) * channels, SIMD3(repeating: least))) }
         var cause = imaging_glare_cause()

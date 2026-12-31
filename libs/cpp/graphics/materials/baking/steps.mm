@@ -204,17 +204,17 @@ auto Recorder::add(std::vector<Task> next) -> void {
     tasks_.insert_range(tasks_.begin(), next | std::views::as_rvalue);
 }
 
-auto Recorder::advance(double most, id<NSObject> _Nullable backing, Progress progress) -> std::expected<void, Failure> {
+auto Recorder::advance(double most, std::span<const std::shared_ptr<const void>> retained, Progress progress) -> std::expected<void, Failure> {
     std::uint32_t parts{};
-    return repeated([&] { return !finished() && (progress.parts == 0U || parts < progress.parts); }, [&] { return batch(most, backing, progress).transform([&] { ++parts; }); });
+    return repeated([&] { return !finished() && (progress.parts == 0U || parts < progress.parts); }, [&] { return batch(most, retained, progress).transform([&] { ++parts; }); });
 }
 
-auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress& progress) -> std::expected<void, Failure> {
+auto Recorder::batch(double most, std::span<const std::shared_ptr<const void>> retained, const Progress& progress) -> std::expected<void, Failure> {
     std::deque<Task> taken{};
     double work{};
     const auto work_of = [](const Task& task) static { return task.expands ? 0.0 : task.work; };
-    const auto tell = [&](double limit) {
-        const auto share = finished() ? limit : std::min(limit, done_ / std::max(queued_, 1.0));
+    const auto tell = [&](bool settled) {
+        const auto share = settled ? 1.0 : std::min(std::nextafter(1.0, 0.0), done_ / std::max(queued_, 1.0));
         std::ranges::for_each(data::outcomes::borrowed(progress.share), [&](double& into) { std::atomic_ref{into}.store(share, std::memory_order_relaxed); });
     };
     const auto take = [&] -> std::expected<void, Failure> {
@@ -225,7 +225,7 @@ auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress
         const auto amount = work_of(task);
         work += amount;
         done_ += amount;
-        tell(std::nextafter(1.0, 0.0));
+        tell(false);
         return storing_.outcome;
     };
     const auto form = [&](Schedule& schedule) {
@@ -235,7 +235,7 @@ auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress
     };
     const auto finish = [&] {
         settle(taken, taken.size());
-        tell(1.0);
+        tell(finished());
     };
     const auto restore = [&](const Failure& refusal) -> std::expected<void, Failure> {
         std::ranges::for_each(taken | std::views::filter([](const Task& task) static { return static_cast<bool>(task.undone); }), [](const Task& task) static { task.undone(); });
@@ -245,10 +245,10 @@ auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress
         storing_.outcome = {};
         return std::unexpected{refusal};
     };
-    return queue_->submit(form, {.pace = pace_, .retained = backing, .cancelled = progress.cancelled}).transform(finish).or_else(restore);
+    return queue_->submit(form, {.pace = pace_, .retained = retained, .cancelled = progress.cancelled}).transform(finish).or_else(restore);
 }
 
-auto Recorder::record(scheduling_commands commands, std::shared_ptr<const void> backing) -> std::expected<bool, Failure> {
+auto Recorder::record(scheduling_commands commands, std::shared_ptr<const void> retained) -> std::expected<bool, Failure> {
     bool prepares{};
     const auto take = [&] {
         const auto task = std::move(tasks_.front());
@@ -264,7 +264,7 @@ auto Recorder::record(scheduling_commands commands, std::shared_ptr<const void> 
         };
         commands.longest = double{pace_.command};
         const auto steps = std::exchange(gathered_, {});
-        return queue_->encode(steps, commands, std::move(backing)).outcome.transform([&] { return prepares; }).transform_error(refused);
+        return queue_->encode(steps, commands, std::move(retained)).outcome.transform([&] { return prepares; }).transform_error(refused);
     };
     return repeated([this] { return !finished(); }, take).and_then(encoded);
 }

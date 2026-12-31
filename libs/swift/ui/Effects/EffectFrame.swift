@@ -1,8 +1,8 @@
 public import Containers
 public import CoreGraphics
-internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import ParametersLayout
 internal import Rendering
 internal import SchedulingLayout
 public import ShadingLayout
@@ -10,79 +10,123 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct EffectFrame: Editable, Equatable, Sendable {
+    struct Share: Equatable, Sendable {
+        var value = 1.0
+        var isSpatial = false
+    }
+
     public var bounds: CGRect
     public var context: EffectContext = .idle
     public var budget: EffectBudget = .full
     public var canvas: CGRect? = nil
+    @Init(.ignore) var raster: SIMD2<Int>? = nil
     @Init(.ignore) var window: CGPoint? = nil
     @Init(.ignore) var grids: FieldGrids? = nil
     @Init(.ignore) var survey: EffectSurvey? = nil
-}
-
-@MemberwiseInit(.public) public struct EffectTextures: Editable, Sendable {
-    public var source: (any MTLTexture)? = nil
-    public var destination: any MTLTexture
-    public var session: ComputeEffectSession
-    @Init(.ignore) var limit: EffectLimit? = nil
+    @Init(.ignore) var share = Share()
 }
 
 extension EffectFrame {
     public init(size: CGSize, context: EffectContext = .idle, budget: EffectBudget = .full) { self.init(bounds: CGRect(origin: .zero, size: size), context: context, budget: budget) }
 
+    init(bounds: CGRect, context: EffectContext, budget: EffectBudget = .full, raster: SIMD2<Int>?) {
+        self.init(bounds: bounds, context: context, budget: budget)
+        self.raster = raster
+    }
+
     public init(covering texture: any MTLTexture, showing size: CGSize? = nil, layer: CGRect? = nil, context: EffectContext = .idle, budget: EffectBudget = .full) {
-        let context = context.with { shown in shown.pixelLength = size.map { size in size.width / CGFloat(texture.width) } ?? shown.pixelLength }
-        let whole = CGRect(origin: .zero, size: context.size(of: texture))
+        let whole = CGRect(origin: .zero, size: size ?? context.size(of: texture))
         self.init(bounds: layer ?? whole, context: context, budget: budget, canvas: whole)
+        raster = SIMD2(texture.width, texture.height)
+    }
+
+    public var pixelSize: CGSize {
+        let (display, size) = (context.pixelLength, (canvas ?? bounds).size)
+        func pitch(_ length: CGFloat, _ count: Int) -> CGFloat { display * CGFloat(count) == length ? display : length / CGFloat(max(count, 1)) }
+        return raster.map { pixels in CGSize(width: pitch(size.width, pixels.x), height: pitch(size.height, pixels.y)) } ?? CGSize(width: display, height: display)
     }
 
     public func points(_ length: EffectLength) -> Double { length.points + length.share * Double(min(bounds.width, bounds.height)) }
 
+    func pixels(_ length: EffectLength) -> Double { points(length) / Double(min(pixelSize.width, pixelSize.height)) }
+
+    var shortSide: Double { Double(max(pixelSize.width, min(bounds.width, bounds.height))) }
+
+    var readable: CGSize? { window.flatMap { _ in canvas?.size } }
+
+    func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
+
     public func reads(passes: Int = 1) -> Int {
-        let drawn = canvas.map(bounds.intersection) ?? bounds
-        let pixels = Double(max(1, drawn.width * drawn.height / (context.pixelLength * context.pixelLength)))
-        let share = Double(budget.readsPerFrame) / (pixels * Double(max(1, passes)))
+        let count = placement.map { first, size, drawn in
+            let seen = SIMD2<Double>(pointwiseMax(pointwiseMin(first &+ size, drawn) &- pointwiseMax(first, .zero), .zero))
+            return seen.x * seen.y
+        } ?? 0
+        let share = Double(budget.readsPerFrame) / (max(1, count) * Double(max(1, passes)))
         let range = budget.readsPerPixel
         return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
     }
 
-    @safe func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, UInt32, UInt32, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError? {
-        func pixels(_ points: CGFloat) -> UInt32 { UInt32(min(max((points / context.pixelLength).rounded(.up), 1), CGFloat(UInt32.max))) }
+    var texel: packed_float2 { packed_float2(pixelSize) }
+
+    func texels(covering size: CGSize) -> SIMD2<Int> {
+        let pitch = pixelSize
+        let count = SIMD2(Double(size.width / pitch.width), Double(size.height / pitch.height)) - 1e-6
+        return pointwiseMax(SIMD2<Int>(count.rounded(.up)), .one)
+    }
+
+    func placing(_ part: CGRect) -> Self { with { frame in frame.bounds = part.offsetBy(dx: bounds.minX, dy: bounds.minY) } }
+
+    @safe func refusal<Record: BitwiseCopyable>(
+        of record: Record, by fits: (UnsafePointer<Record>, packed_float2, packed_float2, UnsafeMutablePointer<scheduling_refusal>?) -> Bool
+    ) -> RenderingError? {
         var refusal = unsafe scheduling_refusal()
-        let isDrawable = withUnsafePointer(to: record) { record in unsafe fits(record, pixels(bounds.width), pixels(bounds.height), &refusal) }
-        return unsafe isDrawable ? nil : RenderingError(refusal)
+        let fits = isMeasured && withUnsafePointer(to: record) { record in unsafe fits(record, packed_float2(bounds.size), texel, &refusal) }
+        return unsafe fits || !isMeasured ? nil : RenderingError(refusal)
     }
 
     // --- [PARTS]
 
-    private func texels(_ width: CGFloat, _ height: CGFloat) -> SIMD2<Int> { SIMD2(Int((width / context.pixelLength).rounded()), Int((height / context.pixelLength).rounded())) }
+    private var placement: (origin: SIMD2<Int>, size: SIMD2<Int>, drawn: SIMD2<Int>)? {
+        let (whole, pitch) = (canvas ?? bounds, pixelSize)
+        func texels(_ first: CGFloat, _ length: CGFloat, _ span: CGFloat, _ step: CGFloat, _ count: Int?) -> (start: Int, size: Int, count: Int)? {
+            let ends = [first / step, (first + length) / step].map { edge in Int(exactly: edge.rounded()) }
+            return switch (ends[0], ends[1], count ?? Int(exactly: (span / step).rounded())) {
+            case (let start?, let end?, let count?) where length > 0 && count > 0: (start, end - start, count)
+            case (_, _, _): nil
+            }
+        }
+        let x = texels(bounds.minX - whole.minX, bounds.width, whole.width, pitch.width, raster?.x)
+        let y = texels(bounds.minY - whole.minY, bounds.height, whole.height, pitch.height, raster?.y)
+        return x.flatMap { x in y.map { y in (SIMD2(x.start, y.start), SIMD2(x.size, y.size), SIMD2(x.count, y.count)) } }
+    }
 
-    public var pixels: SIMD2<Int> { texels(bounds.width, bounds.height) }
+    var isMeasured: Bool { placement != nil }
+
+    public var pixels: SIMD2<Int> { placement?.size ?? .zero }
 
     public var part: (origin: shading_kernel_origin, whole: shading_kernel_origin)? {
-        let drawn = canvas ?? bounds
-        let (first, shown, whole) = (texels(drawn.minX - bounds.minX, drawn.minY - bounds.minY), texels(drawn.width, drawn.height), pixels)
-        let end: SIMD2<Int> = first &+ shown
-        let lies = first.min() >= 0 && all(end .<= whole)
-        return lies && shown != whole ? (shading_kernel_origin(first), shading_kernel_origin(whole)) : nil
-    }
-
-    var layer: MTLRegion? {
-        let drawn = canvas ?? bounds
-        let (first, shown, whole) = (texels(bounds.minX - drawn.minX, bounds.minY - drawn.minY), texels(drawn.width, drawn.height), pixels)
-        let end: SIMD2<Int> = first &+ whole
-        let lies = first.min() >= 0 && whole.min() > 0 && all(end .<= shown)
-        return lies && shown != whole ? MTLRegionMake2D(first.x, first.y, whole.x, whole.y) : nil
-    }
-
-    func part(_ window: PictureWindows.Window) -> Self {
-        let pixel = context.pixelLength
-        return with { frame in
-            frame.bounds = bounds.offsetBy(dx: -CGFloat(window.origin.x) * pixel, dy: -CGFloat(window.origin.y) * pixel)
-            frame.canvas = CGRect(x: 0, y: 0, width: CGFloat(window.size.x) * pixel, height: CGFloat(window.size.y) * pixel)
+        placement.flatMap { first, whole, shown in
+            shown != whole && first.max() <= 0 && all(shown .<= whole &+ first) ? (shading_kernel_origin(SIMD2(-first.x, -first.y)), shading_kernel_origin(whole)) : nil
         }
     }
 
-    func size(of picture: any MTLTexture) -> CGSize { part == nil ? context.size(of: picture) : bounds.size }
+    var layer: MTLRegion? {
+        placement.flatMap { first, size, drawn in drawn != size && first.min() >= 0 && all(first &+ size .<= drawn) ? MTLRegionMake2D(first.x, first.y, size.x, size.y) : nil }
+    }
+
+    func part(_ window: PictureWindows.Window) -> Self {
+        let pixel = pixelSize
+        return with { frame in
+            frame.bounds = bounds.offsetBy(dx: -CGFloat(window.origin.x) * pixel.width, dy: -CGFloat(window.origin.y) * pixel.height)
+            frame.canvas = CGRect(x: 0, y: 0, width: CGFloat(window.size.x) * pixel.width, height: CGFloat(window.size.y) * pixel.height)
+            frame.raster = window.size
+        }
+    }
+
+    func size(of picture: any MTLTexture) -> CGSize {
+        let pitch = pixelSize
+        return part == nil ? CGSize(width: CGFloat(picture.width) * pitch.width, height: CGFloat(picture.height) * pitch.height) : bounds.size
+    }
 
     var margin: SIMD4<Float> {
         let whole = canvas ?? bounds
@@ -96,6 +140,14 @@ extension EffectFrame {
         }
     }
 
+    func over(_ canvas: CGRect) -> Self { with { frame in frame.canvas = canvas } }
+
+    func sharing(_ mix: Varying, taken: Bool) -> Self {
+        with { frame in frame.share = taken ? Share(value: share.value * mix.value, isSpatial: share.isSpatial || mix.control != nil) : Share() }
+    }
+
+    func sharing(_ taken: EffectShare) -> Self { with { frame in frame.share = Share(value: taken.value, isSpatial: taken.picture != nil) } }
+
     public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }
 
     func laid(_ texture: any MTLTexture) -> Field {
@@ -104,50 +156,6 @@ extension EffectFrame {
     }
 }
 
-extension EffectTextures {
-    func content() throws(RenderingError) -> any MTLTexture {
-        switch source {
-        case let source?: source
-        case nil: throw .unmet(.requiredInput)
-        }
-    }
-
-    func lit(
-        in encoding: shading_color_encoding, of frame: EffectFrame, label: String, into graph: inout PassGraph,
-        _ draw: (_ light: (any MTLTexture)?, _ picture: any MTLTexture, inout PassGraph) throws(RenderingError) -> Void
-    ) throws(RenderingError) {
-        let light = try source.map { _ throws(RenderingError) in try working(in: encoding, of: frame, into: &graph).picture }
-        let picture = try graph.effectTexture(like: destination, format: .rgba16Float, label: label, usage: [.shaderRead, .shaderWrite, .renderTarget])
-        try draw(light, picture, &graph)
-        try present(picture, as: shading_color_pixel(encoding: encoding, alpha: .premultiplied), in: frame, into: &graph)
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MTLTexture {
-    func requireExtent(of textures: [any MTLTexture]) throws(RenderingError) {
-        try RenderingError.require(textures.allSatisfy { texture in texture.width == width && texture.height == height }, .matchingExtent)
-    }
-}
-
-extension PassGraph {
-    mutating func effectTexture(
-        like texture: any MTLTexture, size: SIMD2<Int>? = nil, format: MTLPixelFormat? = nil, label: String, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
-    ) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format ?? texture.pixelFormat, width: size?.x ?? texture.width, height: size?.y ?? texture.height, mipmapped: false)
-        descriptor.usage = usage
-        descriptor.storageMode = .private
-        return try self.texture(descriptor, label: label)
-    }
-
-    mutating func transferEffect(_ source: any MTLTexture, into destination: any MTLTexture, context: EffectContext) throws(RenderingError) {
-        let encoding = shading_color_pixel(space: context.destination)
-        let color = source.pixelFormat == destination.pixelFormat ? nil : ImagePresentation.ColorMapping(from: encoding, to: encoding)
-        let overlaps = source !== destination && StorageIdentity.overlaps(source, destination)
-        let intermediate = try overlaps ? effectTexture(like: source, label: "Effects.Transfer") : nil
-        let staged = try intermediate.map { texture throws(RenderingError) in try ImagePresentation.copy(source, into: texture) } ?? []
-        let copied = try source === destination ? [] : ImagePresentation.copy(intermediate ?? source, into: destination, color: color)
-        try encode(staged + copied)
-    }
-}
+extension packed_float2 { init(_ size: CGSize) { self.init(x: Float(size.width), y: Float(size.height)) } }

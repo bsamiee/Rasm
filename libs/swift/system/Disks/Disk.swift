@@ -1,9 +1,10 @@
 internal import CDarwin.DiskArbitration
 internal import DiskArbitration
-internal import Files
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import Processes
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -68,14 +69,13 @@ public struct Disk: Equatable, Identifiable, Sendable {
 
     struct Fields {
         let values: [String: Any]
+        var observed: Set<String> = []
+        private(set) var paths: [String: any PartialKeyPath<Disk> & Sendable] = [:]
 
-        subscript<Value>(_ key: CFString) -> Value? { values[key as String] as? Value }
-
-        func uuid(_ key: CFString) -> UUID? {
-            values[key as String].flatMap { value in
-                let value = value as CFTypeRef
-                return unsafe CFGetTypeID(value) == CFUUIDGetTypeID() ? UUID(unsafeDowncast(value, to: CFUUID.self)) : nil
-            }
+        mutating func read<Value>(_ key: CFString, at path: @autoclosure () -> any KeyPath<Disk, Value?> & Sendable, as convert: (Any) -> Value? = { value in value as? Value }) -> Value? {
+            let key = key as String
+            paths[key] = observed.contains(key) ? path() : nil
+            return values[key].flatMap(convert)
         }
     }
 
@@ -86,75 +86,107 @@ public struct Disk: Equatable, Identifiable, Sendable {
     public let isRepairing: Bool?
     public let appearanceDate: Date?
 
-    init?(node: String?, _ fields: Fields) {
-        let volume = Volume(fields)
-        switch node.map(ID.device) ?? volume.path.map(ID.volume) {
+    init?(node: String?, _ fields: inout Fields) {
+        let volume = Volume(&fields)
+        switch fields.values.isEmpty ? nil : ID(node: node, mountedAt: volume.path) {
         case nil: return nil
         case let id?:
             self.id = id
             self.volume = volume
-            media = Media(fields)
-            device = Device(fields)
-            isRepairing = fields[kDADiskDescriptionRepairRunningKey]
-            appearanceDate = fields[kDADiskDescriptionAppearanceTimeKey].map(Date.init(timeIntervalSinceReferenceDate:))
+            media = Media(&fields)
+            device = Device(&fields)
+            isRepairing = fields.read(kDADiskDescriptionRepairRunningKey, at: \Disk.isRepairing)
+            appearanceDate = fields.read(kDADiskDescriptionAppearanceTimeKey, at: \Disk.appearanceDate) { seconds in (seconds as? Double).map(Date.init(timeIntervalSinceReferenceDate:)) }
         }
+    }
+
+    // --- [IDENTITY]
+
+    private var evidence: [PartialKeyPath<Disk>: AnyHashable] {
+        let facts: [PartialKeyPath<Disk>: AnyHashable?] = [
+            \.media.uuid: media.uuid, \.volume.uuid: volume.uuid, \.device.guid: device.guid, \.media.path: media.path, \.media.deviceNode: media.deviceNode, \.media.major: media.major,
+            \.media.minor: media.minor, \.media.isWhole: media.isWhole, \.appearanceDate: appearanceDate, \.volume.kind: volume.kind, \.volume.isNetwork: volume.isNetwork
+        ]
+        return facts.compactMapValues(\.self)
+    }
+
+    func confirm(_ current: Disk) throws(DiskError) {
+        let (recorded, read) = (evidence, current.evidence)
+        let matching = Set(recorded.filter { fact, value in read[fact] == value }.keys)
+        let identifiers: Set<PartialKeyPath<Disk>> = [\.media.uuid, \.volume.uuid, \.device.guid]
+        let proofs: [Set<PartialKeyPath<Disk>>] =
+            switch id {
+            case .device where identifiers.isDisjoint(with: recorded.keys): [[\.media.path, \.media.major, \.media.minor]]
+            case .device: [[\.media.uuid], [\.volume.uuid], [\.device.guid, \.media.path]]
+            case .volume: [Set(recorded.keys).union([\.volume.kind, \.volume.isNetwork, \.media.major, \.media.minor])]
+            }
+        let isContradicted = recorded.contains { fact, value in read[fact].map { answer in answer != value } ?? false }
+        try DiskError.require(id == current.id && !isContradicted, .absent(id))
+        try DiskError.require(proofs.contains { proof in matching.isSuperset(of: proof) }, .unreadable(id))
     }
 }
 
 extension Disk.Volume {
-    fileprivate init(_ fields: Disk.Fields) {
-        name = fields[kDADiskDescriptionVolumeNameKey]
-        path = fields[kDADiskDescriptionVolumePathKey]
-        uuid = fields.uuid(kDADiskDescriptionVolumeUUIDKey)
-        kind = fields[kDADiskDescriptionVolumeKindKey]
-        type = fields[kDADiskDescriptionVolumeTypeKey]
-        isMountable = fields[kDADiskDescriptionVolumeMountableKey]
-        isNetwork = fields[kDADiskDescriptionVolumeNetworkKey]
+    fileprivate init(_ fields: inout Disk.Fields) {
+        name = fields.read(kDADiskDescriptionVolumeNameKey, at: \Disk.volume.name)
+        path = fields.read(kDADiskDescriptionVolumePathKey, at: \Disk.volume.path)
+        uuid = fields.read(kDADiskDescriptionVolumeUUIDKey, at: \Disk.volume.uuid, as: identifier)
+        kind = fields.read(kDADiskDescriptionVolumeKindKey, at: \Disk.volume.kind)
+        type = fields.read(kDADiskDescriptionVolumeTypeKey, at: \Disk.volume.type)
+        isMountable = fields.read(kDADiskDescriptionVolumeMountableKey, at: \Disk.volume.isMountable)
+        isNetwork = fields.read(kDADiskDescriptionVolumeNetworkKey, at: \Disk.volume.isNetwork)
     }
 }
 
 extension Disk.Media {
-    fileprivate init(_ fields: Disk.Fields) {
-        name = fields[kDADiskDescriptionMediaNameKey]
-        path = fields[kDADiskDescriptionMediaPathKey]
-        uuid = fields.uuid(kDADiskDescriptionMediaUUIDKey)
-        kind = fields[kDADiskDescriptionMediaKindKey]
-        type = fields[kDADiskDescriptionMediaTypeKey]
-        content = fields[kDADiskDescriptionMediaContentKey]
-        icon = fields[kDADiskDescriptionMediaIconKey]
-        size = fields[kDADiskDescriptionMediaSizeKey]
-        blockSize = fields[kDADiskDescriptionMediaBlockSizeKey]
-        deviceNode = fields[kDADiskDescriptionMediaBSDNameKey]
-        unit = fields[kDADiskDescriptionMediaBSDUnitKey]
-        major = fields[kDADiskDescriptionMediaBSDMajorKey]
-        minor = fields[kDADiskDescriptionMediaBSDMinorKey]
-        isWhole = fields[kDADiskDescriptionMediaWholeKey]
-        isLeaf = fields[kDADiskDescriptionMediaLeafKey]
-        isWritable = fields[kDADiskDescriptionMediaWritableKey]
-        isRemovable = fields[kDADiskDescriptionMediaRemovableKey]
-        isEjectable = fields[kDADiskDescriptionMediaEjectableKey]
-        isEncrypted = fields[kDADiskDescriptionMediaEncryptedKey]
-        encryptionDetail = fields[kDADiskDescriptionMediaEncryptionDetailKey]
+    fileprivate init(_ fields: inout Disk.Fields) {
+        name = fields.read(kDADiskDescriptionMediaNameKey, at: \Disk.media.name)
+        path = fields.read(kDADiskDescriptionMediaPathKey, at: \Disk.media.path)
+        uuid = fields.read(kDADiskDescriptionMediaUUIDKey, at: \Disk.media.uuid, as: identifier)
+        kind = fields.read(kDADiskDescriptionMediaKindKey, at: \Disk.media.kind)
+        type = fields.read(kDADiskDescriptionMediaTypeKey, at: \Disk.media.type)
+        content = fields.read(kDADiskDescriptionMediaContentKey, at: \Disk.media.content)
+        icon = fields.read(kDADiskDescriptionMediaIconKey, at: \Disk.media.icon)
+        size = fields.read(kDADiskDescriptionMediaSizeKey, at: \Disk.media.size)
+        blockSize = fields.read(kDADiskDescriptionMediaBlockSizeKey, at: \Disk.media.blockSize)
+        deviceNode = fields.read(kDADiskDescriptionMediaBSDNameKey, at: \Disk.media.deviceNode)
+        unit = fields.read(kDADiskDescriptionMediaBSDUnitKey, at: \Disk.media.unit)
+        major = fields.read(kDADiskDescriptionMediaBSDMajorKey, at: \Disk.media.major)
+        minor = fields.read(kDADiskDescriptionMediaBSDMinorKey, at: \Disk.media.minor)
+        isWhole = fields.read(kDADiskDescriptionMediaWholeKey, at: \Disk.media.isWhole)
+        isLeaf = fields.read(kDADiskDescriptionMediaLeafKey, at: \Disk.media.isLeaf)
+        isWritable = fields.read(kDADiskDescriptionMediaWritableKey, at: \Disk.media.isWritable)
+        isRemovable = fields.read(kDADiskDescriptionMediaRemovableKey, at: \Disk.media.isRemovable)
+        isEjectable = fields.read(kDADiskDescriptionMediaEjectableKey, at: \Disk.media.isEjectable)
+        isEncrypted = fields.read(kDADiskDescriptionMediaEncryptedKey, at: \Disk.media.isEncrypted)
+        encryptionDetail = fields.read(kDADiskDescriptionMediaEncryptionDetailKey, at: \Disk.media.encryptionDetail)
     }
 }
 
 extension Disk.Device {
-    fileprivate init(_ fields: Disk.Fields) {
-        vendor = fields[kDADiskDescriptionDeviceVendorKey]
-        model = fields[kDADiskDescriptionDeviceModelKey]
-        revision = fields[kDADiskDescriptionDeviceRevisionKey]
-        guid = fields[kDADiskDescriptionDeviceGUIDKey]
-        path = fields[kDADiskDescriptionDevicePathKey]
-        busName = fields[kDADiskDescriptionBusNameKey]
-        busPath = fields[kDADiskDescriptionBusPathKey]
-        transport = fields[kDADiskDescriptionDeviceProtocolKey]
-        unit = fields[kDADiskDescriptionDeviceUnitKey]
-        isInternal = fields[kDADiskDescriptionDeviceInternalKey]
-        isTargetDiskModeLocked = fields[kDADiskDescriptionDeviceTDMLockedKey]
+    fileprivate init(_ fields: inout Disk.Fields) {
+        vendor = fields.read(kDADiskDescriptionDeviceVendorKey, at: \Disk.device.vendor)
+        model = fields.read(kDADiskDescriptionDeviceModelKey, at: \Disk.device.model)
+        revision = fields.read(kDADiskDescriptionDeviceRevisionKey, at: \Disk.device.revision)
+        guid = fields.read(kDADiskDescriptionDeviceGUIDKey, at: \Disk.device.guid)
+        path = fields.read(kDADiskDescriptionDevicePathKey, at: \Disk.device.path)
+        busName = fields.read(kDADiskDescriptionBusNameKey, at: \Disk.device.busName)
+        busPath = fields.read(kDADiskDescriptionBusPathKey, at: \Disk.device.busPath)
+        transport = fields.read(kDADiskDescriptionDeviceProtocolKey, at: \Disk.device.transport)
+        unit = fields.read(kDADiskDescriptionDeviceUnitKey, at: \Disk.device.unit)
+        isInternal = fields.read(kDADiskDescriptionDeviceInternalKey, at: \Disk.device.isInternal)
+        isTargetDiskModeLocked = fields.read(kDADiskDescriptionDeviceTDMLockedKey, at: \Disk.device.isTargetDiskModeLocked)
     }
 }
 
 extension Disk.ID: CustomStringConvertible {
+    init?(node: String?, mountedAt path: URL?) {
+        switch node.map(Self.device) ?? path?.mountPoint.flatMap({ path in URL(filePath: path, directoryHint: .isDirectory) }).map(Self.volume) {
+        case nil: return nil
+        case let id?: self = id
+        }
+    }
+
     public var description: String {
         switch self {
         case .device(let name): name
@@ -164,8 +196,19 @@ extension Disk.ID: CustomStringConvertible {
 }
 
 extension Disk.Refusal: CustomStringConvertible {
+    init(status: MachStatus, explanation: String?, reporting process: pid_t) { self.init(status: status, explanation: explanation, process: process > 0 ? process : nil) }
+
     public var description: String {
         let reason = explanation ?? status.name
         return process.map { process in "\(reason) (process \(process))" } ?? reason
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension URL { var mountPoint: FilePath? { FilePath(self).flatMap { path in path.isAbsolute ? path : nil } } }
+
+private func identifier(_ value: Any) -> UUID? {
+    let value = value as CFTypeRef
+    return unsafe CFGetTypeID(value) == CFUUIDGetTypeID() ? UUID(unsafeDowncast(value, to: CFUUID.self)) : nil
 }

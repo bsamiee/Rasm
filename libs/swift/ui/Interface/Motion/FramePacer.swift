@@ -37,11 +37,11 @@ struct FramePacerState: Equatable, Sendable {
     mutating func recordFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) -> FrameTick? {
         let duration = targetTimestamp - (previousTarget ?? timestamp)
         let advanced = elapsed + duration
-        let isDue = !isResting && targetTimestamp > timestamp && duration > 0 && advanced.isFinite
+        let isDue = !isResting && timestamp.isFinite && targetTimestamp > timestamp && advanced > elapsed && advanced.isFinite
         (elapsed, previousTarget) = isDue ? (advanced, targetTimestamp) : (elapsed, previousTarget)
-        let requested = frameRateRange.map { range in Double(range.preferred ?? range.maximum) } ?? 0
-        let cadence = requested > 0 ? requested : 1 / (targetTimestamp - timestamp)
-        return isDue ? FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: Int(exactly: cadence.rounded()) ?? .max) : nil
+        let requested = frameRateRange.flatMap { range in range.preferred?.positiveFinite ?? range.maximum.positiveFinite }
+        let cadence = requested.map(Double.init) ?? 1 / (targetTimestamp - timestamp)
+        return isDue ? FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: max(1, Int(exactly: cadence.rounded()) ?? .max)) : nil
     }
 
     mutating func reset() { (elapsed, previousTarget) = (0, nil) }
@@ -99,7 +99,12 @@ extension CAFrameRateRange {
 
     private func install(_ makeLink: (DisplayLinkTarget, Selector) -> CADisplayLink) {
         stop()
-        let proxy = DisplayLinkTarget { [weak self] link in self?.receiveFrame(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp) }
+        let proxy = DisplayLinkTarget { [weak self] link in
+            switch self?.displayLink {
+            case link?: self?.receiveFrame(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp)
+            case .some, nil: ()
+            }
+        }
         let link = makeLink(proxy, #selector(DisplayLinkTarget.handle(_:)))
         displayLink = link
         settle()

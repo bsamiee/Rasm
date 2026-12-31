@@ -1,4 +1,4 @@
-internal import Containers
+public import Containers
 internal import EffectsLayout
 internal import Encoding
 public import Imaging
@@ -9,21 +9,34 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable @MemberwiseInit(.public) public struct EffectLimit: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct EffectLimit: Editable, Equatable, Sendable {
     public var mix: Varying = 1
     public var blend: shading_blend_mode = .normal
     public var space: BlendingSpace = .display()
     public var keepsReach: Bool = false
+
+    var isWhole: Bool { mix == 1 && blend == .normal }
+    var scalesReach: Bool { !keepsReach && blend == .normal && mix.control == nil }
+
+    func within(_ outer: Self?) -> Self {
+        outer.map { outer in
+            Self(mix: mix.times(outer.mix), blend: blend == .normal ? outer.blend : blend, space: blend == .normal ? outer.space : space, keepsReach: keepsReach || outer.keepsReach)
+        } ?? self
+    }
 }
 
 public struct Limited<Base: Effect>: EffectGroup {
     public var base: Base
     public var limit: EffectLimit
+    var name: String?
 
-    public var drivers: EffectDriver { base.drivers.union(limit.mix.drivers) }
+    private var isShown: Bool { limit.mix.value != 0 }
+
+    public var drivers: EffectDriver { isShown ? base.drivers.union(limit.mix.drivers) : [] }
+    public var authoredColors: [EffectColor] { base.authoredColors + limit.mix.authoredColors }
     public var parts: [any Effect] { [base] }
-    public var withoutFlashes: Self { Self(base: base.withoutFlashes, limit: limit) }
-    public var withoutTransparency: Self { Self(base: base.withoutTransparency, limit: limit) }
+    public var withoutFlashes: Self { with { limited in limited.base = base.withoutFlashes } }
+    public var withoutTransparency: Self { with { limited in limited.base = base.withoutTransparency } }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         let (own, followed) = (effect_placement.refusals(of: limit.mix.value, at: \.mix), limit.mix.follows?.field.refusals ?? [])
@@ -38,32 +51,32 @@ public struct Limited<Base: Effect>: EffectGroup {
 
 extension Limited: WrappedEffect { var layer: EffectLayer { .limit(limit) } }
 
-extension EffectLimit {
-    func within(_ outer: Self?) -> Self {
-        switch outer {
-        case nil: self
-        case let outer?: Self(mix: mix.times(outer.mix), blend: blend == .normal ? outer.blend : blend, space: blend == .normal ? outer.space : space, keepsReach: keepsReach || outer.keepsReach)
-        }
-    }
-}
-
 // --- [VIEWS]
 
 extension Limited: Equatable where Base: Equatable {}
 
-extension Limited: SurfaceEffect, InlineSurfaceEffect, DrawnEffect where Base: DrawnEffect {
-    public func draw(in frame: EffectFrame) -> EffectDraw { base.draw(in: frame).limited(by: limit) }
+extension Limited: SurfaceEffect where Base: SurfaceEffect {
+    public func passes(in frame: EffectFrame) -> [EffectPass] { isShown ? base.passes(in: frame).limited(by: limit) : [] }
+}
 
-    public func draws(in frame: EffectFrame) -> [EffectDraw] { limit.mix.follows?.field.readsContent == true ? [draw(in: frame)] : base.draws(in: frame).map { draw in draw.limited(by: limit) } }
+extension Limited: FiniteSurfaceEffect where Base: SurfaceEffect {
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { limit.mix.drivers.contains(.clock) ? nil : base.windows(in: frame) }
+}
 
-    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-        let surfaces = base.passes(context: context, budget: budget).compactMap { pass in pass.limited(by: limit) }
-        return surfaces.isEmpty ? inlinePasses(context: context, budget: budget) : surfaces
+extension Limited: InlineSurfaceEffect where Base: InlineSurfaceEffect {
+    public func inlinePass(in frame: EffectFrame) -> InlinePass {
+        switch base {
+        case _ where !isShown: .disabled
+        case let drawn as any DrawnEffect: drawn.draw(in: frame).limited(by: limit).inline(in: frame)
+        case _: limit.isWhole ? base.inlinePass(in: frame) : .unsupported(.dependentLimit)
+        }
     }
 }
 
-extension Limited: FiniteSurfaceEffect where Base: DrawnEffect {
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { limit.mix.isMoving ? nil : (base as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
+extension Limited: DrawnEffect where Base: DrawnEffect {
+    public func draw(in frame: EffectFrame) -> EffectDraw { isShown ? base.draw(in: frame).limited(by: limit) : .unchanged }
+
+    public func draws(in frame: EffectFrame) -> [EffectDraw] { isShown ? base.draws(in: frame).map { draw in draw.limited(by: limit) } : [] }
 }
 
 // --- [TEXTURES]
@@ -71,43 +84,30 @@ extension Limited: FiniteSurfaceEffect where Base: DrawnEffect {
 extension Limited: ComputeEffect where Base: ComputeEffect {
     public var appliesLimit: Bool { base.appliesLimit }
 
-    private func isTaken(_ limit: EffectLimit) -> Bool { base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect) }
+    public func sourceTime(at time: Double) -> Double { isShown ? base.sourceTime(at: time) : time }
 
     private func maskReach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try EffectDraw.unchanged.limited(by: limit).reach(in: frame) }
 
-    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        switch limit.mix.value {
-        case 0: .zero
-        case _: try base.reach(in: frame) + maskReach(in: frame)
-        }
-    }
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try isShown ? base.reach(in: frame.sharing(limit.mix, taken: base.appliesLimit && !limit.keepsReach)) + maskReach(in: frame) : .zero }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let limit = limit.within(textures.limit)
-        try textures.destination.requireExtent(of: [source])
-        try RenderingError.require([textures.destination, source].allSatisfy { $0.device === textures.session.device } && textures.session.device === graph.commandQueue.device, .sameDevice)
-        func rendered() throws(RenderingError) -> any MTLTexture {
-            let overlaps = StorageIdentity.overlaps(source, textures.destination)
-            var limited = textures
-            limited.limit = limit
-            limited.destination = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination
-            try isTaken(limit)
-                ? graph.looped(base, limited, in: frame) : limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try graph.looped(base, textures, in: frame) }
-            return limited.destination
+        let limited = textures.with { held in held.limit = limit.within(textures.limit) }
+        switch (isShown, textures.source) {
+        case (false, let source?): try graph.transferEffect(source, into: textures.destination, context: frame.context)
+        case (false, nil): try graph.clearEffect(textures.destination)
+        case (true, _) where base.appliesLimit: try graph.looped(base, limited, in: frame)
+        case (true, _): try limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try graph.looped(base, textures, in: frame) }
         }
-        let result = try limit.mix.value == 0 ? source : rendered()
-        try graph.transferEffect(result, into: textures.destination, context: frame.context)
     }
 }
 
 extension Limited: SweptEffect where Base: ComputeEffect {
     func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
-        let (own, mask) = try (limit.mix.value == 0 ? [] : base.swept(in: frame), maskReach(in: frame))
+        let shared = frame.sharing(limit.mix, taken: base.appliesLimit && !limit.keepsReach)
+        let (own, mask) = try (isShown ? base.swept(in: shared) : [], maskReach(in: frame))
         return own.map { sweep in
             EffectSweep(reach: mask + sweep.reach) { textures, frame, window, graph throws(RenderingError) in
-                let limit = limit.within(textures.limit)
-                try sweep.encode(textures.with { held in held.limit = isTaken(limit) ? limit : nil }, frame, window, &graph)
+                try sweep.encode(textures.with { held in held.limit = base.appliesLimit ? limit.within(textures.limit) : nil }, frame, window, &graph)
             }
         }
     }
@@ -121,12 +121,17 @@ extension Effect {
     ) -> Limited<Self> { Limited(base: self, limit: EffectLimit(mix: Varying(mix, follows: mask, least: least), blend: blend, space: space, keepsReach: keepsReach)) }
 }
 
-extension EffectPass {
-    fileprivate func limited(by limit: EffectLimit) -> Self? {
-        switch self {
-        case .inline: nil
-        case .surface(let placement, let configuration, let cadence, let pipelines, let own, let encode):
-            .surface(placement, configuration: configuration, cadence: cadence, pipelines: pipelines, within: own?.within(limit) ?? limit, encode: encode)
+extension [EffectPass] {
+    fileprivate func limited(by limit: EffectLimit) -> Self {
+        let isMixable = limit.isWhole || count(where: \.isInline) == 1
+        return map { pass in
+            switch pass {
+            case .surface(let placement, let configuration, let cadence, let pipelines, let own, let encode):
+                .surface(placement, configuration: configuration, cadence: cadence, pipelines: pipelines, within: own?.within(limit) ?? limit, encode: encode)
+            case .draws(let draws) where isMixable: .draws(draws.map { draw in draw.limited(by: limit) })
+            case .inline where limit.isWhole: pass
+            case .draws, .inline: .inline { _ in .unsupported(.dependentLimit) }
+            }
         }
     }
 }
@@ -138,31 +143,42 @@ extension EffectTextures {
         return EffectShare(value: whole.value, picture: drawn)
     }
 
-    func settledLimit(in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> EffectLimit? {
-        switch limit?.mix.follows {
-        case let mask? where mask.field.readsContent:
-            var settled = limit
-            settled?.mix.follows = Following(frame.laid(try graph.picture(of: mask, over: self, in: frame)))
-            return settled
-        case .some, nil: return limit
+    // --- [MIXING]
+
+    public func drawing(
+        share number: Varying = 1, in frame: EffectFrame, into graph: inout PassGraph, _ draw: (EffectShare, Self, EffectFrame, inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) {
+        switch limit {
+        case let limit? where limit.keepsReach || limit.blend != .normal:
+            let settled = try limit.keepsReach ? (limit: limit, share: number) : settledCoverage(of: limit, sharing: number, in: frame, into: &graph)
+            try with { held in held.limit = settled.limit }.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in
+                let share = try textures.share(of: settled.share, in: frame, into: &graph)
+                try draw(share, textures, frame.sharing(share), &graph)
+            }
+        case .some, nil:
+            let share = try share(of: number, in: frame, into: &graph)
+            try draw(share, with { held in held.limit = nil }, frame.sharing(share), &graph)
         }
+    }
+
+    private func settledCoverage(of limit: EffectLimit, sharing number: Varying, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (limit: EffectLimit, share: Varying) {
+        let mask = try limit.mix.control.map { mask throws(RenderingError) in
+            Following(frame.laid(try graph.picture(of: mask, over: self, in: frame)).combined(.least, with: .value(1)).combined(.greatest, with: .value(0)))
+        }
+        let covered = mask.map { mask in Varying(1, follows: Following(mask.field.combined(.quotient, with: mask.field))) } ?? 1
+        return (limit: limit.with { limit in limit.mix = covered }, share: number.times(Varying(mask == nil ? min(max(limit.mix.value, 0), 1) : 1, follows: mask)))
     }
 
     func mixed(in frame: EffectFrame, into graph: inout PassGraph, _ draw: (Self, EffectFrame, inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
         switch limit {
         case nil: try draw(self, frame, &graph)
+        case let limit? where limit.isWhole: try draw(with { held in held.limit = nil }, frame, &graph)
         case .some:
-            let source = try content()
-            let (space, form) = (frame.context.destination, frame.context.destination.stored(in: source.pixelFormat))
-            var altered = self
-            altered.limit = nil
-            altered.destination = try graph.effectTexture(like: destination, format: destination.pixelFormat.working, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
-            try draw(altered, frame.with { working in working.context.destination = form }, &graph)
-            let isAlike = form == space.stored(in: destination.pixelFormat)
-            let under = try isAlike ? source : graph.effectTexture(like: destination, label: "Effects.Limited.Source")
-            try graph.transferEffect(source, into: under, context: frame.context)
-            try EffectDraw(effect_image(encoding: form.displayEncoding, margin: frame.margin), picture: .texture(altered.destination)).encode(
-                with { mixed in mixed.source = under }, in: frame, into: &graph)
+            let original = try content()
+            let form = frame.context.destination.stored(in: original.pixelFormat)
+            let altered = try graph.effectTexture(like: destination, format: destination.pixelFormat.working, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
+            try draw(with { held in (held.destination, held.limit) = (altered, nil) }, frame.with { working in working.context.destination = form }, &graph)
+            try EffectDraw(effect_image(encoding: form.displayEncoding, margin: frame.margin), picture: .texture(altered)).encode(self, in: frame, into: &graph)
         }
     }
 }

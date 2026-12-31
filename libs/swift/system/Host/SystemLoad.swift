@@ -1,4 +1,6 @@
 public import Darwin
+internal import Encoding
+internal import Files
 internal import IOKit.pwr_mgt
 internal import Processes
 internal import System
@@ -15,14 +17,23 @@ public struct SystemLoad: Encodable, Sendable {
             case user
             case battery
             case thermal
+            case combined
         }
 
         public static let notification = DarwinNotification(name: kIOSystemLoadAdvisoryNotifyName)
 
-        public static func constraints() throws(HostError) -> [Constraint: Self] {
-            let levels: [String: Int] = try unsafe HostQuery.loadAdvisory.decode(IOCopySystemLoadAdvisoryDetailed()?.takeRetainedValue())
-            return [.user: kIOSystemLoadAdvisoryUserLevelKey, .battery: kIOSystemLoadAdvisoryBatteryLevelKey, .thermal: kIOSystemLoadAdvisoryThermalLevelKey].compactMapValues { key in
-                levels[key].flatMap { level in UInt64(exactly: level) }.flatMap(Self.init(rawValue:))
+        public static func constraints() throws(HostError) -> [Constraint: Result<Self, HostError>] {
+            try constraints(in: unsafe HostQuery.systemLoad.decode(IOCopySystemLoadAdvisoryDetailed()?.takeRetainedValue()))
+        }
+
+        static func constraints(in levels: [String: Any]) -> [Constraint: Result<Self, HostError>] {
+            let keys: [Constraint: String] = [
+                .user: kIOSystemLoadAdvisoryUserLevelKey, .battery: kIOSystemLoadAdvisoryBatteryLevelKey, .thermal: kIOSystemLoadAdvisoryThermalLevelKey, .combined: kIOSystemLoadAdvisoryCombinedLevelKey
+            ]
+            return keys.compactMapValues { key in
+                levels[key].map { level in
+                    Result { () throws(HostError) in try HostError.require((level as? UInt64).flatMap(Self.init(rawValue:)), or: .unrecognized(.systemLoad, "\(key) \(level)")) }
+                }
             }
         }
     }
@@ -37,22 +48,24 @@ public struct SystemLoad: Encodable, Sendable {
 
         public let start: SystemLoad
         public let end: SystemLoad
-
-        private let ticks: [SIMD4<UInt64>]?
+        public let processorIdle: Double?
+        public let processorsIdle: [Double?]
 
         public init(start: SystemLoad, end: SystemLoad) {
-            self.start = start
-            self.end = end
-            ticks = start.processors.count == end.processors.count ? zip(start.processors, end.processors).map { earlier, later in SIMD4(truncatingIfNeeded: later &- earlier) } : nil
+            let ticks = start.processors.count == end.processors.count ? zip(start.processors, end.processors).map { earlier, later in SIMD4<UInt64>(truncatingIfNeeded: later &- earlier) } : nil
+            (self.start, self.end) = (start, end)
+            processorIdle = ticks.flatMap { ticks in Self.idle(ticks.reduce(.zero, &+)) }
+            processorsIdle = ticks?.map(Self.idle) ?? end.processors.map { _ in nil }
         }
 
         public init(since start: SystemLoad) throws(HostError) { try self.init(start: start, end: SystemLoad()) }
 
-        public var processorIdle: Double? { ticks.flatMap { Self.idle($0.reduce(.zero, &+)) } }
-        public var processorsIdle: [Double?] { ticks?.map(Self.idle) ?? end.processors.map { _ in nil } }
-
         public func count<Value: FixedWidthInteger>(_ counter: KeyPath<SystemLoad, Value>) -> Int64 {
             Int64(truncatingIfNeeded: end[keyPath: counter]) &- Int64(truncatingIfNeeded: start[keyPath: counter])
+        }
+
+        public func count<Value: FixedWidthInteger>(_ counter: KeyPath<vm_statistics64, Value>) -> Int64? {
+            start[counter].flatMap { earlier in end[counter].map { later in Int64(truncatingIfNeeded: later) &- Int64(truncatingIfNeeded: earlier) } }
         }
 
         private static func idle(_ ticks: SIMD4<UInt64>) -> Double? {
@@ -64,7 +77,9 @@ public struct SystemLoad: Encodable, Sendable {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encodeIfPresent(processorIdle, forKey: .processorIdle)
             try container.encode(processorsIdle, forKey: .processorsIdle)
-            try container.encode(SystemLoad.pageCounters.mapValues { read in Int64(bitPattern: read(end.vmStatistics) &- read(start.vmStatistics)) }, forKey: .vmStatistics)
+            var changes = container.nestedContainer(keyedBy: StringCodingKey.self, forKey: .vmStatistics)
+            try SystemLoad.gauges.forEach { name, field in try changes.encodeIfPresent(count(field), forKey: name) }
+            try SystemLoad.counters.forEach { name, field in try changes.encodeIfPresent(count(field), forKey: name) }
             try container.encode(end, forKey: .end)
         }
     }
@@ -76,32 +91,62 @@ public struct SystemLoad: Encodable, Sendable {
         case loadAverage
     }
 
-    private static let pageCounters: [String: @Sendable (vm_statistics64) -> UInt64] = [
-        "free_count": { stats in UInt64(stats.free_count) }, "active_count": { stats in UInt64(stats.active_count) }, "inactive_count": { stats in UInt64(stats.inactive_count) },
-        "wire_count": { stats in UInt64(stats.wire_count) }, "zero_fill_count": \.zero_fill_count, "reactivations": \.reactivations, "pageins": \.pageins, "pageouts": \.pageouts, "faults": \.faults,
-        "cow_faults": \.cow_faults, "lookups": \.lookups, "hits": \.hits, "purges": \.purges, "purgeable_count": { stats in UInt64(stats.purgeable_count) },
-        "speculative_count": { stats in UInt64(stats.speculative_count) }, "decompressions": \.decompressions, "compressions": \.compressions, "swapins": \.swapins, "swapouts": \.swapouts,
-        "compressor_page_count": { stats in UInt64(stats.compressor_page_count) }, "throttled_count": { stats in UInt64(stats.throttled_count) },
-        "external_page_count": { stats in UInt64(stats.external_page_count) }, "internal_page_count": { stats in UInt64(stats.internal_page_count) },
-        "total_uncompressed_pages_in_compressor": \.total_uncompressed_pages_in_compressor, "swapped_count": { stats in UInt64(stats.swapped_count) }
+    private static let gauges: [StringCodingKey: any KeyPath<vm_statistics64, UInt32> & Sendable] = [
+        "free_count": \.free_count, "active_count": \.active_count, "inactive_count": \.inactive_count, "wire_count": \.wire_count, "purgeable_count": \.purgeable_count,
+        "speculative_count": \.speculative_count, "compressor_page_count": \.compressor_page_count, "throttled_count": \.throttled_count, "external_page_count": \.external_page_count,
+        "internal_page_count": \.internal_page_count
     ]
 
-    private static let swapCounters: [String: @Sendable (xsw_usage) -> UInt64] = [
-        "xsu_total": \.xsu_total, "xsu_avail": \.xsu_avail, "xsu_used": \.xsu_used, "xsu_pagesize": { usage in UInt64(usage.xsu_pagesize) },
-        "xsu_encrypted": { usage in usage.xsu_encrypted != 0 ? 1 : 0 }
+    private static let counters: [StringCodingKey: any KeyPath<vm_statistics64, UInt64> & Sendable] = [
+        "zero_fill_count": \.zero_fill_count, "reactivations": \.reactivations, "pageins": \.pageins, "pageouts": \.pageouts, "faults": \.faults, "cow_faults": \.cow_faults, "lookups": \.lookups,
+        "hits": \.hits, "purges": \.purges, "decompressions": \.decompressions, "compressions": \.compressions, "swapins": \.swapins, "swapouts": \.swapouts,
+        "total_uncompressed_pages_in_compressor": \.total_uncompressed_pages_in_compressor, "swapped_count": \.swapped_count, "total_tag_storage_pages": \.total_tag_storage_pages,
+        "nontag_pageable_tag_storage_pages": \.nontag_pageable_tag_storage_pages, "nontag_wired_tag_storage_pages": \.nontag_wired_tag_storage_pages,
+        "free_tag_storage_pages": \.free_tag_storage_pages, "tag_storing_tag_storage_pages": \.tag_storing_tag_storage_pages, "total_tagged_pages": \.total_tagged_pages,
+        "resident_tagged_pages": \.resident_tagged_pages, "compressed_tagged_pages": \.compressed_tagged_pages, "tagged_compressions": \.tagged_compressions,
+        "tagged_decompressions": \.tagged_decompressions, "compressed_tag_storage_bytes": \.compressed_tag_storage_bytes, "speculative_pages_created": \.speculative_pages_created,
+        "speculative_pages_activated": \.speculative_pages_activated, "swap_count": \.swap_count, "empty_tag_storing_tag_storage_pages": \.empty_tag_storing_tag_storage_pages,
+        "executable_count": \.executable_count, "shared_region_count": \.shared_region_count, "boot_stolen_count": \.boot_stolen_count, "secluded_count": \.secluded_count,
+        "active_internal_count": \.active_internal_count, "inactive_internal_count": \.inactive_internal_count, "active_external_count": \.active_external_count,
+        "inactive_external_count": \.inactive_external_count, "purgeable_pageable_count": \.purgeable_pageable_count, "purgeable_wired_count": \.purgeable_wired_count,
+        "background_internal_count": \.background_internal_count, "background_external_count": \.background_external_count, "donated_count": \.donated_count, "realtime_count": \.realtime_count,
+        "max_mem_count": \.max_mem_count, "phantom_ghosts_found": \.phantom_ghosts_found, "phantom_ghosts_added": \.phantom_ghosts_added
     ]
 
     public let processors: [SIMD4<UInt32>]
-    public let vmStatistics: vm_statistics64
     public let swapUsage: xsw_usage
-    public let memoryFreePercentage: Int
+    public let memoryFreePercentage: Result<Int, HostError>
     public let loadAverage: SIMD3<Double>
+    private let statistics: vm_statistics64
+    private let statisticsSize: Int
+
+    init(
+        processors: [SIMD4<UInt32>], vmStatistics: vm_statistics64, statisticsSize: Int = MemoryLayout<vm_statistics64>.size, swapUsage: xsw_usage, memoryFreePercentage: Result<Int, HostError>,
+        loadAverage: SIMD3<Double>
+    ) {
+        (self.processors, statistics, self.statisticsSize) = (processors, vmStatistics, statisticsSize)
+        (self.swapUsage, self.memoryFreePercentage, self.loadAverage) = (swapUsage, memoryFreePercentage, loadAverage)
+    }
+
+    public var vmStatistics: vm_statistics64? { statisticsSize == MemoryLayout<vm_statistics64>.size ? statistics : nil }
+
+    public subscript<Value: FixedWidthInteger>(_ field: KeyPath<vm_statistics64, Value>) -> Value? {
+        let end = MemoryLayout<vm_statistics64>.offset(of: field).map { offset in offset + MemoryLayout<Value>.size }
+        return end.map { end in end <= statisticsSize } == true ? statistics[keyPath: field] : nil
+    }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(Self.pageCounters.mapValues { read in read(vmStatistics) }, forKey: .vmStatistics)
-        try container.encode(Self.swapCounters.mapValues { read in read(swapUsage) }, forKey: .swapUsage)
-        try container.encode(memoryFreePercentage, forKey: .memoryFreePercentage)
+        var pages = container.nestedContainer(keyedBy: StringCodingKey.self, forKey: .vmStatistics)
+        try Self.gauges.forEach { name, field in try pages.encodeIfPresent(self[field], forKey: name) }
+        try Self.counters.forEach { name, field in try pages.encodeIfPresent(self[field], forKey: name) }
+        var swap = container.nestedContainer(keyedBy: StringCodingKey.self, forKey: .swapUsage)
+        try swap.encode(swapUsage.xsu_total, forKey: "xsu_total")
+        try swap.encode(swapUsage.xsu_avail, forKey: "xsu_avail")
+        try swap.encode(swapUsage.xsu_used, forKey: "xsu_used")
+        try swap.encode(swapUsage.xsu_pagesize, forKey: "xsu_pagesize")
+        try swap.encode(swapUsage.xsu_encrypted, forKey: "xsu_encrypted")
+        try container.encodeIfPresent(memoryFreePercentage, forKey: .memoryFreePercentage)
         try container.encode(loadAverage, forKey: .loadAverage)
     }
 }
@@ -109,16 +154,22 @@ public struct SystemLoad: Encodable, Sendable {
 extension SystemLoad {
     public init() throws(HostError) {
         let host = Mach.Port<Mach.SendRight>(name: mach_host_self())
-        let (processors, vmStatistics) = try host.withBorrowedName { name in Result { () throws(HostError) in (try Self.processorTicks(on: name), try Self.vmStatistics(on: name)) } }.get()
-        var averages = [Double](repeating: 0, count: SIMD3<Double>.scalarCount)
-        try HostQuery.loadAverage.check(size: Int(unsafe getloadavg(&averages, Int32(averages.count))), expected: averages.count)
+        let (processors, (vmStatistics, size)) = try host.withBorrowedName { name in Result { () throws(HostError) in (try Self.processorTicks(on: name), try Self.vmStatistics(on: name)) } }.get()
         try self.init(
-            processors: processors, vmStatistics: vmStatistics, swapUsage: Sysctl("vm.swapusage").value(), memoryFreePercentage: Int(Sysctl("kern.memorystatus_level").value(as: UInt32.self)),
-            loadAverage: SIMD3(averages))
+            processors: processors, vmStatistics: vmStatistics, statisticsSize: size, swapUsage: Sysctl("vm.swapusage").value(),
+            memoryFreePercentage: Result { () throws(HostError) in try Int(Sysctl("kern.memorystatus_level").value(as: UInt32.self)) },
+            loadAverage: Self.loadAverage { averages in unsafe getloadavg(&averages, Int32(SIMD3<Double>.scalarCount)) })
+    }
+
+    static func loadAverage(_ read: (inout [Double]) -> Int32) throws(HostError) -> SIMD3<Double> {
+        var averages = [Double](repeating: 0, count: SIMD3<Double>.scalarCount)
+        let filled = try HostError.catching(fileCall { read(&averages) }) { code in .system(.systemLoad, code) }
+        try HostQuery.systemLoad.check(size: Int(filled), expected: averages.count)
+        return SIMD3(averages)
     }
 
     private static func processorTicks(on host: host_t) throws(HostError) -> [SIMD4<UInt32>] {
-        let query = HostQuery.processorLoad
+        let query = HostQuery.systemLoad
         var (count, words) = (natural_t(), mach_msg_type_number_t())
         var loads: processor_info_array_t?
         try query.check(unsafe host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &count, &loads, &words))
@@ -131,13 +182,11 @@ extension SystemLoad {
         }
     }
 
-    private static func vmStatistics(on host: host_t) throws(HostError) -> vm_statistics64 {
-        let words = MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride
-        var filled = mach_msg_type_number_t(words)
+    private static func vmStatistics(on host: host_t) throws(HostError) -> (record: vm_statistics64, size: Int) {
+        var filled = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride)
         let statistics: vm_statistics64 = try unsafe readKernel { buffer throws(HostError) in
-            try HostQuery.vmStatistics.check(unsafe host_statistics64(host, HOST_VM_INFO64, buffer.baseAddress?.assumingMemoryBound(to: integer_t.self), &filled))
+            try HostQuery.systemLoad.check(unsafe host_statistics64(host, HOST_VM_INFO64, buffer.baseAddress?.assumingMemoryBound(to: integer_t.self), &filled))
         }
-        try HostQuery.vmStatistics.check(size: Int(filled), expected: words)
-        return statistics
+        return (statistics, Int(filled) * MemoryLayout<integer_t>.stride)
     }
 }

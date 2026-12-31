@@ -27,7 +27,7 @@ extension imaging_distance_transform {
         reading[.continuations] = rows.isEmpty ? nil : .array(rows)
         let writing = [imaging_distance_role.sites: sites, .field: field].resources
         var record = self
-        record.continuations = UInt32(rows.count)
+        record.continuations = UInt32(clamping: rows.count)
         return Pass.Plan(unsafe imaging_distance_plan, record, reading: reading, writing: writing, library: .imaging)
     }
 }

@@ -62,13 +62,12 @@ public sealed class MaterialShape {
         => new(maps => Fault.Unless(across > 0 && down > 0, ImagingReason.Range, (across, down)).Map(_ => Some(Flat(maps, new Vector2(across, down)))));
 
     public static MaterialShape Mesh(MeshBody body)
-        => new(_ => from whole in Fault.Unless(!body.Triangles.IsEmpty && !body.Normals.Values.IsEmpty && !body.Coordinates.Values.IsEmpty,
-                        ImagingReason.Missing, (body.Triangles.Length, body.Normals.Values.Length, body.Coordinates.Values.Length))
-                    from split in body.ByVertex()
-                    select Some(split.Framed()));
+        => new(_ => Fault.Unless(!body.Triangles.IsEmpty && !body.Normals.Values.IsEmpty && !body.Coordinates.Values.IsEmpty,
+            ImagingReason.Missing, (body.Triangles.Length, body.Normals.Values.Length, body.Coordinates.Values.Length)).Map(_ => Some(body)));
 
-    internal static Fin<Option<MeshBody>> Geometry(Option<MaterialShape> stated, MaterialMaps maps)
-        => stated.IfNone(() => maps.Placement is MapPlacement.Unwrapped ? Alone : Sheet())._body(maps);
+    internal static Fin<Option<(MeshBody Mesh, ReadOnlyMemory<Vector4> Tangents)>> Geometry(Option<MaterialShape> stated, MaterialMaps maps, bool tangents = false)
+        => stated.IfNone(() => maps.Placement is MapPlacement.Unwrapped ? Alone : Sheet())._body(maps).Bind(source => source.Traverse(body => tangents ? body.Tangents()
+            : body.ByVertex().Bind(static aligned => aligned.Framed()).Map(static mesh => (Mesh: mesh, Tangents: ReadOnlyMemory<Vector4>.Empty))).As());
 
     private static MeshBody Flat(MaterialMaps maps, Vector2 repeats) {
         Vector2 half = maps.Pitch.Map(pitch => (float)pitch.Meters * new Vector2(maps.Extent.Width, maps.Extent.Height)).IfNone(Vector2.One) * repeats / 2f;

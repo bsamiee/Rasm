@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 public import Darwin
 internal import Encoding
@@ -50,7 +49,7 @@ public struct CrashReport: Encodable, Hashable, Sendable {
     public let date: Date
     public let pid: pid_t
     public internal(set) var launched: Date?
-    var launchResolution: Duration?
+    var launchRange: Range<Duration>? = nil
     public internal(set) var name: String?
     public internal(set) var executable: String?
     public internal(set) var coalition: String?
@@ -64,9 +63,7 @@ public struct CrashReport: Encodable, Hashable, Sendable {
     public internal(set) var lastExceptionBacktrace: [StackFrame]?
 }
 
-// --- [SOURCES]
-
-private struct AnalyticsReport {
+private enum AnalyticsReport {
     struct Header: Decodable {
         enum CodingKeys: String, CodingKey {
             case bugType = "bug_type"
@@ -79,15 +76,36 @@ private struct AnalyticsReport {
 
     struct Body: Decodable {
         struct Launch: Decodable {
-            let date: Date
-            let resolution: Duration
+            let range: Range<Duration>
+
+            var date: Date { Date(timeIntervalSince1970: range.lowerBound / .seconds(1)) }
+
+            init(from decoder: any Decoder) throws(any Error) { try self.init(decoder.singleValueContainer().decode(String.self), at: decoder.codingPath) }
+
+            init(_ text: String, at path: [any CodingKey]) throws(DecodingError) {
+                let fraction = text.drop { character in character != "." }.dropFirst().prefix(while: \.isNumber)
+                let width: Duration = fraction.reduce(Duration.seconds(1)) { width, _ in width / 10 }
+                let whole: Date? = text.replacing(".\(fraction)", with: "").wholeMatch(of: Date.ISO8601FormatStyle(dateTimeSeparator: .space))?.output
+                switch (whole, Int("0\(fraction)")) {
+                case (let whole?, let count?):
+                    let start = Duration.seconds(whole.timeIntervalSince1970) + width * count
+                    range = start..<start + width
+                case (nil, _), (_, nil): throw .dataCorrupted(.init(codingPath: path, debugDescription: "\(text) is no timestamp"))
+                }
+            }
+        }
+
+        struct Simulation: Decodable {
+            let value: Bool
 
             init(from decoder: any Decoder) throws(any Error) {
-                let value = try decoder.singleValueContainer()
-                let text = try value.decode(String.self)
-                date = try value.decode(Date.self)
-                let fraction = text.split(separator: ".", maxSplits: 1).dropFirst().first?.prefix(while: \.isNumber) ?? ""
-                resolution = fraction.reduce(Duration.seconds(1)) { interval, _ in interval / 10 }
+                let field = try decoder.singleValueContainer()
+                let flag = try field.decodeIfMatching(Bool.self) ?? field.decodeIfMatching(Int.self).map { $0 > 0 } ?? Bool(field.decode(String.self))
+                value =
+                    switch flag {
+                    case let value?: value
+                    case nil: throw DecodingError.dataCorruptedError(in: field, debugDescription: "Expected a Boolean simulation flag")
+                    }
             }
         }
 
@@ -107,7 +125,7 @@ private struct AnalyticsReport {
 
         let pid: pid_t
         let captureTime: Date
-        let isSimulated: Int?
+        let isSimulated: Simulation?
         let procName: String?
         let procPath: String?
         let procLaunch: Launch?
@@ -131,11 +149,6 @@ private struct AnalyticsReport {
     }
 }
 
-private struct WrittenFile: Sendable {
-    let url: URL
-    let revision: Stat.Revision
-}
-
 private enum TextField: String, CodingKey {
     case command = "Command"
     case path = "Path"
@@ -149,8 +162,7 @@ extension CrashReport {
 
     // --- [DECODING]
 
-    private static let decoder = JSONDecoder(dateDecodingStrategy: .custom { decoder in try Self.date(decoder.singleValueContainer().decode(String.self), at: decoder.codingPath) })
-    private static let dateTime = Date.ISO8601FormatStyle(dateTimeSeparator: .space)
+    private static let decoder = JSONDecoder(dateDecodingStrategy: .custom { decoder in try AnalyticsReport.Body.Launch(from: decoder).date })
 
     public init?(contentsOf file: URL) throws(FileError) {
         switch try Self.decoded(from: file) {
@@ -167,18 +179,20 @@ extension CrashReport {
         case (_, _): return nil
         }
         return try FileError.ifPresent(file) { () throws(any Error) -> Self? in
-            let input = OwnedFileDescriptor(try FileDescriptor.open(file.localPath, .readOnly, options: [.nonBlocking, .closeOnExec]))
+            let input = OwnedFileDescriptor(try FileDescriptor.open(file.localPath, .readOnly, options: [.nonBlocking, .noFollow, .closeOnExec]))
+            defer { extendLifetime(input) }
             let stat = try input.descriptor.stat()
             let opened = stat.revision
+            let length: Int
             switch stat.type {
-            case .regular where revision == nil || revision == opened: break
+            case .regular where revision == nil || revision == opened: length = kind == .crash || kind == .diag ? Int(stat.size) : min(stat.preferredIOBlockSize, Int(stat.size))
             default: return nil
             }
-            let length = kind == .crash || kind == .diag ? Int(stat.size) : min(stat.preferredIOBlockSize, Int(stat.size))
             let data = try input.descriptor.readData(fromAbsoluteOffset: 0, length: length)
             let current = try input.descriptor.stat().revision
+            let named = try file.status(followingLinks: false)?.revision
             switch (kind, data.first == UInt8(ascii: "{")) {
-            case _ where current != opened: return nil
+            case _ where current != opened || named != opened: return nil
             case _ where data.count != length: throw Errno.ioError
             case (.crash, _), (.diag, true):
                 let lines = data.split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false)
@@ -191,15 +205,15 @@ extension CrashReport {
 
     private init?(_ header: AnalyticsReport.Header, _ body: AnalyticsReport.Body, from file: URL) throws(any Error) {
         let identifiers = Set([header.bundleID, body.bundleInfo?[kCFBundleIdentifierKey as String]].compactMap(\.self))
-        switch (body.isSimulated ?? 0, identifiers.count) {
-        case (1..., _): return nil
+        switch (body.isSimulated?.value, identifiers.count) {
+        case (true?, _): return nil
         case (_, 2...): throw DecodingError.dataCorrupted(.init(codingPath: [AnalyticsReport.Header.CodingKeys.bundleID], debugDescription: "Conflicting bundle identifiers"))
         case (_, _):
             self.init(
-                url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch?.date, launchResolution: body.procLaunch?.resolution, name: body.procName,
-                executable: body.procPath, coalition: body.coalitionName, bundleIdentifier: identifiers.first, exception: body.exception, termination: body.termination,
-                applicationSpecificInformation: body.asi, virtualMemoryRegionInfo: body.vmRegionInfo,
-                faultingThread: body.threads?.first { thread in thread.triggered == true }?.frames.map(body.stack), lastExceptionBacktrace: body.lastExceptionBacktrace.map(body.stack))
+                url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch?.date, launchRange: body.procLaunch?.range, name: body.procName, executable: body.procPath,
+                coalition: body.coalitionName, bundleIdentifier: identifiers.first, exception: body.exception, termination: body.termination, applicationSpecificInformation: body.asi,
+                virtualMemoryRegionInfo: body.vmRegionInfo, faultingThread: body.threads?.first { thread in thread.triggered == true }?.frames.map(body.stack),
+                lastExceptionBacktrace: body.lastExceptionBacktrace.map(body.stack))
         }
     }
 
@@ -214,28 +228,13 @@ extension CrashReport {
             }
         }
         try self.init(
-            url: file, kind: kind, date: value(.dateTime) { text in try Self.date(text, at: [TextField.dateTime]) }, pid: value(.pid) { text in pid_t(text) }, name: fields[.command],
-            executable: fields[.path], bundleIdentifier: fields[.identifier], event: fields[.event])
-    }
-
-    private static func date(_ text: String, at path: [any CodingKey]) throws(any Error) -> Date {
-        switch text.wholeMatch(of: dateTime)?.output {
-        case let date?: date
-        case nil: throw DecodingError.dataCorrupted(.init(codingPath: path, debugDescription: "\(text) is no capture time"))
-        }
+            url: file, kind: kind, date: value(.dateTime) { text in try AnalyticsReport.Body.Launch(text, at: [TextField.dateTime]).date }, pid: value(.pid) { text in pid_t(text) },
+            name: fields[.command], executable: fields[.path], bundleIdentifier: fields[.identifier], event: fields[.event])
     }
 
     // --- [MATCHING]
 
-    public func isWritten(by process: ProcessInstance) -> Bool {
-        let (stated, started) = ((launched ?? date).timeIntervalSince1970, Duration.microseconds(process.started))
-        let instant = Duration.microseconds((stated * Double(USEC_PER_SEC)).rounded())
-        return switch (pid == process.pid, launched, kind) {
-        case (false, _, _), (true, nil, .crash): false
-        case (true, .some, _): (instant..<instant + (launchResolution ?? .seconds(1))).contains(started)
-        case (true, nil, _): instant >= started
-        }
-    }
+    public func isWritten(by process: ProcessInstance) -> Bool { pid == process.pid && (launchRange?.contains(.microseconds(process.started)) ?? (kind != .crash && process.startDate <= date)) }
 
     public func isWritten(by bundle: Bundle) -> Bool {
         let isIdentified = bundleIdentifier == bundle.bundleIdentifier
@@ -259,87 +258,72 @@ extension CrashReport {
     public static func reports(
         since earliest: Date = .distantPast, before latest: Date = .distantFuture, limit: Int = .max, in directories: [URL] = directories, where matches: (Self) -> Bool = { _ in true }
     ) -> (reports: [Self], failures: [FileError]) {
-        let listed = directories.flatMap { directory in files(in: directory, since: earliest, before: latest) }
+        let listed = directories.flatMap { directory in directory.entries() }
         let count = min(max(0, limit), listed.count)
-        return listed.chunks(ofCount: max(1, count)).reduce(into: (reports: [Self](), failures: [FileError]())) { held, files in
-            let reads = files.compactMap(read)
-            let found = reads.compactMap { read in read[case: \.success] }.filter(matches)
+        return listed.chunks(ofCount: max(1, count)).reduce(into: (reports: [Self](), failures: [FileError]())) { held, batch in
+            let reads = batch.compactMap { file, status in read(file, status, since: earliest, before: latest) }
+            let found = reads.compactMap { read in read.success }.filter(matches)
             held.reports = chain(held.reports, found).min(count: count) { first, second in first.date > second.date }
-            held.failures += reads.compactMap { read in read[case: \.failure] }
+            held.failures += reads.compactMap { read in read.failure }
         }
     }
 
-    private static func files(in directory: URL, since earliest: Date, before latest: Date = .distantFuture) -> [Result<WrittenFile, FileError>] {
-        let listed = Result { () throws(FileError) in
-            try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [], options: .skipsHiddenFiles) } ?? []
+    private static func read(_ file: URL, _ status: Result<Stat?, FileError>, since earliest: Date, before latest: Date = .distantFuture) -> Result<Self, FileError>? {
+        let read = status.flatMap { stat -> Result<Self?, FileError> in
+            let isWanted = stat.map { stat in stat.type == .regular && stat.modificationDate >= earliest && stat.modificationDate < latest } == true
+            return Result { () throws(FileError) in try isWanted ? decoded(from: file, matching: stat?.revision) : nil }
         }
-        return switch listed {
-        case .success(let files): Self.files(among: files, since: earliest, before: latest)
-        case .failure(let failure): [.failure(failure)]
+        return switch read {
+        case .success(let report): report.map(Result.success)
+        case .failure(let failure): .failure(failure)
         }
-    }
-
-    private static func files(among files: some Sequence<URL>, since earliest: Date, before latest: Date = .distantFuture) -> [Result<WrittenFile, FileError>] {
-        files.compactMap { file in
-            Result { () throws(FileError) -> WrittenFile? in
-                switch try file.status(followingLinks: false) {
-                case let stat? where stat.type == .regular:
-                    let date = Date(timeIntervalSince1970: Duration(stat.st_mtim) / .seconds(1))
-                    return date >= earliest && date < latest ? WrittenFile(url: file, revision: stat.revision) : nil
-                default: return nil
-                }
-            }.present()
-        }
-    }
-
-    private static func read(_ file: Result<WrittenFile, FileError>) -> Result<Self, FileError>? {
-        file.flatMap { file in Result { () throws(FileError) in try decoded(from: file.url, matching: file.revision) } }.present()
     }
 
     // --- [STREAM]
 
     public static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, FileError>, FileError> & Sendable {
-        let folder = directory.filePath
-        let seen = Mutex<[URL: Stat.Revision]>([:])
-        let changed: @Sendable (FileEvent) -> Bool = { event in
-            event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: [.itemCreated, .itemRenamed, .itemModified, .itemRemoved]) && event.path.removingLastComponent() == folder
-                && event.path.lastComponent?.string.first != "."
-        }
+        let folder = FilePath((try? directory.canonical()) ?? directory)
+        let seen = Mutex<[String: Stat.Revision]>([:])
         return FileEvent.events(of: [directory]).flatMap { batch in
-            let paths: Set<URL> = batch.needsRescan ? [] : Set(batch.events.lazy.filter(changed).map(\.url))
-            let written = batch.needsRescan ? files(in: directory, since: earliest) : files(among: paths, since: earliest)
-            let current = Set(written.compactMap { file in file[case: \.success]?.url })
+            let isFull = batch.needsRescan || batch.events.isEmpty || batch.events.contains { event in event.path == folder }
+            let changed = batch.events.lazy.filter { event in
+                !event.flags.isDisjoint(with: [.itemCreated, .itemRenamed, .itemModified, .itemCloned, .itemInodeMetaMod, .itemRemoved]) && event.path.removingLastComponent() == folder
+                    && event.path.lastComponent?.string.first != "."
+            }.map(\.url).uniqued()
+            let listed = directory.entries(among: isFull ? nil : Array(changed))
+            let isComplete = isFull && listed.allSatisfy { _, status in status.failure == nil }
+            let isPresent = Dictionary(listed.compactMap { file, status in status.success.map { stat in (file.lastPathComponent, stat != nil) } }) { _, last in last }
             let unread = seen.withLock { seen in
-                switch batch.needsRescan {
-                case true where !written.contains(where: { file in file[case: \.failure] != nil }): seen = seen.filter { current.contains($0.key) }
-                case false: paths.subtracting(current).forEach { path in seen[path] = nil }
-                case true: break
-                }
-                return written.filter { file in file[case: \.success].map { file in seen[file.url] != file.revision } ?? true }
+                seen = seen.filter { name, _ in isPresent[name] ?? !isComplete }
+                return listed.filter { file, status in status.success.map { stat in stat != nil && stat?.revision != seen[file.lastPathComponent] } ?? true }
             }
             return unread.async
-        }.compactMap { file in
-            let report = read(file)
-            switch (file, report) {
-            case (.success(let file), .success?): seen.withLock { $0[file.url] = file.revision }
-            default: break
+        }.compactMap { file, status in
+            let report = read(file, status, since: earliest)
+            switch (status, report) {
+            case (.success(let stat?), .success?): seen.withLock { seen in seen[file.lastPathComponent] = stat.revision }
+            default: ()
             }
             return report
         }
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension ProcessInstance {
     public func crashReport(
         within limit: Duration = .seconds(60), in directory: URL = CrashReport.directories[0], clock: some Clock<Duration> = SuspendingClock()
     ) async throws(ProcessError) -> CrashReport {
+        try ProcessError.checkCancellation()
         let found = try await Task.withDeadline(in: limit, clock: clock) { () async throws(ProcessError) -> CrashReport? in
             try await ProcessError.catching {
                 try await CrashReport.written(since: startDate, in: directory).compactMap { read -> CrashReport? in
                     switch read {
                     case .success(let report): return report
+                    case .failure(.invalidPath(let url)) where url == directory: throw FileError.invalidPath(url)
                     case .failure(.cocoa(let error)) where error.filePath == directory.path(percentEncoded: false): throw FileError.cocoa(error)
-                    case .failure(.system(let error, let path)) where path == directory.filePath: throw FileError.system(error, at: path)
+                    case .failure(.system(let error, let path)) where path == FilePath(directory): throw FileError.system(error, at: path)
                     case .failure: return nil
                     }
                 }.first { report in report.kind == .crash && report.isWritten(by: self) }
@@ -349,17 +333,6 @@ extension ProcessInstance {
         case let report??: report
         case .some(nil): throw .cancelled
         case nil: throw .timedOut(limit)
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Result {
-    func present<Value>() -> Result<Value, Failure>? where Success == Value? {
-        switch self {
-        case .success(let value): value.map(Result<Value, Failure>.success)
-        case .failure(let error): .failure(error)
         }
     }
 }

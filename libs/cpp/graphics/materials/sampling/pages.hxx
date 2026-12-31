@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "pages.h"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 

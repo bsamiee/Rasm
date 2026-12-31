@@ -1,4 +1,3 @@
-internal import AsyncAlgorithms
 internal import Concurrency
 internal import Containers
 public import CoreGraphics
@@ -6,10 +5,12 @@ public import CoreGraphics
 internal import CoreImage.CIFilterBuiltins
 @unsafe @preconcurrency public import CoreVideo
 internal import Dispatch
+internal import Encoding
 internal import Foundation
 public import Host
 @unsafe @preconcurrency public import IOSurface
 public import ImageIO
+public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -26,14 +27,11 @@ internal import Synchronization
 
     public func image() throws(RenderingError) -> CIImage {
         let options: [CIImageOption: Any] = [.colorSpace: colorSpace.map { $0 as Any } ?? NSNull()]
-        switch CIImage(mtlTexture: texture, options: options)?.oriented(orientation) {
-        case let source?:
-            return switch alpha {
-            case .premultiplied: source
-            case .straight: source.premultiplyingAlpha()
-            case .opaque: source.settingAlphaOne(in: source.extent)
-            }
-        case nil: throw .unreadable(nil)
+        let source = try RenderingError.require(CIImage(mtlTexture: texture, options: options)?.oriented(orientation), or: .unreadable(nil))
+        return switch alpha {
+        case .premultiplied: source
+        case .straight: source.premultiplyingAlpha()
+        case .opaque: source.settingAlphaOne(in: source.extent)
         }
     }
 }
@@ -45,27 +43,34 @@ final class ImageResources: MemoryPressureResponder {
         let isDeep: Bool
     }
 
+    private struct Presented {
+        weak var ring: FrameRing?
+    }
+
+    static let bitmaps = FrameSchedule(depth: 3, limit: .seconds(10), access: .process)
     private static let contexts = Mutex(BoundedCache<Context, ImageResources>())
+    private static let software = CIContext(options: [
+        .workingColorSpace: PixelColorSpace.extendedLinearDisplayP3.cgColorSpace as Any, .workingFormat: CIFormat.RGBAf.rawValue, .cacheIntermediates: false, .useSoftwareRenderer: true
+    ])
 
     let queue: any MTLCommandQueue
     let context: CIContext
     let pressure = PressureSubscription()
+    private let renders = FrameSchedule(depth: 3, limit: .seconds(10), access: .process)
+    private let rings = Mutex<[Presented]>([])
 
-    init(device: any MTLDevice, color: PixelContract, label: String) throws(RenderingError) {
-        queue =
-            switch device.makeCommandQueue() {
-            case let queue?: queue
-            case nil: throw .unavailable(.commandQueue)
-            }
+    fileprivate init(device: any MTLDevice, color: PixelContract, label: String) throws(RenderingError) {
+        queue = try RenderingError.require(device.makeCommandQueue(), or: .unavailable(.commandQueue))
         queue.label = "\(label).Classic"
         var options: [CIContextOption: Any] = [.cacheIntermediates: false, .name: label, .workingFormat: color.ciFormat(for: .working).rawValue]
         options[.workingColorSpace] = try color.colorSpace(for: .working).map { space in space as Any }
         context = CIContext(mtlCommandQueue: queue, options: options)
     }
 
-    static func shared(for device: any MTLDevice, color: PixelContract) throws(RenderingError) -> ImageResources {
-        try contexts.withLock { contexts throws(RenderingError) in
-            try contexts.value(forKey: Context(device: ObjectIdentifier(device), space: color.drawableColorSpace.linear, isDeep: color.isDeep)) { () throws(RenderingError) in
+    private static func shared(on device: any MTLDevice, color: PixelContract) throws(RenderingError) -> ImageResources {
+        let key = Context(device: ObjectIdentifier(device), space: color.drawableColorSpace.linear, isDeep: color.isDeep)
+        return try contexts.withLock { contexts throws(RenderingError) in
+            try contexts.value(forKey: key) { () throws(RenderingError) in
                 let resources = try ImageResources(device: device, color: color, label: "Imaging.Context")
                 resources.observeSystemPressure()
                 return resources
@@ -73,11 +78,52 @@ final class ImageResources: MemoryPressureResponder {
         }
     }
 
-    func applyMemoryPressure(_ level: MemoryPressure) {
+    static func context(on device: any MTLDevice) throws(RenderingError) -> CIContext { try shared(on: device, color: PixelContract(keeping: .rgba32Float)).context }
+
+    static func bitmapContext(for layout: BitmapLayout = .rgba16Float) -> CIContext {
+        let device = MTLCreateSystemDefaultDevice().flatMap { device in device.supportsFamily(.metal4) ? device : nil }
+        let resources = device.flatMap { device in try? shared(on: device, color: PixelContract(keeping: layout)) }
+        return resources?.context ?? software
+    }
+
+    fileprivate static func shared(for ring: FrameRing, color: PixelContract) throws(RenderingError) -> ImageResources {
+        let resources = try shared(on: ring.device, color: color)
+        resources.rings.withLock { held in held = held.filter { entry in entry.ring != nil && entry.ring !== ring } + [Presented(ring: ring)] }
+        return resources
+    }
+
+    func applyMemoryPressure(_ level: MemoryPressure) { release(rings.withLock { held in held.compactMap(\.ring) }, under: level) }
+
+    fileprivate func release(_ rings: [FrameRing], under level: MemoryPressure) {
         switch level {
         case .normal, .warning: context.reclaimResources()
-        case .critical: context.clearCaches()
+        case .critical:
+            context.clearCaches()
+            rings.forEach { ring in ring.releaseIdleMemory() }
         }
+    }
+
+    func render(
+        _ image: CIImage, to texture: any MTLTexture, bounds: CGRect?, configure: (CIRenderDestination) throws(RenderingError) -> Void
+    ) async throws(RenderingError) {
+        try RenderingError.require(texture.device === queue.device, .sameDevice)
+        try RenderingError.require(texture.textureType == .type2D, .textureType(.type2D))
+        try RenderingError.require(!texture.isFramebufferOnly && texture.storageMode != .memoryless, .parameters)
+        let target = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
+        let region = bounds ?? (image.extent.hasFinitePixels ? CGRect(origin: image.extent.integral.origin, size: target.size) : target)
+        let source = try region.finitePixelExtent().integral
+        try RenderingError.require(source.width <= target.width && source.height <= target.height, .region)
+        try await renders.run { finish throws(RenderingError) in
+            let commands = try RenderingError.require(queue.makeCommandBuffer(), or: .renderFailed(nil))
+            let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: commands)
+            try configure(destination)
+            _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try context.startTask(toRender: image, from: source, to: destination, at: .zero) }
+            commands.addCompletedHandler { [self] commands in
+                withExtendedLifetime((self, image, texture)) { finish(.init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?)) }
+            }
+            commands.commit()
+        }
+        try RenderingError.checkCancellation()
     }
 }
 
@@ -86,15 +132,18 @@ public final class ImagingQueue: MemoryPressureResponder {
     public let colorContract: PixelContract
     public let pressure = PressureSubscription()
     private let resources: ImageResources
+    private let origin: Renderer?
 
-    fileprivate init(ring: FrameRing, colorContract: PixelContract, resources: ImageResources) {
-        self.ring = ring
-        self.colorContract = colorContract
-        self.resources = resources
+    private init(ring: FrameRing, colorContract: PixelContract, resources: ImageResources, origin: Renderer?) {
+        (self.ring, self.colorContract, self.resources, self.origin) = (ring, colorContract, resources, origin)
+    }
+
+    fileprivate convenience init(ring: FrameRing, colorContract: PixelContract, of renderer: Renderer) throws(RenderingError) {
+        try self.init(ring: ring, colorContract: colorContract, resources: .shared(for: ring, color: colorContract), origin: renderer)
     }
 
     public convenience init(ring: FrameRing, colorContract: PixelContract = .sdr, label: String = "Imaging.ImagingQueue") throws(RenderingError) {
-        try self.init(ring: ring, colorContract: colorContract, resources: ImageResources(device: ring.device, color: colorContract, label: label))
+        try self.init(ring: ring, colorContract: colorContract, resources: ImageResources(device: ring.device, color: colorContract, label: label), origin: nil)
         observeSystemPressure()
     }
 
@@ -106,6 +155,17 @@ public final class ImagingQueue: MemoryPressureResponder {
     public var commandQueue: any MTLCommandQueue { resources.queue }
     public var ciContext: CIContext { resources.context }
 
+    package var renderer: Renderer {
+        get throws(RenderingError) {
+            switch origin {
+            case let origin?: origin
+            case nil: try Renderer.shared(for: device)
+            }
+        }
+    }
+
+    public func applyMemoryPressure(_ level: MemoryPressure) { resources.release([ring], under: level) }
+
     // --- [RENDERING]
 
     public func render(
@@ -115,10 +175,12 @@ public final class ImagingQueue: MemoryPressureResponder {
         _ = try await producer?.completion()
         try await ring.waitForEvents(gpuWaits)
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
-        try await ciContext.render(output, to: destinationTexture, bounds: bounds, on: commandQueue) { destination throws(RenderingError) in
-            try colorContract.configureDestination(destination, for: role, dithered: dithered)
-        }
+        try await render(output, to: destinationTexture, bounds: bounds) { destination throws(RenderingError) in try colorContract.configureDestination(destination, for: role, dithered: dithered) }
     }
+
+    package func render(
+        _ image: CIImage, to texture: any MTLTexture, bounds: CGRect?, configure: (CIRenderDestination) throws(RenderingError) -> Void
+    ) async throws(RenderingError) { try await resources.render(image, to: texture, bounds: bounds, configure: configure) }
 
     public func toneMappedForDisplay(_ image: CIImage, displayHeadroom: Float? = nil, preferredDynamicRange: CIDynamicRangeOption? = nil) async throws(RenderingError) -> CIImage {
         let headroom = displayHeadroom ?? colorContract.dynamicRange.effectiveHeadroom
@@ -127,42 +189,37 @@ public final class ImagingQueue: MemoryPressureResponder {
         let measured: CIImage? =
             switch (image.contentHeadroom, image.contentAverageLightLevel) {
             case (supported, let mean) where mean > 0 && mean.isFinite: image
-            default: try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [ciContext] in ciContext.calculateHDRStats(for: image) }
+            default: try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { [ciContext] in ciContext.calculateHDRStats(for: image) }
             }
         let filter = CIFilter.systemToneMap()
-        filter.inputImage =
-            switch measured {
-            case let source?: source
-            case nil: throw RenderingError.unmet(.region)
-            }
+        filter.inputImage = try RenderingError.require(measured, or: .unmet(.region))
         filter.displayHeadroom = headroom
         filter.preferredDynamicRange = preferredDynamicRange ?? (colorContract.dynamicRange.isExtended ? .high : .standard)
-        return switch filter.outputImage {
-        case let mapped?: mapped
-        case nil: throw RenderingError.renderFailed(nil)
-        }
+        return try RenderingError.require(filter.outputImage, or: .renderFailed(nil))
     }
 
     public func createCGImage(
         from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working, highlights: HighlightMapping? = nil, within memory: PixelBudget = .memory
+    ) async throws(RenderingError) -> CGImage { try await createCGImage(from: image, bounds: bounds, role: role, highlights: highlights, within: memory, holding: nil) }
+
+    func createCGImage(
+        from image: CIImage, bounds: CGRect?, role: ColorRole = .working, highlights: HighlightMapping? = nil, within memory: PixelBudget, holding held: Reservation?
     ) async throws(RenderingError) -> CGImage {
         let extent = try (bounds ?? image.extent).finitePixelExtent()
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
         switch role {
         case .mask:
-            let samples = try await ciContext.samples(UInt8.self, of: output, in: extent.integral, format: colorContract.ciFormat(for: role), within: memory) {
+            let samples = try await ciContext.samples(UInt8.self, of: output, in: extent.integral, format: colorContract.ciFormat(for: role), within: memory, holding: held) {
                 [colorContract] destination throws(RenderingError) in try colorContract.configureDestination(destination, for: role)
             }
-            return switch BitmapLayout(.byte, isGray: true, isOpaque: true).image(of: Data(samples), width: extent.width, height: extent.height, in: CGColorSpaceCreateDeviceGray()) {
-            case let image?: image
-            case nil: throw .renderFailed(nil)
-            }
+            let mask = BitmapLayout(.byte, isGray: true, isOpaque: true).image(of: Data(samples), width: extent.width, height: extent.height, in: CGColorSpaceCreateDeviceGray())
+            return try RenderingError.require(mask, or: .renderFailed(nil))
         case .working, .drawable:
             let space = try colorContract.colorSpace(for: role)
             let format = colorContract.ciFormat(for: role)
             let bitmapFormat = format == .RGB10 ? CIFormat.RGBA16 : format
             let hdr = colorContract.dynamicRange.isExtended || (role == .working && image.contentHeadroom > 1)
-            return try await ciContext.cgImage(of: output, in: extent.integral, format: bitmapFormat, colorSpace: space, calculatesHDRStats: hdr, within: memory)
+            return try await ciContext.cgImage(of: output, in: extent.integral, format: bitmapFormat, colorSpace: space, calculatesHDRStats: hdr, within: memory, holding: held)
         }
     }
 
@@ -177,25 +234,58 @@ public final class ImagingQueue: MemoryPressureResponder {
         return try picture(rendered: texture, role: role)
     }
 
-    public func pyramid(of revision: RasterRevision, levels: Int = .max) async throws(RenderingError) -> [any MTLTexture] {
+    public func pyramid(of revision: RasterRevision, levels: Int = .max, reducing reduction: imaging_pyramid_reduction = .mean) async throws(RenderingError) -> MipPyramid {
         try RenderingError.require(levels > 0, .parameters)
-        let largest = try await picture(of: revision).texture
-        let (width, height) = (largest.width, largest.height)
-        var textures = [largest]
-        try await (1..<min(levels, MipPyramid.levelCount(width: width, height: height))).async.forEach { level async throws(RenderingError) in
-            let larger = textures[level - 1]
-            let texture = try makeTexture(width: max(1, width >> level), height: max(1, height >> level), role: .working)
-            let filter = CIFilter.lanczosScaleTransform()
-            filter.inputImage = try picture(rendered: larger).image().clampedToExtent()
-            filter.scale = Float(texture.height) / Float(larger.height)
-            filter.aspectRatio = Float(texture.width) / Float(larger.width) / filter.scale
-            switch filter.outputImage {
-            case let scaled?: try await render(scaled, to: texture, bounds: CGRect(x: 0, y: 0, width: texture.width, height: texture.height))
-            case nil: throw .renderFailed(nil)
+        let (image, width, height) = try revision.image().fitted(longestSide: .max)
+        let pyramid = try MipPyramid(width: width, height: height, pixelFormat: colorContract.pixelFormat(for: .working), levels: levels, on: device)
+        try await render(image, to: pyramid.texture)
+        try await reduce(pyramid, by: reduction)
+        return pyramid
+    }
+
+    private func reduce(_ pyramid: MipPyramid, by reduction: imaging_pyramid_reduction = .mean) async throws(RenderingError) {
+        let reductions = try pyramid.reductions(by: reduction)
+        _ = try await reductions.isEmpty ? nil : renderer.submit(reductions, on: ring, label: "Imaging.Pyramid").completion()
+    }
+
+    package func texture(of picture: FieldPicture, isMipmapped: Bool = true) async throws(RenderingError) -> any MTLTexture {
+        let (revision, name): (RasterRevision, String) =
+            switch picture.source {
+            case .file(let url): (try await ImageSource.file(url).revision(at: picture.page, holds: picture.holds), url.lastPathComponent)
+            case .image(let drawn): (RasterRevision(drawn, holds: picture.holds), "The image")
+            case .content, .made, .texture: throw .unmet(.requiredInput)
             }
-            textures.append(texture)
+        let (layout, isColor) = (revision.layout, picture.holds == .color)
+        let image = revision.image(in: picture.region)
+        let bounds = try image.extent.finitePixelExtent()
+        let isEncoded = isColor && layout.depth == .byte && revision.colorSpace == PixelColorSpace.sRGB.cgColorSpace
+        let isSingle = !isColor && layout.isGray && layout.isOpaque
+        let format: MTLPixelFormat = isEncoded ? .rgba8Unorm : isColor ? .rgba16Float : layout.metalFormat
+        let space: PixelColorSpace? = isEncoded ? .sRGB : isColor ? .extendedLinearSRGB : nil
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: bounds.width, height: bounds.height, mipmapped: isMipmapped && format.canFilter(on: device))
+        (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite, .renderTarget], .private)
+        try admit(descriptor, holding: name)
+        let texture = try device.texture(descriptor, label: name)
+        try await render(isColor && layout.depth == .float ? image.heldToHalf : image, to: texture, bounds: bounds.integral) { destination in
+            destination.store(in: space?.cgColorSpace, alpha: isSingle ? .none : .unpremultiplied)
         }
-        return textures
+        let swizzle = isSingle ? MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .one) : texture.swizzle
+        let view = isEncoded || isSingle
+            ? texture.makeTextureView(pixelFormat: isEncoded ? .rgba8Unorm_srgb : format, textureType: .type2D, levels: 0..<texture.mipmapLevelCount, slices: 0..<1, swizzle: swizzle) : texture
+        let shown = try RenderingError.require(view, or: .unavailable(.texture(width: bounds.width, height: bounds.height)))
+        try await reduce(MipPyramid(isEncoded ? shown : texture))
+        return shown
+    }
+
+    private func admit(_ descriptor: MTLTextureDescriptor, holding name: String) throws(RenderingError) {
+        let extent = device.maximumTexture2DExtent
+        try RenderingError.require(
+            max(descriptor.width, descriptor.height) <= extent, .outside(1...Double(extent)),
+            stating: "\(name) is \(descriptor.width) by \(descriptor.height) pixels, and this GPU takes \(extent) a side")
+        let (bytes, room) = (device.heapTextureSizeAndAlign(descriptor: descriptor).size, PixelBudget.memory.bytes)
+        try RenderingError.require(
+            bytes <= room, .outside(0...Double(room)),
+            stating: "\(name) takes \(bytes.formatted(.byteCount(style: .memory))) on the GPU, and a picture gets up to \(room.formatted(.byteCount(style: .memory))) here")
     }
 
     // --- [TEXTURES]
@@ -212,36 +302,21 @@ public final class ImagingQueue: MemoryPressureResponder {
         try RenderingError.require((0..<max(planes, 1)).contains(planeIndex), .parameters)
         let (width, height) = planes > 0 ? (IOSurfaceGetWidthOfPlane(surface, planeIndex), IOSurfaceGetHeightOfPlane(surface, planeIndex)) : (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface))
         let fourCC = IOSurfaceGetPixelFormat(surface)
-        let format =
-            switch pixelFormat ?? metalFormat(for: fourCC, plane: planeIndex) {
-            case let format?: format
-            case nil: throw RenderingError.refused(.init(.unsupported, stating: "No texture reads plane \(planeIndex) of the pixel format \(fourCC)"))
-            }
+        let format = try RenderingError.require(
+            pixelFormat ?? metalFormat(for: fourCC, plane: planeIndex), or: .refused(.init(.unsupported, stating: "No texture reads plane \(planeIndex) of the pixel format \(fourCC)")))
         return try device.texture(width: width, height: height, format: format, storage: .shared, usage: usage, over: (surface, planeIndex))
     }
 
     public func makeTexture(
         from pixelBuffer: CVPixelBuffer, pixelFormat: MTLPixelFormat? = nil, planeIndex: Int = 0, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
     ) throws(RenderingError) -> (texture: any MTLTexture, buffer: CVPixelBuffer) {
-        switch unsafe CVPixelBufferGetIOSurface(pixelBuffer)?.takeUnretainedValue() {
-        case let surface?: (try makeTexture(from: surface, pixelFormat: pixelFormat, planeIndex: planeIndex, usage: usage), pixelBuffer)
-        case nil: throw .unmet(.storageMode(.shared))
-        }
+        let surface = try RenderingError.require(unsafe CVPixelBufferGetIOSurface(pixelBuffer)?.takeUnretainedValue(), or: .unmet(.storageMode(.shared)))
+        return (try makeTexture(from: surface, pixelFormat: pixelFormat, planeIndex: planeIndex, usage: usage), pixelBuffer)
     }
 
     public func picture(rendered texture: any MTLTexture, role: ColorRole = .working) throws(RenderingError) -> ImageTexture {
         let alpha: shading_color_alpha = colorContract.alphaMode(for: role) == .premultiplied ? .premultiplied : .opaque
         return ImageTexture(texture, colorSpace: try colorContract.colorSpace(for: role), orientation: .downMirrored, alpha: alpha)
-    }
-
-    // --- [MEMORY_PRESSURE]
-
-    public func applyMemoryPressure(_ level: MemoryPressure) {
-        resources.applyMemoryPressure(level)
-        switch level {
-        case .normal, .warning: ()
-        case .critical: ring.releaseIdleMemory()
-        }
     }
 }
 
@@ -255,12 +330,22 @@ extension Renderer {
         let queue = try imageContext(color: color ?? PixelContract(keeping: revision.layout))
         let (output, passes) = try await program(queue.picture(of: revision, waitingFor: producer, gpuWaits: gpuWaits), queue)
         try RenderingError.require(output.texture.device === device, .sameDevice)
-        _ = try await passes.isEmpty ? nil : run(passes, bundle: bundle)
+        _ = try await passes.isEmpty ? nil : submit(passes, on: queue.ring, bundle: bundle).completion()
         return try revision.edited { _ throws(RenderingError) in try output.image().transformed(by: CGAffineTransform(translationX: revision.bounds.minX, y: revision.bounds.minY)) }
     }
 
     public func imageContext(color: PixelContract = .sdr) throws(RenderingError) -> ImagingQueue {
-        ImagingQueue(ring: offscreen, colorContract: color, resources: try .shared(for: device, color: color))
+        try ImagingQueue(ring: offscreenRing(), colorContract: color, of: self)
+    }
+}
+
+extension CIImage {
+    fileprivate var heldToHalf: CIImage {
+        let (most, filter) = (CGFloat(Float16.greatestFiniteMagnitude), CIFilter.colorClamp())
+        filter.inputImage = self
+        filter.minComponents = CIVector(x: -most, y: -most, z: -most, w: 0)
+        filter.maxComponents = CIVector(x: most, y: most, z: most, w: 1)
+        return filter.outputImage ?? self
     }
 }
 

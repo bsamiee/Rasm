@@ -33,9 +33,11 @@ const skillResource = Server.useSync(({ uri }) =>
 
 - Use \`view\` for a canvas, viewport or image, as \`inspect\` lists no control inside it
 - Pass the \`image\` of a result as \`space\` with a point \`[x, y]\` in pixels of that image: \`pointer\` of \`act\`, \`at\` of \`inspect\`, or a rectangle in \`of\` of \`view\`
-- Points without \`space\` count in the last image of a whole window, so pixels of a rectangle or an element need the \`image\`. \`space: "screen"\` takes points of the screen
+- Without \`space\`, points use the latest whole window image or, if none exists, its latest crop. Choose a specific crop with its \`image\`. Use \`space: "screen"\` for desktop points
 - Set \`button: "none"\` to hover, and \`path\` to drag
-- Images expire once their window moves, resizes or closes. Call \`view\` again and take the point from its image
+- Images expire when any contributing window moves, resizes or closes. If the latest capture lacks current bounds, call \`view\` again before using pixels
+- Use \`{ _tag: "window", id: 7 }\` in \`view.of\`, \`view.in\` or \`act.in\` to choose window 7 when a control has the same number
+- A document view borrows each process only for that call. After its last watch ends, select the process and take a new image before using pixels
 - \`observe: ["pixels"]\` reports whether a stroke changed the drawing
 - \`recordingGaps\` identifies the step indexes without frames. A gap alone says nothing about whether the step ran
 

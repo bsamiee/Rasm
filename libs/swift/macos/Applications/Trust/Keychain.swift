@@ -1,3 +1,5 @@
+internal import Concurrency
+internal import Encoding
 public import Foundation
 public import LocalAuthentication
 public import Security
@@ -10,12 +12,7 @@ public enum Keychain: Equatable, Sendable {
             case whenUnlocked
             case afterFirstUnlock
 
-            var attribute: CFString {
-                switch self {
-                case .whenUnlocked: kSecAttrAccessibleWhenUnlocked
-                case .afterFirstUnlock: kSecAttrAccessibleAfterFirstUnlock
-                }
-            }
+            var attribute: CFString { (self == .whenUnlocked ? Accessibility.whenUnlocked : .afterFirstUnlock).attribute }
         }
 
         case whenUnlocked
@@ -35,10 +32,7 @@ public enum Keychain: Equatable, Sendable {
         }
 
         public func accessControl(_ flags: SecAccessControlCreateFlags = .userPresence) throws(ApplicationError) -> SecAccessControl {
-            switch try obtain({ unsafe SecAccessControlCreateWithFlags(nil, attribute, flags, $0) }) {
-            case let control?: control
-            case nil: throw .init(security: errSecParam)
-            }
+            try ApplicationError.require(obtain { unsafe SecAccessControlCreateWithFlags(nil, attribute, flags, $0) }, or: .init(security: errSecParam))
         }
     }
 
@@ -79,6 +73,24 @@ public enum Keychain: Equatable, Sendable {
         }
     }
 
+    public actor Authentication {
+        private let context: LAContext
+
+        public init(_ context: sending LAContext) { self.context = context }
+
+        private func perform<Value: Sendable>(_ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
+            try ApplicationError.checkCancellation()
+            return try call(context)
+        }
+
+        static func asking<Value: Sendable>(_ owner: Authentication?, _ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) async throws(ApplicationError) -> Value {
+            switch owner {
+            case let owner?: try await withTaskExecutorPreference(blockingCalls) { () async throws(ApplicationError) in try await owner.perform(call) }
+            case nil: try await blocking { () throws(ApplicationError) in try call(nil) }
+            }
+        }
+    }
+
     case dataProtection(accessGroup: String? = nil, accessibility: Accessibility = .afterFirstUnlock, authorization: SecAccessControlCreateFlags = [])
     case synchronized(accessGroup: String? = nil, accessibility: Accessibility.Synchronized = .afterFirstUnlock)
     case fileBased
@@ -88,19 +100,21 @@ extension Keychain {
 
     // --- [ITEMS]
 
-    public func read(_ account: String, in scope: Scope, context: LAContext? = nil) async throws(ApplicationError) -> Data? {
-        try await asking(context) { context throws(ApplicationError) in try matching(query(scope, account: account, context: context), [kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) }
+    public func read(_ account: String, in scope: Scope, context: Authentication? = nil) async throws(ApplicationError) -> Data? {
+        try await Authentication.asking(context) { context throws(ApplicationError) in
+            try matching(query(scope, account: account, context: context), [kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne])
+        }
     }
 
-    public func accounts(in scope: Scope, context: LAContext? = nil) async throws(ApplicationError) -> [String] {
-        try await asking(context) { context throws(ApplicationError) in
+    public func accounts(in scope: Scope, context: Authentication? = nil) async throws(ApplicationError) -> [String] {
+        try await Authentication.asking(context) { context throws(ApplicationError) in
             let items: [[String: Any]]? = try matching(query(scope, context: context), [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll])
             return Set((items ?? []).compactMap { item in item[kSecAttrAccount as String] as? String }).sorted()
         }
     }
 
-    @discardableResult public func save(_ secret: Data, for account: String, in scope: Scope, context: LAContext? = nil) async throws(ApplicationError) -> Bool {
-        try await asking(context) { context throws(ApplicationError) in
+    @discardableResult public func save(_ secret: Data, for account: String, in scope: Scope, context: Authentication? = nil) async throws(ApplicationError) -> Bool {
+        try await Authentication.asking(context) { context throws(ApplicationError) in
             let match = query(scope, account: account, context: context)
             let changes = try protection().merging([kSecValueData: secret]) { _, value in value }
             let item = match.merging(changes) { _, value in value }
@@ -108,19 +122,12 @@ extension Keychain {
         }
     }
 
-    @discardableResult public func delete(_ account: String, in scope: Scope, context: LAContext? = nil) async throws(ApplicationError) -> Bool {
-        try await asking(context) { context throws(ApplicationError) in
-            switch SecItemDelete(query(scope, account: account, context: context) as CFDictionary) {
-            case errSecSuccess: true
-            case errSecItemNotFound: false
-            case let status: throw .init(security: status)
-            }
+    @discardableResult public func delete(_ account: String, in scope: Scope, context: Authentication? = nil) async throws(ApplicationError) -> Bool {
+        try await Authentication.asking(context) { context throws(ApplicationError) in
+            let status = SecItemDelete(query(scope, account: account, context: context) as CFDictionary)
+            try ApplicationError.require(status == errSecSuccess || status == errSecItemNotFound, .init(security: status))
+            return status == errSecSuccess
         }
-    }
-
-    private func asking<Value: Sendable>(_ context: LAContext?, _ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) async throws(ApplicationError) -> Value {
-        nonisolated(unsafe) let context = context
-        return try await blocking { () throws(ApplicationError) in try unsafe call(context) }
     }
 
     static func stored(add: () -> OSStatus, update: () -> OSStatus) throws(ApplicationError) -> Bool {
@@ -133,14 +140,16 @@ extension Keychain {
                 }
             case let added: (added, false)
             }
-        return switch status {
-        case errSecSuccess: replaced
-        case let failure: throw .init(security: failure)
-        }
+        try ApplicationError.require(status == errSecSuccess, .init(security: status))
+        return replaced
     }
 
     private func matching<Value>(_ query: [CFString: Any], _ request: [CFString: Any]) throws(ApplicationError) -> Value? {
-        switch copied({ (result: UnsafeMutablePointer<CFTypeRef?>) in unsafe SecItemCopyMatching(query.merging(request) { _, value in value } as CFDictionary, result) }) {
+        try Self.matched(copied { unsafe SecItemCopyMatching(query.merging(request) { _, value in value } as CFDictionary, $0) })
+    }
+
+    static func matched<Value>(_ answer: (result: OSStatus, value: CFTypeRef?)) throws(ApplicationError) -> Value? {
+        switch answer {
         case (errSecSuccess, let value as Value): value
         case (errSecSuccess, _): throw .invalidData
         case (errSecItemNotFound, _): nil
@@ -168,15 +177,5 @@ extension Keychain {
         case .synchronized(_, let accessibility): [kSecAttrAccessible: accessibility.attribute]
         case .fileBased: [:]
         }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LAContext {
-    public static var nonInteractive: LAContext {
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        return context
     }
 }

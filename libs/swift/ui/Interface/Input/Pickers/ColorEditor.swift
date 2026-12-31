@@ -33,29 +33,50 @@ public import SwiftUI
     public var backdrop: PerceptualColor? = nil
     public var contrast: Contrast = .init(wcag21: Contrast.text.wcag21)
 
-    func admitted(_ color: PerceptualColor, in gamut: Gamut) -> PerceptualColor { (supportsOpacity ? color : color.withAlpha(1)).gamutMapped(to: gamut) }
+    func admitted(_ color: PerceptualColor, in gamut: Gamut) -> PerceptualColor {
+        let color = supportsOpacity ? color : color.withAlpha(1)
+        return gamuts.isEmpty ? color : color.gamutMapped(to: gamut)
+    }
 }
 
 public struct ColorEditor: View {
-    private let title: Text
-    private let color: @MainActor (ResolvedAppearance) -> Binding<PerceptualColor>
-    private let options: ColorOptions
-    private let onEditingChanged: (Bool) -> Void
-
-    @Environment(\.theme) private var theme
-    @Environment(\.resolvedAppearance) private var appearance
-
-    public init(_ title: LocalizedStringResource, color: Binding<PerceptualColor>, options: ColorOptions = .init(), onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
-        (self.title, self.color, self.options, self.onEditingChanged) = (Text(title), { _ in color }, options, onEditingChanged)
+    private enum Source {
+        case color(Edited<PerceptualColor>)
+        case selection(Edited<SwiftUI.Color>)
     }
 
-    public init(_ title: LocalizedStringResource, selection: Binding<SwiftUI.Color>, options: ColorOptions = .init(), onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
-        (self.title, self.color, self.options, self.onEditingChanged) = (Text(title), selection.perceptual, options, onEditingChanged)
+    private let title: Text
+    private let source: Source
+    private let options: ColorOptions
+
+    @Environment(\.theme) private var theme
+
+    public init(_ title: LocalizedStringResource, color: some EditSource<PerceptualColor>, options: ColorOptions = .init()) {
+        (self.title, source, self.options) = (Text(title), .color(Edited(color)), options)
+    }
+
+    public init(_ title: LocalizedStringResource, selection: some EditSource<SwiftUI.Color>, options: ColorOptions = .init()) {
+        (self.title, source, self.options) = (Text(title), .selection(Edited(selection)), options)
     }
 
     public var body: some View {
-        ColorPanel(title: title, color: Edited(color(appearance), onEditingChanged: onEditingChanged), options: options).padding(theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.card))
+        Group {
+            switch source {
+            case .color(let color): ColorPanel(title: title, color: color, options: options)
+            case .selection(let selection): SelectionPanel(title: title, selection: selection, options: options)
+            }
+        }.padding(theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.card))
     }
+}
+
+private struct SelectionPanel: View {
+    let title: Text
+    @Edited var selection: SwiftUI.Color
+    let options: ColorOptions
+
+    @Environment(\.self) private var environment
+
+    var body: some View { ColorPanel(title: title, color: Edited($selection.perceptual(in: environment)), options: options) }
 }
 
 public struct ColorField: View {
@@ -64,26 +85,33 @@ public struct ColorField: View {
     private let options: ColorOptions
 
     @Environment(\.theme) private var theme
+    @State private var opening: EditSession<PerceptualColor>?
 
-    public init(_ title: LocalizedStringResource, color: Binding<PerceptualColor>, options: ColorOptions = .init(), onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
-        (self.title, _color, self.options) = (title, Edited(color, onEditingChanged: onEditingChanged), options)
-    }
+    public init(_ title: LocalizedStringResource, color: some EditSource<PerceptualColor>, options: ColorOptions = .init()) { (self.title, _color, self.options) = (title, Edited(color), options) }
 
     public var body: some View {
-        let presented = Binding(get: { $color.isActive }, set: { visible in (visible ? nil : $color)?.end() })
-        return LabeledContent {
+        let isShown = Binding<Bool>(get: { opening?.isActive == true }, set: { isShown in (isShown ? nil : close)?(false) })
+        LabeledContent {
             HStack(spacing: theme.spacing.xs) {
                 HexField(color: $color.binding, options: options, gamut: options.gamuts.first ?? .displayP3)
-                Button(action: $color.begin) { ColorChip(color: color).frame(width: theme.colorEditor.swatchSize, height: theme.colorEditor.swatchSize) }.buttonStyle(.plain).accessibilityLabel(
-                    Text("Edit \(Text(title))", bundle: .module)
-                ).popover(isPresented: presented) {
-                    let preview = Binding(get: { color }, set: { @MainActor value, transaction in withTransaction(transaction) { $color.write(value) } })
-                    ColorPanel(title: Text(title), color: Edited(preview), options: options).undoable(nil).padding(theme.spacing.md).onExitCommand { $color.end(reverting: true) }
+                Button {
+                    opening = $color.begin()
+                } label: {
+                    ColorChip(color: color).frame(width: theme.colorEditor.swatchSize, height: theme.colorEditor.swatchSize)
+                }.buttonStyle(.plain).accessibilityLabel(Text("Edit \(Text(title))", bundle: .module)).popover(isPresented: isShown) {
+                    opening.map { hold in
+                        ColorPanel(title: Text(title), color: Edited(nestedIn: hold), options: options).padding(theme.spacing.md).onExitCommand { close(reverting: true) }
+                    }
                 }
             }
         } label: {
             Text(title)
-        }.onDisappear { $color.end() }
+        }.onDisappear { close(reverting: false) }
+    }
+
+    private func close(reverting: Bool) {
+        let closing = opening.take()
+        closing?.end(reverting: reverting)
     }
 }
 
@@ -93,8 +121,14 @@ private struct HexField: View {
     let gamut: Gamut
 
     var body: some View {
-        let selection = Binding(get: { color }, set: { next, transaction in $color.transaction(transaction).wrappedValue = options.admitted(next, in: gamut) })
-        return EditableCell(Text(.hexColor), value: selection, format: .hex).fieldFrame(.inset)
+        let format = PerceptualColor.HexFormatStyle(opacity: options.supportsOpacity ? .automatic : .never, gamut: .sRGB)
+        let selection = Binding(
+            get: { color },
+            set: { next, transaction in
+                let isChanged = format.format(next) != format.format(color)
+                (isChanged ? $color.transaction(transaction) : nil)?.wrappedValue = options.admitted(next, in: gamut)
+            })
+        return EditableCell(Text("\(Text(.hexColor)) (\(Text(format.gamut.title)))", bundle: .module), value: selection, format: format).fieldFrame(.inset)
     }
 }
 
@@ -104,15 +138,16 @@ struct ColorPanel: View {
 
         func gradient(hue: Double, in gamut: Gamut, columns: Int, rows: Int) -> MeshGradient {
             let key = (hue, gamut, columns, rows)
-            switch plane {
-            case let plane? where plane.key == key: return plane.gradient
-            default:
-                let points = product(0..<rows, 0..<columns).map { row, column in SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)) }
-                let colors = points.map { point in PerceptualColor(oklch: .init(lightness: 1 - point.y, chroma: point.x * gamut.maximumChroma, hue: hue)).gamutMapped(to: gamut).swiftUIColor }
-                let gradient = MeshGradient(width: columns, height: rows, points: points.map { SIMD2<Float>($0) }, colors: colors)
-                plane = (key, gradient)
-                return gradient
-            }
+            let held = plane.flatMap { plane in plane.key == key ? plane.gradient : nil }
+            let gradient = held ?? Self.gradient(hue: hue, in: gamut, columns: columns, rows: rows)
+            plane = (key, gradient)
+            return gradient
+        }
+
+        private static func gradient(hue: Double, in gamut: Gamut, columns: Int, rows: Int) -> MeshGradient {
+            let points = product(0..<rows, 0..<columns).map { row, column in SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)) }
+            let colors = points.map { point in PerceptualColor(oklch: .init(lightness: 1 - point.y, chroma: point.x * gamut.maximumChroma, hue: hue)).gamutMapped(to: gamut).swiftUIColor }
+            return MeshGradient(width: columns, height: rows, points: points.map { SIMD2<Float>($0) }, colors: colors)
         }
     }
 
@@ -123,11 +158,14 @@ struct ColorPanel: View {
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
     @Environment(\.resolvedAppearance) private var appearance
+    @Environment(\.self) private var environment
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var preferredGamut: Gamut?
     @State private var retainedHue: Double?
-    @State private var isSampling = false
+    @State private var request: UUID?
+    @State private var extent = CGSize.zero
     @State private var cache = Cache()
 
     private var gamut: Gamut { preferredGamut.flatMap { options.gamuts.contains($0) ? $0 : nil } ?? options.gamuts.first ?? .displayP3 }
@@ -155,17 +193,11 @@ struct ColorPanel: View {
                     }.labelsHidden().fixedSize() : nil
             }
             options.swatches.isEmpty ? nil : ColorSwatchBar(options.swatches, selection: color) { select($0.color) }
-        }.onChange(of: color.oklch.hue, initial: true) { _, hue in retainedHue = hue ?? retainedHue }.dropDestination(for: SwiftUI.Color.self) { colors, _ in receive(colors.last) }.pasteDestination(
-            for: SwiftUI.Color.self
-        ) { colors in receive(colors.last) }.onChange(of: isEnabled) { isSampling = false }.onDisappear { isSampling = false }.accessibilityElement(children: .contain).accessibilityLabel(title)
+        }.onChange(of: color.oklch.hue, initial: true) { _, hue in retainedHue = hue ?? retainedHue }.dropDestination(for: SwiftUI.Color.self) { colors, _ in receive(colors.last) }.onChange(of: color)
+        { request = nil }.onChange(of: isEnabled) { request = nil }.onDisappear { request = nil }.accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 
-    private func receive(_ color: SwiftUI.Color?) {
-        switch color {
-        case let color?: select(PerceptualColor(resolved: color.resolvedHDR(in: appearance.environmentValues)))
-        case nil: break
-        }
-    }
+    private func receive(_ color: SwiftUI.Color?) { color.map { color in select(PerceptualColor(resolved: color.resolvedHDR(in: environment))) } }
 
     // --- [HEADER]
 
@@ -182,30 +214,24 @@ struct ColorPanel: View {
                 ).modifier(Adjusting(session: point, parts: planeParts, pointer: .steps(), feedback: .ends)).accessibilityHidden(true)
             }
             Spacer(minLength: 0)
-            options.backdrop.flatMap { backdrop in color.contrast(against: backdrop).map { (ratio: $0, passes: color.meets(options.contrast, against: [backdrop])) } }.map(contrastBadge)
-            IconButton(LocalizedStringResource.sampleScreenColor, systemImage: "eyedropper") { isSampling = true }.disabled(isSampling).task(id: isSampling) {
-                let picked = isSampling ? await NSColorSampler().sample() : nil
-                switch Task.isCancelled {
-                case true: break
-                case false:
-                    receive(picked.map { SwiftUI.Color(nsColor: $0) })
-                    isSampling = false
-                }
+            options.backdrop.flatMap { backdrop in color.contrast(against: backdrop).map { ratio in contrastBadge(ratio, against: backdrop) } }
+            IconButton(LocalizedStringResource.sampleScreenColor, systemImage: "eyedropper") { request = UUID() }.disabled(request != nil).task(id: request) {
+                let attempt = request
+                let picked = attempt == nil ? nil : await NSColorSampler().sample()
+                let isCurrent = attempt != nil && attempt == request
+                request = isCurrent ? nil : request
+                (isCurrent ? receive : nil)?(picked.map { SwiftUI.Color(nsColor: $0) })
             }
         }
     }
 
-    private func contrastBadge(ratio: Double, passes: Bool) -> some View {
+    private func contrastBadge(_ ratio: Double, against backdrop: PerceptualColor) -> some View {
         let shown = Text("\(ratio, format: .number.precision(.fractionLength(2)).locale(locale)):1", bundle: .module)
-        let (symbol, role, verdict): (String, SolvedColorScheme.Role, Text) =
-            passes ? ("checkmark", .success, Text("Contrast \(shown), enough", bundle: .module)) : ("exclamationmark.triangle", .warning, Text("Contrast \(shown), too low", bundle: .module))
-        return Label {
-            shown.monospacedDigit()
-        } icon: {
-            Image(systemName: symbol)
-        }.font(theme.typography.caption).foregroundStyle(.theme(role)).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).surface(
-            .wash(.hover), in: theme.surfaceShape(.pill)
-        ).accessibilityElement(children: .ignore).accessibilityLabel(verdict)
+        let requirements = [(name: "WCAG 2.1", minimum: Contrast(wcag21: options.contrast.wcag21)), (name: "APCA", minimum: Contrast(apca: options.contrast.apca))]
+        let failed = requirements.filter { !color.meets($0.minimum, against: [backdrop]) }.map(\.name)
+        let verdict = failed.isEmpty ? Text("Contrast \(shown), enough", bundle: .module) : Text("Contrast \(shown), too low", bundle: .module)
+        return Badge(shown.monospacedDigit(), tone: failed.isEmpty ? .success : .warning, leading: { Image(systemName: failed.isEmpty ? "checkmark" : "exclamationmark.triangle") })
+            .accessibilityElement(children: .ignore).accessibilityLabel(verdict).accessibilityValue(Text(verbatim: failed.formatted(.list(type: .and).locale(locale))))
     }
 
     // --- [PLANE]
@@ -222,27 +248,29 @@ struct ColorPanel: View {
             { color in
                 let components = color.oklch
                 return SIMD2(components.chroma, components.lightness)
-            }, { point, current in options.admitted(PerceptualColor(oklch: .init(lightness: point.y, chroma: point.x, hue: current.oklch.hue ?? fallbackHue, alpha: current.alpha)), in: gamut) })
+            },
+            { point, current in
+                options.admitted(PerceptualColor(oklch: .init(lightness: point.y, chroma: point.x, hue: current.oklch.hue ?? fallbackHue, alpha: current.alpha), headroom: current.headroom), in: gamut)
+            })
     }
 
     private var plane: some View {
         let shape = theme.surfaceShape(.control)
-        let gradient = cache.gradient(hue: hue.value.x, in: gamut, columns: max(theme.colorEditor.planeColumns, 2), rows: max(theme.colorEditor.planeRows, 2))
-        let (parts, ink) = (planeParts, color.prefersLightForeground ? PerceptualColor.white : .black)
-        return GeometryReader { proxy in
-            let area = CGRect(origin: .zero, size: proxy.size)
-            let position = point.value
-            let places = zip(parts, [position.x, position.y]).map { part, value in
-                AdjustmentTrack(in: area, of: proxy.size, along: part.axis, isReversed: false, layoutDirection: layoutDirection).position(at: part.scale.fraction(of: value))
-            }
-            shape.fill(gradient).scaleEffect(x: layoutDirection == .rightToLeft ? -1 : 1).hairlineBorder(.theme(.border), in: shape).overlay {
-                Circle().fill(color.withAlpha(1).swiftUIColor).frame(width: theme.colorEditor.thumbDiameter, height: theme.colorEditor.thumbDiameter).hairlineBorder(
-                    ink.swiftUIColor, in: Circle(), widthMultiplier: theme.colorEditor.thumbBorder
-                ).shadow(radius: theme.colorEditor.thumbShadowRadius).position(x: places[0], y: places[1]).allowsHitTesting(false)
-            }.environment(\.layoutDirection, .leftToRight)
-        }.frame(height: theme.colorEditor.planeHeight).contentShape(.focusEffect, shape).modifier(Adjusting(session: point, parts: parts, pointer: .position(), feedback: .ends)).modifier(
-            AdjustingElement(session: point, parts: parts, pointer: .position())
-        ).pointerStyle(isEnabled ? .rectSelection : nil)
+        let density = { (count: Int, length: CGFloat) in min(max(count, 2), max(2, Int(length * displayScale))) }
+        let gradient = cache.gradient(hue: hue.value.x, in: gamut, columns: density(theme.colorEditor.planeColumns, extent.width), rows: density(theme.colorEditor.planeRows, extent.height))
+        let (parts, position, ink) = (planeParts, point.value, color.prefersLightForeground ? PerceptualColor.white : .black)
+        let places = zip(parts, [position.x, position.y]).map { part, value in
+            AdjustmentTrack(in: CGRect(origin: .zero, size: extent), of: extent, along: part.axis, isReversed: false, layoutDirection: layoutDirection).position(at: part.scale.fraction(of: value))
+        }
+        return shape.fill(gradient).scaleEffect(x: layoutDirection == .rightToLeft ? -1 : 1).hairlineBorder(.theme(.border), in: shape).overlay {
+            Circle().fill(color.withAlpha(1).swiftUIColor).frame(width: theme.colorEditor.thumbDiameter, height: theme.colorEditor.thumbDiameter).hairlineBorder(
+                ink.swiftUIColor, in: Circle(), widthMultiplier: theme.colorEditor.thumbBorder
+            ).shadow(radius: theme.colorEditor.thumbShadowRadius).position(x: places[0], y: places[1]).allowsHitTesting(false)
+        }.environment(\.layoutDirection, .leftToRight).onGeometryChange(for: CGSize.self, of: \.size) { size in extent = size }.frame(height: theme.colorEditor.planeHeight).contentShape(
+            .focusEffect, shape
+        ).modifier(Adjusting(session: point, parts: parts, pointer: .position(), feedback: .ends)).modifier(AdjustingElement(session: point, parts: parts, pointer: .position())).pasteDestination(
+            for: SwiftUI.Color.self
+        ) { colors in receive(colors.last) }.pointerStyle(isEnabled ? .rectSelection : nil)
     }
 
     // --- [HUE]
@@ -262,7 +290,7 @@ struct ColorPanel: View {
             { hue, current in
                 let base = ($color.origin ?? current).oklch
                 let chroma = max(base.chroma, theme.colorEditor.leastHueChroma)
-                return options.admitted(PerceptualColor(oklch: .init(lightness: base.lightness, chroma: chroma, hue: hue.x, alpha: current.alpha)), in: gamut)
+                return options.admitted(PerceptualColor(oklch: .init(lightness: base.lightness, chroma: chroma, hue: hue.x, alpha: current.alpha), headroom: current.headroom), in: gamut)
             })
     }
 }
@@ -298,11 +326,9 @@ extension AdjustableAxis {
     }
 }
 
-extension Binding<SwiftUI.Color> {
-    @MainActor fileprivate func perceptual(in appearance: ResolvedAppearance) -> Binding<PerceptualColor> {
-        Binding<PerceptualColor>(
-            get: { PerceptualColor(resolved: wrappedValue.resolvedHDR(in: appearance.environmentValues)) },
-            set: { color, transaction in self.transaction(transaction).wrappedValue = color.swiftUIColor })
+extension EditSession<SwiftUI.Color> {
+    func perceptual(in environment: EnvironmentValues) -> EditSession<PerceptualColor> {
+        map({ color in PerceptualColor(resolved: color.resolvedHDR(in: environment)) }, { color, _ in color.swiftUIColor })
     }
 }
 

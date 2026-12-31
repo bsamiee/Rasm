@@ -107,6 +107,14 @@ struct LayoutsAndFeedbackTests {
         fraction: Double, role: SolvedColorScheme.Role?
     ) { expectNoDifference(MeterOptions(thresholds: [.destructive: 0.95, .warning: 0.8]).threshold(reachedBy: fraction), role) }
 
+    @Test(arguments: [(0.6, .warning), (0.8, .destructive)] as [(Double, SolvedColorScheme.Role)]) func ofTwoThresholdsAtOnePlaceTheFirstCountsUntilAHigherOneIsReached(
+        fraction: Double, role: SolvedColorScheme.Role
+    ) {
+        var options = MeterOptions()
+        options.thresholds = [(key: .warning, value: 0.6), (key: .destructive, value: 0.6), (key: .destructive, value: 0.8)]
+        expectNoDifference(options.threshold(reachedBy: fraction), role)
+    }
+
     @Test func aFinishedMarqueeStartsAgainWhenAskedAndRestsWhenThePointerLeaves() {
         func run(_ repeats: Int) -> MarqueeLaps.Run { .init(distance: 120, travelTime: .seconds(4), pause: .seconds(1), returns: false, repeats: repeats) }
         var laps = MarqueeLaps()
@@ -120,7 +128,8 @@ struct LayoutsAndFeedbackTests {
     }
 
     @Test(
-        arguments: [([25, 50], 100, 0.75, [50, 150]), ([60, 80], 100, 1, [86, 200]), ([25, 50], nil, 1, [67, 200]), ([.nan, -5, .infinity, 10], 0, 0, [0, 0, 0, 0]), ([], 100, 0, [])]
+        arguments: [([25, 50], 100, 0.75, [50, 150]), ([60, 80], 100, 1, [86, 200]), ([25, 50], nil, 1, [67, 200]), ([.nan, -5, .infinity, 10], 0, 0, [0, 0, 0, 0]), ([], 100, 0, []),
+            ([.greatestFiniteMagnitude, .greatestFiniteMagnitude], .greatestFiniteMagnitude, 1, [100, 200])]
             as [([Double], Double?, Double, [CGFloat])]) func segmentsShareTheFilledPixelsOfAMeter(values: [Double], capacity: Double?, fill: Double, boundaries: [CGFloat])
     {
         let reading = MeterReading(values: values, capacity: capacity)

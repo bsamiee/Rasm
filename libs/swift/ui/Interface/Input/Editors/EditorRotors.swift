@@ -33,12 +33,11 @@ struct EditorLandmark: Hashable, Sendable {
 }
 
 @MainActor final class EditorRotors: NSObject, NSAccessibilityCustomRotorItemSearchDelegate {
-    weak var textView: NSTextView?
-    var landmarks: (@MainActor (EditorLandmark.Kind) -> [EditorLandmark])?
+    weak var controller: EditorTextController?
     private lazy var rotors = EditorLandmark.Kind.allCases.map { kind in (kind: kind, rotor: NSAccessibilityCustomRotor(rotorType: kind == .headings ? .heading : .custom, itemSearchDelegate: self)) }
 
     func offered(in locale: Locale) -> [NSAccessibilityCustomRotor] {
-        rotors.filter { landmarks?($0.kind).isEmpty == false }.map { kind, rotor in
+        rotors.filter { kind, _ in controller?.landmarks(kind).isEmpty == false }.map { kind, rotor in
             rotor.label = kind.label.resolved(in: locale)
             return rotor
         }
@@ -46,8 +45,8 @@ struct EditorLandmark: Hashable, Sendable {
 
     func rotor(_ rotor: NSAccessibilityCustomRotor, resultFor parameters: NSAccessibilityCustomRotor.SearchParameters) -> NSAccessibilityCustomRotor.ItemResult? {
         let kind = rotors.first { entry in entry.rotor === rotor }?.kind
-        let current = parameters.currentItem
-        let found = kind.flatMap { kind in landmarks?(kind) }?.next(
+        let (textView, current) = (controller?.textView, parameters.currentItem)
+        let found = kind.flatMap { kind in controller?.landmarks(kind) }.map { landmarks in Array(landmarks) }?.next(
             after: current?.targetRange.location, length: current?.targetRange.length, label: current?.customLabel, forward: parameters.searchDirection == .next, naming: parameters.filterString
         ) { landmark in landmark.label ?? textView?.accessibilityString(for: landmark.range) ?? "" }
         return found.flatMap { landmark in
@@ -69,11 +68,8 @@ extension [EditorLandmark] {
         let offset = location ?? NSNotFound
         let current = length.flatMap { stops.firstIndex(of: Element(range: NSRange(location: offset, length: $0), label: label)) }
         func matches(_ stop: Element) -> Bool { filter.isEmpty || text(stop).localizedStandardContains(filter) }
-        let boundary =
-            switch forward {
-            case true: current.map(stops.index(after:)) ?? stops.partitioningIndex { offset == NSNotFound || $0.range.location > offset }
-            case false: current ?? stops.partitioningIndex { $0.range.location >= offset }
-            }
+        let place = stops.partitioningIndex { stop in forward ? offset == NSNotFound || stop.range.location > offset : stop.range.location >= offset }
+        let boundary = current.map { index in forward ? index + 1 : index } ?? place
         return forward ? stops[boundary...].first(where: matches) : stops[..<boundary].last(where: matches)
     }
 }

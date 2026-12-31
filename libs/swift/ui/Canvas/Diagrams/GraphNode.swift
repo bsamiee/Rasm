@@ -104,11 +104,8 @@ public struct GraphNode<ContextMenuContent: View>: View {
             HStack(spacing: theme.spacing.xs) {
                 symbol.map { Glyph($0, size: glyphSize).accessibilityHidden(true) }
                 title.font(theme.typography.caption.weight(.semibold)).lineLimit(1).helpWhenTruncated(title)
-                switch badge {
-                case let badge?:
-                    Spacer(minLength: theme.spacing.xs)
-                    badge.font(theme.typography.caption2.monospacedDigit()).foregroundStyle(secondaryInk)
-                case nil: EmptyView()
+                badge.map { badge in
+                    badge.font(theme.typography.caption2.monospacedDigit()).foregroundStyle(secondaryInk).frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, theme.spacing.xs)
                 }
             }
             detail.map { text in text.font(theme.typography.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle).helpWhenTruncated(text) }

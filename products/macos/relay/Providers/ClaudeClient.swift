@@ -66,7 +66,6 @@ private nonisolated struct ClaudeStreamMessage: Decodable, Sendable {
 
 actor ClaudeClient: ProviderClient {
     nonisolated static let provider: Provider = .claude
-    private static let output = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
     private static let usageRequest: String = #"{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage","skip_behaviors":true}}"# + "\n"
 
     var remembered: ClaudeCredential?
@@ -89,7 +88,7 @@ actor ClaudeClient: ProviderClient {
     private nonisolated func credentials(in store: LoginStore, under accounts: URL? = nil) -> ClaudeCredentialStore {
         switch store {
         case .active: active
-        case .saved(let id): ClaudeCredentialStore(home: locations.home, environment: ["CLAUDE_CONFIG_DIR": locations.claudeDirectory(id, under: accounts).filePath.string], username: username)
+        case .saved(let id): ClaudeCredentialStore(home: locations.home, environment: ["CLAUDE_CONFIG_DIR": FilePath(locations.claudeDirectory(id, under: accounts).path(percentEncoded: false)).string], username: username)
         }
     }
 
@@ -264,12 +263,7 @@ actor ClaudeClient: ProviderClient {
         }
     }
 
-    func endLogin(of account: Account, in store: LoginStore) async throws(AccountError) {
-        switch try await read(store).hasLoginToRemove(of: account, in: store) {
-        case true: try await run(["auth", "logout"], in: store, within: .seconds(60), output: .discarded)
-        case false: break
-        }
-    }
+    func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) { try await run(["auth", "logout"], in: store, within: .seconds(60), output: .discarded) }
 
     // --- [USAGE]
 
@@ -291,7 +285,7 @@ actor ClaudeClient: ProviderClient {
             case let current? where current.isSameAccount(as: account.identity): return (held.identity, usage)
             case .some, nil: throw AccountError.activeAccountChanged(.claude)
             }
-        } catch where !error.isCancellation {
+        } catch where !error.isCancellation && !Task.isCancelled {
             switch await Result(catching: { () async throws(AccountError) in try await stored(in: store).login(of: account, in: store) }) {
             case .failure(let ended) where ended.signIn != nil || ended.cause.is(\.activeAccountChanged): throw ended
             case .success, .failure: throw error
@@ -321,10 +315,11 @@ actor ClaudeClient: ProviderClient {
                 ["-p", "--safe-mode", "--setting-sources", "", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"], in: store, within: limit,
                 output: .data(limit: Configuration.outputByteLimit), input: .string(Self.usageRequest))
         }
+        try AccountError.checkCancellation()
         let output =
             token?.refreshesSoon == false ? try await printed(within: .seconds(60)) : try await withTaskCancellationShield { () async throws(AccountError) in try await printed(within: .seconds(180)) }
         let reports = try output.split(separator: UInt8(ascii: "\n")).map { line throws(AccountError) in
-            try AccountError.catching { try Self.output.decode(ClaudeStreamMessage.self, from: line).response?.response }
+            try AccountError.catching { try JSONDecoder.snakeCase.decode(ClaudeStreamMessage.self, from: line).response?.response }
         }
         switch reports.firstNonNil(\.self) {
         case let report?: return report
@@ -336,7 +331,7 @@ actor ClaudeClient: ProviderClient {
         _ arguments: Arguments, in store: LoginStore, within timeout: Duration, output: Output, input: some InputProtocol = .none
     ) async throws(AccountError) -> Output.OutputType {
         let credentials = credentials(in: store)
-        try credentials.directory.createDirectory()
+        try AccountError.catching { try credentials.directory.createDirectory() }
         return try await tool.run(arguments, credentials.variables, within: timeout, output: output, input: input)
     }
 }

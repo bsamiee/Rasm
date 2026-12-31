@@ -57,7 +57,7 @@
         <_BindingFunction Include="Round" Declaration="roundevenf" />
         <_BindingFunction Include="ScaleB" Declaration="ldexpf" />
         <_BindingFunction Include="Truncate" Declaration="truncf" />
-        <_BindingBody Include="--with-using=%2a=System.Runtime.Intrinsics;--remap=packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
+        <_BindingBody Include="--with-using=%2a=System.Runtime.Intrinsics;--remap=packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;--remap=__builtin_remainder=double.Ieee754Remainder;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue(`LibraryScope`, `System`))' != ''">

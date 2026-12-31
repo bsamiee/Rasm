@@ -24,18 +24,19 @@ public struct ImageColorStep: Sendable {
         _ code: imaging_color_step_code, _ record: Record, rows: RecordRows = RecordRows(), reading held: [(PartialKeyPath<Record>, (any MTLTexture)?)] = [], in space: imaging_working_space = .stored
     ) {
         let head = MemoryLayout<imaging_color_step>.stride
-        self.init(
-            ColorStep(code, in: space, AuthoredRecord(record).followed(by: rows)),
-            reading: held.compactMap { member, texture in texture.map { texture in (offset: head + MemoryLayout<Record>.place(of: member), texture: texture) } })
+        let given = held.compactMap { member, texture in texture.map { texture in (place: MemoryLayout<Record>.place(of: member), texture: texture) } }
+        let reads = given.compactMap { read -> (offset: Int, texture: any MTLTexture)? in read.place.map { place in (head + place, read.texture) } }
+        let lost = reads.count == given.count ? [] : [RenderingError.Refusal(.unfit, at: code.function, stating: "A picture is bound to a member this record does not store")]
+        self.init(ColorStep(code, in: space, AuthoredRecord(record).followed(by: rows)), reading: reads, refusing: lost)
     }
 
-    public init(_ step: ColorStep) { self.init(step, reading: []) }
+    public init(_ step: ColorStep) { self.init(step, reading: [], refusing: []) }
 
-    private init(_ step: ColorStep, reading: [(offset: Int, texture: any MTLTexture)]) {
+    private init(_ step: ColorStep, reading: [(offset: Int, texture: any MTLTexture)], refusing lost: [RenderingError.Refusal]) {
         let record = step.authored
         let follows = !record.members.isEmpty
         let refused = follows ? [RenderingError.Refusal(.unfit, at: step.code.function, stating: "The step follows a field, which an effect reads and a program over a texture does not")] : []
-        (reads, refusals) = (reading, record.refusals + refused)
+        (reads, refusals) = (reading, record.refusals + refused + lost)
         bytes = record.bytes + Data(count: RecordArena.aligned(record.bytes.count) - record.bytes.count)
     }
 
@@ -52,6 +53,8 @@ public struct ImageColorProgram: Sendable {
     private let alpha: (given: shading_color_alpha, taken: shading_color_alpha)
 
     public init(_ steps: [ImageColorStep], alpha: shading_color_alpha = .premultiplied, outputAlpha: shading_color_alpha? = nil) throws(RenderingError) {
+        let most = Int(imaging_color_program_limit.steps.rawValue)
+        try RenderingError.require(steps.count <= most, .capacity(steps.count, limit: most))
         try RenderingError.require(none: steps.flatMap(\.refusals))
         let starts = steps.reductions(0) { start, step in start + step.bytes.count }
         let placed = zip(starts, steps).flatMap { start, step in step.reads.map { read in (offset: start + read.offset, texture: read.texture) } }
@@ -100,6 +103,7 @@ extension ImageColorStep {
         extended: Bool = true, in space: imaging_working_space = .display
     ) throws(RenderingError) -> Self {
         try RenderingError.require(volume.textureType == .type3D && volume.height == volume.width && volume.depth == volume.width, .textureType(.type3D))
+        try RenderingError.require(ColorCube.isDomain(minimum, maximum), .parameters)
         let record = imaging_cube(size: volume.width, minimum: minimum, maximum: maximum, interpolation: interpolation, keptTone: tone, keptColor: color, isExtended: extended)
         return Self(.cube, record, reading: [(\.volume, volume)], in: space)
     }

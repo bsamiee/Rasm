@@ -3,6 +3,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import EffectsLayout
 internal import Rendering
+internal import ShadingLayout
 internal import Testing
 
 @testable internal import Effects
@@ -28,6 +29,12 @@ struct BackgroundEffectTests {
         let phases = (0..<120).map { index in -plasma.layout(cell: CGSize(width: 1, height: 1), time: day + Double(index) * frame).place.origin.z }
         #expect(phases.allSatisfy { phase in (0...(2 * .pi)).contains(phase) })
         expectNoDifference(Set(phases).count, 120)
+    }
+
+    @Test func aPatternThatMakesNoBandsIsRefusedEachTimeAndAWholeOneIsNot() {
+        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
+        let empty = Ornament(pattern: unsafe Ornament.Pattern(field_ornament()))
+        expectNoDifference([empty, empty, Ornament()].map { ornament in ornament.refusals(in: frame).map(\.place) }, [["pattern"], ["pattern"], []])
     }
 
     @Test func aPulseEndsWithItsLastRing() throws {

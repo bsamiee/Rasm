@@ -2,6 +2,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
@@ -110,10 +111,11 @@ TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[n
             .mix = 1,
             .reads = 1,
             .blending = {.mode = shading_blend_mode_normal, .white = 1},
-            .pixel = 1,
+            .texel = {1, 1},
             .encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_linear}
         };
         constexpr std::array<_Float16, 4> white{1, 1, 1, 1};
+        constexpr std::array palette{white, white};
         const auto population = clustered(0.00075F);
         const auto light = [](const effect_population_element& element) static { return std::numbers::pi * double(element.size * element.size * element.gain * element.share); };
         const auto stored = std::ranges::fold_left(emitted(population, 32) | std::views::transform(light), 0.0, std::plus{});
@@ -122,8 +124,9 @@ TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[n
             const auto seen = imaging::with_image(side, side, [&](const imaging::Image& image) {
                 const effect_population_layer layer{.population = population, .sprite = {.additivity = 1, .colors = 1}};
                 const auto backdrop = image.solid({0, 0, 0, 1}, side, side);
+                constexpr simd_uint4 lengths{sizeof(everywhere), sizeof(layer), palette.size(), 0U};
                 return image.pass(
-                    "effect_population_layer", {backdrop, backdrop}, {image.uniform(everywhere), image.uniform(layer), image.uniform(std::array{white, white}), image.uniform(MTLResourceID{})});
+                    "effect_population_layer", {backdrop, backdrop}, {image.uniform(everywhere), image.uniform(layer), image.uniform(palette), image.uniform(MTLResourceID{}), image.uniform(lengths)});
             });
             const auto total = std::ranges::fold_left(seen | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), 0.0, std::plus{}) * pixel * pixel;
             CAPTURE(side);

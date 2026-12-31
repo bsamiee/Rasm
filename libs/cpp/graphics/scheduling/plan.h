@@ -72,7 +72,7 @@ typedef struct scheduling_resource {
     uint64_t bytes MEANING("Length of a buffer");
     uint64_t identity MEANING("For a prepared resource, digest of every setting that decides what it holds. For a kept pair, digest of what its reader needs of an earlier state, as its format, "
                               "seed and size. A pair whose identity changed starts again");
-    const scheduling_plan* _Nullable made MEANING("Passes that make a prepared resource. They write the caller's resource of the same role and may read the caller's others");
+    const scheduling_plan* _Nullable made MEANING("Passes that make a prepared resource. Resources of one plan lie side by side. Supply each as its caller resource of the same role and run it once");
     uint32_t zeroed MEANING("1 for a buffer that starts as zeros, as a counter does");
     uint32_t pair MEANING("Number of the pair for one kept between frames");
     uint32_t step
@@ -80,7 +80,7 @@ typedef struct scheduling_resource {
                 "copy of the whole picture does, so that no read of it widens one");
     uint32_t earlier MEANING("For a kept pair that forgets: pictures that decide its state to a step of its format, counted back from the one that wrote it, which is 1. 0 where the passes tell, and "
                              "UINT32_MAX where this picture writes the state before it on unchanged");
-    const scheduling_region* _Nullable regions MEANING("Disjoint boxes of texels to back with tiles on a placement sparse volume. Null backs the whole volume");
+    const scheduling_region* _Nullable regions MEANING("Nonempty boxes within a placement sparse volume, in texels. A positive count requires the list. Zero backs the whole volume");
     size_t region_count;
 } scheduling_resource;
 
@@ -286,8 +286,9 @@ static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_function) == 2
 
 typedef void (*scheduling_tile_writer)(void* context, size_t x, size_t y, size_t z, size_t width, size_t offset);
 
-[[gnu::nothrow]] MEANING("Visit the disjoint rows of tiles covering texel boxes and return the total tile count. Offsets and coordinates are in tiles") size_t scheduling_tiles(
-    const scheduling_region* regions, size_t count, size_t width, size_t height, size_t depth, scheduling_tile_writer write, void* context);
+[[gnu::nothrow]]
+MEANING("Visit disjoint rows synchronously in z, y, x order. Coordinates and offsets are in tiles. Return the tile count or zero for an empty cover or failure. Discard any rows on failure") size_t
+scheduling_tiles(const scheduling_region* _Nullable regions, size_t count, size_t width, size_t height, size_t depth, scheduling_tile_writer write, void* context);
 
 [[gnu::nothrow]]
 MEANING("Frame from which a stream runs, with no state before it, to show a frame as it looks after every one before it. held is the last frame whose state the caller has, 0 for none, and "

@@ -63,7 +63,7 @@ auto chained(const Record&... records) -> std::vector<std::byte> {
 template <typename Record, typename Field>
 auto controlled(Record& record, std::size_t offset, const Field& field, field_reach reach = field_reach_texel, packed_float2 extent = {}) -> std::vector<std::byte> {
     const field_node node{.type = type_of(field), .record = &field};
-    const field_control control{.field = 1U, .lane = field_lane_x, .reach = reach, .offset = static_cast<std::uint32_t>(offset), .lanes = 1U, .scalar = parameter_scalar_float32};
+    const field_control control{.field = 1U, .lane = field_lane_x, .reach = reach, .lanes = 1U, .offset = static_cast<std::uint32_t>(offset), .scalar = parameter_scalar_float32};
     return test::metal::lowered({.fields = &node, .field_count = 1U, .controls = &control, .control_count = 1U, .extent = extent}, std::as_writable_bytes(std::span{&record, 1UZ}));
 }
 

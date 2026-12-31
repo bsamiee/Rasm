@@ -1,6 +1,5 @@
 internal import BenchmarkSupport
 internal import ChartsLayout
-internal import Containers
 internal import Darwin
 internal import Effects
 internal import Fixtures
@@ -15,6 +14,12 @@ internal import VectorLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+private final class CommittedRing: Sendable {
+    let ring: Mutex<PictureRing>
+
+    init(_ ring: PictureRing) { self.ring = Mutex(ring) }
+}
 
 private let linear = EffectContext(destination: .extendedLinearSRGB)
 private let unit = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
@@ -73,7 +78,7 @@ extension Workload {
             }
             return WaveformLayer(try ChartColumn(values, on: stage.device), playhead: 0.35, played: .light(SIMD4(0.25, 0.85, 0.55, 1)), remaining: .light(SIMD4(0.45, 0.48, 0.54, 0.7)))
         }
-        Self(SeriesLayer.self, "\(lineCount)-lines-in-chalk-1-live") { stage in
+        Self(passes: SeriesLayer.self, "\(lineCount)-lines-in-chalk-1-live") { stage in
             let level = { @Sendable (line: Int, count: Int) -> [Float] in
                 let middle = (2 / Float(lineCount)) * Float(line) - 1
                 return (0..<count).map { index in middle + 0.02 * sin(0.003 * Float(index)) }
@@ -81,13 +86,21 @@ extension Workload {
             let still = try (1..<lineCount).map { line throws(RenderingError) in
                 SeriesLayer.Line(try ChartColumn(level(line, 2 * samples), on: stage.device), width: 3, medium: .chalk, color: .light(SIMD4(0.9, 0.9, 0.85, 1)))
             }
+            let turn = 2 * Double.pi * 63 / Double(samples)
+            let wave = (0..<samples).map { index in Float(-1 + 0.02 * sin(turn * Double(index))) }
+            let batches = (0..<(samples / batch)).map { index in Array(wave[(index * batch)..<((index + 1) * batch)]) }
             let (signal, session) = (try ChartSignal<Float>(keeping: samples, on: stage.device), ComputeEffectSession(device: stage.device))
-            try signal.append(level(0, samples))
-            return { step, graph throws(RenderingError) in
-                let live = SeriesLayer.Line(try signal.append([Float](repeating: -1, count: batch)), width: 3, medium: .chalk, color: .light(SIMD4(1, 0.8, 0.3, 1)))
+            try signal.append(wave)
+            return { step throws(RenderingError) in
+                let column = try signal.append(batches[step % batches.count])
                 let start = Double(batch * (step + 1) % samples)
+                let live = SeriesLayer.Line(column, across: .rows.shifted(by: start - Double(column.firstRow)), width: 3, medium: .chalk, color: .light(SIMD4(1, 0.8, 0.3, 1)))
                 let shown = ChartFrame(across: ChartAxis(from: start, to: start + Double(samples)), up: ChartAxis(from: -1.1, to: 1.1))
-                try shown.encode([SeriesLayer([live] + still)], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph)
+                return [
+                    .recorded("SeriesLayer") { graph throws(RenderingError) in
+                        try shown.encode([SeriesLayer([live] + still)], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph)
+                    }
+                ]
             }
         }.shows(moving: [.timed, .instructions], light: 0.002...2.5, detail: 1e-4...3, changed: 0.8...1)
 
@@ -129,16 +142,13 @@ extension Workload {
         let (width, bins) = (256, 512)
         Self(PictureRing.self, "\(bins)-bins-a-column") { stage in
             let columns = try [Float(-80), 0].map { level throws(RenderingError) in try ChartColumn([Float](repeating: level, count: bins), on: stage.device) }
-            let ring = Mutex(try PictureRing(columns: width, rows: bins, on: stage.device))
+            let committed = CommittedRing(try PictureRing(columns: width, rows: bins, on: stage.device))
             let session = ComputeEffectSession(device: stage.device)
             let frame = ChartFrame(across: ChartAxis(from: 0, to: Double(width)), up: ChartAxis(from: 1, to: Double(bins), transfer: .logarithmic))
             return { step, graph throws(RenderingError) in
-                let (next, pass) = try ring.withLock { ring throws(RenderingError) in
-                    let appended = try ring.appending(columns[step.isMultiple(of: 8) ? 1 : 0])
-                    ring = appended.next
-                    return appended
-                }
+                let (next, pass) = try committed.ring.withLock(\.self).appending(columns[step.isMultiple(of: 8) ? 1 : 0])
                 try graph.encode(pass)
+                graph.onSubmission(of: next.texture) { committed.ring.withLock { ring in ring = next } }
                 let picture = ChartPicture(next.texture, across: 0...Double(width), up: -0.5...(Double(bins) - 0.5), columns: next.columns)
                 try frame.encode([PictureLayer(picture, colors: ColorScale(-80...0, colors: heat))], into: stage.output, size: stage.canvas, in: linear, session: session, graph: &graph)
             }

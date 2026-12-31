@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -50,15 +51,15 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_backing : uint32
 
 typedef struct effect_placement {
     float mix PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the effect in the result. A mask is a field this follows");
-    uint32_t masked PARAMETER(parameter_unit_one, 0U, 1U, "1 where mix follows a field, so an effect that moves content reads it at each place it samples");
-    uint32_t keeps_reach PARAMETER(parameter_unit_one, 0U, 1U, "1 to mix the finished picture by that share, where the effect would scale its reach by it");
+    uint16_t masked PARAMETER(parameter_unit_one, 0U, 1U, "1 where mix follows a field, so an effect that moves content reads it at each place it samples");
+    uint16_t keeps_reach PARAMETER(parameter_unit_one, 0U, 1U, "1 to mix the finished picture by that share, where the effect would scale its reach by it");
     uint32_t reads PARAMETER(parameter_unit_one, 1U, effect_most_reads, "Most reads of the layer a pixel takes to soften it") USUAL(8, 64);
+    float shutter PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the picture is exposed, over which a moving field is averaged");
     shading_blend_settings blending MEANING("How the effect joins what it lies on");
     packed_float4 margin MEANING("Points the canvas runs on past the layer: left, top, right and bottom");
     packed_float2 spread PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points past the layer the effect draws, across and down");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the picture, for fields that move");
-    float shutter PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the picture is exposed, over which a moving field is averaged");
-    float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the canvas. A view measures its own") USUAL(0.25F, 1.0F);
+    packed_float2 texel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across and down a pixel of the canvas. A view measures its own") USUAL(0.25F, 1.0F);
     shading_color_encoding encoding MEANING("Form of the colors of the canvas. A view finds its own");
     uint32_t image
         MEANING("Place of the effect's own picture among the effect_picture_part rows after this record, counted from 1. 0 for none. The pictures its fields read come first, by their slots");
@@ -88,7 +89,18 @@ typedef struct effect_canvas {
 
 static_assert(sizeof(effect_picture_part) == 32U && alignof(effect_picture_part) == 4U);
 static_assert(sizeof(effect_placement) == 112U && alignof(effect_placement) == 4U);
-static_assert(__builtin_offsetof(effect_placement, blending) == 16U && __builtin_offsetof(effect_placement, margin) == 48U && __builtin_offsetof(effect_placement, image) == 88U);
+static_assert(__builtin_offsetof(effect_placement, blending) == 16U && __builtin_offsetof(effect_placement, texel) == 76U && __builtin_offsetof(effect_placement, image) == 88U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Bytes from a placement to the fields behind this many effect_picture_part rows, 0 for more than one placement can address")
+MEMBER(effect_placement, chainOffset(pictures:)) static inline uint32_t
+effect_placement_chain_offset(const uint32_t pictures) {
+    const uint64_t offset = sizeof(effect_placement) + STATIC_CAST(uint64_t, pictures) * sizeof(effect_picture_part);
+    return offset <= ~0U ? STATIC_CAST(uint32_t, offset) : 0U;
+}
+
+static_assert(sizeof(effect_placement) % field_alignment == 0U && sizeof(effect_picture_part) % field_alignment == 0U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -159,16 +171,28 @@ struct Effect_picture {
     }
 };
 
+template <typename T>
+struct Stored_rows {
+    const device T* first;
+    uint count;
+
+    MEANING("Zero past the last") [[gnu::always_inline]] auto operator[](const uint index) const -> T { return index < count ? T(first[index]) : T{}; }
+};
+
 struct Site {
     float4 bounds;
     float2 position;
-    float pixel;
+    float2 pitch MEANING("Points across and down a pixel");
     shading_color_encoding encoding;
     Effect_picture image;
     float4 color = float4(0.0F);
     const device half4* colors = nullptr;
     const device uchar* payload = nullptr;
     uint reads = 24U;
+    uint color_count = 0U;
+    uint payload_size MEANING("Bytes of the payload, the greatest number where whoever binds it does not state them") = ~0U;
+
+    MEANING("Points across the wider side of a pixel, for filters of one radius") auto pixel() const -> float { return metal::max(pitch.x, pitch.y); }
 
     auto extent() const -> float2 { return metal::max(bounds.zw, float2(1e-4F)); }
 
@@ -184,17 +208,17 @@ struct Site {
 
     auto side() const -> float { return metal::min(extent().x, extent().y); }
 
-    auto texel() const -> float2 { return local() / pixel; }
+    auto texel() const -> float2 { return local() / pitch; }
 
     auto contains(const float2 at) const -> bool { return metal::all(at >= bounds.xy && at < bounds.xy + bounds.zw); }
 
     auto touches(const float2 at, const float2 beyond) const -> bool {
         constexpr float most_of_half = 0.4375F;
-        return metal::all(metal::abs(at - middle()) < 0.5F * bounds.zw + beyond + most_of_half * pixel);
+        return metal::all(metal::abs(at - middle()) < 0.5F * bounds.zw + beyond + most_of_half * pitch);
     }
 
     auto within(const float2 at) const -> float2 {
-        const float2 inset = 0.5F * metal::min(float2(pixel), bounds.zw);
+        const float2 inset = 0.5F * metal::min(pitch, bounds.zw);
         return metal::clamp(at, bounds.xy + inset, bounds.xy + bounds.zw - inset);
     }
 
@@ -202,7 +226,9 @@ struct Site {
 
     auto draw() const -> float { return sample_sequence(as_type<uint2>(int2(metal::floor(texel()))), 0U, 0U)(0U).scalar(); }
 
-    auto ink(const uint index) const -> float4 { return unpremultiply(linear(colors[index])); }
+    MEANING("Premultiplied light of a stated color, clear past the last") auto light(const uint index) const -> float4 { return index < color_count ? linear(colors[index]) : float4(0.0F); }
+
+    auto ink(const uint index) const -> float4 { return unpremultiply(light(index)); }
 
     template <typename T>
     auto linear(const metal::vec<T, 4> stored) const -> float4 {
@@ -216,12 +242,13 @@ struct Site {
     MEANING("Premultiplied light a share of the way through stated colors that stand evenly apart") auto blended(const uint first, const uint count, const float share) const -> float4 {
         const float place = metal::saturate(share) * float(count - 1U);
         const uint low = uint(place);
-        return metal::mix(linear(colors[first + low]), linear(colors[first + metal::min(low + 1U, count - 1U)]), place - float(low));
+        return metal::mix(light(first + low), light(first + metal::min(low + 1U, count - 1U)), place - float(low));
     }
 
-    template <typename T>
-    auto items() const -> const device T* {
-        return reinterpret_cast<const device T*>(payload);
+    MEANING("Rows of the payload behind this many of another kind") template <typename T, typename Before = T>
+    auto items(const uint before = 0U) const -> Stored_rows<T> {
+        const uint offset = before * uint(sizeof(Before));
+        return {reinterpret_cast<const device T*>(payload + offset), metal::subsat(payload_size, offset) / uint(sizeof(T))};
     }
 };
 
@@ -229,7 +256,7 @@ struct Texture_layer {
     metal::texture2d<float> texture;
     metal::texture2d<float> levels;
     float4 canvas MEANING("Rectangle the picture is laid over, as origin and size in points");
-    float pixel MEANING("Points across a pixel of what it is drawn on");
+    float2 pitch MEANING("Points across and down a pixel of what it is drawn on");
     shading_texture_wrap across;
     shading_texture_wrap down;
     float share = 1.0F;
@@ -241,13 +268,12 @@ struct Texture_layer {
         return anisotropic(picture, point, metal::float2x2(float2(texels.x, 0.0F), float2(0.0F, texels.y)), beside, below);
     }
 
-    auto read(const metal::texture2d<float> picture, const float2 at, const uint level, const shading_texture_wrap beside, const shading_texture_wrap below) const -> float4 {
+    auto read(const metal::texture2d<float> picture, const float2 at, const float2 spacing, const uint level, const shading_texture_wrap beside, const shading_texture_wrap below) const -> float4 {
         constexpr float even = 1.0F + 0x1p-10F;
         const float2 size = float2(texture_extent(picture));
-        const float2 texels = pixel * size / canvas.zw;
+        const float2 texels = pitch * size / canvas.zw;
         const float2 point = (at - canvas.xy) / canvas.zw * size;
-        const float2 edge = level > 0U ? canvas.zw / float2(texture_extent(picture, level)) : float2(pixel);
-        const float2 covered = metal::saturate(0.5F + metal::min(at - canvas.xy, canvas.xy + canvas.zw - at) / edge);
+        const float2 covered = metal::saturate(0.5F + metal::min(at - canvas.xy, canvas.xy + canvas.zw - at) / spacing);
         const bool2 ends(beside == shading_texture_wrap_transparent_black, below == shading_texture_wrap_transparent_black);
         const float2 shown = metal::select(float2(1.0F), covered, ends);
         const shading_texture_wrap aside = ends.x ? shading_texture_wrap_clamp : beside;
@@ -256,17 +282,18 @@ struct Texture_layer {
         return share > 0.0F ? share * shown.x * shown.y * filtered() : float4(0.0F);
     }
 
-    auto sample(const float2 at) const -> float4 { return present() ? read(texture, at, 0U, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black) : float4(0.0F); }
+    auto sample(const float2 at) const -> float4 { return present() ? read(texture, at, pitch, 0U, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black) : float4(0.0F); }
 
     auto held(const metal::texture2d<float> picture, const Site& site, const float2 at, const uint level = 0U) const -> float4 {
         const float2 first = metal::max(site.bounds.xy, canvas.xy);
         const float2 last = metal::min(site.bounds.xy + site.bounds.zw, canvas.xy + canvas.zw);
         const auto within = [&] {
             const Site part = with<&Site::bounds>(site, float4(first, last - first));
-            const float3 place = wrapped_point(across, down, (at - first) / site.pixel, (last - first) / site.pixel);
-            return place.z * read(picture, part.within(first + site.pixel * place.xy), level, shading_texture_wrap_clamp, shading_texture_wrap_clamp);
+            const float3 place = wrapped_point(across, down, (at - first) / site.pitch, (last - first) / site.pitch);
+            return place.z * read(picture, part.within(first + site.pitch * place.xy), site.pitch, level, shading_texture_wrap_clamp, shading_texture_wrap_clamp);
         };
-        return metal::all(first <= canvas.xy) && metal::all(last >= canvas.xy + canvas.zw) ? read(picture, at, level, across, down) : within();
+        const bool whole = metal::all(first <= canvas.xy) && metal::all(last >= canvas.xy + canvas.zw);
+        return metal::any(first >= last) ? float4(0.0F) : whole ? read(picture, at, site.pitch, level, across, down) : within();
     }
 };
 
@@ -301,9 +328,20 @@ struct Layer_site {
 
 struct Placed_rows {
     const device uchar* bytes;
+    uint size;
 
-    explicit Placed_rows(const device void* const placement)
-        : bytes(static_cast<const device uchar*>(placement)) {}
+    Placed_rows(const device void* const placement, const uint length)
+        : bytes(static_cast<const device uchar*>(placement)), size(length) {}
+
+    MEANING("Whether the image and the fields a placement names lie in these bytes, and the pictures they read among this many bound") auto fits(
+        const thread effect_placement& placed, const uint images = ~0U) const -> bool {
+        const uint rows = effect_placement_chain_offset(placed.image);
+        const auto chained = [&] {
+            const device auto* const header = reinterpret_cast<const device field_chain_header*>(bytes + placed.chain);
+            return header->bytes <= size - placed.chain && header->pictures <= images;
+        };
+        return rows != 0U && rows <= size && placed.image <= images && (placed.chain == 0U || (placed.chain >= rows && placed.chain < size && chained()));
+    }
 
     auto chain(const uint offset) const -> const device uchar* { return offset != 0U ? bytes + offset : nullptr; }
 
@@ -416,10 +454,7 @@ inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 sprea
 
         auto held(const uint level) const -> float2 { return levels.held(level); }
 
-        auto operator()(const float2 place, const uint level) const -> float4 {
-            const float2 cell = texel_size(level);
-            return layer.held(levels.picture, with<&Site::pixel>(site, metal::max(cell.x, cell.y)), layer.canvas.xy + place, level);
-        }
+        auto operator()(const float2 place, const uint level) const -> float4 { return layer.held(levels.picture, with<&Site::pitch>(site, texel_size(level)), layer.canvas.xy + place, level); }
     };
 
     const auto gathered = [&]() __attribute__((always_inline)) { return graphics::imaging::gathered(clamped_linear(), at, spread, site.reads, site.draw()); };
@@ -473,7 +508,7 @@ template <typename Effect, typename At, typename Mask, typename Elements>
 template <typename At, typename Pictures>
 [[gnu::always_inline]] static inline auto fields_at(const thread At& at, const thread Site& site, const thread effect_placement& placed, const Field_textures textures, const Pictures pictures) {
     const auto content = [&](const float2 place) __attribute__((always_inline)) { return unpremultiply(site.linear(at.clamped(place))); };
-    return Effect_fields{site.bounds, site.pixel, placed.time, placed.shutter, textures, content, pictures};
+    return Effect_fields{site.bounds, site.pitch, placed.time, placed.shutter, textures, content, pictures};
 }
 
 template <typename Effect, bool Varied, typename At, typename Pictures>
@@ -522,6 +557,11 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
 
 // --- [PLACES]
 
+MEANING("Bytes a record of this length holds behind its own") template <typename Effect>
+static inline auto payload_length(const device void* const record, const uint size) -> uint {
+    return metal::subsat(size, uint(step_after<Effect>(record) - static_cast<const device uchar*>(record)));
+}
+
 template <typename Layer>
 [[gnu::always_inline]] static inline auto layered(const Site site, const Layer layer) -> Layer_site<Layer> {
     return {with<&Site::color>(site, layer.sample(site.position)), layer};
@@ -538,33 +578,49 @@ template <typename Effect, typename Layer>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+MEANING("What a placement draws, or what stands in its place where its image or its fields lie past the bytes and the pictures bound") template <bool Varied, typename Missing, typename Found>
+[[gnu::always_inline]] static inline auto placed_within(const device void* const placement, const uint size, const uint images, const Missing& missing, const Found& found) {
+    const Placed_rows rows(placement, size);
+    const auto checked = [&](const effect_placement placed) __attribute__((always_inline)) { return Varied == (placed.chain != 0U) && rows.fits(placed, images) ? found(placed, rows) : missing(); };
+    return load_record<effect_placement>(placement, int(size), missing, checked);
+}
+
 template <typename Effect, bool Varied>
 [[kernel]] void effect_drawn(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> source [[texture(1)]],
     const metal::texture2d<float> levels [[texture(2)]],
-    const device effect_placement* const placement [[buffer(0)]],
-    const device Effect* const record [[buffer(1)]],
+    const device void* const placement [[buffer(0)]],
+    const device void* const record [[buffer(1)]],
     const device half4* const colors [[buffer(2)]],
-    const device Texture_picture* const images [[buffer(3)]]) {
+    const device Texture_picture* const images [[buffer(3)]],
+    constant uint4& counts [[buffer(4)]]) {
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(output);
-    const effect_placement placed = *placement;
-    const Placed_rows rows(placement);
-    const float4 margin(placed.margin);
-    const auto picture = rows.pictures(images);
-    const Site place{
-        float4(float2(0.0F), float2(extent) * placed.pixel - margin.xy - margin.zw),
-        graphics::shading::sample_position(pixel) * placed.pixel - margin.xy,
-        placed.pixel,
-        placed.encoding,
-        placed.image != 0U ? picture(placed.image - 1U) : Effect_picture{}
+    const auto original = [&](const float4 empty) { return metal::is_null_texture(source) ? empty : source.read(pixel); };
+    const auto laid = [&](const effect_placement placed, const Placed_rows rows) __attribute__((always_inline)) {
+        const float2 pitch(placed.texel);
+        const float2 whole = float2(extent) * pitch;
+        const float4 margin(placed.margin);
+        const float4 bounds(float2(0.0F), whole - margin.xy - margin.zw);
+        const auto picture = rows.pictures(images);
+        const Site site{
+            bounds,
+            graphics::shading::sample_position(pixel) * pitch - margin.xy,
+            pitch,
+            placed.encoding,
+            placed.image != 0U ? picture(placed.image - 1U) : Effect_picture{},
+            original(float4(float3(placed.backing == effect_backing_white), float(placed.backing != effect_backing_clear))),
+            colors,
+            step_after<Effect>(record),
+            placed.reads,
+            counts.z,
+            payload_length<Effect>(record, counts.y)
+        };
+        const Texture_layer layer{source, levels, float4(-margin.xy, whole), pitch, placed.across, placed.down};
+        const auto at = effect_site<Effect>(Layer_site<Texture_layer>{site, layer});
+        return applied<Effect, Varied>(at, record, int(counts.y), placed, rows.chain(placed.chain), Field_textures{images, bounds.zw}, picture);
     };
-    const float4 empty(float3(placed.backing == effect_backing_white), float(placed.backing != effect_backing_clear));
-    const float4 color = metal::is_null_texture(source) ? empty : source.read(pixel);
-    const Site site = with<&Site::color, &Site::colors, &Site::payload, &Site::reads>(place, color, colors, step_after<Effect>(record), placed.reads);
-    const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * placed.pixel), placed.pixel, placed.across, placed.down};
-    const auto at = effect_site<Effect>(Layer_site<Texture_layer>{site, layer});
-    output.write(applied<Effect, Varied>(at, record, int(sizeof(Effect)), placed, rows.chain(placed.chain), Field_textures{images, place.bounds.zw}, picture), pixel);
+    output.write(placed_within<Varied>(placement, counts.x, counts.w, [&] { return original(float4(0.0F)); }, laid), pixel);
 }
 
 #define INSTANTIATE_EFFECT(record) \

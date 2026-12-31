@@ -48,9 +48,10 @@ typedef struct field_follower {
     uint16_t place MEANING("Live place it reads, counted from 1, for a control of a field's own record");
     uint8_t lanes;
     uint8_t reach MEANING("Its field_reach, for a caller that reads some controls once a piece or at each element");
-    field_lane lane;
-    uint16_t scalar;
+    uint8_t lane MEANING("The field_lane to read");
+    uint8_t scalar MEANING("The parameter_scalar to write");
     uint16_t blend;
+    uint32_t mask MEANING("Allowed bits of the combined choice, 0 for an ordinary number");
     float least;
     float most;
 #ifdef __METAL_VERSION__
@@ -58,7 +59,7 @@ typedef struct field_follower {
 #endif
 } field_follower;
 
-static_assert(sizeof(field_follower) == 32U && alignof(field_follower) == 4U && __builtin_offsetof(field_follower, lane) == 16U);
+static_assert(sizeof(field_follower) == 32U && alignof(field_follower) == 4U && __builtin_offsetof(field_follower, lane) == 16U && __builtin_offsetof(field_follower, mask) == 20U);
 
 #ifdef __METAL_VERSION__
 
@@ -77,8 +78,8 @@ struct Field_textures {
     float2 along MEANING("Way the width of that whole runs") = float2(1.0F, 0.0F);
 
     static auto behind(const device void* const chain, const float2 extent, const float2 corner = 0.0F, const float2 along = float2(1.0F, 0.0F)) -> Field_textures {
-        const device uchar* const first = static_cast<const device uchar*>(chain);
-        return {reinterpret_cast<const device Texture_picture*>(first + static_cast<const device field_chain_header*>(chain)->bytes), extent, corner, along};
+        const auto table = [&] { return reinterpret_cast<const device Texture_picture*>(static_cast<const device uchar*>(chain) + static_cast<const device field_chain_header*>(chain)->bytes); };
+        return {chain != nullptr ? table() : nullptr, extent, corner, along};
     }
 
     auto extent() const -> float2 { return size; }
@@ -207,7 +208,7 @@ struct Field_reading {
 
     template <uint Number, typename First, typename... Rest>
     [[gnu::always_inline]] auto chosen_from(const Field_site& at, const uint kinds) const -> Field_sample {
-        const bool used = (kinds & field_kind_bit(Number)) != 0U;
+        const bool used = (field_kind_bit(Number) & ~kinds) == 0U;
         if constexpr (sizeof...(Rest) == 0U) {
             return used ? sampled<First>(at) : Field_sample();
         } else {
@@ -219,7 +220,7 @@ struct Field_reading {
 struct Field_answer {
     float4 level;
     uint offset;
-    uint lanes;
+    uint16_t lanes;
     parameter_scalar scalar;
 };
 
@@ -234,7 +235,7 @@ struct Field_answers {
         each(Steps<Most>(count), [&](const uint index) {
             const Field_answer row = rows[index];
             const uint at = row.offset - place;
-            const auto stored = [&] { field_control{.offset = at, .lanes = row.lanes, .scalar = row.scalar}.store(row.level, reinterpret_cast<thread uchar*>(&driven)); };
+            const auto stored = [&] { field_control{.lanes = row.lanes, .offset = at, .scalar = row.scalar}.store(row.level, reinterpret_cast<thread uchar*>(&driven)); };
             at < sizeof(Record) ? stored() : void();
         });
         return driven;
@@ -249,10 +250,11 @@ inline auto field_follower::control(const uint start) const device -> field_cont
     const device field_knot* const points = reinterpret_cast<const device field_knot*>(reinterpret_cast<const device uchar*>(this) + first);
     return {
         .response = {.knots = {.first = points, .count = knots}, .blend = field_blend(blend)},
-        .lane = lane,
+        .lane = field_lane(lane),
         .reach = field_reach(reach),
-        .offset = offset - start,
         .lanes = lanes,
+        .offset = offset - start,
+        .mask = mask,
         .scalar = parameter_scalar(scalar),
         .least = least,
         .most = most

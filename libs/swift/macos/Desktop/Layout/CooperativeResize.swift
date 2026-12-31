@@ -1,5 +1,72 @@
 public import CoreGraphics
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private struct SharedEdges<Key: Hashable> {
+    let direction: Direction
+    let current: CGRect
+    let members: [Key: (frame: CGRect, near: CGRectEdge?, far: CGRectEdge?)]
+
+    init(of original: CGRect, along direction: Direction, among frames: [Key: CGRect], tolerance: CGFloat) {
+        let (current, tolerance) = (original.facing(direction), max(0, tolerance))
+        let others = frames.mapValues { frame in frame.facing(direction) }
+        let touches = { (lhs: CGRect, rhs: CGRect) in min(lhs.maxY, rhs.maxY) - max(lhs.minY, rhs.minY) > min(tolerance, min(lhs.height, rhs.height) / 2) }
+        let neighbors = others.filter { _, other in min(abs(current.minY - other.maxY), abs(other.minY - current.maxY)) <= tolerance || touches(current, other) }
+        let preceding = neighbors.filter { _, other in abs(current.minX - other.maxX) <= min(tolerance, abs(other.minX - current.maxX)) }
+        let following = neighbors.filter { id, other in preceding[id] == nil && abs(other.minX - current.maxX) <= tolerance }
+        (self.direction, self.current) = (direction, current)
+        members = others.mapKeyedValues { id, frame -> (frame: CGRect, near: CGRectEdge?, far: CGRectEdge?) in
+            let starts = abs(frame.minX - current.minX) <= tolerance && preceding.values.contains { before in touches(before, frame) }
+            let ends = abs(frame.maxX - current.maxX) <= tolerance && following.values.contains { after in touches(after, frame) }
+            return switch (preceding[id], following[id]) {
+            case (.some, _): (frame, nil, .minXEdge)
+            case (nil, .some): (frame, .maxXEdge, nil)
+            case (nil, nil): (frame, starts ? .minXEdge : nil, ends ? .maxXEdge : nil)
+            }
+        }.filter { _, member in member.near != nil || member.far != nil }
+    }
+
+    func spans(
+        to proposed: CGRect, in bounds: CGRect, coincident: Set<Key>, pinningEnd pinsEnd: Bool?, sizing: (Key) -> (min: CGFloat, max: CGFloat)
+    ) -> [Key: (lower: CGFloat, upper: CGFloat)] {
+        let (proposal, limits) = (proposed.facing(direction), bounds.facing(direction))
+        func reach(of line: CGRectEdge, at position: CGFloat) -> (lower: CGFloat, upper: CGFloat) {
+            members.reduce((lower: limits.minX, upper: limits.maxX)) { range, entry in
+                let (frame, size) = (entry.value.frame, sizing(entry.key))
+                let least = min(size.min, frame.width)
+                let next: (lower: CGFloat, upper: CGFloat) =
+                    switch (entry.value.near == line, entry.value.far == line) {
+                    case (true, _): (max(limits.minX, frame.maxX - size.max) - (frame.minX - position), frame.maxX - least - (frame.minX - position))
+                    case (false, true): (frame.minX + least - (frame.maxX - position), min(limits.maxX, frame.minX + size.max) - (frame.maxX - position))
+                    case (false, false): range
+                    }
+                return (max(range.lower, next.lower), min(range.upper, next.upper))
+            }
+        }
+        let (starts, ends) = (reach(of: .minXEdge, at: current.minX), reach(of: .maxXEdge, at: current.maxX))
+        let group = coincident.union(members.lazy.filter { _, member in member.near == .minXEdge && member.far == .maxXEdge }.map(\.key)).map(sizing)
+        let maximum = min(group.lazy.map(\.max).min() ?? .infinity, ends.upper - starts.lower)
+        let minimum = min(max(1, group.lazy.map(\.min).max() ?? 0, ends.lower - starts.upper), maximum)
+        let start = min(max(proposal.minX, starts.lower, ends.lower - maximum), starts.upper, ends.upper - minimum)
+        let end = min(max(proposal.maxX, ends.lower, starts.lower + minimum), ends.upper, starts.upper + maximum)
+        let length = min(max(proposal.width, minimum), maximum)
+        let origin = min(max(proposal.minX, limits.minX), limits.maxX - length)
+        let span: (lower: CGFloat, upper: CGFloat) =
+            switch (
+                starts.lower <= starts.upper && ends.lower <= ends.upper && maximum > 0 && maximum >= ends.lower - starts.upper, members.isEmpty && pinsEnd == nil,
+                pinsEnd ?? (abs(proposal.minX - current.minX) > abs(proposal.maxX - current.maxX))
+            ) {
+            case (false, _, _): (current.minX, current.maxX)
+            case (true, true, _): (origin, origin + length)
+            case (true, false, true): (min(max(start, end - maximum), end - minimum), end)
+            case (true, false, false): (start, min(max(end, start + minimum), start + maximum))
+            }
+        let shift = { (line: CGRectEdge?) -> CGFloat in line.map { line in line == .minXEdge ? span.lower - current.minX : span.upper - current.maxX } ?? 0 }
+        let shared = members.mapValues { member in (lower: member.frame.minX + shift(member.near), upper: member.frame.maxX + shift(member.far)) }
+        return shared.merging(coincident.map { id in (id, span) }) { _, group in group }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dictionary where Value == CGRect {
@@ -7,88 +74,28 @@ extension Dictionary where Value == CGRect {
         _ anchor: Key, to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat = 6, minimumSize: (Key) -> CGSize = { _ in CGSize(width: 100, height: 100) },
         maximumSize: (Key) -> CGSize? = { _ in nil }, moving edges: Set<Direction>? = nil
     ) -> Self {
-        func resized(_ direction: Direction) -> Self {
-            let length = direction.axis.lanes.length
-            let pinsEnd = edges.map { edges in edges.contains(direction.opposite) && !edges.contains(direction) }
-            return self[anchor].flatMap { original -> Self? in
-                [original, proposed, bounds].allSatisfy(\.isFiniteNonEmpty)
-                    ? original.resizing(anchor, along: direction, among: self, to: proposed, in: bounds, tolerance: Swift.max(0, tolerance), pinEnd: pinsEnd) { id in
-                        SpanConstraint(min: Double(minimumSize(id)[keyPath: length]), max: Double(maximumSize(id)?[keyPath: length] ?? .infinity))
-                    } : nil
-            } ?? [:]
+        let original = self[anchor] ?? .null
+        let isResizable = [original, proposed, bounds].allSatisfy(\.isFiniteNonEmpty)
+        let coincident = Set(lazy.filter { _, frame in isResizable && frame == original }.map(\.key))
+        let others = filter { _, frame in isResizable && frame != original && frame.isFiniteNonEmpty }
+        let (columns, rows) = (SharedEdges(of: original, along: .right, among: others, tolerance: tolerance), SharedEdges(of: original, along: .down, among: others, tolerance: tolerance))
+        let sizes = Dictionary<Key, (minimum: CGSize, maximum: CGSize?)>(
+            uniqueKeysWithValues: coincident.union(columns.members.keys).union(rows.members.keys).map { id in (id, (minimumSize(id), maximumSize(id))) })
+        func spans(_ shared: SharedEdges<Key>) -> [Key: (lower: CGFloat, upper: CGFloat)] {
+            let length = shared.direction.axis.length
+            let pinsEnd = edges.map { edges in edges.contains(shared.direction.opposite) && !edges.contains(shared.direction) }
+            return shared.spans(to: proposed, in: bounds, coincident: coincident, pinningEnd: pinsEnd) { id in
+                let limits = SpanConstraint(min: Double(sizes[id]?.minimum[keyPath: length] ?? 0), max: Double(sizes[id]?.maximum?[keyPath: length] ?? .infinity))
+                return (CGFloat(limits.min), CGFloat(limits.max))
+            }
         }
-        return merging(resized(.right)) { original, x in CGRect(x: x.minX, y: original.minY, width: x.width, height: original.height) }.merging(resized(.down)) { current, y in
-            CGRect(x: current.minX, y: y.minY, width: current.width, height: y.height)
-        }
+        let (x, y) = (spans(columns), spans(rows))
+        return mapKeyedValues { id, frame in frame.spanning(x[id], y[id]) }
     }
 }
 
 extension CGRect {
-    fileprivate func resizing<Key>(
-        _ anchor: Key, along direction: Direction, among frames: [Key: CGRect], to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat, pinEnd: Bool?, sizing: (Key) -> SpanConstraint
-    ) -> [Key: CGRect] {
-        let (current, proposal, limits) = (facing(direction), proposed.facing(direction), bounds.facing(direction))
-        let coincident = frames.filter { _, frame in frame == self }
-        let others = frames.filter { id, frame in coincident[id] == nil && frame.isFiniteNonEmpty }.mapValues { frame in frame.facing(direction) }
-        let touches = { (lhs: CGRect, rhs: CGRect) -> Bool in
-            let shared = min(lhs.maxY, rhs.maxY) - max(lhs.minY, rhs.minY)
-            return shared > min(tolerance, min(lhs.height, rhs.height) / 2)
-        }
-        let neighbors = others.filter { _, other in
-            let distance = min(abs(current.minY - other.maxY), abs(other.minY - current.maxY))
-            return distance <= tolerance || touches(current, other)
-        }.mapValues { other in (frame: other, before: abs(current.minX - other.maxX), after: abs(other.minX - current.maxX)) }
-        let preceding = neighbors.filter { _, neighbor in neighbor.before <= min(tolerance, neighbor.after) }.mapValues(\.frame)
-        let following = neighbors.filter { _, neighbor in neighbor.after <= tolerance && neighbor.after < neighbor.before }.mapValues(\.frame)
-        let apart = others.filter { id, _ in preceding[id] == nil && following[id] == nil }
-        let startingAlongside = apart.filter { _, other in abs(other.minX - current.minX) <= tolerance && preceding.values.contains { before in touches(before, other) } }
-        let endingAlongside = apart.filter { _, other in abs(other.maxX - current.maxX) <= tolerance && following.values.contains { after in touches(after, other) } }
-        func reach(of line: CGFloat, ending: [Key: CGRect], starting: [Key: CGRect]) -> (lower: CGFloat, upper: CGFloat) {
-            let ends = ending.map { id, frame -> (lower: CGFloat, upper: CGFloat) in
-                let size = sizing(id)
-                let offset = frame.maxX - line
-                let held = frame.minX - offset
-                return (held + min(CGFloat(size.min), frame.width), min(limits.maxX - offset, held + CGFloat(size.max)))
-            }
-            let starts = starting.map { id, frame -> (lower: CGFloat, upper: CGFloat) in
-                let size = sizing(id)
-                let offset = frame.minX - line
-                let held = frame.maxX - offset
-                return (max(limits.minX - offset, held - CGFloat(size.max)), held - min(CGFloat(size.min), frame.width))
-            }
-            return (ends + starts).reduce((lower: limits.minX, upper: limits.maxX)) { range, next in (max(range.lower, next.lower), min(range.upper, next.upper)) }
-        }
-        let starts = reach(of: current.minX, ending: preceding, starting: startingAlongside)
-        let ends = reach(of: current.maxX, ending: endingAlongside, starting: following)
-        let spanning = startingAlongside.keys.filter { id in endingAlongside[id] != nil }
-        let group = (Array(coincident.keys) + spanning).map(sizing)
-        let maximum = min(CGFloat(group.map(\.max).min() ?? sizing(anchor).max), ends.upper - starts.lower)
-        let minimum = min(max(1, CGFloat(group.map(\.min).max() ?? sizing(anchor).min), ends.lower - starts.upper), maximum)
-        let start = min(max(proposal.minX, starts.lower, ends.lower - maximum), starts.upper, ends.upper - minimum)
-        let end = min(max(proposal.maxX, ends.lower, starts.lower + minimum), ends.upper, starts.upper + maximum)
-        let span: (lower: CGFloat, upper: CGFloat) =
-            switch (
-                starts.lower <= starts.upper && ends.lower <= ends.upper && maximum > 0 && maximum >= ends.lower - starts.upper, preceding.isEmpty && following.isEmpty,
-                pinEnd ?? (abs(proposal.minX - current.minX) > abs(proposal.maxX - current.maxX))
-            ) {
-            case (false, _, _): (current.minX, current.maxX)
-            case (true, true, _) where pinEnd == nil: fittedSpan(origin: proposal.minX, length: min(max(proposal.width, minimum), maximum), within: limits)
-            case (true, _, true): (min(max(start, end - maximum), end - minimum), end)
-            case (true, _, false): (start, min(max(end, start + minimum), start + maximum))
-            }
-        let back = direction.outward.inverted()
-        let moved = others.compactMap { id, frame -> (Key, CGRect)? in
-            let lower: CGFloat? = startingAlongside[id].map { _ in span.lower + frame.minX - current.minX } ?? following[id].map { _ in span.upper + frame.minX - current.maxX }
-            let upper: CGFloat? = endingAlongside[id].map { _ in span.upper + frame.maxX - current.maxX } ?? preceding[id].map { _ in span.lower + frame.maxX - current.minX }
-            return lower == nil && upper == nil ? nil : (id, frame.spanning(lower ?? frame.minX, upper ?? frame.maxX).applying(back))
-        }
-        return coincident.mapValues { _ in current.spanning(span.lower, span.upper).applying(back) }.merging(moved) { $1 }
-    }
-
-    fileprivate func spanning(_ lower: CGFloat, _ upper: CGFloat) -> CGRect { CGRect(x: lower, y: minY, width: upper - lower, height: height) }
-
-    fileprivate func fittedSpan(origin: CGFloat, length: CGFloat, within bounds: CGRect) -> (lower: CGFloat, upper: CGFloat) {
-        let start = min(max(origin, bounds.minX), bounds.maxX - length)
-        return (start, start + length)
+    fileprivate func spanning(_ x: (lower: CGFloat, upper: CGFloat)?, _ y: (lower: CGFloat, upper: CGFloat)?) -> CGRect {
+        CGRect(x: x?.lower ?? minX, y: y?.lower ?? minY, width: x.map { span in span.upper - span.lower } ?? width, height: y.map { span in span.upper - span.lower } ?? height)
     }
 }

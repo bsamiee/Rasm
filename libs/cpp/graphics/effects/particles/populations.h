@@ -581,7 +581,7 @@ template <typename Layer, typename Element>
     const float side = site.side();
     const float2 share = side / site.extent();
     const metal::float2x2 turn = rotation(layer.turn);
-    const Sprite sprite{layer.sprite, site.payload, site.pixel / side, turn, metal::float3x2(share * turn[0], share * turn[1], float2(0.5F))};
+    const Sprite sprite{layer.sprite, site.payload, site.pixel() / side, turn, metal::float3x2(share * turn[0], share * turn[1], float2(0.5F))};
     const float2 place = site.centered() / side * turn;
     const float4 ink = site.ink(layer.sprite.colors);
     const auto tint = [&](const float draw) {
@@ -635,10 +635,10 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
     const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place the layer asks for. Past that the picture would miss elements. "
+[[gnu::nothrow]] MEANING("Whether a pixel of a layer of this extent can visit every place the layer asks for, both in points and the texel being one pixel. Past that the picture would miss elements. "
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. "
                          "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
-effect_population_layer_fits(const effect_population_layer* layer, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
+effect_population_layer_fits(const effect_population_layer* layer, packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Radius in pixels of the sites a layer reads on the whole canvas, including linear filtering. Applies to aligned pictures. Transform the window with each field and keep "
                          "periodic site tables whole") float

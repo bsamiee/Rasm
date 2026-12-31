@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/relief/padding.h"
 #include "region.h"
@@ -26,14 +27,17 @@ namespace {
 
 auto format_of(const Plane& plane) {
     struct Format {
+        MTLDataType type;
         imaging_padding_numbers numbers;
         const char* kernel;
     };
 
-    const auto type = pixel_type(plane.texture.pixelFormat);
-    return type == MTLDataTypeUInt  ? Format{.numbers = imaging_padding_numbers_unsigned, .kernel = "material_export_counts"}
-           : type == MTLDataTypeInt ? Format{.numbers = imaging_padding_numbers_signed, .kernel = "material_export_integer"}
-                                    : Format{.numbers = imaging_padding_numbers_real, .kernel = "material_export"};
+    static constexpr std::array integers{
+        Format{.type = MTLDataTypeUInt, .numbers = imaging_padding_numbers_unsigned, .kernel = "material_export_counts"},
+        Format{.type = MTLDataTypeInt, .numbers = imaging_padding_numbers_signed, .kernel = "material_export_integer"}
+    };
+    return data::outcomes::find(integers, pixel_type(plane.texture.pixelFormat), &Format::type)
+        .value_or(Format{.type = MTLDataTypeFloat, .numbers = imaging_padding_numbers_real, .kernel = "material_export"});
 }
 
 auto unmeasured() -> material_texel_range {
@@ -49,7 +53,7 @@ auto unmeasured() -> material_texel_range {
 auto states_lane(const Library& library, const material_lane& lane) -> bool { return library.catalog->lanes(lane.property) > lane.lane && std::isfinite(lane.least) && std::isfinite(lane.most); }
 
 Plane::Plane(const Library& library, id<MTLTexture> into, std::span<const material_lane> held, std::optional<const shading_viewing_lamp&> lamp)
-    : texture{into} {
+    : texture{std::move(into)} {
     lanes.count = static_cast<std::uint32_t>(held.size());
     std::ranges::transform(held, std::span{lanes.each}.begin(), [](const material_lane& lane) static {
         const bool ranged = std::is_neq(lane.least <=> lane.most);
@@ -107,8 +111,9 @@ auto Output::size() const -> MTLSize {
 
 auto Output::writable(const Library& library, MTLSize size) const -> bool {
     const auto fits = [&](id<MTLTexture> texture) { return texture.width == size.width && texture.height == size.height; };
-    return (rows == nil || fits(rows))
-           && std::ranges::all_of(planes, [&](const Plane& plane) { return fits(plane.texture) && library.accepts(plane.texture, MTLTextureUsageShaderWrite, pixel_type(plane.texture.pixelFormat)); });
+    return (rows == nil || fits(rows)) && std::ranges::all_of(planes, [&](const Plane& plane) {
+        return fits(plane.texture) && accepts(library, plane.texture, MTLTextureUsageShaderWrite, pixel_type(plane.texture.pixelFormat));
+    });
 }
 
 auto Output::plane_rows() const -> std::uint64_t { return std::ranges::fold_left(planes | std::views::transform(&Plane::rows), std::uint64_t{}, std::bit_or{}); }
@@ -125,7 +130,8 @@ auto Output::measures() const -> Wanted_measures {
 auto Delivery::fit(double budget, std::uint32_t reduction, std::uint64_t rows) -> void {
     const auto side = stages_.fitting_side(budget, reduction);
     const auto resized = side != stages_.side ? std::optional{side} : std::nullopt;
-    held_rows_ = std::exchange(read_, rows) == rows && !resized ? held_rows_ : nil;
+    const id<MTLTexture> _Nullable kept = std::exchange(read_, rows) == rows && !resized ? held_rows_ : nil;
+    held_rows_ = kept;
     std::ranges::for_each(resized, [this](std::uint32_t across) { stages_.resize(across); });
 }
 
@@ -134,10 +140,8 @@ auto Delivery::begin(const Output& output) -> void { range_ = output.ranged ? st
 auto Delivery::row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture> _Nullable {
     const auto side = std::max<std::size_t>(step, held_rows_.width);
     const auto slices = std::max<std::size_t>(static_cast<std::size_t>(std::popcount(mask)), held_rows_.arrayLength);
-    held_rows_ = held_rows_.width == side && held_rows_.arrayLength == slices
-                     ? held_rows_
-                     : stages_.recorder.storing().image({.format = MTLPixelFormatRGBA32Float, .extent = {.width = side, .height = side, .depth = 1U}, .slices = slices});
-    return held_rows_;
+    const auto grown = [&] { return held_rows_ = stages_.recorder.storing().image({.format = MTLPixelFormatRGBA32Float, .extent = {.width = side, .height = side, .depth = 1U}, .slices = slices}); };
+    return held_rows_.width == side && held_rows_.arrayLength == slices ? held_rows_ : grown();
 }
 
 auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile) -> void {

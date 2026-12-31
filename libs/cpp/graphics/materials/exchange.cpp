@@ -1,3 +1,5 @@
+#include "exchange.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -21,9 +23,9 @@ auto material_texel_value(const material_texel* texel, material_property propert
     *value = derived_value(
         [&](std::uint32_t named) {
             packed_float4 held{};
-            const auto start = named * sizeof(float);
-            const auto width = material_property_lanes(named) * sizeof(float);
-            std::ranges::copy(bytes.subspan(std::min(start, bytes.size()), width), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
+            const auto start = std::min(named * sizeof(float), bytes.size());
+            const auto width = std::min(material_property_lanes(named) * sizeof(float), bytes.size() - start);
+            std::ranges::copy(bytes.subspan(start, width), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
             return held;
         },
         property);
@@ -41,6 +43,18 @@ auto material_daylight_read(const shading_surface_properties* surface) noexcept 
     shading_lamp_response(0.0F, 1UZ, body.data(), gain.data(), nullptr);
     const float absorbed = gain[0] + gain[1] + gain[2];
     return {.x = color.x * absorbed, .y = color.y * absorbed, .z = color.z * absorbed};
+}
+
+auto material_layers_fold(material_texel* _Nullable texels, std::size_t count, packed_float4 taken, bool joined) noexcept -> void {
+    std::ranges::for_each(data::outcomes::borrowed(texels, count), [=](material_texel& texel) {
+        const auto weighed = [](float share) static { return simd_float4{1.0F, 1.0F, 1.0F, share}; };
+        auto folded = texel.surface;
+        folded.coat *= weighed(taken.x);
+        folded.subsurface *= weighed(taken.y);
+        folded.transmission *= weighed(taken.z);
+        folded.fluorescence *= weighed(taken.w);
+        texel = material_layers_taken(texel, folded, joined, folded.fluorescence.w > 0.0F ? material_daylight_read(&folded) : packed_float3{});
+    });
 }
 
 #pragma clang assume_nonnull end

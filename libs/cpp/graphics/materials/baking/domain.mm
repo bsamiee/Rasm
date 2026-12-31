@@ -12,7 +12,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 #include "data/outcomes/borrowed.hxx"
@@ -22,6 +21,7 @@
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/library.hxx"
 #include "graphics/materials/sampling/pages.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/vector/paths.h"
 #include "steps.hxx"
 
@@ -127,8 +127,7 @@ auto rows_of(const material_supply& supply) -> std::vector<material_supply_row> 
     const bool normals = first == material_property_geometry_normal;
     const bool names = material_property_is_identity(first);
     const auto stated = normals ? std::vector{material_lane{.property = material_property_height}} : lanes_of(supply.lanes, supply.lane_count, names ? 1U : material_property_lanes(first));
-    const id<MTLTexture> texture = id<MTLTexture>{supply.texture};
-    const auto handle = normals ? 0U : std::bit_cast<std::uint64_t>(texture.gpuResourceID);
+    const auto handle = normals ? 0U : handle_of(id<MTLTexture>{supply.texture});
     const material_supply_row bare{
         .map = {.handle = names ? 0U : handle}, .names = {.handle = names ? handle : 0U}, .finished = supply.basis == material_supply_basis_finished ? 1U : 0U, .radius = supply.radius
     };
@@ -179,7 +178,8 @@ auto tiles_in(const Window& window, Texels extent, std::int64_t step) -> std::ve
 
 auto Domain::hold(scheduling::Storing& storing) -> void {
     const auto rows = data::outcomes::borrowed(std::exchange(bounds.continuations, nullptr), bounds.continuation_count);
-    continuations = rows.empty() ? continuations : storing.copy(rows);
+    const id<MTLBuffer> _Nullable held = rows.empty() ? continuations : storing.copy(rows);
+    continuations = held;
 }
 
 auto Domain::at_pitch(float pitch) const -> Domain {
@@ -268,7 +268,7 @@ auto states_supply(const Library& library, std::size_t index, const material_sup
             {.holds = !(named || normals) || std::ranges::all_of(std::views::enumerate(held), stored),
                 .reason = "takes a whole normal alone, and names beside other names, as they are stored",
                 .control = control},
-            {.holds = library.accepts(id<MTLTexture>{supply.texture}, MTLTextureUsageShaderRead, named ? MTLDataTypeUInt : MTLDataTypeFloat),
+            {.holds = accepts(library, id<MTLTexture>{supply.texture}, MTLTextureUsageShaderRead, named ? MTLDataTypeUInt : MTLDataTypeFloat),
                 .reason = named ? "needs a texture of unsigned numbers this device can read" : "needs a texture of numbers this device can read",
                 .control = control}});
 }
@@ -303,9 +303,9 @@ auto Environment::supply(scheduling::Pass pass, id<MTLTexture> _Nullable relief)
     };
     const auto risen = [&] {
         auto rows = channels;
-        const auto handle = std::bit_cast<std::uint64_t>(relief.gpuResourceID);
-        std::ranges::for_each(std::ranges::equal_range(rows, std::uint32_t{material_property_height}, {}, &material_supply_row::property), [=](material_supply_row& row) { row.map.handle = handle; });
-        pass.reached.push_back(relief);
+        std::ranges::for_each(
+            std::ranges::equal_range(rows, std::uint32_t{material_property_height}, {}, &material_supply_row::property), [=](material_supply_row& row) { row.map.handle = handle_of(relief); });
+        pass.reached.emplace_back(relief);
         bind(rows);
     };
     std::ranges::for_each(std::views::indices(channels.empty() ? 0 : 1), [&](int) { relief != nil ? risen() : bind(channels); });
@@ -328,7 +328,9 @@ auto Environment::hold(scheduling::Storing& storing) -> void {
         outlines = storing.room<std::byte>(size, MTLResourceStorageModeShared);
         storing.outcome = storing.outcome.and_then([&] {
             const auto written = vector_paths_areas(drawing.paths, drawing.rule, drawing.flatness, nullptr, outlines.contents, size, &refusal);
-            return written > 0U ? std::expected<void, scheduling::Failure>{} : std::expected<void, scheduling::Failure>{scheduling::refused(refusal)};
+            return written == size ? std::expected<void, scheduling::Failure>{}
+                   : written == 0U ? std::expected<void, scheduling::Failure>{scheduling::refused(refusal)}
+                                   : scheduling::failure(scheduling::Cause::diverged, "the drawing of an outline changed while it was read");
         });
         const auto stated = data::outcomes::borrowed(drawing.units, count);
         units = storing.copy(std::views::indices(count) | std::views::transform([&](std::size_t path) {

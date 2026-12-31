@@ -48,7 +48,7 @@ typedef struct field_chain_header {
     field_chain_form form MEANING("What a kernel built for this chain alone has to hold");
 } field_chain_header;
 
-static inline uint32_t field_kind_bit(uint32_t type) { return 1U << (type - 1U); }
+static inline uint32_t field_kind_bit(uint32_t type) { return type - 1U < 32U ? 1U << (type - 1U) : 0U; }
 
 typedef struct field_step {
     uint32_t stride MEANING("Bytes from this step to the next");

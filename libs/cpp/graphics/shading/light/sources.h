@@ -22,13 +22,13 @@ extern "C" {
 typedef metal::texture2d<float, metal::access::sample> shading_texture_picture;
 #else
 typedef struct shading_texture_picture {
-    uint64_t handle;
+    uint64_t handle SLOT(gpu);
 } shading_texture_picture;
 #endif
 
 enum { shading_most_lamps = 256, shading_light_most_masks = 8 };
 
-typedef enum shading_light_shape : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) shading_light_shape : uint32_t {
     shading_light_shape_rectangle,
     shading_light_shape_ellipse,
     shading_light_shape_sphere,

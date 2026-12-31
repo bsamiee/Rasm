@@ -58,11 +58,8 @@ internal import MemberwiseInit
             case let listed as [AnyObject]:
                 return try listed.map { entry throws(WindowServerError) in
                     var psn = ProcessSerialNumber()
-                    let isExtracted = unsafe extract(entry, &psn.highLongOfPSN, &psn.lowLongOfPSN).boolValue
-                    return switch isExtracted {
-                    case true: Self(psn)
-                    case false: throw .refused
-                    }
+                    try WindowServerError.require(unsafe extract(entry, &psn.highLongOfPSN, &psn.lowLongOfPSN).boolValue, .refused)
+                    return Self(psn)
                 }
             case _?: throw .refused
             }
@@ -86,7 +83,9 @@ internal import MemberwiseInit
         let resolved = try ServerTransport.connectionID(connectionID)
         var (seconds, flags): (Double, sls_application_responsiveness) = (0, [])
         try WindowServerError.check(unsafe call { psn in unsafe SLSEventAppUnresponsiveStatus?(resolved, psn, &seconds, &flags) })
-        return flags.contains(.unresponsive) && seconds.isFinite ? .seconds(seconds) : nil
+        let isUnresponsive = flags.contains(.unresponsive)
+        try WindowServerError.require(!isUnresponsive || (0..<Double(Int64.max)).contains(seconds), .refused)
+        return isUnresponsive ? .seconds(seconds) : nil
     }
 
     private static func present<Value>(_ status: CGError, _ value: Value) throws(WindowServerError) -> Value? {
@@ -111,22 +110,21 @@ internal import MemberwiseInit
 
     func postKeyFocus(_ windowID: CGWindowID, gained isGained: Bool) throws(WindowServerError) {
         let subtype = isGained ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
-        try post(.appKitDefined, to: windowID, [(0x8A, [UInt8(subtype.rawValue)])])
+        try post(.appKitDefined, to: windowID) { record in record[0x8A] = UInt8(subtype.rawValue) }
     }
 
     package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions = .causedByUser, clicking: Bool = true) throws(WindowServerError) {
         try setFront(windowID: windowID, options: options)
-        switch clicking {
-        case true:
-            let fields: [(offset: Int, bytes: [UInt8])] = [(0x20, unsafe withUnsafeBytes(of: CGPoint(x: 300_000, y: 300_000), Array.init)), (0x3A, [0x10])]
-            do throws(WindowServerError) {
-                try WindowServerError.withCleanup { () throws(WindowServerError) in
-                    try post(.leftMouseDown, to: windowID, fields)
-                } cleanup: { () throws(WindowServerError) in
-                    try post(.leftMouseUp, to: windowID, fields)
-                }
-            } catch { throw error.afterSubmission }
-        case false: ()
+        do throws(WindowServerError) { try clicking ? click(windowID) : nil } catch { throw error.afterSubmission }
+    }
+
+    private func click(_ windowID: CGWindowID) throws(WindowServerError) {
+        let write: (inout InlineArray<256, UInt8>) -> Void = { record in
+            record.store(CGPoint(x: 300_000, y: 300_000), at: 0x20)
+            record[0x3A] = 0x10
+        }
+        try WindowServerError.withCleanup { () throws(WindowServerError) in try post(.leftMouseDown, to: windowID, write) } cleanup: { () throws(WindowServerError) in
+            try post(.leftMouseUp, to: windowID, write)
         }
     }
 
@@ -157,14 +155,23 @@ internal import MemberwiseInit
 
     private func post(_ record: UnsafeRawPointer) -> CGError { unsafe call { psn in unsafe SLPSPostEventRecordTo?(psn, record) } }
 
-    private func post(_ kind: NSEvent.EventType, to windowID: CGWindowID, _ fields: [(offset: Int, bytes: [UInt8])]) throws(WindowServerError) {
-        let header: [(offset: Int, bytes: [UInt8])] = [(0x04, [0xF8]), (0x08, [UInt8(kind.rawValue)]), (0x3C, unsafe withUnsafeBytes(of: windowID, Array.init))]
-        let record = (header + fields).reduce(into: [UInt8](repeating: 0, count: 0x100)) { record, field in record.replaceSubrange(field.offset..<field.offset + field.bytes.count, with: field.bytes) }
-        try WindowServerError.check(unsafe post(record))
+    private func post(_ kind: NSEvent.EventType, to windowID: CGWindowID, _ write: (inout InlineArray<256, UInt8>) -> Void) throws(WindowServerError) {
+        var record = InlineArray<256, UInt8>(repeating: 0)
+        record[0x04] = 0xF8
+        record[0x08] = UInt8(kind.rawValue)
+        record.store(windowID, at: 0x3C)
+        write(&record)
+        try WindowServerError.check(withUnsafeBytes(of: record) { buffer in unsafe buffer.baseAddress.map { pointer in unsafe post(pointer) } ?? .illegalArgument })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension InlineArray where Element == UInt8 {
+    fileprivate mutating func store<Value: BitwiseCopyable>(_ value: Value, at offset: Int) {
+        withUnsafeMutableBytes(of: &self) { buffer in unsafe buffer.storeBytes(of: value, toByteOffset: offset, as: Value.self) }
+    }
+}
 
 extension CGEventField {
     package static let windowNumber = Self(rawValue: 51)

@@ -4,7 +4,6 @@ public import Imaging
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import QuartzCore
-internal import ReconstructionLayout
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -81,7 +80,7 @@ public import Rendering
             case .demand where budget.readsPerFrame != EffectBudget.export.readsPerFrame && overrun > 1: 1 / overrun.squareRoot()
             case .demand, .request: 1
             }
-        return contentsGravity == .resize ? min(1, max(.ulpOfOne, minimumResolution, scale)) : 1
+        return contentsGravity == .resize && budget != .export && scale.isFinite ? min(1, max(.ulpOfOne, minimumResolution.isFinite ? minimumResolution : 0, scale)) : 1
     }
 
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
@@ -94,6 +93,11 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CGSize { func surfacePixels(at scale: CGFloat) -> Self { Self(width: (width * scale).rounded(.up), height: (height * scale).rounded(.up)) } }
-
-extension PixelContract { var upscaling: reconstruction_color_mode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual } }
+extension CGSize {
+    func surfacePixels(at scale: CGFloat) -> Self {
+        let limit = 0..<CGFloat(UInt32.max)
+        let width = (self.width * scale).rounded(.up)
+        let height = (self.height * scale).rounded(.up)
+        return limit.contains(width) && limit.contains(height) ? Self(width: width, height: height) : .zero
+    }
+}

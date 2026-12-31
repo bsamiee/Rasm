@@ -115,7 +115,6 @@ static_assert(sizeof(MTL4TimestampHeapEntry) == sizeof(std::uint64_t) && sizeof(
 struct Frame {
     std::shared_ptr<Command_slot> slot;
     std::unique_ptr<Turn> turn;
-    id<NSObject> _Nullable retained{};
     dispatch_group_t returned{dispatch_group_create()};
     dispatch_semaphore_t ended{dispatch_semaphore_create(0)};
     NSError* _Nullable error{};
@@ -398,7 +397,8 @@ private:
                     return required([slot->allocator.device newCommandBuffer], "command memory ran out", Cause::out_of_memory).and_then([&](id<MTL4CommandBuffer> commands) {
                         std::ranges::for_each(sent_,
                             [&](const std::shared_ptr<Frame>& before) { std::ranges::for_each(before->slot->own.sizes, [&](const auto& entry) { slot->in_flight.add(entry.first, entry.second); }); });
-                        frame_ = std::make_shared<Frame>(Frame{.slot = slot, .turn = std::move(turn), .retained = submission_.retained, .trial = trial_});
+                        frame_ = std::make_shared<Frame>(Frame{.slot = slot, .turn = std::move(turn), .trial = trial_});
+                        slot->plans.append_range(submission_.retained);
                         [slot->allocator reset];
                         [commands beginCommandBufferWithAllocator:slot->allocator];
                         slot->commands = commands;
@@ -420,11 +420,11 @@ private:
                 const auto start = feedback.GPUStartTime;
                 frame->taken = frame->turn->land(start > 0.0 ? feedback.GPUEndTime - start : 0.0);
                 frame->error = feedback.error;
+                const auto fault = contain([&] -> std::expected<std::optional<Fault>, Failure> { return fault_of(frame->error); }).value_or(std::nullopt);
                 bool revoked{};
-                state->revoked.compare_exchange_strong(revoked, fault_of(frame->error) == Fault::submissions_refused, std::memory_order_relaxed);
+                state->revoked.compare_exchange_strong(revoked, fault == Fault::submissions_refused, std::memory_order_relaxed);
                 dispatch_group_notify(frame->returned, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                     frame->slot->retire();
-                    frame->retained = nil;
                     dispatch_semaphore_signal(frame->ended);
                 });
             }];

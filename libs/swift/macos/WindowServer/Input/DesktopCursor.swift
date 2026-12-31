@@ -5,12 +5,11 @@ public import CoreGraphics
 internal import CryptoKit
 internal import Dispatch
 internal import Encoding
+internal import Foundation
 public import IdentifiedCollections
 internal import MacOSSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-@objc private protocol CoreCursorTyped { @objc(_coreCursorType) var coreCursorType: Int { get } }
 
 private enum CursorImage {
     case global
@@ -25,28 +24,23 @@ private enum CursorImage {
             case .core(let type): unsafe CoreCursorGetDataSize?(id, type, &capacity)
             case .system(let cursor): unsafe SLSGetSystemDefinedCursorDataSize?(id, cursor, &capacity)
             }
-        let bytes: [UInt8] =
-            switch (sized, capacity) {
-            case (.success?, 1...):
-                unsafe [UInt8](unsafeUninitializedCapacity: Int(capacity)) { buffer, count in
-                    var length = capacity
-                    let status: CGError? =
-                        switch self {
-                        case .global: unsafe SLSGetGlobalCursorData?(id, buffer.baseAddress, &length, nil, &bounds, &hotSpot, nil, nil, nil)
-                        case .core(let type): unsafe CoreCursorGetData?(id, type, buffer.baseAddress, &length, nil, &bounds.size, &hotSpot, nil, nil, nil, &frames, &duration)
-                        case .system(let cursor): unsafe SLSGetSystemDefinedCursorData?(id, cursor, buffer.baseAddress, &length, nil, &bounds, &hotSpot, nil, nil, nil)
-                        }
-                    count =
-                        switch (status, length) {
-                        case (.success?, 1...capacity): Int(length)
-                        default: 0
-                        }
+        return switch (sized, capacity) {
+        case (.success?, 1...):
+            withUnsafeTemporaryAllocation(of: UInt8.self, capacity: Int(capacity)) { buffer in
+                var length = capacity
+                let status: CGError? =
+                    switch self {
+                    case .global: unsafe SLSGetGlobalCursorData?(id, buffer.baseAddress, &length, nil, &bounds, &hotSpot, nil, nil, nil)
+                    case .core(let type): unsafe CoreCursorGetData?(id, type, buffer.baseAddress, &length, nil, &bounds.size, &hotSpot, nil, nil, nil, &frames, &duration)
+                    case .system(let cursor): unsafe SLSGetSystemDefinedCursorData?(id, cursor, buffer.baseAddress, &length, nil, &bounds, &hotSpot, nil, nil, nil)
+                    }
+                return switch (status, length) {
+                case (.success?, 1...capacity):
+                    (unsafe SHA256.hash(bytes: buffer.extracting(0..<Int(length)).span.bytes), hotSpot, CGSize(width: bounds.width.rounded(), height: bounds.height.rounded()))
+                default: nil
                 }
-            default: []
             }
-        return switch bytes.isEmpty {
-        case true: nil
-        case false: (SHA256.hash(data: bytes), hotSpot, CGSize(width: bounds.width.rounded(), height: bounds.height.rounded()))
+        default: nil
         }
     }
 }
@@ -68,6 +62,11 @@ public struct DesktopCursor: Hashable, Sendable {
     public static func draggedFrame(in windows: some Sequence<WindowRecord>) -> CGRect? {
         windows.first { window in window.level == draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds
     }
+
+    public static func warp(to point: CGPoint) throws(WindowServerError) {
+        try WindowServerError.check(CGWarpMouseCursorPosition(point))
+        try WindowServerError.check(CGAssociateMouseAndMouseCursorPosition(1))
+    }
 }
 
 private actor SystemCursors {
@@ -84,7 +83,7 @@ private actor SystemCursors {
             ("frameResizeUpDown", .frameResize(position: .top, directions: .all)), ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
             ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)), ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all))
         ]
-        return cursors.compactMap { name, cursor in (cursor as AnyObject).coreCursorType.flatMap { type in Int32(exactly: type) }.map { type in (name, type) } }
+        return cursors.compactMap { name, cursor in coreCursorType(of: cursor).flatMap { Int32(exactly: $0) }.map { (name, $0) } }
     }
 
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemCursors.self))

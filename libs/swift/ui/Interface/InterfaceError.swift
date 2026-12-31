@@ -30,6 +30,7 @@ public import Tagged
     case colorScheme(UUID, ColorError)
     case soundFile(URL, NSError)
     case soundDuration(SoundSource, limit: Duration)
+    case invalidSound(SoundSource)
     case soundBuffer(SoundSamples)
     case audioEngine(NSError)
     case invalidPattern(String, NSError)
@@ -55,6 +56,7 @@ public import Tagged
         case .decoding: String(localized: "Verify the theme file contains valid JSON matching the theme schema.", bundle: .module)
         case .encoding: String(localized: "Ensure all theme properties can be encoded as finite JSON values.", bundle: .module)
         case .file, .coordination: String(localized: "Check file permissions and available disk space, then try again.", bundle: .module)
+        case .invalidSound: String(localized: "Choose a sound that holds at least one playable sample.", bundle: .module)
         case .slowPattern: String(localized: "Simplify the expression, or search a shorter text.", bundle: .module)
         case .unavailableCommand: String(localized: "Open a window that offers this command, close what covers it, then run it again.", bundle: .module)
         case .colorScheme, .aggregate, .soundFile, .soundDuration, .soundBuffer, .audioEngine, .invalidPattern, .cancelled: underlyingRecoverySuggestion
@@ -64,7 +66,7 @@ public import Tagged
 
 extension InterfaceError {
     static func filing<Value: ~Copyable>(_ file: URL, _ body: () throws(any Error) -> Value) throws(Self) -> Value {
-        try catching(FileError.catching(at: file.filePath, body)) { failure in .file(file, failure) }
+        try catching(FileError.catching(at: file.localPath, body)) { failure in .file(file, failure) }
     }
 
     static func decoded<Value: Decodable>(_ type: Value.Type, from data: Data, at file: URL) throws(Self) -> Value {

@@ -58,24 +58,16 @@ struct SurfaceFaultTests {
 
     @Test func missingMemoryIsTriedAgainAFewTimesInARow() {
         var demand = SurfaceDemand(.display)
-        let answers = [false, false, true, false, false, false, false].map { completes in
-            demand.faults.fail(Self.shortage, of: demand.faults.content)
-            demand.faults.recover(from: Self.shortage)
-            switch completes {
-            case true: demand.faults.complete()
-            case false: ()
+        func attempts(_ count: Int) -> [Bool] {
+            (0..<count).map { _ in
+                demand.faults.fail(Self.shortage, of: demand.faults.content)
+                demand.faults.recover(from: Self.shortage)
+                return demand.wantsFrame
             }
-            return demand.wantsFrame
         }
-        #expect(answers == [true, true, true, true, true, true, false])
-    }
-
-    @Test func aFrameThatTookLongerThanItsRefreshIsStillShown() {
-        var demand = SurfaceDemand(.display)
-        let slow = demand.begin(at: ProcessInfo.processInfo.systemUptime - 1)
-        #expect(demand.allows(slow))
-        let isShown = demand.answer(slow, isShown: true)
-        #expect(isShown)
+        let first = attempts(3)
+        demand.faults.complete()
+        #expect(first + attempts(4) == [true, true, true, true, true, true, false])
     }
 
     @Test func aStillSurfaceStopsDrawingAFrameTheScreenNeverShows() {

@@ -53,14 +53,14 @@ public struct PickerOptionLabel: View {
             Text(verbatim: title).helpWhenTruncated(Text(verbatim: title))
             subtitle.map { Text(verbatim: $0).helpWhenTruncated(Text(verbatim: $0)).font(theme.typography.caption).foregroundStyle(.theme(isEnabled ? .secondary : .disabled)) }
         }
-        switch icon {
-        case let icon?:
+        if let icon {
             Label {
                 text
             } icon: {
                 Glyph(icon)
             }
-        case nil: text
+        } else {
+            text
         }
     }
 }

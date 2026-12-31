@@ -1,0 +1,1 @@
+constant float radiusScale = 1.0F;

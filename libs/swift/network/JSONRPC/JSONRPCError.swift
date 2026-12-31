@@ -3,6 +3,8 @@ public import Concurrency
 public import Encoding
 public import Foundation
 internal import MemberwiseInit
+internal import NIOCore
+internal import Processes
 public import Subprocess
 public import System
 
@@ -70,8 +72,17 @@ public import System
             case let failure as DecodingError: .decoding(failure)
             case let failure as EncodingError: .encoding(failure)
             case let failure as SubprocessError: .process(failure)
-            case let failure as CodingError: failure.underlyingErrors.first.map { cause in Self(cause) } ?? .transport(failure)
-            default: Self(channel: error) ?? .transport(error)
+            case ProcessError.subprocess(let failure): .process(failure)
+            case ProcessError.system(let code): .system(code)
+            case ProcessError.cancelled: .cancelled
+            case let failure as CodingError:
+                switch failure {
+                case .encoding, .decoding, .source: Self(failure.originalError)
+                case .unexpectedByte, .oddLength, .prettyPrinted, .nullInMergePatch: .transport(failure)
+                }
+            case let failure as IOError: .system(Errno(rawValue: failure.errnoCode))
+            case ChannelError.ioOnClosedChannel, ChannelError.alreadyClosed, ChannelError.inputClosed, ChannelError.outputClosed, ChannelError.eof, is NIOAsyncWriterError: .closed
+            default: .transport(error)
             }
     }
 }

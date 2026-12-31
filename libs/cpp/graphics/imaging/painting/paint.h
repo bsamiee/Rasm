@@ -22,7 +22,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum imaging_paint_limit : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_limit : uint32_t {
     imaging_paint_limit_pigments = 12U,
     imaging_paint_limit_planes MEANING("Planes of four pigments") = imaging_paint_limit_pigments / 4U,
     imaging_paint_limit_scales = 14U,
@@ -36,9 +36,14 @@ typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_margin MEANING("Cells of strokes outside the sheet") = 2U
 } imaging_paint_limit;
 
-typedef enum imaging_paint_column : uint32_t { imaging_paint_column_grains = 4U, imaging_paint_column_facing, imaging_paint_column_edge, imaging_paint_column_middle } imaging_paint_column;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_column : uint32_t {
+    imaging_paint_column_grains = 4U,
+    imaging_paint_column_facing,
+    imaging_paint_column_edge,
+    imaging_paint_column_middle
+} imaging_paint_column;
 
-typedef enum imaging_paint_table : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_table : uint32_t {
     imaging_paint_table_side = 33U,
     imaging_paint_table_columns = imaging_paint_column_facing,
     imaging_paint_table_rows = imaging_paint_limit_pigments + imaging_paint_limit_planes + 1U,

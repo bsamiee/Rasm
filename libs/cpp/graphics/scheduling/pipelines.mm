@@ -66,14 +66,6 @@ auto embedded_archive() -> std::filesystem::path {
     return dladdr(&archive_limit, &image) != 0 ? beside() : std::filesystem::path{};
 }
 
-auto readable(NSURL* url) -> bool {
-    NSData* const file = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedAlways error:nil];
-    fat_header header{};
-    [file getBytes:&header length:std::min<NSUInteger>(file.length, sizeof header)];
-    constexpr auto metal_magic = 0xCBFE'BABEU;
-    return std::byteswap(header.magic) == metal_magic && file.length >= sizeof header + sizeof(fat_arch) * std::byteswap(header.nfat_arch);
-}
-
 auto archive_files(const std::filesystem::path& folder) -> std::vector<Archive_file> {
     std::error_code error{};
     const auto archive = [](const std::filesystem::directory_entry& entry) static -> std::optional<Archive_file> {
@@ -284,8 +276,7 @@ Pipelines::Pipelines(id<MTL4Compiler> compiler, const Opening& opening, std::vec
 
 auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto load = [device](const std::filesystem::path& path, bool owned) {
-        NSURL* const url = file_url(path);
-        return filled(readable(url) ? [device newArchiveWithURL:url error:nil] : nil).transform([&](id<MTL4Archive> stored) {
+        return filled(scheduling_archive_readable(path.c_str()) ? [device newArchiveWithURL:file_url(path) error:nil] : nil).transform([&](id<MTL4Archive> stored) {
             return Archive{.stored = stored, .owned = owned ? std::optional{path} : std::nullopt};
         });
     };
@@ -443,44 +434,13 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
         };
         return step.constants.empty() ? step.name : named();
     };
-    const auto graph = [&] {
-        const auto node = [](const std::string& name, NSArray<id<MTLFunctionStitchingNode>>* arguments) static {
-            return [[MTLFunctionStitchingFunctionNode alloc] initWithName:string_of(name) arguments:arguments controlDependencies:@[]];
-        };
-        NSMutableArray<id<MTLFunctionStitchingNode>>* const inputs = [NSMutableArray arrayWithCapacity:chain.inputs];
-        std::ranges::for_each(std::views::indices(chain.inputs), [&](std::uint32_t index) { [inputs addObject:[[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:index]]; });
-        const auto call = [&](const Function& step, id<MTLFunctionStitchingNode> carried, id<MTLFunctionStitchingNode> record) {
-            NSMutableArray<id<MTLFunctionStitchingNode>>* const arguments = [inputs mutableCopy];
-            arguments[0] = carried;
-            arguments[chain.inputs - 1U] = record;
-            return node(specialized(step), arguments);
-        };
-        struct Link {
-            MTLFunctionStitchingFunctionNode* output;
-            id<MTLFunctionStitchingNode> record;
-        };
-        NSMutableArray<MTLFunctionStitchingFunctionNode*>* const nodes = [NSMutableArray new];
-        const auto advanced = [&](id<MTLFunctionStitchingNode> record) -> id<MTLFunctionStitchingNode> {
-            const auto moved = [&] {
-                MTLFunctionStitchingFunctionNode* const next = node(chain.advance, @[ record ]);
-                [nodes addObject:next];
-                return static_cast<id<MTLFunctionStitchingNode>>(next);
-            };
-            return chain.advance.empty() ? record : moved();
-        };
-        const Link first{.output = call(chain.steps.front(), inputs[0], inputs[chain.inputs - 1U]), .record = inputs[chain.inputs - 1U]};
-        const auto last = std::ranges::fold_left(chain.steps | std::views::drop(1U), first, [&](const Link& held, const Function& step) {
-            [nodes addObject:held.output];
-            const auto record = advanced(held.record);
-            return Link{.output = call(step, held.output, record), .record = record};
-        });
-        return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:string_of(chain.name) nodes:nodes outputNode:last.output attributes:@[ [MTLFunctionStitchingAttributeAlwaysInline new] ]];
-    };
+    NSMutableArray<NSString*>* const steps = [NSMutableArray arrayWithCapacity:chain.steps.size()];
+    std::ranges::for_each(chain.steps, [&](const Function& step) { [steps addObject:string_of(specialized(step))]; });
     return data::outcomes::each(called, [&](const Function& step) {
         return function(kernel, step, string_of(specialized(step))).transform([&](MTL4FunctionDescriptor* found) { [functions addObject:found]; });
     }).transform([&] -> MTL4FunctionDescriptor* {
         MTL4StitchedFunctionDescriptor* const made = [MTL4StitchedFunctionDescriptor new];
-        made.functionGraph = graph();
+        made.functionGraph = scheduling_stitching_graph(string_of(chain.name), steps, chain.advance.empty() ? nil : string_of(chain.advance), chain.inputs);
         made.functionDescriptors = functions;
         return made;
     });
@@ -693,6 +653,37 @@ auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<M
             descriptor.options = asked;
             return descriptor;
         });
+}
+
+// --- [INTERFACE]
+
+extern "C" auto scheduling_archive_readable(const char* path) noexcept -> bool {
+    NSData* const file = [NSData dataWithContentsOfURL:file_url(path) options:NSDataReadingMappedAlways error:nil];
+    fat_header header{};
+    [file getBytes:&header length:std::min<NSUInteger>(file.length, sizeof header)];
+    constexpr auto metal_magic = 0xCBFE'BABEU;
+    return std::byteswap(header.magic) == metal_magic && file.length >= sizeof header + sizeof(fat_arch) * std::byteswap(header.nfat_arch);
+}
+
+extern "C" auto scheduling_stitching_graph(NSString* name, NSArray<NSString*>* steps, NSString* _Nullable advance, NSUInteger inputs) noexcept -> MTLFunctionStitchingGraph* {
+    const auto node = [](NSString* function, NSArray<id<MTLFunctionStitchingNode>>* arguments) static {
+        return [[MTLFunctionStitchingFunctionNode alloc] initWithName:function arguments:[arguments copy] controlDependencies:@[]];
+    };
+    NSMutableArray<id<MTLFunctionStitchingNode>>* const given = [NSMutableArray arrayWithCapacity:inputs];
+    std::ranges::for_each(std::views::indices(inputs), [&](NSUInteger index) { [given addObject:[[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:index]]; });
+    NSMutableArray<MTLFunctionStitchingFunctionNode*>* const nodes = [NSMutableArray new];
+    const auto placed = [&](MTLFunctionStitchingFunctionNode* made, NSUInteger input) {
+        [nodes addObject:made];
+        given[input] = made;
+    };
+    placed(node(steps[0], given), 0U);
+    std::ranges::for_each(std::views::indices(steps.count) | std::views::drop(1), [&](NSUInteger step) {
+        std::ranges::for_each(filled(advance), [&](NSString* function) { placed(node(function, @[ given[inputs - 1U] ]), inputs - 1U); });
+        placed(node(steps[step], given), 0U);
+    });
+    MTLFunctionStitchingFunctionNode* const output = nodes.lastObject;
+    [nodes removeLastObject];
+    return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:name nodes:nodes outputNode:output attributes:@[ [MTLFunctionStitchingAttributeAlwaysInline new] ]];
 }
 
 }

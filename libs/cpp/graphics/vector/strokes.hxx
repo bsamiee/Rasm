@@ -176,8 +176,6 @@ static inline auto nib_axes(const vector_nib nib) -> metal::float2x3 {
 
 static inline auto end_beyond(const vector_end end, const uint seed) -> float { return end.reach * (1.0F - end.stray * unit_draws(seed).x); }
 
-static inline auto end_pointed(const vector_end end) -> bool { return metal::all(float2(end.arrow) > 0.0F); }
-
 // --- [APPROXIMATION]
 
 static inline auto reversed(const Quadratic_curve arc) -> Quadratic_curve { return {arc.end, arc.control, arc.start}; }
@@ -485,7 +483,9 @@ template <typename Emit>
             pattern.seen(safe_div(pixels, place.after - place.before, 1.0F), shown.y - shown.x).dashes(shown, place.whole, closed, kept);
         };
         const auto solid = [&] { emit(closed ? float2(-INFINITY, INFINITY) : float2(0.0F, place.whole), 0U); };
-        const auto pointed = [&](const vector_end end, const bool here, const float at) { (here && !closed && place.whole > 0.0F && end_pointed(end)) ? emit(float2(at), uint(vector_none)) : void(); };
+        const auto pointed = [&](const vector_end end, const bool here, const float at) {
+            (here && !closed && place.whole > 0.0F && vector_end_pointed(end)) ? emit(float2(at), uint(vector_none)) : void();
+        };
         pointed(stroke.start, place.opens(), 0.0F);
         pointed(stroke.end, place.closes(), place.whole);
         pattern.period > 0.0F ? dashed() : solid();
@@ -547,15 +547,16 @@ struct Placed_stroke {
             const float2 limits(lengths.traveled(part.x), lengths.traveled(part.y));
             const uint first = partition_point(0U, stroke.station_count, [&](const uint index) { return station(index) <= limits.x; });
             const uint end = partition_point(first, stroke.station_count, [&](const uint index) { return station(index) < limits.y; });
+            const uint rounds = metal::min(end - first, vector_none - 1U) + 1U;
             struct Progress {
                 float at;
                 bool regular;
             };
             const auto step = [&](const uint index, const Progress held) {
-                const float next = first + index == end ? part.y : metal::clamp(lengths.parameter(station(first + index)), held.at, part.y);
+                const float next = index + 1U == rounds ? part.y : metal::clamp(lengths.parameter(station(first + index)), held.at, part.y);
                 return Progress{next, next > held.at ? draw(float2(held.at, next), held.regular) : held.regular};
             };
-            return fold(Steps<vector_curve_limit + 1U>(end - first + 1U), Progress{part.x, true}, step).regular;
+            return fold(Steps<vector_none>(rounds), Progress{part.x, true}, step).regular;
         };
         return stroke.station_count > 0U ? varying() : draw(part, true);
     }

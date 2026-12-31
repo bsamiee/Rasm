@@ -52,7 +52,7 @@ struct HTMLNode {
 
     static func parse(_ html: String) -> [Self] {
         let options = [HTML_PARSE_RECOVER, HTML_PARSE_NOERROR, HTML_PARSE_NOWARNING, HTML_PARSE_NONET].reduce(0) { options, option in options | Int32(option.rawValue) }
-        let document = html.withCString { text in unsafe htmlReadMemory(text, Int32(html.utf8.count), nil, "UTF-8", options) }
+        let document = unsafe htmlReadDoc(html, nil, "UTF-8", options)
         defer { unsafe xmlFreeDoc(document) }
         return unsafe document.flatMap { document in unsafe xmlDocGetRootElement(document) }.map { root in unsafe [Self(root)] } ?? []
     }
@@ -197,11 +197,12 @@ extension String {
 
     fileprivate var markdownTarget: String { unsafe contains(MarkdownPattern.spaced) ? "<\(self)>" : self }
 
-    fileprivate var markdownCode: String {
-        let fence = fence(ofAtLeast: 1)
-        let padding = hasPrefix("`") || hasSuffix("`") ? " " : ""
-        return "\(fence)\(padding)\(self)\(padding)\(fence)"
+    var markdownCodeMarks: (opening: String, closing: String) {
+        let (fence, padding) = (fence(ofAtLeast: 1), hasPrefix("`") || hasSuffix("`") ? " " : "")
+        return (fence + padding, padding + fence)
     }
+
+    fileprivate var markdownCode: String { markdownCodeMarks.opening + self + markdownCodeMarks.closing }
 
     fileprivate func fence(ofAtLeast count: Int) -> String { String(repeating: "`", count: Swift.max(count, 1 + (unsafe matches(of: MarkdownPattern.ticks).map(\.0.count).max() ?? 0))) }
 

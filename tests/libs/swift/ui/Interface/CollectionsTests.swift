@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AppKit
 internal import CustomDump
 internal import Foundation
 internal import PropertyBased
@@ -56,6 +57,11 @@ struct BoardTests {
         expectNoDifference(cards(full.moving([6], to: .init(position: .end, collectionID: "doing"))), nil)
         expectNoDifference(cards(full.moving([4], to: .init(position: .end, collectionID: "done"))), [[1, 2, 3], [5], [6, 4]])
         expectNoDifference(cards(full.moving([1], to: .init(position: .end, collectionID: "todo"))), [[2, 3, 1], [4, 5], [6]])
+    }
+
+    @Test(arguments: [([1], [.bottom, .trailing]), ([1, 2], [.bottom])] as [(Set<Int>, [Edge])]) func aGroupIsOfferedOnlyWhereAllOfItFits(group: Set<Int>, edges: [Edge]) throws {
+        let start = try board([("todo", [1, 2, 3]), ("doing", [4])], capacity: 2)
+        expectNoDifference(start.steps(for: group, from: 1, allows: { _, _, _ in true }).map(\.edge), edges)
     }
 
     @Test func offersOnlyStepsThatChangeTheBoard() async throws {
@@ -238,10 +244,10 @@ struct LogOutputTests {
         output.query = "cafe"
         (500..<2_000).chunks(ofCount: batch).forEach { output.append(contentsOf: $0.map(line)) }
         let expected = (0..<2_000).filter { $0.isMultiple(of: 3) }
-        expectNoDifference(output.blocks.flatMap(\.matches).map(\.id), expected)
+        expectNoDifference(output.transcript.blocks.flatMap(\.matches).map(\.line.id), expected)
         #expect(output.matchCount == expected.count)
         output.query = "cafe 1"
-        expectNoDifference(output.blocks.flatMap(\.matches).map(\.id), expected.filter { "\($0)".hasPrefix("1") })
+        expectNoDifference(output.transcript.blocks.flatMap(\.matches).map(\.line.id), expected.filter { "\($0)".hasPrefix("1") })
         output.query = "tea"
         #expect(output.matchCount == 2_000 - expected.count)
         output.query = ""
@@ -271,7 +277,7 @@ struct LogOutputTests {
         output.query = query
         output.append(contentsOf: (1_800..<2_000).map(line))
         expectNoDifference(output.selectedLines.map(\.id), copied)
-        #expect((output.selection == nil) == copied.isEmpty)
+        #expect((output.transcript.selection == nil) == copied.isEmpty)
     }
 
     @MainActor @Test func aStepPassesTheLinesAFilterHides() {
@@ -280,15 +286,15 @@ struct LogOutputTests {
         output.query = "cafe"
         output.select(from: 255, to: 255)
         let shown = [(1, false), (1, true), (1, true), (-1, true), (-1, false)].map { offset, extending in
-            _ = output.stepSelection(by: offset, extending: extending)
-            return output.selectedLines.map(\.id)
+            (output.stepSelection(by: offset, extending: extending), output.selectedLines.map(\.id))
         }
-        expectNoDifference(shown, [[258], [258, 261], [258, 261, 264], [258, 261], [258]])
+        expectNoDifference(shown.map(\.0), [258, 261, 264, 261, 258])
+        expectNoDifference(shown.map(\.1), [[258], [258, 261], [258, 261, 264], [258, 261], [258]])
         output.selectAll()
         #expect(output.selectedLines.count == 300)
         #expect(output.stepSelection(by: 1, extending: false) == nil)
         output.query = "nothing"
-        #expect(output.selection == nil)
+        #expect(output.transcript.selection == nil)
     }
 
     @MainActor @Test func theErrorsOfALogAreThoseItShows() {
@@ -297,9 +303,26 @@ struct LogOutputTests {
         output.append(contentsOf: mixed.prefix(450))
         output.query = "0"
         output.append(contentsOf: mixed.dropFirst(450))
-        expectNoDifference(output.blocks.flatMap(\.errors).map(\.id), Array(stride(from: 0, to: 900, by: 100)))
+        expectNoDifference(output.transcript.blocks.flatMap(\.errors).map(\.line.id), Array(stride(from: 0, to: 900, by: 100)))
         output.query = "00"
-        expectNoDifference(output.blocks.flatMap(\.errors).map(\.id), Array(stride(from: 100, to: 900, by: 100)))
+        expectNoDifference(output.transcript.blocks.flatMap(\.errors).map(\.line.id), Array(stride(from: 100, to: 900, by: 100)))
+    }
+
+    @MainActor @Test func transcriptCopyWritesOnlyUntilThePasteboardMoves() async {
+        let name = NSPasteboard.Name("transcript-copy-\(UUID().uuidString)")
+        let board = NSPasteboard(name: name)
+        defer { board.releaseGlobally() }
+        let output = LogOutput<Int>()
+        output.append(contentsOf: [line(1), line(2)])
+        output.selectAll()
+        let first = TranscriptCopy(output.selectedRows, time: .dateTime, onto: name)
+        let stale = TranscriptCopy(output.selectedRows, time: .dateTime, onto: name)
+        let text = await first.text()
+        expectNoDifference(text, "tea 1\ntea 2")
+        #expect(first.write(text))
+        expectNoDifference(board.string(forType: .string), "tea 1\ntea 2")
+        #expect(!stale.write("later"))
+        expectNoDifference(board.string(forType: .string), "tea 1\ntea 2")
     }
 }
 

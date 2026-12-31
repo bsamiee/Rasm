@@ -9,7 +9,6 @@ internal import JSONRPC
 internal import NIOCore
 internal import NIOPosix
 internal import Network
-internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
@@ -45,10 +44,8 @@ private func occupying(_ url: URL, _ body: () async throws -> Void) async throws
     defer { extendLifetime(claim) }
     try #require(try claim.descriptor.tryLock(.exclusive))
     let owner = try await ServerBootstrap(group: group).serverChannelOption(.backlog, value: 1).serverChannelOption(.autoRead, value: false).bind(unixDomainSocketPath: path).get()
-    var waiting: [any Channel] = []
-    defer { await withTaskCancellationShield { await (waiting + [owner]).async.forEach { channel in _ = await Result { try await channel.close() } } } }
-    while waiting.count < 64, case .success(let client) = await Result(catching: { try await ClientBootstrap(group: group).connect(unixDomainSocketPath: path).get() }) { waiting.append(client) }
-    try #require(waiting.count < 64, "The queue of the owner never filled")
+    let queued = try await ClientBootstrap(group: group).connect(unixDomainSocketPath: path).get()
+    defer { await withTaskCancellationShield { await [queued, owner].async.forEach { channel in _ = await Result { try await channel.close() } } } }
     try await body()
 }
 
@@ -76,22 +73,22 @@ private func sorted(_ line: String?) throws -> String? {
 
     @Test(arguments: [(0, true), (-1, false)]) func answersALineAtTheLimitAndClosesPastIt(slack: Int, isAnswered: Bool) async throws {
         let limit = ping().utf8.count + slack
-        let dropped = Mutex<[JSONRPCError]>([])
+        let dropped = Recorded<JSONRPCError>()
         try await serving(
-            at: try TemporaryFolder.current.url.appending(component: "limit.sock"), configuration: .init(maxMessageBytes: limit), onDrop: { error in dropped.withLock { $0.append(error) } },
+            at: try TemporaryFolder.current.url.appending(component: "limit.sock"), configuration: .init(maxMessageBytes: limit), onDrop: { error in dropped.append(error) },
             { peer in
                 try await peer.send(ping())
                 let answer = try await peer.next()
                 expectNoDifference(try sorted(answer), isAnswered ? pong() : nil)
             })
-        expectNoDifference(dropped.withLock { held in held.map(\.[case: \.overflow]) }, isAnswered ? [] : [limit])
+        expectNoDifference(dropped.elements.map(\.[case: \.overflow]), isAnswered ? [] : [limit])
     }
 
     @Test func refusesAConnectionPastTheLimitAndServesTheOneOpen() async throws {
         let url = try TemporaryFolder.current.url.appending(component: "full.sock")
-        let dropped = Mutex<[JSONRPCError]>([])
+        let dropped = Recorded<JSONRPCError>()
         try await serving(
-            at: url, configuration: .init(maxConnections: 1), onDrop: { error in dropped.withLock { $0.append(error) } },
+            at: url, configuration: .init(maxConnections: 1), onDrop: { error in dropped.append(error) },
             { peer in
                 try await peer.send(ping())
                 let answer = try await peer.next()
@@ -104,7 +101,44 @@ private func sorted(_ line: String?) throws -> String? {
                 let next = try await peer.next()
                 expectNoDifference(try sorted(next), pong())
             })
-        expectNoDifference(dropped.withLock { held in held.map(\.reason) }, [JSONRPCError.atCapacity.reason])
+        expectNoDifference(dropped.elements.map(\.reason), [JSONRPCError.atCapacity.reason])
+    }
+
+    @Test func answersAClientThatAlreadyClosedItsInput() async throws {
+        let url = try TemporaryFolder.current.url.appending(component: "half.sock")
+        try await serving(at: url) { _ in
+            let bootstrap = ClientBootstrap(group: .singletonMultiThreadedEventLoopGroup).channelOption(.allowRemoteHalfClosure, value: true)
+            let channel = try await bootstrap.connect(unixDomainSocketPath: url.localPath.string) { channel in
+                channel.eventLoop.makeCompletedFuture { try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel) }
+            }
+            let reply = try await channel.executeThenClose { inbound, outbound in
+                try await outbound.write(ByteBuffer(string: ping() + "\n"))
+                outbound.finish()
+                return try await inbound.reduce(into: Data()) { bytes, chunk in bytes.append(contentsOf: chunk.readableBytesView) }
+            }
+            expectNoDifference(try sorted(String(decoding: reply, as: UTF8.self)), pong())
+        }
+    }
+
+    @Test func aPeerRefusedDuringShutdownReadsItsEndWithoutAnotherArrival() async throws {
+        let url = try TemporaryFolder.current.url.appending(component: "race.sock")
+        let ready = Deferred<Void, Never>()
+        let server = Task {
+            try await Server(on: .socket(url), configuration: .init(maxConnections: 1), onReady: { ready.resolve() }) { (request: SocketRequest) in request.response }.run()
+        }
+        defer { server.cancel() }
+        try await ready.value()
+        try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { admitted in
+            try await admitted.send(ping())
+            let answer = try await admitted.next()
+            expectNoDifference(try sorted(answer), pong())
+            try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { refused in
+                server.cancel()
+                let end = try await refused.next()
+                expectNoDifference(end, nil)
+            }
+        }
+        try await server.value
     }
 
     @Test func refusesALinkInPlaceOfTheSocketAndLeavesItsTarget() async throws {
@@ -145,9 +179,10 @@ private func sorted(_ line: String?) throws -> String? {
     @Test func refusesTheNameOfAServerTooBusyToAnswer() async throws {
         let url = try TemporaryFolder.current.url.appending(component: "busy.sock")
         try await occupying(url) {
+            let before = try Stat(url.localPath, flags: .symlinkNoFollow).identity
             let refused = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(url)) { (_: SocketRequest) in .value(nil) }.run() }
             #expect(try #require(refused[case: \.socket]) == (url, .addressInUse))
-            #expect(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+            expectNoDifference(try Stat(url.localPath, flags: .symlinkNoFollow).identity, before)
         }
     }
 

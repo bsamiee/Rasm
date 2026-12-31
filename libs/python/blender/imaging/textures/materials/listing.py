@@ -1,6 +1,6 @@
 """Stages, fields, controls and surface properties of a compiled material shader library, decoded from the listing beside it."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from enum import auto, StrEnum
 from functools import cache, cached_property, reduce
 from itertools import batched, chain, count, takewhile
@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 import re
 from types import MappingProxyType
-from typing import Final, override, Self
+from typing import Final, Literal, override, Self
 
 from expression import Error, Ok
 import msgspec
@@ -285,7 +285,7 @@ class Transform(StrEnum):
 
 
 class Channel(msgspec.Struct, frozen=True, kw_only=True):
-    """One property of a baked texel, its own `name` used in designs, named in files as `exchange` and in shading models as `inputs`, colors in linear Rec.709."""
+    """One property of a baked texel, its own `name` used in designs, named in files as `exchange` and in shading models as `inputs`, colors in linear Rec.709. A derived one follows from its `sources`."""
 
     name: str
     exchange: str
@@ -295,11 +295,27 @@ class Channel(msgspec.Struct, frozen=True, kw_only=True):
     color: bool
     derived: bool
     transform: Transform
+    sources: tuple[str, ...]
     code: str
     meaning: str
     least: float | None = None
     most: float | None = None
     unformed: tuple[float, ...]
+
+
+class DeliveryRule(msgspec.Struct, frozen=True, kw_only=True):
+    """What becomes of a property in a format, and why it is lost, everywhere or `when` a condition holds."""
+
+    fidelity: Literal["kept", "approximated", "dropped"]
+    when: str = ""
+    reason: str | None = None
+
+
+class DeliveryRules(msgspec.Struct, frozen=True, kw_only=True):
+    """Rules of one format by the property they hold for, in the order they apply, and that of every other."""
+
+    otherwise: DeliveryRule = DeliveryRule(fidelity="dropped")
+    properties: Mapping[str, tuple[DeliveryRule, ...]] = MappingProxyType({})
 
 
 class Shipped(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -310,13 +326,15 @@ class Shipped(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `file_names`: Words that name a kind of picture, with the property in every channel
     - `packed_letters`: Property each letter of a packed file name stands for, `-` before one that is inverted
     - `deliveries`: What becomes of each property in a set of textures or another format, and why it is lost
+    - `weights`: Properties of each layer by the lane that weighs it, those that count `always` where it shows and those that count once `changed`
     """
 
     chains: Mapping[str, object] = MappingProxyType({})
     profiles: Mapping[str, object] = MappingProxyType({})
     file_names: Mapping[str, object] = MappingProxyType({})
     packed_letters: Mapping[str, str] = MappingProxyType({})
-    deliveries: Mapping[str, object] = MappingProxyType({})
+    deliveries: Mapping[str, DeliveryRules] = MappingProxyType({})
+    weights: Mapping[str, Mapping[Literal["always", "changed"], tuple[str, ...]]] = MappingProxyType({})
     interface: Interface = Interface(digest="", records=MappingProxyType({}), scalars=MappingProxyType({}), cases=MappingProxyType({}))
 
 
@@ -358,19 +376,23 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
     @cached_property
     def answers(self) -> Mapping[str, Control]:
         """Choices an answer to a field holds beside its points, as how it blends and where the field is read."""
-        records, cases = self.interface.records, self.interface.cases
-        members = (member for name in ("field_response", "field_control") if name in records for member in records[name].members.values() if member.type.startswith("field_"))
-        choices = ((member.name, tuple(Choice(name=name, value=value) for name, value in cases[member.type].items())) for member in members if member.type in cases)
-        return {name: Control(path=name, scalar="uint32", cases=held) for name, held in choices}
+        records, scalars, cases = self.interface.records, self.interface.scalars, self.interface.cases
+        members = (member for name in ("field_response", "field_control") if name in records for member in records[name].members.values() if member.type.startswith("field_") and member.type in cases)
+        return {member.name: Control(path=member.name, scalar=scalars[member.type], cases=tuple(Choice(name=name, value=value) for name, value in cases[member.type].items())) for member in members}
 
     @cached_property
     def channels(self) -> Mapping[str, Channel]:
         """Properties by the name files use."""
         return {channel.exchange: channel for channel in self.properties}
 
+    @cached_property
+    def exchanges(self) -> Mapping[str, str]:
+        """Names files use of the properties, by those designs use."""
+        return {channel.name: channel.exchange for channel in self.properties}
+
     def channel(self, name: str, /) -> Outcome[Channel]:
         """Finds a property by the name files use, a fault telling that name where a design's own was given."""
-        if name not in self.channels and (own := next((channel.exchange for channel in self.properties if channel.name == name), None)) is not None:
+        if name not in self.channels and (own := self.exchanges.get(name)) is not None:
             return Error(Fault.of(Reason.ABSENT, "listing", f"Files name it {own}", member=name))
         return named("listing", name, self.channels)
 
@@ -386,10 +408,26 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
             if 0 <= (start := inner.property - outer.property) <= outer.lanes - inner.lanes
         }
 
+    def distinct(self, names: Collection[str], /) -> tuple[str, ...]:
+        """Lists the properties among some that are no lanes of a wider one there."""
+        return tuple(name for name in names if self.subchannels.get(name, ("",))[0] not in names)
+
     @cached_property
     def stored(self) -> Mapping[str, Channel]:
         """Independent properties of a texel, omitting derived values and duplicate lanes."""
         return {name: channel for name, channel in self.channels.items() if not channel.derived and name not in self.subchannels}
+
+    @cached_property
+    def sources(self) -> Mapping[str, tuple[str, ...]]:
+        """Stored properties each derived one follows from, by the names files use."""
+        return {name: tuple(self.exchanges[source] for source in channel.sources) for name, channel in self.channels.items() if channel.derived}
+
+    @cached_property
+    def layers(self) -> Mapping[str, tuple[str, int | None, bool]]:
+        """Property and lane that weigh the layer each property belongs to, itself and no lane where none does, and whether it counts wherever that shows, by the names files use."""
+        named, rows = self.exchanges, ((weight.partition("."), counts == "always", names) for weight, groups in self.weights.items() for counts, names in groups.items())
+        weighed = {named[name]: (named[layer], int(lane or 0), always) for (layer, _, lane), always, names in rows for name in names if name in named}
+        return {name: weighed.get(name, (name, None, False)) for name in self.channels}
 
 
 # --- [DOCUMENTS]
@@ -524,6 +562,8 @@ __all__ = [
     "Channel",
     "Control",
     "ControlValue",
+    "DeliveryRule",
+    "DeliveryRules",
     "Listing",
     "Part",
     "Plane",

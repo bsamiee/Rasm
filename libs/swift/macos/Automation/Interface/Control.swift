@@ -96,21 +96,9 @@ internal import OrderedCollections
         case descending
     }
 
-    public struct TextRange: Codable, Equatable, Sendable {
-        public let location: Int
-        public let length: Int
-    }
-
     public enum Orientation: String, Encodable, Sendable {
         case horizontal
         case vertical
-    }
-
-    public struct Run<Reference: Hashable & Sendable>: Equatable, Sendable {
-        public let range: TextRange
-        public let text: String
-        public let attributes: [String: AttributeValue<Reference>]
-        public let frame: CGRect?
     }
 
     public struct Scroll: Encodable, Equatable, Sendable {
@@ -122,7 +110,7 @@ internal import OrderedCollections
     public struct Presentation: Encodable, Equatable, Sendable {
         public internal(set) var label: Label?
         public let labels: [String]?
-        public let section: String?
+        public internal(set) var section: String?
         public let help: String?
         public let frame: CGRect?
     }
@@ -150,11 +138,11 @@ internal import OrderedCollections
 
         public internal(set) var value: AttributeValue<Int>?
         public internal(set) var valueDescription: String?
-        public internal(set) var composing: TextRange?
+        public internal(set) var composing: AccessibilityControl.TextRange?
         public let enabled: Bool?
         public let focused: Bool?
         public let selected: Evidence?
-        public let options: [Option]?
+        public internal(set) var options: [Option]?
         public let range: Range?
         public let orientation: Orientation?
         public let opens: Int?
@@ -198,10 +186,17 @@ internal import OrderedCollections
 
     public struct Text: Encodable, Equatable, Sendable {
         public let placeholder: String?
-        public let selectedTextRanges: [TextRange]?
+        public let selectedTextRanges: [AccessibilityControl.TextRange]?
         public let numberOfCharacters: Int?
         public let insertionPointLineNumber: Int?
-        public internal(set) var runs: [Run<Int>]?
+        public internal(set) var runs: [TextRun<Int>]?
+    }
+
+    struct Sources: Equatable, Sendable {
+        var direct: Label? = nil
+        var label: ElementID? = nil
+        var section: ElementID? = nil
+        var attachments: Set<ElementID> = []
     }
 
     private enum CodingKeys: CodingKey {
@@ -222,6 +217,7 @@ internal import OrderedCollections
     public let menu: Menu
     public let collection: Collection
     public internal(set) var text: Text
+    let sources: Sources
 
     public var positional: Bool { locator.positional }
 
@@ -323,32 +319,26 @@ public struct Container: Encodable, Equatable, Sendable {
     public let cancel: Int?
     public let close: Int?
     public let windowButtons: [Int]?
-    public let text: [String]
-    public let runs: [Control.Run<Int>]?
+    public internal(set) var text: [String]
+    var textSources: [ElementID]
+    public let runs: [TextRun<Int>]?
     public let truncated: Bool
     public let opaque: Bool
     public internal(set) var controls: [Control]
 }
 
-extension Control.Run: Encodable where Reference: Encodable {}
+extension TextRun {
+    private static var attachmentKey: String { NSAttributedString.Key.accessibilityAttachment.rawValue }
 
-extension Control.Run {
-    func resolving<Other: Hashable & Sendable>(_ reference: (Reference) -> Other?) -> Control.Run<Other> {
-        Control.Run<Other>(range: range, text: text, attributes: attributes.mapValues { $0.resolving(reference) }, frame: frame)
-    }
+    var attachment: Reference? { attributes[Self.attachmentKey]?.element }
 }
 
-extension Control.Run<ElementID> {
-    func referring(to refs: [ElementID: Int], in held: [ElementID: ElementSnapshot<ElementID>]) -> Control.Run<Int> {
-        let attachment = NSAttributedString.Key.accessibilityAttachment.rawValue
+extension TextRun<ElementID> {
+    func referring(to refs: [ElementID: Int], in held: [ElementID: ElementSnapshot<ElementID>]) -> TextRun<Int> {
         let named = resolving { refs[$0] }
-        let item = attributes[attachment]?.element.flatMap { held[$0] }
-        switch (item?.canDisclose, item?.text(.title)) {
-        case (true?, let title?):
-            let titled = named.attributes.merging([attachment: .text(value: title)]) { _, title in title }
-            return Control.Run<Int>(range: range, text: text, attributes: titled, frame: frame)
-        default: return named
-        }
+        let title = attachment.flatMap { held[$0] }.flatMap { item in item.canDisclose ? item.text(.title) : nil }
+        let titles = title.map { [Self.attachmentKey: AttributeValue<Int>.text(value: $0)] } ?? [:]
+        return TextRun<Int>(range: range, text: text, attributes: named.attributes.merging(titles) { _, title in title }, frame: frame)
     }
 }
 
@@ -386,14 +376,47 @@ extension KeyChord { fileprivate static let menuModifiers: [(mask: AXMenuItemMod
 extension Control {
     func replacingContent(with value: AttributeValue<Int>? = nil, characters: Int? = nil) -> Self {
         var control = self
-        (control.interaction.value, control.interaction.valueDescription, control.interaction.composing) = (value, nil, nil)
+        control.interaction.value = value
+        control.interaction.valueDescription = nil
+        control.interaction.composing = nil
         control.text = Text(placeholder: text.placeholder, selectedTextRanges: nil, numberOfCharacters: characters, insertionPointLineNumber: nil, runs: nil)
-        control.presentation.label =
-            switch presentation.label {
-            case let label? where label.source != .value: label
-            default: nil
-            }
+        control.presentation.label = presentation.label.flatMap { held in held.source == .value ? nil : held }
         return control
+    }
+
+    func showing(_ content: Self) -> Self {
+        var control = self
+        control.subrole = content.subrole
+        control.presentation.label = content.presentation.label
+        control.text = content.text
+        control.interaction.value = content.interaction.value
+        control.interaction.valueDescription = content.interaction.valueDescription
+        control.interaction.composing = content.interaction.composing
+        return control
+    }
+
+    func withholding(_ withheld: Set<ElementID>, located: [Int: ElementID]) -> Self {
+        let isWithheld = { (id: ElementID?) in id.map(withheld.contains) == true }
+        var control = isWithheld(located[ref]) ? replacingContent() : self
+        control.presentation.label = isWithheld(located[ref]) || isWithheld(sources.label) ? sources.direct : presentation.label
+        control.presentation.section = isWithheld(sources.section) ? nil : presentation.section
+        control.interaction.options = interaction.options?.filter { option in !isWithheld(located[option.ref]) }
+        control.text.runs = sources.attachments.isDisjoint(with: withheld) ? control.text.runs : nil
+        return control
+    }
+}
+
+extension Container {
+    func replacing(_ replacements: [Int: Control], withholding withheld: Set<ElementID>) -> Self {
+        let lines = zip(textSources, text).filter { source, _ in !withheld.contains(source) }
+        var container = self
+        (container.textSources, container.text) = (lines.map(\.0), lines.map(\.1))
+        container.controls = controls.compactMap { held in
+            let shown = replacements[held.ref] ?? held
+            let isReaddressed = held.locator.steps.last?.key.label != nil && (shown.label != held.label || shown.section != held.section)
+            return isReaddressed && !withheld.isEmpty ? nil : shown
+        }
+        return container
     }
 }
 
@@ -440,12 +463,10 @@ extension ElementSnapshot {
 
     // --- [ATTRIBUTES]
 
-    var hidesValue: Bool { !canDisclose && observations.contains { InterfaceQuery.protectionAttributes.contains($0.name) } }
-
     var contentValue: AttributeValue<Reference>? {
         switch values[.value] {
         case .refused?, .malformed?, .unresolved?, .truncated?, .null?, nil: nil
-        case .some where hidesValue: nil
+        case .some where !canDisclose: nil
         case let value: value
         }
     }
@@ -454,7 +475,7 @@ extension ElementSnapshot {
 
     var statesSelection: Bool { role == .radioButton || subrole == .segment || subrole == .tabButtonSubrole }
 
-    var document: URL? { values[.document]?.url ?? text(.document).flatMap(URL.init(string:)) }
+    var document: URL? { values[.document]?.documentURL }
 
     func flag(_ attribute: NSAccessibility.Attribute) -> Bool? { values[attribute]?.flag }
 
@@ -483,11 +504,9 @@ extension ElementSnapshot {
 
     var orientation: Control.Orientation? { text(.orientation).flatMap { stated in Control.Orientation.stated[NSAccessibility.OrientationValue(rawValue: stated)] } }
 
-    var composing: Control.TextRange? {
-        switch values[.textInputMarkedRangeAttribute]?.characterRange {
-        case let range? where !range.isEmpty && range.upperBound <= (values[.numberOfCharacters]?.index ?? NSNotFound): Control.TextRange(location: range.lowerBound, length: range.count)
-        default: nil
-        }
+    var composing: AccessibilityControl.TextRange? {
+        let marked = values[.textInputMarkedRangeAttribute]?.characterRange
+        return marked.flatMap { range in !range.isEmpty && range.upperBound <= (values[.numberOfCharacters]?.index ?? NSNotFound) ? AccessibilityControl.TextRange(range) : nil }
     }
 
     var shortcut: KeyChord? {
@@ -523,10 +542,12 @@ extension ElementSnapshot {
 
     // --- [IDENTIFICATION]
 
+    var directLabel: Control.Label? { labelled(.title) ?? labelled(.description) }
+
     func label(recognized: RecognizedText?) -> Control.Label? {
-        let primary: Control.Label? = labelled(.title) ?? labelled(.description)
+        let primary = directLabel
         let secondary: Control.Label? = labelled(.attributedDescription) ?? labelled(.embeddedImageDescriptionAttribute) ?? labelled(.filename)
-        return primary ?? secondary ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
+        return primary ?? (canDisclose ? secondary : nil) ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
     }
 
     func labelled(_ attribute: NSAccessibility.Attribute) -> Control.Label? {
@@ -540,16 +561,19 @@ extension ElementSnapshot {
         }
     }
 
-    func caption(in held: [ID: Self]) -> Control.Label? {
-        values[.titleUIElement]?.element.flatMap { title in held[title] }.flatMap { title in title.label(recognized: nil) ?? title.labelled(.value) }
+    func caption(in held: [ID: Self]) -> (label: Control.Label, source: ID)? {
+        let title = canDisclose ? values[.titleUIElement]?.element.flatMap { title in held[title] } : nil
+        return title.flatMap { title in title.canDisclose ? (title.label(recognized: nil) ?? title.labelled(.value)).map { (label: $0, source: title.id) } : nil }
     }
 
-    func cellLabel(in held: [ID: Self] = [:]) -> Control.Label? { label(recognized: nil) ?? caption(in: held) ?? labelled(.value) }
+    func cellLabel(in held: [ID: Self] = [:]) -> (label: Control.Label, source: ID)? {
+        label(recognized: nil).map { (label: $0, source: id) } ?? caption(in: held) ?? labelled(.value).map { (label: $0, source: id) }
+    }
 
-    func rowLabel(over cells: [Self], in held: [ID: Self]) -> Control.Label? {
-        let direct: Control.Label? = label(recognized: nil) ?? caption(in: held) ?? cells.firstNonNil { cell in cell.cellLabel(in: held) }
-        let pathURL: URL? = values[.url]?.url ?? text(.url).flatMap(URL.init(string:))
-        return direct ?? pathURL.map(\.lastPathComponent).flatMap { name in name.isEmpty ? nil : Control.Label(text: name, source: nil) }
+    func rowLabel(over cells: [Self], in held: [ID: Self]) -> (label: Control.Label, source: ID)? {
+        let stated = label(recognized: nil).map { (label: $0, source: id) } ?? caption(in: held) ?? cells.firstNonNil { cell in cell.cellLabel(in: held) }
+        let name = canDisclose ? values[.url]?.documentURL?.lastPathComponent : nil
+        return stated ?? name.flatMap { name in name.isEmpty ? nil : (label: Control.Label(text: name, source: nil), source: id) }
     }
 
     func optionText(recognized: RecognizedText? = nil) -> String? { label(recognized: recognized)?.text ?? labelled(.value)?.text }

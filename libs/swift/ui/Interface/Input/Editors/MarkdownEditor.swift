@@ -76,32 +76,24 @@ struct MarkdownSourceRendering: Sendable {
     }
 
     @concurrent static func render(_ source: String, configuration: MarkdownEditingConfiguration, reusing known: [MarkdownBlock: Self] = [:]) async -> (whole: Self, blocks: [MarkdownBlock: Self]) {
-        let blocks = MarkdownBlock.blocks(of: source)
-        let fresh = await blocks.uniqued().filter { block in known[block] == nil }.concurrentMap { block in (block, await render(block, configuration: configuration)) }
-        let current = Set(blocks)
-        let renderings = known.filter { entry in current.contains(entry.key) }.merging(fresh) { _, new in new }
-        let whole = blocks.reduce(into: (offset: 0, rendering: Self(runs: [], spans: []))) { whole, block in
-            let offset = whole.offset
-            let placed = renderings[block]?.moved { range in NSRange(location: range.location + offset, length: range.length) }
-            whole.rendering.runs += placed?.runs ?? []
-            whole.rendering.spans += placed?.spans ?? []
-            whole.offset += block.utf16Length
-        }
-        return (whole.rendering, renderings)
+        let (pieces, blocks) = await MarkdownBlock.rendered(source, reusing: known) { block in await render(block, configuration: configuration) }
+        let placed = pieces.map { offset, rendering in rendering.moved { range in range.shifted(by: offset) } }
+        return (Self(runs: placed.flatMap(\.runs), spans: placed.flatMap(\.spans)), blocks)
     }
 
     @concurrent private static func render(_ block: MarkdownBlock, configuration: MarkdownEditingConfiguration) async -> Self {
         let source = block.source
         let parsed = configuration.parse(source)
         let placed = parsed.sourceRuns(in: source).filter { entry in entry.range.upperBound <= block.utf16Length }
-        let runs = placed.map { run, range in
+        let runs = placed.map { run, range, isExact in
             let kinds = run.presentationIntent?.components.map(\.kind) ?? []
+            let target = run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document)
+            let intent: InlinePresentationIntent = kinds.contains { kind in kind.isCodeBlock } ? .code : run.inlinePresentationIntent ?? []
             return Run(
-                range: range, intent: kinds.contains { kind in kind.isCodeBlock } ? .code : run.inlinePresentationIntent ?? [], level: kinds.lazy.compactMap(\.headingLevel).first,
-                target: run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document), role: configuration.directiveRole(run.attributes),
-                isCell: kinds.contains { kind in kind.isTableCell })
+                range: range, intent: isExact ? intent : [], level: kinds.lazy.compactMap(\.headingLevel).first, target: isExact ? target : nil,
+                role: isExact ? configuration.directiveRole(run.attributes) : nil, isCell: kinds.contains { kind in kind.tableColumn != nil })
         }
-        let code = placed.compactMap { run, range -> (language: String?, text: String, range: NSRange)? in
+        let code = placed.compactMap { run, range, _ -> (language: String?, text: String, range: NSRange)? in
             switch run.presentationIntent?.components.first?.kind {
             case .codeBlock(let language)?: (language, String(parsed[run.range].characters), range)
             default: nil
@@ -119,22 +111,20 @@ public struct MarkdownEditor: View {
     private let prompt: LocalizedStringResource?
     private let formattingBar: Visibility
     private let commands: [RichTextCommand]
-    private let scrollToken: ScrollToken?
 
     @FocusState private var isEditorFocused: Bool
     @State private var formatting = MarkdownFormatting()
 
     public init(
         _ title: LocalizedStringResource, session: EditorSession, configuration: MarkdownEditingConfiguration = .standard, prompt: LocalizedStringResource? = nil,
-        formattingBar: Visibility = .automatic, commands: [RichTextCommand] = RichTextCommand.markdown, scrollToken: ScrollToken? = nil
+        formattingBar: Visibility = .automatic, commands: [RichTextCommand] = RichTextCommand.markdown
     ) {
         self.title = title
         self.session = session
         self.configuration = configuration
         self.prompt = prompt
         self.formattingBar = formattingBar
-        self.commands = commands
-        self.scrollToken = scrollToken
+        self.commands = commands.filter(RichTextCommand.markdown.contains)
     }
 
     public var body: some View {
@@ -144,11 +134,15 @@ public struct MarkdownEditor: View {
             } apply: { command in
                 formatting.apply(command, to: session, configuration: configuration)
             }
-            EditorHost(
-                title: title, session: session, presentation: session.presentation, mode: .markdown(configuration),
-                configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false, assistance: configuration.assistance), prompt: prompt, scrollToken: scrollToken
-            ).focused($isEditorFocused)
+            EditorView(
+                title: title, session: session, mode: .markdown(configuration),
+                configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false, assistance: configuration.assistance), prompt: prompt
+            ).focused($isEditorFocused).environment(\.editorBehavior.onCommandKey, receive)
         }.windowFocusScope()
+    }
+
+    private func receive(_ key: Character) -> Bool {
+        commands.first { command in command.shortcut?.key.character == key }.map { command in formatting.apply(command, to: session, configuration: configuration) } != nil
     }
 }
 
@@ -156,8 +150,7 @@ public struct MarkdownEditor: View {
 
 extension CodeHighlighter {
     fileprivate func spans(of code: String, language: String?, at range: NSRange, in source: String) async -> [CodeSyntaxSpan] {
-        let snapshot = Task.isCancelled ? nil : await highlight(language, code)
-        let spans = snapshot.flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil } ?? []
+        let spans = Task.isCancelled ? [] : await spans(of: code, language: language) ?? []
         let (original, parsed, lines) = (source as NSString, code as NSString, CodeLineIndex(text: code))
         let matches = (0..<lines.lineCount).reversed().lazy.reductions((end: range.upperBound, location: NSNotFound, rendered: NSRange())) { previous, line in
             let lineRange = lines.lineRange(forLine: line)
@@ -168,10 +161,8 @@ extension CodeHighlighter {
             return (end, match.location, NSRange(location: lineRange.location, length: match.length))
         }
         return matches.filter { $0.location != NSNotFound }.flatMap { match in
-            let start = spans.partitioningIndex { span in span.range.upperBound > match.rendered.location }
-            return spans[start...].prefix { span in span.range.location < match.rendered.upperBound }.map { span in
-                let intersection = NSIntersectionRange(span.range, match.rendered)
-                return CodeSyntaxSpan(range: NSRange(location: match.location + intersection.location - match.rendered.location, length: intersection.length), role: span.role)
+            spans.overlapping(match.rendered, at: \.range).map { span in
+                CodeSyntaxSpan(range: NSIntersectionRange(span.range, match.rendered).shifted(by: match.location - match.rendered.location), role: span.role)
             }
         }
     }
@@ -185,20 +176,21 @@ extension MarkdownMarks {
         return runs.isEmpty || runs.contains(where: \.isCell) ? RangeSet() : RangeSet(start..<end).subtracting(covered)
     }
 
-    func apply(to line: NSMutableAttributedString, at range: NSRange, runs: [MarkdownSourceRendering.Run], isRevealed: Bool, dimmed: NSColor) {
-        let start = runs.partitioningIndex { run in run.range.upperBound > range.location }
-        let marks = self == .shown ? RangeSet() : Self.ranges(in: line.string, at: range.location, runs: runs[start...].prefix { run in run.range.location < range.upperBound })
+    func apply(to line: NSMutableAttributedString, at range: NSRange, runs: some Collection<MarkdownSourceRendering.Run>, isRevealed: Bool, dimmed: NSColor) {
+        let marks = self == .shown ? RangeSet() : Self.ranges(in: line.string, at: range.location, runs: runs)
         let vanishing = NSFont.systemFont(ofSize: 0.1)
         let look: [NSAttributedString.Key: Any] = self == .hidden && !isRevealed ? [.font: vanishing, .kern: -vanishing.pointSize, .foregroundColor: NSColor.clear] : [.foregroundColor: dimmed]
         marks.ranges.forEach { mark in line.addAttributes(look, range: NSRange(location: mark.lowerBound - range.location, length: mark.count)) }
     }
 }
 
+extension Typography.Role { static func heading(_ level: Int) -> Self { [.title, .title2, .title3, .headline][min(max(1, level), 4) - 1] } }
+
 extension PresentationIntent.Kind {
-    fileprivate var isTableCell: Bool {
+    var tableColumn: Int? {
         switch self {
-        case .tableCell: true
-        default: false
+        case .tableCell(let column): column
+        default: nil
         }
     }
 
@@ -244,8 +236,9 @@ extension AttributedString {
     }
 
     private func formatting(_ link: Runs.Run, at start: String.Index, in source: String) -> Self {
-        let before = source[..<start].utf8
-        let (lines, columns) = (before.count { byte in byte == 10 }, before.reversed().prefix { byte in byte != 10 }.count)
+        let before = Array(source[..<start].utf8).lines
+        let columns = before.last.map { line in line.last?.isLineBreak == true ? 0 : line.count } ?? 0
+        let lines = before.count - (columns > 0 ? 1 : 0)
         return runs.reduce(into: Self()) { text, run in
             var attributes = link.attributes.merging(run.attributes, mergePolicy: .keepCurrent)
             attributes.inlinePresentationIntent = (link.inlinePresentationIntent ?? []).union(run.inlinePresentationIntent ?? [])
@@ -258,27 +251,36 @@ extension AttributedString {
         }
     }
 
-    func sourceRuns(in source: String) -> [(run: Runs.Run, range: NSRange)] {
-        let lines = source.utf8.split(separator: 10, omittingEmptySubsequences: false)
-        let positioned = runs.compactMap { run in run.markdownSourcePosition.map { position in (run: run, position: position) } }
-        return positioned.chunked { left, right in left.position.startLine == right.position.startLine }.flatMap { group -> [(run: Runs.Run, range: NSRange)] in
+    func sourceRuns(in source: String) -> [(run: Runs.Run, range: NSRange, isExact: Bool)] {
+        let lines = Array(source.utf8).lines
+        let placed = runs.compactMap { run in run.markdownSourcePosition.map { position in (run: run, position: position) } }
+        var margins: [Int: Int] = [:]
+        return placed.chunked { left, right in left.position.startLine == right.position.startLine }.flatMap { group -> [(run: Runs.Run, range: NSRange, isExact: Bool)] in
+            let (first, components) = (group[group.startIndex].position, group[group.startIndex].run.presentationIntent?.components ?? [])
+            let line: ArraySlice<UInt8> = first.startLine <= lines.count ? lines[first.startLine - 1].prefix { byte in !byte.isLineBreak } : []
+            let paragraph = components.first?.identity ?? 0
+            let marks = line.prefix(first.startColumn - 1).suffix { byte in "*_~`[!<".utf8.contains(byte) }.count
+            let content = line.contentOffset(inQuotes: components.count { component in component.kind == .blockQuote })
+            let displacement = margins[paragraph].map { margin in content + 1 - margin } ?? 0
+            margins[paragraph] = margins[paragraph] ?? first.startColumn - marks
             let inline = group.filter { entry in entry.position.startLine == entry.position.endLine }
-            let number = (group.first?.position.startLine ?? 0) - 1
-            let words = inline.map { entry in (column: entry.position.startColumn, text: Array(String(self[entry.run.range].characters).utf8)) }
-            let shift = lines.indices.contains(number) ? Self.columnShift(of: words, in: Array(lines[number])) : 0
-            return group.compactMap { run, position in
-                let moved = position.startLine == position.endLine ? shift : 0
-                let corrected = MarkdownSourcePosition(startLine: position.startLine, startColumn: position.startColumn + moved, endLine: position.endLine, endColumn: position.endColumn + moved)
-                return Range(corrected, in: source).map { range in (run, NSRange(range, in: source)) }
+            let shift = [0, displacement].first { shift in inline.allSatisfy { run, position in stands(run, at: position.shifted(by: shift), in: line) } }
+            let whole = MarkdownSourcePosition(startLine: first.startLine, startColumn: 1, endLine: first.startLine, endColumn: max(1, line.count))
+            return (shift == nil ? group.prefix(1) : group).compactMap { run, position in
+                let isInline = position.startLine == position.endLine
+                return Range(shift.map { shift in isInline ? position.shifted(by: shift) : position } ?? whole, in: source).map { range in (run, NSRange(range, in: source), shift != nil) }
             }
         }
     }
 
-    static func columnShift(of words: [(column: Int, text: [UInt8])], in line: [UInt8], limit: Int = 256) -> Int {
-        let fitting = { (shift: Int) in words.count { word in line.dropFirst(max(0, word.column - 1 + shift)).starts(with: word.text) } }
-        let room = line.count - (words.last.map { word in word.column - 1 + word.text.count } ?? 0)
-        let first = 1 - (words.first?.column ?? 1)
-        let shifts = (max(-limit, min(first, room, 0))...min(limit, max(0, room))).sorted { left, right in abs(left) < abs(right) }
-        return fitting(0) == words.count ? 0 : shifts.first { shift in fitting(shift) == words.count } ?? shifts.max { left, right in fitting(left) < fitting(right) } ?? 0
+    private func stands(_ run: Runs.Run, at position: MarkdownSourcePosition, in line: ArraySlice<UInt8>) -> Bool {
+        let text = Array(String(self[run.range].characters).utf8)
+        let columns = (position.startColumn - 1)..<max(position.startColumn - 1, position.endColumn)
+        let isInside = columns.lowerBound >= 0 && columns.upperBound <= line.count
+        return isInside && (line.dropFirst(columns.lowerBound).prefix(columns.count).contains(text) || !line.contains(text))
     }
+}
+
+extension AttributedString.MarkdownSourcePosition {
+    fileprivate func shifted(by columns: Int) -> Self { Self(startLine: startLine, startColumn: startColumn + columns, endLine: endLine, endColumn: endColumn + columns) }
 }

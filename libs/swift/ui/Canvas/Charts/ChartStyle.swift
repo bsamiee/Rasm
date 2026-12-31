@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Charts
+internal import Color
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
@@ -75,11 +76,17 @@ public import SwiftUI
     public var legendIndicatorSize: CGFloat?
     public var heatmap: Heatmap = Heatmap()
     public var export: Export? = Export()
+
+    func columns(for series: Int, across pixels: CGFloat?) -> Int {
+        let drawn = pixels.flatMap { Int(exactly: $0.rounded(.up)) }.flatMap { $0 > 0 ? $0 : nil }
+        return max(1, maximumVisibleMarks.map { $0 / (4 * max(1, series)) } ?? drawn ?? defaultMarkBudget / 4)
+    }
 }
 
 struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
+    @Environment(\.resolvedPalette) private var palette
     @Environment(\.hairlineWidth) private var hairline
 
     let series: [Series]
@@ -90,7 +97,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     var yLabel: ((AxisValue) -> String?)?
 
     func body(content: Content) -> some View {
-        let styles = theme.chartColors(for: series, overrides: overrides)
+        let styles = palette.chartColors(for: series, overrides: overrides)
         return yAxis(xAxis(legend(colored(content, styles: styles), styles: styles))).background(theme.colors.canvas)
     }
 
@@ -124,9 +131,10 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
         return AxisMarks { tick in
             AxisGridLine(stroke: stroke).foregroundStyle(theme.colors.borderSubtle)
             showsTicks ? AxisTick(stroke: stroke).foregroundStyle(theme.colors.border) : nil
-            switch label?(tick) {
-            case let text?: AxisValueLabel { Text(verbatim: text).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
-            case nil: AxisValueLabel().font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+            switch (label, label?(tick)) {
+            case (_, let text?): AxisValueLabel { Text(verbatim: text).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
+            case (.some, nil): AxisMarkBuilder.buildBlock()
+            case (nil, nil): AxisValueLabel().font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
             }
         }
     }
@@ -149,7 +157,7 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
 
     private func entries(_ labels: OrderedDictionary<Series, String>, styles: [AdaptiveColor]) -> some View {
         let size = chartStyle.legendIndicatorSize ?? theme.spacing.xs
-        return ForEach(Array(zip(series, styles)), id: \.0) { id, style in
+        return ForEach(zip(series, styles).filter { id, _ in labels[id] != nil }, id: \.0) { id, style in
             HStack(spacing: theme.spacing.xxs) {
                 (symbols[id]?.shape ?? .circle).fill(style).frame(width: size, height: size).accessibilityHidden(true)
                 labels[id].map { label in Text(verbatim: label).font(theme.typography.caption) }
@@ -162,14 +170,19 @@ private struct SeriesAppearance<Position: Plottable & Sendable>: ViewModifier wh
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiatesWithoutColor
     @Environment(\.chartStyle.legend) private var legend
     @Environment(\.locale) private var locale
+    @Environment(\.displayedCalendar) private var calendar
 
     let data: ChartData<Position>
     let positions: ChartDimension<Position>?
     let values: ChartDimension<Double>?
-    let isVertical: Bool
+    let positionAxis: Axis
 
     private var positionLabel: ((AxisValue) -> String?)? {
-        positions?.text.map { text in { tick in tick.as(Position.PrimitivePlottable.self).flatMap(Position.init(primitivePlottable:)).map { position in text(position, locale) } } }
+        let title = LocalizedStringResource("Value", bundle: .module)
+        let text = SeriesText<Position>(positions: positions ?? .init(title), values: values ?? .init(title), domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
+        let placed: (AxisValue) -> String? = { tick in tick.as(Double.self).flatMap { place in data.position(at: place).flatMap { key in data.offset(of: key) == place ? text.position(key) : nil } } }
+        let keyed: (AxisValue) -> String? = { tick in tick.as(Position.PrimitivePlottable.self).map { key in text.position(key) } }
+        return ChartData<Position>.isNumeric && positionAxis == .horizontal ? placed : positions?.text == nil ? nil : keyed
     }
 
     private var valueLabel: ((AxisValue) -> String?)? { values?.text.map { text in { tick in tick.as(Double.self).map { value in text(value, locale) } } } }
@@ -184,29 +197,21 @@ private struct SeriesAppearance<Position: Plottable & Sendable>: ViewModifier wh
             }
         return content.modifier(
             ChartAppearance(
-                series: names.keys.elements, overrides: data.statedColors, labels: showsLegend ? names : [:], symbols: data.symbols(differentiatesWithoutColor: differentiatesWithoutColor),
-                xLabel: isVertical ? valueLabel : positionLabel, yLabel: isVertical ? positionLabel : valueLabel))
+                series: data.series.map(\.id), overrides: data.statedColors, labels: showsLegend ? names : [:], symbols: data.symbols(differentiatesWithoutColor: differentiatesWithoutColor),
+                xLabel: positionAxis == .vertical ? valueLabel : positionLabel, yLabel: positionAxis == .vertical ? positionLabel : valueLabel))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Theme {
+extension ResolvedPalette {
     func chartColors<Series: Hashable>(for series: [Series], overrides: [Series: Color]) -> [AdaptiveColor] {
-        let palette = colors.chartSeries.isEmpty ? [colors.accent] : colors.chartSeries
-        return series.isEmpty ? palette : zip(series, palette.cycled()).map { id, color in overrides[id].map(AdaptiveColor.init) ?? color }
+        let palette = chartSeries.isEmpty ? [self[.accent]] : chartSeries
+        return series.isEmpty ? palette.map(AdaptiveColor.init(uniform:)) : zip(series, palette.cycled()).map { id, color in overrides[id].map(AdaptiveColor.init) ?? AdaptiveColor(uniform: color) }
     }
 }
 
-extension EnvironmentValues {
-    @Entry public var chartStyle: ChartStyle = ChartStyle()
-
-    var zonedCalendar: Calendar {
-        var zoned = calendar
-        (zoned.locale, zoned.timeZone) = (locale, timeZone)
-        return zoned
-    }
-}
+extension EnvironmentValues { @Entry public var chartStyle: ChartStyle = ChartStyle() }
 
 extension View {
     public func chartStyle(_ change: @escaping (inout ChartStyle) -> Void) -> some View { transformEnvironment(\.chartStyle, transform: change) }
@@ -217,5 +222,7 @@ extension View {
 
     public func chartAppearance<Position: Plottable & Sendable>(
         for data: ChartData<Position>, positions: ChartDimension<Position>? = nil, values: ChartDimension<Double>? = nil, style: SeriesPlotStyle = .line()
-    ) -> some View where Position.PrimitivePlottable: Comparable & Hashable & Sendable { modifier(SeriesAppearance(data: data, positions: positions, values: values, isVertical: style.isVertical)) }
+    ) -> some View where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+        modifier(SeriesAppearance(data: data, positions: positions, values: values, positionAxis: style.positionAxis))
+    }
 }

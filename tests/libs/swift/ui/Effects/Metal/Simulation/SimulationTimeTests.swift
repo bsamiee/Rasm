@@ -7,7 +7,6 @@ internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SimulationLayout
-internal import Synchronization
 internal import TestSupport
 internal import Testing
 
@@ -89,11 +88,22 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         expectNoDifference(sought.values, shown.values)
     }
 
+    @Test func solversThatDifferMayNotShareTheirNumber() async throws {
+        let film = try Film()
+        let error = await #expect(throws: RenderingError.self) {
+            _ = try await film.ring.submit { graph throws(RenderingError) in
+                _ = try film.session.solver(Leader.self, as: 0, of: .init(1), in: &graph)
+                _ = try film.session.solver(Leader.self, as: 0, of: .init(2), in: &graph)
+            }
+        }
+        #expect(error?.refusal?.reason == .repeated)
+    }
+
     // --- [READERS]
 
     @Test(arguments: [true, false]) func aSolverReadsTheMomentOfItsOwnStepInEitherOrder(_ leadsFirst: Bool) async throws {
         let film = try Film()
-        let read = Mutex<[Double]>([])
+        let read = Recorded<Double>()
         func lead(to time: Double, into graph: inout PassGraph) throws(RenderingError) -> Double {
             let run = try film.session.evolve(Leader.self, for: .init(0), clock: SimulationClock(), to: time, into: &graph, make: { _ in }, step: { _, _, _ in [] })
             return Double(run.last.index) - 1 + run.share
@@ -103,7 +113,7 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
                 Follower.self, for: .init(0), clock: SimulationClock(), to: time, into: &graph, make: { _ in },
                 step: { _, step, graph throws(RenderingError) in
                     let moment = try lead(to: step.time, into: &graph)
-                    read.withLock { moments in moments.append(moment - Double(step.index)) }
+                    read.append(moment - Double(step.index))
                     return []
                 })
         }
@@ -114,6 +124,6 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
                 _ = try lead(to: time, into: &graph)
             }.completion()
         }
-        expectNoDifference(read.withLock(\.self), Array(repeating: 0, count: 31))
+        expectNoDifference(read.elements, Array(repeating: 0, count: 31))
     }
 }

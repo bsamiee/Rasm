@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
@@ -125,9 +126,7 @@ auto matched(const Course& first, const Course& last, float spacing) -> Paired {
     return {.from = sample(first), .to = sample(last), .closed = closed};
 }
 
-auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend blend) -> std::expected<Path_record, scheduling_refusal> {
-    const Outlined_paths first{from};
-    const Outlined_paths last{to};
+auto blended(const Outlined_paths& first, const Outlined_paths& last, vector_path_blend blend) -> std::expected<Path_record, scheduling_refusal> {
     const auto courses = std::views::zip_transform(
                              [&](const vector_contour& source, const vector_contour& target) {
                                  return std::pair{Course{.line = {first, source}, .start = double{blend.starts.x}}, Course{.line = {last, target}, .start = double{blend.starts.y}}};
@@ -168,7 +167,9 @@ auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend
 extern "C" auto vector_paths_clear(const vector_paths* paths, vector_clearance clearance, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
     const Distance_map map{.pixels = data::outcomes::borrowed(clearance.pixels, clearance.count), .width = clearance.width, .frame = Projective::of(clearance.frame), .gap = double{clearance.gap}};
     const auto cleared = [&](const Outlined_paths& drawn) {
-        return scheduling::within("width", map.width, 1, map.pixels.size()).transform([&] {
+        const auto count = map.pixels.size();
+        const auto rowed = count - count % std::max(map.width, 1UZ);
+        return scheduling::every(scheduling::within("width", map.width, 1U, std::max(count, 1UZ)), scheduling::within("count", count, 1U, std::max(rowed, 1UZ))).transform([&] {
             const auto measured = [&](const vector_contour& row) {
                 Measured_contour line{drawn, row};
                 return line.curves.empty() ? std::nullopt : std::optional{std::move(line)};
@@ -183,7 +184,8 @@ extern "C" auto vector_paths_clear(const vector_paths* paths, vector_clearance c
 
 extern "C" auto vector_paths_blend(const vector_paths* from, const vector_paths* to, vector_path_blend blend, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return scheduling::stated([&] { return blended(*from, *to, blend); }, storage, size, refusal);
+    const auto paired = [&](const Outlined_paths& first, const Outlined_paths& last) { return blended(first, last, blend); };
+    return scheduling::stated([&] { return data::outcomes::build_from<scheduling_refusal>(paired, Outlined_paths::trace(*from), Outlined_paths::trace(*to)); }, storage, size, refusal);
 }
 
 }

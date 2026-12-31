@@ -197,13 +197,14 @@ material_interface_verify(uint64_t digest);
     material_library* _Nullable* _Nonnull library,
     void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Every listed record: stages, fields and joins, and the parts they are made of") size_t material_library_stages_read(
+[[gnu::nothrow]] MEANING("Every listed record: stages, fields and joins, and the parts they are made of, borrowed with their text, presets and fields until the last owner of the catalog releases it. "
+                         "Gives how many there are, which can be 0") size_t material_library_stages_read(
     const material_library* library, const material_stage* _Nullable* _Nonnull stages);
 
-[[gnu::nothrow]] MEANING("Materials and histories of several stages the listings ship") size_t material_library_chains_read(
+[[gnu::nothrow]] MEANING("Materials and histories of several stages the listings ship, borrowed as the stages are. Gives how many there are, which can be 0") size_t material_library_chains_read(
     const material_library* library, const material_chain* _Nullable* _Nonnull chains);
 
-[[gnu::nothrow]] MEANING("Channels of the listed materials, borrowed until the library is destroyed") size_t material_library_channels_read(
+[[gnu::nothrow]] MEANING("Channels of the listed materials, borrowed as the stages are. Gives how many there are, which can be 0") size_t material_library_channels_read(
     const material_library* library, const material_channel* _Nullable* _Nonnull channels);
 
 [[gnu::nothrow]] MEANING("Stored or derived property, with zeroes after its last lane") void material_texel_value(const material_texel* texel, material_property property, packed_float4* value);

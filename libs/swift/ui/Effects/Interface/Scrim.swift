@@ -6,6 +6,7 @@ internal import Encoding
 internal import MemberwiseInit
 internal import ParametersLayout
 public import Rendering
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,7 +29,12 @@ public import Rendering
     public var knee: CGFloat = 0.2
     public var softening: CGFloat = 0
 
-    public var drivers: EffectDriver { outline.drivers }
+    public var drivers: EffectDriver {
+        switch measure {
+        case .picture(let luminance, _): outline.drivers.union(luminance.drivers)
+        case .content, .level: outline.drivers
+        }
+    }
     public var authoredColors: [EffectColor] { [text, color].compactMap(\.self) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -41,13 +47,13 @@ public import Rendering
         let measured: (kind: effect_scrim_measure, picture: FieldPicture?, level: Double, history: CGFloat) =
             switch measure {
             case .content: (.content, nil, 0, 0)
-            case .picture(let luminance, let earlier): (.picture, luminance, 0, earlier)
+            case .picture(let luminance, let earlier): (.picture, luminance.holding(.data), 0, earlier)
             case .level(let level): (.level, nil, level, 0)
             }
         let spread = measure == .content || softening > 0 ? frame.points(spread) : 0
         let strength = tint?.w ?? 1
         var record = effect_scrim()
-        record.tint = tint.map { tint in packed_float3(x: tint.x, y: tint.y, z: tint.z) } ?? effect_scrim_pole(ink)
+        record.tint = tint.map { tint in packed_float3(simd_make_float3(tint)) } ?? effect_scrim_pole(ink)
         record.opacity = isSolid ? .one : strength * SIMD2(Float(opacity.lowerBound), Float(opacity.upperBound))
         (record.knee, record.detail, record.softening, record.spread) = (Float(knee), Float(detail), softening, Float(spread))
         (record.measure, record.level, record.history) = (measured.kind, Float(measured.level), Float(measured.history))
@@ -56,7 +62,7 @@ public import Rendering
         let shown = [edge.picture, measured.picture].shared
         let held = record.held
         return EffectDraw(
-            effect_scrim_legible(held, ink, Float(ratio)), payload: edge.rows(), picture: shown.picture, reach: .square(3 * held.spread), spread: .zero, refusal: shown.refusal,
+            effect_scrim_legible(held, ink, Float(ratio)), payload: edge.rows(), picture: shown.picture, reach: .square(3 * held.spread), spread: .zero, refusal: edge.refusal ?? shown.refusal,
             refusals: record.refusals)
     }
 }

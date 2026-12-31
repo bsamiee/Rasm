@@ -17,6 +17,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -168,6 +169,33 @@ TEST_CASE("A picture has the exact area of its outline in every pixel by every r
     }
 }
 
+TEST_CASE("A pixel that two edges cross shows all its parts under more shapes than one round composites", "[gpu][vector]") {
+    constexpr std::uint32_t tile = 16;
+    constexpr double middle = tile / 2 + 0.5;
+    const auto [name, draw] = GENERATE(table<std::string_view, decltype(&waited)>({{"waited", waited}, {"blended by Metal 4", blended_4}}));
+    CAPTURE(name);
+    const auto drawn = [draw](int veils) {
+        Drawing drawing{tile, tile};
+        drawing.view.regions = 3U;
+        const auto whole = drawing.path(Outline::rectangle(0, 0, tile, tile));
+        drawing.draw(whole, drawing.solid({0, 0, 0, 1}));
+        const auto veil = drawing.solid({0, 0, 0, 0.5F});
+        std::ranges::for_each(std::views::indices(veils), [&](int) { drawing.draw(whole, veil); });
+        drawing.draw(Outline::rectangle(middle, 0, tile - middle, tile), drawing.solid({1, 0, 0, 1}));
+        drawing.draw(Outline::rectangle(0, middle, tile, tile - middle), drawing.solid({0, 0, 1, 1}));
+        const Canvas canvas{tile, tile};
+        const auto target = canvas.target();
+        draw(canvas, *canvas.prepared(drawing), target);
+        return test::metal::texels(target);
+    };
+    @autoreleasepool {
+        constexpr test::Tolerance exact{.absolute = 1e-5};
+        const auto deep = drawn(2'045);
+        CHECK_THAT(deep | std::views::join, Catch::Matchers::RangeEquals(drawn(0) | std::views::join, exact));
+        CHECK_THAT(deep | std::views::elements<3>, Catch::Matchers::RangeEquals(std::vector(deep.size(), 1.0F), exact));
+    }
+}
+
 TEST_CASE("New paint shows without a new outline", "[native][gpu][vector]") {
     @autoreleasepool {
         const Canvas canvas{side, side};
@@ -213,6 +241,17 @@ TEST_CASE("A drawing is refused by the row that cannot be drawn", "[vector]") {
     REQUIRE(refusal.control != nullptr);
     CHECK(graphics::scheduling::spelled(refusal.control) == control);
     CHECK(refusal.row == row);
+}
+
+TEST_CASE("A view cut to a change shows the pixels around it, and none where the change holds nothing", "[vector]") {
+    const auto [bounds, corner, extent] = GENERATE(table<packed_float4, std::array<std::uint32_t, 2>, std::array<std::uint32_t, 2>>(
+        {{{39, 39, 39, 39}, {38, 38}, {2, 2}}, {{39, 39, 38, 38}, {0, 0}, {0, 0}}, {{39, 10, 38, 20}, {0, 0}, {0, 0}}, {{10, 39, 20, 38}, {0, 0}, {0, 0}}}));
+    const auto cut = vector_view_changed(square().view, {.bounds = bounds});
+    CHECK(std::ranges::equal(cut.extent, extent));
+    CHECK(std::ranges::equal(cut.origin, corner));
+    CHECK(std::ranges::equal(cut.place, corner));
+    CHECK(cut.viewport.x == side);
+    CHECK(cut.viewport.y == side);
 }
 
 TEST_CASE("A picture refuses a drawing, a view or a result it cannot draw, and draws after it", "[native][gpu][vector]") {

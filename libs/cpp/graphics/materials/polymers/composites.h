@@ -33,7 +33,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_composite_constituent : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_composite_constituent : uint32_t {
     material_composite_constituent_resin,
     material_composite_constituent_bubble MEANING("As material_inclusions names one"),
     material_composite_constituent_fiber,

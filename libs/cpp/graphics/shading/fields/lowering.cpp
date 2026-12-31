@@ -51,17 +51,12 @@ using data::outcomes::each;
 using data::outcomes::find;
 using data::outcomes::present;
 using data::outcomes::require;
+using data::outcomes::traverse;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Refused {
-    field_refusal cause;
-    std::size_t field;
-    field_made made{};
-};
-
 struct List {
-    const void* _Nullable first;
+    std::byte* _Nullable first;
     std::uint32_t count;
     std::uint32_t offset;
 };
@@ -85,7 +80,7 @@ struct Planned {
     std::vector<std::vector<std::byte>> lists;
     std::vector<std::size_t> inputs;
     std::vector<Followed> own;
-    std::expected<void, Refused> valid;
+    std::expected<void, field_lowered> valid;
     std::size_t source;
     std::optional<field_value> constant;
     std::uint32_t type;
@@ -112,10 +107,9 @@ auto stored_at(std::span<const std::byte> bytes, std::size_t offset = 0UZ) -> Va
 template <typename Record>
 constexpr auto loaded = [](const void* record) static -> Record { return stored_at<Record>(bytes_of(record, sizeof(Record))); };
 
-template <typename Value>
-auto store(std::span<std::byte> bytes, std::size_t offset, const Value& value) -> void {
-    std::ranges::copy(std::as_bytes(std::span{&value, 1UZ}), bytes.subspan(offset).begin());
-}
+auto bytes_in(const auto& value [[clang::lifetimebound]]) -> std::span<const std::byte> { return std::as_bytes(std::span{&value, 1UZ}); }
+
+auto store(std::span<std::byte> bytes, std::size_t offset, const auto& value) -> void { std::ranges::copy(bytes_in(value), bytes.subspan(offset).begin()); }
 
 auto aligned(std::size_t bytes) -> std::size_t { return (bytes + field_alignment - 1UZ) / field_alignment * field_alignment; }
 
@@ -343,29 +337,23 @@ auto store(std::span<std::byte> record, const field_control& control, packed_flo
         }
         __builtin_verbose_trap("fields", "a control holds a number no case names");
     };
+    const auto bounded = [&](float value) { return control.mask != 0U ? combined_answer(value, control) : control.least < control.most ? std::clamp(value, control.least, control.most) : value; };
     const std::size_t size = parameter_scalar_size(control.scalar);
     std::ranges::for_each(std::views::indices(std::size_t{control.lanes}), [&](std::size_t lane) {
-        const std::uint32_t encoded = word(control.least < control.most ? std::clamp(values[lane], control.least, control.most) : values[lane]);
-        std::ranges::copy(std::as_bytes(std::span{&encoded, 1UZ}).first(size), record.subspan(control.offset + lane * size).begin());
+        const std::uint32_t encoded = word(bounded(values[lane]));
+        std::ranges::copy(bytes_in(encoded).first(size), record.subspan(control.offset + lane * size).begin());
     });
 }
 
-auto store(std::span<std::byte> record, std::span<const field_list> lists, const Followed& found, packed_float4 levels) -> void {
+auto answered(const Followed& found, packed_float4 levels) -> packed_float4 {
     const field_control& control = found.control;
-    const auto in_list = [&](const field_list& list) -> std::optional<std::span<std::byte>> {
-        const std::size_t first = std::size_t{control.row} * list.size;
-        return list.rows != nullptr && control.row < list.count && list.size != 0U ? std::optional{bytes_of(list.rows, first + list.size).subspan(first)} : std::nullopt;
-    };
-    const auto room = control.rows != 0U ? find(lists, control.rows, &field_list::place).and_then(in_list) : record.empty() ? std::nullopt : std::optional{record};
-    std::ranges::for_each(room, [&](std::span<std::byte> target) {
-        auto response = control.response;
-        response.knots.first = found.knots().data();
-        const auto level = response.measure == field_measure_value || response.knots.count == 0U ? routed(levels, control.lane) : packed_float4{0.5F, 0.5F, 0.5F, 0.5F};
-        store(target, control, field_response_at(response, level));
-    });
+    auto response = control.response;
+    response.knots.first = found.knots().data();
+    const auto level = response.measure == field_measure_value || response.knots.count == 0U ? routed(levels, control.lane) : packed_float4{0.5F, 0.5F, 0.5F, 0.5F};
+    return field_response_at(response, level);
 }
 
-// --- [PLANNING]
+// --- [LAYOUTS]
 
 auto type_of(const field_graph& graph [[clang::lifetimebound]], std::uint32_t type) -> std::optional<const field_type&> {
     return type < field_kind_added ? data::outcomes::at(kinds(), std::size_t{type - 1U}) : data::outcomes::at(borrowed(graph.added, graph.added_count), std::size_t{type - field_kind_added});
@@ -375,6 +363,31 @@ auto members_of(const field_type& type [[clang::lifetimebound]]) -> std::span<co
 
 auto members_of(const field_type& type [[clang::lifetimebound]], field_member_kind kind) {
     return members_of(type) | std::views::filter([kind](const field_member& held) { return held.kind == kind; });
+}
+
+auto lists_of(const field_type& type, std::span<const std::byte> record) -> std::vector<field_list> {
+    const auto listed = [&](const field_member& held) {
+        const bool rows = held.size != 0U && (held.kind == field_member_kind_rows || held.kind == field_member_kind_authored || held.kind == field_member_kind_made);
+        const auto list = rows ? stored_at<List>(record, held.offset) : List{};
+        return borrowed(list.first).transform([&](std::byte& first) { return field_list{.rows = &first, .place = held.offset + 1U, .count = list.count, .size = held.size}; });
+    };
+    return members_of(type) | std::views::transform(listed) | std::views::join | std::ranges::to<std::vector>();
+}
+
+// --- [CONTROLS]
+
+auto laned(const field_control& control) -> bool { return control.lanes - 1U < 4U; }
+
+auto end_of(const field_control& control) -> std::size_t { return control.offset + std::size_t{control.lanes} * parameter_scalar_size(control.scalar); }
+
+template <typename Byte>
+auto row_of(std::span<Byte> record, std::span<const field_list> lists, const field_control& control) -> std::optional<std::span<Byte>> {
+    const auto row = [&](const field_list& list) -> std::span<Byte> {
+        const std::size_t first = std::size_t{control.row} * list.size;
+        return control.row < list.count ? bytes_of(list.rows, first + list.size).subspan(first) : std::span<std::byte>{};
+    };
+    const auto held = control.rows == 0U ? record : find(lists, control.rows, &field_list::place).transform(row).value_or(std::span<Byte>{});
+    return laned(control) && end_of(control) <= held.size() ? std::optional{held} : std::nullopt;
 }
 
 struct Quantiles {
@@ -416,41 +429,36 @@ auto following(const field_graph& graph, field_control control) -> Followed {
     return measured ? resolved(*measured) : Followed{.control = control};
 }
 
-auto check_followed(const Followed& found) -> std::expected<void, Refused> {
+auto check_followed(const Followed& found) -> std::expected<void, field_lowered> {
     const field_control& control = found.control;
-    return require(control.rows == 0U, Refused{.cause = field_refusal_list, .field = control.field, .made = {.entry = control.rows, .part = control.row}}).and_then([&] {
+    return require(control.rows == 0U, field_lowered{.refusal = field_refusal_list, .field = control.field, .entry = control.rows, .part = control.row}).and_then([&] {
         return require(
-            control.response.measure == field_measure_value, Refused{.cause = field_refusal_distribution, .field = control.field, .made = {.reason = std::to_underlying(control.response.measure)}});
+            control.response.measure == field_measure_value, field_lowered{.refusal = field_refusal_distribution, .field = control.field, .reason = std::to_underlying(control.response.measure)});
     });
 }
 
-auto planned(const field_graph& graph [[clang::lifetimebound]], const std::vector<Planned>& before, std::size_t index) -> std::expected<Planned, Refused> {
+// --- [PLANNING]
+
+auto planned(const field_graph& graph [[clang::lifetimebound]], const std::vector<Planned>& before, std::size_t index) -> std::expected<Planned, field_lowered> {
     const field_node& node = borrowed(graph.fields, graph.field_count)[index];
+    const auto refused = [index](field_refusal cause) { return field_lowered{.refusal = cause, .field = static_cast<std::uint32_t>(index + 1UZ)}; };
     const auto check = [&](const field_type& type) {
         const auto raw = bytes_of(node.record, type.size);
         const auto members = members_of(type);
         const auto controls = borrowed(node.controls, node.control_count);
-        const auto listed = [](const field_member& held) static {
-            return held.size != 0U && (held.kind == field_member_kind_rows || held.kind == field_member_kind_authored || held.kind == field_member_kind_made);
-        };
-        const auto rows_there = [&](const field_control& control) {
-            return std::ranges::any_of(members, [&](const field_member& held) { return listed(held) && held.offset + 1U == control.rows && control.row < stored_at<List>(raw, held.offset).count; });
-        };
-        const bool ordered = std::ranges::all_of(members_of(type, field_member_kind_field), [&](const field_member& held) {
-            return stored_at<std::uint32_t>(raw, held.offset) <= index;
-        }) && std::ranges::all_of(controls, [&](const field_control& control) { return control.field != 0U && control.field <= index && (control.rows == 0U || rows_there(control)); });
+        const auto stated = lists_of(type, raw);
+        const bool ordered = std::ranges::all_of(members_of(type, field_member_kind_field), [&](const field_member& held) { return stored_at<std::uint32_t>(raw, held.offset) <= index; })
+                             && std::ranges::all_of(controls, [&](const field_control& control) { return control.field - 1U < index && row_of(raw, stated, control).has_value(); });
         const auto build = [&] {
             Planned plan{.record = std::ranges::to<std::vector>(raw), .source = index, .type = node.type, .layout = type};
-            const auto row_written = [&](const field_member& held) {
-                return listed(held)
-                       && std::ranges::any_of(controls, [&](const field_control& control) { return control.rows == held.offset + 1U && before[control.field - 1UZ].constant.has_value(); });
+            auto lists = stated;
+            const auto written = [&](const field_list& list) {
+                return std::ranges::any_of(controls, [&](const field_control& control) { return control.rows == list.place && before[control.field - 1UZ].constant.has_value(); });
             };
-            std::vector<field_list> copied;
-            std::ranges::for_each(members | std::views::filter(row_written), [&](const field_member& held) {
-                const auto list = stored_at<List>(plan.record, held.offset);
-                plan.lists.push_back(std::ranges::to<std::vector>(bytes_of(list.first, std::size_t{list.count} * held.size)));
-                store(plan.record, held.offset, List{.first = plan.lists.back().data(), .count = list.count, .offset = list.offset});
-                copied.push_back({.rows = plan.lists.back().data(), .place = held.offset + 1U, .count = list.count, .size = held.size});
+            std::ranges::for_each(lists | std::views::filter(written), [&](field_list& list) {
+                plan.lists.push_back(std::ranges::to<std::vector>(bytes_of(list.rows, std::size_t{list.count} * list.size)));
+                list.rows = plan.lists.back().data();
+                store(plan.record, list.place - 1U, list.rows);
             });
             const auto number = [&](const field_member& held) { return stored_at<std::uint32_t>(plan.record, held.offset); };
             const bool in_piece =
@@ -461,11 +469,14 @@ auto planned(const field_graph& graph [[clang::lifetimebound]], const std::vecto
                 const auto once = in_piece || before[control.field - 1UZ].pieces ? field_reach_piece : field_reach_surface;
                 return control.reach == field_reach_surface ? field_reach_surface : laid ? once : field_reach_texel;
             };
+            const auto settle = [&](const Followed& found, packed_float4 value) {
+                std::ranges::for_each(row_of(std::span{plan.record}, lists, found.control), [&](std::span<std::byte> row) { store(row, found.control, answered(found, value)); });
+            };
             std::ranges::for_each(controls, [&](const field_control& control) {
                 const Planned& source = before[control.field - 1UZ];
                 Followed found = following(graph, control);
                 found.control.reach = reach_of(control);
-                source.constant.has_value() ? store(plan.record, copied, found, source.constant->value) : plan.own.push_back(std::move(found));
+                source.constant.has_value() ? settle(found, source.constant->value) : plan.own.push_back(std::move(found));
             });
             plan.inputs = members_of(type, field_member_kind_field)
                           | std::views::transform(number)
@@ -500,15 +511,21 @@ auto planned(const field_graph& graph [[clang::lifetimebound]], const std::vecto
             const bool spaced =
                 plan.type != field_kind_scatter || std::ranges::any_of(plan.own, [](const Followed& found) static { return found.control.offset == offsetof(field_scatter, elements.spacing); });
             plan.constant = !dependencies.source && type.constant != nullptr ? folded() : std::nullopt;
-            plan.valid = each(plan.own, check_followed).and_then([&] { return require(spaced || !overflows(), Refused{.cause = field_refusal_visits, .field = index + 1UZ}); });
+            plan.valid = each(plan.own, check_followed).and_then([&] { return require(spaced || !overflows(), refused(field_refusal_visits)); });
             plan.source = dependencies.source.value_or(index);
             plan.pieces = !plan.constant && (in_piece || dependencies.pieces || std::ranges::contains(members, field_member_kind_surface, &field_member::kind));
             plan.moving = dependencies.moving || (type.moving != nullptr && type.moving(plan.record.data()) != 0U);
+            std::ranges::for_each(plan.constant, [&](const field_value& value) {
+                plan.record.assign_range(bytes_in(value));
+                plan.inputs.clear();
+                plan.type = field_kind_value;
+                plan.layout = *field_kind_type(field_kind_value);
+            });
             return plan;
         };
-        return require(ordered, Refused{.cause = field_refusal_order, .field = index + 1UZ}).transform(build);
+        return require(ordered, refused(field_refusal_order)).transform(build);
     };
-    return present(type_of(graph, node.type), Refused{.cause = field_refusal_type, .field = index + 1UZ}).and_then(check);
+    return present(type_of(graph, node.type), refused(field_refusal_type)).and_then(check);
 }
 
 // --- [READINGS]
@@ -517,6 +534,7 @@ constexpr std::array reaches{field_reach_texel, field_reach_piece, field_reach_s
 
 struct Readings {
     std::span<const Planned> plans;
+    std::span<const Followed> roots;
 
     auto count() const -> std::size_t { return reaches.size() * plans.size(); }
 
@@ -524,15 +542,23 @@ struct Readings {
 
     auto field(std::size_t reading) const -> std::size_t { return reading % plans.size(); }
 
+    auto number(std::size_t reading) const -> std::uint32_t { return static_cast<std::uint32_t>(field(reading) + 1UZ); }
+
     auto reach(std::size_t reading) const -> field_reach { return reaches[reading / plans.size()]; }
 
     auto followed(std::size_t reading, const Followed& found) const -> std::size_t { return of(found.field(), std::max(reach(reading), found.control.reach)); }
 
     auto read_by(std::size_t reading) const {
         const Planned& plan = plans[field(reading)];
-        const auto inputs = plan.constant ? std::span<const std::size_t>{} : std::span{plan.inputs};
-        return std::views::concat(inputs | std::views::transform([this, once = reach(reading)](std::size_t input) { return of(input, once); }),
+        return std::views::concat(plan.inputs | std::views::transform([this, once = reach(reading)](std::size_t input) { return of(input, once); }),
             plan.own | std::views::transform([this, reading](const Followed& found) { return followed(reading, found); }));
+    }
+
+    auto controls(std::size_t reading) const -> std::vector<std::reference_wrapper<const Followed>> {
+        const std::size_t source = field(reading);
+        const auto asked = reach(reading) == field_reach_texel ? roots : std::span<const Followed>{};
+        return std::views::concat(std::span{plans[source].own}, asked | std::views::filter([source](const Followed& found) { return found.field() == source; }))
+               | std::ranges::to<std::vector<std::reference_wrapper<const Followed>>>();
     }
 
     auto places() const -> std::vector<std::size_t> {
@@ -560,7 +586,7 @@ auto reached(std::size_t count, auto&& roots, const auto& next) -> std::vector<s
     return order;
 }
 
-auto allocate_places(const Readings& readings, std::span<const std::size_t> order) -> std::expected<std::vector<std::uint8_t>, Refused> {
+auto allocate_places(const Readings& readings, std::span<const std::size_t> order) -> std::expected<std::vector<std::uint8_t>, field_lowered> {
     std::vector<std::size_t> last(readings.count());
     std::ranges::for_each(std::views::enumerate(order), [&](const auto& entry) {
         const auto [step, reading] = entry;
@@ -573,23 +599,56 @@ auto allocate_places(const Readings& readings, std::span<const std::size_t> orde
         const auto step = static_cast<std::size_t>(index);
         const bool kept = last[reading] > step;
         const std::size_t place = kept ? place_in(until, std::ranges::find_if(until, [step](std::size_t end) { return end <= step; })) : until.size();
-        return require(!kept || place < until.size(), Refused{.cause = field_refusal_places, .field = readings.field(reading) + 1UZ}).transform([&] {
+        return require(!kept || place < until.size(), field_lowered{.refusal = field_refusal_places, .field = readings.number(reading)}).transform([&] {
             of[reading] = static_cast<std::uint8_t>(place);
             std::ranges::fill(std::span{until}.subspan(place) | std::views::take(1), last[reading]);
         });
     }).transform([&] { return std::move(of); });
 }
 
+// --- [LIMITS]
+
+auto within_limits(const Readings& readings, std::size_t reading) -> std::expected<void, field_lowered> {
+    const Planned& plan = readings.plans[readings.field(reading)];
+    const auto controls = readings.controls(reading);
+    const std::uint32_t most = plan.type == field_kind_shape ? std::uint32_t{field_limit_instructions} : std::uint32_t{field_rows_limit};
+    const auto answered = [](const Followed& found) static { return found.knots().size() <= field_rows_limit + 1UZ; };
+    const auto listed = [&](const field_member& member) { return stored_at<List>(plan.record, member.offset).count <= most; };
+    return require(plan.type <= std::numeric_limits<std::uint8_t>::max() && plan.own.size() <= field_controls_limit && controls.size() - plan.own.size() <= field_controls_limit
+                       && std::ranges::all_of(controls, answered) && std::ranges::all_of(members_of(plan.layout, field_member_kind_rows), listed),
+        field_lowered{.refusal = field_refusal_capacity, .field = readings.number(reading)});
+}
+
 // --- [CHAINS]
 
 struct Chain {
-    std::vector<std::byte> bytes;
-    std::vector<field_picture_slot> pictures;
-    std::size_t omitted{};
+    std::size_t room{};
+    std::size_t length{};
+    std::vector<std::byte> bytes{};
+    std::vector<field_picture_slot> pictures{};
     float reach{};
     bool content{};
 
-    auto size() const -> std::size_t { return bytes.size() + omitted; }
+    auto grow(std::size_t end) -> void {
+        length = end;
+        bytes.resize(end <= room ? end : bytes.size());
+    }
+
+    auto extended(std::size_t count) -> std::size_t {
+        const std::size_t first = length;
+        grow(first + count);
+        return first;
+    }
+
+    auto part(std::size_t first, std::size_t count) [[clang::lifetimebound]] -> std::span<std::byte> {
+        const bool held = first + count <= bytes.size();
+        return std::span{bytes}.subspan(held ? first : 0UZ, held ? count : 0UZ);
+    }
+
+    auto write(std::size_t first, std::span<const std::byte> value) -> void {
+        const auto target = part(first, value.size());
+        std::ranges::copy(value.first(target.size()), target.begin());
+    }
 
     auto number(field_picture_slot slot) -> std::uint32_t {
         const auto path = [](const char* _Nullable text [[clang::lifetimebound]]) static {
@@ -607,11 +666,10 @@ struct Chain {
 struct Lowering {
     std::reference_wrapper<const field_graph> graph;
     Readings readings;
-    std::span<const Followed> roots;
     std::span<const std::uint8_t> places;
-    bool write_bytes;
 
-    auto reach(const Planned& plan, const field_type& type) const -> float {
+    auto reach(const Planned& plan) const -> float {
+        const field_type& type = plan.layout;
         const packed_float2 extent = graph.get().extent;
         const auto moved = [&](const Followed& found) {
             auto record = plan.record;
@@ -626,91 +684,78 @@ struct Lowering {
                                                                              : farthest(extent);
     }
 
-    auto add(Chain& chain, std::size_t reading) const -> std::expected<void, Refused> {
-        const std::size_t field = readings.field(reading);
+    auto add(Chain& chain, std::size_t reading) const -> std::expected<void, field_lowered> {
+        const std::uint32_t number = readings.number(reading);
         const field_reach once = readings.reach(reading);
         const bool asked = once == field_reach_texel;
-        const Planned& plan = readings.plans[field];
-        const std::uint32_t kind = plan.constant ? std::uint32_t{field_kind_value} : plan.type;
-        const field_type& type = plan.constant ? *field_kind_type(field_kind_value) : plan.layout.get();
-        const std::span root_followers = asked ? roots : std::span<const Followed>{};
-        auto followers = root_followers | std::views::filter([field](const Followed& found) { return found.field() == field; });
-        const auto follower_count = static_cast<std::size_t>(std::ranges::distance(followers));
+        const Planned& plan = readings.plans[number - 1UZ];
+        const field_type& type = plan.layout;
+        const auto controls = readings.controls(reading);
         const auto results = borrowed(graph.get().results, graph.get().result_count);
-        const auto result = asked ? std::ranges::find(results, field + 1UZ) : results.end();
+        const auto result = asked ? std::ranges::find(results, number) : results.end();
         const bool linked = plan.inputs.size() > 1UZ && !readings.plans[plan.inputs[0]].constant && !readings.plans[plan.inputs[1]].constant
                             && readings.plans[plan.inputs[0]].source == readings.plans[plan.inputs[1]].source;
-        const std::size_t start = chain.bytes.size();
-        const std::size_t rows = start + sizeof(field_step);
-        const std::size_t follower_bytes = (plan.own.size() + follower_count) * sizeof(field_follower);
-        const std::size_t held = rows + (write_bytes ? follower_bytes : 0UZ);
-        chain.bytes.resize(aligned(held + type.size));
-        const auto record = std::span{chain.bytes}.subspan(held, type.size);
-        std::ranges::copy(plan.constant ? std::as_bytes(std::span{&*plan.constant, 1UZ}) : std::span<const std::byte>{plan.record}, record.begin());
-        std::ranges::for_each(members_of(type, field_member_kind_field), [&](const field_member& member) {
-            const auto number = stored_at<std::uint32_t>(record, member.offset);
-            store(record, member.offset, number != 0U ? std::uint32_t{places[readings.of(number - 1UZ, once)]} + 1U : 0U);
-        });
-        const auto fail = [&](field_refusal cause, field_made made = {}) { return Refused{.cause = cause, .field = field + 1UZ, .made = made}; };
+        const std::size_t head = sizeof(field_step) + controls.size() * sizeof(field_follower);
+        const std::size_t start = chain.extended(aligned(head + type.size));
         const auto listed_at = [&](const field_member& member, std::uint32_t count, std::size_t length) {
-            const auto first = chain.bytes.size();
-            store(chain.bytes, held + member.offset, List{.count = count, .offset = static_cast<std::uint32_t>(first - start)});
-            chain.omitted += write_bytes ? 0UZ : aligned(length);
-            chain.bytes.resize(first + (write_bytes ? aligned(length) : 0UZ));
-            return std::span{chain.bytes}.subspan(first, write_bytes ? length : 0UZ);
+            const std::size_t first = chain.extended(aligned(length));
+            chain.write(start + head + member.offset, bytes_in(List{.count = count, .offset = static_cast<std::uint32_t>(first - start)}));
+            return chain.part(first, length);
         };
+        const auto fail = [&](field_refusal cause, field_made made = {}) { return field_lowered{.refusal = cause, .field = number, .reason = made.reason, .entry = made.entry, .part = made.part}; };
+        auto record = plan.record;
+        std::ranges::for_each(members_of(type, field_member_kind_field), [&](const field_member& member) {
+            const auto input = stored_at<std::uint32_t>(record, member.offset);
+            store(record, member.offset, input != 0U ? std::uint32_t{places[readings.of(input - 1UZ, once)]} + 1U : 0U);
+        });
+        std::ranges::for_each(members_of(type, field_member_kind_authored), [&](const field_member& member) { store(record, member.offset, List{}); });
         return each(members_of(type, field_member_kind_picture),
             [&](const field_member& member) {
                 const auto slot = stored_at<field_picture_slot>(record, member.offset);
                 const bool supplied = slot.texture != nullptr || slot.path != nullptr;
                 const bool always = type.pictured == nullptr;
                 const bool under = always && !supplied;
-                const bool read = always || type.pictured(record.data()) != 0U;
+                const bool read = always || type.pictured(plan.record.data()) != 0U;
                 chain.content = chain.content || under;
-                chain.reach = std::max(chain.reach, !under ? 0.0F : asked ? reach(plan, type) : farthest(graph.get().extent));
+                chain.reach = std::max(chain.reach, !under ? 0.0F : asked ? reach(plan) : farthest(graph.get().extent));
                 return require(always || !read || (supplied && slot.form != field_picture_form_volume), fail(field_refusal_picture)).transform([&] {
                     store(record, member.offset, field_picture_slot{.content = slot.content, .form = slot.form, .slot = read && supplied ? chain.number(slot) : under ? slot.slot : 0U});
                 });
             })
             .and_then([&] {
-                auto following = std::views::concat(std::span{plan.own}, std::move(followers));
-                const auto write = [&](const auto& entry) {
-                    const auto& [index, found] = entry;
+                std::ranges::for_each(std::views::enumerate(controls), [&](const auto& entry) {
+                    const auto& [index, followed] = entry;
+                    const Followed& found = followed;
                     const auto pos = static_cast<std::size_t>(index);
                     const field_control& control = found.control;
-                    const auto knots = found.knots();
-                    const std::size_t row = rows + pos * sizeof(field_follower);
-                    store(chain.bytes,
-                        row,
-                        field_follower{
-                            .knots = static_cast<std::uint32_t>(knots.size()),
-                            .first = static_cast<std::uint32_t>(chain.bytes.size() - row),
-                            .offset = control.offset,
-                            .place = static_cast<std::uint16_t>(pos < plan.own.size() ? places[readings.followed(reading, found)] + 1U : 0U),
-                            .lanes = static_cast<std::uint8_t>(control.lanes),
-                            .reach = static_cast<std::uint8_t>(control.reach),
-                            .lane = control.lane,
-                            .scalar = static_cast<std::uint16_t>(control.scalar),
-                            .blend = static_cast<std::uint16_t>(control.response.blend),
-                            .least = control.least,
-                            .most = control.most
-                        });
-                    chain.bytes.append_range(std::as_bytes(knots));
-                };
-                const auto append = [&] { std::ranges::for_each(std::views::enumerate(following), write); };
-                const auto measure = [&] {
-                    const auto size = [](std::size_t bytes, const Followed& found) static { return bytes + found.knots().size_bytes(); };
-                    chain.omitted += follower_bytes + aligned(std::ranges::fold_left(following, 0UZ, size));
-                };
-                write_bytes ? append() : measure();
-                chain.bytes.resize(aligned(chain.bytes.size()));
+                    const auto knots = std::as_bytes(found.knots());
+                    const std::size_t row = start + sizeof(field_step) + pos * sizeof(field_follower);
+                    const std::size_t first = chain.extended(knots.size());
+                    const field_follower follower{
+                        .knots = static_cast<std::uint32_t>(found.knots().size()),
+                        .first = static_cast<std::uint32_t>(first - row),
+                        .offset = control.offset,
+                        .place = static_cast<std::uint16_t>(pos < plan.own.size() ? places[readings.followed(reading, found)] + 1U : 0U),
+                        .lanes = static_cast<std::uint8_t>(control.lanes),
+                        .reach = static_cast<std::uint8_t>(control.reach),
+                        .lane = static_cast<std::uint8_t>(control.lane),
+                        .scalar = static_cast<std::uint8_t>(control.scalar),
+                        .blend = static_cast<std::uint16_t>(control.response.blend),
+                        .mask = control.mask,
+                        .least = control.least,
+                        .most = control.most
+                    };
+                    chain.write(first, knots);
+                    chain.write(row, bytes_in(follower));
+                });
+                chain.grow(aligned(chain.length));
+                chain.write(start + head, record);
                 std::ranges::for_each(members_of(type, field_member_kind_rows), [&](const field_member& member) {
                     const auto list = stored_at<List>(plan.record, member.offset);
-                    const auto rows_in = bytes_of(list.first, std::size_t{list.count} * member.size);
-                    const auto target = listed_at(member, list.count, rows_in.size());
-                    std::ranges::copy(rows_in.first(target.size()), target.begin());
+                    const auto rows = bytes_of(list.first, std::size_t{list.count} * member.size);
+                    const auto target = listed_at(member, list.count, rows.size());
+                    std::ranges::copy(rows.first(target.size()), target.begin());
                 });
-                std::ranges::for_each(members_of(type, field_member_kind_authored), [&](const field_member& member) { store(chain.bytes, held + member.offset, List{}); });
                 return each(members_of(type, field_member_kind_made), [&](const field_member& member) {
                     const auto required = type.made(plan.record.data(), nullptr);
                     const auto target = listed_at(member, required.count, required.reason == 0U ? required.bytes : 0UZ);
@@ -718,19 +763,19 @@ struct Lowering {
                     return require(made.reason == 0U, fail(field_refusal_record, made));
                 });
             })
+            .and_then([&] { return require(chain.length <= std::numeric_limits<std::uint32_t>::max(), fail(field_refusal_capacity)); })
             .transform([&] {
-                store(chain.bytes,
-                    start,
-                    field_step{
-                        .stride = static_cast<std::uint32_t>(chain.bytes.size() - start),
-                        .type = static_cast<std::uint8_t>(kind),
-                        .reach = static_cast<std::uint8_t>(once),
-                        .place = places[reading],
-                        .linked = linked,
-                        .own = static_cast<std::uint16_t>(plan.own.size()),
-                        .followers = static_cast<std::uint16_t>(follower_count),
-                        .result = result != results.end() ? static_cast<std::uint32_t>(place_in(results, result)) + 1U : 0U
-                    });
+                const field_step step{
+                    .stride = static_cast<std::uint32_t>(chain.length - start),
+                    .type = static_cast<std::uint8_t>(plan.type),
+                    .reach = static_cast<std::uint8_t>(once),
+                    .place = places[reading],
+                    .linked = linked,
+                    .own = static_cast<std::uint16_t>(plan.own.size()),
+                    .followers = static_cast<std::uint16_t>(controls.size() - plan.own.size()),
+                    .result = result != results.end() ? static_cast<std::uint32_t>(place_in(results, result)) + 1U : 0U
+                };
+                chain.write(start, bytes_in(step));
             });
     }
 
@@ -739,7 +784,7 @@ struct Lowering {
             const auto blend = found.control.response.blend;
             const auto knots = found.knots();
             const bool run = knots.size() < 2UZ || (knots.size() == 2UZ && knots.front().at < knots.back().at);
-            return run && (blend == field_blend_smooth || blend == field_blend_linear);
+            return found.control.mask == 0U && run && (blend == field_blend_smooth || blend == field_blend_linear);
         };
         const auto masked = [&] {
             const Planned& plan = readings.plans[readings.field(order.front())];
@@ -747,22 +792,22 @@ struct Lowering {
                 const auto picture = stored_at<field_picture>(plan.record);
                 return picture.picture.form == field_picture_form_single && picture.sampling == field_sampling_linear;
             };
-            return !plan.constant && plan.type == field_kind_picture && plan.own.empty() && graph.get().result_count == 0UZ && alone() && std::ranges::all_of(roots, straight);
+            return plan.type == field_kind_picture && plan.own.empty() && graph.get().result_count == 0UZ && alone() && std::ranges::all_of(readings.roots, straight);
         };
         return order.size() == 1UZ && masked() ? field_chain_form_mask : field_chain_form_any;
     }
 
-    auto chained(std::span<const std::size_t> order) const -> std::expected<Chain, Refused> {
-        Chain chain{.bytes = std::vector<std::byte>(sizeof(field_chain_header))};
+    auto chained(std::span<const std::size_t> order, std::size_t room) const -> std::expected<Chain, field_lowered> {
+        Chain chain{.room = room};
+        chain.grow(sizeof(field_chain_header));
         return each(order, [&](std::size_t reading) { return add(chain, reading); }).transform([&] {
-            store(chain.bytes,
-                0UZ,
-                field_chain_header{
-                    .bytes = static_cast<std::uint32_t>(chain.size()),
-                    .steps = static_cast<std::uint32_t>(order.size()),
-                    .pictures = static_cast<std::uint32_t>(chain.pictures.size()),
-                    .form = form_of(order)
-                });
+            const field_chain_header header{
+                .bytes = static_cast<std::uint32_t>(chain.length),
+                .steps = static_cast<std::uint32_t>(order.size()),
+                .pictures = static_cast<std::uint32_t>(chain.pictures.size()),
+                .form = form_of(order)
+            };
+            chain.write(0UZ, bytes_in(header));
             return std::move(chain);
         });
     }
@@ -772,30 +817,27 @@ struct Lowering {
 
 auto boundary(std::invocable auto lower) noexcept -> field_lowered try {
     const auto result = std::invoke(lower);
-    const auto refused = [](const Refused& found) static {
-        return field_lowered{.refusal = found.cause, .field = static_cast<std::uint32_t>(found.field), .reason = found.made.reason, .entry = found.made.entry, .part = found.made.part};
-    };
-    return result ? *result : refused(result.error());
+    return result ? *result : result.error();
 } catch (...) {
     return {.refusal = field_refusal_memory};
 }
 
-auto lowered(const field_graph& graph, std::optional<const field_storage&> stated) -> std::expected<field_lowered, Refused> {
+auto lowered(const field_graph& graph, std::optional<const field_storage&> stated) -> std::expected<field_lowered, field_lowered> {
     const auto nodes = borrowed(graph.fields, graph.field_count);
     const auto root_controls = borrowed(graph.controls, graph.control_count);
     const auto root_results = borrowed(graph.results, graph.result_count);
     std::vector<Planned> plans;
     plans.reserve(nodes.size());
-    const auto missing = [&](std::uint32_t number) { return number == 0U || number > nodes.size(); };
+    const auto known = [&](std::uint32_t number) { return number - 1U < nodes.size(); };
+    const auto follows = [&](const field_control& control) { return known(control.field) && laned(control); };
     const auto build = [&] {
         const field_storage storage = stated.value_or(field_storage{});
         const auto results = root_results | std::views::transform([](std::uint32_t number) static { return std::size_t{number - 1U}; });
         auto controls = root_controls | std::views::transform(std::bind_front(following, std::cref(graph))) | std::ranges::to<std::vector>();
         const auto split = std::ranges::stable_partition(controls, [&](const Followed& found) { return plans[found.field()].constant.has_value(); });
         const std::span<const Followed> varying{split};
-        const auto constant = std::span{controls}.first(controls.size() - varying.size());
         const auto roots = [&](std::span<const Followed> from) { return std::views::concat(from | std::views::transform(&Followed::field), results); };
-        const Readings readings{plans};
+        const Readings readings{.plans = plans, .roots = varying};
         const auto arranged = [&](const auto& next) {
             auto steps = reached(readings.count(), roots(varying), next);
             auto allocated = allocate_places(readings, steps);
@@ -812,43 +854,53 @@ auto lowered(const field_graph& graph, std::optional<const field_storage&> state
         const auto& order = schedule.first;
         const bool moving = std::ranges::any_of(roots(controls), [&](std::size_t field) { return plans[field].moving; });
         const auto room = bytes_of(storage.bytes, storage.capacity);
-        const auto written = [&](const Chain& chain) -> field_lowered {
-            const std::size_t length = chain.size();
-            const auto slots = borrowed(storage.pictures, storage.picture_capacity);
-            const bool fits = (room.empty() || length <= room.size()) && (slots.empty() || chain.pictures.size() <= slots.size());
-            const auto lists = borrowed(storage.lists, storage.list_count);
-            std::ranges::for_each(constant, [&](const Followed& found) {
-                const auto& control = found.control;
-                const auto size = control.rows == 0U ? control.offset + std::size_t{control.lanes} * parameter_scalar_size(control.scalar) : 0UZ;
-                store(bytes_of(storage.record, size), lists, found, plans[found.field()].constant->value);
-            });
-            std::ranges::copy(std::span{chain.bytes}.first(fits && !room.empty() ? length : 0UZ), room.begin());
-            std::ranges::copy(std::span{chain.pictures}.first(fits && !slots.empty() ? chain.pictures.size() : 0UZ), slots.begin());
-            return {
-                .refusal = fits ? field_refusal_none : field_refusal_capacity,
-                .bytes = static_cast<std::uint32_t>(length),
-                .steps = static_cast<std::uint32_t>(order.size()),
-                .pictures = static_cast<std::uint32_t>(chain.pictures.size()),
-                .moving = moving,
-                .content = chain.content,
-                .reach = chain.reach
-            };
+        const auto slots = borrowed(storage.pictures, storage.picture_capacity);
+        const auto laid = [&](std::span<const std::uint8_t> allocated) {
+            return stated && !order.empty() ? Lowering{.graph = graph, .readings = readings, .places = allocated}.chained(order, room.size()) : std::expected<Chain, field_lowered>{};
         };
-        const auto laid = [&](std::span<const std::uint8_t> allocated) -> std::expected<Chain, Refused> {
-            return stated && !order.empty() ? Lowering{.graph = graph, .readings = readings, .roots = varying, .places = allocated, .write_bytes = !room.empty()}.chained(order)
-                                            : std::expected<Chain, Refused>{};
+        const auto wanted = [&](const Followed& found) { return found.control.rows == 0U ? storage.record != nullptr : storage.lists != nullptr; };
+        const auto settled = [&](const Followed& found) {
+            const field_control& control = found.control;
+            const auto kept = [&](std::span<std::byte> row [[clang::lifetimebound]]) {
+                return [row, &found, &value = plans[found.field()].constant->value] { store(row, found.control, answered(found, value)); };
+            };
+            return present(row_of(bytes_of(storage.record, end_of(control)), borrowed(storage.lists, storage.list_count), control).transform(kept),
+                field_lowered{.refusal = field_refusal_order, .field = control.field, .entry = control.rows, .part = control.row});
+        };
+        const auto written = [&](const Chain& chain, const auto& stores) {
+            const auto answer = [&](field_refusal refusal) {
+                return field_lowered{
+                    .refusal = refusal,
+                    .bytes = static_cast<std::uint32_t>(chain.length),
+                    .steps = static_cast<std::uint32_t>(order.size()),
+                    .pictures = static_cast<std::uint32_t>(chain.pictures.size()),
+                    .moving = moving,
+                    .content = chain.content,
+                    .reach = chain.reach
+                };
+            };
+            const bool fits = (storage.bytes == nullptr || chain.length <= room.size()) && (storage.pictures == nullptr || chain.pictures.size() <= slots.size());
+            return require(fits, answer(field_refusal_capacity)).transform([&] {
+                std::ranges::for_each(stores, [](const auto& settle) static { std::invoke(settle); });
+                std::ranges::copy(chain.bytes, room.begin());
+                std::ranges::copy(chain.pictures | std::views::take(slots.size()), slots.begin());
+                return answer(field_refusal_none);
+            });
         };
         return each(order, [&](std::size_t reading) { return plans[readings.field(reading)].valid; })
             .and_then([&] { return each(varying, check_followed); })
-            .and_then([&] { return require(order.size() <= field_steps_limit, Refused{.cause = field_refusal_steps, .field = order.empty() ? 0UZ : readings.field(order.back()) + 1UZ}); })
-            .and_then([&] { return schedule.second.and_then(laid); })
-            .transform(written);
+            .and_then([&] { return require(order.size() <= field_steps_limit, field_lowered{.refusal = field_refusal_steps, .field = order.empty() ? 0U : readings.number(order.back())}); })
+            .and_then([&] { return schedule.second; })
+            .and_then([&](const std::vector<std::uint8_t>& allocated) {
+                return each(order, [&](std::size_t reading) { return within_limits(readings, reading); }).and_then([&] { return laid(allocated); });
+            })
+            .and_then([&](const Chain& chain) {
+                return traverse(std::span{controls}.first(controls.size() - varying.size()) | std::views::filter(wanted), settled).and_then([&](const auto& stores) { return written(chain, stores); });
+            });
     };
-    return each(std::views::indices(nodes.size()), [&](std::size_t index) { return planned(graph, plans, index).transform([&](Planned plan) { plans.push_back(std::move(plan)); }); })
-        .and_then([&] {
-            return require(std::ranges::none_of(root_controls, missing, &field_control::field) && std::ranges::none_of(root_results, missing), Refused{.cause = field_refusal_order, .field = 0UZ});
-        })
-        .and_then(build);
+    const auto add = [&](std::size_t index) { return planned(graph, plans, index).transform([&](Planned plan) { plans.push_back(std::move(plan)); }); };
+    const auto rooted = require(std::ranges::all_of(root_controls, follows) && std::ranges::all_of(root_results, known), field_lowered{.refusal = field_refusal_order});
+    return each(std::views::indices(nodes.size()), add).and_then([&] { return rooted; }).and_then(build);
 }
 
 }

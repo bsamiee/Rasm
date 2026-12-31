@@ -1,14 +1,25 @@
+internal import Concurrency
 internal import CustomDump
-internal import Foundation
 internal import Host
-internal import Imaging
 internal import Rendering
 internal import TestSupport
 internal import Testing
 
+@testable internal import Imaging
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func cache(_ limits: RasterCache<Int, Int>.Limits, clock: HeldClock = HeldClock()) -> RasterCache<Int, Int> { RasterCache(limits, clock: clock) { raster in raster } }
+private func cache(_ limits: RasterCache<Int, Int>.Limits, clock: HeldClock = HeldClock()) -> RasterCache<Int, Int> { RasterCache(unobserved: limits, clock: clock) { raster in raster } }
+
+private struct HeldPicture: Sendable {
+    let entered = Deferred<Void, Never>()
+    let made = Deferred<Int, RenderingError>()
+
+    func prepared() async throws(RenderingError) -> Int {
+        entered.resolve()
+        return try await made.wait().get()
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -71,41 +82,87 @@ struct RasterCacheTests {
     // --- [PREPARATIONS]
 
     @Test func aRasterChangedWhileItIsPreparedReachesTheCallersBeforeTheChangeAlone() async throws {
-        let cache = cache(.init())
-        let (held, hold) = AsyncStream<Void>.makeStream()
-        let first = Task.immediate {
-            try await cache.prepare(1) { () async throws(RenderingError) in
-                _ = await held.first { _ in true }
-                return 10
-            }
-        }
+        let (cache, picture) = (cache(.init()), HeldPicture())
+        let first = Task.immediate { try await cache.prepare(1, picture.prepared) }
+        _ = await picture.entered.wait()
         let second = Task.immediate { try await cache.prepare(1) { () async throws(RenderingError) in throw RenderingError.renderFailed(nil) } }
         cache.remove { key in key == 1 }
         let later = try await cache.prepare(1) { () async throws(RenderingError) in 20 }
-        hold.finish()
+        picture.made.resolve(10)
         let before = try await [first.value, second.value]
         expectNoDifference(before, [10, 10])
         expectNoDifference(later, 20)
         expectNoDifference(cache[1], 20)
     }
 
+    @Test(arguments: [(nil, .pinned, 20), (10, .untilCritical, nil)] as [(Int?, RasterCache<Int, Int>.Keeping, Int?)]) func aRasterStoredMeanwhileOutlivesThePreparationItOvertook(
+        bytes: Int?, keeping: RasterCache<Int, Int>.Keeping, kept: Int?
+    ) async throws {
+        let (cache, picture) = (cache(.init(bytes: bytes)), HeldPicture())
+        let waiting = Task.immediate { try await cache.prepare(1, keeping: .pinned, picture.prepared) }
+        _ = await picture.entered.wait()
+        cache.store(20, for: 1, keeping: keeping)
+        picture.made.resolve(10)
+        let prepared = try await waiting.value
+        expectNoDifference(prepared, 10)
+        expectNoDifference(cache[1], kept)
+    }
+
+    @Test func aPreparationReadersShareRunsOnceAndIsKeptAsTheMostCarefulAsked() async throws {
+        let (cache, picture) = (cache(.init()), HeldPicture())
+        let first = Task.immediate { try await cache.prepare(1, keeping: .untilWarning, picture.prepared) }
+        _ = await picture.entered.wait()
+        let second = Task.immediate { try await cache.prepare(1, keeping: .pinned) { () async throws(RenderingError) in 20 } }
+        picture.made.resolve(10)
+        let shared = try await [first.value, second.value]
+        expectNoDifference(shared, [10, 10])
+        expectNoDifference(cache.applyMemoryPressure(.critical), 0)
+        expectNoDifference(cache[1], 10)
+    }
+
+    // --- [CANCELLATION]
+
     @Test func lettingGoOfAPreparationEndsItsWork() async {
         let cache = cache(.init())
-        let (held, hold) = AsyncStream<Void>.makeStream()
-        let (endings, ended) = AsyncStream<Bool>.makeStream()
+        let (entered, ended) = (Deferred<Void, Never>(), Deferred<Bool, Never>())
         let waiting = Task.immediate {
             try await cache.prepare(1) { () async throws(RenderingError) in
-                _ = await held.first { _ in true }
-                ended.yield(Task.isCancelled)
+                entered.resolve()
+                _ = await Deferred<Void, Never>().outcome()
+                ended.resolve(Task.isCancelled)
                 return 10
             }
         }
+        _ = await entered.wait()
         waiting.cancel()
-        let wasEnded = await endings.first { _ in true }
-        hold.finish()
-        let outcome = await waiting.result
-        expectNoDifference(wasEnded, true)
-        #expect(throws: RenderingError.cancelled) { try outcome.get() }
+        let wasCancelled = await ended.wait()
+        #expect(wasCancelled == .success(true))
+        await #expect(throws: RenderingError.cancelled) { try await waiting.value }
+        expectNoDifference(cache.count, 0)
+    }
+
+    @Test func aReaderThatLeavesBeforeItHearsItsAnswerStoresNothing() async {
+        let (cache, picture, executor) = (cache(.init()), HeldPicture(), ManualExecutor())
+        let waiting = Task(executorPreference: executor) { try await cache.prepare(1, picture.prepared) }
+        executor.runUntilIdle()
+        _ = await picture.entered.wait()
+        picture.made.resolve(10)
+        waiting.cancel()
+        executor.release()
+        await #expect(throws: RenderingError.cancelled) { try await waiting.value }
+        expectNoDifference(cache[1], nil)
+    }
+
+    @Test func aCancelledTaskStartsNoPreparation() async {
+        let cache = cache(.init())
+        let waiting = Task {
+            Task.cancelCurrent()
+            return try await cache.prepare(1) { () async throws(RenderingError) in
+                Issue.record("A cancelled task prepared a raster")
+                return 10
+            }
+        }
+        await #expect(throws: RenderingError.cancelled) { try await waiting.value }
         expectNoDifference(cache.count, 0)
     }
 }

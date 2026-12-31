@@ -71,3 +71,13 @@ LLDB reads an optimized frame with gaps:
 - `Failed frontend command:` in `swift build` output repeats the crash alone, and one file with its flags under `xcrun swiftc` reduces it
 - For an optimizer crash, compare the last successful pass with the pass named in the stack dump
 - Rewrites change the quoted form alone: a closure literal becomes a named function, and a parameter pack one tuple
+- Without an `error:` line, builds print the crash alone, so search a failing log for `Stack dump:` before trusting a count of errors
+
+Forms the 6.5 development compiler crashes on, each with the form that compiles:
+
+| [INDEX] | [FORM]                                                                           | [REWRITE]                                   |
+| :-----: | :------------------------------------------------------------------------------- | :------------------------------------------ |
+|  [01]   | `async` closure with a capture list that splits or returns a tuple               | No capture list, or one parameter           |
+|  [02]   | Case key path on a `Result` whose success is `Void` or a tuple                   | Property that switches over the `Result`    |
+|  [03]   | Dynamic member read without a base in an extension of its type                   | `switch` over the value, or `self.<member>` |
+|  [04]   | `async` closure with a typed throw passed where any error may be thrown          | Untyped `throws`                            |

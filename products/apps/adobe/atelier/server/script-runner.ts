@@ -55,7 +55,7 @@ const scriptOf = (native: AdobeProduct['script'], { scriptCandidates }: typeof I
 
 const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Success<ReturnType<typeof makeLinkedPlugins<EvaluationPeer>>>, 'lookup' | 'awaitLinked' | 'owner'>) {
     const [server, declarations] = yield* Effect.all([AutomationClient, Declarations]);
-    return Effect.fn('execute Adobe script')(function* (target: ApplicationInterface, code: string, within?: Duration.Duration) {
+    return Effect.fn('execute Adobe script')(function* (target: Pick<ApplicationInterface, 'application' | 'watched'>, code: string, within?: Duration.Duration) {
         const {
             application,
             watched: { instance },

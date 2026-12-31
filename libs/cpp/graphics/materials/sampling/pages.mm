@@ -176,8 +176,9 @@ auto Relief_pages::slot_bytes() const -> std::size_t {
 auto Relief_pages::allocate() -> void {
     const auto columns = std::size_t{levels.table.columns};
     const MTLSize extent{.width = columns * material_page_slot, .height = (count() + columns - 1U) / columns * material_page_slot, .depth = 1U};
+    const auto held = [&](const Page_map& map) { return map.texture != nil || count() == 0U ? map.texture : recorder.storing().image({.format = map.format, .extent = extent}); };
     std::ranges::for_each(maps(), [&](Page_map& map) {
-        map.texture = map.texture == nil && count() > 0U ? recorder.storing().image({.format = map.format, .extent = extent}) : map.texture;
+        map.texture = held(map);
         map.done.resize(count());
     });
 }

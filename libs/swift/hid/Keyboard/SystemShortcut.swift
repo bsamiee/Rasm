@@ -1,6 +1,7 @@
 public import AppKit
 internal import Carbon.HIToolbox
 public import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,14 +13,22 @@ internal import MemberwiseInit
         case capsLock
     }
 
-    @safe @MainActor public final class Suspension {
-        private let token: UnsafeMutableRawPointer?
+    @MainActor public final class Suspension {
+        private var release: (@MainActor () -> Void)?
 
-        public init(includesAccessibility: Bool = false) {
-            unsafe token = PushSymbolicHotKeyMode(OptionBits(includesAccessibility ? kHIHotKeyModeAllDisabled : kHIHotKeyModeAllDisabledExceptUniversalAccess))
+        public convenience init(includesAccessibility: Bool = false) {
+            self.init(includesAccessibility: includesAccessibility) { mode in unsafe PushSymbolicHotKeyMode(mode).map { token in { @MainActor in unsafe PopSymbolicHotKeyMode(token) } } }
         }
 
-        isolated deinit { unsafe PopSymbolicHotKeyMode(token) }
+        init(includesAccessibility: Bool, acquire: @MainActor (UInt32) -> (@MainActor () -> Void)?) {
+            release = acquire(OptionBits(includesAccessibility ? kHIHotKeyModeAllDisabled : kHIHotKeyModeAllDisabledExceptUniversalAccess))
+        }
+
+        isolated deinit { cancel() }
+
+        public var hasRequest: Bool { release != nil }
+
+        public func cancel() { release.take()?() }
     }
 
     private static let supported = CGEventFlags(Set(Modifier.allCases)).union(.maskAlphaShift)
@@ -33,20 +42,21 @@ internal import MemberwiseInit
 
     public init(keyCode: CGKeyCode, flags: CGEventFlags, functionHeld: Bool = false) {
         let synthesized = !functionHeld && Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true
-        self.init(keyCode: keyCode, mask: flags.intersection(Self.supported).subtracting(synthesized ? .maskSecondaryFn : []).rawValue)
+        self.init(keyCode: keyCode, mask: flags.normalizedModifiers.intersection(Self.supported).subtracting(synthesized ? .maskSecondaryFn : []).rawValue)
     }
 
     public init?(event: CGEvent, functionHeld: Bool = false) {
-        switch [.keyDown, .keyUp].contains(event.type) ? CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)) : nil {
-        case let code? where code != Key.unmappedCode: self.init(keyCode: code, flags: event.flags, functionHeld: functionHeld)
-        default: return nil
-        }
+        self.init([.keyDown, .keyUp].contains(event.type) ? CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)) : nil, event.flags, functionHeld: functionHeld)
     }
 
     public init?(event: NSEvent, functionHeld: Bool = false) {
-        switch [.keyDown, .keyUp].contains(event.type) ? event.keyCode : nil {
-        case let code? where code != Key.unmappedCode: self.init(keyCode: code, flags: CGEventFlags(event.modifierFlags), functionHeld: functionHeld)
-        default: return nil
+        self.init([.keyDown, .keyUp].contains(event.type) ? event.keyCode : nil, CGEventFlags(event.modifierFlags), functionHeld: functionHeld)
+    }
+
+    private init?(_ pressed: CGKeyCode?, _ flags: CGEventFlags, functionHeld: Bool) {
+        switch pressed {
+        case let code? where code != Key.unmappedCode: self.init(keyCode: code, flags: flags, functionHeld: functionHeld)
+        case .some, nil: return nil
         }
     }
 
@@ -102,3 +112,7 @@ internal import MemberwiseInit
         try fields.encodeIfPresent(capsLock ? true : nil, forKey: .capsLock)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGEventSource { @MainActor public static var isSecureInputEnabled: Bool { IsSecureEventInputEnabled() } }

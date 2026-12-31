@@ -1,27 +1,30 @@
 internal import AsyncAlgorithms
+internal import Concurrency
 internal import CustomDump
 internal import Foundation
-internal import Synchronization
 internal import TestSupport
 internal import Testing
-
-@testable internal import Concurrency
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-struct Refusal: CancellableError, Equatable {
-    static let cancelled = Self(field: "cancelled")
-
-    let field: String
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DeferredTests {
+    @Test func pollingDistinguishesAPendingAnswerFromACompletedNilAndAFailure() {
+        let answer = Deferred<Int?, Refusal>()
+        let refused = Deferred<Int?, Refusal>()
+        let failure = Refusal("work")
+        #expect(answer.result == nil)
+        #expect(answer.resolve(nil))
+        #expect(answer.result == .success(nil))
+        #expect(!answer.resolve(with: .failure(failure)))
+        #expect(answer.result == .success(nil))
+        #expect(refused.resolve(with: .failure(failure)))
+        #expect(refused.result == .failure(failure))
+    }
+
     @Test func theFirstOutcomeReachesEveryWaiterEarlyOrLate() async {
         let deferred = Deferred<Int, Refusal>()
         let early = (0..<2).map { _ in Task.immediate { await deferred.outcome() } }
-        let accepted = [deferred.resolve(7), deferred.resolve(with: .failure(Refusal(field: "second")))]
+        let accepted = [deferred.resolve(7), deferred.resolve(with: .failure(Refusal("second")))]
         let outcomes = [await early[0].value, await early[1].value, await deferred.outcome()]
         expectNoDifference(accepted, [true, false])
         expectNoDifference(outcomes, [.success(7), .success(7), .success(7)])
@@ -52,21 +55,44 @@ struct Refusal: CancellableError, Equatable {
     @Test func aWaiterCancelledBeforeItReadsItsAnswerGetsNoValue() async {
         let deferred = Deferred<Int, Never>()
         let executor = ManualExecutor()
-        let waiter = Task(executorPreference: executor) { await deferred.outcome() }
+        defer { executor.release() }
+        let waiter = Task(executorPreference: executor) { (await deferred.outcome(), await deferred.wait()) }
         executor.runUntilIdle()
         deferred.resolve(7)
         waiter.cancel()
         executor.runUntilIdle()
-        #expect(await waiter.value == nil)
+        let (answer, joined) = await waiter.value
+        #expect(answer == nil)
+        #expect(joined == .success(7))
+    }
+
+    @Test func cancellationDoesNotWithdrawAnUnconditionalWaiter() async {
+        let deferred = Deferred<Int, Never>()
+        let executor = ManualExecutor()
+        defer { executor.release() }
+        let waiter = Task(executorPreference: executor) { await deferred.wait() }
+        executor.runUntilIdle()
+        waiter.cancel()
+        executor.runUntilIdle()
+        #expect(!deferred.isResolved)
+        deferred.resolve(7)
+        executor.runUntilIdle()
+        #expect(await waiter.value == .success(7))
     }
 
     @Test func wakesEveryBlockedThread() async {
         let deferred = Deferred<Int, Never>()
-        let (waking, woke) = AsyncStream<Int>.makeStream()
-        (0..<4).forEach { _ in Thread.detachNewThread { woke.yield(deferred.wait().get()) } }
-        _ = await AsyncStream { await Task.yield() }.first { _ in deferred.state.withLock { held in held.waiters.count } == 4 }
+        let (arrivals, arrival) = AsyncStream<Void>.makeStream()
+        let (values, value) = AsyncStream<Int>.makeStream()
+        (0..<4).forEach { _ in
+            Thread.detachNewThread {
+                arrival.yield()
+                value.yield(deferred.wait().get())
+            }
+        }
+        _ = await Array(arrivals.prefix(4))
         deferred.resolve(7)
-        let values = await Array(waking.prefix(4))
-        expectNoDifference(values, [7, 7, 7, 7])
+        let answers = await Array(values.prefix(4))
+        expectNoDifference(answers, [7, 7, 7, 7])
     }
 }

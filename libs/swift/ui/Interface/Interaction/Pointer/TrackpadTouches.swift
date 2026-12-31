@@ -108,44 +108,26 @@ private struct TrackpadIdentity: Hashable {
 
     // --- [WINDOW]
 
-    func observe(_ window: NSWindow?) {
-        self.window = window
-        switch (isEnabled ? window : nil, observation) {
-        case (let window?, nil): observation = WindowObservation(for: window, onInterruption: { [weak self] _ in self?.cancel() })
-        case (nil, .some):
-            observation = nil
-            cancel()
-        case (.some, .some), (nil, nil): break
-        }
-    }
-
-    func detach(unless destination: NSWindow? = nil) {
-        switch window {
-        case let current? where current === destination: break
-        default:
-            deviceIDs.removeAll()
-            observe(nil)
-        }
+    func observe(_ next: NSWindow?) {
+        let isKept = isEnabled && next != nil && next === window && observation != nil
+        window = next
+        observation = isKept ? observation : (isEnabled ? next : nil).map { WindowObservation(for: $0, onInterruption: { [weak self] _ in self?.cancel() }) }
+        (isKept ? nil : cancel)?()
     }
 
     // --- [TOUCHES]
 
     func receive(_ event: NSEvent, in view: NSView) {
-        switch (observation, event.type, window) {
-        case (.some, .gesture, let window?) where event.window === window && (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor && event !== lastEvent:
-            lastEvent = event
+        let isOwn = event.type == .gesture && event !== lastEvent && event.window === window && (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor
+        let touches = isOwn && observation != nil ? event.touches(matching: .any, in: view).filter { $0.type == .indirect } : nil
+        lastEvent = isOwn ? event : lastEvent
+        touches.map { touches in
             let previous = reducer.current
-            let indirect = event.touches(matching: .any, in: view).filter { $0.type == .indirect }
-            let samples = indirect.map { touch in (input: makeInput(for: touch), cancelled: touch.phase.contains(.cancelled)) }
+            let samples = touches.map { touch in (input: makeInput(for: touch), isCancelled: touch.phase.contains(.cancelled)) }
             let next = reducer.receive(samples.map(\.input))
-            switch (previous, next) {
-            case (let frame?, nil):
-                let cancelled = samples.contains { $0.cancelled && $0.input.deviceID == frame.deviceID }
-                publish(nil, termination: cancelled ? .cancelled(frame) : .ended(frame))
-            case _ where next != previous: publish(next, termination: nil)
-            default: break
-            }
-        default: break
+            let isCancelled = samples.contains { $0.isCancelled && $0.input.deviceID == previous?.deviceID }
+            let termination = next == nil ? previous.map(isCancelled ? TrackpadTermination.cancelled : TrackpadTermination.ended) : nil
+            (next == previous ? nil : publish)?(next, termination)
         }
     }
 
@@ -154,10 +136,7 @@ private struct TrackpadIdentity: Hashable {
         let touchID = internID(for: identity, in: &touchIDs)
         let deviceID = (touch.device as? any NSObjectProtocol).map { device in internID(for: TrackpadIdentity(value: device), in: &deviceIDs) }
         let terminalPhase = touch.phase.intersection([.ended, .cancelled])
-        switch terminalPhase {
-        case []: break
-        default: touchIDs.removeValue(forKey: identity)
-        }
+        touchIDs[identity] = terminalPhase.isEmpty ? touchID : nil
         return TrackpadTouchInput(
             id: touchID, normalizedPosition: touch.normalizedPosition, deviceSize: touch.deviceSize, deviceID: deviceID, isBegan: touch.phase.contains(.began),
             isTouching: !touch.phase.isDisjoint(with: .touching), isResting: touch.isResting, isEndedOrCancelled: !terminalPhase.isEmpty)
@@ -178,10 +157,7 @@ private struct TrackpadIdentity: Hashable {
         lastEvent = nil
         touchIDs.removeAll()
         reducer.reset()
-        switch frame {
-        case let previous?: publish(nil, termination: .cancelled(previous))
-        case nil: break
-        }
+        frame.map { publish(nil, termination: .cancelled($0)) }
     }
 
     private func publish(_ frame: TrackpadFrame?, termination: TrackpadTermination?) {
@@ -202,7 +178,7 @@ private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
     required init?(coder _: NSCoder) { nil }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        contacts.detach(unless: newWindow)
+        contacts.observe(newWindow === (unsafe window) ? newWindow : nil)
         super.viewWillMove(toWindow: newWindow)
     }
 
@@ -242,19 +218,17 @@ private struct TrackpadTouchRepresentable<Content: View>: NSViewRepresentable {
     let onFrame: @MainActor (TrackpadFrame?) -> Void
     let onTermination: (@MainActor (TrackpadTermination) -> Void)?
 
-    @Environment(\.suppressesPointerHover) private var isSuppressed
-
     func makeNSView(context: Context) -> TrackpadHostingView<HostedContent<Content>> { TrackpadHostingView(rootView: HostedContent(content, environment: context.environment)) }
 
     func updateNSView(_ view: TrackpadHostingView<HostedContent<Content>>, context: Context) {
         view.update(content, environment: context.environment, transaction: context.transaction)
+        view.contacts.isEnabled = context.environment.isEnabled
         view.contacts.onFrame = onFrame
         view.contacts.onTermination = onTermination
-        view.contacts.isEnabled = context.environment.isEnabled && !isSuppressed
     }
 
     static func dismantleNSView(_ view: TrackpadHostingView<HostedContent<Content>>, coordinator _: Void) {
-        view.contacts.detach()
+        view.contacts.observe(nil)
         view.contacts.onFrame = nil
         view.contacts.onTermination = nil
     }

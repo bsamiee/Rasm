@@ -178,7 +178,11 @@ struct Layer_drops {
 
 // --- [PLACES]
 
-[[gnu::always_inline]] static inline auto layer_place(const float2 point, const float pixel) -> Place<2, 2, true> { return placed(point, metal::float2x2(pixel)); }
+[[gnu::always_inline]] static inline auto layer_place(const float2 point, const float2 pitch) -> Place<2, 2, true> { return placed(point, Dual<2>::diagonal(pitch)); }
+
+MEANING("Slopes over a point in place of those over a pixel") [[gnu::always_inline]] static inline auto per_point(const Dual<2>& height, const Place<2, 2, true>& at) -> Dual<2> {
+    return height.pulled_back(Dual<2>::diagonal(1.0F / float2(at.pixel[0].x, at.pixel[1].y)));
+}
 
 [[gnu::always_inline]] static inline auto turned_axes(const Place<2, 2, true>& at, const float angle) -> Place<2, 2, true> { return at.moved(at.at.template turned<2>(bearing(-angle))); }
 
@@ -186,7 +190,7 @@ struct Layer_drops {
 
 static inline auto raised(const field_pressing pressing, const Place<2, 2, true>& at, const device uchar* const rows) -> Dual<2> {
     const device auto* const drawn = reinterpret_cast<const device field_section_corner*>(rows + pressing.corners.offset);
-    return pressing(at.at[0].pulled_back(at.pixel), at.at[1].pulled_back(at.pixel), drawn).pulled_back(metal::float2x2(1.0F / at.pixel[0].x));
+    return per_point(pressing(at.at[0].pulled_back(at.pixel), at.at[1].pulled_back(at.pixel), drawn), at);
 }
 
 static inline auto raised(const effect_layer_swell swell, const Place<2, 2, true>& at) -> Dual<2> {
@@ -217,7 +221,7 @@ static inline auto raised(const effect_layer_relief relief, const Place<2, 2, tr
     const auto embossed = [&]() {
         const auto height = [&](const float2 place) { return read(relief.source, place); };
         const float2 point = at.at.value();
-        const float step = metal::max(relief.softness, at.pixel[0].x);
+        const float2 step = metal::max(float2(relief.softness), float2(at.pixel[0].x, at.pixel[1].y));
         const float2 diagonal(1.0F, -1.0F);
         const float2 straight = 2.0F * central_difference(height, point, step);
         const float2 slanted = height(point + step) - height(point - step) + diagonal * (height(point + step * diagonal) - height(point - step * diagonal));
@@ -261,7 +265,7 @@ static inline auto beaded(const effect_layer_beading beading, const Place<2, 2, 
                 Layer_drops{},
                 stood,
                 laid);
-        return Layer_drops{found.height.pulled_back(metal::float2x2(1.0F / at.pixel[0].x)) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, found.hidden), found.cover};
+        return Layer_drops{per_point(found.height, at) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, found.hidden), found.cover};
     };
     return beading.size > 0.0F && beading.share > 0.0F ? strewn() : Layer_drops{};
 }

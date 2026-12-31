@@ -32,5 +32,3 @@ public final class Call<Input: Sendable, Output: Sendable>: Sendable {
 }
 
 extension Call where Output == Void { public func answer() { answer(()) } }
-
-extension Task where Success == Never, Failure == Never { package static func waitForCancellation() async throws(CancellationError) -> Never { try await Deferred<Never, Never>().value() } }

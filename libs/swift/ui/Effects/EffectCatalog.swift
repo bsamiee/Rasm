@@ -3,7 +3,7 @@ internal import Imaging
 public import Rendering
 internal import SimulationLayout
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extension DesignCatalog {
     public static let effects: Self = {

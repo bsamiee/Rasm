@@ -49,13 +49,17 @@ const it = test
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('projects from SwiftPM manifests', () => {
-    it('preserves pkg-config module names in the version and linker input commands', async ({ workspace, swiftpm }) => {
-        workspace.write(swiftpm({ 'Package.swift': 'let package = Package(name: "Bridge", targets: [.systemLibrary(name: "Vector", pkgConfig: "lib$vector")])\n', 'Sources/Vector/module.modulemap': 'module Vector [system] { header "vector.h" export * }\n', 'Sources/Vector/vector.h': 'int vector(void);\n' }));
+    it.for([
+        { declaration: 'explicit', folder: 'Sources/Vector', manifest: 'let package = Package(name: "Bridge", targets: [.systemLibrary(name: "Vector", pkgConfig: "lib$vector")])\n' },
+        { declaration: 'implicit', folder: '.', manifest: 'let package = Package(name: "Vector", pkgConfig: "lib$vector")\n' },
+    ])('preserves the $declaration system library name in both pkg-config input commands', async ({ folder, manifest }, { workspace, swiftpm }) => {
+        workspace.write({ ...swiftpm({ 'Package.swift': manifest }), [join(folder, 'module.modulemap')]: 'module Vector [system] { header "vector.h" export * }\n', [join(folder, 'vector.h')]: 'int vector(void);\n' });
         workspace.commands({ 'pkg-config': String.raw`printf "%s\n" "$@"` }, { folder: 'node_modules/.bin' });
         const { targets } = await NxRuntime(Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache', answers: (spec) => Plugin.answers(workspace.root, spec) }, ['Package.swift']), (reader) => reader.read('Package.swift')));
         const commands = targets.flatMap(({ inputs }) => inputs.flatMap((input) => (Predicate.hasProperty(input, 'runtime') ? [input.runtime] : [])));
         const result = await workspace.run('sh', ['-c', commands.join(' && ')]);
 
+        expect(targets.map(({ name, headerRoot }) => [name, headerRoot])).toStrictEqual([['Vector', folder]]);
         expect(result.lines).toStrictEqual(['--modversion', 'lib$vector', '--cflags', '--libs', 'lib$vector']);
     });
 
@@ -185,7 +189,8 @@ let targets = try files.filter { $0.hasSuffix(suffix) }.map { map in
     let settings = Context.environment["NATIVE_DEFINE"].map { [CSetting.define($0)] } ?? []
     return Target.target(name: name, path: "Modules/" + folder, exclude: extras.map { String($0.dropFirst(folder.count + 1)) }, publicHeadersPath: ".", cSettings: settings + (extras.isEmpty ? [] : [.define("EXTENDED")]))
 }
-let package = Package(name: "Native", products: [.library(name: "Native", targets: targets.map(\\.name))], targets: targets)
+let package = Package(name: "Native", products: [.library(name: "Native", targets: targets.map(\\.name))],
+                      dependencies: [.package(url: "https://example.org/remote", from: "1.0.0")], targets: targets)
 `,
                 'app/Package.swift': 'let package = Package(name: "App", dependencies: [.package(path: "../native")], targets: [.target(name: "App", dependencies: [.product(name: "Native", package: "native")])])\n',
             }),
@@ -204,7 +209,7 @@ let package = Package(name: "Native", products: [.library(name: "Native", target
             return checks?.flat().filter((flag) => flag.startsWith('-D'));
         };
 
-        expect(commands.flat()).toStrictEqual(expect.arrayContaining(['--enable-build-caching', '--manifest-cache', 'none', '--disable-build-manifest-caching']));
+        expect(commands.flat()).toStrictEqual(expect.arrayContaining(['--force-resolved-versions', '--enable-build-caching', '--manifest-cache', 'none', '--disable-build-manifest-caching']));
         expect(targetsOf(graph.dependencies['Native'])).toStrictEqual(['Core']);
         await expect(modules({ 'native/Modules/core/core.c': 'int value = 2;\n' })).resolves.toStrictEqual(['Core']);
         await expect(modules({ 'native/Modules/core/module.modulemap': 'module Main {}\n' })).resolves.toStrictEqual(['Main']);

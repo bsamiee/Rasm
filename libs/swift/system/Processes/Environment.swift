@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Concurrency
 internal import Darwin
 internal import Foundation
 public import Subprocess
@@ -10,6 +11,7 @@ extension Environment {
     public static func loginShell(
         within timeout: Duration, shutDownWithin grace: Duration = .zero, outputLimit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit
     ) async throws(ProcessError) -> [Key: String] {
+        try ProcessError.checkCancellation()
         let (user, home, login) = try account(of: getuid(), capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1024))
         let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
         let marker = UUID().uuidString

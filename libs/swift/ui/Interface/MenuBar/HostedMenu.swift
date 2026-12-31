@@ -63,14 +63,14 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
         super.setFrameSize(newSize)
         switch (item, newSize.width.positiveFinite) {
         case (.some, let width?) where rootView.width != width: rootView.width = width
-        default: break
+        default: ()
         }
     }
 
     private func fitHeight(_ height: CGFloat) {
         switch height.positiveFinite {
         case let height? where height != frame.height: setFrameSize(NSSize(width: frame.width, height: height))
-        default: break
+        default: ()
         }
     }
 
@@ -106,7 +106,7 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
             content.isHighlighted = isHighlighted
             content.activate = item.action.map { _ in { [weak self] in self?.performItemAction() } }
             rootView = content
-        default: break
+        default: ()
         }
     }
 
@@ -116,15 +116,20 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
 
     private func performItemAction() {
         switch (item, item?.action, unsafe item?.menu) {
-        case (let item?, _, _) where !item.isEnabled || item.isHiddenOrHasHiddenAncestor: break
+        case (let item?, _, _) where !item.isEnabled || item.isHiddenOrHasHiddenAncestor: ()
         case (let item?, .some, let menu?):
             menu.cancelTracking()
-            switch menu.index(of: item) {
-            case let index where index >= 0: menu.performActionForItem(at: index)
-            default: break
-            }
+            perform(item, in: menu)
         case (let item?, let action?, nil): _ = NSApplication.shared.sendAction(action, to: item.target, from: item)
-        case (nil, _, _), (_, nil, _): break
+        case (nil, _, _), (_, nil, _): ()
+        }
+    }
+
+    private func perform(_ item: NSMenuItem, in menu: NSMenu) {
+        let isEligible = item.isEnabled && !item.isHiddenOrHasHiddenAncestor && item.action != nil && (item as? StatusMenuItem)?.validateMenuItem(item) != false
+        switch menu.index(of: item) {
+        case let index where index >= 0 && isEligible: menu.performActionForItem(at: index)
+        default: ()
         }
     }
 }
@@ -157,7 +162,7 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
         next?.synchronize(highlighted: true)
         switch previous {
         case let previous? where previous !== next: previous.synchronize(highlighted: false)
-        default: break
+        default: ()
         }
     }
 
@@ -203,7 +208,7 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
     @objc func run() {
         switch perform {
         case let perform? where isAvailable(): perform()
-        default: break
+        default: ()
         }
     }
 }
@@ -230,7 +235,7 @@ private final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingVi
 extension NSMenu {
     @MainActor func installEditMenu() {
         switch items.lazy.compactMap(\.submenu).flatMap(\.items).first(where: { $0.action == #selector(NSText.copy(_:)) }) {
-        case .some: break
+        case .some: ()
         case nil:
             let title = String(localized: LocalizedStringResource.edit)
             let menu = NSMenu(title: title)
@@ -254,7 +259,7 @@ extension NSApplication {
         menu.installEditMenu()
         switch mainMenu {
         case nil: mainMenu = menu
-        case .some: break
+        case .some: ()
         }
     }
 }

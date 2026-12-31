@@ -46,6 +46,24 @@ typedef struct chart_edge {
     packed_float2 least PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Page an interval covers at least, so one of no length draws a line") USUAL(0.0F, 2.0F);
 } chart_edge;
 
+typedef struct chart_sector {
+    packed_float2 center MEANING("Middle of a box, or the point a ring turns about");
+    packed_float2 heading MEANING("Direction of its middle from there, right for a box");
+    packed_float2 sides MEANING("Way its own axes run as the scales rise, 1 or -1");
+    packed_float2 extent MEANING("Half its size, or half its turn and half its thickness");
+    packed_float2 end MEANING("Cosine and sine of half its turn");
+    float middle MEANING("Radius halfway between its rings, 0 for a box");
+    float gap MEANING("Page left open beside each end of a ring");
+    packed_float4 corners;
+    chart_layout layout;
+} chart_sector;
+
+typedef struct chart_contour {
+    float distance MEANING("Page to the nearest edge, below 0 inside");
+    packed_float2 slope MEANING("Change of that distance along both axes");
+    float width MEANING("Page across the figure behind that edge");
+} chart_contour;
+
 // --- [COLUMNS]
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_scalar : uint32_t {
@@ -86,7 +104,7 @@ typedef struct chart_channel {
 } chart_channel;
 
 typedef struct chart_rows {
-    chart_column across MEANING("Place of a point, or where an interval begins. It rises from row to row along a line, and is the number of the row for even samples");
+    chart_column across MEANING("Place of a point or start of an interval. Lines follow row order, including steps and changes of direction");
     chart_column up MEANING("A missing number leaves a gap in a line");
     chart_column across_end MEANING("Where an interval ends");
     chart_column up_end;
@@ -107,8 +125,10 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_ink_role : uint32
     chart_ink_role_shapes MEANING("A chart_shape for each shape the marks name"),
     chart_ink_role_bins MEANING("Bins of the lattice, by which marks thin out or give way. All marks keep their strength without them"),
     chart_ink_role_cushions MEANING("A chart_cushion for each bar. Bars lie flat without them"),
-    chart_ink_role_buckets MEANING("A chart_bucket for each bucket of the series a band lies between, series after series"),
-    chart_ink_role_atlas MEANING("Signed distances in texels from vector_multichannel_distance. Each drawn shape names its tile")
+    chart_ink_role_buckets MEANING("A chart_bucket for each bar of a waveform. Bars without a sample stay out, and the others are cut to the frame"),
+    chart_ink_role_atlas MEANING("Signed distances in texels from vector_multichannel_distance. Each drawn shape names its tile"),
+    chart_ink_role_paths MEANING("The vector_ribbon_path of each series, through the last one a band names"),
+    chart_ink_role_joints MEANING("The vector_joint rows of those paths, whose width lies below 0 where a run ends")
 } chart_ink_role;
 
 static_assert(sizeof(chart_frame) == 100U && alignof(chart_frame) == 4U && __builtin_offsetof(chart_frame, origin) == 72U);
@@ -146,14 +166,120 @@ MEANING("Shares of the two scales under a point of the page") MEMBER(chart_frame
     return shares;
 }
 
+MEANING("Share of a value, infinite for one that is missing or has no place on its scale") static inline float chart_value_share(const shading_value_scale scale, const float value) {
+#ifdef __METAL_VERSION__
+#pragma METAL fp math_mode(safe)
+#endif
+    const float coordinate = shading_value_scale_coordinate(scale, value);
+    const packed_float3 axis = shading_value_scale_axis(scale);
+    const bool placed = SCALAR(fabs)(value) <= __FLT_MAX__ && SCALAR(fabs)(coordinate) <= __FLT_MAX__ && SCALAR(fabs)(axis.x) <= __FLT_MAX__ && SCALAR(fabs)(axis.y) <= __FLT_MAX__;
+    const float unit = SCALAR(fabs)(axis.y - axis.x) <= __FLT_MAX__ && SCALAR(fabs)(coordinate - axis.x) <= __FLT_MAX__ ? 1.0F : 0.5F;
+    const packed_float3 held = {unit * axis.x, unit * axis.y, axis.z};
+    const float share = scale.period > 0.0F ? shading_value_scale_share(scale, value) : shading_value_scale_share_at(held, unit * coordinate);
+    return placed ? share : INFINITY;
+}
+
 MEANING("Page point of a pair of values") MEMBER(chart_frame, place(self:across:up:)) static inline packed_float2 chart_frame_place(const chart_frame frame, const float across, const float up) {
-    return chart_frame_point(frame, shading_value_scale_share(frame.across, across), shading_value_scale_share(frame.up, up));
+    return chart_frame_point(frame, chart_value_share(frame.across, across), chart_value_share(frame.up, up));
 }
 
 MEANING("Values under a point of the page") MEMBER(chart_frame, values(self:right:down:)) static inline packed_float2 chart_frame_values(const chart_frame frame, const float right, const float down) {
     const packed_float2 shares = chart_frame_shares(frame, right, down);
     const packed_float2 values = {shading_value_scale_value(frame.across, shares.x), shading_value_scale_value(frame.up, shares.y)};
     return values;
+}
+
+MEANING("Shares up of a bar between two values, cut to the frame. Infinite where a value is missing or the bar misses the frame")
+MEMBER(chart_frame, heights(self:from:to:)) static inline packed_float2
+chart_frame_heights(const chart_frame frame, const float from, const float to) {
+#ifdef __METAL_VERSION__
+#pragma METAL fp math_mode(safe)
+#endif
+    const float low = SCALAR(fmin)(frame.up.lowest, frame.up.highest);
+    const float high = SCALAR(fmax)(frame.up.lowest, frame.up.highest);
+    const bool met = SCALAR(fabs)(from) <= __FLT_MAX__ && SCALAR(fabs)(to) <= __FLT_MAX__ && (from >= low || to >= low) && (from <= high || to <= high);
+    const float start = SCALAR(fmin)(SCALAR(fmax)(from, low), high);
+    const float end = SCALAR(fmin)(SCALAR(fmax)(to, low), high);
+    const packed_float2 heights = {met ? chart_value_share(frame.up, start) : INFINITY, met ? chart_value_share(frame.up, end) : INFINITY};
+    return heights;
+}
+
+// --- [CONTOURS]
+
+MEANING("Box or part of a ring an interval covers") static inline chart_sector chart_sector_over(const chart_frame frame, const chart_interval interval, const chart_edge edge) {
+    const bool turning = frame.layout == chart_layout_round;
+    const float across = 0.5F * (interval.low.x + interval.high.x);
+    const float up = 0.5F * (interval.low.y + interval.high.y);
+    const float way = (turning ? frame.sweep : frame.extent.x) * (interval.high.x - interval.low.x);
+    const float rise = (turning ? frame.extent.y - frame.extent.x : frame.extent.y) * (interval.high.y - interval.low.y);
+    const float middle = turning ? frame.extent.x + (frame.extent.y - frame.extent.x) * up : 0.0F;
+    const float whole = 0.5F * SCALAR(fabs)(way);
+    const float narrow = !turning ? 0.5F * edge.least.x : middle > 0.0F ? 0.5F * edge.least.x / middle : 0.0F;
+    const float reach = SCALAR(fmax)(turning ? whole : whole - 0.5F * edge.gap.x, narrow);
+    const float angle = frame.start + frame.sweep * across;
+    const chart_sector sector = {
+        {frame.origin.x + (turning ? 0.0F : frame.extent.x * across), frame.origin.y + (turning ? 0.0F : frame.extent.y * up)},
+        {turning ? SCALAR(cos)(angle) : 1.0F, turning ? SCALAR(sin)(angle) : 0.0F},
+        {way < 0.0F ? -1.0F : 1.0F, rise < 0.0F ? -1.0F : 1.0F},
+        {reach, SCALAR(fmax)(0.5F * (SCALAR(fabs)(rise) - edge.gap.y), 0.5F * edge.least.y)},
+        {turning ? SCALAR(cos)(reach) : 1.0F, turning ? SCALAR(sin)(reach) : 0.0F},
+        middle,
+        turning && whole > narrow ? 0.5F * edge.gap.x : 0.0F,
+        edge.corners,
+        frame.layout
+    };
+    return sector;
+}
+
+MEANING("Radius of the corner nearest a place beside its middle, as far as the sector has room") static inline float chart_sector_rounding(
+    const chart_sector sector, const float beside, const float outward) {
+    const float breadth = sector.layout == chart_layout_round ? sector.middle * sector.extent.x : sector.extent.x;
+    const float room = SCALAR(fmax)(SCALAR(fmin)(breadth, sector.extent.y), 0.0F);
+    const bool after = beside * sector.sides.x > 0.0F;
+    const float low = after ? sector.corners.y : sector.corners.x;
+    const float high = after ? sector.corners.w : sector.corners.z;
+    return SCALAR(fmin)(SCALAR(fmax)(outward * sector.sides.y > 0.0F ? high : low, 0.0F), room);
+}
+
+MEANING("Edge of a sector from a place in its own axes, along its heading and a quarter turn on") static inline chart_contour chart_sector_contour(const chart_sector sector, const packed_float2 at) {
+    const bool turning = sector.layout == chart_layout_round;
+    const float length = turning ? SCALAR(sqrt)(at.x * at.x + at.y * at.y) : 0.0F;
+    const float outward = turning ? length - sector.middle : at.y;
+    const float beside = turning ? at.y : at.x;
+    const float breadth = turning ? sector.middle * sector.extent.x : sector.extent.x;
+    const float radius = chart_sector_rounding(sector, beside, outward);
+    const float side = beside < 0.0F ? -1.0F : 1.0F;
+    const float rise = outward < 0.0F ? -1.0F : 1.0F;
+    const float turned = length > 0.0F ? rise / length : 0.0F;
+    const bool closed = turning && sector.extent.x >= 0.5F * math_tau;
+    const float along = turning ? side * at.y * sector.end.x - at.x * sector.end.y + sector.gap : side * at.x - sector.extent.x;
+    const packed_float2 along_slope = {turning ? -sector.end.y : side, turning ? side * sector.end.x : 0.0F};
+    const packed_float2 outward_slope = {turning ? turned * at.x : 0.0F, turning ? turned * at.y : rise};
+    const float first = closed ? -__FLT_MAX__ : along + radius;
+    const float second = rise * outward - sector.extent.y + radius;
+    const bool rounded = first > 0.0F && second > 0.0F;
+    const float apart = rounded ? SCALAR(sqrt)(first * first + second * second) : SCALAR(fmax)(first, second);
+    const float before = rounded ? first / apart : first > second ? 1.0F : 0.0F;
+    const float after = rounded ? second / apart : 1.0F - before;
+    const packed_float2 slope = {before * along_slope.x + after * outward_slope.x, before * along_slope.y + after * outward_slope.y};
+    const chart_contour contour = {apart - radius, slope, 2.0F * SCALAR(fmin)(breadth, sector.extent.y)};
+    return contour;
+}
+
+MEANING("Edge of a sector from a point of the page") static inline chart_contour chart_sector_edge(const chart_sector sector, const float right, const float down) {
+    const float x = right - sector.center.x;
+    const float y = down - sector.center.y;
+    const packed_float2 at = {sector.heading.x * x + sector.heading.y * y, sector.heading.x * y - sector.heading.y * x};
+    const chart_contour held = chart_sector_contour(sector, at);
+    const packed_float2 slope = held.slope;
+    const chart_contour contour = {held.distance, {sector.heading.x * slope.x - sector.heading.y * slope.y, sector.heading.y * slope.x + sector.heading.x * slope.y}, held.width};
+    return contour;
+}
+
+MEANING("Page from a point to the edge of a bar, below 0 inside. Infinite where the bar covers no page") MEMBER(chart_frame, distance(self:right:down:to:edge:)) static inline float
+chart_interval_distance(const chart_frame frame, const float right, const float down, const chart_interval interval, const chart_edge edge) {
+    const chart_sector sector = chart_sector_over(frame, interval, edge);
+    return sector.extent.x > 0.0F && sector.extent.y > 0.0F ? chart_sector_edge(sector, right, down).distance : INFINITY;
 }
 
 #ifndef __METAL_VERSION__
@@ -197,86 +323,11 @@ struct Page {
     auto ink(const float4 straight) const thread -> float4 { return premultiply(float4(display_encoded(straight.rgb, encoding), straight.a)); }
 };
 
-struct Interval {
-    float2 center;
-    float2 heading;
-    float2 extent;
-    float middle;
-    float4 corners;
-    float2 gap;
-    bool round;
-
-    static auto of(const chart_frame& frame, const chart_interval held, const chart_edge edge) -> Interval {
-        const float2 low(held.low);
-        const float2 high(held.high);
-        const float2 half_gap = 0.5F * float2(edge.gap);
-        const float2 half_least = 0.5F * float2(edge.least);
-        const auto flat = [&] {
-            const float2 from = float2(frame.origin) + float2(frame.extent) * low;
-            const float2 way = float2(frame.extent) * (high - low);
-            return Interval{from + 0.5F * way, metal::select(float2(-1.0F), float2(1.0F), way >= 0.0F), metal::max(0.5F * metal::abs(way) - half_gap, half_least), 0.0F, edge.corners, half_gap, false};
-        };
-        const auto turned = [&] {
-            const float2 radii = metal::mix(float2(frame.extent.x), float2(frame.extent.y), float2(low.y, high.y));
-            const float ring = 0.5F * (radii.x + radii.y);
-            const float turn = 0.5F * metal::abs(frame.sweep * (high.x - low.x));
-            const float narrow = safe_div(half_least.x, ring);
-            const float2 reach(metal::max(turn, narrow), metal::max(0.5F * metal::abs(radii.y - radii.x) - half_gap.y, half_least.y));
-            const float2 toward = bearing(frame.start + 0.5F * frame.sweep * (low.x + high.x));
-            const float4 ordered = frame.sweep * (high.x - low.x) < 0.0F ? float4(edge.corners).yxwz : float4(edge.corners);
-            return Interval{float2(frame.origin), toward, reach, ring, radii.y < radii.x ? ordered.zwxy : ordered, float2(turn > narrow ? half_gap.x : 0.0F, half_gap.y), true};
-        };
-        return frame.layout == chart_layout_round ? turned() : flat();
-    }
-
-    auto local(const float2 point) const thread -> float2 {
-        const float2 offset = point - center;
-        return round ? float2(metal::dot(offset, heading), wedge(heading, offset)) : offset * heading;
-    }
-
-    auto page(const float2 at) const thread -> float2 { return center + (round ? rotation(heading) * at : at * heading); }
-
-    auto bounds(const float2 side, const float margin) const thread -> float2 {
-        const auto sector = [&] {
-            const float outer = middle + extent.y;
-            const float2 edge = bearing(metal::min(extent.x, M_PI_F));
-            const bool past = extent.x > M_PI_2_F;
-            const float2 low(past ? outer * edge.x : metal::max(middle - extent.y, 0.0F) * edge.x, -outer * (past ? 1.0F : edge.y));
-            return metal::mix(low - margin, float2(outer, -low.y) + margin, side);
-        };
-        return page(round ? sector() : (2.0F * side - 1.0F) * (extent + margin));
-    }
-
-    auto rounding(const float2 at) const thread -> float {
-        const float2 half_size = round ? float2(middle * extent.x, extent.y) : extent;
-        const float2 side = round ? float2(at.y, metal::length(at) - middle) : at;
-        return corner_extent(half_size, corners[uint(side.x > 0.0F) + 2U * uint(side.y > 0.0F)]);
-    }
-
-    auto contour(const float2 at) const thread -> Shape_contour {
-        const float radius = rounding(at);
-        const auto ring = [reach = extent.y, inner = middle](const auto x, const auto y) {
-            const auto outward = length(x, y) - inner;
-            return Shape_sample{abs(outward) - reach, 2.0F * reach, primal(outward) < 0.0F ? 2.0F * (inner - reach) : INFINITY};
-        };
-        const auto sector = [reach = extent.y, inner = middle, radius, open = gap.x + radius, edge = bearing(extent.x), width = 2.0F * metal::min(extent.y, middle * extent.x)](
-                                const auto x, const auto y) {
-            const auto along = abs(y) * edge.x - x * edge.y + open;
-            const auto beyond = abs(length(x, y) - inner) - (reach - radius);
-            return Shape_sample{corner_distance(along, beyond) - radius, width};
-        };
-        return !round ? Shape_contour::of(rounded_box(extent, radius), at) : extent.x < M_PI_F ? Shape_contour::of(sector, at) : Shape_contour::of(ring, at);
-    }
-
-    auto coverage(const float2 at, const metal::float2x2 step) const thread -> float {
-        const float radius = rounding(at);
-        return round ? contour(at).turned(metal::transpose(step)).area() : shape_coverage(rounded_box(extent, radius), at, Shape_bounds::box(extent, radius), step);
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto shares_at(const chart_frame frame, const float2 point) -> float2 { return float2(chart_frame_shares(frame, point.x, point.y)); }
+
+static inline auto coordinates(const chart_frame frame, const float2 values) -> float2 { return float2(chart_value_share(frame.across, values.x), chart_value_share(frame.up, values.y)); }
 
 static inline auto shares_beside(const chart_frame frame, const float2 shares, const float2 point) -> float2 {
     const float whole = math_tau / metal::abs(frame.sweep);
@@ -284,87 +335,129 @@ static inline auto shares_beside(const chart_frame frame, const float2 shares, c
     return frame.layout == chart_layout_round ? float2(beside.x - whole * metal::rint((beside.x - shares.x) / whole), beside.y) : beside;
 }
 
+// --- [CONTOURS]
+
+template <typename Contour>
+static inline auto contoured(const Contour contour) {
+    return [=](const auto x, const auto y) {
+        const chart_contour held = contour(packed_float2(primal(x), primal(y)));
+        return Shape_sample{chained(Dual<2>(held.distance, float2(held.slope)), x, y), held.width};
+    };
+}
+
+static inline auto sector_bounds(const chart_sector sector, const float2 side, const float margin) -> float2 {
+    const auto around = [&] {
+        const float outer = sector.middle + sector.extent.y;
+        const float2 end = sector.extent.x < M_PI_F ? float2(sector.end) : float2(-1.0F, 0.0F);
+        const bool past = sector.extent.x > M_PI_2_F;
+        const float2 low(past ? outer * end.x : metal::max(sector.middle - sector.extent.y, 0.0F) * end.x, -outer * (past ? 1.0F : end.y));
+        return metal::mix(low - margin, float2(outer, -low.y) + margin, side);
+    };
+    return float2(sector.center) + rotation(float2(sector.heading)) * (sector.layout == chart_layout_round ? around() : (2.0F * side - 1.0F) * (float2(sector.extent) + margin));
+}
+
+static inline auto sector_contour(const chart_sector sector, const float2 point) -> Shape_contour {
+    const chart_contour held = chart_sector_edge(sector, point.x, point.y);
+    const bool opening = sector.layout == chart_layout_round && sector.extent.x >= M_PI_F && metal::distance(point, float2(sector.center)) < sector.middle;
+    return {held.distance, float2(held.slope), held.width, opening ? 2.0F * (sector.middle - sector.extent.y) : INFINITY};
+}
+
+static inline auto sector_coverage(const chart_sector sector, const float2 point, const metal::float2x2 step) -> float {
+    const auto boxed = [&] {
+        const float2 at = point - float2(sector.center);
+        const auto figure = contoured([&](const packed_float2 place) { return chart_sector_contour(sector, place); });
+        return shape_coverage(figure, at, Shape_bounds::box(float2(sector.extent), chart_sector_rounding(sector, at.x, at.y)), step);
+    };
+    return sector.layout == chart_layout_round ? sector_contour(sector, point).turned(metal::transpose(step)).area() : boxed();
+}
+
 // --- [NUMBERS]
 
-template <typename Integer>
-static inline auto difference(const Integer number, const float2 origin) -> float {
+static inline auto two_sum(const float first, const float second) -> float2 {
 #pragma METAL fp math_mode(safe)
-    const float coarse = (float(number) - origin.x) - origin.y;
-    const auto nearby = [&] {
-        const float2 whole = metal::trunc(origin);
-        const float2 fraction = origin - whole;
-        const auto bits = [](const float value) {
-            const float magnitude = metal::abs(value);
-            const ulong residue = ulong(magnitude < 0x1p64F ? magnitude : metal::fmod(magnitude, 0x1p64F));
-            return value < 0.0F ? 0UL - residue : residue;
-        };
-        const long offset = as_type<long>(ulong(number) - bits(whole.x) - bits(whole.y));
-        return (float(offset) - fraction.x) - fraction.y;
-    };
-    return metal::any(origin != 0.0F) && metal::abs(coarse) < 0x1p62F ? nearby() : coarse;
+#pragma METAL fp contract(off)
+    const float sum = first + second;
+    const float added = sum - first;
+    return float2(sum, (first - (sum - added)) + (second - added));
 }
 
-static inline auto difference(const float number, const float2 origin) -> float {
+MEANING("Sum of three parts, largest first, less the two of an origin, rounded once") static inline auto difference(const float3 parts, const float2 origin) -> float {
 #pragma METAL fp math_mode(safe)
-    return (number - origin.x) - origin.y;
+#pragma METAL fp contract(off)
+    const float2 first = two_sum(parts.x, -origin.x);
+    const float2 second = two_sum(first.x, parts.y);
+    const float2 third = two_sum(second.x, -origin.y);
+    return third.x + ((first.y + second.y) + (third.y + parts.z));
 }
 
-static inline auto double_difference(const ulong bits, const float2 origin) -> float {
-#pragma METAL fp math_mode(safe)
-    constexpr ulong fraction = 52UL;
-    constexpr ulong lower = 29UL;
-    constexpr ulong implied = 1UL << fraction;
+MEANING("Whole number times a power of 2, as three floats that hold all its bits") static inline auto whole_parts(const ulong magnitude, const float side, const int exponent = 0) -> float3 {
+    constexpr uint width = 21U;
+    constexpr ulong lower = (1UL << width) - 1UL;
+    const float3 parts(float(magnitude >> (2U * width)), float((magnitude >> width) & lower), float(magnitude & lower));
+    return side * metal::ldexp(parts, exponent + int3(2 * int(width), int(width), 0));
+}
+
+static inline auto whole_parts(const long number) -> float3 { return whole_parts(number < 0L ? 0UL - ulong(number) : ulong(number), number < 0L ? -1.0F : 1.0F); }
+
+static inline auto double_parts(const uint low, const uint high) -> float3 {
+    constexpr uint fraction = 20U;
+    constexpr uint implied = 1U << fraction;
     constexpr int bias = 1023;
-    const int exponent = int((bits >> fraction) & 0x7FFUL) - bias;
-    const ulong digits = (bits & (implied - 1UL)) | implied;
-    const float side = (bits >> 63UL) != 0UL ? -1.0F : 1.0F;
-    const float high = metal::ldexp(float(digits >> lower), exponent - int(fraction - lower));
-    const float low = metal::ldexp(float(digits & ((1UL << lower) - 1UL)), exponent - int(fraction));
-    const float number = (side * high - origin.x) + (side * low - origin.y);
-    return exponent == -bias ? -origin.x - origin.y : exponent <= bias ? number : digits == implied ? side * INFINITY : NAN;
+    const int exponent = int((high >> fraction) & 0x7FFU) - bias;
+    const ulong digits = (ulong((high & (implied - 1U)) | implied) << 32U) | low;
+    return exponent == -bias ? float3(0.0F) : exponent > bias ? float3(NAN) : whole_parts(digits, (high >> 31U) != 0U ? -1.0F : 1.0F, exponent - int(fraction) - 32);
 }
 
 // --- [ROWS]
 
-static inline auto column_value(const chart_column column, const uint row) -> float {
-    const uint before_end = column.capacity - column.first;
-    const uint at = column.capacity == 0U || row < before_end ? column.first + row : row - before_end;
-    const float2 origin(column.origin);
-    const auto read = [&]() -> float {
-        const auto place = [&] { return column.values + size_t(at) * column.stride; };
+MEANING("Number of a row as three parts, 0 in a constant column, not a number where it is missing") static inline auto column_parts(const chart_column column, const uint row) -> float3 {
+    const uint ahead = column.capacity - column.first;
+    const bool ring = column.capacity > 0U;
+    const bool wraps = ring && row >= ahead;
+    const uint at = wraps ? row - ahead : column.first + row;
+    const bool held = (column.count == 0U || row < column.count) && (ring ? column.first < column.capacity && row < column.capacity : at >= row);
+    const device uchar* const bytes = column.values + size_t(at) * column.stride;
+    const auto half_word = [&] { return as_type<ushort>(uchar2(bytes[0], bytes[1])); };
+    const auto word = [&](const uint first) { return as_type<uint>(uchar4(bytes[first], bytes[first + 1U], bytes[first + 2U], bytes[first + 3U])); };
+    const auto loaded = [&]() -> float3 {
         switch (column.scalar) {
         case chart_scalar_constant:
-            return column.number;
+            return float3(0.0F);
         case chart_scalar_row:
-            return difference(long(row), origin);
+            return whole_parts(long(row));
         case chart_scalar_float16:
-            return difference(float(*reinterpret_cast<const device half*>(place())), origin);
+            return float3(float(as_type<half>(half_word())), 0.0F, 0.0F);
         case chart_scalar_float32:
-            return difference(*reinterpret_cast<const device float*>(place()), origin);
+            return float3(as_type<float>(word(0U)), 0.0F, 0.0F);
         case chart_scalar_float64:
-            return double_difference(*reinterpret_cast<const device ulong*>(place()), origin);
+            return double_parts(word(0U), word(4U));
         case chart_scalar_int8:
-            return difference(long(*reinterpret_cast<const device char*>(place())), origin);
+            return whole_parts(long(as_type<char>(bytes[0])));
         case chart_scalar_int16:
-            return difference(long(*reinterpret_cast<const device short*>(place())), origin);
+            return whole_parts(long(as_type<short>(half_word())));
         case chart_scalar_int32:
-            return difference(long(*reinterpret_cast<const device int*>(place())), origin);
+            return whole_parts(long(as_type<int>(word(0U))));
         case chart_scalar_int64:
-            return difference(*reinterpret_cast<const device long*>(place()), origin);
+            return whole_parts(as_type<long>(uint2(word(0U), word(4U))));
         case chart_scalar_uint8:
-            return difference(long(*place()), origin);
+            return whole_parts(long(bytes[0]));
         case chart_scalar_uint16:
-            return difference(long(*reinterpret_cast<const device ushort*>(place())), origin);
+            return whole_parts(long(half_word()));
         case chart_scalar_uint32:
-            return difference(long(*reinterpret_cast<const device uint*>(place())), origin);
+            return whole_parts(long(word(0U)));
         case chart_scalar_uint64:
-            return difference(*reinterpret_cast<const device ulong*>(place()), origin);
+            return whole_parts(as_type<ulong>(uint2(word(0U), word(4U))), 1.0F);
         }
     };
-    const bool stated = column.count == 0U || row < column.count;
-    const auto held = [&] { return column.scalar <= chart_scalar_row || column.present == nullptr || ((column.present[at >> 3U] >> (at & 7U)) & 1U) != 0U; };
-    return stated && held() ? read() : NAN;
+    return held && (column.present == nullptr || ((column.present[at >> 3U] >> (at & 7U)) & 1U) != 0U) ? loaded() : float3(NAN);
 }
+
+MEANING("Number a constant column states for each of its rows, or that of the parts less its origin") static inline auto column_value(const chart_column column, const float3 parts) -> float {
+#pragma METAL fp math_mode(safe)
+    return column.scalar == chart_scalar_constant ? column.number + parts.x : difference(parts, float2(column.origin));
+}
+
+static inline auto column_value(const chart_column column, const uint row) -> float { return column_value(column, column_parts(column, row)); }
 
 static inline auto channel_colors(const chart_channel channel, const device field_knot* const knots) -> Value_colors {
     return {channel.scale, channel.ranks, {{knots + channel.first, channel.knots, 0U}, channel.blend, field_measure_value}};

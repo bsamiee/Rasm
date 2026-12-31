@@ -8,14 +8,22 @@ public import Testing
 public struct TemporaryFolder: CaseResource {
     public let url: URL
 
-    public var path: FilePath { url.filePath }
+    public var path: FilePath { FilePath(url.path(percentEncoded: false)) }
 
     package static func waitForFile(at url: URL) async throws {
-        let directory = try FileDescriptor.open(url.deletingLastPathComponent().filePath, .readOnly, options: [.directory, .closeOnExec])
+        let directory = try FileDescriptor.open(url.deletingLastPathComponent().localPath, .readOnly, options: [.directory, .closeOnExec])
         let watch = OwnedFileDescriptor(directory).watch(.written)
         defer { await watch.end() }
-        _ = try await watch.changes.first { _ in try url.contents() != nil }
+        try await waitForFile(at: url, changes: watch.changes)
+    }
+
+    static func waitForFile(at url: URL, changes: sending some AsyncSequence) async throws {
+        let found = try await changes.first { _ in try url.contents() != nil }
         try Task.checkCancellation()
+        switch found {
+        case .some: ()
+        case nil: throw Errno.noSuchFileOrDirectory
+        }
     }
 
     public static func provide(_ parent: URL, to body: @Sendable (Self) async throws -> Void) async throws {

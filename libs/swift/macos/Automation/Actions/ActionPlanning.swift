@@ -12,33 +12,63 @@ internal import Foundation
 internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
+internal import Pointer
 internal import Processes
 internal import Search
 internal import Synchronization
-internal import System
 internal import WindowServer
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let planRequest = ElementSnapshotRequest(
+    attributes: contentProtectionAttributes.elements + [
+        .role, .position, .size, .activationPoint, .window, .enabled, .chromeAXNodeId, .domIdentifier, .editableAncestor, .hasPopup, .value, .selected, .valueIncrement, .allowedValues,
+        .menuItemMarkChar, .children
+    ], details: [.actions, .settableValue, .window], retryingOmissions: true)
+private let windowChromeSubroles: Set<NSAccessibility.Subrole> = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton]
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension ActionStep {
-    struct Planner: Sendable {
-        private static let windowChromeSubroles: Set<NSAccessibility.Subrole> = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton]
+    enum ExecutionPlan: Sendable {
+        case proven(StepOutcome.Proof, route: InputRoute? = .accessibility)
+        case answered(ReadBack)
+        case uncertain(ReadBack)
+        case pressing(element: Element, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation)
+        case posting(window: CGWindowID, inputs: [Input<Sample>], readBack: ReadBack)
+        case opening(action: NSAccessibility.Action, remaining: Int)
+    }
 
-        let step: ActionStep
+    struct PlannedStep: Editable, Sendable {
+        var window: CGWindowID?
+        var plan: ExecutionPlan
+        var tried: [StepOutcome.Attempt] = []
+        var observationFailure: AutomationError?
+        var focus: (element: Element, selection: Selection?)?
+        var needsPromotion = false
+        var owned: [Element] = []
+        var frame: CGRect?
+        var restored: AutomationError?
+    }
+}
+
+extension ActionStep {
+    struct Planner<Timing: Clock<Duration>>: Sendable {
+        let execution: Execution<Timing>
         let read: ElementSnapshot<Element>
         let content: ElementSnapshot<Element>?
         let attribute: NSAccessibility.Attribute
-        let session: ApplicationSession
-        let windowRecords: IdentifiedArrayOf<WindowRecord>
         let presented: Bool
-        let policy: ActionPolicy
         let sample: ActionStep.Sample?
         let located: CGWindowID?
         let foreignWindow: Bool
+        let menuBudget: Int
 
         var element: Element { read.id }
-        var routes: ArraySlice<InputRoute.Kind> { InputRoute.Kind.allowed(from: step.from, through: policy.through) }
-        var accessible: Bool { routes.contains(.accessibility) }
+        var step: ActionStep { execution.step }
+        var session: ApplicationSession { execution.session }
+        var policy: ActionPolicy { execution.policy }
+        var accessible: Bool { execution.isAccessible }
         var emptyAllowsNewline: Bool { read.role == .textArea || asyncValueWrite }
         var asyncValueWrite: Bool { read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil || element.owner != nil }
         var nonAtomicEditable: Bool { read.values[.chromeAXNodeId] != nil && read.values[.editableAncestor] != nil && (!read.children.isEmpty || (read.role != .textField && read.role != .textArea)) }
@@ -53,7 +83,7 @@ extension ActionStep {
 
         private var receiving: (host: CGWindowID, drawing: CGWindowID) {
             get async throws(AutomationError) {
-                let windows = try await AutomationError.catching { try await element.inputWindows(using: windowRecords) }
+                let windows = try await AutomationError.catching { try await element.inputWindows(using: execution.records) }
                 return switch windows.receiver ?? located {
                 case let drawing?: (windows.host ?? located ?? drawing, drawing)
                 case nil: throw .absent
@@ -62,33 +92,24 @@ extension ActionStep {
         }
 
         private func requireInput(after tried: [StepOutcome.Attempt]) throws(AutomationError) {
-            switch routes.contains(.window) || routes.contains(.focused) {
-            case true: ()
-            case false: throw .undelivered(routes: tried)
-            }
+            try AutomationError.require(execution.routes.contains { route in route != .accessibility }, .undelivered(routes: tried))
         }
 
         private func clickInput() async throws(AutomationError) -> Input<Sample> {
-            let revealed: Sample? =
-                switch (sample, accessible) {
-                case (let sample?, _): sample
-                case (nil, false): throw .undelivered(routes: [])
-                case (nil, true):
-                    try await AutomationError.catching {
-                        try await element.access(priority: .high, call: .action) { target throws(AccessibilityError) -> Sample? in
-                            switch try target.actions().contains(.scrollToVisibleAction) {
-                            case false: return nil
-                            case true:
-                                do throws(AccessibilityError) { try target.perform(.scrollToVisibleAction) } catch where error.isAbsent { return nil }
-                                let values = try target.attributes([.activationPoint, .position, .size]).answered().values
-                                return Sample.aimed(within: values.frame, at: values[.activationPoint]?.point)
-                            }
-                        }
-                    }
+            try AutomationError.require(sample != nil || accessible, .undelivered(routes: []))
+            let shown = try await sample == nil ? revealedSample() : sample
+            return Input(.button(.left), along: [try AutomationError.require(shown, or: .absent)])
+        }
+
+        private func revealedSample() async throws(AutomationError) -> Sample? {
+            try await AutomationError.catching {
+                try await element.access(priority: .high, call: .action) { target throws(AccessibilityError) -> Sample? in
+                    let isOffered = try target.actions().contains(.scrollToVisibleAction)
+                    let answer = try isOffered ? target.performAction(.scrollToVisibleAction) : .actionUnsupported
+                    try (answer.isAbsent ? .success : answer).check(call: .action)
+                    let values = try answer.isAbsent ? [:] : target.attributes([.activationPoint, .position, .size]).answered().values
+                    return Sample.aimed(within: values.frame, at: values[.activationPoint]?.point)
                 }
-            return switch revealed {
-            case let sample?: Input(.button(.left), along: [sample])
-            case nil: throw .absent
             }
         }
 
@@ -103,17 +124,17 @@ extension ActionStep {
             let windows = try await receiving
             switch read.role {
             case .window? where selection == nil:
-                let current = try await AutomationError.catching { try await session.applicationRoot.keyboardWindow(windows.host, among: windowRecords, by: session.instance.process.pid) }
+                let current = try await AutomationError.catching { try await session.applicationRoot.keyboardWindow(windows.host, among: execution.records, by: execution.process) }
                 let input = ExecutionPlan.posting(window: current?.drawing ?? windows.drawing, inputs: typed, readBack: readBack)
                 return PlannedStep(window: windows.host, plan: input, tried: tried, needsPromotion: current?.drawing == nil)
             default: break
             }
-            let focused = try await element.acceptsKeyboardFocus(within: session.policy.lineageLimit)
+            let focused = try await element.acceptsKeyboardFocus(within: session.policy.limits.lineage)
             let inputs: [Input<Sample>] =
                 switch (typed.first?.pacing.edge, focused, accessible) {
                 case _ where selection != nil: typed
                 case (.up, _, _), (_, true, _): typed
-                case (_, false, true) where try await element.requestKeyboardFocus(within: session.policy.lineageLimit): typed
+                case (_, false, true) where try await element.requestKeyboardFocus(within: session.policy.limits.lineage): typed
                 default: [try await clickInput()] + typed
                 }
             let plan = ExecutionPlan.posting(window: windows.drawing, inputs: inputs, readBack: readBack)
@@ -123,30 +144,8 @@ extension ActionStep {
         // --- [PRESSES]
 
         func press(_ action: NSAccessibility.Action) async throws(AutomationError) -> PlannedStep {
-            let children: [Element] =
-                switch (action, accessible, presented) {
-                case (.press, true, false) where !read.actions.contains(.press):
-                    try AutomationError.catching {
-                        _ = try read.metadata.actions.required(or: .missing).observedValue
-                        let index = try read.observations.firstIndex { $0.name == .children }.required(or: .missing)
-                        switch (read.role, read.referenceFailures[index]?.first) {
-                        case (.row, _): return []
-                        case (_, let failure?): throw failure
-                        default:
-                            let value = try read.observations[index].observation.value(process: element.process?.pid)
-                            return try value?.list.required().map { slot throws(AccessibilityError) in try slot.element.required() } ?? []
-                        }
-                    }
-                default: []
-                }
-            let pressable = try await children.concurrentMap { child async throws(AutomationError) -> Element? in
-                let answer = await Result { () async throws(AccessibilityError) in try await child.supports(.press) }
-                let supported: Bool? = try AutomationError.catching { try answer.observedValue }
-                return switch supported {
-                case true?: child
-                default: nil
-                }
-            }.compactMap(\.self)
+            let isDelegating = action == .press && accessible && !presented && !read.actions.contains(.press)
+            let pressable = try await isDelegating ? pressableChildren() : []
             switch (action, accessible, pressable.count) {
             case _ where presented: return planned(.proven(.change))
             case (_, _, 1): return try await delegated(to: pressable[0])
@@ -161,10 +160,10 @@ extension ActionStep {
                     default: return NSAccessibility.Role.unknown.rawValue
                     }
                 }
-                throw .unmatched(SearchError(subject: "item", query: nil, candidates: names))
+                throw .unmatched(SearchError(subject: "item", reason: .ambiguous, candidates: names))
             case (.press, _, _) where foreignWindow && read.role != .menuBarItem: return try await click()
-            case (.showMenu, true, _): return planned(.opening(action: action))
-            case (.press, true, _) where read.actions.contains(.press) && read.opensPopup: return planned(.opening(action: action))
+            case (.showMenu, true, _): return planned(.opening(action: action, remaining: menuBudget))
+            case (.press, true, _) where read.actions.contains(.press) && read.opensPopup: return planned(.opening(action: action, remaining: menuBudget))
             case (.press, true, _) where read.role == .row && !read.actions.contains(.press): return try await selectRow()
             case (.press, false, _): return try await click()
             case (_, true, _): return try await perform(action)
@@ -172,10 +171,21 @@ extension ActionStep {
             }
         }
 
+        private func pressableChildren() async throws(AutomationError) -> [Element] {
+            let children = try AutomationError.catching {
+                _ = try read.metadata.actions.required(or: .missing).observedValue
+                return try read.role == .row ? [] : Result { () throws(AccessibilityError) in try read.value(\.children) }.observedValue ?? []
+            }
+            let answers = await element.client.snapshots(children.map { ($0, ElementSnapshotRequest(attributes: [], details: .actions)) })
+            return try AutomationError.catching {
+                try zip(children, answers).filter { _, answer in try answer.get().metadata.actions.required(or: .missing).observedValue?.contains(.press) == true }.map(\.0)
+            }
+        }
+
         func delegated(to child: Element) async throws(AutomationError) -> PlannedStep {
-            let inner = try await ActionStep(.press(.press), on: step.target, from: step.from).plan(on: child, in: session, among: windowRecords, presented: presented, policy: policy)
+            let inner = try await execution.pressing(step.target).plan(on: child, presented: presented, menuBudget: menuBudget)
             switch inner.plan {
-            case .opening(let opening):
+            case .opening(let opening, _):
                 do throws(AutomationError) {
                     try await session.press(child, action: opening)
                     return PlannedStep(window: inner.window ?? located, plan: .answered(.change))
@@ -185,12 +195,12 @@ extension ActionStep {
         }
 
         private func selectRow(_ selected: Bool? = nil) async throws(AutomationError) -> PlannedStep {
-            try step.requireAccessibility(through: policy)
-            let owner: Attribute<[Element], ReadWrite<[Element]>>.Binding? = try await element.nearest(within: session.policy.lineageLimit) { ancestor async throws(AccessibilityError) in
-                switch try await ancestor.selectedRows.writable() {
-                case true: ancestor.selectedRows
-                case false where try await ancestor.selectedChildren.writable(): ancestor.selectedChildren
-                case false: nil
+            try execution.requireAccessibility()
+            let owner: Attribute<[Element], ReadWrite<[Element]>>.Binding? = try await AutomationError.catching {
+                try await element.firstAncestor(reading: .init(attributes: [], checkingSettable: [.selectedRows, .selectedChildren]), budget: session.policy.limits.lineage) {
+                    ancestor async throws(AccessibilityError) in
+                    let (metadata, target) = (ancestor.metadata, ancestor.id)
+                    return try metadata.isWritable(.selectedRows) ? target.selectedRows : metadata.isWritable(.selectedChildren) ? target.selectedChildren : nil
                 }
             }
             return switch (owner, selected) {
@@ -201,20 +211,19 @@ extension ActionStep {
         }
 
         private func selectRow(using owner: Attribute<[Element], ReadWrite<[Element]>>.Binding, selected: Bool?) async throws(AutomationError) -> PlannedStep {
-            let target = element
-            let name = owner.attribute.name
+            let (target, name) = (element, owner.attribute.name)
+            let peer = { @Sendable (member: Element) throws(AccessibilityError) in try member.handle(in: owner.element.client, relativeTo: owner.element) }
             let expected = Mutex<Set<AXElementHandle>?>(nil)
             let attempts: [StepOutcome.Attempt]
             do throws(AccessibilityError) {
                 let proof = try await owner.element.access(priority: .high, call: .action) { raw throws(AccessibilityError) -> StepOutcome.Proof in
-                    _ = try target.receiver()
-                    let row = AXElementHandle(target.element)
+                    let row = try peer(target)
                     let members: [AXElementHandle]
                     switch selected {
                     case nil: members = [row]
                     case let selected?:
-                        let value = try raw.observation(of: name).requiredValue(process: raw.process)
-                        let held = try value.list.required().map { member throws(AccessibilityError) in try member.element.required() }
+                        let value = try raw.observation(of: name).requiredValue()
+                        let held = try value.list.required().map { member throws(AccessibilityError) in try peer(owner.element.client.element(member.element.required().element)) }
                         switch (selected, held.contains(row)) {
                         case (true, false): members = held + [row]
                         case (false, true): members = held.filter { $0 != row }
@@ -233,17 +242,10 @@ extension ActionStep {
                 return try await click(after: [.accessibility(AutomationError(error))])
             } catch { throw AutomationError(error) }
             do throws(AccessibilityError) {
-                let held = try await owner()
-                let matches =
-                    switch (selected, expected.withLock(\.self)) {
-                    case (nil, _): held.contains(target)
-                    case (.some, let members?): Set(held.map { AXElementHandle($0.element) }) == members
-                    case (.some, nil): false
-                    }
-                return switch matches {
-                case true: planned(.proven(.value), attempts)
-                case false: planned(.proven(.unanswered), attempts, observationFailure: .readBack(nil))
-                }
+                let held = Set(try await owner().map(peer))
+                let row = try peer(target)
+                let isSettled = expected.withLock(\.self).map { $0 == held } ?? (selected == nil && held.contains(row))
+                return isSettled ? planned(.proven(.value), attempts) : planned(.proven(.unanswered), attempts, observationFailure: .readBack(nil))
             } catch { return planned(.proven(.unanswered), attempts, observationFailure: AutomationError(error)) }
         }
 
@@ -251,7 +253,7 @@ extension ActionStep {
             let expectation = PressExpectation(
                 beforeMark: content?.observations.first { $0.name == .menuItemMarkChar && read.role == .menuItem }?.observation, beforeValue: content?.values[.value]?.scalar)
             switch action {
-            case .press where read.actions.contains(.press) && (read.role == .menuItem || read.subrole.map(Self.windowChromeSubroles.contains) == true):
+            case .press where read.actions.contains(.press) && (read.role == .menuItem || read.subrole.map(windowChromeSubroles.contains) == true):
                 return planned(.pressing(element: element, action: action, readBack: nil, expectation: expectation))
             default:
                 do throws(AutomationError) { try await session.press(element, action: action) } catch where error[case: \.accessibility]?.code == .actionUnsupported && action == .press {
@@ -260,22 +262,21 @@ extension ActionStep {
                     return planned(.uncertain(.change))
                 }
                 do throws(AccessibilityError) {
-                    return switch try await expectation.changed(by: action, on: element) {
-                    case true: planned(.proven(.value))
-                    case false: planned(.proven(.accepted))
-                    }
+                    return planned(.proven(try await expectation.changed(by: action, on: element) ? .value : .accepted))
                 } catch { return planned(.proven(.accepted), observationFailure: AutomationError(error)) }
             }
         }
 
         private func pressAncestor(after refusal: AutomationError) async throws(AutomationError) -> PlannedStep {
-            let ancestor = try await element.nearest(within: session.policy.lineageLimit) { parent async throws(AccessibilityError) -> Element?? in
-                switch try await parent.role() {
-                case .window, .application, .webAreaRole: .some(nil)
-                case _ where try await parent.supports(.press): .some(parent)
-                default: nil
-                }
-            }.flatMap(\.self)
+            let ancestor = try await AutomationError.catching {
+                try await element.firstAncestor(reading: .init(attributes: [.role]), budget: session.policy.limits.lineage) { parent async throws(AccessibilityError) -> Element?? in
+                    switch try parent.value(\.role) {
+                    case .window, .application, .webAreaRole: .some(nil)
+                    case _ where try await parent.id.supports(.press): .some(parent.id)
+                    default: nil
+                    }
+                }.flatMap(\.self)
+            }
             let tried: [StepOutcome.Attempt] = [.accessibility(refusal)]
             switch ancestor {
             case let target?: return try await acknowledged(.press, on: target, after: tried)
@@ -303,11 +304,10 @@ extension ActionStep {
                     return label == requested.rawValue
                 }
             }
-            return switch (matching.count, matching.first) {
-            case (1, .raise?): throw .invalidStep(field: .action, rules: [.disallowedAction(.raise)])
-            case (1, let action?): try await acknowledged(action, on: element, after: [.accessibility(refusal)])
-            case (0, _): throw .unmatched(SearchError(subject: "action", reason: .missing, query: requested.rawValue, candidates: actions.map(\.rawValue)))
-            case (_, _): throw .unmatched(SearchError(subject: "action", reason: .ambiguous, query: requested.rawValue, candidates: matching.map(\.rawValue)))
+            return switch SearchError.single(matching, subject: "action", query: requested.rawValue, candidates: actions.map(\.rawValue), named: \.rawValue) {
+            case .failure(let error): throw .unmatched(error)
+            case .success(.raise): throw .invalidStep(field: .action, rules: [.disallowedAction(.raise)])
+            case .success(let action): try await acknowledged(action, on: element, after: [.accessibility(refusal)])
             }
         }
 
@@ -333,29 +333,11 @@ extension ActionStep {
             case _ where attribute == .selected: throw .invalidValue(target)
             default: item = target.text
             }
-            let settable =
-                switch accessible && !(nonAtomicEditable && item != nil) {
-                case true:
-                    try await AutomationError.catching {
-                        switch (attribute, read.metadata.settable) {
-                        case (.value, .success(let writable)?): return writable
-                        case (.value, .failure(let error)?) where error.unsupportedWrite: return false
-                        case (.value, .failure(let error)?): throw error
-                        default: return try await element.attribute(attribute).writable()
-                        }
-                    }
-                case false: false
-                }
-            let stepping: Double? =
-                switch accessible {
-                case true where read.actions.contains(.increment) && read.actions.contains(.decrement): value.number
-                default: nil
-                }
-            let menus: [Element] =
-                switch (accessible, settable, content, item) {
-                case (true, false, .some, .some): try await element.menus(maxDepth: policy.menuDepth, budget: session.policy.walkBudget)
-                default: []
-                }
+            let isTyped = nonAtomicEditable && item != nil
+            let settable = try await accessible && !isTyped ? isWritable() : false
+            let stepping = accessible && read.actions.contains(.increment) && read.actions.contains(.decrement) ? value.number : nil
+            let isListing = accessible && !settable && content != nil && item != nil
+            let listing = try await isListing ? element.menus(maxDepth: policy.menuDepth, budget: menuBudget) : (menus: [], remaining: menuBudget)
             let opening: NSAccessibility.Action? =
                 switch read.role {
                 case _ where read.actions.contains(.showMenu): .showMenu
@@ -364,9 +346,15 @@ extension ActionStep {
                 }
             return switch (item, stepping) {
             case _ where settable: try await write(value, requested: target, stepping: stepping)
-            case (let item?, _) where accessible && content != nil && (!menus.isEmpty || opening != nil): try await choose(item, listing: menus, opening: opening)
+            case (let item?, _) where accessible && content != nil && (!listing.menus.isEmpty || opening != nil): try await choose(item, listing: listing, opening: opening)
             case (_, let goal?): try await approach(goal)
             case (_, nil): try await entered(value, as: target, after: [])
+            }
+        }
+
+        private func isWritable() async throws(AutomationError) -> Bool {
+            try await AutomationError.catching {
+                try await attribute == .value && read.metadata.settable != nil ? read.metadata.isWritable(.value) : element.attribute(attribute).writable()
             }
         }
 
@@ -406,14 +394,11 @@ extension ActionStep {
                 let current: AttributeScalar? =
                     switch (nonAtomicEditable, content, shown) {
                     case (true, .some, nil), (true, .some, .text("")):
-                        try await AutomationError.catching { try await element.access { raw throws(AccessibilityError) in try raw.textViaMarkers() } }.map(AttributeScalar.text) ?? shown
+                        try await AutomationError.catching { try await element.access { raw throws(AccessibilityError) in try raw.markerText() } }.map(AttributeScalar.text) ?? shown
                     default: shown
                     }
-                let selectAll: Input<Sample>? =
-                    switch current {
-                    case let current? where current.states(.text(""), emptyAllowsNewline: emptyAllowsNewline): nil
-                    default: Input(.key(.character("a")), modifiers: [.command])
-                    }
+                let isBlank = current.states(.text(""), emptyAllowsNewline: emptyAllowsNewline)
+                let selectAll: Input<Sample>? = isBlank ? nil : Input(.key(.character("a")), modifiers: [.command])
                 let commit: Input<Sample>? =
                     switch (read.role, read.values[.chromeAXNodeId], read.values[.domIdentifier]) {
                     case (.textArea, _, _), (_, .some, _), (_, _, .some): nil
@@ -427,116 +412,116 @@ extension ActionStep {
 
         // --- [MENUS]
 
-        func choose(_ item: String, listing menus: [Element], opening action: NSAccessibility.Action?) async throws(AutomationError) -> PlannedStep {
-            let listed = try await menus.items()
-            let revealed: [Element]?
-            switch (listed.isEmpty && !presented, action) {
-            case (true, let opening?) where opening == .showMenu || read.opensPopup: return planned(.opening(action: opening))
-            case (true, let opening?):
+        private func choose(
+            _ item: String, listing listed: (menus: [Element], remaining: Int), opening action: NSAccessibility.Action?
+        ) async throws(AutomationError) -> PlannedStep {
+            let visible = try await listed.menus.items(remaining: listed.remaining)
+            let opener = visible.entries.isEmpty && !presented ? action : nil
+            try AutomationError.require(opener == nil || visible.remaining > 0, AutomationError(AccessibilityError.incomplete(.nodes)))
+            switch opener {
+            case let opening? where opening == .showMenu || read.opensPopup: return planned(.opening(action: opening, remaining: visible.remaining))
+            case let opening?:
                 try await session.press(element, action: opening)
-                revealed = try await element.menus(maxDepth: policy.menuDepth, budget: session.policy.walkBudget)
-            default: revealed = nil
+                var owned = [element]
+                do throws(AutomationError) {
+                    let revealed = try await element.menus(maxDepth: policy.menuDepth, budget: visible.remaining)
+                    owned = revealed.menus.isEmpty ? owned : revealed.menus
+                    return try await select(item, among: revealed.menus.items(remaining: revealed.remaining)).with { planned in
+                        switch planned.plan {
+                        case .posting: planned.owned = owned
+                        case .proven, .answered, .uncertain, .pressing, .opening: planned.owned = []
+                        }
+                    }
+                } catch { throw await owned.cancelled(after: error) }
+            case nil: return try await select(item, among: visible)
             }
-            let entries: [(element: Element, label: String?)] =
-                switch revealed {
-                case let revealed?: try await revealed.items()
-                case nil: listed
-                }
-            let matches = entries.filter { entry in entry.label == item }.map(\.element)
-            return switch (matches.count, matches.first, entries.isEmpty) {
-            case (1, let match?, _): try await pressItem(match, selecting: item)
-            case (_, _, false): throw await unlisted(item, cancelling: revealed ?? [], among: entries.compactMap(\.label))
-            case (_, _, true): try await navigate(to: item, cancelling: revealed.map { _ in [element] } ?? [])
+        }
+
+        private func select(_ item: String, among listed: (entries: [(element: Element, label: String?)], remaining: Int)) async throws(AutomationError) -> PlannedStep {
+            let entries = listed.entries
+            return switch SearchError.single(entries.filter { $0.label == item }, subject: "item", query: item, candidates: entries.compactMap(\.label), named: { _ in item }) {
+            case .success(let match): try await pressItem(match.element, selecting: item)
+            case .failure(let error) where !entries.isEmpty: throw .unmatched(error)
+            case .failure: try await navigate(to: item, remaining: listed.remaining)
             }
         }
 
         private func pressItem(_ target: Element, selecting title: String) async throws(AutomationError) -> PlannedStep {
             let expected = ReadBack.value(element: element, attribute: .value, before: read.values[.value]?.scalar, after: .text(title))
+            let isCommand = read.role == .menuButton
             do throws(AutomationError) {
                 try await session.press(target, action: .press)
-                return switch read.role {
-                case .menuButton?: planned(.proven(.accepted))
-                default: planned(.answered(expected))
-                }
-            } catch where error == .unansweredMayHaveRun {
-                let evidence: ReadBack =
-                    switch read.role {
-                    case .menuButton: .change
-                    default: expected
-                    }
-                return planned(.uncertain(evidence))
-            }
+                return planned(isCommand ? .proven(.accepted) : .answered(expected))
+            } catch where error == .unansweredMayHaveRun { return planned(.uncertain(isCommand ? .change : expected)) }
         }
 
-        func navigate(to item: String, cancelling menus: [Element]) async throws(AutomationError) -> PlannedStep {
-            let owned = try await [element].items().filter { entry in entry.label != nil }
-            let state = try await AutomationError.catching { try await element.observations(\.selectedChildren, \.value) }
-            let selected = try state.0.available(as: AutomationError.init) ?? []
-            let value = try state.1.available(as: AutomationError.init)
-            let current = owned.firstIndex(where: { entry in selected.contains(entry.element) }) ?? owned.firstIndex(where: { entry in entry.label == value?.text })
-            let targets = owned.indices.filter { index in owned[index].label == item }
-            switch (current, targets.count, targets.first) {
-            case (let start?, 1, let goal?):
-                let movement: Input<Sample> =
-                    switch goal {
-                    case ..<start: Input(.key(.special(.up)))
-                    default: Input(.key(.special(.down)))
-                    }
-                return try await aim(
-                    Array(repeating: movement, count: abs(goal - start)) + [Input<Sample>(.key(.special(.return)))],
-                    readBack: .value(element: element, attribute: .value, before: value?.scalar, after: .text(item)))
-            default: throw await unlisted(item, cancelling: menus, among: owned.compactMap(\.label))
+        private func navigate(to item: String, remaining: Int) async throws(AutomationError) -> PlannedStep {
+            let entries = try await [element].items(remaining: remaining).entries
+            let request = ElementSnapshotRequest(attributes: [.selectedChildren, .value], retryingOmissions: true, excludingProtectedContent: true)
+            let state = try await AutomationError.catching { try await element.snapshot(request) }.readableContent
+            let (selected, value) = try AutomationError.catching {
+                (
+                    try Result { () throws(AccessibilityError) in try state.value(\.selectedChildren) }.observedValue ?? [],
+                    try Result { () throws(AccessibilityError) in try state.value(\.value) }.observedValue
+                )
             }
-        }
-
-        func unlisted(_ item: String, cancelling menus: [Element], among candidates: [String]) async -> AutomationError {
-            await menus.async.reduce(nil as AutomationError?) { failure, menu in
-                switch await Result(catching: { () async throws(AccessibilityError) in try await menu.cancel() }) {
-                case .success: failure
-                case .failure(let error): failure ?? AutomationError(error)
+            func position(where matches: ((element: Element, label: String?)) -> Bool) -> Int? {
+                let found = entries.indices.filter { matches(entries[$0]) }
+                return found.count == 1 ? found[0] : nil
+            }
+            let current =
+                switch (selected.count, selected.first) {
+                case (0, _): value?.text.flatMap { text in position { $0.label == text } }
+                case (1, let child?): position { $0.element == child }
+                default: Int?.none
                 }
-            } ?? .unmatched(SearchError(subject: "item", query: item, candidates: candidates))
+            let goal = try SearchError.single(entries.indices.filter { entries[$0].label == item }, subject: "item", query: item, candidates: entries.compactMap(\.label), named: { _ in item })
+                .mapError(AutomationError.unmatched).get()
+            let start = try AutomationError.require(current, or: .refused)
+            try AutomationError.require(entries[min(start, goal)...max(start, goal)].allSatisfy { $0.label != nil }, .refused)
+            let movement = Input<Sample>(.key(.special(goal < start ? .up : .down)))
+            return try await aim(
+                Array(repeating: movement, count: abs(goal - start)) + [Input<Sample>(.key(.special(.return)))],
+                readBack: .value(element: element, attribute: .value, before: value?.scalar, after: .text(item)))
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ActionStep {
-    private static let planRequest = ElementSnapshotRequest(
-        attributes: InterfaceQuery.protectionAttributes + [
-            .role, .position, .size, .activationPoint, .window, .enabled, .chromeAXNodeId, .domIdentifier, .editableAncestor, .hasPopup, .value, .selected, .valueIncrement, .allowedValues,
-            .menuItemMarkChar, .children
-        ], details: [.actions, .settableValue, .window], retryingOmissions: true)
+extension ActionStep.Execution {
+    func plan(on target: ElementReference, presented: Bool = false, menuBudget: Int) async throws(AutomationError) -> ActionStep.PlannedStep {
+        let element = try await session.actionElement(target)
+        try await session.requireOpen()
+        switch step.action {
+        case .set(.rect(let frame)):
+            try requireAccessibility()
+            return try await session.place(element, for: target, at: frame, among: records, policy: policy)
+        case .arrange, .press, .set, .copy, .select, .replace, .input: return try await plan(on: element, presented: presented, menuBudget: menuBudget)
+        }
+    }
 
-    func plan(
-        on element: Element, in session: ApplicationSession, among windowRecords: IdentifiedArrayOf<WindowRecord>, presented: Bool, policy: ActionPolicy
-    ) async throws(AutomationError) -> PlannedStep {
-        let read = try await AutomationError.catching { try await element.snapshot(Self.planRequest) }
+    func plan(on element: Element, presented: Bool = false, menuBudget: Int) async throws(AutomationError) -> ActionStep.PlannedStep {
+        let read = try await AutomationError.catching { try await element.snapshot(planRequest) }
         let restrictions = try read.restrictions
-        let modal = await session.modalWindow(for: target)
+        let modal = await session.modalWindow(for: step.target)
         let named: CGWindowID? =
             switch (modal ?? read.window, read.values[.window]?.element) {
             case (let number?, _): number
             case (nil, let linked?): try await AutomationError.catching { try await linked.reportedWindow }
             case (nil, nil): nil
             }
-        let sample = Sample.aimed(within: read.frame, at: read.activation)
-        let process = element.applicationProcess?.pid
-        let drawn: WindowLanding? =
-            switch (named, process, sample) {
-            case (nil, let process?, let sample?): try await Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, on: session, policy: policy)
+        let sample = ActionStep.Sample.aimed(within: read.frame, at: read.activation)
+        let owner = element.applicationProcess?.pid
+        let drawn: ActionStep.WindowLanding? =
+            switch (named, owner, sample) {
+            case (nil, let owner?, let sample?): try await landing(holding: sample, of: owner)
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
             }
-        let attribute: NSAccessibility.Attribute =
-            switch read.role {
-            case .row: .selected
-            default: .value
-            }
-        let planner = Planner(
-            step: self, read: read, content: read.disclosedContent, attribute: attribute, session: session, windowRecords: windowRecords, presented: presented, policy: policy, sample: sample,
-            located: named ?? drawn?.number, foreignWindow: drawn.map { $0.owner != process } == true)
-        return switch (action, restrictions.writing, restrictions.activation) {
+        let planner = ActionStep.Planner(
+            execution: self, read: read, content: read.disclosedContent, attribute: read.role == .row ? .selected : .value, presented: presented, sample: sample,
+            located: named ?? drawn?.number, foreignWindow: drawn.map { $0.owner != owner } == true, menuBudget: menuBudget)
+        return switch (step.action, restrictions.writing, restrictions.activation) {
         case (.set, let reason?, _), (.select, let reason?, _), (.replace, let reason?, _), (.input, let reason?, _), (.arrange, let reason?, _), (.press, _, let reason?), (.set, _, let reason?),
             (.select, _, let reason?), (.replace, _, let reason?), (.input, _, let reason?):
             throw reason
@@ -545,55 +530,40 @@ extension ActionStep {
         case (.set(let value), _, _): try await planner.assign(value)
         case (.select(let range), _, _): try await planner.select(range, replacing: nil)
         case (.replace(let range, let text), _, _): try await planner.select(range, replacing: text)
-        case (.input(let input, _), _, _): try await planner.aim([input.along([])], readBack: ReadBack(of: input))
+        case (.input(let input, _), _, _): try await planner.aim([input.along([])], readBack: ActionStep.ReadBack(of: input))
         }
     }
 }
 
 extension ApplicationSession {
     func actionElement(_ target: ElementReference) async throws(AutomationError) -> Element { try await resolveTarget(target, opening: false).bound(to: accessibility) }
-
-    func plan(
-        _ step: ActionStep, on target: ElementReference, among windowRecords: IdentifiedArrayOf<WindowRecord>, presented: Bool, policy: ActionPolicy
-    ) async throws(AutomationError) -> ActionStep.PlannedStep {
-        let element = try await actionElement(target)
-        switch step.action {
-        case _ where closed: throw .system(.noSuchProcess)
-        case .set(.rect) where Task.isCancelled: throw .cancelled
-        case .set(.rect(let frame)):
-            try step.requireAccessibility(through: policy)
-            return try await place(element, at: frame, among: windowRecords, policy: policy)
-        case .arrange, .press, .set, .copy, .select, .replace, .input: return try await step.plan(on: element, in: self, among: windowRecords, presented: presented, policy: policy)
-        }
-    }
 }
 
-extension Input<ActionStep.Sample> {
-    init(entering text: String) {
-        switch text {
-        case "": self.init(.key(.special(.delete)))
-        default: self.init(.text(text))
-        }
-    }
-}
+extension Input<ActionStep.Sample> { init(entering text: String) { self.init(text.isEmpty ? .key(.special(.delete)) : .text(text)) } }
 
 extension ElementSnapshot {
-    var withholdsContent: Bool { !canDisclose }
-
     var readableContent: Self {
         get throws(AutomationError) {
-            switch disclosedContent {
-            case let content?: content
-            case nil: throw .secureField
+            switch isProtected {
+            case .success(let isWithheld): try AutomationError.require(isWithheld ? nil : self, or: .secureField)
+            case .failure(let error): throw AutomationError(error)
             }
         }
     }
 
-    fileprivate var disclosedContent: Self? {
-        switch withholdsContent {
-        case true: nil
-        case false: self
-        }
+    fileprivate var disclosedContent: Self? { canDisclose ? self : nil }
+}
+
+extension ElementMetadata {
+    func isWritable(_ name: NSAccessibility.Attribute) throws(AccessibilityError) -> Bool {
+        do throws(AccessibilityError) { return try writability[name].required(or: .missing).get() } catch where error.unsupportedWrite { return false }
+    }
+}
+
+extension AXUIElement {
+    func markerText() throws(AccessibilityError) -> String? {
+        let runs = try textRuns(includesBounds: false)
+        return runs.isEmpty ? nil : runs.map(\.text).joined()
     }
 }
 
@@ -602,7 +572,7 @@ extension ElementSnapshot<Element> {
         get throws(AutomationError) {
             let enabled: Bool? = try AutomationError.catching {
                 let field = try observations.first { $0.name == .enabled }.required(or: .missing)
-                return try field.observation.value(process: id.process?.pid)?.flag.required()
+                return try field.observation.value()?.flag.required()
             }
             return switch (subrole, enabled) {
             case (.secureTextField, false?) where settable != true: (.secureField, .disabled)
@@ -629,62 +599,72 @@ extension Attribute.Binding {
 }
 
 extension Element {
-    func supports(_ action: NSAccessibility.Action) async throws(AccessibilityError) -> Bool { try await capabilities([.actions]).actionNames.required(or: .missing).get().contains(action) }
-
-    func nearest<Match: Sendable>(
-        within budget: Int, includingRoot: Bool = false, _ select: @escaping @Sendable (Element) async throws(AccessibilityError) -> Match?
-    ) async throws(AutomationError) -> Match? {
-        do throws(AccessibilityError) {
-            return try await traverse(through: .parent, includingRoot: includingRoot, budget: budget).firstReading { event async throws(AccessibilityError) -> Match? in
-                switch event {
-                case .element(let ancestor, _): try await select(ancestor)
-                case .failure(_, let error): throw error
-                case .limit(let limit): throw .incomplete(limit)
-                }
-            }
-        } catch { throw AutomationError(error) }
+    func supports(_ action: NSAccessibility.Action) async throws(AccessibilityError) -> Bool {
+        try await snapshot(.init(attributes: [], details: .actions)).metadata.actions.required(or: .missing).get().contains(action)
     }
 
-    fileprivate func menus(maxDepth depth: Int, budget: Int) async throws(AutomationError) -> [Element] {
+    fileprivate func childPage(limit: Int) async throws(AccessibilityError) -> (children: [Element], truncated: Bool) {
+        let page = try await access { raw throws(AccessibilityError) -> (children: [AXElementHandle], truncated: Bool) in
+            let read = try raw.elements(.children, limit: limit)
+            return (children: read.elements.map(AXElementHandle.init), truncated: read.truncated)
+        }
+        return (try page.children.map { handle throws(AccessibilityError) in try client.element(handle.element) }, page.truncated)
+    }
+
+    fileprivate func menus(maxDepth depth: Int, budget: Int) async throws(AutomationError) -> (menus: [Element], remaining: Int) {
         try await AutomationError.catching {
             let walk = Traversal<Element, Element>(from: [self], levels: depth, countingBelow: true, offset: 0, limit: .max, budget: budget)
             let read = try await walk.completed { wave async throws(AccessibilityError) in
                 try await wave.concurrentMap { visit async throws(AccessibilityError) -> Traversal<Element, Element>.Reading in
-                    let node = visit.node
-                    let role = try await node.role()
-                    switch (visit.depth, role, visit.childLimit) {
-                    case (_, .menu, _) where visit.isCandidate, (_, .list, _) where visit.isCandidate: return .init(match: node)
+                    switch (visit.depth, try await visit.node.role(), visit.childLimit) {
+                    case (_, .menu, _) where visit.isCandidate, (_, .list, _) where visit.isCandidate: return .init(match: visit.node)
                     case (0, _, let limit?), (_, .scrollArea, let limit?):
-                        do throws(AccessibilityError) {
-                            let children = try await node.children(range: 0..<(min(limit, Int.max - 1) + 1))
-                            return .init(children: Array(children.prefix(limit)), isTruncated: children.count > limit)
-                        } catch where error.unsupportedWrite { return .init() }
+                        let page = try await visit.node.childPage(limit: limit)
+                        return .init(children: page.children, isTruncated: page.truncated)
                     default: return .init()
                     }
                 }
             }
-            return switch read.limits.first {
-            case let limit?: throw AccessibilityError.incomplete(limit)
-            case nil: Array(read.matches)
-            }
+            try AccessibilityError.checkCancellation()
+            try read.limits.first.map { limit in AccessibilityError.incomplete(limit) }?.raise()
+            return (Array(read.matches), budget - read.visited)
         }
     }
 }
 
 extension [Element] {
-    fileprivate func items() async throws(AutomationError) -> [(element: Element, label: String?)] {
-        let entries = try await self.concurrentMap { menu async throws(AutomationError) -> [Element] in try await AutomationError.catching { try await menu.children() } }.joined()
-        return try await Array(entries).concurrentMap { entry async throws(AutomationError) in
-            try await AutomationError.catching {
-                let read = try await entry.snapshot(.init(attributes: InterfaceQuery.protectionAttributes + [.title, .description, .value, .titleUIElement], retryingOmissions: true)).readableContent
-                let label = read.text(.title) ?? read.text(.description)
-                switch (label, read.values[.titleUIElement]?.element) {
-                case (nil, let title?):
-                    let linked = try await title.snapshot(.init(attributes: InterfaceQuery.protectionAttributes + [.value], retryingOmissions: true)).readableContent
-                    return (entry, linked.text(.value) ?? read.text(.value))
-                default: return (entry, label ?? read.text(.value))
-                }
+    fileprivate func items(remaining: Int) async throws(AutomationError) -> (entries: [(element: Element, label: String?)], remaining: Int) {
+        let request = ElementSnapshotRequest(attributes: [.title, .description, .value, .titleUIElement], retryingOmissions: true, excludingProtectedContent: true)
+        let listed = try await AutomationError.catching {
+            try await self.async.reduce(into: (elements: [Element](), room: remaining)) { state, menu in
+                let page = try await menu.childPage(limit: state.room)
+                try AccessibilityError.require(!page.truncated, .incomplete(.nodes))
+                state.elements += page.children
+                state.room -= page.children.count
             }
+        }
+        try AutomationError.checkCancellation()
+        let entries = try await listed.elements.concurrentMap { entry async throws(AutomationError) -> (element: Element, label: String?) in
+            try await AutomationError.catching {
+                let read = try await entry.snapshot(request).readableContent
+                let label = read.text(.title) ?? read.text(.description)
+                let title: Element? = label == nil ? read.values[.titleUIElement]?.element : nil
+                let linked: String? = try await title?.snapshot(.init(attributes: [.value], retryingOmissions: true, excludingProtectedContent: true)).readableContent.text(.value)
+                return (entry, label ?? linked ?? read.text(.value))
+            }
+        }
+        return (entries, listed.room)
+    }
+
+    func cancelled(after error: AutomationError) async -> AutomationError {
+        await withTaskCancellationShield {
+            let failures: [AutomationError?] = await Array<AutomationError?>(
+                self.async.map { menu async -> AutomationError? in
+                    do throws(AccessibilityError) { try await menu.cancel() } catch { return AutomationError(error) }
+                    return nil
+                })
+            let refused: AutomationError? = failures.compactMap(\.self).first
+            return AutomationError([refused, error]) ?? error
         }
     }
 }

@@ -85,7 +85,7 @@ template <typename Layer>
     };
     const auto lit = [&] {
         const float2 point = record.turbulence > 0.0F ? warped() : raw;
-        const float4 reach = record.distance * sinc(0.5F * at.site.pixel * record.across) * sinc(0.5F * at.site.pixel * record.down);
+        const float4 reach = record.distance * sinc(0.5F * at.site.pitch.x * record.across) * sinc(0.5F * at.site.pitch.y * record.down);
         const metal::float3x4 bends(record.across * record.across, record.down * record.down, record.across * record.down);
         const auto turned = [&](const float2 place) { return record.across * place.x + record.down * place.y + record.phase; };
         const auto moved = [&](const float2 place) {
@@ -101,7 +101,7 @@ template <typename Layer>
         const float even = gathered(0.0F);
         const float3 light = record.dispersion != 0.0F ? float3(gathered(-record.dispersion), even, gathered(record.dispersion)) : float3(even);
         const float4 seen = at.clamped_linear()(at.site.position + moved(point));
-        return at.site.shown(float4(seen.rgb * metal::fma(light - 1.0F, at.site.linear(at.site.colors[0]).rgb, 1.0F), seen.a));
+        return at.site.shown(float4(seen.rgb * metal::fma(light - 1.0F, at.site.light(0U).rgb, 1.0F), seen.a));
     };
     return metal::any(record.distance > 0.0F) ? lit() : at.center();
 }

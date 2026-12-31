@@ -21,20 +21,21 @@ struct SilenceWatch: Equatable {
 
 private final class LuminanceReports: NSObject, CABackdropLayerDelegate, Sendable {
     private let continuation: AsyncStream<Double>.Continuation
-    private let readings = Mutex(0)
+    private let readings = Mutex<Int?>(nil)
 
     init(_ continuation: AsyncStream<Double>.Continuation) { self.continuation = continuation }
 
     func backdropLayer(_: CABackdropLayer, didChangeLuma luminance: Double) {
-        switch luminance.isFinite {
-        case true:
-            readings.withLock { count in count += 1 }
-            continuation.yield(luminance)
-        case false: ()
+        let active = luminance.isFinite && readings.withLock { count in
+            count = count.map { $0 + 1 }
+            return count != nil
         }
+        (active ? continuation : nil)?.yield(luminance)
     }
 
-    func takeReadings() -> Int { readings.withLock { count in exchange(&count, with: 0) } }
+    func track(_ enabled: Bool) { readings.withLock { $0 = enabled ? 0 : nil } }
+
+    func takeReadings() -> Int { readings.withLock { count in exchange(&count, with: count.map { _ in 0 }) ?? 0 } }
 
     func finish() { continuation.finish() }
 }
@@ -49,28 +50,31 @@ public final class BackdropLuminanceView: NSView {
 
     public init(interval: Duration = .milliseconds(250), region: CGRect = .zero, restartLimit: Int? = nil, silenceTimeout: Duration? = nil) {
         let (values, continuation) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let isAvailable = OverlaySurface.capabilities.contains(.backdropLuminance)
+        let filter = OverlaySurface.capabilities.contains(.backdropLuminance) ? makeLayerFilter(ca_filter_color_matrix(), numbers: [:], mask: nil) : nil
         self.values = values
-        self.silenceTimeout = max(interval, silenceTimeout ?? max(.milliseconds(500), interval * 4))
+        let fallback = max(.milliseconds(500), interval * 4)
+        let timeout = max(interval, silenceTimeout ?? fallback)
+        self.silenceTimeout = timeout > .zero ? timeout : fallback
         silence = restartLimit.map(SilenceWatch.init(limit:)) ?? SilenceWatch()
-        (reports, probe) = (LuminanceReports(continuation), isAvailable ? CABackdropLayer() : nil)
-        super.init(frame: .zero)
-        wantsLayer = true
-        switch probe {
-        case let probe?:
+        reports = LuminanceReports(continuation)
+        probe = filter.map { filter in
+            let probe = CABackdropLayer()
             (probe.enabled, probe.windowServerAware, probe.allowsFilteredLuma) = (true, true, true)
             (probe.scale, probe.groupName, probe.opacity) = (0.5, UUID().uuidString, 0.01)
-            (probe.lumaUpdateRate, probe.lumaSubrect) = (interval / .seconds(1), region)
-            probe.filters = [CAFilter(type: ca_filter_color_matrix())].compactMap(\.self)
-            probe.delegate = reports
-        case nil: reports.finish()
+            (probe.lumaUpdateRate, probe.lumaSubrect) = (max(.zero, interval) / .seconds(1), region)
+            probe.filters = [filter]
+            return probe
         }
+        super.init(frame: .zero)
+        wantsLayer = probe != nil
+        (probe == nil ? reports : nil)?.finish()
     }
 
     public required init?(coder _: NSCoder) { nil }
 
     isolated deinit {
         watch?.cancel()
+        withdraw()
         reports.finish()
     }
 
@@ -91,38 +95,42 @@ public final class BackdropLuminanceView: NSView {
 
     private func follow() -> Task<Void, Never> {
         insert()
-        let ticks = AsyncTimerSequence(interval: silenceTimeout, clock: .continuous)
+        let ticks = AsyncTimerSequence(interval: silenceTimeout, clock: SuspendingClock())
         return Task { [weak self] in await ticks.forEach { _ in self?.restartIfSilent() } }
     }
 
     private func restartIfSilent() {
-        let isVisible = unsafe window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor
-        switch silence.needsRestart(after: reports.takeReadings(), isVisible: isVisible) {
-        case true:
+        let isVisible = unsafe !Task.isCancelled && window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
+        let needsRestart = silence.needsRestart(after: reports.takeReadings(), isVisible: isVisible)
+        let restart = needsRestart ? { [self] in
             withdraw()
             insert()
-        case false: ()
-        }
+        } : nil
+        restart?()
     }
 
     private func insert() {
-        CATransaction.withoutActions {
-            switch probe {
-            case let probe?:
+        probe.flatMap { probe in layer.map { (probe, $0) } }.map { probe, layer in
+            CATransaction.withoutActions {
                 probe.frame = bounds
-                layer?.insertSublayer(probe, at: 0)
+                probe.delegate = reports
+                layer.insertSublayer(probe, at: 0)
+                reports.track(true)
                 probe.tracksLuma = true
-            case nil: ()
             }
+            CATransaction.flush()
         }
-        CATransaction.flush()
     }
 
     private func withdraw() {
-        CATransaction.withoutActions {
-            probe?.tracksLuma = false
-            probe?.removeFromSuperlayer()
+        reports.track(false)
+        probe.map { probe in
+            CATransaction.withoutActions {
+                probe.tracksLuma = false
+                probe.delegate = nil
+                probe.removeFromSuperlayer()
+            }
+            CATransaction.flush()
         }
-        CATransaction.flush()
     }
 }

@@ -1,7 +1,6 @@
 internal import Algorithms
 public import AppKit
 public import Color
-internal import Concurrency
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -38,7 +37,7 @@ private struct ChoiceCard<Item: Identifiable & Sendable, Row: View>: View {
                 }
             }.contextMenu(forSelectionType: Item.ID.self) { _ in
             } primaryAction: { ids in
-                items.first { ids.contains($0.id) }.map { choose($0) }
+                items.filter { ids.contains($0.id) }.prefix(1).forEach { choose($0) }
             }.scrollContentBackground(.hidden).frame(height: theme.panels.choiceMaxHeight)
         }.frame(minWidth: theme.panels.choiceWidth.lowerBound, maxWidth: theme.panels.choiceWidth.upperBound).surface(.panel, in: theme.surfaceShape(.panel)).onAppear { selection = items.first?.id }
     }
@@ -84,9 +83,9 @@ extension OverlayController {
     ) async -> String? {
         let alert = alert(title, message: message, severity: .informational)
         let field = NSTextField(string: text)
-        field.placeholderString = placeholder.map { String(localized: $0) }
-        field.setAccessibilityLabel(String(localized: title))
-        field.frame.size.width = scope.environment.theme.panels.promptWidth.lowerBound
+        field.placeholderString = placeholder?.resolved(in: scope.locale)
+        field.setAccessibilityLabel(title.resolved(in: scope.locale))
+        field.frame.size.width = scope.theme.panels.promptWidth.lowerBound
         (alert.accessoryView, alert.window.initialFirstResponder) = (field, field)
         let submits = await run(
             alert,
@@ -103,14 +102,15 @@ extension OverlayController {
         _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, tone: SolvedColorScheme.Role = .primary, for duration: Duration = .seconds(1.5),
         overlay: Overlay = .hud
     ) -> Overlay.Presentation {
-        let spoken = [title, subtitle].compacted().map { String(localized: $0) }.joined(separator: ". ")
-        let shown = Overlay(overlay) { ($0.timeout, $0.announcement, $0.allowsInteractiveDismissal) = ($0.timeout ?? duration, $0.announcement ?? AttributedString(spoken), false) }
-        return present(shown) { HUDCard(title: title, subtitle: subtitle, systemImage: systemImage, tone: tone) }
+        let shown = Overlay(overlay) { ($0.timeout, $0.allowsInteractiveDismissal) = ($0.timeout ?? duration, false) }
+        return present(shown, announcing: { locale in AttributedString([title, subtitle].compacted().map { $0.resolved(in: locale) }.joined(separator: ". ")) }) {
+            HUDCard(title: title, subtitle: subtitle, systemImage: systemImage, tone: tone)
+        }
     }
 
     private func alert(_ title: LocalizedStringResource, message: LocalizedStringResource?, severity: NSAlert.Style) -> NSAlert {
         let alert = NSAlert()
-        (alert.messageText, alert.informativeText, alert.alertStyle) = (String(localized: title), message.map { String(localized: $0) } ?? "", severity)
+        (alert.messageText, alert.informativeText, alert.alertStyle) = (title.resolved(in: scope.locale), message?.resolved(in: scope.locale) ?? "", severity)
         return alert
     }
 
@@ -118,45 +118,16 @@ extension OverlayController {
         let (offered, cancels) = answers.partitioned { $0.role == .cancel }
         let shown = offered + cancels
         shown.forEach { answer in
-            let button = alert.addButton(withTitle: String(localized: answer.title))
+            let button = alert.addButton(withTitle: answer.title.resolved(in: scope.locale))
             button.hasDestructiveAction = answer.role == .destructive
             button.keyEquivalent = answer.role == .cancel ? "\u{1b}" : answer.role == .destructive && button.keyEquivalent == "\r" ? "" : button.keyEquivalent
         }
-        let response = await response(to: alert, on: window)
-        let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-        return shown.indices.contains(index) ? shown[index].value : nil
-    }
-
-    private func response(to alert: NSAlert, on window: NSWindow?) async -> NSApplication.ModalResponse {
-        let target: NSWindow? =
-            switch (window, panelHost.answer) {
-            case (let window?, nil): window
-            case (nil, nil): await attachedWindow()
-            case (_, .some): nil
+        let response =
+            switch panelHost.answer {
+            case let answer?: await answer(alert)
+            case nil: await self.answer(alert, on: window)
             }
-        switch (panelHost.answer, target) {
-        case (let answer?, _): return await answer(alert)
-        case (nil, let window?):
-            switch await present(alert, on: window).outcome() {
-            case .success(let response)?: return response
-            case nil:
-                window.endSheet(alert.window, returnCode: .cancel)
-                return .cancel
-            }
-        case (nil, nil): return .cancel
-        }
-    }
-
-    private func present(_ alert: NSAlert, on window: NSWindow) -> Deferred<NSApplication.ModalResponse, Never> {
-        let answered = Deferred<NSApplication.ModalResponse, Never>()
-        alert.beginSheetModal(for: window) { answered.resolve($0) }
-        return answered
-    }
-
-    private func attachedWindow() async -> NSWindow? {
-        switch hostWindow {
-        case let window?: window
-        case nil: await events().contains(.attached) ? hostWindow : nil
-        }
+        let index = response.map { $0.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue }
+        return Task.isCancelled ? nil : index.flatMap { shown.indices.contains($0) ? shown[$0].value : nil }
     }
 }

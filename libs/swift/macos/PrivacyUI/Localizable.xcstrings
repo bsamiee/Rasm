@@ -2,17 +2,50 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
-    "Allowed": {
-      "comment": "Row of a permission list: the app has this access."
+    "%@ allowed": {
+      "comment": "Accessibility announcement when a capability becomes allowed. The argument is the capability subject."
     },
-    "Managed by a profile": {
-      "comment": "Row of a permission list: a configuration profile decides, and no person can change it here."
+    "%@, %@": {
+      "comment": "Accessible button label. The first argument is the capability subject, the second the button title."
+    },
+    "Access unavailable": {
+      "comment": "Status text when macOS cannot settle access for a capability."
+    },
+    "Allow": {
+      "comment": "Button label that requests macOS permission access."
+    },
+    "Allowed": {
+      "comment": "Status text when the app has access to a capability."
+    },
+    "Checking access": {
+      "comment": "Status text before the opening permission reading completes."
+    },
+    "Couldn’t open System Settings for %@.": {
+      "comment": "Accessibility announcement when opening System Settings is rejected. The argument is the capability subject."
+    },
+    "Couldn’t open System Settings. Open System Settings and turn on %@ under Privacy & Security.": {
+      "comment": "Manual recovery directions shown when opening System Settings fails. The argument is the capability subject."
+    },
+    "Denied": {
+      "comment": "Status text when access to a capability is denied."
     },
     "Open System Settings": {
-      "comment": "Button of a permission list for access a person refused, or macOS shows no question for."
+      "comment": "Button label that opens System Settings for a capability."
     },
-    "Request Access": {
-      "comment": "Button of a permission list that makes macOS ask the person."
+    "Opening…": {
+      "comment": "Static busy button label while opening System Settings when motion is reduced or paused."
+    },
+    "Requesting…": {
+      "comment": "Static busy button label while requesting permission access when motion is reduced or paused."
+    },
+    "Restricted": {
+      "comment": "Status text when access to a capability is restricted on this Mac."
+    },
+    "Status updates when you return to this app.": {
+      "comment": "Guidance when live permission change notifications are unavailable."
+    },
+    "Undecided": {
+      "comment": "Status text when access remains undecided and requires System Settings."
     }
   }
 }

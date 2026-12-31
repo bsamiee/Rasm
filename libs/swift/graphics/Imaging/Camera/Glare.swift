@@ -27,13 +27,10 @@ extension imaging_glare {
         size: SIMD2<Int>? = nil, by causes: [imaging_glare_cause], reading: [imaging_glare_role: Pass.Plan.Resource?], halved halvings: Int = 0, from origin: shading_kernel_origin = .init(),
         in whole: shading_kernel_origin = .init(), writing: [imaging_glare_role: Pass.Plan.Resource] = [:], making: Set<imaging_glare_role> = []
     ) -> Pass.Plan {
-        Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { request, storage, size, refusal in
-            causes.withUnsafeBufferPointer { causes in
-                let scene = unsafe imaging_glare_scene(
-                    causes: .init(first: causes.baseAddress, count: UInt32(clamping: causes.count), offset: 0), glare: self, strength: 1, size: 1, halvings: UInt32(clamping: halvings), origin: origin,
-                    whole: whole)
-                return withUnsafePointer(to: scene) { scene in unsafe imaging_glare_plan(scene, request, storage, size, refusal) }
-            }
+        unsafe Pass.Plan(imaging_glare_plan, size: size, reading: reading, writing: writing, making: making, library: .imaging) { arena in
+            unsafe imaging_glare_scene(
+                causes: .init(first: arena.buffer(causes), count: UInt32(clamping: causes.count), offset: 0), glare: self, strength: 1, size: 1, halvings: UInt32(clamping: halvings), origin: origin,
+                whole: whole)
         }
     }
 }

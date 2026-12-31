@@ -174,6 +174,15 @@ public enum Key: Codable, Hashable, Sendable {
             }
         try wire.encode(to: encoder)
     }
+
+    fileprivate func resolved<Output>(_ stroke: (Stroke) -> Output, typing: (Character) -> Output?) -> Output? {
+        switch self {
+        case .code(Self.unmappedCode): nil
+        case .code(let code): stroke(Stroke(code: code))
+        case .special(let special): stroke(special.stroke)
+        case .character(let character): Special.characters[character].map { special in stroke(special.stroke) } ?? typing(character)
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct Stroke: Equatable, Sendable {
@@ -192,22 +201,17 @@ public enum Key: Codable, Hashable, Sendable {
             switch special {
             case let special?: return run.map { _ in special.stroke }
             case nil:
-                let pieces = run.flatMap { character -> [Character] in
-                    switch character.utf16.count {
-                    case ...limit: [character]
-                    default: character.unicodeScalars.map { scalar in Character(scalar) }
-                    }
+                let end = CollectionOfOne(run.endIndex)
+                let starts = run.indices.lazy.flatMap { start in
+                    let scalars = run.unicodeScalars[start..<run.index(after: start)].indices
+                    return run.utf16.distance(from: start, to: run.index(after: start)) > limit ? scalars : scalars.prefix(1)
                 }
-                return Array(
-                    sequence(state: pieces[...]) { remaining in
-                        remaining.first.map { first in
-                            let capacity = max(limit, first.utf16.count)
-                            let lengths = remaining.lazy.map(\.utf16.count).reductions(+)
-                            let chunk = remaining.prefix(lengths.prefix { $0 <= capacity }.count)
-                            remaining.removeFirst(chunk.count)
-                            return Self(code: Key.unmappedCode, text: .unicode(String(chunk)))
-                        }
-                    })
+                let cuts = chain(starts, end).adjacentPairs().lazy.reductions((cut: Optional(run.startIndex), room: limit)) { chunk, piece in
+                    let units = run.utf16.distance(from: piece.0, to: piece.1)
+                    let splits = units > chunk.room && piece.0 != run.startIndex
+                    return (splits ? piece.0 : nil, (splits ? limit : chunk.room) - units)
+                }.compactMap(\.cut)
+                return chain(cuts, end).adjacentPairs().map { start, end in Self(code: Key.unmappedCode, text: .unicode(String(run.unicodeScalars[start..<end]))) }
             }
         }
     }
@@ -241,29 +245,20 @@ public enum Key: Codable, Hashable, Sendable {
     }
 
     package func strokes(on layout: (Character, Set<Modifier>) -> [Stroke]?) throws(KeyboardError) -> [Stroke] {
-        let typed: [Stroke]? =
-            switch key {
-            case .code(let code): [Stroke(code: code)]
-            case .special(let special): [special.stroke]
-            case .character(let character):
-                Key.Special.characters[character].map { special in [special.stroke] } ?? layout(character, modifiers) ?? (modifiers.isEmpty ? Stroke.typing(String(character)) : nil)
-            }
+        let typed = key.resolved({ stroke in [stroke] }, typing: { character in layout(character, modifiers) ?? (modifiers.isEmpty ? Stroke.typing(String(character)) : nil) })
         let held = CGEventFlags(modifiers.map(\.key.flag))
-        switch typed {
-        case let typed?: return typed.map { stroke in Stroke(code: stroke.code, flags: stroke.flags.union(held), text: stroke.text) }
-        case nil: throw .unmapped(self)
-        }
+        return try KeyboardError.require(typed, or: .unmapped(self)).map { stroke in Stroke(code: stroke.code, flags: stroke.flags.union(held), text: stroke.text) }
     }
 
-    public func strokes(on layout: KeyboardLayout?) throws(KeyboardError) -> [Stroke] { try strokes { character, held in layout?.strokes(typing: character, holding: held) } }
+    public func strokes(on layout: KeyboardLayout?) throws(KeyboardError) -> [Stroke] {
+        try strokes { character, held in KeyboardLayout.strokes(for: character, holding: held, on: (layout, layout.map { [$0] } ?? [])) }
+    }
 
     public func shortcut(on layouts: [KeyboardLayout] = []) throws(KeyboardError) -> SystemShortcut { try shortcut(typedBy: layouts.lazy.map { layout in layout.stroke(forShortcut:holding:) }) }
 
     func shortcut(typedBy layouts: some Sequence<(Character, Set<Modifier>) -> Stroke?>) throws(KeyboardError) -> SystemShortcut {
-        let strokes = try strokes { character, held in layouts.firstNonNil { stroke in stroke(character, held) }.map { [$0] } }
-        switch strokes.first {
-        case let stroke? where strokes.count == 1 && stroke.code != Key.unmappedCode: return SystemShortcut(keyCode: stroke.code, flags: stroke.flags, functionHeld: true)
-        default: throw .unmapped(self)
-        }
+        let typed = key.resolved({ stroke in stroke }, typing: { character in layouts.firstNonNil { stroke in stroke(character, modifiers) } })
+        let resolved = try KeyboardError.require(typed, or: .unmapped(self))
+        return SystemShortcut(keyCode: resolved.code, flags: resolved.flags.union(CGEventFlags(modifiers)), functionHeld: true)
     }
 }

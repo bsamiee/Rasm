@@ -9,7 +9,7 @@ public struct GlyphOutline: Hashable, Sendable {
     let cornerCosine: Float
 
     public init(contours: [[VectorSegment]], cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
-        path = VectorPath(contours: contours.map { contour in contour.filter(\.isFinite) }.filter { contour in !contour.isEmpty })
+        path = VectorPath(contours: contours.map { contour in contour.filter(\.isFinite) })
         self.cubicTolerance = cubicTolerance.isFinite && cubicTolerance > 0 ? cubicTolerance : 0.001
         self.cornerCosine = cornerCosine.isFinite ? min(max(cornerCosine, -1), 1) : 0.85
     }

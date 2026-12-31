@@ -12,8 +12,8 @@ nonisolated struct RefreshSchedule: Sendable {
     static let spacing: (active: Duration, inactive: Duration) = (.seconds(180), .seconds(1800))
 
     private(set) var isOverdue = false
+    private(set) var menu: (isVisible: Bool, openedAt: Date) = (false, .distantPast)
     private var conditions = Conditions(displayIsAwake: false, networkIsReachable: false, savesEnergy: false)
-    private var menu: (isVisible: Bool, openedAt: Date?) = (false, nil)
     private var readAt: Date?
 
     var canRefresh: Bool { conditions.displayIsAwake && conditions.networkIsReachable }
@@ -45,7 +45,7 @@ nonisolated struct RefreshSchedule: Sendable {
     }
 
     func spacing(at now: Date) -> Duration {
-        switch (menu.isVisible, conditions.savesEnergy ? nil : menu.openedAt.map(now.timeIntervalSince)) {
+        switch (menu.isVisible, conditions.savesEnergy ? nil : now.timeIntervalSince(menu.openedAt)) {
         case (true, _): Self.spacing.active
         case (false, (..<(15 * 60))?): .seconds(5 * 60)
         case (false, (..<(60 * 60))?): .seconds(15 * 60)

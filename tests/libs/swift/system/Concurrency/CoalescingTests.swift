@@ -1,9 +1,10 @@
 internal import AsyncAlgorithms
-internal import Concurrency
 internal import CustomDump
 internal import Synchronization
 internal import TestSupport
 internal import Testing
+
+@testable internal import Concurrency
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -68,7 +69,7 @@ private struct Change: Equatable, Sendable {
     @Test func abandoningAnIteratorStopsItsProductionWhileTheSequenceStaysAlive() async {
         let waiting = Deferred<Void, Never>()
         let ended = Deferred<Void, Never>()
-        let projected = Mutex<[Int]>([])
+        let projected = Recorded<Int>()
         let source = [1, 2].async.map { @Sendable value in
             switch value {
             case 1: return Snapshot(value: value) {}
@@ -80,7 +81,7 @@ private struct Change: Equatable, Sendable {
         }
         let changes = source.coalesced(
             by: { snapshot in
-                projected.withLock { $0.append(snapshot.value) }
+                projected.append(snapshot.value)
                 return snapshot.value
             }, limit: 1)
         let unused = changes.makeAsyncIterator()
@@ -89,18 +90,37 @@ private struct Change: Equatable, Sendable {
         _ = await waiting.outcome()
         active = nil
         #expect(await ended.outcome() != nil)
-        expectNoDifference(projected.withLock(\.self), [1])
+        expectNoDifference(projected.elements, [1])
         extendLifetime((changes, unused))
+    }
+
+    @Test func onlyRemovingADiscreteRecordPermitsAnotherPull() async throws {
+        let (arrivals, arrival) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let backlog = Backlog<String, Int>(limit: 1)
+        let keyed = backlog.append(1, for: "motion")
+        #expect(keyed == nil)
+        let space = try #require(backlog.append(2, for: nil))
+        arrival.yield()
+        arrival.finish()
+        var iterator = arrivals.makeAsyncIterator()
+        let first = await backlog.next(after: &iterator)
+        #expect(first?.element == 1)
+        #expect(!space.isResolved)
+        let second = await backlog.next(after: &iterator)
+        #expect(second?.element == 2)
+        #expect(space.isResolved)
+        let ending = await backlog.next(after: &iterator)
+        #expect(ending == nil)
     }
 
     @Test func aFailureFollowsAllPendingEventsAndEndsTheIterator() async throws {
         let (source, continuation) = ThrowingStream<Int, Refusal>.makeStream()
         [1, 2].forEach { value in continuation.yield(value) }
-        continuation.finish(throwing: Refusal(field: "source"))
+        continuation.finish(throwing: Refusal("source"))
         var iterator = source.coalesced(by: { _ in Int?.none }, limit: 1).makeAsyncIterator()
         #expect(try await iterator.next(isolation: nil) == 1)
         #expect(try await iterator.next(isolation: nil) == 2)
-        await #expect(throws: Refusal(field: "source")) { try await iterator.next(isolation: nil) }
+        await #expect(throws: Refusal("source")) { try await iterator.next(isolation: nil) }
         #expect(try await iterator.next(isolation: nil) == nil)
     }
 }

@@ -46,7 +46,7 @@ struct SwitchAccountIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Switch to \(\.$account)") }
 
     @Parameter(title: "Account", description: "The account to use from now on.") var account: AccountEntity
-    @Dependency private var store: AccountStore
+    @Dependency var store: AccountStore
 
     @MainActor func perform() async throws(AccountError) -> some IntentResult & ReturnsValue<AccountEntity> {
         let selected = try await store.switchAccount(to: account.id)
@@ -75,7 +75,7 @@ struct RelayShortcuts: AppShortcutsProvider {
 }
 
 nonisolated extension AccountError: CustomLocalizedStringResourceConvertible {
-    var localizedStringResource: LocalizedStringResource { "\([cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". "))" }
+    var localizedStringResource: LocalizedStringResource { "\(presentation)" }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

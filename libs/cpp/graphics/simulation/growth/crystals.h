@@ -28,7 +28,7 @@ typedef struct SUBJECT(pattern) simulation_crystal_parameters {
     uint32_t seed SEED("Another pattern of side branches");
 } simulation_crystal_parameters;
 
-typedef enum simulation_crystal_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) simulation_crystal_role : uint32_t {
     simulation_crystal_role_state MEANING("Ice share, remaining vapor, first arrival and distance the front has come"),
     simulation_crystal_role_height MEANING("Thickness of ice in meters"),
     simulation_crystal_role_raised MEANING("Share of ice at the start. Without it a single seed grows at the center"),

@@ -59,14 +59,9 @@ extension Workload {
 
     func register() {
         BenchmarkCase<Frames, Frames.Cost>(
-            operation, regime, size.x * size.y, "pixels", moves: costs, timedBy: [.init("gpu_ns", \.gpuNs), .init("gpu_peak_bytes", \.peakBytes), .init("gpu_allocated_bytes", \.allocatedBytes)]
-        ) { _ in
-            try await Frames(of: self)
-        } run: { frames in
-            try await frames.next()
-        } check: { frames, _ in
-            try await frames.check()
-        }.register()
+            operation, regime, size.x * size.y, "pixels", moves: costs, timedBy: [.init("gpu_ns", \.gpuNs), .init("gpu_peak_bytes", \.peakBytes), .init("gpu_allocated_bytes", \.allocatedBytes)],
+            input: { _ in try await Frames(of: self) }, run: .asynchronous { frames in try await frames.next() }
+        ) { frames, _ in try await frames.check() }.register { frames in try await frames.close() }
     }
 }
 
@@ -90,7 +85,7 @@ private actor Frames {
     private let turns: any MTLEvent
     private let supplied: Int
     private var submitted = 0
-    private var waiting: GPUSubmission?
+    private var pending: [GPUSubmission] = []
     private var ended: Double = 0
     private var peak = 0
     private var settled = 0
@@ -106,7 +101,13 @@ private actor Frames {
             case nil: throw RenderingError.unavailable(.device)
             }
         supplied = stage.device.currentAllocatedSize
-        settled = try await settledAllocation(samples: 8, retries: 64)
+        let settling = await Result { () async throws(any Error) in try await settledAllocation(samples: 8, retries: 64) }
+        switch settling {
+        case .success(let bytes): settled = bytes
+        case .failure(let error):
+            _ = await withTaskCancellationShield { await Result { () async throws(any Error) in try await close() } }
+            throw error
+        }
     }
 
     // --- [FRAMES]
@@ -127,44 +128,60 @@ private actor Frames {
         return if stable { stage.device.currentAllocatedSize } else { throw Fault.unsettled }
     }
 
-    private func submit() async throws(RenderingError) -> GPUSubmission {
-        ring.commandQueue.waitForEvent(turns, value: UInt64(submitted))
-        let frame = try await stage.renderer.submit(passes(submitted), on: ring, bundle: EffectLibrary.bundle, measurePasses: workload.timesPasses)
-        submitted += 1
-        ring.commandQueue.signalEvent(turns, value: UInt64(submitted))
-        return frame
+    private func submit(until count: Int) async throws(RenderingError) {
+        switch pending.count {
+        case count...: ()
+        default:
+            ring.commandQueue.waitForEvent(turns, value: UInt64(submitted))
+            pending.append(try await stage.renderer.submit(passes(submitted), on: ring, bundle: EffectLibrary.bundle, measurePasses: workload.timesPasses))
+            submitted += 1
+            ring.commandQueue.signalEvent(turns, value: UInt64(submitted))
+            try await submit(until: count)
+        }
+    }
+
+    private func finish() async throws(RenderingError) -> GPUCommitMetrics {
+        let metrics = try await pending[0].completion()
+        pending.removeFirst()
+        return metrics
     }
 
     func next() async throws(any Error) -> Cost {
-        let frame =
-            switch waiting {
-            case let frame?: frame
-            case nil: try await submit()
-            }
-        waiting = try await submit()
-        let metrics = try await frame.completion()
-        let before = exchange(&ended, with: metrics.gpuEndTime)
+        try await submit(until: 2)
+        let metrics = try await finish()
         let held = stage.device.currentAllocatedSize
         peak = max(peak, held - supplied)
-        return switch Int((metrics.gpuTime * 1e9).rounded()) {
-        case let nanoseconds where nanoseconds > 0 && metrics.gpuStartTime >= before: Cost(gpuNs: nanoseconds, peakBytes: peak, allocatedBytes: max(0, held - settled))
-        default: throw Fault.untimed(metrics, after: before)
+        switch Int(exactly: (metrics.gpuTime * 1e9).rounded()) {
+        case let nanoseconds? where nanoseconds > 0 && metrics.gpuEndTime.isFinite && metrics.gpuStartTime >= ended:
+            ended = metrics.gpuEndTime
+            return Cost(gpuNs: nanoseconds, peakBytes: peak, allocatedBytes: max(0, held - settled))
+        default: throw Fault.untimed(metrics, after: ended)
+        }
+    }
+
+    func close() async throws(any Error) {
+        switch pending.popLast() {
+        case nil: ()
+        case let frame?:
+            let ended = await Result { () async throws(RenderingError) in try await frame.completion() }
+            try await close()
+            _ = try ended.get()
         }
     }
 
     // --- [ANSWER]
 
     func check() async throws(any Error) -> Bool {
-        _ = try await waiting?.completion()
+        _ = try await finish()
         _ = try await stage.renderer.run([.copy(from: stage.picture(.rgba16) { _ in SIMD4(repeating: .nan) }, to: stage.output)])
         let source = stage.photograph(at: submitted)
-        _ = try await submit().completion()
+        try await submit(until: 1)
+        _ = try await finish()
         let (picture, reference) = try await (stage.renderer.reading(stage.output), stage.renderer.reading(source))
         let (light, detail, changed) = (picture.light / reference.light, picture.detail / reference.detail, picture.changed(from: reference))
         let ranges = workload.ranges
-        return switch ranges.light ~= light && ranges.detail ~= detail && ranges.changed ~= changed {
-        case true: true
-        case false: throw Fault.wrongPicture(light: light, detail: detail, changed: changed)
-        }
+        let isShown = ranges.light ~= light && ranges.detail ~= detail && ranges.changed ~= changed
+        let verdict: Result<Bool, Fault> = isShown ? .success(true) : .failure(.wrongPicture(light: light, detail: detail, changed: changed))
+        return try verdict.get()
     }
 }

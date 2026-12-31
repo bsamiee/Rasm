@@ -7,6 +7,10 @@
 #include "unit_list.h"
 #include "units.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint most_unit_corners MEANING("The line around a zone, with a back and a soffit or 4 corners of jambs, then 4 corners for each limit") = 7U * field_rows_limit + 4U;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 static inline auto following_corner(const uint index, const uint count, const uint own = 0U, const bool limits = false) -> uint {
@@ -95,27 +99,37 @@ struct Unit_rows {
     auto outlines_listed(const Unit_module& grid) const -> void;
     auto zones_listed(const Unit_module& grid) const -> void;
 
+    MEANING("Tells the host, which reads this before any other number, that the list leaves something out") auto fail() const -> void {
+        metal::atomic_store_explicit(&totals[3], 1U, metal::memory_order_relaxed);
+    }
+
+    MEANING("First of so many numbers of a count. One claim at least passes the end of a count that wraps, and that one fails") auto claimed(const uint count, const ulong wanted) const -> uint {
+        const uint first = metal::atomic_fetch_add_explicit(&totals[count], uint(wanted), metal::memory_order_relaxed);
+        wanted > ~0U - first ? fail() : void();
+        return first;
+    }
+
     template <typename Corner>
     auto write(const material_set_unit& unit, const material_unit_seat& seat, const uint count, const Corner& corner) const -> void {
-        const uint at = metal::atomic_fetch_add_explicit(&totals[0], 1U, metal::memory_order_relaxed);
-        const uint first = metal::atomic_fetch_add_explicit(&totals[1], count, metal::memory_order_relaxed);
+        const uint at = claimed(0U, 1UL);
+        const uint first = claimed(1U, count);
         const auto store = [&] {
             units[at] = with<&material_set_unit::first_corner, &material_set_unit::corner_count, &material_set_unit::region>(unit, first, count, search.region);
-            each(Steps<field_rows_limit>(count), [&](const uint index) { vertices[first + index] = corner(index); });
+            each(Steps<most_unit_corners>(count), [&](const uint index) { vertices[first + index] = corner(index); });
             const auto seated = [&] {
                 const material_tolerance by = laid.worked<&material_unit_work::tolerance, &material_units::tolerance>(unit.kind);
                 const float step = by.bow > 0.0F && unit.address[2] != material_leaf_line ? metal::max(finest_relief, 0.125F * seat.size[0]) : INFINITY;
-                const auto measured = [&](const uint index, const uint held) {
+                const auto measured = [&](const uint index, const ulong held) {
                     const uint next = following_corner(index, count, seat.own, unit.address[2] == material_leaf_voussoir);
-                    return held + side_steps(vertices[first + index], vertices[first + next], step);
+                    return held + ulong(side_steps(vertices[first + index], vertices[first + next], step));
                 };
-                const uint points = metal::isfinite(step) ? fold(Steps<field_rows_limit>(count), 0U, measured) : count;
-                const uint start = metal::atomic_fetch_add_explicit(&totals[2], points, metal::memory_order_relaxed);
-                seats[at] = with<&material_unit_seat::first, &material_unit_seat::step>(seat, start, step);
+                const ulong points = metal::isfinite(step) ? fold(Steps<most_unit_corners>(count), 0UL, measured) : ulong(count);
+                seats[at] = with<&material_unit_seat::first, &material_unit_seat::step>(seat, claimed(2U, points), step);
             };
             search.state == material_unit_state_laid ? seated() : void();
         };
-        metal::all(uint2(at, first + count - 1U) < uint2(search.unit_capacity, search.corner_capacity)) ? store() : void();
+        const bool fits = at < search.unit_capacity && first <= search.corner_capacity && count <= search.corner_capacity - first;
+        fits ? store() : void();
     }
 
     MEANING("Writes a unit by its corners, those past its own the line that trims it, each side of its own facing one joint") template <typename Corner>
@@ -137,11 +151,15 @@ struct Unit_rows {
             .standing = drawn.standing - 0.5F,
             .zone = place.zone
         };
-        write(unit, seat, count + 4U * limits.rows.count, [&](const uint index) {
-            const float3 found = index < count ? corner(index) : limits.corner(index - count);
-            const uint ring = index < count ? 0U : uint(count > seat.own) + (index - count) / 4U;
-            return material_set_corner{found.xy, found.z, ushort(index < seat.own ? 0U : uint(material_corner_trimming) + ring), 0U, uchar(index < seat.own ? metal::min(joint, 255U) : 0U)};
-        });
+        const uint inner = uint(count > seat.own);
+        const auto listed = [&] {
+            write(unit, seat, count + 4U * limits.rows.count, [&](const uint index) {
+                const float3 found = index < count ? corner(index) : limits.corner(index - count);
+                const uint ring = index < count ? 0U : inner + (index - count) / 4U;
+                return material_set_corner{found.xy, found.z, ushort(index < seat.own ? 0U : uint(material_corner_trimming) + ring), 0U, uchar(index < seat.own ? metal::min(joint, 255U) : 0U)};
+            });
+        };
+        limits.rows.count + inner <= uint(material_corner_trimming) ? listed() : fail();
     }
 };
 
@@ -379,10 +397,13 @@ inline auto Unit_rows::zones_listed(const Unit_module& grid) const -> void {
         return Zone_limits{zone.limits, float2(zone.place), reach};
     };
     const auto cut = [&](const material_zone& zone) __attribute__((always_inline)) { return zone.cut({float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, grid.course); };
-    each(Steps<field_rows_limit>(count), [&](const uint index) {
+    each(Steps<material_zone_stride>(count), [&](const uint index) {
         const device material_zone& area = laid.zone_at(index, wall);
         const uint sides = material_zone::sides_of(area);
-        const bool stands = area.lots.count == 0U && sides > 0U;
+        const uint2 copies = area.copies();
+        const bool laid_apart = area.lots.count == 0U && sides > 0U;
+        const bool stands = laid_apart && copies.x <= uint(material_zone_copies) / copies.y;
+        laid_apart && !stands ? fail() : void();
         const float2 period_of = index < shared ? grid.tile.period : float2(0.0F);
         const auto ringed = [&](const Placed_zone& nearest, const Zone_cut& own, const Zone_limits& limit, const uint ring) {
             const material_ring row = own.rings.zone.rings.first[ring];
@@ -427,7 +448,6 @@ inline auto Unit_rows::zones_listed(const Unit_module& grid) const -> void {
         const auto lined = [&](const uint copy) {
             const int2 way = int2(uint2(copy % span.x, copy / span.x)) - radius;
             const material_zone first = placed(index, middle + float2(way) * period_of).first;
-            const uint2 copies = first.copies();
             const auto written = [&](const uint number) {
                 const Placed_zone standing{first, uint2(number % copies.x, number / copies.x)};
                 const Zone_cut there = cut(standing.zone());
@@ -549,7 +569,7 @@ MATERIAL_LOSS(material_lost_units);
         rows.bond_listed(part, 0U, [](const uint) { return float3(0.0F); });
     };
     laid.coursed() ? listed(0U) : rows.outlines_listed(grid);
-    each(Steps<field_rows_limit>(laid.coursed() && front ? laid.zones.count + wall.zones.count : 0U), [&](const uint index) {
+    each(Steps<material_zone_stride>(laid.coursed() && front ? laid.zones.count + wall.zones.count : 0U), [&](const uint index) {
         const device material_zone& area = laid.zone_at(index, wall);
         area.lots.count == 0U && area.panel != 0U && material_zone::sides_of(area) > 0U ? listed(index + 1U) : void();
     });
@@ -569,7 +589,7 @@ MATERIAL_LOSS(material_lost_units);
     const material_unit_seat seat = seats[number];
     const auto corner = [&](const uint index) -> material_set_corner { return corners[unit.first_corner + index]; };
     const auto copy_line = [&] {
-        each(Steps<field_rows_limit>(unit.corner_count), [&](const uint index) { points[seat.first + index] = corner(index); });
+        each(Steps<most_unit_corners>(unit.corner_count), [&](const uint index) { points[seat.first + index] = corner(index); });
         placed[number] = with<&material_set_unit::first_corner, &material_set_unit::corner_count>(unit, seat.first, unit.corner_count);
     };
     const auto place_unit = [&] {
@@ -633,7 +653,7 @@ MATERIAL_LOSS(material_lost_units);
             count == 1U ? write(0U, start.xy, start.z) : sampled();
             return written + count;
         };
-        const uint count = fold(Steps<field_rows_limit>(unit.corner_count), 0U, side);
+        const uint count = fold(Steps<most_unit_corners>(unit.corner_count), 0U, side);
         const float2 size = 2.0F * pose.extent(frame, change) * safe_div(float2(unit.size), float2(seat.size));
         placed[number] =
             with<&material_set_unit::middle, &material_set_unit::along, &material_set_unit::size, &material_set_unit::first_corner, &material_set_unit::corner_count, &material_set_unit::projection>(

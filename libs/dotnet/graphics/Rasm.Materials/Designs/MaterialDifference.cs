@@ -26,14 +26,14 @@ internal sealed record ControlDifference<T> : MaterialDifference where T : notnu
     private readonly Differences<T> _between;
 
     internal ControlDifference((MaterialDesign Design, Field<MaterialDesign, T> Field, T Value) from, (MaterialDesign Design, Field<MaterialDesign, T> Field, T Value) to,
-        string here, string there, Loan loan, bool seeds) : base(from.Field.Property.Key, from.Field.Member.Section.Add(from.Field.Member.Name), here, there) {
+        string here, string there, Loan loan, bool discrete) : base(from.Field.Property.Key, from.Field.Member.Section.Add(from.Field.Member.Name), here, there) {
         Domain<T> domain = to.Field.Member.Domain(to.Design);
         (_from, _to, _loan) = (from, to, loan);
         _between = new(new Property<T, T>(new Key.Path([]), from.Field.Member.Name, static value => Some(value)) {
             Domain = _ => domain,
             Write = Some<Func<T, T, Fin<T>>>(static (_, value) => value),
         }.Differences(from.Value, to.Value));
-        Divides = !seeds && domain is not Domain<T>.Offered && _between.Rows.ForAll(static row => row.Divides);
+        Divides = !discrete && domain is not Domain<T>.Offered && _between.Rows.ForAll(static row => row.Divides);
     }
 
     public override (Option<string> From, Option<string> To) Values(QuantityFormat format) => (Said(format, _from), Said(format, _to));
@@ -264,14 +264,14 @@ internal static class MaterialComparison {
         Seq<string> lists = Lists(pair.Theirs, pair.Record, pair.There).Strict();
         return toSeq(MaterialEditor.Leaves(pair.Mine, pair.Record, pair.Here).Choose(own => theirs.Find(other => string.Equals(other.Path, own.Path, StringComparison.Ordinal)).Match(
                 Some: other => Unnamed(MaterialPath.PathOf(other.Field.Property.Key)) ? Whole(own.Path, own.Field.Property)
-                    : own.Field.Read(new Valued(from, to, other.Field, (here, there) => ($"{pair.Mine.Key}.{here}", $"{called(pair.Theirs.Key)}.{there}", Lent(there), Seeds(here)))),
+                    : own.Field.Read(new Valued(from, to, other.Field, (here, there) => ($"{pair.Mine.Key}.{here}", $"{called(pair.Theirs.Key)}.{there}", Lent(there), Discrete(here)))),
                 None: () => theirs.Find(other => MaterialPath.Within(other.Path, own.Path) || MaterialPath.Within(own.Path, other.Path))
                     .Bind(other => Whole(other.Path.Length < own.Path.Length ? other.Path : own.Path, own.Field.Property)))).DistinctBy(static row => row.Key))
             + Lists(pair.Mine, pair.Record, pair.Here).Filter(list => lists.Exists(held => string.Equals(held, list, StringComparison.Ordinal))).Bind(Unshared);
 
         bool Unnamed(string path) => pair.Theirs.Reads.Exists(read => MaterialPath.Within(read.Path, path) && read.Field.Contains('.', StringComparison.Ordinal));
 
-        bool Seeds(string path) => pair.Mine.Placed(path).Exists(static place => place.Parameter is MaterialParameter.Number { Seed: true });
+        bool Discrete(string path) => pair.Mine.Placed(path).Exists(static place => place.Parameter is MaterialParameter.Number { Seed: true } or MaterialParameter.Choice);
 
         Loan Lent(string path) => new(to, $"{pair.Theirs.Place}.{pair.Theirs.Numbered(path)}");
 
@@ -307,7 +307,7 @@ internal static class MaterialComparison {
 
     private static Seq<string> Entries(MaterialStep step, string list) => step.Names(list).Map(static (name, index) => name.Map(static called => $".{called}").IfNone(() => MaterialRows.Entry(None, index))).Strict();
 
-    private sealed record Valued(MaterialDesign From, MaterialDesign To, Field<MaterialDesign> Other, Func<string, string, (string Here, string There, Loan Loan, bool Seeds)> Places)
+    private sealed record Valued(MaterialDesign From, MaterialDesign To, Field<MaterialDesign> Other, Func<string, string, (string Here, string There, Loan Loan, bool Discrete)> Places)
         : FieldReader<MaterialDesign, Option<MaterialDifference>> {
         public override Option<MaterialDifference> Read<T>(Field<MaterialDesign, T> field)
             => from other in Optional(Other as Field<MaterialDesign, T>)
@@ -315,7 +315,7 @@ internal static class MaterialComparison {
                from value in other.Member.Read(To)
                where !EqDefault<T>.Equals(own, value)
                let places = Places(MaterialPath.PathOf(field.Property.Key), MaterialPath.PathOf(other.Property.Key))
-               select (MaterialDifference)new ControlDifference<T>((From, field, own), (To, other, value), places.Here, places.There, places.Loan, places.Seeds);
+               select (MaterialDifference)new ControlDifference<T>((From, field, own), (To, other, value), places.Here, places.There, places.Loan, places.Discrete);
 
         public override Option<MaterialDifference> Read<T>(Items<MaterialDesign, T> items) => None;
     }

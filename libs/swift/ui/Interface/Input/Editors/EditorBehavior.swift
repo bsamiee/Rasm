@@ -1,4 +1,5 @@
 public import AppKit
+public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -29,32 +30,23 @@ public enum EditorHeight: Hashable, Sendable {
     case fits(ClosedRange<CGFloat>)
 }
 
-struct EditorBehavior: Sendable {
-    var height = EditorHeight.fills
-    var overscroll: CGFloat = 0
-    var assistance: Binding<TextAssistance>?
-    var completionTriggers: Set<Character> = []
-    var completions: (@MainActor (_ word: String, _ text: String, _ offset: Int) -> [String])?
-    var files: (@MainActor ([URL]) -> String?)?
-    var gutter: (@MainActor (_ line: Int) -> [CodeGutterMark])?
+public struct EditorBehavior: Sendable {
+    public var height = EditorHeight.fills
+    public var overscroll: CGFloat = 0
+    public var header = Visibility.hidden
+    public var assistance: Binding<TextAssistance>?
+    public var completions: (triggers: Set<Character>, words: @MainActor (_ word: String, _ text: String, _ offset: Int) -> [String])?
+    public var files: (@MainActor ([URL]) -> String?)?
+    public var gutter: (@MainActor (_ line: Int) -> [CodeGutterMark])?
+    public var diffMarkers: [Int: CodeDiffMarker] = [:]
+    public var breakpoints: Binding<Set<Int>>?
+    public var find: (query: Binding<FindQuery>, show: (@MainActor () -> Void)?)?
+    public var onSelectionChange: (@MainActor (_ ranges: [NSRange], _ positions: [CodeLinePosition]) -> Void)?
+    var onCommandKey: (@MainActor (Character) -> Bool)?
+
+    public init() {}
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry var editorBehavior = EditorBehavior() }
-
-extension View {
-    public func editorHeight(_ height: EditorHeight) -> some View { transformEnvironment(\.editorBehavior) { behavior in behavior.height = height } }
-
-    public func editorOverscroll(_ share: CGFloat) -> some View { transformEnvironment(\.editorBehavior) { behavior in behavior.overscroll = share } }
-
-    public func editorAssistance(_ assistance: Binding<TextAssistance>) -> some View { transformEnvironment(\.editorBehavior) { behavior in behavior.assistance = assistance } }
-
-    public func editorCompletions(after triggers: Set<Character> = [], _ words: @escaping @MainActor (_ word: String, _ text: String, _ offset: Int) -> [String]) -> some View {
-        transformEnvironment(\.editorBehavior) { behavior in (behavior.completionTriggers, behavior.completions) = (triggers, words) }
-    }
-
-    public func editorGutter(_ marks: @escaping @MainActor (_ line: Int) -> [CodeGutterMark]) -> some View { transformEnvironment(\.editorBehavior) { behavior in behavior.gutter = marks } }
-
-    public func editorFiles(_ text: @escaping @MainActor ([URL]) -> String?) -> some View { transformEnvironment(\.editorBehavior) { behavior in behavior.files = text } }
-}
+extension EnvironmentValues { @Entry public var editorBehavior = EditorBehavior() }

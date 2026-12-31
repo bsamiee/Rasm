@@ -57,6 +57,8 @@ public import SwiftUI
 
     func finish() { chosen = nil }
 
+    func finish(_ row: UUID) { chosen = chosen == row ? nil : chosen }
+
     func reset() { (highlighted, reached, chosen) = (nil, nil, nil) }
 }
 
@@ -78,7 +80,7 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
     @Environment(MenuTracking.self) private var menu: MenuTracking?
     @State private var own = MenuTracking()
     @State private var row = UUID()
-    @State private var isFlashing = false
+    @State private var flash: UUID?
     @AccessibilityFocusState private var isSpoken: Bool
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -87,33 +89,39 @@ public struct MenuRowButtonStyle: PrimitiveButtonStyle {
             tracking.choose(row)
         } label: {
             configuration.label
-        }.buttonStyle(MenuRowSurface(highlight: isFlashing ? nil : highlight, row: row, tracking: tracking)).preference(key: MenuRowsKey.self, value: isEnabled ? [row] : []).id(row)
-            .accessibilityFocused($isSpoken).onChange(of: tracking.reached == row) { _, isReached in isSpoken = isReached }.onChange(of: tracking.chosen) { _, chosen in
-                switch chosen {
-                case row?: run(configuration, in: tracking)
-                default: break
-                }
-            }
+        }.buttonStyle(MenuRowSurface(highlight: flash == nil ? highlight : nil, row: row, tracking: tracking)).preference(key: MenuRowsKey.self, value: isEnabled ? [row] : []).id(row)
+            .accessibilityFocused($isSpoken).onChange(of: tracking.reached == row) { _, isReached in isSpoken = isReached }.onChange(of: isEnabled && tracking.chosen == row) { _, isChosen in
+                isChosen ? run(configuration, in: tracking) : withdraw(from: tracking)
+            }.onDisappear { withdraw(from: tracking) }
         switch menu {
         case nil: button
         case .some: button.focusable(false)
         }
     }
 
+    private func withdraw(from tracking: MenuTracking) {
+        flash = nil
+        tracking.finish(row)
+    }
+
     private func run(_ configuration: Configuration, in tracking: MenuTracking) {
+        let choice = UUID()
         withAnimation(theme.motion.animation(.custom(theme.menu.flash), policy: motionPolicy, fallback: .cut)) {
-            isFlashing = true
+            flash = choice
         } completion: {
-            isFlashing = false
-            switch (tracking.chosen, dismissPanel) {
-            case (row?, let dismissPanel?) where dismissesPanel && pin?.wrappedValue != true:
-                tracking.finish()
-                dismissPanel { configuration.trigger() }
-            case (row?, _):
-                tracking.finish()
-                configuration.trigger()
-            default: break
+            switch tracking.chosen {
+            case row? where flash == choice: perform(configuration, in: tracking)
+            case .some, nil: ()
             }
+        }
+    }
+
+    private func perform(_ configuration: Configuration, in tracking: MenuTracking) {
+        let dismissal = dismissesPanel && pin?.wrappedValue != true ? dismissPanel : nil
+        withdraw(from: tracking)
+        switch dismissal {
+        case let dismiss?: dismiss { configuration.trigger() }
+        case nil: configuration.trigger()
         }
     }
 }
@@ -173,19 +181,14 @@ public struct MenuFormStyle: FormStyle {
             }.scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(trigger: presentation?.wrappedValue).fittedScrollHeight(maxHeight: available?.height).onChange(of: tracking.reached) { _, row in
                 switch row {
                 case let id?: viewport.scrollTo(id)
-                case nil: break
+                case nil: ()
                 }
             }
         }.background {
             SwiftUI.Color.clear.focusable().focused($isFocused).focusEffectDisabled().onRovingMoveCommand(axes: .vertical) { delta in tracking.step(delta, boundary: boundary) }.onKeyPress(
                 keys: [.return, .space], phases: .down
             ) { press in press.heldModifiers.isEmpty && tracking.choose(tracking.highlighted) ? .handled : .ignored }.accessibilityHidden(true)
-        }.defaultFocus($isFocused, true).onPreferenceChange(MenuRowsKey.self) { rows in tracking.show(rows) }.onChange(of: presentation?.wrappedValue) { _, presentation in
-            switch presentation {
-            case true?: tracking.reset()
-            case false?, nil: break
-            }
-        }
+        }.defaultFocus($isFocused, true).onPreferenceChange(MenuRowsKey.self) { rows in tracking.show(rows) }.onChange(of: presentation?.wrappedValue) { tracking.reset() }
     }
 }
 

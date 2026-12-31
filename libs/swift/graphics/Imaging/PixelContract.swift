@@ -2,8 +2,9 @@ public import Color
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
-internal import ImagingLayout
+internal import Encoding
 public import Metal
+package import ReconstructionLayout
 public import Rendering
 public import ShadingLayout
 
@@ -129,39 +130,30 @@ public struct PixelContract: Hashable, Sendable {
     public func alphaMode(for role: ColorRole) -> CIRenderDestinationAlphaMode { role == .mask ? .none : .premultiplied }
 
     public func colorSpace(for role: ColorRole) throws(RenderingError) -> CGColorSpace? {
-        try pixelColorSpace(for: role).map { space throws(RenderingError) in
-            switch space.cgColorSpace {
-            case let cgSpace?: cgSpace
-            case nil: throw .unavailable(.colorSpace(space.name as String))
-            }
-        }
+        try pixelColorSpace(for: role).map { space throws(RenderingError) in try RenderingError.require(space.cgColorSpace, or: .unavailable(.colorSpace(space.name as String))) }
     }
 
     // --- [RENDERING]
 
+    package var upscaling: reconstruction_color_mode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual }
+
     public func mapHighlights(_ image: CIImage, using mapping: HighlightMapping) throws(RenderingError) -> CIImage {
+        let peaks = try mapping.peaks(from: image.contentHeadroom, to: dynamicRange.effectiveHeadroom)
         switch mapping {
-        case .clip(let peak):
-            let ceiling = CGFloat((peak.map(DynamicRangeMode.edr) ?? dynamicRange).effectiveHeadroom)
+        case .clip:
+            let ceiling = CGFloat(peaks.destination)
             let clamp = CIFilter.colorClamp()
             clamp.inputImage = image
             clamp.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
             clamp.maxComponents = CIVector(x: ceiling, y: ceiling, z: ceiling, w: 1)
             return clamp.outputImage ?? image
+        case .compress where peaks.destination == 0: return image
         case .compress:
-            let peaks = try mapping.peaks(from: image.contentHeadroom, to: dynamicRange.effectiveHeadroom)
-            switch peaks.destination {
-            case 0: return image
-            default:
-                let filter = CIFilter.toneMapHeadroom()
-                filter.inputImage = image
-                filter.sourceHeadroom = peaks.source
-                filter.targetHeadroom = peaks.destination
-                switch filter.outputImage {
-                case let output?: return output
-                case nil: throw .renderFailed(nil)
-                }
-            }
+            let filter = CIFilter.toneMapHeadroom()
+            filter.inputImage = image
+            filter.sourceHeadroom = peaks.source
+            filter.targetHeadroom = peaks.destination
+            return try RenderingError.require(filter.outputImage, or: .renderFailed(nil))
         }
     }
 
@@ -185,9 +177,7 @@ public struct PixelContract: Hashable, Sendable {
     }
 
     public func configureDestination(_ destination: CIRenderDestination, for role: ColorRole, dithered: Bool = true) throws(RenderingError) {
-        destination.isFlipped = true
-        destination.alphaMode = alphaMode(for: role)
-        destination.colorSpace = try colorSpace(for: role)
+        destination.store(in: try colorSpace(for: role), alpha: alphaMode(for: role))
         let standard = role == .drawable && !dynamicRange.isExtended
         destination.isDithered = dithered && standard
         destination.isClamped = standard || role == .mask
@@ -216,30 +206,5 @@ extension shading_color_encoding {
 }
 
 extension MTLPixelFormat {
-    public var appliesSRGBTransfer: Bool { imaging_pixel_layout(format: self, options: []).srgb }
-
-    package func canFilter(on device: any MTLDevice) -> Bool {
-        let layout = imaging_pixel_layout(format: self, options: [])
-        return layout.sampled == .float && (layout.component != .float || device.supports32BitFloatFiltering)
-    }
-
-    var bitmap: (format: CIFormat, depth: BitmapLayout.Depth)? {
-        switch self {
-        case .a8Unorm: (.A8, .byte)
-        case .r8Unorm, .r8Unorm_srgb: (.R8, .byte)
-        case .r16Unorm: (.R16, .short)
-        case .r16Float: (.Rh, .half)
-        case .r32Float: (.Rf, .float)
-        case .rg8Unorm, .rg8Unorm_srgb: (.RG8, .byte)
-        case .rg16Unorm: (.RG16, .short)
-        case .rg16Float: (.RGh, .half)
-        case .rg32Float: (.RGf, .float)
-        case .rgba8Unorm, .rgba8Unorm_srgb: (.RGBA8, .byte)
-        case .bgra8Unorm, .bgra8Unorm_srgb: (.BGRA8, .byte)
-        case .rgba16Unorm: (.RGBA16, .short)
-        case .rgba16Float: (.RGBAh, .half)
-        case .rgba32Float: (.RGBAf, .float)
-        default: nil
-        }
-    }
+    public var appliesSRGBTransfer: Bool { layout.srgb }
 }

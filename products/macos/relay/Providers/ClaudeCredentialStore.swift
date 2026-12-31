@@ -126,8 +126,8 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountError) {
         let file = existingConfigFile
-        try file.deletingLastPathComponent().createDirectory()
-        try await Lockfile.withLocks([Lockfile(file.appendingPathExtension("lock").filePath)], within: .seconds(10)) { () async throws(AccountError) in
+        try AccountError.catching { try file.deletingLastPathComponent().createDirectory() }
+        try await Lockfile.withLocks([Lockfile(AccountError.catching { try file.appendingPathExtension("lock").localPath })], within: .seconds(10)) { () async throws(AccountError) in
             let written = JSONDocument(ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true), keeping: try Self.decode(JSONDocument.self, from: file))
             let mode = try AccountError.catching { try file.status()?.permissions }
             let document = try AccountError.catching { try JSONEncoder().encode(written) }
@@ -136,8 +136,8 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     private var existingConfigFile: URL {
-        switch Result(catching: { () throws(Errno) in try directoryConfigFile.filePath.stat() }) {
-        case .success(let stat) where stat.type == .regular:
+        switch Result(catching: { () throws(FileError) in try directoryConfigFile.status() }) {
+        case .success(let stat?) where stat.type == .regular:
             let writable = !stat.permissions.isDisjoint(with: [.ownerWrite, .groupWrite, .otherWrite])
             return stat.size > 0 || (writable && !FileManager.default.fileExists(atPath: configFile.path(percentEncoded: false))) ? directoryConfigFile : configFile
         default: return configFile
@@ -145,7 +145,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     private static func decode<Value: Decodable>(_ type: Value.Type, from file: URL) throws(AccountError) -> Value? {
-        try file.contents().map { data throws(AccountError) in try AccountError.catching { try JSONDecoder().decode(type, from: data) } }
+        try AccountError.catching { try file.contents().map { data in try JSONDecoder().decode(type, from: data) } }
     }
 
     // --- [KEYCHAIN_ITEM]
@@ -156,14 +156,16 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         let password: Data? =
             switch try await item(service).read() {
             case let held?: held
-            case nil: try credentialFile.contents()
+            case nil: try AccountError.catching { try credentialFile.contents() }
             }
         return try password.map { data throws(AccountError) in try AccountError.catching { try JSONDecoder().decode(JSONDocument<ClaudeCredentialItem>.self, from: data) } }
     }
 
     func deleteItem(overflowing: Bool = true) async throws(AccountError) {
         let suffixes = overflowing ? Self.itemSuffixes : Array(Self.itemSuffixes.prefix(1))
-        try await withTaskCancellationShield { () async throws(AccountError) in _ = try await suffixes.concurrentMap { suffix throws(AccountError) in try await item(service + suffix).delete() } }
+        try await withTaskCancellationShield { () async throws(AccountError) in
+            try await suffixes.concurrentForEach { suffix async throws(AccountError) in try await item(service + suffix).delete() }
+        }
         _ = try AccountError.catching { try credentialFile.remove() }
     }
 
@@ -201,11 +203,13 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(AccountError) in
-            try directory.createDirectory()
+            try AccountError.catching { try directory.createDirectory() }
             let canonical = try AccountError.catching { try directory.canonical() }
-            return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
-                Lockfile(url.filePath, policy: .init(stale: .seconds(60), update: .seconds(5)))
-            } + [Lockfile(storageWriteLockfile(in: directory).filePath, policy: .init(stale: .seconds(15)))]
+            return try AccountError.catching {
+                try [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
+                    Lockfile(try url.localPath, policy: .init(stale: .seconds(60), update: .seconds(5)))
+                } + [Lockfile(storageWriteLockfile(in: directory).localPath, policy: .init(stale: .seconds(15)))]
+            }
         }
         return try await Lockfile.withLocks(lockfiles.flatMap(\.self), within: .seconds(10), body)
     }

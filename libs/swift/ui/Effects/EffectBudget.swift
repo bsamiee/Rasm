@@ -37,6 +37,19 @@ public struct EffectBudget: Hashable, Sendable {
         public var inactiveSceneActivity: RenderActivity = .active
         public var preferredMaximumFrameRate: Int? = nil
         public var respectsRendererCapabilities: Bool = true
+
+        fileprivate func limited(_ budget: EffectBudget, to activity: RenderActivity, by policy: Motion.Policy) -> EffectBudget {
+            var limited = budget
+            limited.activity = policy.permitsMotion ? budget.activity.merged(with: activity) : .paused
+            limited.prefersTransitionCrossfade = budget.prefersTransitionCrossfade || !policy.permitsMotion
+            limited.transitionDuration =
+                switch policy {
+                case .system: budget.transitionDuration
+                case .reduced: min(budget.transitionDuration, reduced.transitionDuration)
+                case .disabled: 0
+                }
+            return limited
+        }
     }
 
     public static let readsPerPixel = Int(effect_placement.parameter(\.reads)?.usual.lowerBound ?? 1)...Int(effect_most_reads)
@@ -55,8 +68,8 @@ public struct EffectBudget: Hashable, Sendable {
     public let readsPerPixel: ClosedRange<Int>
     public let silhouetteSamples: Int
     public let sampleScale: Double
-    public let transitionDuration: TimeInterval
-    public let prefersTransitionCrossfade: Bool
+    public private(set) var transitionDuration: TimeInterval
+    public private(set) var prefersTransitionCrossfade: Bool
 
     public init(
         activity: RenderActivity = .active, permitsShaders: Bool = true, readsPerFrame: Int = 62_000_000, readsPerPixel: ClosedRange<Int> = EffectBudget.readsPerPixel, silhouetteSamples: Int = 4_096,
@@ -89,7 +102,7 @@ public struct EffectBudget: Hashable, Sendable {
             case (_, .saving, _), (_, _, .throttled): configuration.balanced
             case (.system, .nominal, .active): configuration.full
             }
-        return base.with(activity: base.activity.merged(with: activity))
+        return configuration.limited(base, to: activity, by: motionPolicy)
     }
 
     public static func resolve(demand: EffectFrameDemand, configuration: Configuration = .standard) -> Self {
@@ -103,7 +116,10 @@ public struct EffectBudget: Hashable, Sendable {
             }
         let metalUnavailable = configuration.respectsRendererCapabilities && demand.requiresInteractiveMetal && demand.capabilities?.supportsMetal4 == false
         let effectiveActivity = demand.renderActivity.merged(with: visibilityActivity)
-        let resolved = metalUnavailable ? configuration.minimal : resolve(activity: effectiveActivity, motionPolicy: demand.motionPolicy, load: demand.load, configuration: configuration)
+        let resolved =
+            metalUnavailable
+            ? configuration.limited(configuration.minimal, to: effectiveActivity, by: demand.motionPolicy)
+            : resolve(activity: effectiveActivity, motionPolicy: demand.motionPolicy, load: demand.load, configuration: configuration)
         let displayHz = configuration.respectsRendererCapabilities ? demand.capabilities?.maximumFramesPerSecond : nil
         let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].compacted().filter { hz in hz > 0 }.min()
         return ceilingHz.map { resolved.with(activity: resolved.activity.merged(with: .throttled(hz: $0))) } ?? resolved

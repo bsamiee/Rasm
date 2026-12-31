@@ -152,7 +152,7 @@ CheckOptions:
     # --- [CHECKERS]
 
     # Sizes past `max_size` fail as `bad_alloc` does, `custom-throwing-member` and `custom-variant-access` report each throwing access
-    bugprone-exception-escape.IgnoredExceptions: 'bad_array_new_length,length_error,bad_optional_access,bad_variant_access'
+    bugprone-exception-escape.IgnoredExceptions: 'bad_array_new_length,length_error,bad_optional_access,bad_variant_access,__bad_variant_access_with_msg'
     bugprone-sizeof-expression.WarnOnSizeOfPointer: true
     bugprone-too-small-loop-variable.MagnitudeBitsUpperLimit: 32
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
@@ -206,6 +206,8 @@ CheckOptions:
     # Clang names each binding a `template for` over a tuple declares `__u<N>`
     readability-identifier-naming.LocalVariableIgnoredRegexp: '^__u[0-9]+$'
     readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+    # Apple's constants keep their framework prefix
+    readability-identifier-naming.MacroDefinitionIgnoredRegexp: '^k[A-Z]{2}[A-Za-z0-9]*$'
     readability-identifier-naming.MemberCase: lower_case
     readability-identifier-naming.MethodCase: lower_case
     readability-identifier-naming.NamespaceCase: lower_case

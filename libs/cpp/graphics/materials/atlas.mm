@@ -8,7 +8,6 @@
 #include <memory>
 #include <ranges>
 #include <span>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -24,7 +23,6 @@
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.h"
-#include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/textures.h"
 #include "library.h"
@@ -100,7 +98,7 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
     std::unique_ptr<mesh_shape, std::constant_wrapper<mesh_shape_destroy>> shape{};
     std::unique_ptr<mesh_atlas, std::constant_wrapper<mesh_atlas_destroy>> atlas{};
     float pitch{};
-    const auto side = library.longest_side();
+    const auto side = longest_side(library);
     const auto laid = [&] {
         scheduling::Storing storing{.memory = library.queue->memory()};
         const auto plane = [&](MTLPixelFormat format) {
@@ -120,6 +118,7 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
     };
     return require(raster.width > 0U && raster.height > 0U && std::max(raster.width, raster.height) <= side,
         [&] { return failure(Cause::invalid, std::format("an atlas of {} by {} texels has no place on this device, which takes 1 to {} a side", raster.width, raster.height, side)); })
+        .and_then([&] { return require(raster.reach <= 32767U, [&] { return failure(Cause::invalid, std::format("a reach of {} texels passes the 32,767 a domain pads by", raster.reach)); }); })
         .and_then([&] { return require(mesh.coordinates != nullptr, [] static { return failure(Cause::invalid, "the mesh has no texture coordinates to lay it flat by"); }); })
         .and_then([&] { return settled(mesh_shapes_create(&mesh, 1U, nullptr, nullptr, nullptr, std::out_ptr(shape))); })
         .and_then([&] { return settled(mesh_atlas_create(shape.get(), &raster, nullptr, nullptr, &pitch, std::out_ptr(atlas))); })

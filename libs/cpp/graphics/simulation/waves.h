@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum simulation_wave_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) simulation_wave_role : uint32_t {
     simulation_wave_role_surface MEANING("Height, then its slope along each axis"),
     simulation_wave_role_state MEANING("Height in meters and its rate in m/s, kept from one frame to the next"),
     simulation_wave_role_raised MEANING("Heights at rest the frame starts from, in place of the state before it. This, the forcing and the speeds cover the domain at any size"),

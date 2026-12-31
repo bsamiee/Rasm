@@ -1,5 +1,6 @@
 using System.Numerics;
 using CsCheck;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Wacton.Unicolour;
 using Xunit;
@@ -26,6 +27,16 @@ public sealed class PaletteTests {
                 },
                 static second => Assert.Equal(0.25f, second.Share, 1e-6f));
         });
+
+    [Fact]
+    public void EqualColorsPastTheMostAnAppearanceHoldsAreMeasuredAsOne() {
+        Palette equal = Palette.Of([.. Enumerable.Range(0, 9).Select(static _ => Shown(new Vector3(0.5f), 1f, Vector2.Zero))]).ThrowIfFail();
+
+        imaging_appearance_measurement measured = PictureAppearance.Of(equal).Measurement;
+
+        Assert.Equal((9, 1u), (equal.Colors.Count, measured.color_count));
+        Assert.Equal(1f, measured.colors[0].share, 1e-6f);
+    }
 
     private static PaletteColor Shown(Vector3 light, float share, Vector2 place)
         => new(new Unicolour(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, light.X, light.Y, light.Z), share) { Place = Some(place) };

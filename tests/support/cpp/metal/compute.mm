@@ -19,9 +19,9 @@
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/pixel_format.h"
 
 namespace test::metal {
 

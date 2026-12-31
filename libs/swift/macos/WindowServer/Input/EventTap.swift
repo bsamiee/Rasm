@@ -1,6 +1,7 @@
 public import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
+internal import Encoding
 internal import MacOSSPI
 internal import Privacy
 internal import Synchronization
@@ -17,15 +18,30 @@ public final class EventTap: Sendable {
         case process(pid_t)
     }
 
-    private struct Live: ~Copyable, Sendable {
+    private final class Live: Sendable {
         let port: CFMachPort
-        let source: RunLoopSource
+        let source: Mutex<RunLoopSource?>
         let registration: CallbackRegistry<@Sendable (CGEventType, CGEvent) -> CGEvent?>.Registration
         let thread: DedicatedRunLoopThread
 
-        deinit {
+        var isEnabled: Bool {
+            get { CGEvent.tapIsEnabled(tap: port) }
+            set { CGEvent.tapEnable(tap: port, enable: newValue) }
+        }
+
+        init(port: CFMachPort, source: consuming RunLoopSource, registration: CallbackRegistry<@Sendable (CGEventType, CGEvent) -> CGEvent?>.Registration, thread: DedicatedRunLoopThread) {
+            (self.port, self.registration, self.thread) = (port, registration, thread)
+            self.source = Mutex(consume source)
+        }
+
+        func retire() {
             registration.cancel()
+            CFRunLoopGetCurrent() === thread.runLoop ? remove() : thread.runLoop.perform { [self] in remove() }
+        }
+
+        private func remove() {
             CFMachPortInvalidate(port)
+            _ = source.withLock { $0.take() }
         }
     }
 
@@ -38,10 +54,13 @@ public final class EventTap: Sendable {
         thread: DedicatedRunLoopThread? = nil, handler: @escaping @Sendable (EventTap, CGEventType, CGEvent) -> CGEvent?
     ) throws(WindowServerError) {
         let thread = thread ?? Self.eventThread
+        let isListenOnly = options == .listenOnly
         let registration = tapHandlers.register { [weak self] type, event in
             switch self {
-            case let tap?: handler(tap, type, event)
-            case nil: event
+            case let tap?:
+                let result = handler(tap, type, event)
+                return isListenOnly ? event : result
+            case nil: return event
             }
         }
         let receive: CGEventTapCallBack = { _, type, event, context in
@@ -57,32 +76,24 @@ public final class EventTap: Sendable {
                 unsafe CGEvent.tapCreate(tap: location, place: placement, options: options, eventsOfInterest: eventsOfInterest, callback: receive, userInfo: registration.context)
             case .process(let pid): unsafe CGEvent.tapCreateForPid(pid: pid, place: placement, options: options, eventsOfInterest: eventsOfInterest, callback: receive, userInfo: registration.context)
             }
-        let port: CFMachPort =
-            switch created {
-            case let port?: port
-            case nil where options == .listenOnly: throw Permission.listenEvent.missing.map(WindowServerError.privacy) ?? .refused
-            case nil: throw Permission.accessibility.missing.map(WindowServerError.privacy) ?? .refused
-            }
-        CGEvent.tapEnable(tap: port, enable: false)
-        switch CFMachPortCreateRunLoopSource(nil, port, 0) {
-        case let source?:
-            live.withLock { $0 = Live(port: port, source: RunLoopSource(source: source, runLoop: thread.runLoop), registration: registration, thread: thread) }
-            switch enabled {
-            case true: CGEvent.tapEnable(tap: port, enable: true)
-            case false: ()
-            }
-        case nil:
-            CFMachPortInvalidate(port)
-            throw .refused
+        do throws(WindowServerError) {
+            let port = try WindowServerError.require(created, or: (isListenOnly ? Permission.listenEvent : .accessibility).missing.map(WindowServerError.privacy) ?? .refused)
+            CGEvent.tapEnable(tap: port, enable: false)
+            let source = try WindowServerError.require(CFMachPortCreateRunLoopSource(nil, port, 0), or: .refused)
+            let installed = Live(port: port, source: RunLoopSource(source: source, runLoop: thread.runLoop), registration: registration, thread: thread)
+            live.withLock { $0 = installed }
+            installed.isEnabled = enabled
+        } catch {
+            registration.cancel()
+            created.map(CFMachPortInvalidate)
+            throw error
         }
     }
 
+    deinit { invalidate() }
+
     public static func installed(limit: Int = 256) throws(WindowServerError) -> [CGEventTapInformation] {
-        let capacity: UInt32 =
-            switch UInt32(exactly: limit) {
-            case let count?: count
-            case nil: throw .refused
-            }
+        let capacity = try WindowServerError.require(UInt32(exactly: limit), or: .refused)
         return try unsafe [CGEventTapInformation](unsafeUninitializedCapacity: limit) { buffer, written throws(WindowServerError) in
             var count: UInt32 = 0
             try WindowServerError.check(unsafe CGGetEventTapList(capacity, buffer.baseAddress, &count))
@@ -90,34 +101,32 @@ public final class EventTap: Sendable {
         }
     }
 
-    private var port: CFMachPort? { live.withLock { $0?.port } }
-
     public var isEnabled: Bool {
-        get { port.map(CGEvent.tapIsEnabled(tap:)) ?? false }
-        set {
-            switch port {
-            case let port?: CGEvent.tapEnable(tap: port, enable: newValue)
-            case nil: ()
-            }
-        }
+        get { live.withLock { $0 }?.isEnabled == true }
+        set { live.withLock { $0 }?.isEnabled = newValue }
     }
 
-    public func invalidate() { _ = live.withLock { live in live.take() } }
+    public func invalidate() { live.withLock { $0.take() }?.retire() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
     public static var symbolicHotKeys: [UInt32: (keyCode: CGKeyCode, flags: CGEventFlags)] {
-        let assigned = (0..<512 as Range<UInt32>).compactMap { id -> (UInt32, (keyCode: CGKeyCode, flags: CGEventFlags))? in
-            var (character, keyCode, modifiers): (UInt16, CGKeyCode, UInt64) = (0, .max, 0)
-            let status = unsafe CGSGetSymbolicHotKeyValue?(id, &character, &keyCode, &modifiers)
-            return switch status {
-            case .success? where keyCode != .max: (id, (keyCode, CGEventFlags(rawValue: modifiers)))
-            default: nil
+        get throws(WindowServerError) {
+            switch unsafe CGSGetSymbolicHotKeyValue {
+            case nil: throw WindowServerError(CGError.notImplemented)
+            case let read?:
+                let assigned = (0..<512 as Range<UInt32>).compactMap { id -> (UInt32, (keyCode: CGKeyCode, flags: CGEventFlags))? in
+                    var (character, keyCode, modifiers): (UInt16, CGKeyCode, UInt64) = (0, .max, 0)
+                    return switch unsafe read(id, &character, &keyCode, &modifiers) {
+                    case .success where keyCode != .max: (id, (keyCode, CGEventFlags(rawValue: modifiers)))
+                    default: nil
+                    }
+                }
+                return Dictionary(uniqueKeysWithValues: assigned)
             }
         }
-        return Dictionary(uniqueKeysWithValues: assigned)
     }
 
     public static func isSymbolicHotKeyEnabled(_ id: UInt32) -> Bool? { CGSIsSymbolicHotKeyEnabled?(id) }

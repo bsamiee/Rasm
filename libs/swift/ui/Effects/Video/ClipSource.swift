@@ -23,30 +23,33 @@ public import ShadingLayout
 
     // --- [READING]
 
-    private func shot(_ reading: Reading, at time: Duration, in session: ComputeEffectSession, _ graph: borrowing PassGraph) throws(RenderingError) -> ClipEdit.Shot? {
-        let asked: ClipEdit.Reading = reading == .motion ? .motion : .light
+    private func shot(_ reading: Reading, in frame: EffectFrame, by session: ComputeEffectSession, _ graph: borrowing PassGraph) throws(RenderingError) -> ClipEdit.Shot? {
+        let (asked, time, eye): (ClipEdit.Reading, Duration, ImageFrame.Eye?) = (reading == .motion ? .motion : .light, .seconds(frame.context.time), frame.context.eye)
         switch SubmissionWaits.current {
         case let submission?:
-            return try edit.source(of: asked, at: time).map { source throws(RenderingError) in try submission.value(for: source) { () async throws(RenderingError) in try await source.shot() } }
-        case nil:
-            let played = try session.resources(of: ClipPlayer.self, for: .init(edit), in: graph) { _ in ClipPlayer(edit) }.shot(asked, at: time)
-            switch played?.isExact {
-            case false?: session.requestFrame()
-            case true?, nil: ()
+            return try edit.source(of: asked, at: time, eye: eye).map { source throws(RenderingError) -> ClipEdit.Shot in
+                try submission.value(for: source) { () async throws(RenderingError) in try await source.shot() }
             }
-            return played?.shot
+        case nil:
+            let player = try session.resources(of: ClipPlayer.self, for: .init(edit), in: graph) { _ in ClipPlayer(edit) }
+            let played = try player.shot(asked, at: time, eye: eye)
+            session.requestFrame(while: !played.isExact)
+            return played.shot
         }
     }
 
     public func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
-        let shot = try shot(reading, at: .seconds(frame.context.time), in: textures.session.shared.instance(self), graph)
+        let shot = try shot(reading, in: frame, by: textures.session.shared.instance(self), graph)
         func field(_ texture: any MTLTexture, lanes: Range<Int> = 0..<4, scale: Float = 1) -> Field {
             .picture(.texture(texture), fit: fit, across: .transparent_black, down: .transparent_black, scale: scale, lanes: lanes)
         }
-        return switch (reading, shot.map { shot in (texture: shot.picture.texture, pace: shot.pace) }) {
-        case (.picture, let (texture, _)?): field(texture)
-        case (.motion, let (texture, pace)?):
-            field(texture, lanes: 0..<2, scale: Float(pace) / Float(min(texture.width, texture.height))).combined(.product, with: field(texture, lanes: 2..<3).combined(.greatest, with: .value(0)))
+        func motion(_ texture: any MTLTexture, over pace: Float) -> Field {
+            let sure = field(texture, lanes: 2..<3).combined(.greatest, with: .value(0))
+            return field(texture, lanes: 0..<2, scale: pace / Float(texture.extent.min())).combined(.product, with: sure)
+        }
+        return switch (reading, shot) {
+        case (.picture, let shot?): field(shot.picture.texture)
+        case (.motion, let shot?): motion(shot.picture.texture, over: Float(shot.pace))
         case (.picture, nil), (.motion, nil): .value(0)
         }
     }

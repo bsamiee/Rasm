@@ -12,15 +12,30 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSAppearance {
+    private static let variants: [(scheme: ColorScheme, contrast: ColorSchemeContrast, names: [Name])] = [
+        (.light, .standard, [.aqua, .vibrantLight]), (.dark, .standard, [.darkAqua, .vibrantDark]), (.light, .increased, [.accessibilityHighContrastAqua, .accessibilityHighContrastVibrantLight]),
+        (.dark, .increased, [.accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark])
+    ]
+
+    private static func names(for scheme: ColorScheme, contrast: ColorSchemeContrast) -> [Name] { variants.first { variant in variant.scheme == scheme && variant.contrast == contrast }?.names ?? [] }
+
+    package func isCanonical(for scheme: ColorScheme, contrast: ColorSchemeContrast) -> Bool { !allowsVibrancy && name == Self.names(for: scheme, contrast: contrast).first }
+
     package static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
-        let appearances = NSAppearance.self as AnyObject
-        return switch (colorScheme, contrast) {
-        case (.dark, .increased): appearances.darkAqua?(accessibility: true) ?? NSAppearance(named: .accessibilityHighContrastDarkAqua)
-        case (.dark, _): NSAppearance(named: .darkAqua)
-        case (.light, .increased): appearances.aqua?(accessibility: true) ?? NSAppearance(named: .accessibilityHighContrastAqua)
-        case (.light, _): NSAppearance(named: .aqua)
-        @unknown default: NSAppearance(named: .aqua)
+        func matching(_ appearance: NSAppearance) -> NSAppearance? {
+            appearance.bestMatch(from: variants.flatMap(\.names)).flatMap { name in names(for: colorScheme, contrast: contrast).contains(name) ? appearance : nil }
         }
+        func replacement() -> NSAppearance? {
+            let appearances = NSAppearance.self as AnyObject
+            return switch (colorScheme, contrast) {
+            case (.light, .standard): NSAppearance(named: .aqua)
+            case (.dark, .standard): NSAppearance(named: .darkAqua)
+            case (.light, .increased): appearances.aqua?(accessibility: true)
+            case (.dark, .increased): appearances.darkAqua?(accessibility: true)
+            @unknown default: nil
+            }
+        }
+        return matching(currentDrawing()) ?? replacement().flatMap(matching)
     }
 }
 
@@ -37,7 +52,7 @@ extension Contrast.Preference { public init(_ contrast: ColorSchemeContrast) { s
 extension SwiftUI.Color {
     public func resolvedHDR(in environment: EnvironmentValues) -> ResolvedHDR {
         let native = NSColor(self)
-        let appearance = self == Self(nsColor: native) ? NSAppearance.resolved(for: environment.colorScheme, contrast: environment.colorSchemeContrast) : nil
+        let appearance = native.type == .catalog && self == Self(nsColor: native) ? NSAppearance.resolved(for: environment.colorScheme, contrast: environment.colorSchemeContrast) : nil
         return appearance.flatMap(native.resolvedPerceptualColor)?.resolved ?? resolveHDR(in: environment)
     }
 }
@@ -54,4 +69,6 @@ extension PerceptualColor {
     }
 
     public var swiftUIColor: SwiftUI.Color { SwiftUI.Color(resolved) }
+
+    package var nsColor: NSColor { NSColor(cgColor: cgColor) ?? NSColor(swiftUIColor) }
 }

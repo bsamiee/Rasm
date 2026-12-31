@@ -48,6 +48,7 @@ struct FilterQueryTests {
             (.title, .text(.init(.equals, "cafe")), [false, false]), (.title, .text(.init(.startsWith, "CAFE")), [true, false]), (.title, .text(.init(.endsWith, "audit")), [false, true]),
             (.title, .text(.init(.isEmpty)), [false, false]), (.title, .text(.init(.contains, "")), [true, true]), (.score, .number(.init(.equal, 5)), [true, false]),
             (.score, .number(.init(.equal, 4.5)), [false, false]), (.score, .number(.init(.notEqual, 4.5)), [true, true]), (.score, .number(.init(.less, 4.5)), [false, true]),
+            (.score, .number(.init(.atMost, 4.5)), [false, true]), (.score, .number(.init(.greater, 4.5)), [true, false]), (.score, .number(.init(.atLeast, 4.5)), [true, false]),
             (.score, .number(.init(.atMost, 4)), [false, true]), (.score, .number(.init(.greater, 4)), [true, false]), (.score, .number(.init(.atLeast, 5)), [true, false]),
             (.score, .number(.init(between: 4.2...5)), [true, false]), (.ratio, .number(.init(between: 0.25...0.3)), [false, true]), (.due, .date(.init(.equal, day(0, hour: 23))), [true, false]),
             (.due, .date(.init(.notEqual, day(0))), [false, true]), (.due, .date(.init(.less, day(0, hour: 23))), [false, false]), (.due, .date(.init(.less, day(1))), [true, false]),
@@ -116,5 +117,28 @@ struct FilterQueryTests {
         up.value = lower
         down.value = upper
         expectNoDifference([up.range, down.range], [raised, start.relation == .between ? lowered : upper...upper])
+    }
+
+    @Test(arguments: [(.less, .greatestFiniteMagnitude, true), (.equal, 9_223_372_036_854_775_808, false), (.greater, -.greatestFiniteMagnitude, true)] as [(FilterRelation, Double, Bool)])
+    func theLargestIntegerIsComparedWithoutRounding(relation: FilterRelation, limit: Double, isAdmitted: Bool) throws {
+        let record = Record(title: "", score: .max, ratio: 0, due: nil, status: "", tags: [], done: false)
+        let predicate = FilterQuery<Field>(criteria: [.init(fieldID: .score, condition: .number(.init(relation, limit)))]).predicate(over: Record.fields, calendar: calendar)
+        expectNoDifference(try predicate.evaluate(record), isAdmitted)
+    }
+
+    @Test(arguments: [(.equals, "I"), (.contains, "xIx"), (.startsWith, "Ix"), (.endsWith, "xI")] as [(FilterCondition.Match.Relation, String)]) func aLetterMatchesByTheCaseRulesOfItsLanguage(
+        relation: FilterCondition.Match.Relation, title: String
+    ) throws {
+        let record = Record(title: title, score: 0, ratio: 0, due: nil, status: "", tags: [], done: false)
+        let predicates = [("en_US", "i"), ("tr_TR", "i"), ("tr_TR", "ı")].map { locale, text in
+            FilterQuery<Field>(criteria: [.init(fieldID: .title, condition: .text(.init(relation, text)))]).predicate(over: Record.fields, calendar: calendar, locale: Locale(identifier: locale))
+        }
+        expectNoDifference(try predicates.map { predicate in try predicate.evaluate(record) }, [true, false, true])
+    }
+
+    @Test(arguments: [("en_US", ["Istanbul", "İzmir"]), ("tr_TR", ["İzmir"])]) func aSearchFollowsTheCaseRulesOfItsLanguage(locale: String, found: [String]) throws {
+        let places = ["Istanbul", "İzmir"].map { name in Record(title: name, score: 0, ratio: 0, due: nil, status: "", tags: [], done: false) }
+        let matches = try FilterQuery<Field>(searchText: "i").filtered(places, over: Record.fields, searching: \.title, calendar: calendar, locale: Locale(identifier: locale))
+        expectNoDifference(matches.map(\.title), found)
     }
 }

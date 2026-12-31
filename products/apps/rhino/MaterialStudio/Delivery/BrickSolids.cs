@@ -33,7 +33,6 @@ namespace MaterialStudio.Delivery;
 internal static class BrickSolids {
     private const double Sliver = 0.02;
     private const double Clear = 0.25;
-    private const int Through = 4096;
 
     private static readonly WallGeometry s_bricks = new("Bricks", "brick-of");
 
@@ -181,7 +180,7 @@ internal static class BrickSolids {
             return piece.Place.Leaf < 0 ? Outward() : (piece.Middle, Complex.ImaginaryOne, piece.Extent.Imaginary);
 
             (Complex Middle, Complex Way, double Tall) Outward() {
-                Seq<MaterialPiece> ring = all.Filter(other => other.Place.Leaf < 0 && other.Place.Zone == piece.Place.Zone && other.Place.Course % Through == piece.Place.Course % Through).Strict();
+                Seq<MaterialPiece> ring = all.Filter(other => other.Place.SameRing(piece.Place)).Strict();
                 bool upright = toSeq(ring.Filter(other => int.Abs(other.Place.Along - piece.Place.Along) is 2).Map(other => other.Middle - piece.Middle).OrderBy(Complex.Abs)).Head
                     .ForAll(beside => double.Abs(beside.Dot(piece.Along)) <= double.Abs(beside.Cross(piece.Along)));
                 Complex way = upright ? piece.Along : piece.Along / Complex.ImaginaryOne;

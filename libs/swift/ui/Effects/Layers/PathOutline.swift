@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
@@ -14,15 +13,21 @@ public struct PathOutline: Equatable, Sendable {
     public let path: Path
     public let size: CGSize?
     public var growth: EffectLength
+    private let unit: CGFloat
     private let drawn: LayerEdge
 
     public init(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0) {
-        let outline = path.cgPath.normalized(using: .winding)
-        let extent = Float(max(path.boundingRect.width, path.boundingRect.height))
-        let tolerances = sequence(first: extent / 2048) { (held: Float) in held * 2 }
-        let drawings = tolerances.prefix(8).lazy.map { tolerance in Self.edge(of: outline, within: tolerance) }
-        let fitting = extent.isFinite && extent > 0 ? drawings.first { edge in edge.sides.count <= Int(effect_layer_most_sides) } : nil
-        (self.path, self.size, self.growth, drawn) = (path, size, growth, fitting ?? LayerEdge(source: .regions))
+        let extent = max(path.boundingRect.width, path.boundingRect.height)
+        let unit = extent.isNormal ? extent.binade : 1
+        var shrink = CGAffineTransform(scaleX: 1 / unit, y: 1 / unit)
+        let outline = (unsafe path.cgPath.copy(using: &shrink) ?? path.cgPath).normalized(using: .winding)
+        let figures = outline.componentsSeparated(using: .winding).map { figure in (bounds: figure.boundingBox, contours: VectorSegment.contours(of: figure, closingOpenSubpaths: true)) }
+        let tolerances = sequence(first: Float(extent / unit) / 2048) { held in held * 2 }
+        let isAdmitted = extent.isFinite && figures.count <= Int(effect_layer_most_regions)
+        let fitting = tolerances.prefix(isAdmitted ? 8 : 0).lazy.compactMap { tolerance in Self.edge(of: figures, within: tolerance) }.first { _ in true }
+        let excess = RenderingError.refused(
+            .init(.invalid, at: "path", stating: "An outline takes \(effect_layer_most_regions) finite figures and \(effect_layer_most_sides) sides, and this path asks for more"))
+        (self.path, self.size, self.growth, self.unit, drawn) = (path, size, growth, unit, fitting ?? LayerEdge(source: .regions, refusal: excess))
     }
 
     public static func == (left: Self, right: Self) -> Bool { left.path == right.path && left.size == right.size && left.growth == right.growth }
@@ -30,60 +35,58 @@ public struct PathOutline: Equatable, Sendable {
     func edge(in frame: EffectFrame) -> LayerEdge {
         let layer = frame.bounds.size
         let scale = size.map { drawn in min(layer.width / drawn.width, layer.height / drawn.height) } ?? 1
-        let shift =
-            size.map { drawn -> SIMD2<Float> in
-                let x = layer.width - scale * drawn.width
-                let y = layer.height - scale * drawn.height
-                return SIMD2(Float(x), Float(y)) / 2
-            } ?? .zero
-        var edge = scale.isFinite && scale > 0 ? drawn.placed(scaledBy: Float(scale), movedBy: shift) : LayerEdge(source: .regions)
+        let shift = size.map { drawn in CGSize(width: layer.width - scale * drawn.width, height: layer.height - scale * drawn.height).extent / 2 } ?? .zero
+        let unplaced = LayerEdge(source: .regions, refusal: .refused(.init(.invalid, at: "size", stating: "A path is drawn in a size above 0")))
+        var edge = scale.isFinite && scale > 0 ? drawn.placed(scaledBy: Float(scale * unit), movedBy: shift) : unplaced
         edge.regions = edge.regions.map { region in region.with { region in region.growth = Float(frame.points(growth)) } }
         return edge
     }
 
-    private static func edge(of outline: CGPath, within tolerance: Float) -> LayerEdge {
-        let contours = VectorSegment.contours(of: outline, closingOpenSubpaths: true).compactMap { contour -> (bounds: CGRect, sides: [effect_layer_side])? in
-            let bends = contour.flatMap { segment in segment.quadratics(within: tolerance) }
-            let corners = bends.flatMap { bend in arcs(bend.p0, bend.p1, bend.p2) }
-            let held = bends.reduce((least: SIMD2<Float>(repeating: .infinity), most: SIMD2<Float>(repeating: -.infinity))) { held, bend in
-                let (least, most): (SIMD2<Float>, SIMD2<Float>) = (simd_min(bend.p0, bend.p1), simd_max(bend.p0, bend.p1))
-                return (simd_min(held.least, least), simd_max(held.most, most))
-            }
-            let bounds = CGRect(x: CGFloat(held.least.x), y: CGFloat(held.least.y), width: CGFloat(held.most.x - held.least.x), height: CGFloat(held.most.y - held.least.y))
-            return corners.first.map { first in
-                let closed = corners + [(corner: first.corner, bulge: 0)]
-                return (bounds, closed.enumerated().map { index, side in effect_layer_side(corner: side.corner, bulge: side.bulge, opens: index == 0 ? 1 : 0) })
+    private static func edge(of figures: [(bounds: CGRect, contours: [[VectorSegment]])], within tolerance: Float) -> LayerEdge? {
+        let most = Int(effect_layer_most_sides)
+        return figures.reduce(LayerEdge?.some(LayerEdge(source: .regions))) { held, figure in
+            held.flatMap { edge in
+                let sides = figure.contours.flatMap { contour in Self.sides(of: contour, within: tolerance) }
+                let region = effect_layer_region(figure.bounds).with { region in (region.first_side, region.sides) = (UInt32(edge.sides.count), UInt32(clamping: sides.count)) }
+                let isFitting = edge.sides.count + sides.count <= most && sides.allSatisfy { side in side.corner.x.isFinite && side.corner.y.isFinite && side.bulge.isFinite }
+                return isFitting ? LayerEdge(source: .regions, regions: edge.regions + (sides.isEmpty ? [] : [region]), sides: edge.sides + sides) : nil
             }
         }
-        let parts = contours.reduce([(bounds: CGRect, sides: [effect_layer_side])]()) { held, part in
-            let (apart, met) = held.partitioned { other in other.bounds.intersects(part.bounds) }
-            return apart + [met.reduce(part) { joined, other in (joined.bounds.union(other.bounds), joined.sides + other.sides) }]
-        }
-        return parts.map { part in LayerEdge(source: .regions, regions: [effect_layer_region(part.bounds).with { region in region.sides = UInt32(part.sides.count) }], sides: part.sides) }.joined(
-            source: .regions)
     }
 
-    private static func arcs(_ start: SIMD2<Float>, _ control: SIMD2<Float>, _ end: SIMD2<Float>, depth: Int = 6) -> [(corner: SIMD2<Float>, bulge: Float)] {
-        let (leaving, arriving, chord) = (control - start, end - control, end - start)
-        let (near, far, span) = (simd_length(leaving), simd_length(arriving), simd_length(chord))
-        let turn = turned(leaving, arriving)
-        switch abs(turn) {
-        case _ where span <= 0: return []
-        case _ where near <= 0 || far <= 0 || abs(turn) < 0x1p-10: return [(start, 0)]
-        case 0.35... where depth > 0:
-            let (first, second) = ((start + control) / 2, (control + end) / 2)
-            let middle = (first + second) / 2
+    private static func sides(of contour: [VectorSegment], within tolerance: Float) -> [effect_layer_side] {
+        let bends = contour.flatMap { segment in segment.quadratics(within: tolerance) }
+        let corners = bends.flatMap { bend in arcs(SIMD2<Double>(bend.p0), SIMD2<Double>(bend.p1), SIMD2<Double>(bend.p2)) }
+        return (corners + corners.prefix(1).map { first in (first.corner, 0) }).enumerated().map { index, side in
+            effect_layer_side(corner: SIMD2<Float>(side.corner), bulge: Float(side.bulge), opens: index == 0 ? 1 : 0)
+        }
+    }
+
+    private static func arcs(_ start: SIMD2<Double>, _ control: SIMD2<Double>, _ end: SIMD2<Double>, depth: Int = 6) -> [(corner: SIMD2<Double>, bulge: Double)] {
+        let (leaving, arriving) = (control - start, end - control)
+        let (near, far, span) = (simd_length(leaving), simd_length(arriving), simd_length(end - start))
+        func cut(at share: Double) -> (first: SIMD2<Double>, middle: SIMD2<Double>, second: SIMD2<Double>) {
+            let (first, second) = (simd_mix(start, control, SIMD2(repeating: share)), simd_mix(control, end, SIMD2(repeating: share)))
+            return (first, simd_mix(first, second, SIMD2(repeating: share)), second)
+        }
+        switch turned(leaving, arriving) {
+        case _ where near <= 0 || far <= 0: return span > 0 ? [(start, 0)] : []
+        case nil:
+            let peak = cut(at: near / (near + far)).middle
+            return [(start, peak), (peak, end)].filter { from, to in from != to }.map { from, _ in (from, 0) }
+        case let turn? where abs(turn) < 0x1p-10: return [(start, 0)]
+        case let turn? where abs(turn) >= 0.35 && depth > 0:
+            let (first, middle, second) = cut(at: 0.5)
             return arcs(start, first, middle, depth: depth - 1) + arcs(middle, second, end, depth: depth - 1)
-        default:
-            let weighed: SIMD2<Float> = far * start + span * control + near * end
-            let joint = weighed / (near + far + span)
-            return [(start, turned(leaving, joint - start)), (joint, turned(chord, end - joint))]
+        case .some:
+            let joint = (far * start + span * control + near * end) / (near + far + span)
+            return [(start, turned(leaving, joint - start) ?? 0), (joint, turned(end - start, end - joint) ?? 0)]
         }
     }
 
-    private static func turned(_ from: SIMD2<Float>, _ to: SIMD2<Float>) -> Float {
-        let whole = simd_length(from) * simd_length(to) + simd_dot(from, to)
-        return whole > 0 ? (from.x * to.y - from.y * to.x) / whole : .infinity
+    private static func turned(_ from: SIMD2<Double>, _ to: SIMD2<Double>) -> Double? {
+        let (whole, along, across) = (simd_length(from) * simd_length(to), simd_dot(from, to), from.x * to.y - from.y * to.x)
+        return along >= 0 ? whole > 0 ? across / (whole + along) : 0 : across == 0 ? nil : (whole - along) / across
     }
 }
 

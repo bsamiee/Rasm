@@ -27,20 +27,20 @@ public import SwiftUI
 
     public func makeBody(configuration: Configuration) -> some View {
         ToggleButton(configuration: configuration, tier: title == .hidden ? .pill : .control) {
-            configuration.label.labelStyle(SymbolToggleLabelStyle(selection: configuration.selection, title: title, tint: tint, fillsCircle: fillsCircle))
+            configuration.label.labelStyle(.symbol(configuration.selection, title: title, tint: tint, fillsCircle: fillsCircle))
         }
     }
 }
 
-private struct SymbolToggleLabelStyle: LabelStyle {
-    let selection: SelectionState
-    let title: SymbolToggleStyle.TitlePlacement
-    let tint: AdaptiveColor?
-    let fillsCircle: Bool
+public struct SymbolLabelStyle: LabelStyle {
+    fileprivate let selection: SelectionState
+    fileprivate let title: SymbolToggleStyle.TitlePlacement
+    fileprivate let tint: AdaptiveColor?
+    fileprivate let fillsCircle: Bool
 
     @Environment(\.theme) private var theme
 
-    func makeBody(configuration: Configuration) -> some View {
+    public func makeBody(configuration: Configuration) -> some View {
         let metrics = theme.symbolToggle
         let spacing = metrics.spacing ?? theme.spacing.sm
         switch title {
@@ -62,7 +62,12 @@ private struct SymbolToggleLabelStyle: LabelStyle {
         let isOn = selection != .unselected
         let fill = tint ?? theme.colors.accent
         let isFaded = !fillsCircle && !isOn
-        let ink = isOn && fillsCircle ? AnyShapeStyle(theme.colors.foreground(theme.colors.primary, on: fill, requirement: .ui)) : AnyShapeStyle(theme.colors.primary)
+        let ink =
+            switch (isOn, fillsCircle) {
+            case (true, true): AnyShapeStyle(theme.colors.foreground(theme.colors.primary, on: fill, requirement: .ui))
+            case (true, false): AnyShapeStyle(tint ?? theme.colors.primary)
+            case (false, _): AnyShapeStyle(theme.colors.primary)
+            }
         return configuration.icon.font(.system(size: size)).frame(width: diameter, height: diameter).foregroundStyle(ink).background {
             fillsCircle ? Circle().fill(isOn ? AnyShapeStyle(fill) : AnyShapeStyle(.theme(.disabledSurface))) : nil
         }.saturation(isFaded ? 0 : 1).opacity(isFaded ? theme.symbolToggle.offOpacity : 1).selectionCue(isOn, in: Circle())
@@ -70,6 +75,12 @@ private struct SymbolToggleLabelStyle: LabelStyle {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension LabelStyle where Self == SymbolLabelStyle {
+    public static func symbol(_ selection: SelectionState, title: SymbolToggleStyle.TitlePlacement = .beside, tint: AdaptiveColor? = nil, fillsCircle: Bool = true) -> Self {
+        SymbolLabelStyle(selection: selection, title: title, tint: tint, fillsCircle: fillsCircle)
+    }
+}
 
 extension ToggleStyle where Self == SymbolToggleStyle {
     public static func symbol(title: SymbolToggleStyle.TitlePlacement = .beside, tint: AdaptiveColor? = nil, fillsCircle: Bool = true) -> Self {

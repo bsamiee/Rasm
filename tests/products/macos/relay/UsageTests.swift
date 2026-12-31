@@ -5,9 +5,12 @@ internal import Fixtures
 internal import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections
+internal import TestSupport
 internal import Testing
+internal import UserNotifications
 
 @testable import Relay
+@testable internal import RelayWidget
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -40,15 +43,15 @@ struct UsageTests {
                   { "kind": { "scope": { "model": { "_0": "Sonnet" } }, "isSecondary": false }, "percent": 25, "observedAt": 757296000 }] } }
             """#
         let data = Data(stored.utf8)
-        let model = try JSONDecoder().decode(AccountModel.self, from: data)
-        let usage = try #require(model.usage)
-        expectNoDifference(model.account.identifyingName, "ada@example.com")
+        let record = try JSONDecoder().decode(AccountRecord.self, from: data)
+        let usage = try #require(record.usage)
+        expectNoDifference(record.account.identifyingName, "ada@example.com")
         expectNoDifference(usage.windows.map(\.kind), [.weekly, RateLimitKind(.model("Sonnet"))])
         expectNoDifference(usage.windows.map(usage.isCurrent), [true, false])
         expectNoDifference(usage.reportedRestriction, .includedUsage)
-        expectNoDifference(model.pendingUsage.reset, Date(timeIntervalSinceReferenceDate: 757_641_600))
-        #expect(model.usageIsStale)
-        expectNoDifference(try JSONValue(encoding: model), try JSONDecoder().decode(JSONValue.self, from: data))
+        expectNoDifference(AccountModel(record).pendingUsage.reset, Date(timeIntervalSinceReferenceDate: 757_641_600))
+        #expect(record.usageIsStale)
+        expectNoDifference(try JSONValue(encoding: record), try JSONDecoder().decode(JSONValue.self, from: data))
     }
 
     @Test func laterReadingKeepsWindowsItLeavesOut() throws {
@@ -75,29 +78,62 @@ struct UsageTests {
         expectNoDifference(AccountUsage(observedAt: .testEpoch, blocks: later).retainingWindows(from: previous).retainedRestriction, retained)
     }
 
-    @MainActor @Test func accountWhoseReadingNoLongerDecodesKeepsItsPlace() throws {
+    @Test func accountWhoseReadingNoLongerDecodesKeepsItsPlace() throws {
         let stored =
             #"{ "id": "6F0A2C5E-0B6B-4B7E-9C55-0C6E1B3B7A10", "provider": "claude", "accountID": "ada", "usage": { "observedAt": 757382400, "windows": [{ "kind": { "weekly": {} }, "percent": 62 }] } }"#
-        let model = try JSONDecoder().decode(AccountModel.self, from: Data(stored.utf8))
-        expectNoDifference(model.account.identity.accountID, "ada")
-        #expect(model.usage == nil)
+        let record = try JSONDecoder().decode(AccountRecord.self, from: Data(stored.utf8))
+        expectNoDifference(record.account.identity.accountID, "ada")
+        #expect(record.usage == nil)
     }
 
     // --- [NOTICES]
 
-    @MainActor @Test func resetNoticeStaysOnceDeliveredAndLeavesWithALiftedBlock() throws {
-        let identity = try AccountIdentity(accountID: "ada", organizationID: nil, email: nil, plan: nil)
-        let account = Account(id: UUID(), provider: .claude, identity: identity)
-        func notices(_ percent: Double, at offset: TimeInterval) throws -> [AccountNotice] {
-            AccountNotice.resets(of: [AccountModel(account, usage: AccountUsage(windows: [try window(percent, resetsIn: 60)], observedAt: .testEpoch))], at: .testEpoch + offset)
+    @MainActor @Test func resetNoticeFollowsItsWindowUntilTheSecondItFires() throws {
+        let account = try Account.named("ada")
+        func notices(_ percent: Double, reset: TimeInterval = 61.25, at offset: TimeInterval) throws -> [AccountNotice] {
+            let usage = AccountUsage(windows: [try window(percent, resetsIn: reset)], observedAt: .testEpoch)
+            return AccountNotice.resets(of: [AccountModel(.init(account: account, usage: usage))], at: .testEpoch + offset)
         }
         let waiting = try notices(100, at: 0)
-        expectNoDifference(waiting.map(\.deliversAt), [.testEpoch + 60])
-        expectNoDifference(try notices(40, at: 10).keepingDelivered(waiting, at: .testEpoch + 10), [])
-        var delivered = try notices(2, at: 61).keepingDelivered(waiting, at: .testEpoch + 61)
-        expectNoDifference(delivered, waiting)
-        delivered.removeDelivered(at: .testEpoch + 61)
-        expectNoDifference(delivered, [])
+        let trigger = try #require(waiting.first?.request.trigger as? UNCalendarNotificationTrigger)
+        let fires = Date.testEpoch.addingTimeInterval(62)
+        #expect(trigger.dateComponents.date == fires)
+        expectNoDifference(try notices(100, at: 61.5), waiting)
+        expectNoDifference(try notices(40, at: 0), [])
+        expectNoDifference(try notices(100, at: 62), [])
+        #expect(try notices(100, reset: 61.75, at: 0).first?.name != waiting.first?.name)
+    }
+
+    // --- [WIDGET]
+
+    @MainActor @Test(arguments: [false, true]) func widgetPromisesAResetForCurrentReadingsAlone(stale: Bool) throws {
+        let usage = AccountUsage(windows: [try window(62, resetsIn: 60)], observedAt: .testEpoch)
+        let model = AccountModel(.init(account: try .named("ada"), usage: usage, usageIsStale: stale))
+        let exhausted = AccountUsage(windows: [try window(100, resetsIn: nil)], observedAt: .testEpoch)
+        let signedOut = AccountModel(.init(account: try .named("ada", with: .openAI), usage: exhausted, signIn: .missing))
+        (model.isActive, signedOut.isActive) = (true, true)
+        let entries = UsageEntry.changes(of: [model, signedOut])
+        let resets: [Date] = stale ? [] : [Date.testEpoch.addingTimeInterval(60)]
+        expectNoDifference(entries.map(\.date), [Date.testEpoch] + resets)
+        let meter = try #require(entries.first?.accounts.first?.meters.first)
+        expectNoDifference([meter.state(at: .testEpoch), meter.state(at: .testEpoch + 60)], stale ? [.previous, .previous] : [.current, .reset])
+        expectNoDifference(entries.current(at: .testEpoch).highest?.meter.fraction, stale ? nil : 0.62)
+        expectNoDifference(entries.current(at: .testEpoch + 60).highest?.meter.fraction, nil)
+        let now = Date.testEpoch.addingTimeInterval(1)
+        expectNoDifference(entries.timeline(at: now).map(\.date), [now] + resets)
+    }
+
+    @Test(.temporaryFolder) func widgetReadsAFileOfAnEarlierReleaseAndNothingBeforeTheFirst() throws {
+        let url = try TemporaryFolder.current.url.appending(path: "usage.json")
+        expectNoDifference(try UsageFile(url).entries(), [])
+        let stored = #"""
+            [{"date":100,"accounts":[{"id":"6F0A2C5E-0B6B-4B7E-9C55-0C6E1B3B7A10","service":"Claude","needsSignIn":false,
+              "meters":[{"id":"w","name":"Weekly","fraction":0.5,"isCurrent":true}]}]}]
+            """#
+        try Data(stored.utf8).write(to: url)
+        let entries = try UsageFile(url).entries()
+        expectNoDifference(entries.current(at: Date(timeIntervalSinceReferenceDate: 100)).highest?.meter.name, "Weekly")
+        expectNoDifference(entries.current(at: Date(timeIntervalSinceReferenceDate: 99)).accounts, [])
     }
 
     // --- [LIMITS]
@@ -170,7 +206,7 @@ struct UsageTests {
               {"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.25,"reset_time":"2026-12-20T08:29:20Z"},{"window":"5h","remaining_fraction":0.75}]},
               {"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0.5,"reset_time":"1970-01-01T00:00:00Z"},{"window":"5h","disabled":true}]}]}}}
             """#
-        let usage = try AntigravityUsageReport.decode(Data(reply.utf8)).usage(observedAt: .testEpoch)
+        let usage = try JSONDecoder.snakeCase.decode(AntigravityUsageReport.self, from: Data(reply.utf8)).usage(observedAt: .testEpoch)
         let shown = usage.displayedWindows(at: .testEpoch)
         expectNoDifference(usage.windows.map(\.percent), [75, 25, 50])
         expectNoDifference(shown.map(\.name), ["Gemini Weekly", "Claude and GPT Weekly"])

@@ -5,7 +5,9 @@ public import SwiftUI
 public import WidgetKit
 internal import os
 
-// --- [INTENTS] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [INTENTS]
 
 public struct UsagePresenter: Sendable {
     fileprivate let present: @MainActor @Sendable () -> Void
@@ -29,7 +31,7 @@ public struct ShowUsageIntent: AppIntent {
     }
 }
 
-// --- [PROVIDERS] -----------------------------------------------------------------------
+// --- [PROVIDERS]
 
 struct UsageProvider: TimelineProvider, ControlValueProvider {
     let previewValue = UsageEntry.sample
@@ -50,7 +52,7 @@ struct UsageProvider: TimelineProvider, ControlValueProvider {
     func currentValue() -> UsageEntry { entries.current(at: .now) }
 }
 
-// --- [VIEWS] ---------------------------------------------------------------------------
+// --- [VIEWS]
 
 extension UsageEntry.Meter {
     public static func tint(for fraction: Double, accent: Color = .accentColor) -> Color {
@@ -132,7 +134,7 @@ private struct UsageView: View {
     }
 }
 
-// --- [WIDGETS] -------------------------------------------------------------------------
+// --- [WIDGETS]
 
 struct UsageWidget: Widget {
     nonisolated static let kind = String(describing: Self.self)

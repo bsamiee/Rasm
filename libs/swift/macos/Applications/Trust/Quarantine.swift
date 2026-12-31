@@ -1,5 +1,6 @@
 internal import CDarwin.Quarantine
 internal import CoreServices.LaunchServices
+internal import Encoding
 public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,13 +23,24 @@ public struct Quarantine: Encodable, Hashable, Sendable {
 
     public let type: Kind?
     public let agentName: String?
+    public let agentBundleIdentifier: String?
     public let timeStamp: Date?
+    public let originURL: URL?
+    public let dataURL: URL?
 }
 
 extension Quarantine {
+    public init?(of url: URL) throws(ApplicationError) {
+        switch try ApplicationError.catching({ try url.currentResourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties }) {
+        case let properties?: self.init(properties)
+        case nil: return nil
+        }
+    }
+
     init(_ properties: [String: Any]) {
         self.init(
             type: (properties[kLSQuarantineTypeKey as String] as? String).map(Kind.init(rawValue:)), agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
-            timeStamp: properties[kLSQuarantineTimeStampKey as String] as? Date)
+            agentBundleIdentifier: properties[kLSQuarantineAgentBundleIdentifierKey as String] as? String, timeStamp: properties[kLSQuarantineTimeStampKey as String] as? Date,
+            originURL: properties[kLSQuarantineOriginURLKey as String] as? URL, dataURL: properties[kLSQuarantineDataURLKey as String] as? URL)
     }
 }

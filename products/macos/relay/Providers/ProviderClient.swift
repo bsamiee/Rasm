@@ -70,16 +70,6 @@ nonisolated struct ActiveLogin: Sendable {
         case (.held, .saved): throw AccountError.signInRequired(account.provider, .otherAccount)
         }
     }
-
-    func hasLoginToRemove(of account: Account, in store: LoginStore) throws(AccountError) -> Bool {
-        try AccountError.checkCancellation()
-        return switch (store, try identified().identity) {
-        case (.saved(let id), _) where id != account.id: throw AccountError.activeAccountChanged(account.provider)
-        case (_, let identity?) where identity.isSameAccount(as: account.identity): true
-        case (.saved, nil): false
-        default: throw AccountError.activeAccountChanged(account.provider)
-        }
-    }
 }
 
 nonisolated struct ProviderTool: Sendable {
@@ -95,7 +85,7 @@ nonisolated struct ProviderTool: Sendable {
 
     private func configuration(_ arguments: Arguments, _ variables: [Environment.Key: String?], in directory: URL?) -> Configuration {
         Configuration(
-            executable: executable, arguments: arguments, environment: .custom(environment).updating(variables), workingDirectory: directory?.filePath, platformOptions: .session(shutDownWithin: grace)
+            executable: executable, arguments: arguments, environment: .custom(environment).updating(variables), workingDirectory: directory.flatMap { directory in FilePath(directory) }, platformOptions: .session(shutDownWithin: grace)
         )
     }
 
@@ -110,16 +100,21 @@ nonisolated struct ProviderTool: Sendable {
     }
 
     func connection(
-        _ arguments: Arguments, _ variables: [Environment.Key: String?] = [:], in directory: URL? = nil, options: Connection<AccountError>.Options = .init(),
+        _ arguments: Arguments, _ variables: [Environment.Key: String?] = [:], in directory: URL? = nil, dialect: Dialect = .standard, options: Connection<AccountError>.Options = .init(),
         standardError report: @escaping @Sendable (String) -> Void = { _ in }
     ) -> Connection<AccountError> {
-        Connection(to: .process(configuration(arguments, variables, in: directory), standardError: report), dialect: .standard, options: options) { [provider, executable] failure in
-            switch failure {
+        Connection(to: .process(configuration(arguments, variables, in: directory), standardError: report), dialect: dialect, options: options, failure: connectionFailure)
+    }
+
+    func connectionFailure(_ failure: JSONRPCError) -> AccountError {
+        let mapped = failure.errors.map { cause in
+            switch cause {
             case .process(let error): AccountError(provider, child: .subprocess(error))
             case .exited(let status, let standardError): AccountError(provider, child: .exit(executable, status, standardError: standardError))
-            default: AccountError(failure)
+            default: AccountError(cause)
             }
         }
+        return AccountError(mapped) ?? AccountError(failure)
     }
 }
 
@@ -161,22 +156,21 @@ extension ProviderClient {
 
     // --- [ACTIVE_ACCOUNT]
 
-    func activeLogin(replacing previous: Account?) async throws(AccountError) -> ActiveLogin? {
+    func activeLogin(replacing previous: Account?, _ accept: @MainActor @Sendable (ActiveLogin?) throws(AccountError) -> Void) async throws(AccountError) {
         let stored = try await read(.active).identified()
+        try AccountError.checkCancellation()
         let last = remembered
         switch (previous, last) {
         case (let account?, let login?) where login.belongs(to: account) && stored.identity?.isSameAccount(as: account.identity) != true:
-            let kept = try await keep(login, of: account)
+            let store = LoginStore.saved(account.id)
+            let kept = try await locking([store]) { () async throws(AccountError) in
+                try await withTaskCancellationShield { () async throws(AccountError) in try await self.keepNewer(login, in: store) }
+            }
             Logger(label: String(reflecting: Self.self)).notice(kept ? "saved login replaced outside Relay" : "kept saved login after an outside sign-in", metadata: account.metadata())
         default: break
         }
+        try await accept(stored.active(after: last))
         remembered = stored.held
-        return stored.active(after: last)
-    }
-
-    private func keep(_ login: Login, of account: Account) async throws(AccountError) -> Bool {
-        let store = LoginStore.saved(account.id)
-        return try await locking([store]) { () async throws(AccountError) in try await withTaskCancellationShield { () async throws(AccountError) in try await self.keepNewer(login, in: store) } }
     }
 
     private func keepNewer(_ login: Login, in store: LoginStore) async throws(AccountError) -> Bool {
@@ -220,8 +214,23 @@ extension ProviderClient {
         return login.identity
     }
 
-    func relaunchApplications<Value: Sendable>(around work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> (value: Value, reopened: [RunningApplication]) {
-        try await Self.provider.relaunchDesktop { () async throws(AccountError) in try await self.pausingServices(work) }
+    func relaunchApplications<Value: Sendable>(
+        around work: @escaping @Sendable () async throws(AccountError) -> Value
+    ) async throws(AccountError) -> (value: Value, reopened: [RunningApplication]) {
+        switch provider.desktopBundleIdentifier {
+        case nil: return (try await pausingServices(work), [])
+        case let identifier?:
+            let relaunched = try await Result { () async throws(ApplicationError) in
+                try await RunningApplication.relaunching(bundleIdentifier: identifier, within: .seconds(10)) { () async -> Result<Value, AccountError> in
+                    await Result { () async throws(AccountError) -> Value in try await pausingServices(work) }
+                }
+            }.mapError { error -> AccountError in
+                let failure = AccountError(error)
+                return error.errors.first == .refused ? failure.replacingCause(with: .desktopRunning(Self.provider)) : failure
+            }.get()
+            let restored: Result<Void, AccountError> = relaunched.restorationFailure.map { failure in .failure(AccountError(failure)) } ?? .success(())
+            return (try AccountError.combine(relaunched.value, restored).0, relaunched.reopened)
+        }
     }
 
     // --- [SIGN_IN]
@@ -254,30 +263,21 @@ extension ProviderClient {
     }
 
     func signOut(_ account: Account, from store: LoginStore) async throws(AccountError) {
-        try await endLogin(of: account, in: store)
+        switch (store, try await read(store).identified().identity) {
+        case (_, let identity?) where identity.isSameAccount(as: account.identity): try await endLogin(of: account, in: store)
+        case (.saved, nil): break
+        case (.active, nil), (_, .some): throw AccountError.activeAccountChanged(account.provider)
+        }
         remembered = store == .active ? nil : remembered
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-nonisolated extension Provider {
-    func relaunchDesktop<Value>(
-        within limit: Duration = .seconds(10), whileClosed work: () async throws(AccountError) -> Value
-    ) async throws(AccountError) -> (value: Value, reopened: [RunningApplication]) {
-        switch desktopBundleIdentifier {
-        case nil: return (try await work(), [])
-        case let identifier?:
-            let (outcome, reopened, restoration) = try await Result { () async throws(ApplicationError) in
-                try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
-            }.mapError { failure -> AccountError in failure == .refused ? .desktopRunning(self) : .application(failure) }.get()
-            return (try AccountError.combine(outcome, restoration.map { failure in .failure(.application(failure)) } ?? .success(())).0, reopened)
-        }
-    }
-}
+nonisolated extension JSONDecoder { static let snakeCase = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase) }
 
 nonisolated extension FileEvent {
-    static func contentChanges(of file: URL) -> any AsyncSequence<Void, any Error> & Sendable { changes(of: [file]) { () throws(AccountError) in try file.contents() } }
+    static func contentChanges(of file: URL) -> any AsyncSequence<Void, any Error> & Sendable { changes(of: [file]) { () throws(AccountError) in try AccountError.catching { try file.contents() } } }
 
     static func changes<Value: Equatable & Sendable>(
         of files: [URL], latency: Duration = .zero, to read: @escaping @Sendable () async throws(AccountError) -> Value

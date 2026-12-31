@@ -81,21 +81,26 @@ internal import SwiftUI
     public var withoutFlashes: Self {
         with { film in
             film.gate?.motion.flicker = 0
-            film.members = members.filter { member in member.part.offset != Self.place(of: \.gate.flicker) }
+            film.members = members.filter { member in member.part.offset != MemoryLayout<effect_worn_film>.place(of: \.gate.flicker) }
             film.leaks = leaks.compactMap { leak in leak.light.steady.map { light in Leak(light: light, tint: leak.tint, advance: leak.advance) } }
         }
     }
 
     public func varying(_ member: KeyPath<effect_worn_film, some FieldNumber>, following: Following) -> Self {
-        let reach: field_reach = Self.place(of: member) < Self.gateMembers.lowerBound ? .element : following.reach
+        let isBefore = MemoryLayout<effect_worn_film>.place(of: member).flatMap { place in Self.gateMembers.map { members in place < members.lowerBound } } ?? false
+        let reach: field_reach = isBefore ? .element : following.reach
         return with { film in film.members.append(.varying(member, following: following.with { each in each.reach = reach })) }
     }
 
     private var isVisible: Bool { !leaks.isEmpty || camera != nil || print != nil || gate != nil }
 
-    private static let gateMembers = place(of: \.gate)..<place(of: \.corner)
+    private static let gateMembers = MemoryLayout<effect_worn_film>.place(of: \.gate).map { start in start..<(start + MemoryLayout<imaging_film_gate>.size) }
 
-    private static func place(of member: PartialKeyPath<effect_worn_film>) -> Int { MemoryLayout<effect_worn_film>.offset(of: member) ?? 0 }
+    private var excess: RenderingError? {
+        let crowded = RenderingError.Refusal.count(leaks.count, within: 0...Int(imaging_light_leak_limit.leaks.rawValue), at: "leaks")
+        let marked = [("camera", camera?.marks), ("print", print?.marks), ("gate", gate?.marks)].compactMap { name, marks in marks?.excess?.within("\(name).marks") }
+        return (crowded ?? marked.first).map(RenderingError.refused)
+    }
 
     // --- [TIME]
 
@@ -125,48 +130,53 @@ internal import SwiftUI
         let shown = imaging_film_frame(
             gauge: gauge.covering(picture: SIMD2(gauge.picture.x, gauge.picture.x * size.y / size.x)), stage: .print, index: index(at: time), reel: reel, pixel: gauge.picture.x / size.x,
             origin: .init(), motion: .init())
-        let exposed = leaks.prefix(Int(imaging_light_leak_limit_leaks.rawValue))
-        let lists = [RecordRows(exposed.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip), print?.marks.rows(at: .strip), gate?.marks.rows(at: .gate)]
+        let lists = [RecordRows(leaks.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip), print?.marks.rows(at: .strip), gate?.marks.rows(at: .gate)]
         let starts = lists.reductions(0) { start, rows in start + (rows?.bytes.count ?? 0) }
         var still = imaging_film_gate.projector
         still.marking.frame = shown
         let record = effect_worn_film(
             camera: camera?.record(on: shown, stage: .camera, after: starts[1]) ?? .init(), print: print?.record(on: shown, stage: .print, after: starts[2]) ?? .init(), fogged: 1,
-            gate: gate.map { gate in gate.record(on: shown, stoppedBy: stop, at: time) } ?? still, corner: SIMD2(Float(-placed.minX), Float(-placed.minY)), gate_rows: UInt32(starts[3]),
-            gate_marked: gate?.marks.strength ?? 0, gated: gate == nil ? 0 : 1, leaks: UInt32(exposed.count))
+            gate: gate.map { gate in gate.record(on: shown, stoppedBy: stop, at: time) } ?? still, corner: SIMD2(Float(-placed.minX), Float(-placed.minY)), gate_rows: UInt32(clamping: starts[3]),
+            gate_marked: gate?.marks.strength ?? 0, gated: gate == nil ? 0 : 1, leaks: UInt32(clamping: leaks.count))
         let reach = effect_worn_film_reach(record.held)
         let splice = shown.spliceShift(misalignment: (camera?.marks.misalignment ?? 0) + (print?.marks.misalignment ?? 0))
-        let moves = members.contains { member in Self.gateMembers.contains(member.part.offset) }
+        let moves = members.contains { member in Self.gateMembers?.contains(member.part.offset) == true }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x + abs(splice.x)), frame.bounds.width), height: min(CGFloat(reach.y + abs(splice.y)), frame.bounds.height))
         return EffectDraw(
-            record, members: members, payload: lists.compactMap(\.self).reduce(RecordRows(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) }, reach: farthest, spread: .zero,
-            time: sceneTime(at: time))
+            record, members: members, payload: lists.compactMap(\.self).reduce(RecordRows(), +), palette: leaks.map { leak in leak.tint.resolved(in: frame.context) }, reach: farthest, spread: .zero,
+            time: sceneTime(at: time), refusal: excess)
     }
 }
 
 extension WornFilm.Marks: ExpressibleByArrayLiteral {
     public init(arrayLiteral kinds: imaging_film_marks...) { self.init(kinds: kinds) }
 
-    fileprivate var misalignment: Float { held.reduce(0) { total, mark in total + abs(mark.misalignment) } }
+    fileprivate var misalignment: Float { kinds.reduce(0) { total, mark in total + abs(mark.misalignment) } }
 
-    private var held: ArraySlice<imaging_film_marks> { kinds.prefix(Int(imaging_film_damage_limit.populations.rawValue)) }
-    private var risen: ArraySlice<imaging_film_event> { events.prefix(Int(imaging_film_damage_limit.events.rawValue)) }
+    fileprivate var excess: RenderingError.Refusal? {
+        let longest = UInt64(imaging_film_damage_limit.points.rawValue)
+        let crowded: RenderingError.Refusal? =
+            .count(kinds.count, within: 0...Int(imaging_film_damage_limit.populations.rawValue), at: "kinds")
+            ?? .count(events.count, within: 0...Int(imaging_film_damage_limit.events.rawValue), at: "events")
+        let astray = kinds.firstIndex { kind in UInt64(kind.points) > longest || UInt64(kind.first_point) + UInt64(kind.points) > UInt64(points.count) }.map { index in
+            RenderingError.Refusal(.unfit, at: "kinds[\(index)].points", stating: "A path takes up to \(longest) of the \(points.count) points beside the marks")
+        }
+        return crowded ?? astray
+    }
 
     fileprivate func lying(_ marking: imaging_film_marking, on frame: imaging_film_frame) -> imaging_film_marking {
         var counted = marking
-        (counted.frame, counted.marks, counted.events) = (frame, UInt32(held.count), UInt32(risen.count))
+        (counted.frame, counted.marks, counted.events) = (frame, UInt32(clamping: kinds.count), UInt32(clamping: events.count))
         return counted
     }
 
     fileprivate func rows(at place: imaging_film_place) -> RecordRows {
-        let placed = held.map { kind in
+        let placed = kinds.map { kind in
             var mark = kind
             mark.place = place
-            mark.first_point = min(kind.first_point, UInt32(points.count))
-            mark.points = min(kind.points, UInt32(points.count) - mark.first_point)
             return mark
         }
-        return RecordRows(placed) + RecordRows(Array(risen)) + RecordRows(points)
+        return RecordRows(placed) + RecordRows(events) + RecordRows(points)
     }
 }
 
@@ -182,7 +192,7 @@ extension WornFilm.Strip {
     fileprivate func record(on shown: imaging_film_frame, stage: imaging_film_stage_kind, after bytes: Int) -> effect_film_strip {
         var worn = wear
         (worn.depths, worn.pictured, worn.marking) = (imaging_film_dye_depths(film.stock), 1, marks.lying(wear.marking, on: advance.frame(shown, on: stage)))
-        return effect_film_strip(wear: worn, crystals: imaging_film_crystals_of(film), grain: .init(grain), chroma: chroma, marked: marks.strength, rows: UInt32(bytes))
+        return effect_film_strip(wear: worn, crystals: imaging_film_crystals_of(film), grain: .init(grain), chroma: chroma, marked: marks.strength, rows: UInt32(clamping: bytes))
     }
 }
 

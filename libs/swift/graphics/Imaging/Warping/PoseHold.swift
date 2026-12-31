@@ -13,7 +13,7 @@ extension [imaging_pose] {
         let read: [imaging_pose_role: (any MTLTexture)?] = [.picture: picture, .objects: objects, .camera: camera, .plate: plate]
         return Pass.Plan(reading: read.resources, writing: [.shown: .texture(shown)], stream: stream, step: step, library: .imaging) { request, storage, size, refusal in
             self.withUnsafeBufferPointer { poses in
-                unsafe withUnsafePointer(to: imaging_pose_hold(poses: poses.baseAddress, count: UInt32(poses.count), frame: UInt32(clamping: step), camera: field, interval: interval)) { hold in
+                unsafe withUnsafePointer(to: imaging_pose_hold(poses: poses.baseAddress, count: UInt32(clamping: poses.count), frame: UInt32(clamping: step), camera: field, interval: interval)) { hold in
                     unsafe imaging_pose_hold_plan(hold, request, storage, size, refusal)
                 }
             }

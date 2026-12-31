@@ -16,6 +16,8 @@ public import Encoding
     case keyboard(UInt64)
     case mappingConflict(HIDUsage?)
     case malformedMapping(HIDUsage?)
+    case mappingUnavailable
+    indirect case mappingReadback(previous: [HIDUsage: [HIDUsage]], cause: Self)
     case mappingRefused
 }
 

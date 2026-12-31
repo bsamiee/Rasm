@@ -2,7 +2,6 @@ internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
-internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Containers
@@ -14,7 +13,6 @@ public import Host
 internal import IdentifiedCollections
 internal import OrderedCollections
 public import Processes
-internal import Synchronization
 internal import System
 internal import WindowServer
 
@@ -26,7 +24,7 @@ extension ApplicationSession {
             public let usage: EncodedResult<ResourceUsage.Interval>
             public let powerAssertions: EncodedResult<[SystemSleep.Assertion.Kind: [String]]>
             public let load: EncodedResult<SystemLoad.Interval>
-            let faults: EncodedResult<[LogEntry]>
+            public let faults: EncodedResult<[LogEntry]>
         }
 
         public struct PasteboardChange: Encodable, Sendable {
@@ -70,20 +68,135 @@ extension ApplicationSession {
         }
     }
 
-    private struct BatchEntry: Sendable {
+    struct BatchEntry: Sendable {
+        private enum StepRun: Sendable {
+            case finished(BatchEntry)
+            case interrupted(AutomationError)
+        }
+
+        private struct Progress {
+            private(set) var entries: [BatchEntry] = []
+            private(set) var isBlocked = false
+
+            mutating func run(
+                _ steps: [ActionStep], batch: ActionPolicy.Batch, stepping: (Int) -> Void, attempting attempt: (Int, ActionStep) async -> BatchEntry, closed: () async -> Bool
+            ) async {
+                while !isBlocked, !Task.isCancelled, entries.count < steps.count {
+                    let index = entries.count
+                    stepping(index)
+                    let entry = await attempt(index, steps[index])
+                    let isClosed = await closed()
+                    entries.append(entry)
+                    isBlocked = entry.stops(batch) || isClosed || Task.isCancelled
+                }
+            }
+        }
+
         let outcome: Result<ActionStep.StepOutcome, AutomationError>
-        let opened: [CGWindowID]
-        let blockedBy: Int?
+        var opened: [CGWindowID] = []
+        var interrupted = false
+
+        fileprivate func stops(_ batch: ActionPolicy.Batch) -> Bool {
+            switch (outcome, batch) {
+            case _ where interrupted: true
+            case (.failure(let failure), _) where failure.errors.first == .system(.noSuchProcess) || failure.errors.first == .cancelled: true
+            case (.success(let evidence), _) where evidence.proof == .exit: true
+            case (.failure, .sequential): true
+            case (.success(let evidence), .sequential): evidence.isUnanswered
+            case (_, .independent): false
+            }
+        }
+
+        private func ended(by reason: AutomationError) -> Self {
+            let ended: Result<ActionStep.StepOutcome, AutomationError> =
+                switch (reason, outcome) {
+                case (.system(.noSuchProcess), .success(let outcome)):
+                    .success(
+                        outcome.with { observed in
+                            observed.proof = .exit
+                            observed.observationFailure = reason.adding([observed.observationFailure])
+                        })
+                case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled: .success(ActionStep.StepOutcome(proof: .exit, observationFailure: reason.adding([failure])))
+                case (.cancelled, .success(let outcome)) where interrupted: .success(outcome.with { $0.observationFailure = AutomationError([$0.observationFailure, reason]) })
+                case (.cancelled, .success): outcome
+                case (.cancelled, .failure(let failure)) where failure != .cancelled: outcome
+                default: .failure(reason)
+                }
+            return Self(outcome: ended, opened: opened, interrupted: true)
+        }
+
+        static func perform(
+            _ steps: [ActionStep], batch: ActionPolicy.Batch, stepping: (Int) -> Void, attempting attempt: (Int, ActionStep) async -> Self, closed: () async -> Bool,
+            draining drain: () -> [AutomationError], listing popUps: () throws(AutomationError) -> [CGWindowID]
+        ) async -> (outcomes: [Result<ActionStep.StepOutcome, AutomationError>], released: [AutomationError]) {
+            var progress = Progress()
+            await progress.run(steps, batch: batch, stepping: stepping, attempting: attempt, closed: closed)
+            let (entries, isBlocked) = (progress.entries, progress.isBlocked)
+            let blocker = isBlocked ? entries.count - 1 : entries.count
+            let refused = isBlocked || entries.count == steps.count ? [] : [Self(outcome: .failure(.cancelled), interrupted: true)]
+            let skipped = steps.dropFirst(entries.count + refused.count).map { _ in Self(outcome: .success(ActionStep.StepOutcome(proof: .skipped, blockedBy: blocker))) }
+            let released = drain()
+            let standing = Result { () throws(AutomationError) in try entries.contains { !$0.opened.isEmpty } ? Set(popUps()) : [] }
+            let outcomes = (entries + refused + skipped).map { entry in
+                entry.outcome.map { delivery in
+                    delivery.with { updated in
+                        updated.popUps = entry.opened.map { number in .init(window: number, closed: standing.map { !$0.contains(number) } == .success(true)) }
+                        updated.observationFailure = AutomationError([updated.observationFailure, entry.opened.isEmpty ? nil : standing.failure])
+                    }
+                }
+            }
+            return (outcomes, released)
+        }
+
+        static func run(
+            exits: some AsyncSequence<Void, Never> & Sendable, stops: some AsyncSequence<Void, Never> & Sendable, hasExited: @escaping @Sendable () -> Bool,
+            executing execute: @escaping @Sendable () async -> Self
+        ) async -> Self {
+            await withTaskGroup(of: StepRun?.self) { group in
+                group.addTask { .finished(await execute()) }
+                group.addTask { await exits.first { _ in true }.map { _ in .interrupted(.system(.noSuchProcess)) } }
+                group.addTask {
+                    _ = await stops.first { _ in true }
+                    return Task.isCancelled ? nil : .interrupted(hasExited() ? .system(.noSuchProcess) : .cancelled)
+                }
+                let first = await group.compactMap(\.self).first { _ in true }
+                group.cancelAll()
+                switch first {
+                case .finished(let entry)?: return entry
+                case .interrupted(let reason)?:
+                    let finished = await group.compactMap { run in
+                        switch run {
+                        case .finished(let entry)?: entry
+                        case .interrupted?, nil: nil
+                        }
+                    }.first { _ in true }
+                    return (finished ?? Self(outcome: .failure(reason))).ended(by: reason)
+                case nil: return Self(outcome: .failure(.cancelled), interrupted: true)
+                }
+            }
+        }
     }
 
-    private enum StepRun: Sendable {
-        case finished(Result<ActionStep.StepOutcome, AutomationError>, popUps: (before: [CGWindowID], after: [CGWindowID])?)
-        case interrupted(AutomationError)
+    private struct Baseline: Sendable {
+        private let process: ProcessInstance
+        private let at = Date.now
+        private let usage: Result<ResourceUsage, Errno>
+        private let load = Result { () throws(HostError) in try SystemLoad() }
+
+        init(of process: ProcessInstance) { (self.process, usage) = (process, Result { () throws(Errno) in try ResourceUsage(of: process) }) }
+
+        func diagnosis() async -> PerformedAction.Diagnosis {
+            PerformedAction.Diagnosis(
+                usage: EncodedResult(usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
+                powerAssertions: EncodedResult(Result { () throws(HostError) in try SystemSleep.assertions(of: process) }),
+                load: EncodedResult(load.flatMap { start in Result { () throws(HostError) in try SystemLoad.Interval(since: start) } }),
+                faults: EncodedResult(await Result { () async throws(ProcessError) in try await LogEntry.history(of: .process(process), since: at, limit: .max, matching: .matching(levels: [.fault])) }))
+        }
     }
 
-    private struct BatchReport: Sendable {
-        let outcomes: [Result<ActionStep.StepOutcome, AutomationError>]
-        let state: InstanceState
+    private struct BatchReport: Editable, Sendable {
+        var outcomes: [Result<ActionStep.StepOutcome, AutomationError>]
+        var state: InstanceState
         let diagnosis: PerformedAction.Diagnosis?
         let released: [AutomationError]
     }
@@ -100,18 +213,14 @@ extension ApplicationSession {
             Double(policy.stepLimit), Double(policy.rowSearchBudget), Double(policy.menuDepth), Double(policy.hostDepth), Double(policy.landingTolerance), Double(policy.frameTolerance),
             Double(policy.resizeMargin)
         ]
-        switch (limits.first(where: { value in !value.isFinite || value < 0 }), policy.through) {
-        case (let value?, _): throw .invalidValue(.number(value))
-        case (nil, .source): throw .invalidValue(.text(InputRoute.Kind.source.rawValue))
-        case (nil, _): ()
-        }
+        try limits.first { value in !value.isFinite || value < 0 }.map { value in AutomationError.invalidValue(.number(value)) }?.raise()
+        try AutomationError.require(policy.through != .source, .invalidValue(.text(InputRoute.Kind.source.rawValue)))
         return try await acting.withLock { [self] () async throws(AutomationError) -> PerformedAction in
             try await requireOpen()
             let observations = policy.observations
             let readsPasteboard = !observations.isDisjoint(with: [.pasteboard, .pasteboardText])
             let before = readsPasteboard ? NSPasteboard.general.changeCount : nil
-            let pid = instance.process.pid
-            let previous: RunningApplication? = try await observations.contains(.foreground) ? RunningApplication.front.flatMap { front in front.process.pid == pid ? nil : front } : nil
+            let previous = try observations.contains(.foreground) ? RunningApplication.front.flatMap { front in front.process == instance.process ? nil : front } : nil
             let work = { () async throws(AutomationError) in
                 let run = { () async -> (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) in
                     let executed: (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) =
@@ -120,45 +229,21 @@ extension ApplicationSession {
                             await self.record(options, unrecorded: .run) { began async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock, stepping: began) }
                         case nil: (await Result { () async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock) }, nil, nil)
                         }
-                    let opened = executed.0[case: \.success]?.outcomes.contains { outcome in outcome[case: \.success]?.openedContainer != nil } == true
-                    let returning: RunningApplication? =
-                        switch (previous, opened) {
-                        case (let app?, false): await self.hasTransientSurface ? nil : app
-                        case (nil, _), (_, true): nil
-                        }
-                    let restored: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
-                        await Result { () async throws(AutomationError) -> ActivationState? in
-                            switch returning {
-                            case let back?: try await self.restoreFront(to: back, clock: clock)
-                            case nil: nil
-                            }
+                    let opened = executed.0.success?.outcomes.contains { outcome in outcome.success?.openedContainer != nil } == true
+                    let isStanding = await self.hasTransientSurface || opened
+                    let restored = await self.returnFront(to: isStanding ? nil : previous, clock: clock)
+                    let isReturned = restored == .success(.restored(back: true))
+                    let state = restored.success.flatMap(\.self) == nil ? nil : await self.update(reconciling: false)
+                    let refreshed = executed.0.map { report in
+                        report.with { updated in
+                            updated.state = state ?? updated.state
+                            updated.outcomes = isReturned ? updated.outcomes.map { entry in entry.map { outcome in outcome.with { $0.restored = $0.restored?.returningFront } } } : updated.outcomes
                         }
                     }
-                    let refreshed: Result<BatchReport, AutomationError> =
-                        switch (executed.0, restored[case: \.success].flatMap(\.self)) {
-                        case (.success(let report), let back?):
-                            .success(
-                                BatchReport(
-                                    outcomes: back == .restored(back: true)
-                                        ? report.outcomes.map { entry in
-                                            entry.map { outcome in
-                                                outcome.with { updated in
-                                                    updated.restored = updated.restored.flatMap { error in
-                                                        switch error {
-                                                        case .frontKept: nil
-                                                        case .aggregate(let failures): AutomationError(failures.map { inner in inner.is(\.frontKept) ? nil : inner })
-                                                        default: error
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } : report.outcomes, state: await self.update(reconciling: false), diagnosis: report.diagnosis, released: report.released))
-                        default: executed.0
-                        }
-                    return (refreshed, executed.1, AutomationError([executed.2, restored[case: \.failure]]))
+                    return (refreshed, executed.1, AutomationError([executed.2, restored.failure]))
                 }
                 return try await observations.contains(.foreground)
-                    ? self.foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }, run) : (value: Result<_, Never>.success(run()), released: AutomationError?.none)
+                    ? self.foregroundGrant.holding(excluding: self.instance.matches, run) : (value: Result<_, Never>.success(run()), released: AutomationError?.none)
             }
             let observed = try await observations.contains(.files) ? FileEvent.written(await documentFiles, during: work) : nil
             let hold =
@@ -178,10 +263,8 @@ extension ApplicationSession {
                 case let change?:
                     await Result { () async throws(AutomationError) in
                         let snapshot = try await Pasteboard(reading: observations.contains(.pasteboardText))
-                        return switch snapshot.changeCount {
-                        case change.after: snapshot
-                        case _: throw .readBack(.number(Double(snapshot.changeCount)))
-                        }
+                        try AutomationError.require(snapshot.changeCount == change.after, .readBack(.number(Double(snapshot.changeCount))))
+                        return snapshot
                     }
                 case nil: nil
                 }
@@ -196,139 +279,74 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> BatchReport {
         try await self.step { [self] in
             let process = instance.process
-            let started =
-                policy.observations.contains(.diagnostics)
-                ? (at: Date.now, usage: Result { () throws(Errno) in try ResourceUsage(of: process) }, load: Result { () throws(HostError) in try SystemLoad() }) : nil
+            let baseline = policy.observations.contains(.diagnostics) ? Baseline(of: process) : nil
             let environment = ActionStep.InputEnvironment(policy: policy, clock: clock)
             let clipboard = await pasteboardReference.map(ElementReference.control)
-            let running = steps.enumerated().async.reductions(BatchEntry?.none) { [self] previous, indexed -> BatchEntry? in
-                switch previous?.blockedBy {
-                case let blocked?: return BatchEntry(outcome: .success(ActionStep.StepOutcome(proof: .skipped, blockedBy: blocked)), opened: [], blockedBy: blocked)
-                case nil: break
-                }
-                let (outcome, popUps) = await run(indexed, clipboard: clipboard, environment: environment, stepping: stepping)
-                let stopping = await closed
-                let blocking: Bool =
-                    switch (outcome, policy.batch, Task.isCancelled || stopping) {
-                    case (_, _, true): true
-                    case (.failure(let failure), _, false) where failure.errors.first == .system(.noSuchProcess) || failure.errors.first == .cancelled: true
-                    case (.success(let evidence), _, false) where evidence.proof == .exit: true
-                    case (.failure, .sequential, false): true
-                    case (.success(let evidence), .sequential, false) where evidence.isUnanswered: true
-                    case (.failure, .independent, false), (.success, _, false): false
-                    }
-                let opened = popUps.map { OrderedSet($0.after).subtracting($0.before).elements } ?? []
-                return BatchEntry(outcome: outcome, opened: opened, blockedBy: blocking ? indexed.offset : nil)
-            }
-            let entries = await Array(running.compacted())
-            let contacts = environment.held.withLock { held in exchange(&held, with: [:]) }
-            let released = contacts.values.reversed().flatMap { $0.release.post() }
-            let open: Set<CGWindowID> = entries.contains { !$0.opened.isEmpty } ? Set(popUps()) : []
-            let outcomes = entries.map { entry in
-                entry.outcome.map { delivery in
-                    delivery.with { updated in updated.popUps = entry.opened.map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !open.contains(number)) } }
-                }
+            let (outcomes, released) = await BatchEntry.perform(steps, batch: policy.batch, stepping: stepping) { [self] _, step in
+                await run(step, clipboard: clipboard, environment: environment)
+            } closed: { [self] in
+                await closed
+            } draining: {
+                environment.drain()
+            } listing: { () throws(AutomationError) in
+                try AutomationError.catching { try connection.windows(reading: []) }.popUps(of: process.pid)
             }
             let state = await update(reconciling: false)
             let stalled = (state.running?.status ?? .responding) != .responding
-            let missed = outcomes.contains { $0[case: \.success]?.isUnanswered != false }
-            let diagnosis: PerformedAction.Diagnosis? =
-                switch (stalled || missed, started) {
-                case (true, let started?):
-                    PerformedAction.Diagnosis(
-                        usage: EncodedResult(started.usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
-                        powerAssertions: EncodedResult(Result { () throws(HostError) in try SystemSleep.assertions(of: process) }),
-                        load: EncodedResult(started.load.flatMap { start in Result { () throws(HostError) in try SystemLoad.Interval(since: start) } }),
-                        faults: EncodedResult(
-                            await Result { () async throws(ProcessError) in try await LogEntry.history(of: .process(process), since: started.at, limit: .max, matching: .matching(levels: [.fault])) }))
-                default: nil
-                }
+            let missed = outcomes.contains { $0.success?.isUnanswered != false }
+            let diagnosis = stalled || missed ? await baseline?.diagnosis() : nil
             return BatchReport(outcomes: outcomes, state: state, diagnosis: diagnosis, released: released)
         }
     }
 
-    private nonisolated func run(
-        _ indexed: (offset: Int, element: ActionStep), clipboard: ElementReference?, environment: ActionStep.InputEnvironment<some Clock<Duration>>, stepping: (Int) -> Void
-    ) async -> (outcome: Result<ActionStep.StepOutcome, AutomationError>, popUps: (before: [CGWindowID], after: [CGWindowID])?) {
-        stepping(indexed.offset)
-        let step = indexed.element
-        let exits = live.stream()
-        let stops = stopping.stream()
-        return await withTaskGroup(of: StepRun?.self) { group in
-            group.addTask { [self] in
-                let run = await Result { () async throws(AutomationError) -> (outcome: Result<ActionStep.StepOutcome, AutomationError>, popUps: (before: [CGWindowID], after: [CGWindowID])) in
-                    try await requireOpen()
-                    let process = instance.process.pid
-                    let previous = try await RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
-                    let before = try InteractionSnapshot(on: connection, reading: .all)
-                    let ran = await Result { () async throws(AutomationError) in try await step.run(on: self, among: before.windows, clipboard: clipboard, environment: environment) }
-                    let after = Result { () throws(AutomationError) in try InteractionSnapshot(on: connection) }
-                    let windows = after[case: \.success]?.windows ?? (try? connection.windows(reading: [])) ?? []
-                    let surfaced = previous == nil || !windows.transients(of: process).isSubset(of: before.windows.transients(of: process))
-                    let (returned, disturbances) = await withTaskCancellationShield {
-                        let returned = await Result { () async throws(AutomationError) -> ActivationState? in
-                            switch (surfaced || ran[case: \.success]?.activation != nil, previous) {
-                            case (false, let back?): try await restoreFront(to: back, clock: environment.clock)
-                            default: nil
-                            }
-                        }
-                        let consented: Set<ActionStep.StepOutcome.Disturbance.Invariant> = environment.policy.foreground == nil ? [] : .foreground
-                        let opened: Set<ActionStep.StepOutcome.Disturbance.Invariant> = ran[case: \.success]?.openedContainer == nil ? [] : .opening
-                        let disturbances = await Result { () async throws(AutomationError) in
-                            try await before.repairDisturbances(
-                                after: after.get(), by: process, aimed: ran[case: \.success]?.route?.number, granted: consented.union(opened), on: connection,
-                                within: environment.policy.inputTiming.settle, clock: environment.clock)
-                        }
-                        return (returned, disturbances)
-                    }
-                    let failures = [returned[case: \.failure], disturbances[case: \.failure]]
-                    let outcome = ran.mapError { $0.adding(failures) }.map { outcome in
-                        outcome.with { evidence in
-                            evidence.activation = returned[case: \.success].flatMap(\.self) ?? evidence.activation
-                            evidence.restored = AutomationError([evidence.restored] + failures)
-                            evidence.disturbed = disturbances[case: \.success] ?? []
-                        }
-                    }
-                    return (outcome, (before.windows.popUps(of: process), windows.popUps(of: process)))
-                }
-                return switch run {
-                case .success(let ended): .finished(ended.outcome, popUps: ended.popUps)
-                case .failure(let failure): .finished(.failure(failure), popUps: nil)
-                }
-            }
-            group.addTask { await exits.first { message in message.event?.change.exited != nil }.map { _ in .interrupted(.system(.noSuchProcess)) } }
-            group.addTask { [instance] in
-                _ = await stops.first { _ in true }
-                return Task.isCancelled ? nil : .interrupted(instance.process.hasExited ? .system(.noSuchProcess) : .cancelled)
-            }
-            defer { group.cancelAll() }
-            switch await group.compactMap(\.self).first(where: { _ in true }) {
-            case .finished(let result, let popUps): return (result, popUps)
-            case .interrupted(let reason):
-                group.cancelAll()
-                let finished = await group.compactMap { run in
-                    switch run {
-                    case .finished(let result, let popUps): (outcome: result, popUps: popUps)
-                    case .interrupted, nil: nil
-                    }
-                }.first(where: { _ in true })
-                let ended: Result<ActionStep.StepOutcome, AutomationError> =
-                    switch (reason, finished?.outcome) {
-                    case (.system(.noSuchProcess), .success(let outcome)):
-                        .success(
-                            outcome.with { observed in
-                                observed.proof = .exit
-                                observed.observationFailure = reason.adding([observed.observationFailure])
-                            })
-                    case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled: .success(ActionStep.StepOutcome(proof: .exit, observationFailure: reason.adding([failure])))
-                    case (.cancelled, let result?) where result[case: \.failure] != .cancelled: result
-                    default: .failure(reason)
-                    }
-                return (ended, finished?.popUps)
-            case nil: return (.failure(.cancelled), nil)
+    private nonisolated func run(_ step: ActionStep, clipboard: ElementReference?, environment: ActionStep.InputEnvironment<some Clock<Duration>>) async -> BatchEntry {
+        let exits = channels.live.stream().compactMap { message in message.event?.change.exited.map { _ in () } }
+        return await BatchEntry.run(exits: exits, stops: channels.stopping.stream(), hasExited: { [instance] in instance.process.hasExited }) { [self] in
+            let run = await Result { () async throws(AutomationError) in try await perform(step, clipboard: clipboard, environment: environment) }
+            let isInterrupted = Task.isCancelled
+            return switch run {
+            case .success(let (outcome, opened)): BatchEntry(outcome: outcome, opened: opened, interrupted: isInterrupted)
+            case .failure(let failure): BatchEntry(outcome: .failure(failure), interrupted: isInterrupted)
             }
         }
     }
 
-    private nonisolated func popUps() -> [CGWindowID] { (try? connection.windows(reading: []))?.popUps(of: instance.process.pid) ?? [] }
+    private nonisolated func perform(
+        _ step: ActionStep, clipboard: ElementReference?, environment: ActionStep.InputEnvironment<some Clock<Duration>>
+    ) async throws(AutomationError) -> (outcome: Result<ActionStep.StepOutcome, AutomationError>, opened: [CGWindowID]) {
+        try await requireOpen()
+        let process = instance.process.pid
+        let previous = try RunningApplication.front.flatMap { front in front.process == instance.process ? nil : front }
+        let before = try InteractionSnapshot(on: connection, reading: .all)
+        let ran = await Result { () async throws(AutomationError) in
+            try await ActionStep.Execution(step, on: self, among: before.windows, environment: environment).run(clipboard: clipboard)
+        }
+        let after = Result { () throws(AutomationError) in try InteractionSnapshot(on: connection) }
+        let listed = after.map(\.windows).flatMapError { _ in Result { () throws(AutomationError) in try AutomationError.catching { try connection.windows(reading: []) } } }
+        let isSurfaced = listed.map { windows in !windows.transients(of: process).isSubset(of: before.windows.transients(of: process)) }
+        let performed = ran.success
+        let consented: Set<ActionStep.StepOutcome.Disturbance.Invariant> = environment.policy.foreground == nil ? [] : .foreground
+        let presented: Set<ActionStep.StepOutcome.Disturbance.Invariant> = performed?.openedContainer == nil ? [] : .opening
+        let returned = await returnFront(to: isSurfaced == .success(false) && performed?.activation == nil ? previous : nil, clock: environment.clock)
+        let repaired = await withTaskCancellationShield {
+            switch after {
+            case .success(let after):
+                await before.repairDisturbances(
+                    after: after, by: process, aimed: performed?.route?.number, granted: consented.union(presented), on: connection, within: environment.policy.inputTiming.settle, clock: environment.clock)
+            case .failure(let failure): (disturbances: [ActionStep.StepOutcome.Disturbance](), failure: Optional(failure))
+            }
+        }
+        let failures = [returned.failure, repaired.failure, after.failure == nil ? nil : listed.failure]
+        let outcome = ran.mapError { $0.adding(failures) }.map { outcome in
+            outcome.with { evidence in
+                evidence.activation = returned.success.flatMap(\.self) ?? evidence.activation
+                evidence.restored = AutomationError([evidence.restored] + failures)
+                evidence.disturbed = repaired.disturbances
+            }
+        }
+        let shown = OrderedSet(listed.success?.popUps(of: process) ?? [])
+        return (outcome, shown.subtracting(before.windows.popUps(of: process)).elements)
+    }
 }
+
+extension AutomationError { fileprivate var returningFront: Self? { Self(errors.filter { failure in !failure.is(\.frontKept) }) } }

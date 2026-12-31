@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <ranges>
@@ -16,6 +17,7 @@
 #include "chains.hxx"
 #include "contours.hxx"
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.hxx"
@@ -34,6 +36,7 @@ namespace {
 using scheduling::buffer;
 using scheduling::each_row;
 using scheduling::every;
+using scheduling::finite;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
 using scheduling::Plan;
@@ -45,35 +48,43 @@ using scheduling::within_limits;
 
 // --- [REFUSALS]
 
-auto mirror_of(std::span<const float> levels, double period) -> std::int32_t {
+auto mirrored(std::span<const float> levels, double period) -> std::expected<std::int32_t, scheduling_refusal> {
     const auto turns = std::floor(-double{levels.front()} / period);
-    const auto under = [&](auto found) { return static_cast<std::int32_t>(found - levels.begin()); };
-    const auto place = static_cast<float>(-turns * period);
-    return 2 * static_cast<std::int32_t>(turns) * static_cast<std::int32_t>(levels.size()) + under(std::ranges::upper_bound(levels, place)) + under(std::ranges::lower_bound(levels, place));
-}
-
-auto mirrored(std::span<const float> levels, double period) -> std::expected<void, scheduling_refusal> {
+    const auto under = [&](auto lies) {
+        return static_cast<double>(std::ranges::partition_point(levels, [&](float level) { return lies(std::fma(turns, period, double{level}), 0.0); }) - levels.begin());
+    };
     const auto count = std::ssize(levels);
-    return each_row(levels, [&, slack = 1e-5 * period, mirror = mirror_of(levels, period)](float level, std::uint32_t row) {
-        const auto other = ((std::ptrdiff_t{mirror} - row) % count + count) % count;
+    const auto mirror = 2 * turns * static_cast<double>(count) + under(std::less{}) + under(std::less_equal{});
+    const auto paired = [&, slack = 1e-5 * period](float level, std::uint32_t row) {
+        const auto other = ((static_cast<std::int64_t>(mirror) - row) % count + count) % count;
         return within("levels", std::remainder(double{level} + double{levels[static_cast<std::size_t>(other)]}, period), -slack, slack, row);
+    };
+    return within("levels", mirror, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max(), 1U).and_then([&] { return each_row(levels, paired); }).transform([&] {
+        return static_cast<std::int32_t>(mirror);
     });
 }
 
-auto traceable(const vector_contours& contours, const scheduling_request& request, bool ruled) -> std::expected<void, scheduling_refusal> {
+MEANING("Sum by which levels number their mirrors, 0 for a field without slopes") auto traceable(const vector_contours& contours, const scheduling_request& request, bool ruled)
+    -> std::expected<std::int32_t, scheduling_refusal> {
     const auto levels = data::outcomes::borrowed(contours.levels, contours.level_count);
     return every(within("width", request.width, 2, shading_grid_longest_side),
         within("height", request.height, 2, shading_grid_longest_side),
         within_limits(contours),
+        finite("frame", contours.frame),
+        finite("channels", contours.channels),
         within("level_count", levels.size(), 1, vector_level_limit),
         within("period", contours.period, ruled ? least_normal : 0, greatest_finite))
         .and_then([&] {
-            const auto end = contours.period > 0.0F ? double{std::nextafter(levels.front() + contours.period, levels.front())} : greatest_finite;
+            const auto first = double{levels.front()};
+            const auto period = contours.period > 0.0F ? double{contours.period} : std::numeric_limits<double>::infinity();
             return each_row(levels, [&](float level, std::uint32_t row) {
-                return within("levels", level, row > 1U ? double{std::nextafter(levels[row - 2U], std::numeric_limits<float>::infinity())} : -greatest_finite, end, row);
+                const auto value = double{level};
+                const bool spans = std::abs(value) >= std::abs(first) ? value - period < first : value < first + period;
+                const auto least = row > 1U ? double{std::nextafter(levels[row - 2U], std::numeric_limits<float>::infinity())} : -greatest_finite;
+                return within("levels", value, least, spans ? greatest_finite : std::nextafter(first + period, first), row);
             });
         })
-        .and_then([&] { return ruled ? mirrored(levels, double{contours.period}) : std::expected<void, scheduling_refusal>{}; });
+        .and_then([&] { return ruled ? mirrored(levels, double{contours.period}) : std::expected<std::int32_t, scheduling_refusal>{0}; });
 }
 
 // --- [PASSES]
@@ -85,20 +96,13 @@ auto crossed(const vector_contours& contours) -> std::uint32_t {
     return static_cast<std::uint32_t>(std::min(std::ceil(pieces_per_pixel * double{contours.least_loop} / std::max(pixel, least_normal)), double{vector_curve_limit}));
 }
 
-auto traced(Plan plan, const vector_contours& contours, const scheduling_request& request) -> Plan {
+auto traced(Plan plan, const vector_contours& contours, const scheduling_request& request, std::int32_t mirror) -> Plan {
     const auto picture = plan.picture();
     const auto field = plan.required(vector_contours_role_field, picture);
     const auto slopes = plan.supplied(vector_contours_role_slopes, picture);
     const auto ruled = plan.holds(vector_contours_role_slopes);
     const auto levels = data::outcomes::borrowed(contours.levels, contours.level_count);
-    const Field_view view{
-        .frame = contours.frame,
-        .channels = contours.channels,
-        .period = contours.period,
-        .smoothness = contours.smoothness,
-        .level_count = contours.level_count,
-        .mirror = ruled ? mirror_of(levels, double{contours.period}) : 0
-    };
+    const Field_view view{.frame = contours.frame, .channels = contours.channels, .period = contours.period, .smoothness = contours.smoothness, .level_count = contours.level_count, .mirror = mirror};
     const auto curves = contours.curve_capacity;
     const auto paths = contours.path_capacity;
     const auto curved = contours.smoothness > 0.0F ? 1U : 0U;
@@ -134,7 +138,7 @@ auto planned(const vector_contours& contours, scheduling_request request) -> std
     constexpr auto results = (std::uint64_t{2U} << vector_contours_role_counts) - (std::uint64_t{1U} << vector_contours_role_paths);
     request.wanted = request.wanted != 0U ? request.wanted : results;
     Plan plan{request, vector_contours_role_counts};
-    return traceable(contours, request, plan.holds(vector_contours_role_slopes)).transform([&] { return traced(std::move(plan), contours, request); });
+    return traceable(contours, request, plan.holds(vector_contours_role_slopes)).transform([&](std::int32_t mirror) { return traced(std::move(plan), contours, request, mirror); });
 }
 
 }

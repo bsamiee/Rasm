@@ -1,57 +1,7 @@
-internal import CoreGraphics
-public import Foundation
+internal import Foundation
 public import SwiftUI
-private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum ScrollTargetOffset: Equatable, Sendable {
-    case top
-    case bottom
-    case leading
-    case trailing
-    case point(CGPoint)
-    case rect(CGRect)
-}
-
-public final class ScrollToken: Sendable {
-    package struct Request: Sendable {
-        package let target: ScrollTargetOffset
-        let motion: Motion.Timing
-    }
-
-    private let request = Mutex<(generation: UInt64, request: Request?)>((0, nil))
-    private let observers = Mutex<[UUID: @MainActor @Sendable () -> Void]>([:])
-
-    public init() {}
-
-    public var currentGeneration: UInt64 { request.withLock { pending in pending.generation } }
-
-    public func scrollTo(_ target: ScrollTargetOffset, motion: Motion.Timing = .instant) {
-        request.withLock { pending in
-            pending.generation &+= 1
-            pending.request = Request(target: target, motion: motion)
-        }
-        let activeObservers = observers.withLock { entries in Array(entries.values) }
-        _ = activeObservers.isEmpty ? nil : Task { @MainActor in activeObservers.forEach { $0() } }
-    }
-
-    package func consume(lastObserved: inout UInt64) -> Request? {
-        request.withLock { pending in
-            let request = pending.generation == lastObserved ? nil : pending.request
-            lastObserved = pending.generation
-            return request
-        }
-    }
-
-    func addObserver(_ handler: @escaping @MainActor @Sendable () -> Void) -> UUID {
-        let id = UUID()
-        observers.withLock { entries in entries[id] = handler }
-        return id
-    }
-
-    func removeObserver(_ id: UUID) { observers.withLock { entries in _ = entries.removeValue(forKey: id) } }
-}
 
 private struct ScrollPrefetch<Cursor: Hashable & Sendable, Page, Failure: Error>: ViewModifier {
     let next: Cursor?
@@ -66,8 +16,7 @@ private struct ScrollPrefetch<Cursor: Hashable & Sendable, Page, Failure: Error>
     @State private var isNear = false
 
     func body(content: Content) -> some View {
-        let loading = shared.map(\.wrappedValue) ?? attempt?.cursor
-        let wanted = isNear || loading == next ? next : nil
+        let wanted = isNear || attempt?.cursor == next ? next : nil
         content.onScrollGeometryChange(for: Bool.self) { [edges, screens, direction] geometry in
             Edge.allCases.contains { edge in edges.contains(Edge.Set(edge)) && geometry.isNear(edge, within: screens, layoutDirection: direction) }
         } action: { _, near in
@@ -126,17 +75,18 @@ private struct FittedScrollHeightLayout: Layout {
 
 extension ScrollGeometry {
     public func distance(to edge: Edge, layoutDirection: LayoutDirection = .leftToRight) -> CGFloat {
-        switch edge.physical(in: layoutDirection) {
+        let (left, right) = layoutDirection == .rightToLeft ? (contentInsets.trailing, contentInsets.leading) : (contentInsets.leading, contentInsets.trailing)
+        return switch edge.physical(in: layoutDirection) {
         case .top: contentOffset.y + contentInsets.top
         case .bottom: contentSize.height + contentInsets.bottom - contentOffset.y - containerSize.height
-        case .leading: contentOffset.x + contentInsets.leading
-        case .trailing: contentSize.width + contentInsets.trailing - contentOffset.x - containerSize.width
+        case .leading: contentOffset.x + left
+        case .trailing: contentSize.width + right - contentOffset.x - containerSize.width
         }
     }
 
     public func overscroll(past edge: Edge, layoutDirection: LayoutDirection = .leftToRight) -> CGFloat {
         let past = -distance(to: edge, layoutDirection: layoutDirection)
-        return switch edge {
+        return switch edge.physical(in: layoutDirection) {
         case .top, .leading: max(0, past)
         case .bottom, .trailing: max(0, min(past, distance(to: edge.opposite, layoutDirection: layoutDirection)))
         }

@@ -1,5 +1,4 @@
 internal import AppKit
-internal import AsyncAlgorithms
 internal import QuartzCore
 public import SwiftUI
 
@@ -22,9 +21,14 @@ public enum FrameMotion: Hashable, Sendable {
         switch self {
         case .eased(let curve, let duration, let interval?) where duration > .zero && interval > .zero:
             let started = clock.now
-            return AsyncTimerSequence(interval: interval, clock: clock).map { now in started.duration(to: now) / duration }.prefix { progress in progress < 1 }.map(curve.value(at:))
+            return AsyncStream(unfolding: {
+                let next = min(duration, interval * ((started.duration(to: clock.now) / interval).rounded(.down) + 1))
+                let isAwake = (try? await clock.sleep(until: started.advanced(by: next), tolerance: nil)) != nil
+                let progress = started.duration(to: clock.now) / duration
+                return isAwake && progress < 1 ? curve.value(at: progress) : nil
+            })
         case .eased(let curve, let duration, nil) where duration > .zero:
-            return DisplayRefreshes.elapsed(within: duration, clock: clock).map { elapsed in elapsed / duration }.prefix { progress in progress < 1 }.map(curve.value(at:))
+            return DisplayRefreshes.elapsed(until: clock.now.advanced(by: duration), clock: clock).map { elapsed in elapsed / duration }.prefix { progress in progress < 1 }.map(curve.value(at:))
         case .instant, .eased: return AsyncStream<Double> { continuation in continuation.finish() }
         }
     }
@@ -35,23 +39,27 @@ public enum FrameMotion: Hashable, Sendable {
     private var link: CADisplayLink?
     private var started: CFTimeInterval?
 
-    private init(yieldingTo ticks: AsyncStream<Duration>.Continuation) {
+    private init(on screen: NSScreen, yieldingTo ticks: AsyncStream<Duration>.Continuation) {
         self.ticks = ticks
         super.init()
-        link = NSScreen.screens.max { slow, fast in slow.maximumFramesPerSecond < fast.maximumFramesPerSecond }?.displayLink(target: self, selector: #selector(refresh(_:)))
+        link = screen.displayLink(target: self, selector: #selector(refresh(_:)))
         link?.add(to: .main, forMode: .common)
     }
 
-    nonisolated static func elapsed(within duration: Duration, clock: some Clock<Duration>) -> AsyncStream<Duration> {
+    nonisolated static func elapsed<Timing: Clock<Duration>>(until deadline: Timing.Instant, clock: Timing) -> AsyncStream<Duration> {
         let (elapsed, ticks) = AsyncStream<Duration>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let refreshing = Task { @MainActor in
-            let refreshes = DisplayRefreshes(yieldingTo: ticks)
-            do { try await clock.sleep(for: duration) } catch {}
-            refreshes.link?.invalidate()
-            ticks.finish()
+            defer { ticks.finish() }
+            let screen = NSScreen.screens.max { slow, fast in slow.maximumFramesPerSecond < fast.maximumFramesPerSecond }
+            try await screen.map { DisplayRefreshes(on: $0, yieldingTo: ticks) }?.run(until: deadline, clock: clock)
         }
         ticks.onTermination = { _ in refreshing.cancel() }
         return elapsed
+    }
+
+    private func run<Timing: Clock<Duration>>(until deadline: Timing.Instant, clock: Timing) async throws(any Error) {
+        defer { link?.invalidate() }
+        try await clock.sleep(until: deadline, tolerance: nil)
     }
 
     @objc private func refresh(_ link: CADisplayLink) {

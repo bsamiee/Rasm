@@ -23,6 +23,8 @@ final class Time: Sendable {
 
     var pendingCount: Int { state.withLock { $0.actions.count } }
 
+    func elapse(_ duration: Duration) { state.withLock { $0.now += duration } }
+
     func advance(by duration: Duration) {
         let end = state.withLock { $0.now + duration }
         AnyIterator {
@@ -46,7 +48,7 @@ final class Frames: Sendable {
         init(_ id: GPUCommitMetrics.ID, _ error: RenderingError? = nil) { (self.id, self.error) = (id, error) }
     }
 
-    struct Record {
+    struct Record: Equatable {
         var answers: [Answer] = []
         var signaled: [GPUCommitMetrics.ID?] = []
         var retired: [GPUCommitMetrics.ID?] = []
@@ -66,12 +68,12 @@ final class Frames: Sendable {
 
     var record: Record { held.withLock { $0 } }
 
-    func send() throws -> GPUCommitMetrics.ID { try begin(on: #require(try schedule.tryAcquire(), "Every slot is taken")) }
+    func send(publishing: Bool = false) throws -> GPUCommitMetrics.ID { try begin(on: #require(try schedule.tryAcquire(), "Every slot is taken"), publishing: publishing) }
 
-    func begin(on slot: Int) throws(RenderingError) -> GPUCommitMetrics.ID {
+    func begin(on slot: Int, publishing: Bool = false) throws(RenderingError) -> GPUCommitMetrics.ID {
         let sent = Mutex<GPUCommitMetrics.ID?>(nil)
         let id = try schedule.begin(
-            on: slot,
+            on: slot, publishing: publishing,
             answer: { [self] id, outcome in
                 switch outcome {
                 case .success: held.withLock { $0.answers.append(Answer(id)) }

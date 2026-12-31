@@ -1,9 +1,12 @@
 internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+@unsafe @preconcurrency internal import CoreFoundation
 internal import CustomDump
 internal import Foundation
+internal import Processes
 internal import PropertyBased
+internal import TestSupport
 internal import Testing
-internal import os
 
 @testable internal import AccessibilityControl
 
@@ -23,11 +26,7 @@ private func traverse(
             case let node:
                 let below = children[node, default: []]
                 let (page, truncated) = visit.childLimit.map { (Array(below.prefix($0)), below.count > $0) } ?? ([], false)
-                let match: Int? =
-                    switch visit.isCandidate && isMatch(node) {
-                    case true: node
-                    case false: nil
-                    }
+                let match: Int? = visit.isCandidate && isMatch(node) ? node : nil
                 return .init(children: page, isTruncated: truncated, match: match, isComplete: !incomplete.contains(node))
             }
         }
@@ -82,9 +81,11 @@ struct TraversalTests {
         expectNoDifference(result.limits, limits)
     }
 
-    @Test(arguments: TraversalOrder.allCases) func reachesAnElementAgainThroughAShorterPathToReadBelowIt(order: TraversalOrder) async {
+    @Test(arguments: [(TraversalOrder.breadthFirst, [1, 5, 2, 3, 4]), (.depthFirst, [1, 2, 3, 5, 4])]) func aShorterPathReadsBelowAnElementWithoutListingItAgain(
+        order: TraversalOrder, expected: [Int]
+    ) async {
         let result = await traverse([0: [1, 5], 1: [2], 2: [3], 3: [4], 5: [3]], levels: 3, order: order)
-        expectNoDifference(result.matches.sorted(), [1, 2, 3, 4, 5])
+        expectNoDifference(Array(result.matches), expected)
     }
 
     // --- [PAGINATION]
@@ -142,19 +143,21 @@ struct TraversalTests {
         let client = AccessibilityClient()
         defer { await client.finish() }
         let root = client.systemWide
-        let expansions = OSAllocatedUnfairLock(initialState: 0)
-        let tree = root.traverse(includingRoot: true, budget: 2) { _ in
-            expansions.withLock { $0 += 1 }
+        let expansions = Recorded<Element>()
+        let tree = root.traverse(includingRoot: true, budget: 2) { element in
+            expansions.append(element)
             return false
         }
         var first = tree.makeAsyncIterator()
         var second = tree.makeAsyncIterator()
-        let starts = try await [first.next(isolation: #isolation), second.next(isolation: #isolation)]
-        #expect(diff(starts, [.element(root, depth: 0), .element(root, depth: 0)]) == nil)
-        expectNoDifference(expansions.withLock(\.self), 0)
-        let tail = try await [second.next(isolation: #isolation), second.next(isolation: #isolation)]
-        #expect(tail.allSatisfy { $0 == nil })
-        expectNoDifference(expansions.withLock(\.self), 1)
+        let opening = try await first.next(isolation: #isolation)
+        let other = try await second.next(isolation: #isolation)
+        #expect(diff([opening, other], [.element(root, depth: 0), .element(root, depth: 0)]) == nil)
+        #expect(expansions.elements.isEmpty)
+        let end = try await second.next(isolation: #isolation)
+        let past = try await second.next(isolation: #isolation)
+        #expect(end == nil && past == nil)
+        #expect(expansions.elements == [root])
     }
 
     // --- [FAILURES]
@@ -180,6 +183,47 @@ struct TraversalTests {
         expectNoDifference(result.limits, [.unavailable])
     }
 
+    @Test func anAnswerPastTheDeadlineKeepsItsNeighbors() async {
+        let result = await roots.completed { visits in visits.map { visit in .init(match: visit.node == 2 ? nil : visit.node, expired: visit.node == 2) } }
+        expectNoDifference(result.matches, [1, 3])
+        #expect(result.visited == 2)
+        expectNoDifference(result.limits, [.deadline])
+    }
+
+    // --- [ANCESTORS]
+
+    @Test(
+        arguments: [
+            (.window, 4, .failure, .success(2)), (.sheet, 4, .failure, .failure(.accessibility(AccessibilityStatus(.failure)))), (.sheet, 4, .noValue, .success(nil)),
+            (.window, 2, .failure, .failure(.incomplete(.nodes)))
+        ] as [(NSAccessibility.Role, Int, AXError, Result<Int?, AccessibilityError>)]) func aClimbFailsOnlyOnAnEdgeItHasToCross(
+            role: NSAccessibility.Role, budget: Int, top: AXError, expected: Result<Int?, AccessibilityError>
+        ) async throws
+    {
+        let process = ProcessInstance(pid: 701, started: 100)
+        let chain = (801...803).map { number in AXElementHandle(ProcessRequests(pid: number).application) }
+        let roles: [NSAccessibility.Role] = [.button, .group, .window]
+        var calls = HostCalls.synthetic(process)
+        calls.copyAttributes = { element, names, output in
+            let index = chain.firstIndex(of: AXElementHandle(element)) ?? 0
+            let parent: AnyObject? = chain.indices.contains(index + 1) ? chain[index + 1].element : AXValue.encode(top)
+            output = (names as? [String] ?? []).map { name -> AnyObject in
+                switch NSAccessibility.Attribute(rawValue: name) {
+                case .role: roles[index].rawValue as NSString
+                default: parent ?? NSNull()
+                }
+            } as CFArray
+            return .success
+        }
+        let client = AccessibilityClient(clock: HeldClock.stopped, calls: calls)
+        defer { await client.finish() }
+        let control = try client.bind(chain[0].element)
+        let found = await Result { () async throws(AccessibilityError) in
+            try await control.firstAncestor(reading: .init(attributes: [.role]), budget: budget) { ancestor in ancestor.role == role ? ancestor.id : nil }
+        }
+        expectNoDifference(found.map { ancestor in ancestor.flatMap { chain.firstIndex(of: AXElementHandle($0.rawValue)) } }.mapError(\.cause), expected)
+    }
+
     // --- [XML_EXPORT]
 
     @Test func metadataPreservesGraphReferencesAndCountsWithoutNamesOrActionDescriptions() throws {
@@ -187,15 +231,21 @@ struct TraversalTests {
         let custom = NSAccessibility.Action(rawValue: "Name:\(title)\nTarget:0x600\nSelector:open:")
         let privateText = "A private answer"
         let protected = Hierarchy<Int>.Node(
-            id: 9, depth: 1, source: .element,
-            fields: [.init(name: .containsProtectedContent, observation: .value(.bool(value: true))), .init(name: .value, observation: .value(.text(value: privateText)))],
-            edges: [.init(attribute: .children, elements: [7], count: 1)], metadata: .init(actions: .success([custom]), descriptions: [custom: .success(privateText)]), error: nil, limits: [])
+            snapshot: ElementSnapshot(
+                id: 9,
+                observations: [
+                    .init(name: .containsProtectedContent, observation: .value(.bool(value: true))), .init(name: .value, observation: .value(.text(value: privateText))),
+                    .init(name: .children, observation: .value(.list(values: [.element(id: 7)])), count: 1)
+                ], metadata: .init(actions: .success([custom]), descriptions: [custom: .success(privateText)])), depth: 1, source: .element, relationships: [.children], error: nil, limits: [])
         let failure = AccessibilityStatus(.failure)
         let node = Hierarchy<Int>.Node(
-            id: 7, depth: 0, source: .bulk, fields: [.init(name: .title, observation: .value(.text(value: title))), .init(name: .value, observation: .missing)],
-            edges: [.init(attribute: .children, elements: [7, nil, protected.id], count: 4, offset: 1)],
-            metadata: .init(actions: .success([.press, custom]), descriptions: [.press: .success(title), custom: .success(title)], parameterizedAttributeNames: .failure(.unanswered)),
-            error: .accessibility(failure), limits: [.array])
+            snapshot: ElementSnapshot(
+                id: 7,
+                observations: [
+                    .init(name: .title, observation: .value(.text(value: title))), .init(name: .value, observation: .missing),
+                    .init(name: .children, observation: .value(.list(values: [.element(id: 7), .unresolved, .element(id: protected.id)])), count: 4, offset: 1)
+                ], metadata: .init(actions: .success([.press, custom]), descriptions: [.press: .success(title), custom: .success(title)], parameterizedAttributeNames: .failure(.unanswered))),
+            depth: 0, source: .bulk, relationships: [.children], error: .accessibility(failure), limits: [.array])
         let graph = Hierarchy(root: node.id, nodes: [protected, node], limits: [.array])
         func export(_ content: Hierarchy<Int>.XMLContent) throws -> XMLDocument {
             var output = ""
@@ -204,7 +254,7 @@ struct TraversalTests {
         }
         func values(_ path: String, in document: XMLDocument) throws -> [String] { try document.nodes(forXPath: path).compactMap(\.stringValue) }
         let full = try export(.all)
-        expectNoDifference(try values("//element[@depth='0']/attribute/@state", in: full), ["value", "missing"])
+        expectNoDifference(try values("//element[@depth='0']/attribute/@state", in: full), ["value", "missing", "value"])
         expectNoDifference(try values("//action", in: full), [title, title])
         #expect(!full.xmlString.contains(privateText))
         let metadata = try export(.metadata)
@@ -220,7 +270,7 @@ struct TraversalTests {
         expectNoDifference(try values("//reference/@id", in: metadata), ids)
         expectNoDifference(try values("//reference[2]/@state", in: metadata), ["unresolved"])
         expectNoDifference(try values("//action/@name", in: metadata), [NSAccessibility.Action.press.rawValue])
-        expectNoDifference(try values("//attribute/@name", in: metadata), [NSAccessibility.Attribute.containsProtectedContent.rawValue])
+        expectNoDifference(try values("//attribute/@name", in: metadata), [NSAccessibility.Attribute.children.rawValue, NSAccessibility.Attribute.containsProtectedContent.rawValue])
         #expect(try values("//action/text()", in: metadata).isEmpty)
         #expect(!metadata.xmlString.contains("Olivia"))
         #expect(!metadata.xmlString.contains(privateText))

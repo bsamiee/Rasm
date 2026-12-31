@@ -7,6 +7,7 @@ public import Foundation
 internal import Observation
 internal import OrderedCollections
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,7 +29,7 @@ public import SwiftUI
 public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     private let id: ConcurrencyExtras.AnyHashableSendable
 
-    public init(_ id: some Hashable & Sendable = UUID()) { self.id = ConcurrencyExtras.AnyHashableSendable(id) }
+    public init<ID: Hashable & Sendable>(_ id: ID = UUID()) { self.id = ConcurrencyExtras.AnyHashableSendable(Tagged<Self, ID>(rawValue: id)) }
 }
 
 @MainActor protocol NavigationStackModel: AnyObject {
@@ -47,8 +48,27 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 @MainActor @Observable public final class NavigationPage {
     private struct Child { weak var stack: (any NavigationStackModel)? }
 
-    private let isWindow: Bool
+    private struct WindowClaim {
+        let id: UUID
+        let attachmentID: UUID
+        weak var attachment: WindowAttachment?
+    }
+
+    enum Place: Equatable {
+        case stack
+        case standalone
+        case window(UUID)
+        case retired
+    }
+
+    private struct Receiver {
+        let page: NavigationPage
+        let perform: @MainActor (any Sendable) async throws(any Error) -> Void
+    }
+
     @ObservationIgnored private(set) weak var stack: (any NavigationStackModel)?
+    private let isWindow: Bool
+    private var windowClaim: WindowClaim??
     private var children: [Child] = []
     private var locks: Set<UUID> = []
     private var checkpoints: OrderedDictionary<UUID, (id: AnyHashable, deliver: @MainActor (any Sendable) -> Void)> = [:]
@@ -63,6 +83,30 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
     // --- [PLACE]
 
+    private var place: Place {
+        switch windowClaim {
+        case _ where !isWindow: .stack
+        case nil: .standalone
+        case .some(let claim?) where claim.attachment?.id == claim.attachmentID: .window(claim.id)
+        case .some: .retired
+        }
+    }
+
+    func claimWindow(_ attachment: WindowAttachment) -> UUID? {
+        attachment.id.map { attachmentID in
+            let claim = WindowClaim(id: UUID(), attachmentID: attachmentID, attachment: attachment)
+            windowClaim = claim
+            return claim.id
+        }
+    }
+
+    func releaseWindow(_ id: UUID?) {
+        switch windowClaim {
+        case .some(let claim?) where claim.id == id: windowClaim = .some(nil)
+        case .some, nil: ()
+        }
+    }
+
     var trail: [NavigationPage] {
         sequence(first: self) { $0.stack?.parent }.flatMap { page in
             let pages = page.stack?.pages ?? []
@@ -71,21 +115,28 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
         }
     }
 
-    var isActive: Bool { isWindow || stack.map { stack in stack.pages.contains { $0 === self } && (stack.parent?.isActive ?? true) } == true }
+    var isActive: Bool { isPlaced(under: \.isActive) { pages in pages.contains { $0 === self } } }
 
-    var isCurrent: Bool { isWindow || stack.map { stack in stack.pages.last === self && (stack.parent?.isCurrent ?? true) } == true }
+    var isCurrent: Bool { isPlaced(under: \.isCurrent) { pages in pages.last === self } }
+
+    private func isPlaced(under parent: KeyPath<NavigationPage, Bool>, where isAdmitted: ([NavigationPage]) -> Bool) -> Bool {
+        switch place {
+        case .stack: stack.map { stack in isAdmitted(stack.pages) && stack.parent?[keyPath: parent] != false } == true
+        case .standalone, .window: true
+        case .retired: false
+        }
+    }
 
     var isHeld: Bool { !locks.isEmpty || children.contains { child in child.stack?.pages.contains { $0.isHeld } == true } }
 
-    private var windowPages: [NavigationPage] {
+    private var windowPages: some Sequence<(page: NavigationPage, depth: Int)> {
         let roots = isActive ? stack?.pages ?? [self] : []
-        return Array(
-            sequence(state: Array(roots.reversed())) { pending in
-                pending.popLast().map { page in
-                    pending += page.children.reversed().flatMap { child in child.stack?.pages.reversed() ?? [] }
-                    return page
-                }
-            })
+        return sequence(state: roots.enumerated().map { offset, page in (page: page, depth: offset + 1) }.reversed() as [(page: NavigationPage, depth: Int)]) { pending in
+            pending.popLast().map { next in
+                pending += next.page.children.reversed().flatMap { child in (child.stack?.pages ?? []).enumerated().map { offset, page in (page: page, depth: next.depth + offset + 1) }.reversed() }
+                return next
+            }
+        }
     }
 
     func add(_ stack: any NavigationStackModel) {
@@ -97,19 +148,13 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
     // --- [CLAIMS]
 
-    func lock(_ isLocked: Bool, by token: UUID) {
-        switch (isLocked, locks.contains(token)) {
-        case (true, false): locks.insert(token)
-        case (false, true): locks.remove(token)
-        case (true, true), (false, false): break
-        }
-    }
+    func lock(_ isLocked: Bool, by token: UUID) { locks = isLocked ? locks.union([token]) : locks.subtracting([token]) }
 
     func register<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, by token: UUID, deliver: @escaping @MainActor (Value) -> Void) {
         let delivering: @MainActor (any Sendable) -> Void = { value in
             switch value as? Value {
             case let typed?: deliver(typed)
-            case nil: break
+            case nil: ()
             }
         }
         checkpoints[token] = (AnyHashable(checkpoint), delivering)
@@ -119,7 +164,7 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
         let performing: @MainActor (any Sendable) async throws(any Error) -> Void = { value async throws(any Error) in
             switch value as? Route {
             case let route?: try await perform(route)
-            case nil: break
+            case nil: ()
             }
         }
         receivers[token] = (ObjectIdentifier(type), performing)
@@ -177,40 +222,58 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     // --- [OPENING]
 
     public func open<each Route: Hashable & Sendable>(_ routes: repeat each Route, waiting limit: Duration = .seconds(5)) async throws(any Error) {
-        let place: Result<NavigationPage, NavigationError> = isActive ? .success(trail.last ?? self) : .failure(.inactive)
-        let window = try place.get()
-        _ = (repeat try await deliver(each routes, in: window, waiting: limit))
+        try await open(repeat each routes, waiting: limit, on: SuspendingClock())
     }
 
-    private func deliver<Route: Hashable & Sendable>(_ route: Route, in window: NavigationPage, waiting limit: Duration) async throws(any Error) {
-        let type = ObjectIdentifier(Route.self)
-        let ready = receiver(of: type, in: window)
-        switch ready {
-        case .some: break
-        case nil: _ = await Task.withDeadline(in: limit) { [self] in await Observations { @MainActor in self.receiver(of: type, in: window) != nil }.contains(true) }
-        }
-        try Task.checkCancellation()
-        let target = ready ?? receiver(of: type, in: window)
-        let sheets = target.map { window.sheets(covering: $0.page) } ?? []
-        switch target {
-        case nil: throw window.isActive ? NavigationError.unanswered : .inactive
-        case .some where sheets.contains(where: { $0.isHeld }): throw NavigationError.locked
-        case let receiver?:
+    func open<each Route: Hashable & Sendable, Timing: Clock<Duration>>(_ routes: repeat each Route, waiting limit: Duration, on clock: Timing) async throws(any Error) {
+        let window = try (isActive ? Result<NavigationPage, NavigationError>.success(trail.last ?? self) : .failure(.inactive)).get()
+        let (place, deadline) = (window.place, clock.now.advanced(by: limit))
+        _ = (repeat try await deliver(each routes, in: window, at: place, until: deadline, on: clock))
+    }
+
+    private func deliver<Route: Hashable & Sendable, Timing: Clock<Duration>>(
+        _ route: Route, in window: NavigationPage, at place: Place, until deadline: Timing.Instant, on clock: Timing
+    ) async throws(any Error) {
+        let receiver = try await receiver(of: ObjectIdentifier(Route.self), in: window, at: place, until: deadline, on: clock)
+        let sheets = window.sheets(covering: receiver.page)
+        switch sheets.first(where: \.isHeld) {
+        case .some: throw NavigationError.locked
+        case nil:
             sheets.lazy.compactMap { $0.stack }.forEach { stack in stack.unwind(to: stack.top) }
             try await receiver.perform(route)
         }
     }
 
-    private func receiver(of type: ObjectIdentifier, in window: NavigationPage) -> (page: NavigationPage, perform: @MainActor (any Sendable) async throws(any Error) -> Void)? {
-        let answering = { (page: NavigationPage) in page.receivers.values.last { $0.route == type }.map { (page: page, perform: $0.perform) } }
+    private func receiver<Timing: Clock<Duration>>(
+        of type: ObjectIdentifier, in window: NavigationPage, at place: Place, until deadline: Timing.Instant, on clock: Timing
+    ) async throws(any Error) -> Receiver {
+        try Task.checkCancellation()
+        switch receiver(of: type, in: window) {
+        case _ where window.place != place: throw NavigationError.inactive
+        case let ready?: return ready
+        case nil:
+            let isChanged = await Task.withDeadline(at: deadline, clock: clock) { [self] in
+                await Observations { @MainActor in self.receiver(of: type, in: window) != nil || window.place != place }.contains(true)
+            }
+            try Task.checkCancellation()
+            switch isChanged {
+            case nil: throw window.place == place ? NavigationError.unanswered : .inactive
+            case .some: return try await receiver(of: type, in: window, at: place, until: deadline, on: clock)
+            }
+        }
+    }
+
+    private func receiver(of type: ObjectIdentifier, in window: NavigationPage) -> Receiver? {
+        let answering = { (page: NavigationPage) -> Receiver? in page.receivers.values.last { $0.route == type }.map { Receiver(page: page, perform: $0.perform) } }
         let path = isActive ? trail : []
         let above = path.last === window ? path.firstNonNil(answering) : nil
-        return above ?? window.windowPages.reversed().compactMap(answering).min { lhs, rhs in lhs.page.trail.count < rhs.page.trail.count }
+        let open: [(receiver: Receiver, depth: Int)] = window.windowPages.compactMap { page, depth in answering(page).map { receiver in (receiver: receiver, depth: depth) } }
+        return above ?? open.reversed().min { first, second in first.depth < second.depth }?.receiver
     }
 
     private func sheets(covering page: NavigationPage) -> [NavigationPage] {
         let kept = page.trail
-        return windowPages.filter { sheet in sheet.stack?.sheet === sheet && !kept.contains { $0 === sheet } }
+        return windowPages.lazy.map(\.page).filter { sheet in sheet.stack?.sheet === sheet && !kept.contains { $0 === sheet } }
     }
 }
 
@@ -218,35 +281,37 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
 
 @MainActor private final class NavigationClaim<Handler> {
     let token = UUID()
-    var handler: Handler?
+    fileprivate(set) var handler: Reference<Handler>?
     private weak var page: NavigationPage?
 
     isolated deinit { page?.release(token) }
 
     func move(to next: NavigationPage?) {
-        (page === next ? nil : page)?.release(token)
+        switch page {
+        case let current? where current !== next: current.release(token)
+        case .some, nil: ()
+        }
         page = next
     }
 }
 
 private struct NavigationClaimModifier<Revision: Equatable, Handler>: ViewModifier {
     let revision: Revision
-    let handler: Handler
+    let handler: Reference<Handler>
     let register: @MainActor (NavigationPage, NavigationClaim<Handler>) -> Void
 
     @Environment(\.navigationPage) private var page
     @State private var claim = NavigationClaim<Handler>()
 
     func body(content: Content) -> some View {
-        claim.handler = handler
-        return content.onChange(of: page.map(ObjectIdentifier.init), initial: true) { update() }.onChange(of: revision) { update() }
+        content.onChange(of: handler, initial: true) { claim.handler = handler }.onChange(of: page.map(ObjectIdentifier.init), initial: true) { update() }.onChange(of: revision) { update() }
     }
 
     private func update() {
         claim.move(to: page)
         switch page {
         case let page?: register(page, claim)
-        case nil: break
+        case nil: ()
         }
     }
 }
@@ -279,15 +344,24 @@ extension EnvironmentValues { @Entry public var navigationPage: NavigationPage? 
 
 extension View {
     public func navigationCheckpoint<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, action: @escaping @MainActor (Value) -> Void) -> some View {
-        modifier(NavigationClaimModifier(revision: checkpoint, handler: action) { page, claim in page.register(checkpoint, by: claim.token) { [weak claim] value in claim?.handler?(value) } })
+        modifier(
+            NavigationClaimModifier(revision: checkpoint, handler: Reference(action)) { page, claim in page.register(checkpoint, by: claim.token) { [weak claim] value in claim?.handler?.value(value) }
+            })
     }
 
-    public func navigationLocked(_ isLocked: Bool) -> some View { modifier(NavigationClaimModifier(revision: isLocked, handler: ()) { page, claim in page.lock(isLocked, by: claim.token) }) }
+    public func navigationLocked(_ isLocked: Bool) -> some View {
+        modifier(NavigationClaimModifier(revision: isLocked, handler: Reference(())) { page, claim in page.lock(isLocked, by: claim.token) })
+    }
 
     public func onOpenRoute<Route: Hashable & Sendable>(_ type: Route.Type, perform: @escaping @MainActor (Route) async throws(any Error) -> Void) -> some View {
         modifier(
-            NavigationClaimModifier(revision: ObjectIdentifier(type), handler: perform) { page, claim in
-                page.receive(type, by: claim.token) { [weak claim] route async throws(any Error) in try await claim?.handler?(route) }
+            NavigationClaimModifier(revision: ObjectIdentifier(type), handler: Reference(perform)) { page, claim in
+                page.receive(type, by: claim.token) { [weak claim] route async throws(any Error) in
+                    switch claim?.handler {
+                    case let handler?: try await handler.value(route)
+                    case nil: throw NavigationError.unanswered
+                    }
+                }
             })
     }
 }

@@ -139,7 +139,7 @@ struct Shot {
 
 struct Inset_image {
     id<MTLTexture> texture{};
-    id<MTLTexture> overlay{texture};
+    id<MTLTexture> overlay{};
     std::optional<double> scale{};
     ON_2dPoint sample{0.5, 0.5};
     Inset_annotations annotations{Inset_annotations::none};
@@ -788,7 +788,7 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
                     [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
                     outline != nil ? [pass.encoder setFragmentBuffer:outline offset:0U atIndex:1U] : [pass.encoder setFragmentBytes:&uniforms.clip_count length:sizeof(uniforms.clip_count) atIndex:1U];
                     [pass.encoder setFragmentTexture:image.texture atIndex:0U];
-                    [pass.encoder setFragmentTexture:image.overlay atIndex:1U];
+                    [pass.encoder setFragmentTexture:image.overlay != nil ? image.overlay : image.texture atIndex:1U];
                     return draw_surface(pass, MTLPrimitiveTypeTriangleStrip, std::array{corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
                 });
             };

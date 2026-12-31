@@ -16,7 +16,15 @@ internal import simd
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Ornament: BackgroundEffect, FiniteSurfaceEffect {
     @DefaultedCodable public struct Pattern: Hashable, Sendable {
+        private enum CodingKeys: CodingKey { case field }
+
         public let field: Field
+
+        public init(from decoder: any Decoder) throws(any Error) {
+            field = try decoder.container(keyedBy: CodingKeys.self).decode(forKey: .field)
+            let (stated, own) = (field.record.name, String(describing: field_ornament.self))
+            try RenderingError.require(stated == own, .unfit, at: "field", stating: "A pattern is a \(own), and this design gives a \(stated)")
+        }
 
         public init(_ look: field_ornament, _ members: FieldMember<field_ornament>...) { unsafe field = Field(AuthoredRecord(look, members)) }
 
@@ -39,8 +47,8 @@ internal import simd
     public var transform: CGAffineTransform = .identity
     public var ground: EffectColor = .black
     public var active: EffectColor = .stated(.cyan)
-    public var upper: EffectColor = .stated(.orange.opacity(0.82))
-    public var lower: EffectColor = .stated(.teal.opacity(0.7))
+    public var upper: EffectColor = .stated(.orange).opacity(0.82)
+    public var lower: EffectColor = .stated(.teal).opacity(0.7)
     public var behind: Float = 0
     public var kinds: Float = 0
     public var spread: Float = 0
@@ -63,11 +71,17 @@ internal import simd
     public var authoredColors: [EffectColor] { [ground, active, upper, lower] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let side = max(frame.points(size), 1)
-        let extent = frame.bounds.size
-        let rows = pattern.rows
+        switch Result(catching: { () throws(RenderingError) in try drawn(pattern.rows, in: frame) }) {
+        case .success(let draw): draw
+        case .failure(let error): EffectDraw.unchanged.refused(by: error)
+        }
+    }
+
+    private func drawn(_ rows: Data, in frame: EffectFrame) throws(RenderingError) -> EffectDraw {
+        let (side, extent) = (max(frame.points(size), 1), frame.bounds.size)
         let laid = CGAffineTransform(scaleX: side, y: -side).concatenating(transform).concatenating(CGAffineTransform(translationX: origin.x * extent.width, y: origin.y * extent.height)).inverted()
-        let (near, repeats) = unsafe rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }.nearest(SIMD2(laid.tx, laid.ty))
+        let header = unsafe rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }
+        let (near, repeats) = try header.nearest(SIMD2(laid.tx, laid.ty))
         var strap = pattern.strap
         strap.phase += Float(frame.context.cycle(beadsPerSecond))
         let record = effect_background_ornament(
@@ -76,7 +90,7 @@ internal import simd
         let isPulsing = pointerStrength > 0 || !pulses.isEmpty
         let lit = isPulsing ? Varying(1, follows: rings(in: frame, sized: Float(side))) : Varying(1)
         return EffectDraw(
-            record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) },
+            record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), palette: authoredColors.map { color in color.resolved(in: frame.context) },
             refusals: unsafe isPulsing ? field_touches.refusals(of: decay, at: \.decay) : [])
     }
 }
@@ -86,7 +100,15 @@ internal import simd
 extension Ornament.Pattern {
     private static let made = Mutex(BoundedCache<Self, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
 
-    fileprivate var rows: Data { Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? RecordRows([shading_ornament_rows()]).bytes } } }
+    fileprivate var rows: Data {
+        get throws(RenderingError) {
+            try Self.made.value(forKey: self) { () throws(RenderingError) in
+                let rows = unsafe field.made(by: field_ornament_made)
+                return try RenderingError.require(
+                    rows.flatMap { rows in rows.count >= MemoryLayout<shading_ornament_rows>.size ? rows : nil }, or: .refused(.init(.unfit, at: "pattern", stating: "No bands or pieces follow from this design")))
+            }
+        }
+    }
 }
 
 // --- [PULSES]
@@ -140,10 +162,19 @@ extension SurfaceEffect where Self == Ornament {
 }
 
 extension shading_ornament_rows {
-    fileprivate func nearest(_ place: SIMD2<Double>) -> (place: SIMD2<Float>, repeats: (Int32, Int32)) {
-        let steps = simd_double2x2(SIMD2(along), SIMD2(up))
-        let turns = simd_mul(steps.inverse, place).rounded(.down)
-        let whole = SIMD2(open & 1 != 0 || !turns.x.isFinite ? 0 : turns.x, open & 2 != 0 || !turns.y.isFinite ? 0 : turns.y)
-        return (SIMD2(place - simd_mul(steps, whole)), (Int32(clamping: Int(whole.x)), Int32(clamping: Int(whole.y))))
+    fileprivate func nearest(_ place: SIMD2<Double>) throws(RenderingError) -> (place: SIMD2<Float>, repeats: (Int32, Int32)) {
+        let steps = (along: SIMD2<Double>(along), up: SIMD2<Double>(up))
+        let whole: SIMD2<Double> =
+            switch open {
+            case 0: simd_mul(simd_double2x2(steps.along, steps.up).inverse, place).rounded(.down)
+            case 2: SIMD2((simd_dot(place, steps.along) / simd_length_squared(steps.along)).rounded(.down), 0)
+            case 1: SIMD2(0, (simd_dot(place, steps.up) / simd_length_squared(steps.up)).rounded(.down))
+            default: .zero
+            }
+        let repeats = Int32(exactly: whole.x).flatMap { across in Int32(exactly: whole.y).map { up in (across, up) } }
+        return (
+            SIMD2<Float>(place - whole.x * steps.along - whole.y * steps.up),
+            try RenderingError.require(repeats, or: .refused(.init(.unfit, at: "origin", stating: "The pattern repeats more often than its tiles are counted before it reaches this place")))
+        )
     }
 }

@@ -40,20 +40,15 @@ public struct RulerDial: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     public init(
-        _ title: LocalizedStringResource, value: Binding<Double>, scale: NumericScale, limits: ClosedRange<Double>? = nil, axis: Axis = .horizontal,
-        format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil, tickColor: ((Double) -> PerceptualColor?)? = nil,
-        onEditingChanged: @escaping (Bool) -> Void = { _ in }
-    ) {
-        self.tickColor = tickColor
-        part = AdjustableAxis(title, on: scale, limits: limits, format: format, unit: unit).along(axis)
-        _values = Edited(value.paired, onEditingChanged: onEditingChanged)
-    }
+        _ title: LocalizedStringResource, value: some EditSource<Double>, scale: NumericScale, limits: ClosedRange<Double>? = nil, axis: Axis = .horizontal,
+        format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil, tickColor: ((Double) -> PerceptualColor?)? = nil
+    ) { (_values, part, self.tickColor) = (Edited(value).part(\.paired), AdjustableAxis(title, on: scale, limits: limits, format: format, unit: unit).along(axis), tickColor) }
 
     public var body: some View {
         let metrics = theme.rulerDial
         let (isHorizontal, shape) = (part.axis == .horizontal, theme.surfaceShape(.control))
         let breadth = metrics.breadth ?? theme.spacing.xl + 2 * theme.spacing.sm
-        let spacing = max(pixelLength, metrics.tickSpacing)
+        let spacing = max(pixelLength, metrics.tickSpacing.positiveFinite ?? pixelLength)
         let pointer = AdjustmentPointer.steps(every: spacing, movesScale: true)
         VStack(alignment: .leading, spacing: metrics.spacing ?? theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
@@ -72,33 +67,35 @@ public struct RulerDial: View {
     }
 
     private func draw(in context: GraphicsContext, size: CGSize, spacing: CGFloat) {
-        let (metrics, scale) = (theme.rulerDial, part.scale)
+        let (metrics, scale) = (theme.rulerDial, part.admitted)
         let (length, breadth) = part.axis == .horizontal ? (size.width, size.height) : (size.height, size.width)
         let padding = metrics.padding ?? theme.spacing.xs
         let direction: CGFloat = part.axis == .horizontal && layoutDirection == .leftToRight ? 1 : -1
-        let current = scale.clamp(values.x)
-
-        func distance(to value: Double) -> CGFloat { CGFloat((value - current) / scale.increment) }
+        let current = scale.coordinate(of: values.x)
 
         func bar(_ distance: CGFloat, from start: CGFloat, to end: CGFloat, width: CGFloat) -> CGRect {
             let center: CGFloat = length / 2 + distance * spacing * direction
-            let along: CGFloat = (center / pixelLength).rounded() * pixelLength - width * pixelLength / 2
-            let bar = CGRect(x: along, y: start, width: width * pixelLength, height: end - start)
+            let widthInPoints = width * pixelLength
+            let along = (center - widthInPoints / 2).rounded(toPixel: pixelLength)
+            let bar = CGRect(x: along, y: start, width: widthInPoints, height: end - start)
             return part.axis == .horizontal ? bar : CGRect(x: bar.minY, y: bar.minX, width: bar.height, height: bar.width)
         }
 
         func fill(_ bars: [CGRect], with role: SolvedColorScheme.Role) { context.fill(Path { $0.addRects(bars) }, with: .style(isEnabled ? role : .disabled)) }
 
-        let ticks = scale.marks(around: current, along: length, every: spacing).map { mark in
+        let ticks = scale.marks(around: values.x, along: length, every: spacing).compactMap { mark -> (isMajor: Bool, color: PerceptualColor?, bar: CGRect)? in
+            let distance = CGFloat(mark.index - current)
             let isMajor = mark.index.truncatingRemainder(dividingBy: Double(max(metrics.majorEvery, 1))) == 0
-            let (depth, distance) = (breadth * (isMajor ? metrics.majorDepth : metrics.minorDepth), distance(to: mark.value))
+            let depth = breadth * (isMajor ? metrics.majorDepth : metrics.minorDepth)
             let emphasized: CGFloat = depth + (breadth - depth) * metrics.centerEmphasis * exp(-2 * distance * distance)
-            return (isMajor: isMajor, color: tickColor?(mark.value), bar: bar(distance, from: max(padding, breadth - padding - emphasized), to: breadth - padding, width: metrics.tickWidth))
+            return (distance * spacing).isFinite
+                ? (isMajor, tickColor?(mark.value), bar(distance, from: max(padding, breadth - padding - emphasized), to: breadth - padding, width: metrics.tickWidth)) : nil
         }
         fill(ticks.filter { $0.color == nil && !$0.isMajor }.map(\.bar), with: metrics.minorColor)
         fill(ticks.filter { $0.color == nil && $0.isMajor }.map(\.bar), with: metrics.majorColor)
         ticks.compactMap { tick in tick.color.map { color in (bar: tick.bar, color: color) } }.forEach { tick in context.fill(Path(tick.bar), with: .color(tick.color.swiftUIColor)) }
-        fill(scale.neutral.map { [bar(distance(to: $0), from: padding, to: breadth - padding, width: metrics.neutralWidth)] } ?? [], with: metrics.neutralColor)
+        let neutral = scale.isEmpty ? nil : scale.neutral.map { CGFloat(scale.coordinate(of: $0) - current) }
+        fill([neutral].compactMap(\.self).filter { ($0 * spacing).isFinite }.map { bar($0, from: padding, to: breadth - padding, width: metrics.neutralWidth) }, with: metrics.neutralColor)
         fill([bar(0, from: padding * metrics.needleInset, to: breadth - padding * metrics.needleInset, width: metrics.needleWidth)], with: metrics.needleColor)
     }
 }

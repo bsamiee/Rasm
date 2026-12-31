@@ -4,10 +4,11 @@ public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
 public import Imaging
-public import Interface
 internal import MemberwiseInit
+internal import Rendering
 public import ShadingLayout
 public import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,6 +17,8 @@ public import SwiftUI
     public var colors: ColorGradient? = nil
     public var cyclesPerSecond: Double = 0
     public var samplesPerCycle: Int = 64
+
+    private static let mostSamples = 1 << 12
 
     public init(_ line: effect_layer_line = .solid, thickness: CGFloat = 1, side: Float? = nil, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0, samplesPerCycle: Int = 64) {
         self.line = line
@@ -46,11 +49,13 @@ public import SwiftUI
 
     fileprivate var drivers: EffectDriver { cyclesPerSecond.isFinite && cyclesPerSecond != 0 && (line.wave.drift != 0 || line.wave.bend != 0) ? .clock : [] }
 
-    fileprivate func lowered(in context: EffectContext, after first: Int) -> (line: effect_layer_line, colors: [SIMD4<Float>]) {
-        let steps = colors.map { gradient in gradient.stops.count > 1 ? max(1, samplesPerCycle) : 0 } ?? 0
-        let tones = (0...steps).compactMap { step in colors?.color(at: Double(step) / Double(max(steps, 1)))?.linearRGBA(.displayP3) }
+    fileprivate var excess: RenderingError.Refusal? { .count(samplesPerCycle, within: 1...Self.mostSamples, at: "line.samplesPerCycle", of: "samples in a cycle") }
+
+    fileprivate func lowered(in context: EffectContext, after first: Int) -> (line: effect_layer_line, colors: [EffectContext.ResolvedColor]) {
+        let steps = colors.map { gradient in gradient.stops.count > 1 ? min(max(1, samplesPerCycle), Self.mostSamples) : 0 } ?? 0
+        let tones = (0...steps).compactMap { step in colors?.color(at: Double(step) / Double(max(steps, 1))).map(EffectContext.ResolvedColor.init) }
         let turns = Double(line.phase) + (drivers.isEmpty ? 0 : context.time * cyclesPerSecond)
-        return (line.with { line in (line.phase, line.first_color, line.color_count) = (Float(turns - turns.rounded(.down)), UInt32(first), UInt32(tones.count)) }, tones)
+        return (line.with { line in (line.phase, line.first_color, line.color_count) = (Float(simd_fract(turns)), UInt32(first), UInt32(tones.count)) }, tones)
     }
 }
 
@@ -69,12 +74,12 @@ public import SwiftUI
     public var mode: shading_blend_mode = .normal
     public var space: BlendingSpace = .sceneLinear()
 
-    public static let fill = Self(style: .fill, ink: .even(.theme(\.surface)))
-    public static let shadow = Self(.shadow, .theme(\.shadow))
-    public static let innerShadow = Self(.innerShadow, .theme(\.shadow))
-    public static let glow = Self(.glow, .theme(\.accent))
-    public static let innerGlow = Self(.innerGlow, .theme(\.primaryInk))
-    public static let satin = Self(.satin, .theme(\.shadow))
+    public static let fill = Self(style: .fill, ink: .even(.theme(.surface)))
+    public static let shadow = Self(.shadow, .theme(.shadow))
+    public static let innerShadow = Self(.innerShadow, .theme(.shadow))
+    public static let glow = Self(.glow, .theme(.accent))
+    public static let innerGlow = Self(.innerGlow, .theme(.primary))
+    public static let satin = Self(.satin, .theme(.shadow))
 
     private init(_ look: effect_layer_style, _ color: EffectColor) { self.init(style: look, ink: .even(color), opacity: look.color.w) }
 
@@ -90,59 +95,65 @@ public import SwiftUI
 
     public static func fill(carrying pull: CGFloat, opacity: Float = 1) -> Self { Self(style: .fill, ink: .content(pull: pull), opacity: opacity) }
 
-    public static func lifted(_ height: CGFloat, color: EffectColor = .theme(\.shadow), opacity: Float? = nil) -> Self {
+    public static func lifted(_ height: CGFloat, color: EffectColor = .theme(.shadow), opacity: Float? = nil) -> Self {
         Self(.lifted.with { style in style.height = Float(height) }, color)(opacity: opacity)
     }
 
-    public static func rim(_ color: EffectColor = .theme(\.primaryInk), width: CGFloat? = nil, facing angle: Angle = .degrees(-135), opacity: Float? = nil, mode: shading_blend_mode = .normal) -> Self
-    { Self(.rim.with { style in style.facing = angle.direction }, color)(radius: width, opacity: opacity, mode: mode) }
+    public static func rim(_ color: EffectColor = .theme(.primary), width: CGFloat? = nil, facing angle: Angle = .degrees(-135), opacity: Float? = nil, mode: shading_blend_mode = .normal) -> Self {
+        Self(.rim.with { style in style.facing = angle.direction }, color)(radius: width, opacity: opacity, mode: mode)
+    }
 
-    public static func wall(_ color: EffectColor = .theme(\.surface), by offset: CGSize, foot: Float = effect_layer_style.wall.foot, radius: CGFloat? = nil, opacity: Float? = nil) -> Self {
+    public static func wall(_ color: EffectColor = .theme(.surface), by offset: CGSize, foot: Float = effect_layer_style.wall.foot, radius: CGFloat? = nil, opacity: Float? = nil) -> Self {
         Self(.wall.with { style in style.foot = foot }, color)(radius: radius, offset: offset, opacity: opacity)
     }
 
-    public static func stroke(_ line: RegionLine, color: EffectColor = .theme(\.border), opacity: Float = 1) -> Self { Self(style: .fill, ink: .even(color), opacity: opacity, line: line) }
+    public static func stroke(_ line: RegionLine, color: EffectColor = .theme(.border), opacity: Float = 1) -> Self { Self(style: .fill, ink: .even(color), opacity: opacity, line: line) }
 
-    public var cutOut: Self { with { style in style.style.side = effect_layer_style_side_around } }
+    public var cutOut: Self { with { style in style.style.side = effect_layer_style_side.around } }
 
     var drivers: EffectDriver { line?.drivers ?? [] }
 
     var colors: [EffectColor] { source.colors }
 
-    private var source: (ink: effect_layer_ink, colors: [EffectColor], pull: CGFloat) {
+    fileprivate var source: (ink: effect_layer_ink, colors: [EffectColor], pull: CGFloat) {
         switch ink {
-        case .even(let color): (effect_layer_ink_even, [color], 0)
-        case .regions(let colors): (effect_layer_ink_regions, colors, 0)
-        case .content(let pull): (effect_layer_ink_content, [], pull)
+        case .even(let color): (effect_layer_ink.even, [color], 0)
+        case .regions(let colors): (effect_layer_ink.regions, colors, 0)
+        case .content(let pull): (effect_layer_ink.content, [], pull)
         }
-    }
-
-    fileprivate func laid(over held: StyleRows, in context: EffectContext) -> StyleRows {
-        let (own, drawn) = (source, line?.lowered(in: context, after: held.colors.count))
-        let tones = held.colors + (drawn?.colors ?? [])
-        let isStressed =
-            switch (context.contrast, line, ink) {
-            case (.increased, .some, .even(.token)): opacity > 0
-            case (_, _, _): false
-            }
-        let tint = own.ink == effect_layer_ink_even ? own.colors[0].sRGB(in: context) : .one
-        let row = style.with { row in
-            (row.color, row.blending) = (tint * SIMD4(SIMD3(repeating: max(opacity, 1)), isStressed ? 1 : opacity.unit), space.blending(mode))
-            (row.first_knot, row.knot_count, row.line) = (UInt32(held.knots.count), UInt32(curve.count), drawn == nil ? 0 : UInt32(held.lines.count + 1))
-            (row.ink, row.first_color, row.pull) = (own.ink, UInt32(tones.count), Float(own.pull))
-        }
-        let strokes: [effect_layer_line] = drawn.map { drawn in [drawn.line] } ?? []
-        let knots: [field_knot] = curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }
-        let regions: [SIMD4<Float>] = own.ink == effect_layer_ink_regions ? own.colors.map { color in color.displayP3(in: context) } : []
-        return StyleRows(styles: held.styles + [row], lines: held.lines + strokes, knots: held.knots + knots, colors: tones + regions)
     }
 }
 
 struct StyleRows: Sendable {
-    var styles: [effect_layer_style] = []
-    var lines: [effect_layer_line] = []
-    var knots: [field_knot] = []
-    var colors: [SIMD4<Float>] = []
+    private(set) var styles: [effect_layer_style] = []
+    private(set) var lines: [effect_layer_line] = []
+    private(set) var knots: [field_knot] = []
+    private(set) var colors: [EffectContext.ResolvedColor] = []
+    private(set) var refusals: [RenderingError.Refusal] = []
+
+    fileprivate mutating func add(_ style: LayerStyle, in context: EffectContext) {
+        let (own, line) = (style.source, style.line?.lowered(in: context, after: colors.count))
+        let isStressed =
+            switch (context.contrast, line, style.ink) {
+            case (.increased, .some, .even(.theme)): style.opacity > 0
+            case (_, _, _): false
+            }
+        let tint = own.ink == effect_layer_ink.even ? own.colors[0].sRGB(in: context) : .one
+        var blending = style.style.blending
+        let fault = RenderingError.failure { () throws(RenderingError) in blending = try style.space.parameters(style.mode) }
+        colors += line?.colors ?? []
+        lines += [line?.line].compactMap(\.self)
+        styles.append(
+            style.style.with { row in
+                (row.color, row.blending) = (tint * SIMD4(SIMD3(repeating: max(style.opacity, 1)), isStressed ? 1 : style.opacity.unitClamped), blending)
+                (row.first_knot, row.knot_count, row.line) = (UInt32(knots.count), UInt32(style.curve.count), line == nil ? 0 : UInt32(lines.count))
+                (row.ink, row.first_color, row.pull) = (own.ink, UInt32(colors.count), Float(own.pull))
+            })
+        refusals += [style.line?.excess?.within("styles[\(styles.count - 1)]")].compactMap(\.self)
+        refusals += fault.map { error in [.init(.invalid, at: "styles[\(styles.count - 1)].space", row: styles.count - 1, stating: "\(error)")] } ?? []
+        knots += style.curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }
+        colors += own.ink == effect_layer_ink.regions ? own.colors.map { color in color.resolved(in: context) } : []
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -154,5 +165,5 @@ extension [LayerStyle] {
         return [.stroke(RegionLine(thickness: thickness), color: first), .stroke(RegionLine(ants, thickness: thickness, cyclesPerSecond: pointsPerSecond * waves), color: second)]
     }
 
-    func lowered(in context: EffectContext) -> StyleRows { prefix(Int(effect_layer_most_styles)).reduce(StyleRows()) { held, style in style.laid(over: held, in: context) } }
+    func lowered(in context: EffectContext) -> StyleRows { reduce(into: StyleRows()) { rows, style in rows.add(style, in: context) } }
 }

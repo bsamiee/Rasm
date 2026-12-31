@@ -36,7 +36,7 @@ it.effect.each([
     { input: { duration: 300, text: true }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
     { input: { duration: 300, of: 'object', id: 'rectangle' }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
     { input: { text: true, of: 'object', id: 'rectangle' }, refusal: 'not taken with of:"object"\n  at ["text"]' },
-    { input: { annotations: true, of: 'document', id: 'file:///synthetic/board.sketch' }, refusal: 'not taken with of:"document" or of:"object"\n  at ["annotations"]' },
+    { input: { annotations: true, of: 'object', id: 'rectangle' }, refusal: 'not taken with of:"object"\n  at ["annotations"]' },
     { input: { movie: 'file:///synthetic/recording.mov' }, refusal: 'takes duration\n  at ["movie"]' },
     { input: { keyFrameLimit: 2 }, refusal: 'takes duration\n  at ["keyFrameLimit"]' },
     { input: { of: 'document' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
@@ -73,6 +73,11 @@ it.effect.each([
     { input: { in: 5, from: 20, wait: 1 }, expected: { in: 5, from: 20, wait: Duration.millis(1) } },
 ] as const)('takes an inspect of $input', ({ input, expected }) => inspect.succeedEffect(input, expected));
 
+it.effect.each([
+    { offered: 'every subject', offering: view },
+    { offered: 'no object', offering: new TestSchema.Asserts(AutomationTools.viewWithoutObjects.parametersSchema).decoding() },
+])('takes a labeled picture of a document where view offers $offered', ({ offering }) => offering.succeedEffect({ of: 'document', id: 'file:///synthetic/board.sketch', annotations: true }));
+
 it.effect('takes a recording longer than a minute, of a rectangle left of the main display, into a file', () =>
     view.succeedEffect(
         { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 90_000, keyFrameLimit: 3, movie: '/synthetic/drawing.mov', annotations: false, text: false },
@@ -86,6 +91,7 @@ it.effect.each([
     { input: { steps: [{ pointer: [1, 2, 3, 4] }] }, label: '4-element pointer sample', path: '["steps"][0]["pointer"]' },
     { input: { steps: [{ pointer: [1, 2, 3, 4, 5, 6] }] }, label: '6-element pointer sample', path: '["steps"][0]["pointer"]' },
     { input: { steps: [{ modifiers: [], hold: 50 }] }, label: 'empty hold modifiers', path: '["steps"][0]["modifiers"]' },
+    { input: { steps: [{ key: 65_535 }] }, label: 'key code no keyboard has', path: '["steps"][0]["key"]' },
 ])('rejects invalid act input ($label) at $path', ({ input, path }) =>
     Effect.gen(function* () {
         const error = yield* Effect.flip(decodeAct(input));
@@ -94,6 +100,18 @@ it.effect.each([
 );
 
 it.effect.each([[1, 2] as const, [1, 2, 0.5] as const, [1, 2, 0.5, 0.1, -0.2] as const])('accepts valid pointer sample length: %j', (pointer) => act.succeedEffect({ steps: [{ pointer }] }, { steps: [{ _tag: 'pointer', pointer, modifiers: [] }] }));
+
+it.effect('takes the last key code a keyboard has, and the lift of a pixel scroll', () =>
+    act.succeedEffect(
+        { steps: [{ key: 65_534 }, { pointer: 3, by: [0, 0], edge: 'up' }] },
+        {
+            steps: [
+                { _tag: 'key', key: 65_534, modifiers: [] },
+                { _tag: 'pointer', pointer: 3, by: [0, 0], edge: 'up', modifiers: [] },
+            ],
+        },
+    ),
+);
 
 it.effect.each([
     { to: 'copied', expected: 'copied' },

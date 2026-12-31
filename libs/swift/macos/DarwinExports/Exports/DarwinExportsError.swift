@@ -4,7 +4,7 @@ internal import VisionRecognition
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DomainError enum DarwinExportsError {
+@DomainError enum DarwinExportsError: RepresentativeError {
     case malformed(DecodingError)
     case unsupported([String])
     case cancelled
@@ -15,6 +15,7 @@ internal import VisionRecognition
         self =
             switch error {
             case .cancelled: .cancelled
+            case .decodeFailed: .vision(error as NSError)
             case .vision(let failure): .vision(failure)
             }
     }

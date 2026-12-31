@@ -78,13 +78,9 @@ internal import Search
 
 extension AppleEventValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral, ExpressibleByArrayLiteral {
     public init(stringLiteral value: String) { self = .text(value) }
-
     public init(booleanLiteral value: Bool) { self = .bool(value) }
-
     public init(integerLiteral value: Int) { self = .number(Double(value)) }
-
     public init(floatLiteral value: Double) { self = .number(value) }
-
     public init(arrayLiteral elements: Self...) { self = .list(elements) }
 }
 
@@ -144,10 +140,7 @@ extension AppleEventValue: Codable {
 
     private static func code(in fields: KeyedDecodingContainer<Key>) throws(any Error) -> DescType {
         let text = try fields.decode(String.self, forKey: .type)
-        return switch DescType(codeString: text) {
-        case let code?: code
-        case nil: throw DecodingError.dataCorruptedError(forKey: .type, in: fields, debugDescription: "invalid four-character code: \(text)")
-        }
+        return try DecodingError.require(DescType(codeString: text), or: .dataCorruptedError(forKey: .type, in: fields, debugDescription: "invalid four-character code: \(text)"))
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -161,7 +154,7 @@ extension AppleEventValue: Codable {
         case .record(let type, let entries): try Self.tagged(.record, [.type: type.codeString, .fields: entries], to: encoder)
         case .type(let name): try Self.tagged(.type, [.name: name], to: encoder)
         case .enumerator(let name): try Self.tagged(.enumerator, [.name: name], to: encoder)
-        case .date(let date): try Self.tagged(.date, [.date: date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))], to: encoder)
+        case .date(let date): try Self.tagged(.date, [.date: date.formatted(.fractionalISO8601)], to: encoder)
         case .file(let url): try Self.tagged(.file, [.url: url], to: encoder)
         case .specifier(let desiredClass, let form, let key, let container): try Self.tagged(.specifier, [.class: desiredClass, .form: form, .key: key, .container: container], to: encoder)
         case .opaque(let type, let data, let value): try Self.tagged(.opaque, [.type: type.codeString, .data: data, .value: value], to: encoder)

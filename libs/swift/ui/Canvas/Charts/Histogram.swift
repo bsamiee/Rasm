@@ -1,3 +1,4 @@
+internal import Accessibility
 internal import Algorithms
 public import Charts
 public import Foundation
@@ -82,7 +83,9 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     }
 
     func label(of bin: HistogramData.Bin, in locale: Locale) -> String {
-        LocalizedStringResource("\(text(of: bin.range.lowerBound, in: locale))–\(text(of: bin.range.upperBound, in: locale))", bundle: .module).resolved(in: locale)
+        let interval = LocalizedStringResource("\(text(of: bin.range.lowerBound, in: locale))–\(text(of: bin.range.upperBound, in: locale))", bundle: .module).resolved(in: locale)
+        let edge = bin.range == data.bins.last?.range ? LocalizedStringResource("Inclusive upper bound", bundle: .module).resolved(in: locale) : nil
+        return edge.map { edge in LocalizedStringResource("\(interval); \(edge)", bundle: .module).resolved(in: locale) } ?? interval
     }
 
     private func text(of value: Double, in locale: Locale) -> String { values.text?(value, locale) ?? value.formatted(.number.locale(locale)) }
@@ -90,31 +93,27 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
     func text(of count: Int, in locale: Locale) -> String { counts.text?(count, locale) ?? count.formatted(.number.locale(locale)) }
 }
 
-public struct Histogram: View {
-    @Environment(\.chartDescription) private var description
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.locale) private var locale
-    @Environment(\.theme) private var theme
-    @State private var pinned: Int?
+@MemberwiseInit(.public) public struct Histogram: View {
+    @Init(.ignore) @Environment(\.chartDescription) private var description
+    @Init(.ignore) @Environment(\.layoutDirection) private var layoutDirection
+    @Init(.ignore) @Environment(\.locale) private var locale
+    @Init(.ignore) @Environment(\.theme) private var theme
+    @Init(.ignore) @State private var pinned: Range<Double>? = nil
 
-    private let data: HistogramData
-    private let values: ChartDimension<Double>
-    private let counts: ChartDimension<Int>
-    private let selection: Binding<Range<Double>?>?
+    @Init(.public, label: "_") private let data: HistogramData
+    @Init(.public, default: nil, label: "values") private let stated: ChartDimension<Double>?
+    @Init(.public, default: nil, label: "counts") private let counted: ChartDimension<Int>?
+    @Init(.public, default: nil) private let selection: Binding<Range<Double>?>?
 
-    public init(_ data: HistogramData, values: ChartDimension<Double>? = nil, counts: ChartDimension<Int>? = nil, selection: Binding<Range<Double>?>? = nil) {
-        self.data = data
-        self.values = values ?? ChartDimension(LocalizedStringResource("Value", bundle: .module))
-        self.counts = counts ?? ChartDimension(LocalizedStringResource("Count", bundle: .module))
-        self.selection = selection
-    }
+    private var values: ChartDimension<Double> { stated ?? ChartDimension(LocalizedStringResource("Value", bundle: .module)) }
+    private var counts: ChartDimension<Int> { counted ?? ChartDimension(LocalizedStringResource("Count", bundle: .module)) }
+    private var readings: HistogramReadings { HistogramReadings(data, values: values, counts: counts) }
 
     private var selected: Binding<Int?> {
-        selection.map { selection in
-            Binding(
-                get: { [data] in selection.wrappedValue.flatMap { range in data.bins.firstIndex { bin in bin.range == range } } },
-                set: { [data] index in selection.wrappedValue = index.map { index in data.bins[index].range } })
-        } ?? $pinned
+        let stored = selection ?? $pinned
+        return Binding(
+            get: { [data] in stored.wrappedValue.flatMap { range in data.bins.firstIndex { bin in bin.range == range } } },
+            set: { [data] index in stored.wrappedValue = index.map { index in data.bins[index].range } })
     }
 
     private var title: LocalizedStringResource { description?.title ?? LocalizedStringResource("Histogram", bundle: .module) }
@@ -122,7 +121,7 @@ public struct Histogram: View {
     public var body: some View {
         switch data.bins {
         case []: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.bar")
-        default: chart.chartInspection(HistogramReadings(data, values: values, counts: counts), selection: selected).accessibilityChartDescriptor(speech).chartExport(title, table: table) { chart }
+        default: chart.chartInspection(readings, selection: selected).accessibilityChartDescriptor(speech).chartExport(title, table: table) { chart }
         }
     }
 
@@ -135,25 +134,24 @@ public struct Histogram: View {
     }
 
     private var table: @Sendable () -> [[String]] {
-        let titles = (value: values.title.resolved(in: locale), count: counts.title.resolved(in: locale))
+        let titles = (value: values.title.resolved(in: locale), upper: LocalizedStringResource("Upper bound", bundle: .module).resolved(in: locale), count: counts.title.resolved(in: locale))
         return { [data] in
-            [["\(titles.value) ≥", "\(titles.value) <", titles.count]]
-                + data.bins.map { bin in [String(describing: bin.range.lowerBound), String(describing: bin.range.upperBound), String(describing: bin.count)] }
+            [[titles.value, titles.upper, titles.count]] + data.bins.map { bin in [String(describing: bin.range.lowerBound), String(describing: bin.range.upperBound), String(describing: bin.count)] }
         }
     }
 
     private var speech: ChartSpeech {
-        let readings = HistogramReadings(data, values: values, counts: counts)
-        let count = counts.title.resolved(in: locale)
+        let (readings, count) = (readings, counts.title.resolved(in: locale))
         let highest = data.bins.max { lhs, rhs in lhs.count < rhs.count }
         let summary = highest.map { bin in LocalizedStringResource("Most in \(readings.label(of: bin, in: locale)): \(readings.text(of: bin.count, in: locale))", bundle: .module) }
         return ChartSpeech(
-            title: title.resolved(in: locale), summary: (description?.summary ?? summary)?.resolved(in: locale), axisTitles: (values.title.resolved(in: locale), count),
-            valueRange: 0...Double(highest?.count ?? 1), valueText: { [locale] value in value.formatted(.number.locale(locale)) }, layoutDirection: layoutDirection,
-            content: { [data, locale] in
-                let labels = data.bins.map { readings.label(of: $0, in: locale) }
-                let points = zip(labels, data.bins).map { label, bin -> (x: ChartSpeech.Place, y: Double?) in (.category(label), Double(bin.count)) }
-                return (.categorical(labels), [ChartSpeech.Series(name: count, isContinuous: false, points: points)])
+            title: title.resolved(in: locale), valueTitle: count, valueRange: 0...Double(highest?.count ?? 1), valueText: { [locale] value in value.formatted(.number.locale(locale)) },
+            layoutDirection: layoutDirection,
+            content: { [data, locale, description, title = values.title] in
+                let labels = data.bins.map { bin in readings.label(of: bin, in: locale) }
+                let points = zip(labels, data.bins).map { label, bin in AXDataPoint(x: label, y: Double(bin.count)) }
+                let axis = AXCategoricalDataAxisDescriptor(title: title.resolved(in: locale), categoryOrder: labels)
+                return (axis, [AXDataSeriesDescriptor(name: count, isContinuous: false, dataPoints: points)], (description?.summary ?? summary)?.resolved(in: locale))
             })
     }
 }

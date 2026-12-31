@@ -104,7 +104,7 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     case Expr(kind=bpy.types.GeometryNodeMenuSwitch, key=None, content=MenuItems(items=items), inputs=(("Menu", Expr() as read), *cases)) if items and len(cases) == len(items):
                         yield (read.key or read.occurrence, read.socket), (expr, read, items)
                     case _:
-                        continue
+                        pass
 
         def gated(expr: Expr, shared: Expr, items: tuple[MenuItem, ...]) -> Input:
             """Reads the shared choice by item, keeping the branches where their inputs live, including inside a zone."""

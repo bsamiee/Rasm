@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,6 +12,8 @@ public final class HeldClock: Clock {
         instant = Mutex(now)
         self.pause = pause
     }
+
+    package static var stopped: HeldClock { HeldClock { _ in try await Task.waitForCancellation() } }
 
     public var now: ContinuousClock.Instant { instant.withLock(\.self) }
 

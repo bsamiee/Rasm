@@ -10,6 +10,7 @@
 #include <concepts>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -19,7 +20,6 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "graphics/materials/loss.h"
-#include "graphics/materials/sampling/pages.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/plan.hxx"
@@ -108,8 +108,8 @@ auto workload_of(const Node& node, float texel) -> std::uint64_t {
         });
     };
     const auto begun = stated(add(Digest{}, std::ilogb(texel)), node.stage(), node.made.record);
-    return std::ranges::fold_left(node.made.controls, begun, [&](Digest held, const field_control& control) {
-        return answered_by(std::ranges::fold_left(std::array{control.offset, control.lanes, control.rows, control.row}, held, add), control.response);
+    return std::ranges::fold_left(node.made.executing(), begun, [&](Digest held, const field_control& control) {
+        return answered_by(std::ranges::fold_left(std::array<std::uint32_t, 5U>{control.offset, control.lanes, control.mask, control.rows, control.row}, held, add), control.response);
     }).value();
 }
 
@@ -288,10 +288,9 @@ struct Stages::Tile_run {
 
     auto called(const Forming_step& step, id<MTLBuffer> _Nullable ground, std::initializer_list<Recorder::Buffer> buffers) -> Pass {
         std::ranges::for_each(stages.evaluations.needed(step.node), [&](std::size_t evaluation) { evaluate(step, ground, evaluation); });
-        const bool varied = !stages.evaluations.plan().stages[step.node].controls.empty();
         auto settings = region();
         settings.node = identifying ? static_cast<std::uint32_t>(step.node + 1U) : 0U;
-        auto pass = Recorder::pass(stages.program->kernel(step.node, varied, step.work == Forming_work::loss), tile, {}, buffers, settings);
+        auto pass = Recorder::pass(stages.program->kernel(step.node, step.work == Forming_work::loss), tile, {}, buffers, settings);
         stages.evaluations.bind(pass, step.node);
         pass.workload = work_of(step, stages.workloads[step.node]);
         return pass;

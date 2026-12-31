@@ -23,11 +23,11 @@ internal import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let edge = outline.edge(in: frame)
-        let presence = min(max(Float(presence), 0), 1)
+        let presence = Float(presence).unitClamped
         let shown = SIMD4<Float>(1, 1, 1, presence)
         let record = effect_spotlight(
             dim: dim.sRGB(in: frame.context) * shown, rim: rim.sRGB(in: frame.context) * shown, feather: Float(frame.points(feather)), falloff: Float(falloff), width: Float(frame.points(rimWidth)),
             muting: Float(desaturation) * presence, softening: Float(frame.points(softening)) * presence, shape: edge.shape)
-        return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .square(3 * record.held.softening), spread: .zero)
+        return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .square(3 * record.held.softening), spread: .zero, refusal: edge.refusal)
     }
 }

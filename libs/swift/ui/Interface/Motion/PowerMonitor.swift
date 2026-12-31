@@ -19,17 +19,31 @@ public import SwiftUI
 
     @ObservationIgnored private var observers: [NotificationCenter.ObservationToken] = []
 
-    public init(
-        observingSystem: Bool = true, thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState, isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    public init(thermalState: ProcessInfo.ThermalState, isLowPowerModeEnabled: Bool) { (self.thermalState, self.isLowPowerModeEnabled) = (thermalState, isLowPowerModeEnabled) }
+
+    public convenience init() {
+        self.init(
+            reading: { (ProcessInfo.processInfo.thermalState, ProcessInfo.processInfo.isLowPowerModeEnabled) },
+            observing: { refresh in
+                [
+                    NotificationCenter.default.addObserver(for: ProcessInfo.PowerStateDidChangeMessage.self) { _ in await refresh() },
+                    NotificationCenter.default.addObserver(for: ProcessInfo.ThermalStateDidChangeMessage.self) { _ in await refresh() }
+                ]
+            })
+    }
+
+    init(
+        reading read: @escaping @MainActor () -> (thermalState: ProcessInfo.ThermalState, isLowPowerModeEnabled: Bool),
+        observing register: (@escaping @MainActor () -> Void) -> [NotificationCenter.ObservationToken]
     ) {
-        self.thermalState = thermalState
-        self.isLowPowerModeEnabled = isLowPowerModeEnabled
-        observers =
-            observingSystem
-            ? [
-                NotificationCenter.default.addObserver(for: ProcessInfo.PowerStateDidChangeMessage.self) { [weak self] _ in await self?.refresh() },
-                NotificationCenter.default.addObserver(for: ProcessInfo.ThermalStateDidChangeMessage.self) { [weak self] _ in await self?.refresh() }
-            ] : []
+        (thermalState, isLowPowerModeEnabled) = read()
+        let refresh: @MainActor () -> Void = { [weak self] in
+            let latest = read()
+            self?.thermalState = latest.thermalState
+            self?.isLowPowerModeEnabled = latest.isLowPowerModeEnabled
+        }
+        observers = register(refresh)
+        refresh()
     }
 
     public func load(prefersReducedUsage: Bool = false) -> Load {
@@ -41,8 +55,6 @@ public import SwiftUI
         @unknown default: .saving
         }
     }
-
-    private func refresh() { (thermalState, isLowPowerModeEnabled) = (ProcessInfo.processInfo.thermalState, ProcessInfo.processInfo.isLowPowerModeEnabled) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -55,51 +55,45 @@ public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale U
 
     // --- [CELLS]
 
-    public BinnedRows Binned(PlotColumns rows, PixelExtent cells, CellMeasure measure = CellMeasure.Count, bool hexagons = false,
+    public Fin<BinnedRows> Binned(PlotColumns rows, PixelExtent cells, CellMeasure measure = CellMeasure.Count, bool hexagons = false,
         Option<PlotColumn> value = default, Option<PlotResponse> category = default, Vector2 handover = default, float thinning = 0f,
         int first = 0, Vector2 merged = default, float area = 1f) {
         PlotColumn numbers = value.IfNone(() => PlotColumn.Constant(1d));
-        PlotTable table = new(Across, Up, [rows], [category.IfNone(() => PlotResponse.Number(0f))]);
-        chart_binning settings = new() {
-            rows = table.Row(0), category = table.Channel(0), value = numbers.Measured(), statistic = (chart_statistic)measure,
-            lattice = new chart_lattice {
-                across = Across.Parameters(), up = Up.Parameters(), columns = (uint)cells.Width, rows = (uint)cells.Height,
-                cell = hexagons ? chart_cell.hexagonal : chart_cell.rectangular, first = (uint)first, merged = merged, area = area,
-            },
-            crowding = new chart_crowding { handover = handover, thinning = thinning },
-        };
-        bool tinted = settings.category.knots is not 0;
-        Seq<chart_bins_role> roles = tinted ? [chart_bins_role.bins, chart_bins_role.picture, chart_bins_role.tints] : [chart_bins_role.bins, chart_bins_role.picture];
-        PlannedOperation operation = PlannedOperation.Of(nameof(Planners.chart_bins_plan), _ => settings, roles, [(chart_bins_role.knots, table.Knots)]) with {
-            Reached = table.Reached + numbers.Memory.Map(static held => new PlannedSource(held)),
-        };
-        KernelOutput.Rows bins = KernelOutput.Rows.Of<uint>(checked((int)ChartGeometry.chart_bins_size(settings) / sizeof(uint)));
-        return new(settings, operation.Run(cells, version: None, [bins, new KernelOutput.Picture(), .. tinted ? Seq<KernelOutput>(new KernelOutput.Picture()) : []]));
+        return from table in PlotTable.Of(this, [rows], [category.IfNone(() => PlotResponse.Number(0f))])
+               let settings = new chart_binning {
+                   rows = table.Row(0), category = table.Channel(0), value = numbers.Measured(), statistic = (chart_statistic)measure,
+                   lattice = new chart_lattice {
+                       across = Across.Parameters(), up = Up.Parameters(), columns = (uint)cells.Width, rows = (uint)cells.Height,
+                       cell = hexagons ? chart_cell.hexagonal : chart_cell.rectangular, first = (uint)first, merged = merged, area = area,
+                   },
+                   crowding = new chart_crowding { handover = handover, thinning = thinning },
+               }
+               from run in table.Run(cells, nameof(Planners.chart_bins_plan), settings,
+                   [(chart_bins_role.bins, sizeof(uint)), (chart_bins_role.picture, 0), .. settings.category.knots is 0 ? [] : Seq((chart_bins_role.tints, 0))],
+                   _ => ChartGeometry.chart_bins_size(settings), [(chart_bins_role.knots, table.Knots)], numbers.Memory.Map(static held => new PlannedSource(held)))
+               select new BinnedRows(settings, run);
     }
 
     // --- [INK]
 
-    public Picture Marked(Picture target, PlotColumns rows, Seq<MarkOutline> shapes = default, Option<Picture> atlas = default,
+    public Fin<Picture> Marked(Picture target, PlotColumns rows, Seq<MarkOutline> shapes = default, Option<Picture> atlas = default,
         Option<BinnedRows> bins = default, Vector4 outline = default, float width = 0f, Option<PlotColumns> earlier = default, float progress = 1f) {
-        PlotTable table = new(Across, Up, [rows, earlier.IfNone(rows)]);
         KernelRows outlines = KernelRows.Of<chart_shape>(shapes.IsEmpty ? [new MarkOutline().Parameters()] : [.. shapes.Map(static shape => shape.Parameters())]);
-        return Inked(target, table, nameof(Planners.chart_marks_plan), new chart_marks {
+        return PlotTable.Of(this, [rows, earlier.IfNone(rows)]).Map(table => Inked(target, table, nameof(Planners.chart_marks_plan), new chart_marks {
             frame = Frame, page = Page, rows = table.Row(0), earlier = table.Row(1), progress = earlier.IsSome ? progress : 1f, shapes = (uint)outlines.Count,
             outline = outline, outline_width = width, lattice = bins.Map(static cells => cells.Lattice).IfNone(default(chart_lattice)),
             crowding = bins.Map(static cells => cells.Crowding).IfNone(default(chart_crowding)),
-        }, [(chart_ink_role.shapes, outlines), (chart_ink_role.atlas, atlas), (chart_ink_role.bins, PlannedSource.Of(bins.Map(static cells => cells.Bins)))]);
+        }, [(chart_ink_role.shapes, outlines), (chart_ink_role.atlas, atlas), (chart_ink_role.bins, PlannedSource.Of(bins.Map(static cells => cells.Bins)))]));
     }
 
-    public Picture Barred(Picture target, PlotColumns rows, BarColor follow = BarColor.Row, Vector4 corners = default, Vector2 gap = default, Vector2 least = default,
+    public Fin<Picture> Barred(Picture target, PlotColumns rows, BarColor follow = BarColor.Row, Vector4 corners = default, Vector2 gap = default, Vector2 least = default,
         Vector4 outline = default, float width = 0f, Option<(float Radius, float Strength, float Falloff)> glow = default, Option<KernelRows> cushions = default,
-        Option<Vector3> light = default, float ambient = 1f, Option<PlotColumns> earlier = default, float progress = 1f) {
-        PlotTable table = new(Across, Up, [rows, earlier.IfNone(rows)]);
-        return Inked(target, table, nameof(Planners.chart_bars_plan), new chart_bars {
+        Option<Vector3> light = default, float ambient = 1f, Option<PlotColumns> earlier = default, float progress = 1f)
+        => PlotTable.Of(this, [rows, earlier.IfNone(rows)]).Map(table => Inked(target, table, nameof(Planners.chart_bars_plan), new chart_bars {
             frame = Frame, page = Page, rows = table.Row(0), earlier = table.Row(1), progress = earlier.IsSome ? progress : 1f, follow = (chart_follow)follow,
             edge = new chart_edge { corners = corners, gap = gap, least = least }, outline = outline, outline_width = width, light = light.Map(Vector3.Normalize).IfNone(Vector3.UnitZ), ambient = ambient,
             glow = glow.Map(static held => new chart_glow { radius = held.Radius, strength = held.Strength, falloff = held.Falloff }).IfNone(default(chart_glow)),
-        }, [(chart_ink_role.cushions, PlannedSource.Of(cushions))]);
-    }
+        }, [(chart_ink_role.cushions, PlannedSource.Of(cushions))]));
 
     internal Picture Inked<T>(Picture target, PlotTable table, string planner, T settings, Seq<(chart_ink_role Role, PlannedSource Source)> read) where T : unmanaged
         => (PlannedOperation.Of(planner, settings, chart_ink_role.picture, [(chart_ink_role.knots, table.Knots), .. read]) with { Reached = table.Reached })

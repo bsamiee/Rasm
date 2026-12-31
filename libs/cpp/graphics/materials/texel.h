@@ -195,7 +195,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_transform : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_transform : uint32_t {
     material_transform_none MEANING("Stays as it is however the surface is turned, mirrored, moved or raised"),
     material_transform_height MEANING("Takes the meters the surface is raised by"),
     material_transform_gradient MEANING("First two lanes are a vector in the plane, right and down, which turns with it. Lanes after them stay"),
@@ -428,9 +428,13 @@ template <typename Texture, typename... Slice>
 #ifdef __cplusplus
 template <typename Read>
 static inline auto derived_value(const Read held, const uint32_t property) -> decltype(held(0U)) {
-    const auto moment = [&](const uint32_t named) {
-        const auto pair = held(named);
-        return packed_float2{pair.x, pair.y};
+    const bool scalar = material_property_lanes(property) == 1U;
+    const auto moment = [&](const uint32_t named) -> packed_float2 {
+        const auto pair = [&] {
+            const auto read = held(named);
+            return packed_float2{read.x, read.y};
+        };
+        return scalar ? packed_float2{0.0F, 0.0F} : pair();
     };
     const auto normal = [&](const uint32_t slope) -> decltype(held(0U)) {
         const auto up = material_slope_normal(moment(slope));

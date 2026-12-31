@@ -1,13 +1,13 @@
 internal import AccessibilityControl
-package import AppKit
+internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
-internal import Processes
+public import Processes
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,35 +19,20 @@ public struct FocusVerification: Hashable, Sendable {
 
     public init(timeout: Duration = .milliseconds(250), interval: Duration = .milliseconds(16)) { (self.timeout, self.interval) = (max(.zero, timeout), max(.milliseconds(1), interval)) }
 
-    func confirm(clock: some Clock<Duration>, _ confirmed: @escaping @Sendable (_ remaining: (@Sendable () -> Duration)?) async throws(WindowServerError) -> Bool) async throws(WindowServerError) {
-        let settled: Bool
-        switch timeout {
-        case .zero: settled = try await confirmed(nil)
-        default:
-            let deadline = clock.now.advanced(by: timeout)
-            let remaining: @Sendable () -> Duration = { clock.now.duration(to: deadline) }
-            settled =
-                try await Task.withDeadline(in: timeout, clock: clock) { [interval] () async throws(WindowServerError) -> Bool in
-                    let attempts = chain(CollectionOfOne(()).async, AsyncTimerSequence(interval: interval, clock: clock).map { _ in () })
-                    return try await attempts.map { _ in await Result { () async throws(WindowServerError) -> Bool in try await confirmed(remaining) && remaining() > .zero } }.first { outcome in
-                        switch outcome {
-                        case .success(false): false
-                        case .success(true), .failure: true
-                        }
-                    }?.get() ?? false
-                } ?? false
-        }
-        switch (settled, Task.isCancelled) {
-        case (_, true): throw .cancelled
-        case (false, false): throw .refused
-        case (true, false): ()
-        }
+    func confirm(clock: some Clock<Duration>, _ confirmed: @escaping @Sendable (_ remaining: Duration?) async throws(WindowServerError) -> Bool) async throws(WindowServerError) {
+        let deadline = clock.now.advanced(by: timeout)
+        let isSettled =
+            try await timeout == .zero
+            ? confirmed(nil)
+            : clock.poll(until: deadline, every: interval) { () async throws(WindowServerError) in
+                try await confirmed(max(.nanoseconds(1), clock.now.duration(to: deadline))) && clock.now < deadline ? true : nil
+            } ?? false
+        try WindowServerError.checkCancellation()
+        try WindowServerError.require(isSettled, .refused)
     }
 }
 
-@MemberwiseInit(.public) public struct ApplicationSigns: Hashable, Sendable {
-    public static let wine = Self(executables: ["wine"], folders: ["winetemp-"], names: ["wine"])
-
+@MemberwiseInit(.public) public struct ApplicationSigns: Hashable, Codable, Sendable {
     public var executables: [String] = []
     public var folders: [String] = []
     public var names: [String] = []
@@ -76,25 +61,17 @@ struct FocusDriver: Sendable {
         validating: @escaping @Sendable (CGWindowID) throws(WindowServerError) -> Void = { _ in }
     ) async throws(WindowServerError) {
         try WindowServerError.checkCancellation()
-        let serial: ProcessSerial =
-            switch self.serial(pid) {
-            case let serial?: serial
-            case nil: throw .noSuchProcess
-            }
+        let serial = try WindowServerError.require(self.serial(pid), or: .noSuchProcess)
         func focus() async throws(WindowServerError) {
             try await access.perform(pid: pid, priority: .high, call: .action) { () throws(WindowServerError) in
                 try WindowServerError.checkCancellation()
                 try validating(windowID)
                 try withTaskCancellationShield { () throws(WindowServerError) in
-                    switch handoff {
-                    case .some: try postKeyFocus(serial, windowID, true)
-                    case nil: ()
-                    }
-                    do throws(WindowServerError) { try focusKeyWindow(serial, windowID, options, clicking) } catch where handoff != nil { throw error.afterSubmission }
-                    switch raises {
-                    case true: do throws(WindowServerError) { try access.send(.raise, windowID, pid) } catch { throw error.afterSubmission }
-                    case false: ()
-                    }
+                    let gain: (() throws(WindowServerError) -> Void)? = handoff.map { _ in { () throws(WindowServerError) in try postKeyFocus(serial, windowID, true) } }
+                    let raise: (() throws(WindowServerError) -> Void)? = raises ? { () throws(WindowServerError) in try access.send(.raise, windowID, pid) } : nil
+                    try gain?()
+                    do throws(WindowServerError) { try focusKeyWindow(serial, windowID, options, clicking) } catch where gain != nil { throw error.afterSubmission }
+                    do throws(WindowServerError) { try raise?() } catch { throw error.afterSubmission }
                 }
             }
         }
@@ -124,17 +101,18 @@ final class FocusObservation: Sendable {
     let task: Task<Void, Never>
 
     init(of pid: pid_t, in client: AccessibilityClient, ended: @escaping @Sendable () -> Void) {
+        let start = client.currentInstant()
         task = Task { [ready] in
             defer { ended() }
             do throws(AccessibilityError) {
                 try AccessibilityError.checkCancellation()
                 let worker = try client.worker(for: pid)
-                let events = try await worker.notifications(for: [.focusedWindowChanged])
+                let events = try await worker.notifications(for: [.focusedWindowChanged], startingAt: start)
                 defer { await events.close() }
                 try await withTaskCancellationHandler { () async throws(AccessibilityError) in
                     try AccessibilityError.checkCancellation()
                     ready.resolve((worker, events))
-                    _ = await events.detached.outcome()
+                    _ = await events.ended.outcome()
                 } onCancel: {
                     events.finish(throwing: .cancelled)
                 }
@@ -147,123 +125,79 @@ final class FocusObservation: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension NSRunningApplication {
-    fileprivate static func running(_ pid: pid_t) throws(WindowServerError) -> NSRunningApplication {
-        switch NSRunningApplication(processIdentifier: pid) {
-        case let application? where !application.isTerminated: application
-        default: throw .noSuchProcess
-        }
-    }
-
-    package static func request(_ pid: pid_t, _ action: (NSRunningApplication) -> Bool) throws(WindowServerError) {
-        switch action(try running(pid)) {
-        case true: ()
-        case false: throw .refused
-        }
-    }
-}
-
-extension ProcessSerial.FrontOptions {
-    fileprivate init(raisingAllWindows: Bool) {
-        self =
-            switch raisingAllWindows {
-            case true: [.allWindows, .causedByUser]
-            case false: .causedByUser
-            }
-    }
-
-    fileprivate var applicationOptions: NSApplication.ActivationOptions {
-        switch contains(.allWindows) {
-        case true: .activateAllWindows
-        case false: []
-        }
-    }
-}
+extension ProcessSerial.FrontOptions { fileprivate init(raisingAllWindows: Bool) { self = raisingAllWindows ? [.allWindows, .causedByUser] : .causedByUser } }
 
 extension ServerConnection {
     @MainActor private static func isFrontmost(_ pid: pid_t) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
 
+    private static func application(_ process: ProcessInstance) throws(WindowServerError) -> NSRunningApplication {
+        let application = NSRunningApplication(processIdentifier: process.pid)
+        try process.requireLiving()
+        return try WindowServerError.require(application, or: .noSuchProcess)
+    }
+
     public func focus(
-        _ window: WindowRecord, raises: Bool = true, raisingAllWindows: Bool = false, handoffDelay: Duration? = nil, notClicking unclicked: ApplicationSigns = .wine,
-        verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock()
+        _ window: WindowRecord, raises: Bool = true, raisingAllWindows: Bool = false, handoffDelay: Duration? = nil, notClicking unclicked: ApplicationSigns = ApplicationSigns(),
+        verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock(), whileCurrent isCurrent: @escaping @Sendable () -> Bool = { true }
     ) async throws(WindowServerError) {
         try WindowServerError.checkCancellation()
         let target = try currentWindow(matching: window)
         let (id, pid) = (target.id, target.ownerPID)
         let access = try windowAccess.incumbent(for: pid)
-        let worker: ProcessRequests =
-            switch try access.workers?(pid) {
-            case let worker?: worker
-            case nil: throw .noSuchProcess
-            }
-        let application = try NSRunningApplication.running(pid)
+        let worker = try WindowServerError.require(access.workers?(pid), or: .noSuchProcess)
+        let application = try Self.application(WindowServerError.require(worker.identity, or: .noSuchProcess))
         let isUnclicked = unclicked.match(executable: application.executableURL, name: application.localizedName)
-        let hidden = application.isHidden
-        switch hidden {
-        case true where !application.unhide() && application.isHidden: throw .refused
-        default: ()
-        }
+        let isRevealed = application.isHidden || target.isMinimized == true
+        try WindowServerError.require(!application.isHidden || application.unhide() || !application.isHidden, .refused)
         do throws(WindowServerError) {
-            switch target.isMinimized {
-            case true?:
-                try await access.perform(pid: pid, call: .action) { [self] () throws(WindowServerError) in
-                    _ = try currentWindow(matching: target)
-                    try access.send(.system(.unminimize), id, pid)
-                }
-            default: ()
+            let restore: (() async throws(WindowServerError) -> Void)? =
+                target.isMinimized == true
+                ? { [self] () async throws(WindowServerError) in
+                    try await access.perform(pid: pid, call: .action) { [self] () throws(WindowServerError) in
+                        try WindowServerError.require(isCurrent(), .cancelled)
+                        try currentWindow(matching: target)
+                        try access.send(.system(.unminimize), id, pid)
+                    }
+                } : nil
+            try await restore?()
+            let previous: CGWindowID? = try await handoffDelay == nil ? nil : focusedWindow(through: worker)
+            try await FocusDriver.skyLight.focus(
+                id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: .init(raisingAllWindows: raisingAllWindows), clicking: !isUnclicked, clock: clock
+            ) { candidate throws(WindowServerError) in
+                try WindowServerError.require(isCurrent(), .cancelled)
+                let occupant: WindowRecord? = try candidate == id ? self.currentWindow(matching: target) : self.window(id: candidate, reading: [])
+                try WindowServerError.require(occupant?.ownerPID == pid, .absent)
             }
-        } catch where hidden { throw error.afterSubmission }
+        } catch where isRevealed { throw error.afterSubmission }
         do throws(WindowServerError) {
-            let previous: CGWindowID? =
-                switch handoffDelay {
-                case .some: try await focusedWindow(through: worker)
-                case nil: nil
-                }
-            let options = ProcessSerial.FrontOptions(raisingAllWindows: raisingAllWindows)
-            try await FocusDriver.skyLight.focus(id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: options, clicking: !isUnclicked, clock: clock) {
-                candidate throws(WindowServerError) in
-                switch candidate {
-                case id: _ = try self.currentWindow(matching: target)
-                case _ where try self.window(id: candidate, reading: [])?.ownerPID == pid: ()
-                default: throw .absent
-                }
+            try await verification.confirm(clock: clock) { [self] remaining async throws(WindowServerError) in
+                let isFront = await Self.isFrontmost(pid)
+                let focused = try await isFront ? focusedWindow(through: worker, within: remaining) : nil
+                let remainsFront = await Self.isFrontmost(pid)
+                return focused == id && remainsFront
             }
-        } catch where hidden || target.isMinimized == true { throw error.afterSubmission }
-        do throws(WindowServerError) {
-            try await verification.confirm(clock: clock) { [self] remaining async throws(WindowServerError) -> Bool in
-                switch await Self.isFrontmost(pid) {
-                case true where try await focusedWindow(through: worker, within: remaining) == id: await Self.isFrontmost(pid)
-                default: false
-                }
-            }
+            try currentWindow(matching: target)
         } catch { throw error.afterSubmission }
     }
 
     public func activateApplication(
-        _ pid: pid_t, raisingAllWindows: Bool = false, verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock()
+        _ instance: ProcessInstance, raisingAllWindows: Bool = false, verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) {
         try requireOpen()
-        let instance = try WindowServerError.catching { try ProcessInstance(of: pid) }
-        let options = ProcessSerial.FrontOptions(raisingAllWindows: raisingAllWindows)
-        let sent =
-            try ProcessSerial.of(pid).map { serial throws(WindowServerError) in
-                do throws(WindowServerError) {
-                    try serial.setFront(options: options)
-                    return true
-                } catch where error == WindowServerError(CGError.notImplemented) { return false }
-            } ?? false
-        switch (instance.hasExited, sent) {
-        case (true, true): throw WindowServerError.noSuchProcess.afterSubmission
-        case (true, false): throw .noSuchProcess
-        case (false, false): try NSRunningApplication.request(pid) { $0.isActive || $0.activate(options: options.applicationOptions) }
-        case (false, true): ()
+        try instance.requireLiving()
+        let serial = ProcessSerial.of(instance.pid)
+        try instance.requireLiving()
+        do throws(WindowServerError) {
+            try WindowServerError.require(serial, or: .init(CGError.notImplemented)).setFront(options: .init(raisingAllWindows: raisingAllWindows))
+        } catch where error == WindowServerError(CGError.notImplemented) {
+            let application = try Self.application(instance)
+            try WindowServerError.require(application.isActive || application.activate(options: raisingAllWindows ? .activateAllWindows : []), .refused)
         }
         do throws(WindowServerError) {
             try await verification.confirm(clock: clock) { _ async throws(WindowServerError) in
-                switch instance.hasExited {
-                case true: throw .noSuchProcess
-                case false: await Self.isFrontmost(pid)
-                }
+                let isFront = await Self.isFrontmost(instance.pid)
+                try instance.requireLiving()
+                return isFront
             }
         } catch { throw error.afterSubmission }
     }
@@ -279,57 +213,34 @@ extension ServerConnection {
         let (worker, events) = try await observation.ready.value()
         try requireOpen()
         return events.results().map { [weak self, observation] outcome in
-            switch (self, observation.task.isCancelled) {
-            case (let connection?, false):
-                let result = await Result { () async throws(WindowServerError) -> CGWindowID? in
-                    let event = try outcome.mapError(WindowServerError.init).get()
-                    return try await connection.focusedWindow(after: event, through: worker)
-                }
-                return Result { () throws(WindowServerError) -> CGWindowID? in
-                    try connection.requireOpen()
-                    return try result.get()
-                }
-            default: return .failure(.cancelled)
+            await Result { () async throws(WindowServerError) -> CGWindowID? in
+                try WindowServerError.require(!observation.task.isCancelled, .cancelled)
+                let connection = try WindowServerError.require(self, or: .cancelled)
+                let focused = try await connection.focusedWindow(after: outcome.mapError(WindowServerError.init).get(), through: worker)
+                try connection.requireOpen()
+                return focused
             }
         }
     }
 
     private func focusedWindow(after event: ElementNotification<AXElementHandle>, through worker: ProcessRequests) async throws(WindowServerError) -> CGWindowID? {
-        let source: Element? =
-            switch event.element {
-            case event.target: nil
-            default: try WindowServerError.catching { try accessibility.element(event.rawValue) }
+        let sender = try event.element == event.target ? nil : WindowServerError.catching { try accessibility.element(event.rawValue) }
+        let projected: WindowRecord? =
+            switch sender {
+            case let element? where [element.process, element.owner].contains(worker.identity): try await projectedWindow(for: element, reading: [], priority: .high)
+            default: nil
             }
-        switch source {
-        case let element? where element.process == worker.identity || element.owner == worker.identity:
-            switch try await projectedWindow(for: element, reading: [], priority: .high) {
-            case let window? where window.ownerPID == worker.pid: return window.id
-            default: break
-            }
-        default: break
-        }
-        return try await focusedWindow(through: worker)
+        return try await projected?.ownerPID == worker.pid ? projected?.id : focusedWindow(through: worker)
     }
 
-    private func focusedWindow(through worker: ProcessRequests, within remaining: (@Sendable () -> Duration)? = nil) async throws(WindowServerError) -> CGWindowID? {
-        func allowance() throws(WindowServerError) -> Duration? {
-            switch (remaining?(), worker.policy.messagingTimeout) {
-            case (let time?, _) where time <= .zero: throw .unanswered
-            case (let time?, .zero): time
-            case (let time?, let limit): min(time, limit)
-            case (nil, _): nil
-            }
-        }
+    private func focusedWindow(through worker: ProcessRequests, within remaining: Duration? = nil) async throws(WindowServerError) -> CGWindowID? {
+        let start = accessibility.currentInstant()
         let application = Element(element: worker.application, client: accessibility, process: worker.identity)
         do throws(WindowServerError) {
-            let timeout = try allowance()
-            let focused = try await WindowServerError.catching { try await application.focusedWindow(priority: .high, timeout: timeout) }
-            let record = try await projectedWindow(for: focused, reading: [], priority: .high, timeout: allowance())
+            let focused = try await WindowServerError.catching { try await application.focusedWindow(priority: .high, timeout: remaining) }
+            let record = try await projectedWindow(for: focused, reading: [], priority: .high, timeout: remaining, startingAt: start)
             _ = try WindowServerError.catching { try application.receiver() }
-            switch record {
-            case let window? where window.ownerPID == worker.pid: return window.id
-            default: return nil
-            }
-        } catch where error.isAbsent || (error.cause == .unanswered && remaining != nil) { return nil }
+            return record?.ownerPID == worker.pid ? record?.id : nil
+        } catch where error.isAbsent || (remaining != nil && [.unanswered, .system(.timedOut)].contains(error.cause)) { return nil }
     }
 }

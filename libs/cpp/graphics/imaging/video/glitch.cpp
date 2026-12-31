@@ -1,10 +1,9 @@
 #include "glitch.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <expected>
 
-#include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -26,9 +25,9 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto fitted(const imaging_glitch_settings& glitch, std::uint32_t width, std::uint32_t height) -> std::expected<void, scheduling_refusal> {
+auto fitted(const imaging_glitch_settings& glitch, float side) -> std::expected<void, scheduling_refusal> {
     const auto& blocks = glitch.blocks;
-    const auto pixel = 1.0F / (std::min(glitch.aspect, 1.0F) * static_cast<float>(std::min(width, height)));
+    const auto pixel = 1.0F / (std::min(glitch.aspect, 1.0F) * side);
     const auto walked = [&] {
         const auto reach = [pixel](const graphics::shading::Element_seen& block) { return graphics::shading::Element_reach{.radius = block.size + (0.5F * pixel), .swept = 0.0F}; };
         return every(within("blocks.layers", blocks.layers, 0.0, graphics::shading::most_layers(blocks)),
@@ -44,7 +43,7 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
         motion_span(glitch.motion, scheduling::includes(request.held, imaging_glitch_role_motion)),
         fields.fits(imaging_glitch_role_followed),
         within_limits(glitch, glitch.aspect, glitch.blocks.levels, glitch.stops, glitch.smear))
-        .and_then([&] { return fitted(glitch, request.width, request.height); })
+        .and_then([&] { return fitted(glitch, static_cast<float>(std::min(request.width, request.height))); })
         .transform([&] {
             Plan plan{request, imaging_glitch_role_torn};
             const auto any = plan.picture();
@@ -64,8 +63,9 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
 
 SCHEDULING_PLAN(imaging_glitch, imaging_glitch, glitch)
 
-extern "C" auto imaging_glitch_fits(const imaging_glitch_settings* glitch, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
-    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return fitted(*glitch, width, height); }), data::outcomes::borrowed(refusal));
+extern "C" auto imaging_glitch_fits(const imaging_glitch_settings* glitch, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {
+    return scheduling::answered(
+        extent, texel, refusal, [&] { return within_limits(*glitch, glitch->aspect).and_then([&] { return fitted(*glitch, std::min(extent.x / texel.x, extent.y / texel.y)); }); });
 }
 
 }

@@ -1,3 +1,4 @@
+internal import CasePathsCore
 public import Foundation
 internal import IdentifiedCollections
 internal import MemberwiseInit
@@ -29,9 +30,9 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
-    @State private var finished: ID?
-    @State private var isAdvancing = false
-    @State private var failure: String?
+    @State private var run = ActionRun()
+    @State private var accepted: ObjectIdentifier?
+    @State private var answer: GuidedFlowOutcome?
     @AccessibilityFocusState private var isTitleFocused: Bool
 
     public init(
@@ -71,22 +72,19 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
 
         scroll.safeAreaBar(edge: .top, spacing: 0) { showsHeader ? progress(at: index) : nil }.safeAreaBar(edge: .bottom, spacing: 0) {
             actions(for: active, previous: steps[..<index].last, next: next)
-        }.fittedScrollHeight().onChange(of: steps[id: currentStepID] == nil ? active?.id : nil, initial: true) { _, resolved in
-            switch resolved {
-            case let id?: currentStepID = id
-            case nil: break
+        }.fittedScrollHeight().onChange(of: [currentStepID, active?.id], initial: true) { previous, shown in
+            currentStepID = active?.id ?? currentStepID
+            isTitleFocused = previous.last != shown.last
+            restart()
+        }.onChange(of: accepted) { _, attempt in
+            let isCurrent = attempt == ObjectIdentifier(run)
+            accepted = nil
+            switch next {
+            case let step? where isCurrent: move(to: step)
+            case nil where isCurrent: finish(.completed)
+            case .some, nil: ()
             }
-        }.onChange(of: active?.id) {
-            failure = nil
-            isTitleFocused = true
-        }.onChange(of: finished) { _, id in
-            switch (id.flatMap { steps[id: $0] }, id.flatMap(steps.element(after:))) {
-            case (_, let next?): move(to: next)
-            case (.some, nil): onFinish(.completed)
-            case (nil, nil): break
-            }
-            finished = nil
-        }
+        }.onDisappear { run.cancel() }
     }
 
     private func progress(at current: Int) -> some View {
@@ -95,7 +93,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
             status: { step in
                 switch steps.index(id: step.id) ?? steps.endIndex {
                 case ..<current: .complete
-                case current: .current
+                case current: run.execution.is(\.failed) ? .error : .current
                 default: .upcoming
                 }
             }
@@ -105,21 +103,20 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     private func actions(for step: GuidedStep<ID>?, previous: GuidedStep<ID>?, next: GuidedStep<ID>?) -> some View {
         let label: LocalizedStringResource = next == nil ? finishLabel ?? .apply : .next
         let skipped = step?.isOptional == true ? next : nil
+        let failure = run.execution[case: \.failed]?.localizedDescription
 
         return VStack(alignment: .leading, spacing: theme.spacing.item) {
-            failure.map { reason in NoticeBanner(Notice(LocalizedStringResource.thisStepCouldNotFinish, message: "\(reason)", severity: .failure)) { failure = nil } }
+            failure.map { reason in NoticeBanner(Notice(LocalizedStringResource.thisStepCouldNotFinish, message: "\(reason)", severity: .failure), onDismiss: restart) }
             HStack(spacing: theme.spacing.sm) {
-                Button(.cancel, role: .cancel) { onFinish(.dismissed) }.keyboardShortcut(.cancelAction)
+                Button(.cancel, role: .cancel) { finish(.dismissed) }.keyboardShortcut(.cancelAction)
                 Spacer(minLength: 0)
-                previous.map { step in Button(.back) { move(to: step) }.disabled(isAdvancing) }
-                skipped.map { step in Button(.skip) { move(to: step) }.disabled(isAdvancing) }
+                previous.map { step in Button(.back) { move(to: step) }.disabled(run.isRunning) }
+                skipped.map { step in Button(.skip) { move(to: step) }.disabled(run.isRunning) }
                 step.map { step in
-                    AsyncActionButton(label, cancelsOnDisappear: true, onFailure: { error in failure = error.localizedDescription }) { () async throws(any Error) in
-                        failure = nil
-                        isAdvancing = true
-                        defer { isAdvancing = false }
+                    AsyncActionButton(label, run: run, cancelsOnDisappear: true, onFailure: { _ in }) { () async throws(any Error) in
+                        let attempt = ObjectIdentifier(run)
                         try await onAdvance(step)
-                        finished = step.id
+                        accepted = attempt
                     }.buttonStyle(.borderedProminent).disabled(!step.canAdvance).keyboardShortcut(.defaultAction)
                 }
             }
@@ -127,8 +124,19 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     }
 
     private func move(to step: GuidedStep<ID>) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { currentStepID = step.id } }
+
+    private func restart() {
+        run.cancel()
+        (run, answer) = (ActionRun(), nil)
+    }
+
+    private func finish(_ outcome: GuidedFlowOutcome) {
+        switch answer {
+        case nil:
+            answer = outcome
+            run.cancel()
+            onFinish(outcome)
+        case .some: ()
+        }
+    }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension IdentifiedArray { func element(after id: ID) -> Element? { index(id: id).flatMap { index in self[index...].dropFirst().first } } }

@@ -1,7 +1,7 @@
 public import AppKit
 @unsafe @preconcurrency public import ApplicationServices.HIServices
-@unsafe @preconcurrency import CoreFoundation
-import Foundation
+@unsafe @preconcurrency internal import CoreFoundation
+internal import Foundation
 internal import MacOSSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,6 +12,8 @@ public struct ElementNotification<Reference: Hashable & Sendable>: Sendable {
     public let binding: Result<Reference, AccessibilityError>
     public let target: Reference
     public let fields: [NSAccessibility.NotificationUserInfoKey: AttributeValue<Reference>]
+    public var referenceErrors: [NSAccessibility.NotificationUserInfoKey: [Int: AccessibilityError]] = [:]
+    public internal(set) var missed = 0
 
     public func elements(_ field: NSAccessibility.NotificationUserInfoKey) -> [Reference] { fields[field]?.references ?? [] }
 }
@@ -31,32 +33,24 @@ extension ElementNotification where Reference == AXElementHandle {
     }
 
     func delivered(to source: Element) throws(AccessibilityError) -> ElementNotification<Element> {
-        let binding = Result { () throws(AccessibilityError) -> Element in
-            switch element {
-            case target: source
-            default: try source.client.bind(rawValue)
-            }
-        }
-        func bind(_ handle: AXElementHandle) -> Element? {
+        func bind(_ handle: AXElementHandle) -> Result<Element, AccessibilityError> {
             switch handle {
-            case target: source
-            case element: try? binding.get()
-            default: try? source.client.bind(handle.element)
+            case target: .success(source)
+            case element where name == .uiElementDestroyed: .failure(.notOpen)
+            default: Result { () throws(AccessibilityError) in try source.client.bind(handle.element) }
             }
         }
-        let boundFields = fields.mapValues { $0.resolving(bind) }
-        _ = try source.receiver()
-        return ElementNotification<Element>(name: name, rawValue: rawValue, binding: binding, target: source, fields: boundFields)
+        let references = Set(fields.values.flatMap(\.references)).union([element])
+        let bindings = Dictionary(uniqueKeysWithValues: references.map { ($0, bind($0)) })
+        let bound = fields.mapValues { value in value.binding { bindings[$0] } }
+        try source.receiver()
+        return ElementNotification<Element>(
+            name: name, rawValue: rawValue, binding: bindings[element] ?? .failure(.notOpen), target: source, fields: bound.mapValues { $0.value },
+            referenceErrors: bound.mapValues { $0.failures }.filter { !$0.value.isEmpty }, missed: missed)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension AXError {
-    public var isRegistrationAccepted: Bool { self == .success || self == .notificationAlreadyRegistered }
-
-    package var confirmsNotificationRemoval: Bool { self == .success || self == .notificationNotRegistered }
-}
 
 extension NSAccessibility.Notification {
     public static let activeElementChanged = Self(rawValue: kAXActiveElementChangedNotification)

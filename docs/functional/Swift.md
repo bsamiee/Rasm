@@ -263,7 +263,7 @@ func totalsByPhase(_ orders: some Sequence<Order>) -> [PartialCaseKeyPath<Phase>
 |  [16]   | Unsafe borrow for a Swift consumer                              | `Span(ofOne:)` for one element, `RawSpan(bytesOf:)` for its bytes     |
 |  [17]   | Rebuilding a dictionary with unchanged keys                     | `mapValues` or `mapKeyedValues`                                        |
 |  [18]   | `@MainActor` on a `View` or an `NSView` subclass                | Isolation the protocol or superclass gives                             |
-|  [19]   | Empty `switch` arm or discarded `map` result                    | Call an optional capability or return work from a transition           |
+|  [19]   | Discarded `map` result, `(flag ? self : nil)?.run()`            | `forEach`, an optional member, or work returned from a transition      |
 |  [20]   | One value repeated in every case (`now:`)                       | Parameter of the reading function, or a struct beside the enum         |
 |  [21]   | Each caller rules out the same impossible inputs                | Narrow the input type or constrain the operation to its valid stage    |
 |  [22]   | Initializer assigning each parameter to its field               | `@MemberwiseInit`, field defaults through `@Init(default:)`            |
@@ -271,3 +271,4 @@ func totalsByPhase(_ orders: some Sequence<Order>) -> [PartialCaseKeyPath<Phase>
 |  [24]   | Optional or singleton collection manufactured from a flag       | Model the actual alternatives or select from the requested fields      |
 |  [25]   | Failed conversion hidden by `FilePath(url) ?? FilePath(path)`   | Return the conversion failure at the boundary                          |
 |  [26]   | Predicate recording what it was asked                           | Select from a set and record events through a separate callback        |
+|  [27]   | `switch` over `true` and `false`                                | Ternary for a value, member of the deciding state for an effect        |

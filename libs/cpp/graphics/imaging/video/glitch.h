@@ -141,9 +141,10 @@ MEANING("Whether its blocks change anything of the picture") METAL_INLINE bool i
 [[gnu::nothrow]] MEANING("Pass that breaks a picture into moved blocks, torn lines, split channels and bent signal") size_t imaging_glitch_plan(
     const imaging_glitch* glitch, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place its scattered blocks ask for. Past that blocks would go missing. "
-                         "Where not, the refusal names the control to change, its value and the nearest one that passes. imaging_glitch_plan refuses the same way") bool
-imaging_glitch_fits(const imaging_glitch_settings* glitch, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Whether a pixel of a layer of this extent can visit every place its scattered blocks ask for, both in points and the texel being one pixel. Past that blocks would go missing. "
+        "Where not, the refusal names the control to change, its value and the nearest one that passes. imaging_glitch_plan refuses the same way") bool
+imaging_glitch_fits(const imaging_glitch_settings* glitch, packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

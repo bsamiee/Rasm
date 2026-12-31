@@ -91,7 +91,7 @@ struct TilingRegressionTests {
         await propertyCheck(
             input: Self.trees,
             perform: { codes in
-                let frames = tree(codes, arrangements: Self.tiled).frames(in: bounds)
+                let frames = tree(codes, arrangements: Self.tiled).layout(in: bounds).frames
                 let overlapping = frames.flatMap { first in
                     frames.filter { second in
                         let shared = first.value.intersection(second.value)
@@ -107,21 +107,21 @@ struct TilingRegressionTests {
     }
 
     @Test func tilesShareWhatTheGapLeavesByTheirWeights() {
-        expectNoDifference(rounded(column.root?.frames(in: Self.columnBounds, gap: 20)), [1: CGRect(x: 10, y: 20, width: 200, height: 100), 2: CGRect(x: 10, y: 140, width: 200, height: 200)])
+        expectNoDifference(rounded(column.root?.layout(in: Self.columnBounds, gap: 20).frames), [1: CGRect(x: 10, y: 20, width: 200, height: 100), 2: CGRect(x: 10, y: 140, width: 200, height: 200)])
     }
 
     // --- [DIVIDERS]
 
     @Test func aDividerLiesInTheMiddleOfTheGapAndNamesTheSideOfEachWindowItParts() throws {
-        let divider = try #require(column.root?.divider(at: CGPoint(x: 50, y: 130), in: Self.columnBounds, gap: 20))
+        let divider = try #require(column.root?.layout(in: Self.columnBounds, gap: 20).divider(at: CGPoint(x: 50, y: 130)))
         expectNoDifference(divider.position, 130)
         expectNoDifference([1, 2, 3].map(divider.edge(for:)), [.down, .up, nil])
     }
 
     @Test func aDividerGivesTheFirstOfItsSidesTheShareItIsMovedTo() throws {
-        let divider = try #require(column.root?.divider(at: CGPoint(x: 50, y: 130), in: Self.columnBounds, gap: 20))
+        let divider = try #require(column.root?.layout(in: Self.columnBounds, gap: 20).divider(at: CGPoint(x: 50, y: 130)))
         expectNoDifference(
-            rounded(column.resizing(divider, to: 0.75).root?.frames(in: Self.columnBounds, gap: 20)),
+            rounded(column.resizing(divider, to: 0.75).root?.layout(in: Self.columnBounds, gap: 20).frames),
             [1: CGRect(x: 10, y: 20, width: 200, height: 225), 2: CGRect(x: 10, y: 265, width: 200, height: 75)])
     }
 
@@ -131,12 +131,13 @@ struct TilingRegressionTests {
             input: Self.trees,
             perform: { codes in
                 let workspace = TilingWorkspace(root: tree(codes, arrangements: Self.tiled))
-                let frames = workspace.root?.frames(in: bounds)
-                let dividers = codes.indices.flatMap { id in [Direction.right, .down].compactMap { edge in workspace.root?.divider(in: bounds, for: id, touching: edge) } }
+                let layout = workspace.root?.layout(in: bounds)
+                let frames = layout?.frames
+                let dividers = codes.indices.flatMap { id in [Direction.right, .down].compactMap { edge in layout?.divider(for: id, touching: edge) } }
                 dividers.forEach { divider in
                     let resized = workspace.resizing(divider, to: 0.3)
-                    expectNoDifference(moved(frames, resized.root?.frames(in: bounds)).filter { id in divider.edge(for: id) == nil }, [])
-                    expectNoDifference(moved(frames, resized.restoring(divider, from: workspace).root?.frames(in: bounds)), [])
+                    expectNoDifference(moved(frames, resized.root?.layout(in: bounds).frames).filter { id in divider.edge(for: id) == nil }, [])
+                    expectNoDifference(moved(frames, resized.restoring(divider, from: workspace).root?.layout(in: bounds).frames), [])
                 }
             }, sourceLocation: #Testing::sourceLocation)
     }
@@ -145,8 +146,8 @@ struct TilingRegressionTests {
         let workspace = TilingWorkspace(root: .split(axis: .horizontal, first: leaf(1), second: .split(axis: .horizontal, first: leaf(2), second: leaf(3))))
         let bounds = CGRect(x: 0, y: 0, width: 800, height: 200)
         let origin = CGPoint(x: 400, y: 100)
-        let divider = try #require(workspace.root?.divider(at: origin, in: bounds, minimumSize: CGSize(width: 100, height: 100)))
-        let width = { (x: Double) in rounded(workspace.resizing(divider, to: CGPoint(x: x, y: 100), from: origin).root?.frames(in: bounds))?[1]?.width }
+        let divider = try #require(workspace.root?.layout(in: bounds, minimumSize: CGSize(width: 100, height: 100)).divider(at: origin))
+        let width = { (x: Double) in rounded(workspace.resizing(divider, to: CGPoint(x: x, y: 100), from: origin).root?.layout(in: bounds).frames)?[1]?.width }
         expectNoDifference([0, 300, 800].map(width), [100, 300, 600])
     }
 
@@ -161,7 +162,7 @@ struct TilingRegressionTests {
                 let normalized = node.retaining()
                 expectNoDifference(normalized?.retaining(), normalized)
                 expectNoDifference(normalized?.activeWindow, node.activeWindow)
-                expectNoDifference(rounded(normalized?.frames(in: bounds)), rounded(node.frames(in: bounds)))
+                expectNoDifference(rounded(normalized?.layout(in: bounds).frames), rounded(node.layout(in: bounds).frames))
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -172,8 +173,8 @@ struct TilingRegressionTests {
             input: Self.trees,
             perform: { codes in
                 let workspace = TilingWorkspace(root: tree(codes, arrangements: arrangements))
-                let frames = workspace.root?.frames(in: bounds, gap: 10)
-                codes.indices.forEach { id in expectNoDifference(workspace.focusing(id).root?.frames(in: bounds, gap: 10), frames) }
+                let frames = workspace.root?.layout(in: bounds, gap: 10).frames
+                codes.indices.forEach { id in expectNoDifference(workspace.focusing(id).root?.layout(in: bounds, gap: 10).frames, frames) }
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -181,7 +182,7 @@ struct TilingRegressionTests {
         let vertical = tiles((leaf(2), 4), (leaf(3), 1), style: ContainerStyle(kind: .tiles, axis: .vertical))
         let workspace = TilingWorkspace(root: tiles((leaf(1), 1), (vertical, 4)))
         expectNoDifference(
-            rounded(workspace.balancing().root?.frames(in: CGRect(x: 0, y: 0, width: 240, height: 300))),
+            rounded(workspace.balancing().root?.layout(in: CGRect(x: 0, y: 0, width: 240, height: 300)).frames),
             [1: CGRect(x: 0, y: 0, width: 120, height: 300), 2: CGRect(x: 120, y: 0, width: 120, height: 150), 3: CGRect(x: 120, y: 150, width: 120, height: 150)])
     }
 
@@ -217,7 +218,7 @@ struct TilingRegressionTests {
         let inserted = TilingWorkspace(root: tiles((leaf(1), 1), (nested, 1))).inserting(4, beside: 2, axis: .vertical)
         expectNoDifference(inserted.root?.windowIDs, [1, 2, 4, 3])
         expectNoDifference(
-            rounded(inserted.root?.frames(in: CGRect(x: 0, y: 0, width: 400, height: 300))),
+            rounded(inserted.root?.layout(in: CGRect(x: 0, y: 0, width: 400, height: 300)).frames),
             [
                 1: CGRect(x: 0, y: 0, width: 200, height: 300), 2: CGRect(x: 200, y: 0, width: 200, height: 50), 4: CGRect(x: 200, y: 50, width: 200, height: 50),
                 3: CGRect(x: 200, y: 100, width: 200, height: 200)
@@ -229,7 +230,7 @@ struct TilingRegressionTests {
         expectNoDifference(edited.root?.windowIDs, [1, 3, 2])
         expectNoDifference(edited.root?.activeWindow, 3)
         expectNoDifference(
-            rounded(edited.root?.frames(in: CGRect(x: 0, y: 0, width: 800, height: 100))),
+            rounded(edited.root?.layout(in: CGRect(x: 0, y: 0, width: 800, height: 100)).frames),
             [1: CGRect(x: 0, y: 0, width: 100, height: 100), 3: CGRect(x: 100, y: 0, width: 200, height: 100), 2: CGRect(x: 300, y: 0, width: 500, height: 100)])
     }
 
@@ -243,7 +244,7 @@ struct TilingRegressionTests {
         #expect(throws: TilingWorkspace<Int>.Refusal.stackCapacity) { try workspace.placing(3, at: .centerStack, of: 1) }
         expectNoDifference(workspace.dropping(.centerStack, dragging: 3, onto: 1), workspace)
         let bounds = CGRect(x: 10, y: 20, width: 180, height: 210)
-        expectNoDifference(stack.frames(in: bounds), [1: bounds, 2: bounds])
+        expectNoDifference(stack.layout(in: bounds).frames, [1: bounds, 2: bounds])
     }
 
     @Test(arguments: [(0, 1), (1, 2), (4, 2), (-1, 3), (-4, 3)]) func cyclingAStackGoesRoundItsWindowsInTheirOrder(offset: Int, expected: Int) {
@@ -271,7 +272,18 @@ struct TilingRegressionTests {
         ] as [(Direction, CGRect, CGRect)]) func anUnstackedWindowTakesTheHalfItIsSentTo(edge: Direction, frame: CGRect, rest: CGRect)
     {
         let workspace = TilingWorkspace(root: .stack(TileStack([1, 2]))).unstacking(2, toward: edge)
-        expectNoDifference(rounded(workspace.root?.frames(in: CGRect(x: 0, y: 0, width: 100, height: 200))), [1: rest, 2: frame])
+        expectNoDifference(rounded(workspace.root?.layout(in: CGRect(x: 0, y: 0, width: 100, height: 200)).frames), [1: rest, 2: frame])
+    }
+
+    @Test func decodingAWorkspaceRepairsInvalidWeightsActiveIndexAndRejectsEmptyContainers() throws {
+        let sample = TilingWorkspace(root: tiles((leaf(1), 2), (leaf(2), 3), style: .accordion, activeIndex: 0))
+        let encoded = String(decoding: try JSONEncoder().encode(sample), as: UTF8.self)
+        let repaired = try JSONDecoder().decode(
+            TilingWorkspace<Int>.self, from: Data(encoded.replacing("\"weight\":2", with: "\"weight\":-1").replacing("\"activeIndex\":0", with: "\"activeIndex\":7").utf8))
+        expectNoDifference(repaired.root, tiles((leaf(1), 1), (leaf(2), 3), style: .accordion, activeIndex: 1))
+
+        let emptyRoot = try JSONEncoder().encode(TilingWorkspace<Int>(root: .container(.init(.styled(.accordion), children: []))))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(TilingWorkspace<Int>.self, from: emptyRoot) }
     }
 
     // --- [DROPS]

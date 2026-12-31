@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import DequeModule
 public import Foundation
 internal import MemberwiseInit
 public import Observation
@@ -19,131 +20,166 @@ public import Observation
 }
 
 @MainActor @Observable public final class LogOutput<ID: Hashable & Sendable> {
-    struct Row: Identifiable {
+    struct Row: Identifiable, Sendable {
         let number: Int
         let line: LogLine<ID>
 
-        var id: ID { line.id }
-        var isError: Bool { line.level == .error }
+        var id: Int { number }
     }
 
-    struct Selection: Equatable {
+    struct Selection: Equatable, Sendable {
         let anchor: Int
         let focus: Int
 
         var rows: Range<Int> { min(anchor, focus)..<max(anchor, focus) + 1 }
     }
 
-    struct Block: Identifiable, Equatable {
-        let id: Int
+    struct Pattern: Equatable, Sendable {
         let query: String
-        var lines: [Row] = []
-        var matches: [Row] = []
-        var errors: [Row] = []
+        private let locale: Locale?
 
-        var numbers: Range<Int> { (lines.first?.number ?? 0)..<(lines.last?.number ?? -1) + 1 }
+        init(_ query: String = "") { (self.query, locale) = (query, query.isEmpty ? nil : .current) }
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.query == rhs.query && lhs.lines.count == rhs.lines.count }
+        func matches(_ row: Row) -> Bool { query.isEmpty || row.line.text.localizedStandardContains(query) }
     }
 
-    private(set) var blocks = [Block(id: 0, query: "")]
-    private(set) var selection: Selection?
-    public private(set) var count = 0
-    public private(set) var matchCount = 0
-    public var query = "" { didSet { rematch(within: query.contains(oldValue) ? \.matches : \.lines) } }
+    struct Block: Identifiable, Sendable {
+        let id: Int
+        var revision = 0
+        var lines: [Row] = []
+        var matches: [Row] = [] { didSet { errors = matches.filter { $0.line.level == .error } } }
+        private(set) var errors: [Row] = []
+
+        var numbers: Range<Int> { lines.first.map { first in first.number..<first.number + lines.count } ?? 0..<0 }
+    }
+
+    struct Transcript: Sendable {
+        private(set) var blocks: Deque<Block> = []
+        private(set) var pattern = Pattern()
+        private(set) var selection: Selection?
+        private(set) var count = 0
+        private(set) var matchCount = 0
+        private var received = 0
+        private var opened = 0
+        private var revision = 0
+
+        var blockIDs: Range<Int> { opened - blocks.count..<opened }
+
+        subscript(block id: Int) -> Block? { blockIDs.contains(id) ? blocks[id - blockIDs.lowerBound] : nil }
+
+        mutating func append(_ lines: some Sequence<LogLine<ID>>, within capacity: Int, by blockSize: Int) {
+            var arrivals = lines.makeIterator()
+            while let first = arrivals.next() {
+                let filled = blocks.last?.lines.count ?? blockSize
+                let opening = filled == blockSize ? [Block(id: opened)] : []
+                let lines = sequence(first: first) { _ in arrivals.next() }.prefix(opening.isEmpty ? blockSize - filled : blockSize)
+                let rows = zip(received..., Array(lines)).map(Row.init)
+                let evicted = count + rows.count > capacity ? blocks.popFirst() : nil
+                let matches = rows.filter(pattern.matches)
+                blocks += opening
+                (received, opened, revision) = (received + rows.count, opened + opening.count, revision + 1)
+                (count, matchCount) = (count + rows.count - (evicted?.lines.count ?? 0), matchCount + matches.count - (evicted?.matches.count ?? 0))
+                let last = blocks.endIndex - 1
+                blocks[last].lines += rows
+                blocks[last].matches += matches
+                blocks[last].revision = revision
+            }
+            settle()
+        }
+
+        mutating func match(_ next: Pattern) {
+            let stale = pattern == next ? 0..<0 : blocks.indices
+            pattern = next
+            revision += stale.isEmpty ? 0 : 1
+            stale.forEach { index in
+                let matches = blocks[index].lines.filter(next.matches)
+                matchCount += matches.count - blocks[index].matches.count
+                (blocks[index].matches, blocks[index].revision) = (matches, revision)
+            }
+            settle()
+        }
+
+        mutating func removeAll() { (blocks, selection, count, matchCount) = ([], nil, 0, 0) }
+
+        // --- [SELECTION]
+
+        mutating func select(_ next: Selection?) {
+            selection = next
+            settle()
+        }
+
+        mutating func selectAll() { select(Selection(anchor: 0, focus: received)) }
+
+        mutating func step(by offset: Int, extending: Bool) -> Int? {
+            let next = selection.flatMap { held in
+                (offset > 0 ? row(from: held.focus + 1) : row(before: held.focus)).map { row in Selection(anchor: extending ? held.anchor : row.number, focus: row.number) }
+            }
+            selection = next ?? selection
+            return next?.focus
+        }
+
+        func row(from number: Int) -> Row? {
+            blocks[blocks.partitioningIndex { $0.numbers.upperBound > number }...].firstNonNil { block in block.matches[block.matches.partitioningIndex { $0.number >= number }...].first }
+        }
+
+        private func row(before number: Int) -> Row? {
+            blocks[..<blocks.partitioningIndex { $0.numbers.lowerBound >= number }].reversed().firstNonNil { block in block.matches[..<block.matches.partitioningIndex { $0.number >= number }].last }
+        }
+
+        private mutating func settle() {
+            let ends = selection.map { held in (held, row(from: held.rows.lowerBound)?.number, row(before: held.rows.upperBound)?.number) }
+            selection =
+                switch ends {
+                case (let held, let first?, let last?)? where first <= last: held.anchor <= held.focus ? Selection(anchor: first, focus: last) : Selection(anchor: last, focus: first)
+                default: nil
+                }
+        }
+    }
+
+    private(set) var transcript = Transcript()
     public let capacity: Int
     private let blockSize: Int
-    @ObservationIgnored private var received = 0
+    @ObservationIgnored private var localeChange: NotificationCenter.ObservationToken?
 
     public init(capacity: Int = 100_000, blockSize: Int? = nil) {
         self.capacity = max(1, capacity)
-        self.blockSize = max(1, min(capacity, blockSize ?? min(256, capacity / 4)))
+        self.blockSize = min(max(1, blockSize ?? min(256, capacity / 4)), self.capacity)
     }
 
+    public var count: Int { transcript.count }
+    public var matchCount: Int { transcript.matchCount }
     public var isEmpty: Bool { count == 0 }
-    public var lines: [LogLine<ID>] { blocks.flatMap { block in block.lines.map(\.line) } }
-    public var selectedLines: [LogLine<ID>] {
-        let selected = selection?.rows ?? 0..<0
-        return blocks.lazy.filter { $0.numbers.overlaps(selected) }.flatMap { block in block.matches.filter { selected.contains($0.number) }.map(\.line) }
+    public var lines: [LogLine<ID>] { transcript.blocks.flatMap { block in block.lines.map(\.line) } }
+    public var selectedLines: [LogLine<ID>] { selectedRows.joined().map(\.line) }
+
+    var selectedRows: [[Row]] {
+        let selected = transcript.selection?.rows ?? 0..<0
+        return transcript.blocks.lazy.filter { $0.numbers.overlaps(selected) }.map { block in block.matches.filter { selected.contains($0.number) } }
+    }
+
+    public var query: String {
+        get { transcript.pattern.query }
+        set {
+            transcript.match(Pattern(newValue))
+            localeChange =
+                newValue.isEmpty ? nil : localeChange ?? NotificationCenter.default.addObserver(of: Locale.self, for: .currentLocaleDidChange) { [weak self] _ in self?.query = self?.query ?? "" }
+        }
     }
 
     public func append(_ line: LogLine<ID>) { append(contentsOf: CollectionOfOne(line)) }
 
     public func append(contentsOf lines: some Sequence<LogLine<ID>>) {
-        let arrivals = zip(received..., lines).map(Row.init)
-        received += arrivals.count
-        let room = blockSize - blocks[blocks.endIndex - 1].lines.count
-        extend(by: arrivals.prefix(room))
-        arrivals.dropFirst(room).chunks(ofCount: blockSize).forEach { chunk in
-            blocks.append(Block(id: blocks[blocks.endIndex - 1].id + 1, query: query))
-            extend(by: chunk)
-        }
-        switch count - capacity {
-        case let excess where excess > 0:
-            let oldest = 1 + (excess - 1) / blockSize
-            count -= oldest * blockSize
-            matchCount -= blocks.prefix(oldest).reduce(0) { total, block in total + block.matches.count }
-            blocks.removeFirst(oldest)
-            dropEmptySelection()
-        default: break
-        }
+        transcript.match(Pattern(query))
+        transcript.append(lines, within: capacity, by: blockSize)
     }
 
-    public func removeAll() { (blocks, count, matchCount, selection) = ([Block(id: blocks[blocks.endIndex - 1].id + 1, query: query)], 0, 0, nil) }
+    public func removeAll() { transcript.removeAll() }
 
-    private func extend(by arrivals: ArraySlice<Row>) {
-        let matches = arrivals.filter(isMatch)
-        let last = blocks.endIndex - 1
-        blocks[last].lines += arrivals
-        blocks[last].matches += matches
-        blocks[last].errors += matches.filter(\.isError)
-        (count, matchCount) = (count + arrivals.count, matchCount + matches.count)
-    }
+    public func selectAll() { transcript.selectAll() }
 
-    private func isMatch(_ row: Row) -> Bool { query.isEmpty || row.line.text.localizedStandardContains(query) }
+    public func deselectAll() { transcript.select(nil) }
 
-    private func rematch(within candidates: KeyPath<Block, [Row]>) {
-        blocks = blocks.map { block in
-            let matches = block[keyPath: candidates].filter(isMatch)
-            return Block(id: block.id, query: query, lines: block.lines, matches: matches, errors: matches.filter(\.isError))
-        }
-        matchCount = blocks.reduce(0) { total, block in total + block.matches.count }
-        dropEmptySelection()
-    }
+    func select(from anchor: Int, to focus: Int) { transcript.select(Selection(anchor: anchor, focus: focus)) }
 
-    // --- [SELECTION]
-
-    public func selectAll() {
-        let ends = (blocks.lazy.compactMap(\.matches.first).first, blocks.lazy.reversed().compactMap(\.matches.last).first)
-        switch ends {
-        case (let first?, let last?): select(from: first.number, to: last.number)
-        case (nil, _), (_, nil): deselectAll()
-        }
-    }
-
-    public func deselectAll() { selection = nil }
-
-    func select(from anchor: Int, to focus: Int) { selection = Selection(anchor: anchor, focus: focus) }
-
-    func stepSelection(by offset: Int, extending: Bool) -> ID? {
-        let next = selection.flatMap { selection in row(offset, from: selection.focus).map { row in (row: row, anchor: extending ? selection.anchor : row.number) } }
-        selection = next.map { next in Selection(anchor: next.anchor, focus: next.row.number) } ?? selection
-        return next?.row.id
-    }
-
-    private func row(_ offset: Int, from number: Int) -> Row? {
-        switch offset > 0 {
-        case true:
-            let start = blocks.partitioningIndex { $0.numbers.upperBound > number }
-            return blocks[start...].firstNonNil { $0.matches.first { row in row.number > number } }
-        case false:
-            let end = blocks.partitioningIndex { $0.numbers.lowerBound >= number }
-            return blocks[..<end].reversed().firstNonNil { $0.matches.last { row in row.number < number } }
-        }
-    }
-
-    private func dropEmptySelection() {
-        let selected = selection?.rows ?? 0..<0
-        selection = blocks.contains { block in block.numbers.overlaps(selected) && block.matches.contains { selected.contains($0.number) } } ? selection : nil
-    }
+    func stepSelection(by offset: Int, extending: Bool) -> Int? { transcript.step(by: offset, extending: extending) }
 }

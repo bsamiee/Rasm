@@ -8,7 +8,7 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Context, Effect, Equal, Function, HashMap, HashSet, Layer, Number, Option, PubSub, RcMap, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
+import { Array, Context, Effect, Equal, Function, HashMap, HashSet, Layer, Number, Option, PubSub, Record, Result, Schema, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { TargetState } from '#/target-state';
@@ -23,7 +23,6 @@ const { Current } = TargetState;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeInterruption = Schema.encodeEffect(Schema.toCodecJson(Schema.Struct({ application: Schema.String, container: Schema.optionalKey(InstanceEvent.fields.change.cases.prompting.fields.container), state: Schema.optionalKey(Instance.State) })));
-const isWatched = Schema.is(Instance.Watched);
 const isInterrupting = Instance.State.matchOrElse({ running: ({ status, windows }) => windows.some(Struct.get('prompting')) || status._tag === 'unresponsive', failed: Function.constFalse }, Function.constTrue);
 const isResponding = Instance.State.matchOrElse({ running: ({ status }) => status._tag === 'responding' }, Function.constFalse);
 const hasStatusItem = Instance.State.matchOrElse({ running: ({ statusItems }) => Option.exists(Option.flatMap(Option.fromUndefinedOr(statusItems), Result.getSuccess), Number.isGreaterThan(0)) }, Function.constFalse);
@@ -67,8 +66,9 @@ const followInstances = Effect.gen(function* () {
         ),
         ({ listed, isFirst, bundles, ...listing }, context) => {
             const state = Context.get(context, Current);
+            const issuedBefore = isFirst ? Array.fromIterable(HashMap.keys(state.issued)).filter((instance) => !listed.isRunning(instance)) : [];
             const exitedInstances = isFirst ? HashMap.toEntries(state.bundleByKnownInstance).filter(([instance]) => !listed.isRunning(instance)) : [];
-            const next = state.removeInstances(exitedInstances.map(([instance]) => instance)).updateInstances(listing);
+            const next = state.removeInstances([...exitedInstances.map(([instance]) => instance), ...issuedBefore]).updateInstances(listing);
             const events = exitedInstances.map(([instance, bundle]) => ({ application: Option.match(Record.get(bundles, bundle), { onNone: () => bundle, onSome: Struct.get('name') }), instance, change: { _tag: 'gone' } }));
             return Equal.equals(next, state) ? Option.none() : Option.some({ state: Context.add(context, Current, next), ...(Array.isReadonlyArrayNonEmpty(events) && { notice: { event: events } }) });
         },
@@ -78,39 +78,31 @@ const followInstances = Effect.gen(function* () {
 // --- [WATCHES]
 
 const watchAttached = Effect.gen(function* () {
-    const [client, server, scope, failed, turns] = yield* Effect.all([AutomationClient, Server, Effect.scope, PubSub.unbounded<{ readonly row: Instance; readonly failure: Error }>(), RcMap.make({ lookup: Function.constant(Semaphore.make(1)) })]);
-    const requestInTurn = <A, E>(instance: Id, request: Effect.Effect<A, E>) =>
-        RcMap.get(turns, instance).pipe(
-            Effect.flatMap((turn) => turn.withPermit(request)),
-            Effect.scoped,
-        );
-    const isRunning = (instance: Id) =>
-        client.instances.get.pipe(
-            Effect.map((now) => now.isRunning(instance)),
-            Effect.orElseSucceed(Function.constFalse),
-        );
-    yield* server.deliver(Stream.fromPubSub(failed), ({ row, failure }, context) => (Context.get(context, Current).isAttached(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()));
-    yield* Stream.zipLatestAll(Stream.changes(server.states(Current)), client.instances.changes, client.connections).pipe(
+    const [client, server, scope, failed] = yield* Effect.all([AutomationClient, Server, Effect.scope, PubSub.unbounded<{ readonly row: Instance; readonly failure: Error }>()]);
+    yield* server.deliver(Stream.fromPubSub(failed), ({ row, failure }, context) =>
+        Context.get(context, Current).isAttached(row) && Option.isNone(client.watchId(row.instance)) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } }, key: `${row.instance}/unwatched` } }) : Option.none(),
+    );
+    const demand = Stream.map(Stream.changes(server.states(Current)), (states) => ({ active: HashSet.fromIterable(states.values().flatMap(Struct.get('leased'))), bundles: HashSet.fromIterable(states.values().flatMap(Struct.get('attached'))) }));
+    yield* Stream.zipLatest(Stream.changes(demand), client.instances.changes).pipe(
         Stream.mapAccum(
-            () => HashMap.empty<Id, { readonly connection: number; readonly mode: typeof Instance.ObservationMode.Type }>(),
-            (before, [states, instances, connection]) => {
-                const active = new Set(states.values().flatMap(Struct.get('leased')));
-                const bundles = new Set(states.values().flatMap(Struct.get('attached')));
-                const attached = instances.running.filter(({ instance, url }) => active.has(instance) || bundles.has(url.href)).map((row) => ({ row, watch: { connection, mode: active.has(row.instance) ? ('active' as const) : ('passive' as const) } }));
-                const watches = HashMap.fromIterable(attached.map(({ row, watch }) => [row.instance, watch] as const));
-                const changed = attached.filter(({ row, watch }) => !Option.contains(HashMap.get(before, row.instance), watch));
-                const detached = Array.fromIterable(HashMap.keys(before)).filter((instance) => !HashMap.has(watches, instance) && instances.isRunning(instance));
+            () => ({ requested: HashMap.empty<Id, typeof Instance.ObservationMode.Type>(), listing: Instances.empty }),
+            ({ requested, listing }, [{ active, bundles }, instances]) => {
+                const { running } = instances;
+                const passive = running.filter(({ instance, url }) => !HashSet.has(active, instance) && HashSet.has(bundles, url.href)).map((row) => ({ row, mode: 'passive' as const }));
+                const attached = [...running.filter(({ instance }) => HashSet.has(active, instance)).map((row) => ({ row, mode: 'active' as const })), ...passive];
+                const modes = HashMap.fromIterable(attached.map(({ row, mode }) => [row.instance, mode] as const));
+                const missing = attached.filter(({ row: { instance }, mode }) => !Option.contains(HashMap.get(requested, instance), mode) || (instances !== listing && Option.isNone(client.watchId(instance))));
+                const detached = running.filter(({ instance }) => HashMap.has(requested, instance) && !HashMap.has(modes, instance));
                 const requests = [
-                    ...changed.map(({ row, watch: { mode } }) => [row.instance, client.watch({ instance: row.instance, mode }).pipe(Effect.catch((error) => PubSub.publish(failed, { row, failure: error })))] as const),
-                    ...detached.map((instance) => [instance, client.release({ instance }).pipe(Effect.ignore({ log: 'Warn', message: `${instance}: release failed, observed until exit` }))] as const),
+                    ...missing.map(({ row, mode }) => [row.instance, client.watch({ instance: row.instance, mode }).pipe(Effect.catch((error) => PubSub.publish(failed, { row, failure: error })))] as const),
+                    ...detached.map(({ instance }) => [instance, client.release({ instance }).pipe(Effect.ignore({ log: 'Warn', message: `${instance}: release failed, observed until exit` }))] as const),
                 ];
-                return [watches, requests] as const;
+                return [{ requested: modes, listing: instances }, requests] as const;
             },
         ),
-        Stream.runForEach(([instance, request]) => requestInTurn(instance, request.pipe(Effect.raceFirst(client.awaitExit(instance)), Effect.when(isRunning(instance)), Effect.ignore({ log: 'Warn', message: `${instance}: observation connection ended` }))).pipe(Effect.forkIn(scope, { startImmediately: true }))),
+        Stream.runForEach(([instance, request]) => Effect.asVoid(request).pipe(Effect.raceFirst(client.awaitExit(instance)), Effect.ignore({ log: 'Warn', message: `${instance}: observation connection ended` }), Effect.forkIn(scope, { startImmediately: true }))),
         Effect.forkScoped,
     );
-    return (instance: Id) => requestInTurn(instance, client.watch({ instance, mode: 'active' }));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -120,10 +112,12 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
         const [client, catalog, server, { pressure }] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server, DarwinHost]);
         yield* server.persist(Current, TargetState);
         yield* followInstances;
-        const watchActively = yield* watchAttached;
+        yield* watchAttached;
 
-        const open = (application: Application, watched: typeof Instance.Watched.Type) => Effect.map(Effect.cached(source(application, watched)), (cached) => new ApplicationInterface({ application, watched, source: cached }));
-        const watch = (instance: Id) => Effect.raceFirst(watchActively(instance), Effect.andThen(client.awaitExit(instance), AutomationToolsError.of({ _tag: 'WatchEnded' }, instance)));
+        const open = Effect.fnUntraced(function* (application: Application, instance: Id, opening: number) {
+            const association = yield* Effect.raceFirst(client.watch({ instance, mode: 'active' }), Effect.andThen(client.awaitExit(instance), AutomationToolsError.of({ _tag: 'WatchEnded' }, instance)));
+            return new ApplicationInterface({ application, ...association, opening, source: yield* Effect.cached(source(application, association.watched)) });
+        });
         const beginOpen = Handle.use((handle) =>
             handle.modify(Current, (state) => {
                 const revision = state.opening.revision + 1;
@@ -139,11 +133,11 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
             );
         const interruptionsOf = (name: string, followed: Stream.Stream<Option.Option<Instance>>, isFollowed: (instance: Id, instances: Instances) => boolean) => {
             const prompts = client.events.pipe(
-                Stream.filterMap((event) => (event.change._tag === 'prompting' ? Result.succeed({ instance: event.instance, prompt: Struct.pick(event.change, ['container']) }) : Result.failVoid)),
-                Stream.filterMapEffect(({ instance, prompt }) =>
+                Stream.filterMap(({ event, ...received }) => (event.change._tag === 'prompting' ? Result.succeed({ received: { ...received, event }, instance: event.instance, prompt: Struct.pick(event.change, ['container']) }) : Result.failVoid)),
+                Stream.filterMapEffect(({ received, instance, prompt }) =>
                     Effect.gen(function* () {
                         const listed = yield* Effect.orElseSucceed(client.instances.get, () => Instances.empty);
-                        return isFollowed(instance, listed) ? Result.succeed(yield* interruptionOf(name, listed.get(instance), prompt)) : Result.failVoid;
+                        return client.isLive(received) && isFollowed(instance, listed) ? Result.succeed(yield* interruptionOf(name, listed.get(instance), prompt)) : Result.failVoid;
                     }),
                 ),
             );
@@ -191,10 +185,9 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                     Option.map((selected) => ({ ...selected, row: instances.get(selected.instance) })),
                     Option.filter(({ instance, row }) => Option.match(row, { onNone: () => state.opening.candidate?.instance === instance, onSome: Instance.isRunning })),
                 );
-                const { application, instance, row } = yield* Effect.fromOption(target, () => refuseTarget(state, instances, listed));
+                const { application, instance } = yield* Effect.fromOption(target, () => refuseTarget(state, instances, listed));
                 yield* lease([{ _tag: 'using', instance }]);
-                const watched = yield* Option.match(Option.filter(row, isWatched), { onNone: () => watch(instance), onSome: Effect.succeed });
-                return yield* open(application, watched);
+                return yield* Effect.tap(open(application, instance, state.opening.revision), ({ ensureAttached }) => ensureAttached);
             }),
             currentOption: Effect.gen(function* () {
                 const state = yield* Effect.transposeOption(Option.map(yield* Handle.current, (handle) => handle.get(Current)));
@@ -212,7 +205,7 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 const clear = change((state) => (selected(state) ? state.with({ opening: { revision } }) : state));
                 return yield* Effect.gen(function* () {
                     yield* Effect.filterOrFail(enter, Boolean, () => preempted);
-                    const target = yield* Effect.flatMap(watch(instance), (watched) => open(application, watched));
+                    const target = yield* open(application, instance, revision);
                     yield* Effect.filterOrFail(settle, Boolean, () => preempted);
                     return target;
                 }).pipe(Effect.ensuring(clear));
@@ -225,7 +218,7 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
             hostState: Effect.fnUntraced(function* (instances: readonly Id[], isTroubled: boolean = false) {
                 const [listed, session] = yield* Effect.all([isTroubled || Array.isReadonlyArrayEmpty(instances) ? Effect.succeedNone : Effect.option(client.instances.get), client.session]);
                 const isUnderPressure = isTroubled || Option.exists(listed, (inventory) => instances.some((instance) => Option.exists(inventory.get(instance), ({ state }) => !isResponding(state))));
-                const restricted = Option.filter(session, ({ onConsole, locked, asleep, secureInput }) => !onConsole || locked || asleep || secureInput !== undefined);
+                const restricted = Option.filter(session, ({ onConsole, locked, asleep, secureInput }) => !onConsole || locked === true || asleep || secureInput !== undefined);
                 return { ...(Option.isSome(restricted) && { session: restricted.value }), ...(isUnderPressure && { pressure: yield* AutomationError.toResult(pressure) }) };
             }),
         };

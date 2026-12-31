@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -15,11 +16,15 @@
 #include "graphics/materials/following.hxx"
 #include "graphics/materials/library.hxx"
 #include "graphics/materials/slots.h"
+#include "graphics/materials/stage.h"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/preparation.h"
 #include "region.h"
 #include "steps.hxx"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 
@@ -42,7 +47,7 @@ struct Evaluations {
 
     Evaluations(const Evaluations&) = delete;
 
-    auto plan() const [[clang::lifetimebound]] -> const Field_plan& { return plan_; }
+    auto plan() const [[clang::lifetimebound]] -> const Field_plan& { return program_->following; }
 
     auto open(std::shared_ptr<const Program> stated, std::uint32_t across) -> void;
 
@@ -60,7 +65,7 @@ struct Evaluations {
 
     auto texel_bytes() const -> std::size_t {
         const auto count = [](std::size_t held, const Field_evaluation& stated) static { return held + (stated.reach == field_reach_surface ? 0UZ : stated.results.size()); };
-        return program_->library->layouts.sample * std::ranges::fold_left(plan_.evaluations, 0UZ, count);
+        return program_->library->layouts.sample * std::ranges::fold_left(plan().evaluations, 0UZ, count);
     }
 
     MEANING("Bytes of its guides, and of the planes it measures shares on") auto held_bytes() const -> Held_bytes;
@@ -134,9 +139,7 @@ private:
 
     Recorder& recorder_;
     const Domain& domain_;
-    Field_plan plan_{};
     std::shared_ptr<const Program> program_{};
-    std::vector<field_node> nodes_{};
     std::vector<Evaluation> evaluations_{};
     std::vector<Stage> stages_{};
     std::vector<Guide> guides_{};

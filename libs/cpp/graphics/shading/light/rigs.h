@@ -379,8 +379,8 @@ shading_light_rig_lamp_at(const shading_light_rig* rig, const shading_light_dayl
 
 [[gnu::nothrow]]
 MEANING("A rig as renderers read it, its light over what a white card shows as 1. It stands by the directions to the right, up and toward the camera, each as long as the radius of the "
-        "subject, and the middle of the subject, the rows of the view_to_world of a camera. Lamps and their spectra take room for those of the rig and shading_light_rig_added_lamps more")
-shading_light_rig_placed
+        "subject, and the middle of the subject, the rows of the view_to_world of a camera. Lamps and their spectra take room for those of the rig and shading_light_rig_added_lamps more, "
+        "a number uint32_t holds, and cards for those of the rig") shading_light_rig_placed
 shading_rig_place(const shading_light_rig* rig, const shading_light_daylight* days, packed_float4x4 stand, shading_light* lamps, shading_lamp* emitters, shading_light_mask* _Nullable cards);
 
 #pragma clang assume_nonnull end

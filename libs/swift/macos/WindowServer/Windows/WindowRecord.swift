@@ -4,6 +4,7 @@ internal import AppKit
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 public import Desktop
+internal import Encoding
 internal import Foundation
 public import IdentifiedCollections
 internal import MacOSSPI
@@ -19,21 +20,23 @@ public enum WindowSelection: Equatable, Sendable {
     case above(CGWindowID, includingReference: Bool = false)
     case below(CGWindowID, includingReference: Bool = false)
 
+    fileprivate var isEmpty: Bool {
+        switch self {
+        case .ids(let ids): ids.allSatisfy { $0 == kCGNullWindowID }
+        case .all, .onscreen, .above, .below: false
+        }
+    }
+
     fileprivate func quartz(excludingDesktopElements: Bool = false) -> (CGWindowListOption, CGWindowID)? {
         let selection: (options: CGWindowListOption, reference: CGWindowID)? =
             switch self {
             case .all: (.optionAll, kCGNullWindowID)
             case .onscreen: (.optionOnScreenOnly, kCGNullWindowID)
-            case .above(let reference, false): (.optionOnScreenAboveWindow, reference)
-            case .above(let reference, true): ([.optionOnScreenAboveWindow, .optionIncludingWindow], reference)
-            case .below(let reference, false): (.optionOnScreenBelowWindow, reference)
-            case .below(let reference, true): ([.optionOnScreenBelowWindow, .optionIncludingWindow], reference)
+            case .above(let reference, let isIncluded): (isIncluded ? [.optionOnScreenAboveWindow, .optionIncludingWindow] : .optionOnScreenAboveWindow, reference)
+            case .below(let reference, let isIncluded): (isIncluded ? [.optionOnScreenBelowWindow, .optionIncludingWindow] : .optionOnScreenBelowWindow, reference)
             case .ids: nil
             }
-        return switch (selection, excludingDesktopElements) {
-        case (let selected?, true): (selected.options.union(.excludeDesktopElements), selected.reference)
-        default: selection
-        }
+        return selection.map { options, reference in (excludingDesktopElements ? options.union(.excludeDesktopElements) : options, reference) }
     }
 }
 
@@ -73,6 +76,20 @@ public struct WindowHit: Hashable, Sendable {
     public let id: CGWindowID
     public let ownerConnection: Int32
     public let localPoint: CGPoint
+}
+
+struct WindowOwner: Hashable, Sendable {
+    let pid: pid_t
+    let connection: Int32
+    let process: ProcessInstance?
+
+    init(pid: pid_t, connection: Int32, process: ProcessInstance?) { (self.pid, self.connection, self.process) = (pid, connection, process) }
+
+    init(_ window: WindowRecord, process: ProcessInstance?) { self.init(pid: window.ownerPID, connection: window.ownerConnection, process: process) }
+
+    func agrees(with other: Self) -> Bool {
+        pid == other.pid && (connection == other.connection || [connection, other.connection].contains(0)) && (process == other.process || [process, other.process].contains(nil))
+    }
 }
 
 @MemberwiseInit(.public) public struct WindowRecord: Hashable, Sendable, Identifiable {
@@ -121,12 +138,7 @@ public struct WindowHit: Hashable, Sendable {
     @Init(.ignore) var hasPrivateMetadata: Bool = true
     @Init(.ignore) package private(set) var hasParentInformation: Bool = true
 
-    private var observedTags: WindowTags? {
-        switch hasPrivateMetadata {
-        case true: tags
-        case false: nil
-        }
-    }
+    private var observedTags: WindowTags? { hasPrivateMetadata ? tags : nil }
 
     public var isMinimized: Bool? { observedTags.map { $0.contains(.minimized) } }
 
@@ -141,15 +153,17 @@ public struct WindowHit: Hashable, Sendable {
     package func sameOwner(as current: Self) -> Bool { id == current.id && current.isOwned(by: ownerPID, connection: ownerConnection) }
 
     func isOwned(by pid: pid_t, connection: Int32) -> Bool { ownerPID == pid && (connection == 0 || ownerConnection == connection) }
+
+    fileprivate func receives(_ hit: WindowHit) -> Bool { id == hit.id && hit.ownerConnection != 0 && hit.ownerConnection == ownerConnection && acceptsPointerInput }
 }
 
 extension WindowRecord {
     public init(quartz window: [String: Any], reading fields: Fields = .all) throws(WindowServerError) {
         let bounds = (window[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
         self.init(
-            id: try Self.required(kCGWindowNumber, window[kCGWindowNumber as String] as? CGWindowID) { $0 != kCGNullWindowID },
+            id: try Self.required(kCGWindowNumber, Self.number(window[kCGWindowNumber as String])) { $0 != kCGNullWindowID },
             ownerPID: try Self.required(kCGWindowOwnerPID, window[kCGWindowOwnerPID as String] as? pid_t) { $0 > 0 },
-            bounds: try Self.required(kCGWindowBounds, bounds) { !$0.isNull && !$0.isInfinite && $0.origin.isFinite && $0.size.isFinite },
+            bounds: try Self.required(kCGWindowBounds, bounds, \.isMeasured),
             level: try Self.required(kCGWindowLayer, window[kCGWindowLayer as String] as? Int32), title: fields.read(.title, window[kCGWindowName as String] as? String),
             alpha: try Self.required(kCGWindowAlpha, window[kCGWindowAlpha as String] as? Float, (0...1).contains), isOrderedIn: window[kCGWindowIsOnscreen as String] as? Bool == true)
         hasPrivateMetadata = false
@@ -157,11 +171,10 @@ extension WindowRecord {
         metadata = fields.read(.metadata, Metadata(window))
     }
 
+    private static func number(_ value: Any?) -> CGWindowID? { value as? CGWindowID ?? (value as? Int32).map(CGWindowID.init(bitPattern:)) }
+
     private static func required<Value>(_ key: CFString, _ value: Value?, _ accepts: (Value) -> Bool = { _ in true }) throws(WindowServerError) -> Value {
-        switch value {
-        case let value? where accepts(value): value
-        case .some, nil: throw .invalidValue(.text(key as String))
-        }
+        try WindowServerError.require(value.flatMap { accepts($0) ? $0 : nil }, or: .invalidValue(.text(key as String)))
     }
 
     fileprivate init?(_ window: SLSWindowIterator, id: CGWindowID, reading fields: Fields, on connection: Int32) {
@@ -169,7 +182,7 @@ extension WindowRecord {
         let bounds = SLSWindowIteratorGetBounds?(window) ?? .null
         let opacity = SLSWindowIteratorGetAlpha?(window) ?? Self.alpha(of: id, on: connection)
         switch (pid, bounds, opacity) {
-        case (1..., let bounds, let alpha?) where !bounds.isNull && !bounds.isInfinite && alpha.isFinite: self.init(id: id, ownerPID: pid, bounds: bounds, alpha: alpha)
+        case (1..., let bounds, let alpha?) where bounds.isMeasured && alpha.isFinite: self.init(id: id, ownerPID: pid, bounds: bounds, alpha: alpha)
         default: return nil
         }
         let radii = fields.read(.cornerRadii, unsafe SLSWindowIteratorGetResolvedCornerRadii?(window)?.takeRetainedValue() as? [NSNumber])?.map(\.doubleValue)
@@ -185,48 +198,33 @@ extension WindowRecord {
         title = fields.read(.title, unsafe SLSWindowIteratorCopyTitle?(window)?.takeRetainedValue() as String?)
         isOrderedIn = (SLSWindowIteratorGetAttributes?(window) ?? 0) & (1 << 1) != 0
         tags = WindowTags(rawValue: SLSWindowIteratorGetTags?(window) ?? 0)
-        cornerRadii =
-            switch radii {
-            case let values? where values.count == 4: BezelRadii(topLeading: values[0], topTrailing: values[1], bottomLeading: values[3], bottomTrailing: values[2])
-            default: nil
-            }
+        cornerRadii = radii.flatMap { radii in
+            radii.count == 4 ? BezelRadii(topLeading: radii[0], topTrailing: radii[1], bottomLeading: radii[3], bottomTrailing: radii[2]) : nil
+        }
         spaceIDs = fields.read(.spaces, ServerTransport.spaceRecords(unsafe SLSWindowIteratorCopySpaces?(window)?.takeRetainedValue())?.map(\.id))
     }
 
     private static func alpha(of id: CGWindowID, on connection: Int32) -> Float? {
         var alpha: Float = 0
-        return switch unsafe SLSGetWindowAlpha?(connection, id, &alpha) {
-        case .success?: alpha
-        default: nil
-        }
+        return unsafe SLSGetWindowAlpha?(connection, id, &alpha) == .success ? alpha : nil
     }
 
     static func owner(of id: CGWindowID, on connection: Int32) -> Int32 {
         var owner: Int32 = 0
-        return switch unsafe SLSGetWindowOwner?(connection, id, &owner) {
-        case .success?: owner
-        default: 0
-        }
+        return unsafe SLSGetWindowOwner?(connection, id, &owner) == .success ? owner : 0
     }
 
-    fileprivate func supplementing(_ description: Self?) -> Self {
-        switch description {
-        case let descriptor? where descriptor.ownerPID == ownerPID:
-            var record = self
-            record.metadata = descriptor.metadata
-            record.title = title ?? descriptor.title
-            return record
-        case .some, nil: return self
-        }
+    fileprivate func supplementing(_ description: Self?, requiresTitle: Bool) -> Self {
+        let descriptor = description?.ownerPID == ownerPID ? description : nil
+        var record = self
+        record.metadata = descriptor?.metadata
+        record.title = requiresTitle ? descriptor?.title : title
+        return record
     }
 }
 
 @MemberwiseInit(.public) public struct WindowFilterPolicy: Codable, Equatable, Sendable {
     public static let standard = Self()
-
-    public static let strict = Self(
-        allowedLevels: CGWindowLevelForKey(.normalWindow)...CGWindowLevelForKey(.mainMenuWindow) - 1, excludedProcessNames: ["PIPAgent", "NotificationCenter", "notificationcenterui"],
-        anyOfTags: [.document, .floating], excludeChildren: true)
 
     public var minSize: CGSize = CGSize(width: 48, height: 48)
     public var allowedLevels: ClosedRange<Int32> = 0...0
@@ -250,24 +248,20 @@ extension WindowRecord {
 // --- [QUERIES]
 
 extension OptionSet where Element == Self {
-    func read<Value>(_ field: Self, _ value: @autoclosure () -> Value?) -> Value? {
-        switch contains(field) {
-        case true: value()
-        case false: nil
-        }
+    func read<Value>(_ field: Self, _ value: @autoclosure () -> Value?) -> Value? { contains(field) ? value() : nil }
+}
+
+extension CGRect { fileprivate var isMeasured: Bool { !isNull && !isInfinite && origin.isFinite && size.isFinite } }
+
+extension Sequence where Element == WindowRecord {
+    func ownerProcesses(using transport: ServerTransport) -> [pid_t: Result<ProcessInstance, WindowServerError>] {
+        Set(map(\.ownerPID)).keyed(by: \.self).mapValues { pid in Result { () throws(WindowServerError) in try transport.processInstance(pid) } }
     }
 }
 
-extension Sequence where Element == WindowRecord { var ownerProcesses: [pid_t: ProcessInstance] { Set(map(\.ownerPID)).keyed(by: \.self).compactMapValues { try? ProcessInstance(of: $0) } } }
-
 extension ServerConnection {
-    public static var stackedWindowIDs: [CGWindowID] { ServerTransport.windowIDs(.onscreen) ?? [] }
-
     public static func windowIDs(_ selection: WindowSelection = .all, excludingDesktopElements: Bool = false) throws(WindowServerError) -> [CGWindowID] {
-        switch ServerTransport.windowIDs(selection, excludingDesktopElements: excludingDesktopElements) {
-        case let ids?: ids
-        case nil: throw .unanswered
-        }
+        try WindowServerError.require(ServerTransport.windowIDs(selection, excludingDesktopElements: excludingDesktopElements), or: .unanswered)
     }
 
     public func windows(
@@ -275,32 +269,20 @@ extension ServerConnection {
         reading fields: WindowRecord.Fields = .standard
     ) throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> {
         let wanted = spaceID.map { _ in fields.union(.spaces) } ?? fields
-        let records = try withQueryConnection { queryID throws(WindowServerError) -> [WindowRecord] in
-            let result: [WindowRecord]? =
-                switch selection {
-                case .ids(let ids) where ids.allSatisfy({ $0 == kCGNullWindowID }): []
-                default: transport.windows(queryID, selection, excludingDesktopElements, wanted)
-                }
-            return switch result {
-            case nil: throw .unanswered
-            case let windows?:
-                wanted.read(
-                    .spaces,
-                    windows.map { window in
-                        var window = window
-                        window.spaceIDs = window.spaceIDs ?? transport.windowSpaces(queryID, window.id, SpaceScope.all.rawValue)
-                        return window
-                    }) ?? windows
+        let listed = try withQueryConnection { queryID throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> in
+            let answer = selection.isEmpty ? [] : transport.windows(queryID, selection, excludingDesktopElements, wanted)
+            var records = IdentifiedArray(try WindowServerError.require(answer, or: .unanswered)) { first, _ in first }
+            let unplaced: [CGWindowID] = wanted.contains(.spaces) ? records.filter { record in record.spaceIDs == nil }.map(\.id) : []
+            unplaced.forEach { id in
+                let spaces = transport.windowSpaces(queryID, id, .all)
+                records[id: id]?.spaceIDs = spaces
             }
+            return records
         }
-        let listed = IdentifiedArray(records) { first, _ in first }
         let present = spaceID.map { space in listed.filter { record in record.spaceIDs?.contains(space) == true } } ?? listed
-        return policy.map { policy -> IdentifiedArrayOf<WindowRecord> in
-            let names: [pid_t: String] =
-                switch policy.excludedProcessNames {
-                case []: [:]
-                default: Dictionary(uniqueKeysWithValues: Set(present.map(\.ownerPID)).compactMap { pid in processDisplayName(of: pid).map { (pid, $0) } })
-                }
+        return policy.map { policy in
+            let owners = policy.excludedProcessNames.isEmpty ? [] : Set(present.map(\.ownerPID))
+            let names = Dictionary(uniqueKeysWithValues: owners.compactMap { pid in processDisplayName(of: pid).map { (pid, $0) } })
             return present.filter { record in policy.matches(record, processName: names[record.ownerPID]) }
         } ?? present
     }
@@ -308,161 +290,141 @@ extension ServerConnection {
     public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .standard) throws(WindowServerError) -> WindowRecord? { try windows(.ids([id]), reading: fields)[id: id] }
 
     public func placements(of windows: [CGWindowID]) throws(WindowServerError) -> [CGWindowID: CGRect] {
-        let ids = windows.filter { $0 != kCGNullWindowID }
+        let ids = Array(windows.lazy.filter { $0 != kCGNullWindowID }.uniqued())
         return try withQueryConnection { connection throws(WindowServerError) in
-            switch transport.placements(ids, connection) {
-            case let frames?: frames
-            case nil:
-                switch transport.windows(connection, .ids(ids), false, []) {
-                case let records?: Dictionary(records.map { ($0.id, $0.bounds) }, uniquingKeysWith: { first, _ in first })
-                case nil: throw .unanswered
-                }
-            }
+            let frames =
+                ids.isEmpty
+                ? [:]
+                : transport.placements(ids, connection)
+                    ?? transport.windows(connection, .ids(ids), false, []).map { records in Dictionary(records.map { ($0.id, $0.bounds) }) { first, _ in first } }
+            return try WindowServerError.require(frames, or: .unanswered)
         }
     }
 
-    public func setAlpha(_ alpha: Float, for window: WindowRecord, synchronous: Bool = false) throws(WindowServerError) {
-        switch alpha {
-        case 0...1: try performTransaction([.alpha(currentWindow(matching: window).id, alpha)], synchronous: synchronous)
-        default: throw .invalidValue(.number(Double(alpha)))
-        }
+    // --- [HIT_TESTING]
+
+    public func window(at point: CGPoint, reading fields: WindowRecord.Fields = []) throws(WindowServerError) -> WindowRecord? {
+        let struck = try withQueryConnection { queryID throws(WindowServerError) in try transport.windowAt(point, queryID) }
+        return try struck.flatMap { hit throws(WindowServerError) in try window(id: hit.id, reading: fields).flatMap { record in record.receives(hit) ? record : nil } }
     }
 
-    public func window(at point: CGPoint) throws(WindowServerError) -> WindowRecord? {
-        let hit = hit(at: point)
-        let record = try hit.flatMap { result throws(WindowServerError) in try window(id: result.id) }
-        return switch (hit, record) {
-        case (let hit?, let record?) where hit.ownerConnection == 0 || hit.ownerConnection == record.ownerConnection: record
-        case (.some, _): nil
-        case (nil, _): try windows(.onscreen, reading: []).first { record in record.bounds.contains(point) && record.acceptsPointerInput }
-        }
+    public func window(at point: CGPoint, below id: CGWindowID, reading fields: WindowRecord.Fields = []) throws(WindowServerError) -> WindowRecord? {
+        try windows(id == kCGNullWindowID ? .onscreen : .below(id), reading: fields).first { record in record.bounds.contains(point) && record.acceptsPointerInput }
     }
+
+    public func hit(at point: CGPoint) -> WindowHit? { try? withQueryConnection { queryID throws(WindowServerError) in try transport.windowAt(point, queryID) } }
 
     @MainActor public static func appKitWindowNumber(at point: CGPoint, belowWindowNumber number: Int = 0) -> Int? {
         let hit = NSWindow.windowNumber(at: point.applying(.quartzToAppKit), belowWindowWithWindowNumber: number)
         return hit > 0 ? hit : nil
     }
-
-    @MainActor public func window(at point: CGPoint, below id: CGWindowID) throws(WindowServerError) -> WindowRecord? {
-        try windows(id == kCGNullWindowID ? .onscreen : .below(id)).first { record in record.bounds.contains(point) && record.acceptsPointerInput }
-    }
-
-    public func hit(at point: CGPoint) -> WindowHit? { try? withQueryConnection { queryID in transport.windowAt(point, queryID) } }
 }
 
 // --- [NATIVE_ENUMERATION]
 
 extension ServerTransport {
     static func windows(_ selection: WindowSelection, excludingDesktopElements: Bool, reading fields: WindowRecord.Fields, on connectionID: Int32) -> [WindowRecord]? {
-        let listed: [CGWindowID]? =
-            switch selection {
-            case .ids(let ids) where !excludingDesktopElements: Array(ids.filter { $0 != kCGNullWindowID }.uniqued())
-            default: windowIDs(selection, excludingDesktopElements: excludingDesktopElements)
-            }
-        switch (selection, excludingDesktopElements, listed) {
-        case (.all, false, _):
-            switch nativeWindows(reading: fields, on: connectionID) {
-            case let primary?:
-                let listed = listed ?? []
-                let observed = Set(primary.map(\.id))
-                let missing = listed.filter { !observed.contains($0) }
-                let added = nativeWindows(missing, reading: fields, on: connectionID) ?? []
-                return records(Array((listed + primary.map(\.id)).uniqued()), from: primary + added, reading: fields)
-            case nil: return publicWindows(.all, reading: fields)
-            }
-        case (_, _, let ids?): return records(ids, from: nativeWindows(ids, reading: fields, on: connectionID), reading: fields)
-        case (_, _, nil): return nil
+        switch selection {
+        case .all where !excludingDesktopElements:
+            nativeWindows(reading: fields, on: connectionID).flatMap { primary in
+                let ids = Array(((windowIDs(.all) ?? []) + primary.map(\.id)).uniqued())
+                let missing = Set(ids).subtracting(primary.lazy.map(\.id))
+                return records(ids, from: primary + (nativeWindows(Array(missing), reading: fields, on: connectionID) ?? []), reading: fields)
+            } ?? publicWindows(.all, reading: fields)
+        case .ids(let ids) where !excludingDesktopElements:
+            records(Array(ids.lazy.filter { $0 != kCGNullWindowID }.uniqued()), reading: fields, on: connectionID)
+        default: windowIDs(selection, excludingDesktopElements: excludingDesktopElements).flatMap { ids in records(ids, reading: fields, on: connectionID) }
         }
     }
 
-    private static func records(_ ids: [CGWindowID], from native: [WindowRecord]?, reading fields: WindowRecord.Fields) -> [WindowRecord]? {
-        let observed = Dictionary((native ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    private static func records(_ ids: [CGWindowID], reading fields: WindowRecord.Fields, on connectionID: Int32) -> [WindowRecord]? {
+        records(ids, from: nativeWindows(ids, reading: fields, on: connectionID) ?? [], reading: fields)
+    }
+
+    private static func records(_ ids: [CGWindowID], from native: [WindowRecord], reading fields: WindowRecord.Fields) -> [WindowRecord]? {
+        let observed = native.keyed(by: \.id) { _, first, _ in first }
         let requiresTitle = fields.contains(.title) && (unsafe SLSWindowIteratorCopyTitle == nil)
-        let unresolved = ids.filter { fields.contains(.metadata) || requiresTitle || observed[$0] == nil }
-        let copied = publicWindows(.ids(unresolved), reading: fields)
-        switch copied {
-        case nil where observed.isEmpty: return nil
-        default:
-            let descriptions = (copied ?? []).keyed(by: \.id) { _, first, _ in first }
-            return ids.compactMap { id in observed[id]?.supplementing(descriptions[id]) ?? descriptions[id] }
-        }
+        let copied = publicWindows(.ids(fields.contains(.metadata) || requiresTitle ? ids : ids.filter { observed[$0] == nil }), reading: fields)
+        let descriptions = (copied ?? []).keyed(by: \.id) { _, first, _ in first }
+        let records = ids.compactMap { id in observed[id]?.supplementing(descriptions[id], requiresTitle: requiresTitle) ?? descriptions[id] }
+        return copied == nil && observed.isEmpty ? nil : records
     }
 
     private static func nativeWindows(_ ids: [CGWindowID]? = nil, reading fields: WindowRecord.Fields, on connectionID: Int32) -> [WindowRecord]? {
+        let options: UInt64 = (fields.read(.title, 1) ?? 0) | (fields.read(.spaces, 1 << 2) ?? 0)
         let available = SLSWindowIteratorGetPID != nil && SLSWindowIteratorGetBounds != nil && SLSWindowIteratorGetLevel != nil && SLSWindowIteratorGetAttributes != nil
-        return available ? query(ids, on: connectionID, options: fields.read(.spaces, 1 << 2) ?? 0) { window, id in WindowRecord(window, id: id, reading: fields, on: connectionID) } : nil
+        return available ? query(ids, on: connectionID, options: options) { window, id in WindowRecord(window, id: id, reading: fields, on: connectionID) } : nil
     }
 
     static func placements(of ids: [CGWindowID], on connection: Int32) -> [CGWindowID: CGRect]? {
-        SLSWindowIteratorGetBounds.flatMap { bounds in query(ids, on: connection) { window, id in (id, bounds(window)) }.map { Dictionary($0, uniquingKeysWith: { first, _ in first }) } }
+        SLSWindowIteratorGetBounds.flatMap { bounds in query(ids, on: connection) { window, id in (id, bounds(window)) }.map { Dictionary($0) { first, _ in first } } }
     }
 
     private static func query<Value>(_ ids: [CGWindowID]?, on connectionID: Int32, options: UInt64 = 0, reading read: (SLSWindowIterator, CGWindowID) -> Value?) -> [Value]? {
         switch (ids, SLSWindowIteratorAdvance, SLSWindowIteratorGetWindowID) {
-        case (let selection?, _, _) where selection.isEmpty: return []
+        case ([]?, _, _): []
         case (_, let advance?, let identify?):
-            let result = unsafe SLSWindowQueryWindows?(connectionID, (ids ?? []) as CFArray, options)?.takeRetainedValue()
-            let iterator = result.flatMap { unsafe SLSWindowQueryResultCopyWindows?($0)?.takeRetainedValue() }
-            return iterator.map { window in
-                sequence(state: window) { current -> CGWindowID? in
-                    switch advance(current) {
-                    case true: identify(current)
-                    case false: nil
-                    }
-                }.compactMap { id in
-                    switch id {
-                    case kCGNullWindowID: nil
-                    default: read(window, id)
-                    }
+            (unsafe SLSWindowQueryWindows?(connectionID, (ids ?? []) as CFArray, options)?.takeRetainedValue())
+                .flatMap { result in unsafe SLSWindowQueryResultCopyWindows?(result)?.takeRetainedValue() }
+                .map { window in
+                    sequence(state: window) { current in advance(current) ? identify(current) : nil }.filter { $0 != kCGNullWindowID }.compactMap { id in read(window, id) }
                 }
-            }
-        default: return nil
+        default: nil
         }
     }
 
     static func windowIDs(_ selection: WindowSelection, excludingDesktopElements: Bool = false) -> [CGWindowID]? {
         switch selection {
-        case .ids(let ids) where ids.allSatisfy({ $0 == kCGNullWindowID }): []
         case .ids(let ids):
-            windowIDs(.all, excludingDesktopElements: excludingDesktopElements).map { listed in
-                let included = Set(listed)
-                return Array(ids.filter(included.contains).uniqued())
-            }
+            selection.isEmpty ? [] : windowIDs(.all, excludingDesktopElements: excludingDesktopElements).map { listed in Array(ids.filter(Set(listed).contains).uniqued()) }
         default:
             selection.quartz(excludingDesktopElements: excludingDesktopElements).flatMap { options, reference in cg_window_list_create(options, reference) }.map { list in
-                (0..<CFArrayGetCount(list)).map { index in unsafe CGWindowID(truncatingIfNeeded: UInt(bitPattern: CFArrayGetValueAtIndex(list, index))) }
+                (0..<CFArrayGetCount(list)).compactMap { index in unsafe CGWindowID(exactly: UInt(bitPattern: CFArrayGetValueAtIndex(list, index))) }
             }
         }
     }
 
     static func publicWindows(_ selection: WindowSelection, reading fields: WindowRecord.Fields = []) -> [WindowRecord]? {
-        let descriptions: CFArray?
-        switch selection {
-        case .ids(let ids):
-            switch ids.filter({ $0 != kCGNullWindowID }) {
-            case []: return []
-            case let valid:
-                var pointers = unsafe valid.map { id in unsafe UnsafeRawPointer(bitPattern: Int(id)) }
-                descriptions = pointers.withUnsafeMutableBufferPointer { buffer in unsafe CFArrayCreate(nil, buffer.baseAddress, buffer.count, nil).flatMap(CGWindowListCreateDescriptionFromArray) }
+        let rows: CFArray? =
+            switch selection {
+            case .ids where selection.isEmpty: [] as CFArray
+            case .ids(let ids): descriptions(of: ids.filter { $0 != kCGNullWindowID })
+            default: selection.quartz().flatMap { options, reference in CGWindowListCopyWindowInfo(options, reference) }
             }
-        default: descriptions = selection.quartz().flatMap { options, reference in CGWindowListCopyWindowInfo(options, reference) }
-        }
-        return (descriptions as? [[String: Any]]).flatMap { rows in
+        return (rows as? [[String: Any]]).flatMap { rows in
             let records = rows.compactMap { try? WindowRecord(quartz: $0, reading: fields) }
             return records.isEmpty && !rows.isEmpty ? nil : records
         }
     }
 
-    static func window(at point: CGPoint, on connectionID: Int32) -> WindowHit? {
-        unsafe hit { local, window, owner in unsafe SLSFindWindowByGeometry?(connectionID, 0, 1, 0, [point], local, window, owner) }
-            ?? hit { local, window, owner in unsafe SLSFindWindowAndOwner?(connectionID, 0, 1, 0, [point], local, window, owner) }
+    private static func descriptions(of ids: [CGWindowID]) -> CFArray? {
+        var pointers = unsafe ids.map { id in unsafe UnsafeRawPointer(bitPattern: UInt(id)) }
+        return pointers.withUnsafeMutableBufferPointer { buffer in unsafe CFArrayCreate(nil, buffer.baseAddress, buffer.count, nil).flatMap(CGWindowListCreateDescriptionFromArray) }
     }
 
-    @unsafe private static func hit(_ find: (UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<CGWindowID>, UnsafeMutablePointer<Int32>) -> CGError?) -> WindowHit? {
+    // --- [HIT_TESTING]
+
+    static func window(at point: CGPoint, on connectionID: Int32) throws(WindowServerError) -> WindowHit? {
+        let struck = unsafe hit { local, window, owner in unsafe SLSFindWindowByGeometry?(connectionID, 0, 1, 0, [point], local, window, owner) }
+        func owned() -> Result<WindowHit?, WindowServerError> { unsafe hit { local, window, owner in unsafe SLSFindWindowAndOwner?(connectionID, 0, 1, 0, [point], local, window, owner) } }
+        return switch struck {
+        case .success(let window?): window
+        case .success(nil): try? owned().get()
+        case .failure(let unanswered):
+            switch owned() {
+            case .failure(let next) where next == WindowServerError(CGError.notImplemented): throw unanswered
+            case let answer: try answer.get()
+            }
+        }
+    }
+
+    @unsafe private static func hit(
+        _ find: (UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<CGWindowID>, UnsafeMutablePointer<Int32>) -> CGError?
+    ) -> Result<WindowHit?, WindowServerError> {
         var (local, window, owner) = (CGPoint.zero, kCGNullWindowID, Int32.zero)
-        return switch unsafe find(&local, &window, &owner) {
-        case .success? where window != kCGNullWindowID: WindowHit(id: window, ownerConnection: owner, localPoint: local)
-        default: nil
+        return switch unsafe find(&local, &window, &owner) ?? .notImplemented {
+        case .success: .success(window == kCGNullWindowID ? nil : WindowHit(id: window, ownerConnection: owner, localPoint: local))
+        case let status: .failure(WindowServerError(status))
         }
     }
 }

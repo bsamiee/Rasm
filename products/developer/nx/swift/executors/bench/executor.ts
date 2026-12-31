@@ -130,7 +130,7 @@ const benchExecutor = benchmarkExecutor(
             const argv = ['swift', 'package', ...(traits.length === 0 ? [] : ['--traits', traits.join(',')]), '--disable-sandbox', ...side.build(traits), 'benchmark', ...flags, ...exportArguments, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
             const echo = (line: string, from: 'stdout' | 'stderr') => (from === 'stdout' ? Console.log(line) : Console.error(line));
             const result = yield* runDeveloperTool(argv, { cwd: side.cwd, env: { ...side.environment, BENCHMARK_MODE: benchmarkMode }, stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
-            const refusals = result.lines.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
+            const refusals = [...result.lines, ...String.linesIterator(result.stderr)].flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
             yield* refusals.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${phase} benchmark run refused by its host`, findings: refusals }, project.name);
             return yield* result.hasExitCode(0) ? Effect.succeed(result.lines) : result.toError();
         });

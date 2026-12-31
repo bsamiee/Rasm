@@ -1,5 +1,9 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -53,6 +57,17 @@ template <std::ranges::input_range Rows, typename Check>
 auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusal> {
     return data::outcomes::each(
         std::views::zip(std::views::iota(1U), std::forward<Rows>(rows)), [&check](const auto& numbered) { return std::invoke(check, std::get<1>(numbered), std::get<0>(numbered)); });
+}
+
+inline auto finite(Control_name control, std::span<const float> values, std::size_t width) -> std::expected<void, scheduling_refusal> {
+    const auto wrong = std::ranges::find_if_not(values, [](float value) static { return std::isfinite(value); });
+    const auto row = width != 0U ? static_cast<std::uint32_t>(static_cast<std::size_t>(wrong - values.begin()) / width) + 1U : 0U;
+    return wrong == values.end() ? std::expected<void, scheduling_refusal>{} : within(control, *wrong, -greatest_finite, greatest_finite, row);
+}
+
+template <typename Record>
+auto finite(Control_name control, const Record& record) -> std::expected<void, scheduling_refusal> {
+    return finite(control, std::bit_cast<std::array<float, sizeof(Record) / sizeof(float)>>(record), 0U);
 }
 
 // --- [STATED_IN_HEADERS]

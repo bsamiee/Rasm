@@ -3,6 +3,7 @@ internal import AppKit
 private import CasePathsCore
 internal import Desktop
 public import Foundation
+internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -141,7 +142,7 @@ struct DrawerScrollHandoff: Equatable, Sendable {
 
     func evaluateWheel(sample: WheelSample, sequence: WheelSequence<CGFloat>, outwardOffset: CGFloat, sign: CGFloat) -> (sequence: WheelSequence<CGFloat>, step: WheelStep, consumed: Bool)? {
         let delta = sample.delta * sign
-        let next = sequence.receiving(sample, position: outwardOffset, advance: { (sample.startsSequence ? 0 : $0) + delta }, finalize: { $0 })
+        let next = sequence.declines(sample) ? nil : sequence.receiving(sample, position: outwardOffset, advance: { (sample.startsSequence ? 0 : $0) + delta }, finalize: { $0 })
         return next.map { transition in
             let cancelled = sample.phase.contains(.cancelled)
             let tracking = !cancelled && transition.sequence.isDirect
@@ -207,6 +208,13 @@ public struct Drawer<Content: View>: View {
         var isInteractive: Bool { canResize || canDismiss }
     }
 
+    private struct PullContext: Equatable {
+        let axis: AxisProjection?
+        let selection: Extent
+        let detents: [Extent]
+        let allowsScrollHandoff: Bool
+    }
+
     @Environment(\.overlayPresentation) private var presentation
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var direction
@@ -269,32 +277,22 @@ public struct Drawer<Content: View>: View {
         } action: { progress in
             presentation?.backdropOpacity = progress
             onDimmingChange?(progress)
-        }.onChange(of: controls.isInteractive ? axis : nil) {
-            switch interaction {
-            case .pointer, .wheel: interaction = .idle
-            case .idle, .dismissing: break
+        }.onChange(of: PullContext(axis: controls.isInteractive ? axis : nil, selection: selection, detents: detents, allowsScrollHandoff: allowsScrollHandoff)) {
+            interaction = interaction.isTracking ? .idle : interaction
+        }.onChange(of: presentation?.phase) { previous, current in interaction = previous?.confirmingClose != nil && current?.isLive == true && !interaction.isTracking ? .idle : interaction }
+            .onDisappear {
+                interaction = .idle
+                presentation?.backdropOpacity = presentation?.phase.isLive == true ? 1 : presentation?.backdropOpacity ?? 1
+            }.transaction { transaction in transaction.tracksVelocity = interaction.isTracking }.transaction(value: extent) { transaction in
+                let inherited = transaction.animation
+                let animation: Animation? =
+                    switch interaction {
+                    case .pointer, .wheel: nil
+                    case .dismissing(_, let velocity) where isDeparting: springAnimation(initialVelocity: velocity)
+                    case .idle, .dismissing: inherited ?? springAnimation()
+                    }
+                transaction.animation = transaction.disablesAnimations ? inherited : theme.motion.animation(.custom(animation), policy: motionPolicy)
             }
-        }.onChange(of: presentation?.phase) { previous, current in
-            switch (previous, current, interaction) {
-            case (.confirmingClose, .presented, .dismissing), (.confirmingClose, .presenting, .dismissing): interaction = .idle
-            default: break
-            }
-        }.onDisappear {
-            interaction = .idle
-            switch presentation?.phase {
-            case .presenting, .presented, .confirmingClose: presentation?.backdropOpacity = 1
-            case .queued, .dismissing, .finished, nil: break
-            }
-        }.transaction { transaction in transaction.tracksVelocity = interaction.isTracking }.transaction(value: extent) { transaction in
-            let inherited = transaction.animation
-            let animation: Animation? =
-                switch interaction {
-                case .pointer, .wheel: nil
-                case .dismissing(_, let velocity) where isDeparting: springAnimation(initialVelocity: velocity)
-                case .idle, .dismissing: inherited ?? springAnimation()
-                }
-            transaction.animation = transaction.disablesAnimations ? inherited : theme.motion.animation(.custom(animation), policy: motionPolicy)
-        }
     }
 
     private func bodyContainer(_ controls: Controls) -> some View {
@@ -336,10 +334,7 @@ public struct Drawer<Content: View>: View {
                             case .decrement: { $0 < stops.selected.extent }
                             @unknown default: { _ in false }
                             }
-                        switch stops.nearest(to: stops.selected.extent, where: constraint) {
-                        case let target?: selection = target
-                        case nil: break
-                        }
+                        selection = stops.nearest(to: stops.selected.extent, where: constraint) ?? selection
                     }.accessibilityActions { dismiss }
                 case (false, true): dismiss
                 case (false, false): EmptyView()
@@ -391,7 +386,7 @@ public struct Drawer<Content: View>: View {
         case .interrupted, .packet:
             switch interaction {
             case .wheel(let owner, _) where owner == source: interaction = .idle
-            default: break
+            default: ()
             }
             return false
         }
@@ -405,10 +400,10 @@ public struct Drawer<Content: View>: View {
         case (.active, .idle, let offset?) where canContinue && (source == .grip || scrollHandoff.canBeginDrawerDrag(outwardDelta: offset)): interaction = .pointer(source: source, offset: offset)
         case (.ended, .pointer(let owner, _), let offset?) where canContinue && owner == source:
             finishGesture(offset: offset, velocity: transition.sample.map { sample in controls.axis.outward(sample.velocity) } ?? 0, controls: controls)
-        case (.ended, .idle, let offset?) where canContinue && source == .grip:
+        case (.ended, .idle, let offset?) where canContinue && (source == .grip || scrollHandoff.canBeginDrawerDrag(outwardDelta: offset)):
             finishGesture(offset: offset, velocity: transition.sample.map { sample in controls.axis.outward(sample.velocity) } ?? 0, controls: controls)
         case (.cancelled, .pointer(let owner, _), _) where owner == source: interaction = .idle
-        default: break
+        default: ()
         }
     }
 

@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Foundation
 internal import OrderedCollections
 internal import Testing
+internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -51,6 +52,22 @@ struct SolvedColorSchemeTests {
         configuration.policy.inks[.hover] = .success
         return configuration
     }()
+
+    private static func conditions(white: PerceptualColor = .white) -> ViewingConditions {
+        ViewingConditions(white: white, adapting: 318.31, background: 0.2, surround: 0.2, adaptation: .discounted)
+    }
+
+    private static func isolated(_ change: (inout SolvedColorScheme.Configuration) -> Void) throws -> SolvedColorScheme {
+        var configuration = SolvedColorScheme.Configuration(
+            seeds: .init(light: .white, dark: .black), viewing: [.light: conditions(), .dark: conditions()],
+            policy: .init(contrast: [:], separation: [:], promotion: [], inks: [:], chartContrast: [], statusSeparation: 0))
+        change(&configuration)
+        return try SolvedColorScheme(configuration, adjusting: [])
+    }
+
+    private static func leastDistance(_ first: PerceptualColor, _ second: PerceptualColor) -> Double {
+        ColorDeficiency.dichromacies.map { deficiency in deficiency.simulate(first).deltaE(to: deficiency.simulate(second)) }.reduce(first.deltaE(to: second), min)
+    }
 
     @Test(arguments: SolvedColorScheme.Variant.allCases, Contrast.Preference.allCases) func everyInkReadsOnEverySurface(variant: SolvedColorScheme.Variant, contrast: Contrast.Preference) throws {
         let scheme = try SolvedColorScheme(.init(variant: variant, contrast: contrast))
@@ -158,6 +175,116 @@ struct SolvedColorSchemeTests {
         let (plain, dimmed) = try (SolvedColorScheme(), SolvedColorScheme(.init(viewing: [.dark: night])))
         expectNoDifference(dimmed.dark.viewing, night)
         expectNoDifference(dimmed.light.viewing, plain.light.viewing)
+    }
+
+    @Test func anAccentTheOtherModeCannotShowTakesAReadableColorNearItsSeed() throws {
+        let scheme = try Self.isolated { configuration in
+            configuration.seeds.accent = .white
+            configuration.policy.contrast[.accent] = Contrast(wcag21: 4.5)
+            configuration.viewing[.light] = Self.conditions(white: PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: 0.0001)))
+        }
+        #expect(scheme.dark[.accent].deltaE(to: .white) < 1e-6)
+    }
+
+    @Test func aStatusTakesTheRoomBetweenTheColorsBeforeIt() throws {
+        let statuses: [SolvedColorScheme.Role] = [.destructive, .success, .warning]
+        let scheme = try Self.isolated { configuration in
+            (configuration.seeds.destructive, configuration.seeds.success, configuration.seeds.warning) = (.black, .white, .white)
+            configuration.policy.contrast = Dictionary(uniqueKeysWithValues: statuses.map { role in (role, Contrast(wcag21: 4.5)) })
+            configuration.policy.statusSeparation = 2
+        }
+        let (warning, others) = (scheme.light[.warning], [scheme.light[.destructive], scheme.light[.success]])
+        #expect(ratio(warning, on: scheme.light[.canvas], seenUnder: scheme.light.viewing) >= 4.5)
+        #expect(others.allSatisfy { other in Self.leastDistance(warning, other) >= 0.04 })
+    }
+
+    @Test(arguments: [(SolvedColorScheme.Variant.fidelity, 100, 6), (.monochrome, 100, 0), (.fidelity, 0, 0)] as [(SolvedColorScheme.Variant, Double, Int)])
+    func statusColorsTooCloseAreNamedPairByPair(variant: SolvedColorScheme.Variant, separation: Double, pairs: Int) throws {
+        let statuses: [SolvedColorScheme.Role] = [.destructive, .success, .warning, .info]
+        let scheme = try Self.isolated { configuration in
+            configuration.seeds = .init(light: .white, dark: .black, success: .white, warning: .white, destructive: .white, info: .white)
+            configuration.variant = variant
+            configuration.policy.contrast = Dictionary(uniqueKeysWithValues: statuses.map { role in (role, Contrast(wcag21: 1)) })
+            configuration.policy.statusSeparation = separation
+        }
+        #expect(SolvedColorScheme.Mode.allCases.allSatisfy { mode in statuses.allSatisfy { role in scheme[mode][role].deltaE(to: .white) < 1e-6 } })
+        expectNoDifference(SolvedColorScheme.Mode.allCases.map { mode in scheme.statusFindings.count { finding in finding.mode == mode } }, [pairs, pairs])
+    }
+
+    @Test func theInksOfAChartLieExactlyAtTheirRatioFromTheNearestGround() throws {
+        let ratios = [7.0, 4.5, 3]
+        let scheme = try Self.isolated { configuration in
+            (configuration.variant, configuration.policy.chartContrast, configuration.policy.chartCandidateLimit) = (.monochrome, ratios.map { ratio in Contrast(wcag21: ratio) }, ratios.count)
+            (configuration.policy.chartHueTurn, configuration.policy.chartSeparation) = (0, 0.01)
+        }
+        try SolvedColorScheme.Mode.allCases.forEach { mode in
+            let appearance = scheme[mode]
+            let papers = [SolvedColorScheme.Role.canvas, .surface, .panel, .overlay, .raisedSurface].map { role in appearance[role] }
+            let measured = try ratios.indices.map { key in
+                let ink = try #require(appearance.chart[key])
+                return papers.map { paper in ratio(ink, on: paper, seenUnder: appearance.viewing) }.min() ?? 0
+            }
+            #expect(zip(measured, ratios).allSatisfy { measured, ratio in abs(measured - ratio) < 1e-3 }, "\(mode) \(measured)")
+        }
+    }
+
+    @Test func aDistanceShortByRoundingAloneStillCounts() {
+        let minimum = 0.02 + 1e-9
+        expectNoDifference([isDistinct(0.02, by: minimum), isDistinct(0.02, by: minimum.nextUp.nextUp)], [true, false])
+    }
+
+    @Test(arguments: [(false, 1 / 4.5), (true, 21 / 4.5)]) func aLabelIsMeasuredOnEveryStateOfItsFill(isHoverDark: Bool, margin: Double) {
+        let solved = PerceptualColor.black.fillStates(
+            Contrast(wcag21: 4.5), foreground: .black, canvas: .white, label: .white, in: .sRGB, step: { role, _ in role == .hover && !isHoverDark ? .white : .black })
+        #expect(abs(solved.label.margin - margin) < 1e-6)
+        expectNoDifference([solved.label.color, solved.hover, solved.pressed], [.white, isHoverDark ? .black : .white, .black])
+        let free = PerceptualColor.black.fillStates(Contrast(), foreground: .black, canvas: .white, in: .sRGB, step: { _, _ in .white })
+        expectNoDifference(free.label.color, .white)
+    }
+
+    @Test func aCanvasSeenThroughIsSolvedAsSolidAndKeepsItsOpacityInTheSeeds() throws {
+        let scheme = try SolvedColorScheme(.init(seeds: .init(light: color(0.96).withAlpha(0.5), dark: color(0.15).withAlpha(0.25))))
+        expectNoDifference(SolvedColorScheme.Mode.allCases.map { mode in scheme[mode][.canvas].alpha }, [1, 1])
+        expectNoDifference([scheme.configuration.seeds.light.alpha, scheme.configuration.seeds.dark.alpha], [0.5, 0.25])
+    }
+
+    @Test func aRatioNoInkReachesIsNamedOnEveryLayerOfBothModes() throws {
+        let configuration = SolvedColorScheme.Configuration(policy: .init(contrast: [.primary: Contrast(wcag21: 22)]))
+        let error = try #require(#expect(throws: ColorError.self) { try SolvedColorScheme(configuration, adjusting: []) })
+        let findings: [SolvedColorScheme.Finding] =
+            switch error {
+            case .unverified(let findings): findings
+            case .invalidHex: []
+            }
+        let layers = findings.compactMap { finding -> String? in
+            switch (finding.target, finding.shortfall) {
+            case (.role(.primary), .contrast(let layers, _, _, _)): "\(finding.mode) \(layers.map(\.rawValue).joined(separator: " "))"
+            default: nil
+            }
+        }
+        expectNoDifference([layers.count, Set(layers).count], [70, 70])
+    }
+
+    @Test func anAccentKeepsTheLightOfAWideGamut() throws {
+        let red = PerceptualColor(gamut: .rec2020, linear: SIMD3(1, 0, 0))
+        let scheme = try Self.isolated { configuration in (configuration.gamut, configuration.seeds.accent) = (.rec2020, red) }
+        let drawn = scheme.light[.accent].linear(.sRGB)
+        #expect(abs(drawn - SIMD3(1.66049, -0.12455, -0.01815)).max() < 1e-4)
+    }
+
+    @Test(
+        arguments: [
+            (Contrast.Preference.standard, [Contrast(wcag21: 7), Contrast(wcag21: 4.5), Contrast(wcag21: 3)], [0, 1, 2]),
+            (.increased, [Contrast(wcag21: 7), Contrast(wcag21: 7, apca: 0), Contrast(wcag21: 3), Contrast(wcag21: 4.5)], [0, 2, 3])
+        ]) func aChartSkipsTheLevelThatRepeatsAnEarlierTone(contrast: Contrast.Preference, levels: [Contrast], keys: [Int]) throws
+    {
+        let scheme = try Self.isolated { configuration in
+            (configuration.variant, configuration.contrast) = (.monochrome, contrast)
+            (configuration.policy.chartContrast, configuration.policy.chartCandidateLimit) = (levels, levels.count)
+            (configuration.policy.chartHueTurn, configuration.policy.chartSeparation) = (0, 0.01)
+        }
+        expectNoDifference(SolvedColorScheme.Mode.allCases.map { mode in Array(scheme[mode].chart.keys) }, [keys, keys])
+        expectNoDifference([scheme.light.sequential.count, scheme.light.diverging.count], [levels.count, 2 * levels.count + 1])
     }
 
     @Test(arguments: [("#000", SolvedColorScheme.Mode.dark), ("#fff", .light), ("#00f", .dark), ("#ff0", .light)]) func canvasesWhiteTextReadsOnAreDark(

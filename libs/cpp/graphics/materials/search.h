@@ -87,8 +87,9 @@ typedef struct material_search_match_list {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Gathers the words of every look, chain and entry once, for any number of queries from any thread. It retains the library") scheduling_status material_search_create(
-    const material_library* library,
+[[gnu::nothrow]]
+MEANING("Gathers the words of every look, chain and entry once, for any number of queries from any thread. It retains the library and its catalog, and copies the entries") scheduling_status
+material_search_create(const material_library* library,
     const material_search_entry* _Nullable entries MEANING("Materials found beside those of the library, as a person's own. Copied"),
     size_t count,
     material_search* _Nullable* _Nonnull search,
@@ -110,7 +111,8 @@ material_matches_rank(const material_matches* matches,
     material_matches* _Nullable* _Nonnull ranked,
     void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Reads the list without copying it. It lives as long as the matches") material_search_match_list material_matches_read(const material_matches* matches);
+[[gnu::nothrow]] MEANING("Reads the list without copying it. It lives as long as the matches") material_search_match_list material_matches_read(
+    const material_matches* matches __attribute__((lifetimebound)));
 
 [[gnu::nothrow]] MEANING("Releases the matches, their scores and words") void material_matches_destroy(material_matches* _Nullable matches);
 

@@ -1,9 +1,35 @@
 internal import CustomDump
 internal import Encoding
 internal import Foundation
+internal import TestSupport
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct EmptyReservedThenThrow: Encodable {
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: StringCodingKey.self)
+        _ = fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: "_tag")
+        throw Refusal()
+    }
+}
+
+@TaggedEncodable private enum ReservedNestedFailure {
+    case ok
+    case broken(EmptyReservedThenThrow)
+}
+
+@TaggedCodable private enum OptionalDatePayload: Equatable { case maybeAt(Date?) }
+
+@TaggedEncodable private enum AnonymousDefaultWritten { case retry(Int = 3) }
+
+private struct WriteOnlyValue: Encodable, Equatable { let value: Int }
+
+private struct ReadOnlyValue: Decodable, Equatable { let value: Int }
+
+@TaggedCodable private enum Packet<T: Encodable>: Encodable, Equatable where T: Equatable { case value(T) }
+
+@TaggedCodable private enum ClearingDefault: Equatable { case cleared(note: String? = .none) }
 
 private struct Numbered: Codable, Equatable { let number: Int }
 
@@ -63,6 +89,9 @@ private struct WideOptional: Codable, Equatable {
     case mapped([String: String])
     case paired(Int, Int)
     case both(Numbered, Numbered)
+    case uniform(_ within: Double)
+    case sample(Int, _ unit: String, Int)
+    case retry(_ count: Int = 3)
     case closed
     case `default`
     #if os(macOS)
@@ -108,7 +137,11 @@ private let events: [(Event, String)] = [
     (.measured(WideOptional(signed: .min, unsigned: .max)), #"{"_tag":"measured","signed":-170141183460469231731687303715884105728,"unsigned":340282366920938463463374607431768211455}"#),
     (.turned(.left), #"{"_0":"left","_tag":"turned"}"#), (.listed([1, 2]), #"{"_0":[1,2],"_tag":"listed"}"#), (.labeled(Numbered(number: 3), note: "a"), #"{"_tag":"labeled","note":"a","number":3}"#),
     (.mapped(["a": "b"]), #"{"_tag":"mapped","a":"b"}"#), (.paired(1, 2), #"{"_0":1,"_1":2,"_tag":"paired"}"#),
-    (.both(Numbered(number: 1), Numbered(number: 2)), #"{"_0":{"number":1},"_1":{"number":2},"_tag":"both"}"#), (.closed, #"{"_tag":"closed"}"#), (.default, #"{"_tag":"default"}"#)
+    (.both(Numbered(number: 1), Numbered(number: 2)), #"{"_0":{"number":1},"_1":{"number":2},"_tag":"both"}"#),
+    (.uniform(0.5), #"{"_tag":"uniform","within":0.5}"#),
+    (.sample(3, "px", 4), #"{"_0":3,"_2":4,"_tag":"sample","unit":"px"}"#),
+    (.retry(3), #"{"_tag":"retry","count":3}"#),
+    (.closed, #"{"_tag":"closed"}"#), (.default, #"{"_tag":"default"}"#)
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -136,6 +169,27 @@ struct TaggedCodingTests {
         let encoded = try json(sizes)
         expectNoDifference(encoded, #"[{"_tag":"sized","note":"a","ratio":0.5},{"_tag":"sized","note":null,"ratio":2}]"#)
         expectNoDifference(try decoded([Sizing].self, encoded), sizes)
+        expectNoDifference(try decoded(Event.self, #"{"_tag":"retry"}"#), .retry())
+        expectNoDifference(try json(Event.retry()), #"{"_tag":"retry","count":3}"#)
+        expectNoDifference(try json(AnonymousDefaultWritten.retry()), #"{"_0":3,"_tag":"retry"}"#)
+        expectNoDifference(try json(ClearingDefault.cleared(note: nil)), #"{"_tag":"cleared","note":null}"#)
+    }
+
+    @Test func codesOptionalFoundationScalarsAtPositionZeroAndPreservesFirstReservedCollision() throws {
+        let epoch = Date(timeIntervalSince1970: 0)
+        let secondsEncoder = JSONEncoder(outputFormatting: .sortedKeys, dateEncodingStrategy: .secondsSince1970)
+        let isoEncoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .iso8601)
+        expectNoDifference(try json(OptionalDatePayload.maybeAt(epoch), using: secondsEncoder), #"{"_0":0,"_tag":"maybeAt"}"#)
+        expectNoDifference(try json(OptionalDatePayload.maybeAt(epoch), using: isoEncoder), #"{"_0":"1970-01-01T00:00:00Z","_tag":"maybeAt"}"#)
+        expectNoDifference(try json(OptionalDatePayload.maybeAt(nil), using: isoEncoder), #"{"_0":null,"_tag":"maybeAt"}"#)
+
+        let failure = #expect(throws: EncodingError.self) { try json([ReservedNestedFailure.ok, .broken(EmptyReservedThenThrow())]) }
+        switch failure {
+        case .invalidValue(_, let context):
+            expectNoDifference(context.codingPath.map(\.intValue), [1, nil])
+            expectNoDifference(context.codingPath.map(\.stringValue), ["Index 1", "_tag"])
+        default: Issue.record("Expected reserved container collision, found \(String(describing: failure))")
+        }
     }
 
     @Test func takesTheKeyAndCasingOfTheTagFromItsArguments() throws {
@@ -146,6 +200,10 @@ struct TaggedCodingTests {
     @Test func boundsOnlyTheParametersAPayloadHolds() throws {
         expectNoDifference(try json(Entry<String, NotCodable>.entry(value: "a")), #"{"_tag":"entry","value":"a"}"#)
         expectNoDifference(try decoded(Entry<String, NotCodable>.self, #"{"_tag":"entry","value":"a"}"#), .entry(value: "a"))
+        expectNoDifference(try json(Entry<WriteOnlyValue, NotCodable>.entry(value: WriteOnlyValue(value: 4))), #"{"_tag":"entry","value":{"value":4}}"#)
+        expectNoDifference(try decoded(Entry<ReadOnlyValue, NotCodable>.self, #"{"_tag":"entry","value":{"value":4}}"#), .entry(value: ReadOnlyValue(value: 4)))
+        expectNoDifference(try json(Packet<Int>.value(3)), #"{"_0":3,"_tag":"value"}"#)
+        expectNoDifference(try json(Packet<WriteOnlyValue>.value(WriteOnlyValue(value: 3))), #"{"_tag":"value","value":3}"#)
         expectNoDifference(try json(Written.value(id: 1)), #"{"_tag":"value","id":1}"#)
         expectNoDifference(try decoded(Read.self, #"{"_tag":"value","id":1}"#), .value(id: 1))
     }
@@ -230,5 +288,30 @@ struct DecodingTests {
         expectNoDifference(try decoded([OneOrMany<String>].self, #"["a",["b","c"],[]]"#).map(\.elements), [["a"], ["b", "c"], []])
         expectNoDifference(try decoded([OneOrMany<Int?>].self, "[null,[null,1]]").map(\.elements), [[nil], [nil, 1]])
         expectNoDifference(try json([OneOrMany(["a"]), OneOrMany(["b", "c"]), OneOrMany([])]), #"["a",["b","c"],[]]"#)
+        let elementFailure = #expect(throws: DecodingError.self) { try decoded(OneOrMany<Int>.self, #"[1,"bad"]"#) }
+        switch elementFailure {
+        case .typeMismatch(_, let context): expectNoDifference(context.codingPath.map(\.intValue), [1])
+        default: Issue.record("Expected element type mismatch at index 1, found \(String(describing: elementFailure))")
+        }
+
+        struct SiblingMismatch: Decodable {
+            init(from _: any Decoder) throws {
+                throw DecodingError.typeMismatch(Int.self, .init(codingPath: [StringCodingKey("sibling")], debugDescription: "Mismatch at sibling key"))
+            }
+        }
+        struct EqualDepthProbe: Decodable {
+            let value: SiblingMismatch?
+
+            init(from decoder: any Decoder) throws {
+                let fields = try decoder.container(keyedBy: StringCodingKey.self)
+                let box = try fields.superDecoder(forKey: "item")
+                value = try box.singleValueContainer().decodeIfMatching(SiblingMismatch.self)
+            }
+        }
+        let siblingFailure = #expect(throws: DecodingError.self) { try decoded(EqualDepthProbe.self, #"{"item":1}"#) }
+        switch siblingFailure {
+        case .typeMismatch(_, let context): expectNoDifference(context.codingPath.map(\.stringValue), ["sibling"])
+        default: Issue.record("Expected equal-depth sibling mismatch, found \(String(describing: siblingFailure))")
+        }
     }
 }

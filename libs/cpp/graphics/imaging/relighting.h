@@ -19,7 +19,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_relighting_most_rays = 64, imaging_relighting_most_taps = 256 };
+enum { imaging_relighting_most_rays = 64, imaging_relighting_most_taps = 256, imaging_rig_most_glows = 8192 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

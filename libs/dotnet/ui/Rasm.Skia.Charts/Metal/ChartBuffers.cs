@@ -35,14 +35,14 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
                 ([var drawing], [Figure.Points { At.IsEmpty: false, Marker.IsNone: true } points])
                     when (points.Values.IsNone || color.Bind(axis => ScaleOf(axis.Axis)).IsSome)
                         && (points.Sizes.IsNone || icon > 0f) && Seq(points.Values, points.Sizes, points.Opacity).Somes().ForAll(samples => Covers(samples, points.At.Count)) =>
-                    Points(points, color, tint, width, icon).Map(rows => drawing.Marked(picture, rows)),
+                    Points(points, color, tint, width, icon).Bind(rows => drawing.Marked(picture, rows)),
                 ([var drawing], [Figure.Bars { Values.Items.IsEmpty: false } bars]) when Covers(bars.Floor, bars.Values.Items.Length) =>
-                    Bars(bars, frame.Plane.Ruler(PhysicalAxis.Horizontal).Bandwidth, tint).Map(rows => drawing.Barred(picture, rows, least: new Vector2((float)bars.MinimumPixels, 0f))),
+                    Bars(bars, frame.Plane.Ruler(PhysicalAxis.Horizontal).Bandwidth, tint).Bind(rows => drawing.Barred(picture, rows, least: new Vector2((float)bars.MinimumPixels, 0f))),
                 ([var drawing], [Figure.Curve { Samples.Items.IsEmpty: false, Step.IsNone: true } line])
                     when line.Interpolation == Interpolation.Linear && line.Domain.Span > 0f && line.Fill.ForAll(floor => Covers(floor, line.Samples.Items.Length)) =>
-                    Lines(line, drawing, series).Map(lines => stroke(line.Fill.Match(
-                        Some: floor => lines.Band(picture, 0, PlotResponse.Color(tint), floor.Items.Length > 1 ? Some(1) : None, floor.Items[0]),
-                        None: () => picture), series, tint, lines)),
+                    from lines in Lines(line, drawing, series)
+                    from filled in line.Fill.Traverse(floor => lines.Band(picture, 0, PlotResponse.Color(tint), floor.Items.Length > 1 ? Some(1) : None, floor.Items[0])).As()
+                    select stroke(filled.IfNone(picture), series, tint, lines),
                 _ => Fin.Succ(other(picture, series, frame)),
             };
 
@@ -98,12 +98,17 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
            let half = 0.5d * bandwidth * (float)bars.Width * double.Abs(bars.Values.Spacing(bars.Domain))
            select new PlotColumns(bars.Values.Items.Length, across with { Shift = -half }, low) { AcrossEnd = across with { Shift = half }, UpEnd = high, Color = PlotResponse.Color(tint) };
 
-    public Fin<ReducedLines> Lines(Figure.Curve line, PlotDrawing drawing, Series series)
-        => from across in Positions(line.Samples, line.Domain)
-           from up in Column(line.Samples)
-           from below in line.Fill.Filter(static samples => samples.Items.Length > 1).Traverse(Column).As()
-           let main = new PlotColumns(line.Samples.Items.Length, across, up)
-           select drawing.Reduced([main, .. below.Map(values => main with { Up = values }).ToSeq()], stream: Some<object>((this, series.Key)));
+    public Fin<ReducedLines> Lines(Figure.Curve line, PlotDrawing drawing, Series series) {
+        return from main in Rows(line.Samples)
+               from below in line.Fill.Filter(static samples => samples.Items.Length > 1).Traverse(Rows).As()
+               from reduced in drawing.Reduced([main, .. below.ToSeq()], stream: Some<object>((this, series.Key)))
+               select reduced;
+
+        Fin<PlotColumns> Rows(Samples samples)
+            => from across in Positions(samples, line.Domain)
+               from up in Column(samples)
+               select new PlotColumns(samples.Items.Length, across, up);
+    }
 
     private Fin<PlotColumn> Positions(Samples samples, AxisRange domain) {
         int count = samples.Items.Length;

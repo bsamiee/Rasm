@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.Rhino;
 using Taraz.Rhino.Execution;
@@ -44,6 +45,40 @@ public sealed class BackgroundControlTests : CodeFixVerifier<CallReachabilityRul
         Diagnostic("TRH0502").WithLocation(1).WithArguments("core.DoEvents()", "Task.Run"),
         Diagnostic("TRH0502").WithLocation(2).WithArguments("Application.Instance.RunIteration()", "Task.Run"),
         Diagnostic("TRH0502").WithLocation(3).WithArguments("OpenNewDocument(string.Empty)", "ThreadPool.RegisterWaitForSingleObject"));
+
+    [Fact]
+    public Task ACallbackPassedToAReferencedProjectLeavesTheOtherCallsChecked()
+        => new CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix> {
+            TestCode = """
+        using System.Threading.Tasks;
+        using Eto.Forms;
+        using Vendor;
+
+        internal static class Status {
+            internal static void Refresh(Label label) => Dispatch.Post(() => label.Text = "ready");
+
+            internal static Task Load(Label label) => Task.Run(() => {|TRH0502:label.Text|} = "done");
+        }
+        """,
+            TestState = {
+                AdditionalProjects = {
+                    ["Dependency"] = {
+                        DocumentationMode = DocumentationMode.Parse,
+                        Sources = { """
+        using System;
+        using Rhino;
+
+        namespace Vendor;
+
+        public static class Dispatch {
+            public static void Post(Action work) => RhinoApp.InvokeOnUiThread(work);
+        }
+        """ },
+                    },
+                },
+                AdditionalProjectReferences = { "Dependency" },
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task AWatcherMustDispatchTheDocumentWriteEvenWhenTheUiUpdateIsDispatched()

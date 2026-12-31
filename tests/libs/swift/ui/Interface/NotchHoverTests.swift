@@ -7,6 +7,8 @@ internal import Testing
 
 @testable internal import Interface
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 private let strip = CGRect(x: 600, y: 860, width: 200, height: 40)
 private let open = CGRect(x: 500, y: 700, width: 400, height: 200)
 private let inside = NotchHover.Event.moved(to: CGPoint(x: 700, y: 880))
@@ -97,12 +99,16 @@ private func notch(_ events: NotchHover.Event..., in region: CGRect = open, dwel
 
 @Test(
     arguments: [
-        ([(.began, 0), (.changed, 20), (.changed, 20), (.changed, 40)], true, [nil, nil, true, nil]), ([(.began, -20), (.changed, -20)], true, [nil, false]),
-        ([(.began, 20), (.changed, 20)], false, [nil, nil]), ([(.began, 20), (.ended, 0), (.changed, 20)], true, [nil, nil, nil])
+        ([(.began, 0), (.changed, 20), (.changed, 20), (.changed, 40)], true, [nil, nil, true, nil]),
+        ([(.began, -20), (.changed, -20)], true, [nil, false]),
+        ([(.began, 20), (.changed, 20)], false, [nil, nil]),
+        ([(.began, 20), (.ended, 0), (.changed, 20)], true, [nil, nil, nil]),
+        ([(.began, 20), (.ended, 10)], true, [nil, true]),
+        ([(.began, 20), (.cancelled, 10), (.changed, 20)], true, [nil, nil, nil])
     ] as [([(NSEvent.Phase, CGFloat)], Bool, [Bool?])]) func aSwipeThatBeganOnTheStripTurnsTheNotchOnce(steps: [(NSEvent.Phase, CGFloat)], isInside: Bool, turns: [Bool?])
 {
     let answers = steps.reductions((state: NotchSwipe(), opens: Bool?.none)) { previous, sample in
-        let event = WheelEvent(delta: CGVector(dx: 0, dy: sample.1), unit: .points, timing: .init(direct: sample.0, timestamp: 0))
+        let event = WheelEvent(delta: CGVector(dx: 0, dy: sample.1), unit: .points, timing: .init(direct: sample.0, timestamp: .zero))
         return previous.state.next(on: event, isInside: isInside, distance: 30)
     }
     expectNoDifference(answers.dropFirst().map(\.opens), turns)

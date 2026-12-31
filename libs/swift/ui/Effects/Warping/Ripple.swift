@@ -62,12 +62,14 @@ public import Rendering
 }
 
 extension Ripple.Wave {
-    private var decay: Float { 1 / max(.leastNormalMagnitude, Float(style.trail)) }
+    private func decay(over side: Double) -> Double { imaging_warp_ripple.held(style.trail > 0 ? side / Double(style.trail) : .greatestFiniteMagnitude, at: \.decay) }
 
     func lifetime(in size: CGSize) -> Range<Double>? {
         let far = Double(hypot(max(origin.x, size.width - origin.x), max(origin.y, size.height - origin.y)))
         let levels = log(Double(abs(style.amplitude))) - log(max(Double(Float.ulpOfOne), Double(style.threshold)))
-        let passed = (levels + far * Double(decay)) / (style.damping + max(0, Double(style.speed)) * Double(decay))
+        let side = Double(min(size.width, size.height))
+        let fall = decay(over: side) / side
+        let passed = (levels + far * fall) / (style.damping + max(0, Double(style.speed)) * fall)
         let end = startTime + min(levels / style.damping, passed)
         return startTime.isFinite && far.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
@@ -80,6 +82,6 @@ extension Ripple.Wave {
         let turn: CGFloat = 2 * .pi / max(1, style.wavelength)
         return imaging_warp_ripple(
             center: SIMD2(Float(origin.x), Float(origin.y)) / extent, age: Float(elapsed), amplitude: -Float(style.amplitude) * attenuation / side, frequency: Float(turn) * side,
-            speed: Float(style.speed) / side, decay: decay * side, light: crest)
+            speed: Float(style.speed) / side, decay: Float(decay(over: Double(side))), light: crest)
     }
 }

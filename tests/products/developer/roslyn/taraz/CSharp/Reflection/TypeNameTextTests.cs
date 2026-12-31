@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Taraz.CSharp;
 using Taraz.CSharp.Reflection;
 using Xunit;
@@ -176,6 +177,34 @@ public sealed class TypeNameTextTests : CSharpRuleTest<TypeNameTextRule> {
             Diagnostic("TNET0702").WithLocation(5).WithArguments("type.Name", "Label"),
             Diagnostic("TNET0702").WithLocation(6).WithArguments("type.Name", "Label"),
             Diagnostic("TNET0702").WithLocation(7).WithArguments("typeof(T).Name", "Label"));
+
+    [Fact]
+    public Task ReportsATypeNameStoredInItsOwnProjectButNotInARecordOfAReferencedOne()
+        => new CSharpCodeFixTest<TypeNameTextRule, CSharpCodeFix> {
+            TestCode = """
+        using Vendor;
+
+        internal sealed record Label(string Text);
+
+        internal static class Keys {
+            internal static Key Setting<T>() => new(typeof(T).Name);
+            internal static Label Shown<T>() => new({|TNET0702:typeof(T).Name|});
+        }
+        """,
+            TestState = {
+                AdditionalProjects = {
+                    ["Dependency"] = {
+                        DocumentationMode = DocumentationMode.Parse,
+                        Sources = { """
+        namespace Vendor;
+
+        public sealed record Key(string Name);
+        """ },
+                    },
+                },
+                AdditionalProjectReferences = { "Dependency" },
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task TheOverloadChosenAcrossFilesDeterminesWhetherTheTypeNameIsStored()

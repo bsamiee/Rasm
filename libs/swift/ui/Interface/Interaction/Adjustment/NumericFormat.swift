@@ -65,11 +65,8 @@ extension NumericFormatStyle {
             let bytes = rest.utf8.prefix(Calculation.longestNumber)
             let nested = bytes.dropFirst().firstIndex(of: UInt8(ascii: "(")) ?? bytes.endIndex
             let start = String(decoding: bytes[..<nested], as: UTF8.self)
-            let read: (Double, String.Index)? =
-                switch start.contains(where: \.isNumber) {
-                case true: start.prefixMatch(of: style).map { ($0.output * one, $0.range.upperBound) } ?? start.prefixMatch(of: plain).map { ($0.output, $0.range.upperBound) }
-                case false: nil
-                }
+            let digits = start.contains(where: \.isNumber) ? start : ""
+            let read = digits.prefixMatch(of: style).map { ($0.output * one, $0.range.upperBound) } ?? digits.prefixMatch(of: plain).map { ($0.output, $0.range.upperBound) }
             return read.map { value, end in (value: value, end: rest.utf8.index(rest.startIndex, offsetBy: start.utf8.distance(from: start.startIndex, to: end))) }
         }
         return result.map { $0 / one }.flatMap { $0.isFinite ? $0 : nil }
@@ -80,6 +77,7 @@ extension NumericFormatStyle {
         let value = scale.clamp(value)
         let text = style.format(value)
         let neighbors = [-1, 1].map { scale.advance(value, by: $0) }
-        return neighbors.allSatisfy { $0 == value || style.format($0) != text } ? text : style.precision(.fractionLength(0...scale.fractionDigits)).format(value)
+        let overlaps = neighbors.contains { $0 != value && style.format($0) == text }
+        return overlaps ? style.precision(.fractionLength(0...scale.fractionDigits(around: value))).format(value) : text
     }
 }

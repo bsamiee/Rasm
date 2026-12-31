@@ -296,6 +296,7 @@ const SwiftPackage = {
                                 return flags[position - 1] === '-I' ? [] : [argument];
                             });
                         };
+                        const stated = (setting: 'define' | 'headerSearchPath', ...tools: readonly string[]) => active.filter(({ tool }) => tools.includes(tool)).flatMap(({ kind }) => Array.fromNullishOr(kind[setting]?.value));
                         const c = flagsOf('c');
                         const cxx = flagsOf('cxx');
                         const importer = flagsOf('swift');
@@ -319,17 +320,18 @@ const SwiftPackage = {
                                 ),
                             UNBOUNDED,
                         );
-                        const reads = yield* Effect.filter(
+                        const reads = yield* Effect.forEach(
                             Array.dedupe(literals.flat()),
-                            (path) =>
-                                Effect.map(
-                                    Effect.option(fs.stat(resolve(workspaceRoot, path))),
-                                    Option.exists((info) => info.type === 'File'),
-                                ),
+                            Effect.fnUntraced(function* (path) {
+                                const holdsTargets = targetFolders.some((sibling) => NxWorkspace.isContained(posix.relative(path, sibling.targetPath)));
+                                const inputsByType: Record.ReadonlyRecord<string, readonly string[]> = { File: [NxWorkspace.fileset(path)], Directory: holdsTargets ? headerInputs([path]) : [NxWorkspace.fileset(path, '**/*')] };
+                                return Option.flatMap(yield* Effect.option(fs.stat(resolve(workspaceRoot, path))), ({ type }) => Record.get(inputsByType, type)).pipe(Option.getOrElse(Array.empty<string>));
+                            }),
                             UNBOUNDED,
                         );
                         const links = (yield* Effect.forEach(files.filter(resources), (entry) => Effect.map(realPath(entry), (real) => ({ entry, real })), UNBOUNDED)).filter(({ entry, real }) => entry !== real);
                         const excludedPaths = (usages.length === 0 ? target.exclude : []).map((row) => posix.join(targetPath, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(posix.relative(headerRoot, path)));
+                        const implementations = module === 'SystemLibraryTarget' ? files.filter((entry) => CLANG_EXTENSIONS.has(extname(entry))) : [];
                         const pkgConfig = target.pkgConfig?.match(/\S+/gv) ?? [];
                         const suite = hasBenchmarks && target.type === 'executable';
                         const inMetal = isUnder(['Metal']);
@@ -344,7 +346,9 @@ const SwiftPackage = {
                             sources: (module === 'ClangTarget' ? compiled : included).map((entry) => posix.relative(targetPath, entry)),
                             headerRoot,
                             files,
-                            preprocessorDefinitions: active.flatMap(({ tool, kind: { define } }) => ((tool === 'c' || tool === 'cxx') && define !== undefined ? [`-D${define.value}`] : [])),
+                            compilationConditions: stated('define', 'swift'),
+                            preprocessorDefinitions: stated('define', 'c', 'cxx').map((definition) => `-D${definition}`),
+                            headerSearchPaths: stated('headerSearchPath', 'c', 'cxx').map((path) => posix.join(targetPath, path)),
                             compilerFlags: { c: [...compilerFlags('c', c, dump.cLanguageStandard), ...deployment], cxx: [...compilerFlags('cxx', [...c, ...cxx], dump.cxxLanguageStandard), ...deployment] },
                             importer: { flags: importer, inputs: [...inputs, ...headerInputs(searchPathsOf(importer))] },
                             isSymlink: declaredPath !== targetPath,
@@ -364,8 +368,12 @@ const SwiftPackage = {
                                 NxWorkspace.fileset(targetPath, '**/*'),
                                 ...(target.resources.some(({ path }) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(targetPath, '**/*.md')}`]),
                                 ...excludedPaths.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
+                                ...implementations.map((entry) => `!${NxWorkspace.fileset(entry)}`),
                                 ...headerInputs(searchPaths),
-                                ...[...reads, ...links.map(Struct.get('real'))].map((path) => NxWorkspace.fileset(path)),
+                                ...reads.flat(),
+                                ...links.map(({ real }) => NxWorkspace.fileset(real)),
+                                ...(target.type === 'plugin' ? [{ runtime: 'cmake --version; bash --version; jq --version; clang --version' }] : []),
+                                ...(usages.length > 0 ? [NxWorkspace.fileset(folder, '.config/{metal.cfg,xcode/xcode.xcconfig}')] : []),
                                 ...(shaders.length > 0 ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
                                 ...pkgConfig.map(quoteShellArg).map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
                             ],
@@ -377,7 +385,7 @@ const SwiftPackage = {
                 return {
                     file,
                     name: dump.name,
-                    dynamicManifest,
+                    dynamicManifest: dynamicManifest || dump.targets.some(({ pluginUsages }) => pluginUsages !== null && pluginUsages.length > 0),
                     hasBenchmarks,
                     hasRemoteDependencies: remotes.length > 0,
                     deploymentArguments: deploymentArguments(hostTriple, version),

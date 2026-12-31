@@ -26,6 +26,7 @@ public import Tagged
     case captureFailed(NSError)
     case renderFailed(NSError?)
     case operationFailed(scheduling_status, NSError?)
+    indirect case partialDelivery([URL], cause: RenderingError)
     case cancelled
 
     @CaseDescription public enum Resource: Equatable, Sendable {
@@ -48,6 +49,7 @@ public import Tagged
         case depthStencilState
         case denoiser
         case materials
+        case simulation
         case plan
         case heap(bytes: Int)
         case buffer(bytes: Int)
@@ -85,6 +87,12 @@ public import Tagged
             self.row = row
             self.value = value
             self.description = description
+        }
+
+        func under(_ place: String) -> Self {
+            let inner = self.place ?? ""
+            let isPlaced = place.isEmpty || inner == place || [place + ".", place + "[", Field.section + "."].contains { start in inner.hasPrefix(start) }
+            return isPlaced ? self : Self(reason, at: RecordLayout.joined(place, inner), row: row, value: value, stating: description)
         }
     }
 
@@ -127,7 +135,9 @@ extension RenderingError {
     public var gpuFault: GPUFault? {
         switch self {
         case .submissionFailed(_, let error): GPUFault(error)
-        case .renderTimedOut: .timedOut
+        case .renderTimedOut, .operationFailed(.timed_out, _): .timedOut
+        case .operationFailed(_, let error?), .renderFailed(let error?): GPUFault(recognizing: error)
+        case .partialDelivery(_, let cause): cause.gpuFault
         default: nil
         }
     }
@@ -135,6 +145,7 @@ extension RenderingError {
     public var refusal: Refusal? {
         switch self {
         case .refused(let refusal): refusal
+        case .partialDelivery(_, let cause): cause.refusal
         case .operationFailed(let status, let error?): Refusal(status, error)
         default: nil
         }
@@ -142,8 +153,9 @@ extension RenderingError {
 
     public var refusesResubmission: Bool {
         switch (self, gpuFault) {
-        case _ where refusal != nil: true
-        case (.operationFailed(.timed_out, _), _), (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
+        case (.partialDelivery, _), (.refused, _): true
+        case (.operationFailed, _) where refusal != nil: true
+        case (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
         case (_, .displaced?), (_, .outOfMemory?), (_, nil): false
         }
     }
@@ -166,10 +178,7 @@ extension RenderingError {
     @unsafe package static func made<Handle>(_ resource: Resource, _ call: (UnsafeMutablePointer<Handle?>) throws(Self) -> Void) throws(Self) -> Handle {
         var made: Handle?
         try unsafe call(&made)
-        switch made {
-        case let made?: return made
-        case nil: throw .unavailable(resource)
-        }
+        return try require(made, or: .unavailable(resource))
     }
 
     @unsafe package static func written(_ write: (UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(Self) -> Int {
@@ -195,26 +204,13 @@ extension RenderingError {
         do { return try await body() } catch { throw error as? Self ?? reason(error as NSError) }
     }
 
-    package static func require(_ valid: Bool, _ requirement: @autoclosure () -> Requirement) throws(Self) {
-        switch valid {
-        case true: ()
-        case false: throw .unmet(requirement())
-        }
-    }
+    package static func require(_ valid: Bool, _ requirement: @autoclosure () -> Requirement) throws(Self) { try require(valid, .unmet(requirement())) }
 
     package static func require(_ holds: Bool, _ reason: Refusal.Reason, at place: String? = nil, stating description: @autoclosure () -> String) throws(Self) {
-        switch holds {
-        case true: ()
-        case false: throw .refused(Refusal(reason, at: place, stating: description()))
-        }
+        try require(holds, .refused(Refusal(reason, at: place, stating: description())))
     }
 
-    package static func require(none refusals: some Collection<Refusal>) throws(Self) {
-        switch refusals.first {
-        case let refusal?: throw .refused(refusal)
-        case nil: ()
-        }
-    }
+    package static func require(none refusals: some Collection<Refusal>) throws(Self) { try refusals.first.map(Self.refused)?.raise() }
 
     package static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture, type: MTLTextureType = .type2D) throws(Self) {
         try require(target.textureType == type && inputs.allSatisfy { $0.textureType == type }, .textureType(type))
@@ -223,7 +219,8 @@ extension RenderingError {
 
     package static func requireMatchingExtent(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(Self) {
         try requireCompatible(inputs + tables, target, type: type)
-        try require(inputs.allSatisfy { input in input.width == target.width && input.height == target.height && input.arrayLength == target.arrayLength }, .matchingExtent)
+        try require(
+            inputs.allSatisfy { input in input.width == target.width && input.height == target.height && input.depth == target.depth && input.arrayLength == target.arrayLength }, .matchingExtent)
     }
 
     package static func requireDisjoint(_ inputs: [any MTLTexture], from target: any MTLTexture) throws(Self) {
@@ -243,27 +240,34 @@ extension RenderingError.Refusal.Reason {
 }
 
 extension RenderingError.Refusal {
-    package init(_ number: Double, outside limits: ClosedRange<Double>, at place: String, titled title: String) {
-        let text = { (number: Double) in Int64(exactly: number).map { whole in String(whole) } ?? number.description }
+    package init(_ number: Double, outside limits: ClosedRange<Double>, at place: String, titled title: String, row: Int? = nil) {
+        self.init(.stated(number), outside: limits, at: place, titled: title, row: row)
+    }
+
+    init(_ number: JSONValue, outside limits: ClosedRange<Double>, at place: String, titled title: String, row: Int? = nil) {
+        let text = { (number: Double) in JSONValue.stated(number).text }
         let range =
             switch (limits.lowerBound > -Double(Float.greatestFiniteMagnitude), limits.upperBound < Double(Float.greatestFiniteMagnitude)) {
             case (true, true): "\(text(limits.lowerBound)) to \(text(limits.upperBound))"
             case (true, false): "\(text(limits.lowerBound)) or more"
             case (false, _): "\(text(limits.upperBound)) or less"
             }
-        self.init(.outside(limits), at: place, value: number, stating: "\(title) is \(text(number)), and takes \(range)")
+        let value = number.stated.flatMap { shown in number.whole.map { whole in Int128(exactly: shown) == whole } ?? true ? shown : nil }
+        self.init(.outside(limits), at: place, row: row, value: value, stating: "\(title) is \(number.text), and takes \(range)")
     }
 
     fileprivate init?(_ status: scheduling_status, _ error: NSError) {
         let details = error.userInfo
-        let reason: Reason =
-            switch (details[SCHEDULING_ERROR_LEAST_KEY] as? Double, details[SCHEDULING_ERROR_MOST_KEY] as? Double) {
-            case (let least?, let most): .outside(least...max(least, most ?? .infinity))
-            case (nil, let most?): .outside(-.infinity...most)
-            case (nil, nil): Reason(status) ?? .invalid
-            }
         switch (details[SCHEDULING_ERROR_CONTROL_KEY] as? String, details[SCHEDULING_ERROR_ROW_KEY] as? Int) {
         case (let control?, let row):
+            let least = details[SCHEDULING_ERROR_LEAST_KEY] as? Double
+            let most = details[SCHEDULING_ERROR_MOST_KEY] as? Double
+            let limits = (least ?? -.infinity, most ?? .infinity)
+            let reason: Reason =
+                switch (least, most) {
+                case (nil, nil): Reason(status) ?? .invalid
+                default: limits.0 <= limits.1 ? .outside(limits.0...limits.1) : .invalid
+                }
             self.init(reason, at: row.map { row in "\(control)[\(row)]" } ?? control, row: row, value: details[SCHEDULING_ERROR_VALUE_KEY] as? Double, stating: error.localizedDescription)
         case (nil, _): return nil
         }

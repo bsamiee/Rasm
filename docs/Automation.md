@@ -91,12 +91,11 @@ func windowTitle(in application: NSRunningApplication) async throws(Accessibilit
 - Use `try await window.values(\.title, \.position)` when both reads must succeed
 - `observations` preserves a `Result` for each position, including repeated keys. A failure of the whole request still throws
 - Writable bindings accept `assign:`. An unanswered write or action such as `try await button.press()` may already have taken effect
-- Keep the `AnyCancellable` from `observe` for the subscription's lifetime
-- Use `withNotifications` for a scoped stream. Its `registrations` map reports which notifications the application refused
+- Use `withNotifications` for a scoped stream. Its `registrations` map reports which notifications the application refused, and `requiringAll: true` throws the first refusal instead. Run it in a `Task` to keep a subscription past the current scope
 - For a manually managed client, `close()` rejects new work and cancels queued requests. `await client.finish()` also waits for active calls
-- Bound `hierarchy` by depth, nodes, attributes and collection size. The default mode reads each element separately
+- Bound `hierarchy` through `Hierarchy.Request.bounds` (depth, nodes, attributes, items). The default mode reads each element separately
 - Pass `allowing:` to exclude references before following them. Rejected references keep their slot as unresolved. Use `expanding:` to stop at a node while keeping its reading. Both options use protected, per-element reads
-- `preferBulk` permits recovery through individual reads. `requireBulk` throws for unsupported requests and preserves errors in returned nodes
+- `.bulk()` recovers through individual reads. `.bulk(required: true)` throws for unsupported requests and preserves errors in returned nodes
 - Use `writeXML(to:content:)` with `.metadata` to omit user text. The default `.unprotected` uses both `.subrole` and `.containsProtectedContent`
 
 ### [03.2]-[INSPECTION]
@@ -291,7 +290,7 @@ Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
 2. Swift pushes each event, and `client.ts` publishes it on `events`
 3. `notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
-4. `registry.ts` in `libs/typescript/ai/mcp` queues notices on the handle, and `run-tool-call.ts` drains them to the next shared-handle call that answers
+4. `handle-state.ts` in `libs/typescript/ai/mcp` queues notices on the handle, and `run-tool-call.ts` drains them to the next shared-handle call that answers
 
 ### [07.1]-[DIAGNOSTICS]
 

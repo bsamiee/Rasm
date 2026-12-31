@@ -5,35 +5,23 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable final class ScreenAnchor {
-    fileprivate(set) var isAttached = false
-    @ObservationIgnored fileprivate weak var view: NSView?
+    private(set) var settledFrame: CGRect?
+    @ObservationIgnored private weak var view: NSView?
+    @ObservationIgnored private var report: Task<Void, Never>?
 
     var window: NSWindow? { view.flatMap { view in unsafe view.window } }
 
     var frame: CGRect? { view.flatMap { view in (unsafe view.window).map { window in window.convertToScreen(view.convert(view.bounds, to: nil)) } } }
-}
 
-struct ScreenAnchorProbe: NSViewRepresentable {
-    final class Probe: NSView {
-        weak var anchor: ScreenAnchor?
-
-        override func hitTest(_: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            Task { @MainActor [weak anchor] in anchor?.isAttached = anchor?.window != nil }
-        }
+    func follow(_ view: NSView, in window: NSWindow?) {
+        self.view = window == nil ? self.view.flatMap { $0 === view ? nil : $0 } : view
+        report =
+            report
+            ?? Task { [weak self] in
+                self?.report = nil
+                self?.settledFrame = self?.frame
+            }
     }
-
-    let anchor: ScreenAnchor
-
-    func makeNSView(context _: Context) -> Probe {
-        let probe = Probe()
-        (probe.anchor, anchor.view) = (anchor, probe)
-        return probe
-    }
-
-    func updateNSView(_: Probe, context _: Context) {}
 }
 
 private struct TooltipCard<Content: View>: View {
@@ -63,16 +51,13 @@ private struct TooltipModifier<Card: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let followsPointer = isPresented == nil
-        let stated = isPresented.map { $0.wrappedValue && anchor.isAttached }
-        let label = content.background { ScreenAnchorProbe(anchor: anchor) }.onHoverIntent(dwell: { session.dwell(dwell) }, isEnabled: followsPointer, { isInside in hover(label: isInside) })
+        let stated = isPresented.map { $0.wrappedValue && anchor.settledFrame != nil }
+        let label = content.windowAnchor(anchor.follow).onHoverIntent(dwell: { session.dwell(dwell) }, isEnabled: followsPointer, { isInside in hover(label: isInside) })
         return label.overlay(
             placed, item: $place, id: { _ in true }, onEnd: { _ in isPresented?.wrappedValue = false },
             content: { _ in TooltipCard(content: card).onHoverIntent(dwell: { HoverDwell(exitDelay: dwell.exitDelay) }, isEnabled: followsPointer, { isInside in hover(card: isInside) }) }
-        ).onChange(of: stated, initial: true) { _, stated in
-            switch stated {
-            case let shows?: place = shows ? anchor.frame : nil
-            case nil: break
-            }
+        ).onChange(of: stated, initial: true) { _, stated in place = stated.map { $0 ? anchor.frame : nil } ?? place }.onChange(of: anchor.settledFrame) { _, frame in
+            place = place.flatMap { place in followsPointer && frame != place ? nil : frame }
         }.onChange(of: place != nil) { _, isOpen in settle(isOpen: isOpen) }.onDisappear {
             place = nil
             settle(isOpen: false)
@@ -85,7 +70,7 @@ private struct TooltipModifier<Card: View>: ViewModifier {
         Overlay(overlay) { overlay in
             switch (overlay.placement, place) {
             case (.panel(let profile, _, let size), let place?): overlay.placement = .panel(profile, at: .anchored(rect: place, edge: edge), size: size)
-            case (.panel, nil), (.window, _), (.inline, _): break
+            case (.panel, nil), (.window, _), (.inline, _): ()
             }
         }
     }
@@ -96,20 +81,18 @@ private struct TooltipModifier<Card: View>: ViewModifier {
     }
 
     private func settle(isOpen: Bool) {
-        switch (isOpen, isPresented) {
-        case (false, _): (hovered, hold, monitor) = ((false, false), nil, nil)
-        case (true, .some): hold = session.hold()
-        case (true, nil):
-            hold = session.hold()
-            monitor = EventMonitor.local(matching: Self.interruptions) { event in
-                switch event.type {
-                case .keyDown: interrupt()
-                case _ where event.window === anchor.window: interrupt()
-                default: break
-                }
-                return event
-            }
+        hovered = isOpen ? hovered : (false, false)
+        hold = isOpen ? hold ?? session.hold() : nil
+        monitor = isOpen && isPresented == nil ? monitor ?? EventMonitor.local(matching: Self.interruptions, watch) : nil
+    }
+
+    private func watch(_ event: NSEvent) -> NSEvent? {
+        switch event.type {
+        case .keyDown: interrupt()
+        case _ where event.window === anchor.window: interrupt()
+        default: ()
         }
+        return event
     }
 
     private func interrupt() {

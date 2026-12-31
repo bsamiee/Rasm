@@ -26,6 +26,7 @@ extern "C" {
 enum : uint32_t {
     vector_block_alignment = 16U,
     vector_item_limit = 1U << 24U,
+    vector_instance_limit MEANING("Items as often as their copies place them") = 1U << 28U,
     vector_nesting_limit = 1U << 8U,
     vector_pixel_steps MEANING("Places along a pixel that the ends of arcs lie on, so neighbors meet") = 1U << 11U,
     vector_curve_pieces MEANING("Dashes one curve can show in a window. Finer ones show as their mean") = 1U << 20U,
@@ -226,7 +227,7 @@ struct vector_totals {
     uint32_t partitioned MEANING("Crowded tiles whose winding is put together over several passes");
     uint32_t strips MEANING("Strips of the placed shapes that fit in full");
     uint32_t deep MEANING("Tiles that take more steps or held levels than one dispatch has");
-    uint32_t steps MEANING("Most steps of one pixel for one region");
+    uint32_t steps MEANING("Most steps of one pixel over all its passes");
     uint32_t reserved;
 };
 
@@ -367,7 +368,7 @@ struct vector_tile_list {
 
 struct vector_deep_request {
     uint32_t first MEANING("First deep tile of the batch");
-    uint32_t round;
+    uint32_t round MEANING("Dispatch of a pixel that takes several, or all of them where one draw finishes it");
     uint32_t held MEANING("Levels a pixel has room for, 0 for the tiles one dispatch finishes");
     packed_float2 page MEANING("Pixels of the target a draw covers");
 };

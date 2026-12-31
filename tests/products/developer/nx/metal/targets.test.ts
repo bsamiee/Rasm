@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import metal from '@rasm/nx-metal';
 import { analyzeExecutor } from '@rasm/nx-metal/executors/analyze/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -16,8 +17,10 @@ const PACKAGE = {
     'libs/cpp/graphics/vector/vector.h': 'struct segment { int x; };\n',
     'libs/swift/graphics/ShaderLayout/include/layout.h': 'struct layout { int x; };\n',
     'libs/swift/graphics/ShaderLayout/layout.c': '#include "layout.h"\n',
-    'libs/swift/developer/MetalShaderPlugin/plugin.swift': 'import PackagePlugin\n@main struct MetalShaderPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
-    'libs/swift/graphics/Vector/Vector.swift': 'public let digest = shaderInterfaceDigest\n',
+    'libs/swift/graphics/MetalShaderPlugin/MetalShaderPlugin.swift': 'import PackagePlugin\n@main struct MetalShaderPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
+    'libs/swift/graphics/Lines/Lines.swift': 'public let lines = "shaderInterfaceDigest"\n',
+    'libs/swift/graphics/Lines/Metal/lines.h': 'struct lines { int x; };\n',
+    'libs/swift/graphics/Vector/Vector.swift': 'public let vector = 1\n',
     'libs/swift/ui/Effects/Effects.swift': 'public let effects = 1\n',
     'libs/swift/ui/Effects/Metal/surface.h': 'struct surface { int x; };\n',
     'libs/swift/ui/Effects/Metal/README.md': '# Notes\n',
@@ -32,9 +35,10 @@ let package = Package(
     targets: [
         .target(name: "ShaderLayout", path: "libs/swift/graphics/ShaderLayout", cSettings: [.headerSearchPath("../../../cpp/graphics/shading")]),
         .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector"),
-        .plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/developer/MetalShaderPlugin"),
-        .target(name: "Vector", dependencies: ["VectorLayout"], path: "libs/swift/graphics/Vector", plugins: [.plugin(name: "MetalShaderPlugin")]),
-        .target(name: "Effects", dependencies: ["ShaderLayout", "Vector", "VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["Metal"], plugins: [.plugin(name: "MetalShaderPlugin")]),
+        .plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/graphics/MetalShaderPlugin"),
+        .target(name: "Vector", dependencies: ["VectorLayout"], path: "libs/swift/graphics/Vector", swiftSettings: [.define("METAL_SHADER_LIBRARY")], plugins: [.plugin(name: "MetalShaderPlugin")]),
+        .target(name: "Lines", dependencies: ["ShaderLayout", "Vector"], path: "libs/swift/graphics/Lines", exclude: ["Metal"], cSettings: [.define("METAL_SHADER_LIBRARY")]),
+        .target(name: "Effects", dependencies: ["ShaderLayout", "Lines", "VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["Metal"], swiftSettings: [.define("METAL_SHADER_LIBRARY")], plugins: [.plugin(name: "MetalShaderPlugin")]),
     ]
 )
 `,
@@ -59,10 +63,34 @@ it('infers a project for each Swift target that uses MetalShaderPlugin, and give
 it('assigns linked shaders and their include paths to one analysis group, with loose shaders grouped at the workspace root', async ({ fileWorkspace, graph }) => {
     const targets = await Promise.all(['Effects', 'Vector', 'workspace-root'].map((project) => fileWorkspace.targetOptions(analyzeExecutor.options, { graph, project, target: TARGET })));
 
-    expect(targets.map(({ groups }) => groups.map(({ units, includes }) => ({ units, includes: includes?.toSorted() })))).toStrictEqual([
-        [{ units: ['libs/swift/ui/Effects/Metal/demo.metal'], includes: ['libs/cpp', 'libs/cpp/graphics/shading', 'libs/cpp/graphics/vector', 'libs/swift/graphics/ShaderLayout/include', 'libs/swift/ui/Effects/Metal'] }],
-        [{ units: ['libs/cpp/graphics/vector/winding.metal'], includes: ['libs/cpp', 'libs/cpp/graphics/vector'] }],
+    expect(targets.map(({ groups }) => groups.map(Struct.pick(['units', 'includes'])))).toStrictEqual([
+        [{ units: ['libs/swift/ui/Effects/Metal/demo.metal'], includes: ['libs/swift/ui/Effects/Metal', 'libs/swift/graphics/ShaderLayout/include', 'libs/swift/graphics/Lines/Metal', 'libs/cpp/graphics/shading', 'libs/cpp'] }],
+        [{ units: ['libs/cpp/graphics/vector/winding.metal'], includes: ['libs/cpp'] }],
         [{ units: ['tests/shader.metal'], includes: ['libs/cpp'] }],
+    ]);
+});
+
+it('analyzes the shaders of each package under the metal.cfg that package holds, and under the one beside the plugin where it holds none', async ({ workspace }) => {
+    const client = (configuration: string) => `clients/${configuration}`;
+    const sources = (name: string) => ({
+        [`${client(name)}/Package.swift`]: `// swift-tools-version: 6.4
+import PackageDescription
+
+let package = Package(name: "${name}", platforms: [.macOS(.v27)], dependencies: [.package(path: "../..")], targets: [
+    .target(name: "${name}", dependencies: [.product(name: "Effects", package: "${basename(workspace.root)}")], path: ".", exclude: ["Metal"], plugins: [.plugin(name: "MetalShaderPlugin", package: "${basename(workspace.root)}")]),
+])
+`,
+        [`${client(name)}/${name}.swift`]: 'public let halo = 1\n',
+        [`${client(name)}/Metal/halo.metal`]: SHADER,
+    });
+    prepare(workspace).write({ ...sources('Halo'), ...sources('Glow'), [`${client('Halo')}/.config/metal.cfg`]: '-ffp-contract=on\n' });
+    const graph = await swift(workspace);
+    const options = await Promise.all(['Halo', 'Glow', 'Effects'].map((project) => workspace.targetOptions(analyzeExecutor.options, { graph, project, target: TARGET })));
+
+    expect(options.map(({ config, groups }) => ({ config, units: groups.flatMap(Struct.get('units')) }))).toStrictEqual([
+        { config: 'clients/Halo/.config/metal.cfg', units: ['clients/Halo/Metal/halo.metal'] },
+        { config: '.config/metal.cfg', units: ['clients/Glow/Metal/halo.metal'] },
+        { config: '.config/metal.cfg', units: ['libs/swift/ui/Effects/Metal/demo.metal'] },
     ]);
 });
 
@@ -78,7 +106,7 @@ let declaration = try String(contentsOf: map, encoding: .utf8)
 let name = String(declaration.split(separator: " ")[1])
 let package = Package(name: "MetalSuite", targets: [
     .target(name: name, path: folder, cSettings: [.define(name)]),
-    .plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/developer/MetalShaderPlugin"),
+    .plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/graphics/MetalShaderPlugin"),
     .target(name: "Effects", dependencies: [.target(name: name)], path: "libs/swift/ui/Effects", exclude: ["Metal"], plugins: [.plugin(name: "MetalShaderPlugin")]),
 ])
 `,

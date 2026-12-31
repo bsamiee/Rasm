@@ -231,14 +231,23 @@ typedef struct material_cost {
 material_lamp_response(float temperature, size_t count, const float* bodies, float* gains, float* colors);
 
 [[gnu::nothrow]]
+MEANING("Folds layers of each texel into its color, its highlight and its slope as material_layers_taken does, for a set of pictures without one for them. A fluorescent layer it folds "
+        "gives off its light in unit daylight") void
+material_layers_fold(material_texel* _Nullable texels,
+    size_t count,
+    packed_float4 taken MEANING("Share folded of the coat, the light under the surface, the light through it and fluorescence, 1 for a layer without a picture and 0 for one with its own"),
+    bool joined MEANING("Takes the haze into the highlight"));
+
+[[gnu::nothrow]]
 MEANING("Repeating domain a program is usually baked on: square texels, an eighth of the shorter side to cut over, a fourth of that to blend over, and every spacing free to close it") material_domain
 material_program_domain_read(const material_program* program, float width MEANING("Meters the domain spans, 0 for the width the program shows itself at"), uint32_t columns, uint32_t rows);
 
 [[gnu::nothrow]] MEANING("Radii in meters a program reads the convexity within, the least first, so a host measures an object at those alone. Gives how many there are, also past the capacity") size_t
 material_program_radii_read(const material_program* program, float* _Nullable radii, size_t capacity);
 
-[[gnu::nothrow]] MEANING("Plans the parts of a domain and forms nothing yet. The bake retains the program and every texture it was given and copies the rest, so all records can go when the call "
-                         "returns. Its calls can come from any thread, one at a time") scheduling_status
+[[gnu::nothrow]] MEANING("Plans the parts of a domain and forms nothing yet. The bake owns the program its instance makes, with its backing and every texture it was given, and copies the rest, so "
+                         "the program handle and all records can go when the call returns. Textures the instance displaced stay with it, for comparisons alone, until an edit replaces them. "
+                         "Its calls can come from any thread, one at a time") scheduling_status
 material_bake_create(material_program* program,
     const material_instance* _Nullable instance MEANING("Pictures and fields of this surface alone, null for those of the program"),
     const material_domain* domain,
@@ -250,8 +259,9 @@ material_bake_create(material_program* program,
 
 [[gnu::nothrow]] MEANING("What a write will hold and how long it takes. The one call that can run beside another on the same bake") material_cost material_bake_cost_read(const material_bake* bake);
 
-[[gnu::nothrow]] MEANING("Goes on with an edited program or instance, or with surroundings measured anew, copied as in bake_create. What the stages before the first change found stays as long as it "
-                         "fits. New surroundings leave the relief a maker formed, up to the first stage of wear. An unfinished window ends") scheduling_status
+[[gnu::nothrow]]
+MEANING("Goes on with an edited program or instance, or with surroundings measured anew, owned and copied as in bake_create. What the stages before the first change found stays as long as it "
+        "fits. New surroundings leave the relief a maker formed, up to the first stage of wear. An unfinished window ends") scheduling_status
 material_bake_edit(material_bake* bake,
     material_program* program,
     const material_instance* _Nullable instance,

@@ -1,5 +1,35 @@
 id: no-environment-self
 snapshots:
+  "struct Exporting: ViewModifier { @Environment(\\.self) var first; @Environment(\\.self) var second; func body(content: Content) -> some View { content.overlay(Text(first.locale.identifier)).environment(\\.self, second) } }":
+    labels:
+    - source: "@Environment(\\.self)"
+      style: primary
+      start: 33
+      end: 53
+    - source: Environment
+      style: secondary
+      start: 34
+      end: 45
+    - source: \
+      style: secondary
+      start: 46
+      end: 47
+    - source: \.self
+      style: secondary
+      start: 46
+      end: 52
+    - source: first
+      style: secondary
+      start: 58
+      end: 63
+    - source: first
+      style: secondary
+      start: 58
+      end: 63
+    - source: "@Environment(\\.self) var first"
+      style: secondary
+      start: 33
+      end: 63
   "struct Label: View { @Environment(\\.self) private var environment; var body: some View { Text(environment.locale.identifier) } }":
     labels:
     - source: "@Environment(\\.self)"
@@ -18,3 +48,45 @@ snapshots:
       style: secondary
       start: 34
       end: 40
+    - source: environment
+      style: secondary
+      start: 54
+      end: 65
+    - source: environment
+      style: secondary
+      start: 54
+      end: 65
+    - source: "@Environment(\\.self) private var environment"
+      style: secondary
+      start: 21
+      end: 65
+  "struct Row: View { @SwiftUI.Environment(\\.self) private var values; var body: some View { LabelView(locale: self.values.locale) } }":
+    labels:
+    - source: "@SwiftUI.Environment(\\.self)"
+      style: primary
+      start: 19
+      end: 47
+    - source: SwiftUI.Environment
+      style: secondary
+      start: 20
+      end: 39
+    - source: \
+      style: secondary
+      start: 40
+      end: 41
+    - source: \.self
+      style: secondary
+      start: 40
+      end: 46
+    - source: values
+      style: secondary
+      start: 60
+      end: 66
+    - source: values
+      style: secondary
+      start: 60
+      end: 66
+    - source: "@SwiftUI.Environment(\\.self) private var values"
+      style: secondary
+      start: 19
+      end: 66

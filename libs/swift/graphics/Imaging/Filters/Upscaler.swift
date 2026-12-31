@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
@@ -6,6 +7,7 @@ internal import CoreImage.CIFilterBuiltins
 internal import CoreMedia
 @unsafe @preconcurrency internal import CoreVideo
 internal import Dispatch
+internal import Encoding
 internal import Foundation
 public import Rendering
 @unsafe @preconcurrency internal import VideoToolbox
@@ -19,7 +21,23 @@ public struct ImageUpscaler: Sendable {
         case ready
     }
 
-    private static let largestTile = 1_920
+    private struct Tile {
+        let region: CGRect
+        let shared: CGSize
+    }
+
+    private struct Buffers: Sendable {
+        let format: OSType
+        let source: CVPixelBufferAttributes
+        let destination: CVPixelBufferAttributes
+    }
+
+    private static let preparations = SharedTasks<Int, Void, RenderingError>()
+
+    private static var largestTile: SIMD2<Int> {
+        let stated = VTSuperResolutionScalerConfiguration.maximumDimensions.map { size in SIMD2(Int(size.width), Int(size.height)) }
+        return pointwiseMin(stated ?? SIMD2(repeating: 1_920), SIMD2(repeating: 1_920))
+    }
 
     public static var factors: [Int] { VTSuperResolutionScalerConfiguration.isSupported ? VTSuperResolutionScalerConfiguration.supportedScaleFactors : [] }
 
@@ -28,7 +46,7 @@ public struct ImageUpscaler: Sendable {
     public let limit: Duration
 
     public init(factor: Int, overlap: Int = 64, limit: Duration = .seconds(20)) throws(RenderingError) {
-        try RenderingError.require(Self.factors.contains(factor) && (0...(Self.largestTile / 4)).contains(overlap) && limit > .zero, .parameters)
+        try RenderingError.require(Self.factors.contains(factor) && (0...(Self.largestTile.min() / 4)).contains(overlap) && limit > .zero, .parameters)
         self.factor = factor
         self.overlap = overlap
         self.limit = limit
@@ -38,125 +56,175 @@ public struct ImageUpscaler: Sendable {
 
     public var model: Model {
         get throws(RenderingError) {
-            let configuration = try configuration(width: Self.largestTile, height: Self.largestTile)
+            let configuration = try configuration(of: Self.largestTile)
             return switch configuration.configurationModelStatus {
             case .ready: .ready
             case .downloading: .downloading(configuration.configurationModelPercentageAvailable)
-            default: .missing
+            case .downloadRequired: .missing
+            @unknown default: .missing
             }
         }
     }
 
     @concurrent public func prepare() async throws(RenderingError) {
-        let configuration = try configuration(width: Self.largestTile, height: Self.largestTile)
-        switch configuration.configurationModelStatus {
-        case .ready: ()
-        default: try await RenderingError.bridging(as: RenderingError.renderFailed) { try await configuration.downloadConfigurationModel() }
+        try await Self.preparations.value(for: factor) { () async throws(RenderingError) in
+            switch try model {
+            case .ready: ()
+            case .downloading: throw .unmet(.requiredInput)
+            case .missing:
+                let configuration = try configuration(of: Self.largestTile)
+                try await RenderingError.bridging(as: RenderingError.renderFailed) { try await configuration.downloadConfigurationModel() }
+            }
         }
     }
 
-    private func configuration(width: Int, height: Int) throws(RenderingError) -> VTSuperResolutionScalerConfiguration {
+    private func configuration(of size: SIMD2<Int>) throws(RenderingError) -> VTSuperResolutionScalerConfiguration {
+        let least = VTSuperResolutionScalerConfiguration.minimumDimensions.map { size in SIMD2(Int(size.width), Int(size.height)) } ?? .one
+        try RenderingError.require(all(size .<= Self.largestTile), .capacity(size.max(), limit: Self.largestTile.max()))
+        try RenderingError.require(all(size .>= least), .region)
         let configuration = VTSuperResolutionScalerConfiguration(
-            frameWidth: width, frameHeight: height, scaleFactor: factor, inputType: .image, usePrecomputedFlow: false, qualityPrioritization: .normal,
+            frameWidth: size.x, frameHeight: size.y, scaleFactor: factor, inputType: .image, usePrecomputedFlow: false, qualityPrioritization: .normal,
             revision: VTSuperResolutionScalerConfiguration.defaultRevision)
-        return switch configuration {
-        case let configuration?: configuration
-        case nil: throw .unmet(.capacity(max(width, height), limit: Self.largestTile))
-        }
+        return try RenderingError.require(configuration, or: .refused(.init(.unsupported, stating: "This Mac enlarges no picture of \(size.x) by \(size.y) pixels \(factor) times")))
     }
 
     // --- [ENLARGING]
 
     @concurrent public func upscale(_ image: CIImage, using context: CIContext? = nil, within memory: PixelBudget = .memory) async throws(RenderingError) -> CIImage {
         let (bounds, width, height) = try image.extent.finitePixelExtent()
-        try memory.admit(width: width, height: height, bytesPerPixel: MemoryLayout<SIMD4<Float16>>.size * factor * factor)
-        let side = (width: min(width, Self.largestTile), height: min(height, Self.largestTile))
-        let configuration = try configuration(width: side.width, height: side.height)
+        let side = pointwiseMin(SIMD2(width, height), Self.largestTile)
+        let configuration = try configuration(of: side)
         try RenderingError.require(configuration.configurationModelStatus == .ready, .requiredInput)
-        let regions = product(starts(over: height, by: side.height), starts(over: width, by: side.width)).map { y, x in CGRect(x: x, y: y, width: side.width, height: side.height) }
-        let source = image.transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
-        let context = context ?? ImagingContextCache.displayP3
-        let schedule = FrameSchedule(depth: 1, limit: limit, access: .process)
-        let queue = DispatchQueue.global(qos: .userInitiated)
-        nonisolated(unsafe) let processor = VTFrameProcessor()
-        try await schedule.run(on: queue) { () throws(RenderingError) in
-            try RenderingError.bridging(as: RenderingError.renderFailed) { try unsafe processor.startSession(configuration: configuration) }
+        let buffers = try RenderingError.require(buffers(for: configuration, of: side), or: .refused(.init(.unsupported, stating: "The enlarger takes no format whose depth is known")))
+        let tiles = product(starts(over: height, by: side.y), starts(over: width, by: side.x)).map { down, across in
+            Tile(region: CGRect(x: across.start, y: down.start, width: side.x, height: side.y), shared: CGSize(width: across.shared, height: down.shared))
         }
-        defer { queue.async { unsafe processor.endSession() } }
-        let (format, space) = (Self.deepest(of: configuration.supportedPixelFormats), CGColorSpace(name: CGColorSpace.displayP3))
-        let tiles = try await regions.concurrentMap(maxConcurrent: 1) { [self] region async throws(RenderingError) -> CIImage in
-            nonisolated(unsafe) let input = try buffer(width: side.width, height: side.height, format: format, attributes: configuration.sourcePixelBufferAttributes)
-            let output = try buffer(width: side.width * factor, height: side.height * factor, format: format, attributes: configuration.destinationPixelBufferAttributes)
-            try await schedule.run(on: queue) { () throws(RenderingError) in
+        let grant = try await memory.reserve(side.x * side.y * (1 + tiles.count * factor * factor) * MemoryLayout<SIMD4<Float16>>.stride)
+        defer { extendLifetime(grant) }
+        nonisolated(unsafe) let input = try buffer(of: side, buffers.format, buffers.source)
+        let outputs = try tiles.map { _ throws(RenderingError) in try buffer(of: side &* factor, buffers.format, buffers.destination) }
+        let source = image.transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+        let opaque = image.isOpaque ? source : source.unpremultiplyingAlpha().settingAlphaOne(in: CGRect(x: 0, y: 0, width: width, height: height))
+        let (context, space) = (context ?? ImageResources.bitmapContext(), CGColorSpace(name: CGColorSpace.displayP3))
+        let session = ScalerSession(limit: limit, holding: grant)
+        try await session.start(configuration)
+        try await zip(tiles, outputs).async.forEach { tile, output async throws(RenderingError) in
+            try await session.schedule.run(on: session.queue) { () throws(RenderingError) in
                 let destination = unsafe CIRenderDestination(pixelBuffer: input)
                 destination.colorSpace = space
-                _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try context.startTask(toRender: source, from: region, to: destination, at: .zero).waitUntilCompleted() }
+                _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try context.startTask(toRender: opaque, from: tile.region, to: destination, at: .zero).waitUntilCompleted() }
             }
-            let parameters = try unsafe request(from: input, into: output)
-            try await schedule.value { (answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) in
-                unsafe processor.process(parameters: parameters) { _, error in
-                    let failure: RenderingError? = error.map { failure in .renderFailed(failure as NSError) }
-                    answer(failure.map(Result.failure) ?? .success(()))
-                }
-            }
-            let tile = CIImage(cvPixelBuffer: output, options: [.colorSpace: space.map { space in space as Any } ?? NSNull()])
-            return feathered(tile.transformed(by: CGAffineTransform(translationX: region.minX * CGFloat(factor), y: region.minY * CGFloat(factor))), of: region)
+            try await unsafe session.enlarge(input, into: output)
         }
-        let enlarged = tiles.reduce(CIImage.empty()) { canvas, tile in tile.composited(over: canvas) }
-        return enlarged.transformed(by: CGAffineTransform(translationX: bounds.minX * CGFloat(factor), y: bounds.minY * CGFloat(factor)))
+        let scale = CGAffineTransform(scaleX: CGFloat(factor), y: CGFloat(factor))
+        let joined = zip(tiles, outputs).reduce(CIImage.empty()) { canvas, part in
+            let (tile, output) = part
+            let shown = CIImage(cvPixelBuffer: output, options: [.colorSpace: space.map { space in space as Any } ?? NSNull()])
+            let origin = tile.region.origin.applying(scale)
+            return feathered(shown.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)), of: tile).composited(over: canvas)
+        }
+        let covered = image.isOpaque ? joined : try masked(joined, by: source.clampedToExtent().transformed(by: scale).cropped(to: joined.extent))
+        return covered.transformed(by: CGAffineTransform(translationX: bounds.minX * CGFloat(factor), y: bounds.minY * CGFloat(factor)))
     }
 
-    static func deepest(of formats: [OSType]) -> OSType {
-        let rows = formats.lazy.map { format -> (format: OSType, depth: Int) in
-            let description = CVPixelFormatDescriptionCreateWithPixelFormatType(nil, format) as? [CFString: Any]
-            let depth = description?[kCVPixelFormatBitsPerComponent] as? Int
-            let planes = description?[kCVPixelFormatPlanes] as? [[CFString: Any]]
-            return (format, depth ?? planes?.compactMap { $0[kCVPixelFormatBitsPerComponent] as? Int }.min() ?? 0)
-        }
-        return rows.max { first, second in first.depth < second.depth }?.format ?? kCVPixelFormatType_64RGBAHalf
+    private func starts(over length: Int, by side: Int) -> [(start: Int, shared: Int)] {
+        let starts = length <= side ? [0] : Array(stride(from: 0, to: length - side, by: side - min(overlap, side - 1))) + [length - side]
+        return zip(starts, [nil] + starts.map(Optional.some)).map { start, before in (start, before.map { before in before + side - start } ?? 0) }
     }
 
-    private func starts(over length: Int, by side: Int) -> [Int] { length <= side ? [0] : Array(stride(from: 0, to: length - side, by: side - overlap)) + [length - side] }
-
-    private func request(from input: CVPixelBuffer, into output: CVPixelBuffer) throws(RenderingError) -> VTSuperResolutionScalerParameters {
-        let frames = (VTFrameProcessorFrame(buffer: input, presentationTimeStamp: .zero), VTFrameProcessorFrame(buffer: output, presentationTimeStamp: .zero))
-        let parameters: VTSuperResolutionScalerParameters? =
-            switch frames {
-            case (let input?, let output?):
-                VTSuperResolutionScalerParameters(sourceFrame: input, previousFrame: nil, previousOutputFrame: nil, opticalFlow: nil, submissionMode: .random, destinationFrame: output)
-            default: nil
-            }
-        return switch parameters {
-        case let parameters?: parameters
-        case nil: throw .unmet(.parameters)
-        }
-    }
-
-    private func buffer(width: Int, height: Int, format: OSType, attributes: [String: any Sendable]) throws(RenderingError) -> CVPixelBuffer {
-        var buffer: CVPixelBuffer?
-        let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, width, height, format, attributes as CFDictionary, &buffer)
-        return switch (status, buffer) {
-        case (kCVReturnSuccess, let buffer?): buffer
-        default: throw .unavailable(.texture(width: width, height: height))
-        }
-    }
-
-    private func feathered(_ tile: CIImage, of region: CGRect) -> CIImage {
-        let scale = CGFloat(factor)
-        let frame = CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale)
-        let reach = CGFloat(overlap) * scale
-        let edges = [(isInner: region.minX > 0, end: CGPoint(x: frame.minX + reach, y: frame.minY)), (isInner: region.minY > 0, end: CGPoint(x: frame.minX, y: frame.minY + reach))]
-        return edges.filter { edge in edge.isInner && reach > 0 }.reduce(tile) { shown, edge in
+    private func feathered(_ picture: CIImage, of tile: Tile) -> CIImage {
+        let frame = tile.region.applying(CGAffineTransform(scaleX: CGFloat(factor), y: CGFloat(factor)))
+        let reach = CGSize(width: tile.shared.width * CGFloat(factor), height: tile.shared.height * CGFloat(factor))
+        let edges = [CGPoint(x: frame.minX + reach.width, y: frame.minY), CGPoint(x: frame.minX, y: frame.minY + reach.height)]
+        return edges.filter { end in end != frame.origin }.reduce(picture) { shown, end in
             let ramp = CIFilter.linearGradient()
-            ramp.point0 = frame.origin
-            ramp.point1 = edge.end
-            ramp.color0 = .black
-            ramp.color1 = .white
+            (ramp.point0, ramp.point1, ramp.color0, ramp.color1) = (frame.origin, end, .black, .white)
             let blend = CIFilter.blendWithMask()
-            blend.inputImage = shown
-            blend.backgroundImage = CIImage(color: .clear).cropped(to: frame)
-            blend.maskImage = ramp.outputImage
+            (blend.inputImage, blend.backgroundImage, blend.maskImage) = (shown, CIImage(color: .clear).cropped(to: frame), ramp.outputImage)
             return blend.outputImage?.cropped(to: frame) ?? shown
+        }
+    }
+
+    private func masked(_ picture: CIImage, by coverage: CIImage) throws(RenderingError) -> CIImage {
+        let blend = CIFilter.blendWithAlphaMask()
+        (blend.inputImage, blend.backgroundImage, blend.maskImage) = (picture, CIImage(color: .clear).cropped(to: picture.extent), coverage)
+        return try RenderingError.require(blend.outputImage?.cropped(to: picture.extent), or: .renderFailed(nil))
+    }
+
+    // --- [BUFFERS]
+
+    static func depth(of format: OSType) -> Int? {
+        let description = CVPixelFormatDescriptionCreateWithPixelFormatType(nil, format) as? [CFString: Any]
+        let planes = (description?[kCVPixelFormatPlanes] as? [[CFString: Any]]).map { planes in planes.map { plane in plane[kCVPixelFormatBitsPerComponent] as? Int } }
+        let depths = planes ?? [description?[kCVPixelFormatBitsPerComponent] as? Int]
+        return depths.contains(nil) ? nil : depths.compactMap(\.self).min()
+    }
+
+    static func deepest(of formats: [OSType]) -> OSType? {
+        formats.compactMap { format in depth(of: format).map { depth in (format: format, depth: depth) } }.max { first, second in first.depth < second.depth }?.format
+    }
+
+    private func buffers(for configuration: VTSuperResolutionScalerConfiguration, of side: SIMD2<Int>) -> Buffers? {
+        func resolved(_ format: OSType, _ size: SIMD2<Int>, _ attributes: [String: any Sendable]) -> CVPixelBufferAttributes? {
+            let asked = CVPixelBufferAttributes(pixelFormatTypes: [CVPixelFormatType(rawValue: format)], size: CVImageSize(width: size.x, height: size.y), compatibility: .metalTexture)
+            return CVPixelBufferAttributes(merging: [asked, CVPixelBufferAttributes(rawAttributes: attributes)])
+        }
+        let usable = configuration.supportedPixelFormats.compactMap { format -> Buffers? in
+            resolved(format, side, configuration.sourcePixelBufferAttributes).flatMap { source in
+                resolved(format, side &* factor, configuration.destinationPixelBufferAttributes).map { destination in Buffers(format: format, source: source, destination: destination) }
+            }
+        }
+        let format = Self.deepest(of: usable.map(\.format))
+        return usable.first { buffers in buffers.format == format }
+    }
+
+    private func buffer(of size: SIMD2<Int>, _ format: OSType, _ attributes: CVPixelBufferAttributes) throws(RenderingError) -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, size.x, size.y, format, attributes.rawAttributes as CFDictionary, &buffer)
+        return try RenderingError.require(status == kCVReturnSuccess ? buffer : nil, or: .renderFailed(NSError(domain: NSOSStatusErrorDomain, code: Int(status))))
+    }
+}
+
+private actor ScalerSession {
+    let queue = DispatchSerialQueue(label: "Imaging.Upscaler", qos: .userInitiated)
+    let schedule: FrameSchedule
+    private let grant: Reservation
+    private var started: VTFrameProcessor?
+
+    init(limit: Duration, holding grant: Reservation) { (schedule, self.grant) = (FrameSchedule(depth: 1, limit: limit, access: .process), grant) }
+
+    isolated deinit { started?.endSession() }
+
+    nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
+
+    private func begin(_ configuration: VTSuperResolutionScalerConfiguration) -> Result<Void, RenderingError> {
+        Result { () throws(RenderingError) in
+            let processor = VTFrameProcessor()
+            try RenderingError.bridging(as: RenderingError.renderFailed) { try processor.startSession(configuration: configuration) }
+            started = processor
+        }
+    }
+
+    private func process(_ parameters: VTSuperResolutionScalerParameters, _ answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) {
+        started?.process(parameters: parameters) { @Sendable [self] parameters, error in
+            withExtendedLifetime((self, parameters)) { answer(error.map { error in .failure(.renderFailed(error as NSError)) } ?? .success(())) }
+        }
+    }
+
+    nonisolated func start(_ configuration: VTSuperResolutionScalerConfiguration) async throws(RenderingError) {
+        try await schedule.run(on: queue) { [self] () throws(RenderingError) in try assumeIsolated { session in session.begin(configuration) }.get() }
+    }
+
+    nonisolated func enlarge(_ input: CVPixelBuffer, into output: CVPixelBuffer) async throws(RenderingError) {
+        let frames = (VTFrameProcessorFrame(buffer: input, presentationTimeStamp: .zero), VTFrameProcessorFrame(buffer: output, presentationTimeStamp: .zero))
+        let asked = frames.0.flatMap { source in
+            frames.1.flatMap { target in
+                VTSuperResolutionScalerParameters(sourceFrame: source, previousFrame: nil, previousOutputFrame: nil, opticalFlow: nil, submissionMode: .random, destinationFrame: target)
+            }
+        }
+        nonisolated(unsafe) let parameters = try RenderingError.require(asked, or: .unmet(.parameters))
+        try await schedule.value { [self] (answer: @escaping @Sendable (Result<Void, RenderingError>) -> Void) in
+            queue.async { [self] in assumeIsolated { session in unsafe session.process(parameters, answer) } }
         }
     }
 }

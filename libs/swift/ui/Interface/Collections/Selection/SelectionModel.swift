@@ -9,7 +9,7 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
     public private(set) var focus: ID?
     public let count: ClosedRange<Int>
 
-    public init(_ ids: some Collection<ID>, anchor: ID? = nil, focus: ID? = nil, count: ClosedRange<Int> = 0...Int.max) {
+    public init(_ ids: some BidirectionalCollection<ID>, anchor: ID? = nil, focus: ID? = nil, count: ClosedRange<Int> = 0...Int.max) {
         self.count = count.clamped(to: 0...Int.max)
         self.ids = Set(ids.lazy.uniqued().prefix(self.count.upperBound))
         let only = self.ids.count == 1 ? self.ids.first : nil
@@ -19,11 +19,11 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
 
     public init(count: ClosedRange<Int> = 0...Int.max) { self.init(EmptyCollection(), count: count) }
 
-    init(_ selected: Set<ID>, in order: some Collection<ID>, anchor: ID?, focus: ID?, count: ClosedRange<Int>) {
+    init(_ selected: Set<ID>, in order: some BidirectionalCollection<ID>, anchor: ID?, focus: ID?, count: ClosedRange<Int>) {
         self.init(order.lazy.filter(selected.contains), anchor: anchor, focus: focus, count: count)
         ids = adding(order, to: ids, upTo: self.count.lowerBound)
-        self.anchor = self.anchor.flatMap(ids.firstIndex(of:)).map { ids[$0] } ?? order.first(where: ids.contains)
-        self.focus = self.focus.flatMap(order.firstIndex(of:)).map { order[$0] } ?? (ids.count == 1 ? ids.first : nil)
+        self.anchor = self.anchor.flatMap { anchor in ids.contains(anchor) ? anchor : nil } ?? order.first(where: ids.contains)
+        self.focus = self.focus.flatMap { focus in order.contains(focus) ? focus : nil } ?? (ids.count == 1 ? ids.first : nil)
     }
 
     public mutating func select(_ id: ID, in order: some RandomAccessCollection<ID>, modifiers: EventModifiers = []) {
@@ -43,20 +43,20 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
         self = Self(next.selection, in: order, anchor: next.anchor, focus: target.map { order[$0] } ?? focus, count: count)
     }
 
-    public mutating func selectAll(in order: some Collection<ID>) {
+    public mutating func selectAll(in order: some BidirectionalCollection<ID>) {
         let all = Array(order.lazy.uniqued().prefix(count.upperBound))
         (ids, anchor, focus) = (Set(all), all.first, all.last)
     }
 
-    public mutating func replace(with chosen: some Collection<ID>) {
-        let next = Set(chosen.lazy.uniqued().prefix(count.upperBound))
-        ids = adding(ids, to: next, upTo: count.lowerBound)
-        anchor = anchor.flatMap(ids.firstIndex(of:)).map { ids[$0] } ?? chosen.first(where: ids.contains) ?? ids.first
+    public mutating func replace(with chosen: some BidirectionalCollection<ID>) {
+        let next = Self(chosen, focus: focus, count: count)
+        let held = anchor.flatMap { anchor in next.ids.contains(anchor) ? anchor : nil }
+        (ids, anchor) = next.ids.count < count.lowerBound ? (ids, anchor) : (next.ids, held ?? chosen.first(where: next.ids.contains))
     }
 
     public mutating func clear() { (ids, anchor) = count.lowerBound == 0 ? ([], nil) : (ids, anchor) }
 
-    public mutating func keep(only order: some Collection<ID>) { self = Self(ids, in: order, anchor: anchor, focus: focus, count: count) }
+    public mutating func keep(only order: some BidirectionalCollection<ID>) { self = Self(ids, in: order, anchor: anchor, focus: focus, count: count) }
 
     private func extended<Order: RandomAccessCollection<ID>>(_ kept: Set<ID>, from start: Order.Index, to target: Order.Index, in order: Order) -> Set<ID> {
         let range = order[min(start, target)...max(start, target)]
@@ -65,5 +65,20 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
 
     private func adding(_ candidates: some Sequence<ID>, to kept: Set<ID>, upTo limit: Int) -> Set<ID> {
         kept.union(candidates.lazy.filter { !kept.contains($0) }.uniqued().prefix(max(0, limit - kept.count)))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Binding {
+    @MainActor func model<ID: Hashable & Sendable>(
+        in order: some BidirectionalCollection<ID> & Sendable, anchor: Binding<ID?>, focus: Binding<ID?>, count: ClosedRange<Int> = 0...Int.max
+    ) -> Binding<SelectionModel<ID>> where Value == Set<ID> {
+        Binding<SelectionModel<ID>>(
+            get: { SelectionModel(wrappedValue, in: order, anchor: anchor.wrappedValue, focus: focus.wrappedValue, count: count) },
+            set: { model in
+                (anchor.wrappedValue, focus.wrappedValue) = (model.anchor, model.focus)
+                commit(model.ids)
+            })
     }
 }

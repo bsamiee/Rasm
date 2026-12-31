@@ -1,7 +1,7 @@
+internal import Color
 internal import Containers
 internal import CoreGraphics
 public import EffectsLayout
-internal import Interface
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
@@ -15,7 +15,7 @@ extension SurfaceEffect where Self == LayerBody {
 
     public static var meltingShapes: Self {
         let disc = LayerDrops(count: 1, radius: .share(0.09), orbit: 0, center: .pointer(resting: UnitPoint(x: 0.72, y: 0.5)), turnsPerSecond: .zero, spreadsPerSecond: 0)
-        let rim = LayerStyle.stroke(RegionLine(thickness: 1.5)).with { rim in rim.ink = .regions([.theme(\.accent), .theme(\.selection)]) }
+        let rim = LayerStyle.stroke(RegionLine(thickness: 1.5)).with { rim in rim.ink = .regions([.theme(.accent), .theme(.selected)]) }
         return .styles(rim, outline: .figures([.rounded(.even(.share(0.045)), inset: .share(0.15)), .drops(disc)], flow: .share(0.027)))
     }
 
@@ -24,7 +24,7 @@ extension SurfaceEffect where Self == LayerBody {
     public static var backlitIconTile: Self {
         Self(
             outline: .rounded(.even(.share(0.2)), inset: .share(0.04)),
-            surface: LayerSurface(profile: LayerProfile(rise: 1, width: 1.5), material: .opaque(.theme(\.canvas)), backing: LayerBacking(thickness: 0), content: .color),
+            surface: LayerSurface(profile: LayerProfile(rise: 1, width: 1.5), material: .opaque(.theme(.canvas)), backing: LayerBacking(thickness: 0), content: .color),
             styles: [.glow(radius: 30, opacity: 0.5), .rim(width: 1.5)])
     }
 
@@ -82,7 +82,7 @@ extension SurfaceEffect where Self == LayerBody {
 
     public static var volumetricJelly: Self {
         let profile = LayerProfile(rise: 16, width: .share(0.36), section: .round, stretch: CGSize(width: 1.08, height: 0.96))
-        let material = LayerMaterial.glass(shading_dielectric.soda_lime_clear, over: 16, dispersion: 0).colored(.theme(\.accent), share: 0.25)
+        let material = LayerMaterial.glass(shading_dielectric.soda_lime_clear, over: 16, dispersion: 0).colored(.theme(.accent), share: 0.25)
         let front = LayerFace(swell: .jelly, foldsPerSecond: SIMD2(0.477, -0.382))
         return Self(
             outline: .rounded(.even(.share(0.36)), inset: .share(0.14)), surface: LayerSurface(profile: profile, front: front, material: material, backing: LayerBacking(thickness: 16)),

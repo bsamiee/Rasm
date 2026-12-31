@@ -1,5 +1,4 @@
-internal import Algorithms
-internal import Foundation
+package import Foundation
 internal import NaturalLanguage
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,13 +12,16 @@ struct LetterSet: OptionSet, Sendable {
 }
 
 struct FoldedCandidate: Sendable {
-    let source: String
-    let title: String
-    let keywords: [String]
-    let subtitle: String
-    let titleLetters: LetterSet
+    struct Field: Sendable {
+        let text: String
+        let starts: [String.Index]
+    }
 
-    var letters: LetterSet { titleLetters.union(LetterSet(chain(keywords.joined(), subtitle))) }
+    let source: String
+    let title: Field
+    let keywords: [Field]
+    let subtitle: Field?
+    let titleLetters: LetterSet
 }
 
 struct TracedText {
@@ -28,60 +30,72 @@ struct TracedText {
 
     func sources(of ranges: RangeSet<String.Index>) -> [Range<String.Index>] {
         let scalars = folded.unicodeScalars
-        let matched = ranges.ranges.flatMap { range in
-            origins.dropFirst(scalars.distance(from: scalars.startIndex, to: range.lowerBound)).prefix(scalars.distance(from: range.lowerBound, to: range.upperBound))
+        var (cursor, offset) = (scalars.startIndex, origins.startIndex)
+        let sources = ranges.ranges.reduce(into: RangeSet<String.Index>()) { sources, range in
+            let first = offset + scalars.distance(from: cursor, to: range.lowerBound)
+            let end = first + scalars.distance(from: range.lowerBound, to: range.upperBound)
+            origins[first..<end].forEach { sources.insert(contentsOf: $0) }
+            (cursor, offset) = (range.upperBound, end)
         }
-        return Array(RangeSet(matched).ranges)
+        return Array(sources.ranges)
     }
 }
 
-struct TextFolding: Sendable {
+struct TextFolding: Equatable, Sendable {
     let options: String.CompareOptions
     let locale: Locale
 
-    func folded(_ text: some StringProtocol) -> String {
-        switch text.utf8.allSatisfy(UTF8.isASCII) {
-        case true: canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        case false: String(normalized(String(text)).map(\.character))
-        }
-    }
+    init(options: String.CompareOptions, locale: Locale) { (self.options, self.locale) = (options, locale.fixedForSearch) }
 
-    func folded(_ candidate: SearchableCandidate, title: String, subtitle: String? = nil) -> FoldedCandidate {
-        let (keywords, subtitle) = (candidate.keywords.map(folded), subtitle ?? candidate.subtitle.map(folded) ?? "")
-        return FoldedCandidate(source: candidate.title, title: title, keywords: keywords, subtitle: subtitle, titleLetters: LetterSet(title))
+    func folded(_ text: some StringProtocol) -> String {
+        text.isASCII ? canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ") : normalized(String(text)) { _, _ in }
     }
 
     func traced(_ source: String) -> TracedText {
-        let units = normalized(source)
-        return TracedText(folded: String(units.map(\.character)), origins: units.flatMap { unit in repeatElement(unit.origin, count: unit.character.unicodeScalars.count) })
+        var origins: [Range<String.Index>] = []
+        let folded = normalized(source) { character, origin in origins.append(contentsOf: repeatElement(origin, count: character.unicodeScalars.count)) }
+        return TracedText(folded: folded, origins: origins)
     }
 
-    private func normalized(_ source: String) -> [(character: Character, origin: Range<String.Index>)] {
-        let letters = source.indices.flatMap { start in
+    private func normalized(_ source: String, recording record: (Character, Range<String.Index>) -> Void) -> String {
+        var folded = ""
+        var whitespace: Range<String.Index>?
+        func append(_ character: Character, from origin: Range<String.Index>) {
+            folded.append(character)
+            record(character, origin)
+        }
+        source.indices.forEach { start in
             let origin = start..<source.index(after: start)
-            return canonical(source[origin]).lazy.map { (character: $0, origin: origin) }
+            canonical(source[origin]).forEach { character in
+                switch (character.isWhitespace, whitespace.take()) {
+                case (true, let prior): whitespace = folded.isEmpty ? nil : (prior?.lowerBound ?? start)..<origin.upperBound
+                case (false, let space?):
+                    append(" ", from: space)
+                    append(character, from: origin)
+                case (false, nil): append(character, from: origin)
+                }
+            }
         }
-        return letters.trimming(while: \.character.isWhitespace).chunked { first, second in first.character.isWhitespace && second.character.isWhitespace }.map { run in
-            let (first, last) = (run[run.startIndex], run[run.index(before: run.endIndex)])
-            return (first.character.isWhitespace ? " " : first.character, first.origin.lowerBound..<last.origin.upperBound)
-        }
+        return folded
     }
 
     private func canonical(_ text: some StringProtocol) -> String {
         let folded = text.folding(options: options, locale: locale)
-        return folded.utf8.allSatisfy(UTF8.isASCII) ? folded : withoutMarks(String(String.UnicodeScalarView(folded.unicodeScalars.map(widened))).precomposedStringWithCanonicalMapping)
+        return folded.isASCII ? folded : recomposed(folded)
     }
 
-    private func widened(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
-        switch scalar {
-        case "\u{FF9E}" where options.contains(.widthInsensitive): "\u{3099}"
-        case "\u{FF9F}" where options.contains(.widthInsensitive): "\u{309A}"
-        case "\u{131}" where options.contains(.diacriticInsensitive): "i"
-        default: scalar
+    private func recomposed(_ text: String) -> String {
+        let widened = text.unicodeScalars.lazy.map { [options] scalar -> Unicode.Scalar in
+            switch scalar {
+            case "\u{FF9E}" where options.contains(.widthInsensitive): "\u{3099}"
+            case "\u{FF9F}" where options.contains(.widthInsensitive): "\u{309A}"
+            case "\u{131}" where options.contains(.diacriticInsensitive): "i"
+            default: scalar
+            }
         }
+        let composed = String(String.UnicodeScalarView(widened)).precomposedStringWithCanonicalMapping
+        return options.contains(.diacriticInsensitive) ? String(composed.unicodeScalars.filter { !$0.properties.isUnread }) : composed
     }
-
-    private func withoutMarks(_ text: String) -> String { options.contains(.diacriticInsensitive) ? String(String.UnicodeScalarView(text.unicodeScalars.filter { !$0.properties.isUnread })) : text }
 }
 
 final class WordBreaker {
@@ -91,15 +105,21 @@ final class WordBreaker {
 
     init(locale: Locale) { ideographs = [.japanese, .hanSimplified, .hanTraditional].contains(locale.language.script) ? locale.naturalLanguage : nil }
 
-    func starts(in text: String) -> [String.Index] {
+    func field(_ text: String) -> FoldedCandidate.Field {
         let boundaries = text.indices.filter { index in text[index].isWordPart && (index == text.startIndex || !text[text.index(before: index)].isWordPart) }
-        return text.utf8.allSatisfy(UTF8.isASCII) ? boundaries : Set(boundaries + tokens(in: text)).sorted()
+        return FoldedCandidate.Field(text: text, starts: text.isASCII ? boundaries : tokenStarts(in: text).union(boundaries).sorted())
     }
 
-    private func tokens(in text: String) -> [String.Index] {
-        let tokenizer = (text.contains(where: \.isIdeographic) && !text.contains { $0.isLetter && !$0.isASCII && !$0.isIdeographic } ? stated : nil) ?? guessing
+    private func tokenStarts(in text: String) -> Set<String.Index> {
+        let isIdeographic = ideographs != nil && text.contains(where: \.isIdeographic) && !text.contains { $0.isLetter && !$0.isASCII && !$0.isIdeographic }
+        let tokenizer = (isIdeographic ? stated : nil) ?? guessing
+        var starts: Set<String.Index> = []
         tokenizer.string = text
-        return tokenizer.tokens(for: text.startIndex..<text.endIndex).map(\.lowerBound)
+        tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
+            starts.formUnion([range.lowerBound.samePosition(in: text)].compactMap(\.self))
+            return true
+        }
+        return starts
     }
 }
 
@@ -110,6 +130,10 @@ extension Unicode.Scalar.Properties {
         generalCategory == .format || isVariationSelector || (10...35).contains(canonicalCombiningClass.rawValue)
             || (Unicode.CanonicalCombiningClass.attachedBelowLeft ... .iotaSubscript).contains(canonicalCombiningClass)
     }
+}
+
+extension StringProtocol {
+    fileprivate var isASCII: Bool { utf8.allSatisfy(UTF8.isASCII) }
 }
 
 extension Character {
@@ -126,6 +150,8 @@ extension NLTokenizer {
 }
 
 extension Locale {
+    package var fixedForSearch: Locale { self == .autoupdatingCurrent ? .current : self }
+
     var naturalLanguage: NLLanguage? {
         switch language.script {
         case .hanSimplified: .simplifiedChinese

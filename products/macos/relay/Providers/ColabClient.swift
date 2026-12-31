@@ -15,14 +15,12 @@ nonisolated struct ColabLogin: ProviderLogin {
         let refreshToken: String?
     }
 
-    private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
-
     let data: Data
     let identity: AccountIdentity
     let renewed: Date?
 
     init?(_ data: Data) throws(AccountError) {
-        let document = try AccountError.catching { try Self.decoder.decode(Document.self, from: data) }
+        let document = try AccountError.catching { try JSONDecoder.snakeCase.decode(Document.self, from: data) }
         switch (document.type, document.refreshToken) {
         case ("authorized_user", let token?) where !token.isEmpty:
             identity = try AccountIdentity(accountID: document.account?.lowercased(), organizationID: nil, email: document.account, plan: nil)
@@ -70,11 +68,13 @@ nonisolated struct ColabUsageReport: Sendable {
 
     // --- [STORES]
 
-    func read(_ store: LoginStore) throws(AccountError) -> StoredLogin<ColabLogin> { try file(of: store).contents().flatMap(ColabLogin.init).map(StoredLogin.held) ?? .ended(.missing, of: nil) }
+    func read(_ store: LoginStore) throws(AccountError) -> StoredLogin<ColabLogin> {
+        try AccountError.catching { try file(of: store).contents() }.flatMap(ColabLogin.init).map(StoredLogin.held) ?? .ended(.missing, of: nil)
+    }
 
     func write(_ login: ColabLogin, to store: LoginStore) async throws(AccountError) {
         let target = file(of: store)
-        try target.deletingLastPathComponent().createDirectory(permissions: .ownerReadWriteExecute)
+        try AccountError.catching { try target.deletingLastPathComponent().createDirectory(permissions: .ownerReadWriteExecute) }
         try await target.write(login.data)
     }
 
@@ -84,28 +84,23 @@ nonisolated struct ColabUsageReport: Sendable {
 
     func authenticate(id: UUID, as expected: AccountIdentity?) async throws(AccountError) {
         let target = locations.colabFile(id)
-        let staging = target.deletingLastPathComponent().appending(path: "gcloud-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try staging.createDirectory(permissions: .ownerReadWriteExecute)
+        let folder = target.deletingLastPathComponent()
+        try AccountError.catching { try folder.createDirectory(permissions: .ownerReadWriteExecute) }
         let account: [String] = expected?.email.map { [$0] } ?? []
         let gcloud = ProviderTool(.colab, .name("gcloud"), environment: environment, withholding: ["CLOUDSDK_", "GOOGLE_APPLICATION_CREDENTIALS"])
-        let outcome = await Result { () async throws(AccountError) in
+        try await folder.withTemporaryDirectory(prefix: "gcloud") { staging async throws(AccountError) in
+            let configuration = try AccountError.catching { try staging.localPath.string }
             try await gcloud.run(
-                Arguments(["auth", "application-default", "login"] + account + ["--scopes=\(Self.scopes)"]), ["CLOUDSDK_CONFIG": staging.filePath.string], in: staging, within: Self.signInLimit,
+                Arguments(["auth", "application-default", "login"] + account + ["--scopes=\(Self.scopes)"]), ["CLOUDSDK_CONFIG": configuration], in: staging, within: Self.signInLimit,
                 output: .discarded)
-            switch try staging.appending(path: "application_default_credentials.json").contents() {
+            switch try AccountError.catching({ try staging.appending(path: "application_default_credentials.json").contents() }) {
             case let data?: try await target.write(data)
             case nil: throw AccountError.signInRequired(.colab, .missing)
             }
         }
-        _ = try AccountError.combine(outcome, Result { () throws(AccountError) in try AccountError.catching { try staging.remove() } })
     }
 
-    func endLogin(of account: Account, in store: LoginStore) throws(AccountError) {
-        switch (try read(store).hasLoginToRemove(of: account, in: store), store) {
-        case (true, .active): _ = try AccountError.catching { try locations.colabActiveFile.remove() }
-        default: break
-        }
-    }
+    func endLogin(of _: Account, in store: LoginStore) throws(AccountError) { _ = try AccountError.catching { try file(of: store).remove() } }
 
     // --- [USAGE]
 
@@ -118,8 +113,9 @@ nonisolated struct ColabUsageReport: Sendable {
     private func report(for credentials: URL) async throws(AccountError) -> AccountUsage {
         let colab = ProviderTool(.colab, .name("colab"), environment: environment)
         do throws(AccountError) {
+            let login = try AccountError.catching { try credentials.localPath.string }
             let printed = try await colab.run(
-                ["--auth", "adc", "usage"], ["GOOGLE_APPLICATION_CREDENTIALS": credentials.filePath.string, "COLAB_CLI_PUBLIC_API": "true"], in: locations.home, within: Self.usageLimit,
+                ["--auth", "adc", "usage"], ["GOOGLE_APPLICATION_CREDENTIALS": login, "COLAB_CLI_PUBLIC_API": "true"], in: locations.home, within: Self.usageLimit,
                 output: .string(limit: Configuration.outputByteLimit))
             return try ColabUsageReport.parse(printed).usage(observedAt: Date())
         } catch {

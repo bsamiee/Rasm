@@ -2,6 +2,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 internal import Containers
 internal import CoreGraphics
+internal import Encoding
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
@@ -35,7 +36,7 @@ extension ComputeEffect { func swept(in frame: EffectFrame) throws(RenderingErro
 extension EffectFrame {
     var held: EffectSurvey? { survey.flatMap { survey in survey.isTaken ? nil : survey } }
 
-    func covering(_ size: SIMD2<Int>) -> Self { with { frame in frame.context.pixelLength = bounds.width / CGFloat(size.x) } }
+    func covering(_ size: SIMD2<Int>) -> Self { with { frame in frame.raster = size } }
 
     fileprivate func taking(_ survey: EffectSurvey) -> Self {
         covering(survey.small).with { frame in
@@ -50,7 +51,7 @@ extension EffectFrame {
 extension EffectTextures {
     func standing<Owner, Role: Hashable & Sendable>(_: Owner.Type, _ formats: [Role: MTLPixelFormat], size: SIMD2<Int>, in graph: borrowing PassGraph) throws(RenderingError) -> [Role: any MTLTexture]
     {
-        try session.resources(of: Standing<Owner>.self, for: .init(size.x, size.y), in: graph) { allocator throws(RenderingError) in
+        try session.resources(of: Standing<Owner>.self, for: .init(size, formats), in: graph) { allocator throws(RenderingError) in
             try formats.mapKeyedValues { _, format throws(RenderingError) in try allocator.texture(width: size.x, height: size.y, pixelFormat: format, label: "Effects.Standing") }
         }
     }

@@ -9,7 +9,6 @@ public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-@unsafe @preconcurrency internal import MetalKit
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
@@ -42,31 +41,33 @@ internal import Synchronization
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let grout = joints.displayP3(in: frame.context)
-        let placed = placed(in: grout, over: frame)
+        let grout = joints.resolved(in: frame.context)
+        let placed = placed(in: grout.displayP3, over: frame)
         let isGrid = placed.arrangement == .lattice && laid.isEmpty && placed.cuts.scatter == 0 && placed.cuts.wander == 0
-        return EffectDraw(placed, colors: [grout], reach: frame.reach(of: placed.held.size, proportion: placed.held.proportion), refusal: isGrid ? nil : .textureInputs)
+        return EffectDraw(placed, palette: [grout], reach: frame.reach(of: placed.held.size, proportion: placed.held.proportion), refusal: isGrid ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let working = frame.context.working(for: source)
         let placed = placed(in: frame.context.straight(joints, in: working), over: frame).held
-        let laid = try graph.textures(of: self.laid, over: textures, in: frame) { role in
-            switch role {
-            case .detail: .map(atAnySize: true)
-            case .edges: .map()
-            case .drawing, .pieces: .integers
-            case .glasses, .borders, .colors: .swatch(shading_color_pixel(space: working, alpha: .straight))
-            default: .table
+        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_mosaic_role: any MTLTexture] {
+            try graph.textures(of: laid, over: textures, in: frame) { role in
+                switch role {
+                case .detail: .map(atAnySize: true)
+                case .edges: .map()
+                case .drawing, .pieces: .integers
+                case .glasses, .borders, .colors: .swatch(shading_color_pixel(space: working, alpha: .straight))
+                default: .table
+                }
             }
         }
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, graph throws(RenderingError) in
-            try guides.passes(Self.self, for: .init(input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
-                var placed = placed
-                placed.course = guides.course(work.course, at: step)
-                return placed.plan(of: input, led: led, reading: laid, into: shown, on: stream, step: stream.map { _ in step.index })
+        try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
+            let key = ComputeEffectSession.Identity(input.pixelFormat, placed.size, placed.proportion)
+            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) { step, led, own, shown, stream throws(RenderingError) in
+                var set = placed
+                set.course = guides.course(work.course, at: step)
+                return set.plan(of: input, led: led, reading: own ?? laid.mapValues { _ in input }, into: shown, on: stream, step: stream.map { _ in step.index })
             }
         }
     }
@@ -81,6 +82,13 @@ internal import Synchronization
             switch self {
             case .text(_, _, let letters): letters
             case .shapes: []
+            }
+        }
+
+        fileprivate var characters: Int {
+            switch self {
+            case .text(let text, _, _): text.count
+            case .shapes(let shapes): shapes.count
             }
         }
 
@@ -103,7 +111,13 @@ internal import Synchronization
             let reading: RecordRows
         }
 
-        private static let known = Mutex(BoundedCache<Self, Drawn?>(capacity: 16))
+        private struct Tile {
+            let image: CGImage
+            let ink: Int
+        }
+
+        private static let widest = 1 << 14
+        private static let known = Mutex(BoundedCache<Self, Drawn?>(capacity: 16, costLimit: 128 << 20) { _, drawn in (drawn.map { drawn in drawn.image.bytesPerRow * drawn.image.height } ?? 0, false) })
 
         let glyphs: Glyphs
         let side: Int
@@ -123,30 +137,32 @@ internal import Synchronization
     public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver { guides.drivers.union(laid.values.drivers) }
 
-    private var colors: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }
-
-    public var authoredColors: [EffectColor] { colors }
+    public var authoredColors: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }
 
     private func size(over frame: EffectFrame) -> Float { max(frame.share(of: cell) ?? page.size, frame.pixelShare) }
 
     private func sheet(over frame: EffectFrame) -> Sheet {
-        let pixels = size(over: frame) * max(1, page.aspect) / frame.pixelShare
-        return Sheet(glyphs: glyphs, side: 1 << Int(min(max(log2(pixels).rounded(.up), 5), 8)), aspect: page.held.aspect)
+        let aspect = page.held.aspect
+        let pixels = size(over: frame) * max(1, aspect) / frame.pixelShare
+        let level = pixels.isNormal && pixels > 0 ? min(max(log2(pixels).rounded(.up), 5), 8) : 5
+        return Sheet(glyphs: glyphs, side: 1 << Int(level), aspect: aspect)
     }
 
-    private func placed(in inks: [SIMD4<Float>], setting sheet: Sheet, over frame: EffectFrame) -> imaging_glyph_page {
+    private func placed(in inks: [EffectContext.ResolvedColor], space: PixelColorSpace, side: Int, count: Int, weights: Int, over frame: EffectFrame) -> imaging_glyph_page {
         var placed = page
-        (placed.text, placed.inking) = (.init(x: inks[0].x, y: inks[0].y, z: inks[0].z), inks[0].w)
-        (placed.paper, placed.covering) = (.init(x: inks[1].x, y: inks[1].y, z: inks[1].z), inks[1].w)
+        let (textInk, paperInk) = (inks[0].straight(in: space), inks[1].straight(in: space))
+        (placed.text, placed.inking) = (.init(x: textInk.x, y: textInk.y, z: textInk.z), textInk.w)
+        (placed.paper, placed.covering) = (.init(x: paperInk.x, y: paperInk.y, z: paperInk.z), paperInk.w)
         (placed.size, placed.coloring) = (size(over: frame), text == nil ? page.coloring : .text)
-        (placed.side, placed.count, placed.weights) = (UInt32(sheet.side), UInt32(sheet.drawn?.count ?? 0), UInt32(sheet.drawn?.weights ?? 0))
+        (placed.side, placed.count, placed.weights) = (UInt32(side), UInt32(count), UInt32(weights))
         placed.letters = glyphs.reading.isEmpty ? page.letters : UInt32(glyphs.reading.count)
         return placed
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (inks, sheet) = (colors.map { color in color.displayP3(in: frame.context) }, sheet(over: frame))
-        var placed = placed(in: inks, setting: sheet, over: frame)
+        let (inks, sheet) = (authoredColors.map { color in color.resolved(in: frame.context) }, sheet(over: frame))
+        let drawn = sheet.drawn
+        var placed = placed(in: inks, space: .extendedLinearDisplayP3, side: sheet.side, count: drawn?.count ?? 0, weights: drawn?.weights ?? 0, over: frame)
         let pixels = frame.pixels
         placed.texels = imaging_glyph_grid(placed.held, UInt32(clamping: max(1, pixels.x)), UInt32(clamping: max(1, pixels.y)))
         let isGrid = laid.isEmpty && guides.pictures.isEmpty && placed.rows.finest <= 1 && placed.course.following == 0 && placed.course.contrast == 0
@@ -154,43 +170,42 @@ internal import Synchronization
         let canRead = placed.letters == 0 || !glyphs.reading.isEmpty
         let reach = frame.reach(cells: SIMD2(Float(placed.texels.x), Float(placed.texels.y)), turned: placed.follow > 0, angle: placed.course.hand + placed.rows.turn)
         return EffectDraw(
-            placed, payload: sheet.drawn?.reading ?? RecordRows(), colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) }, reach: reach,
-            refusal: sheet.drawn == nil ? .unmet(.requiredInput) : isRanked && canRead ? nil : .textureInputs)
+            placed, payload: drawn?.reading ?? RecordRows(), palette: inks, picture: drawn.map { drawn in .image(drawn.image) }, reach: reach,
+            refusal: drawn == nil ? .unmet(.requiredInput) : isRanked && canRead ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (source, sheet) = try (textures.content(), sheet(over: frame))
         let working = frame.context.working(for: source)
-        let (characters, text) = try textures.session.resources(of: Self.self, for: .init(sheet), in: graph) { allocator throws(RenderingError) -> (any MTLTexture, (any MTLTexture)?) in
-            switch sheet.drawn {
-            case let drawn?:
-                let texture = try RenderingError.bridging(as: RenderingError.renderFailed) {
-                    try MTKTextureLoader(device: textures.session.device).newTexture(cgImage: drawn.image, options: [.SRGB: false, .textureUsage: MTLTextureUsage.shaderRead.rawValue])
-                }
-                let text = try glyphs.reading.isEmpty ? nil : ImageColorTable(glyphs.reading.map { letter in SIMD4(Float(letter), 0, 0, 0) }, on: allocator.device).texture
-                allocator.track(texture)
-                text.map { text in allocator.track(text) }
-                return (texture, text)
-            case nil: throw .unmet(.requiredInput)
-            }
+        let held = try textures.session.resources(of: Sheet.self, for: .init(sheet), in: graph) {
+            allocator throws(RenderingError) -> (characters: any MTLTexture, text: [imaging_glyph_role: any MTLTexture], count: Int, weights: Int) in
+            let drawn = try RenderingError.require(sheet.drawn, or: .unmet(.requiredInput))
+            let characters = try FieldPicture.image(drawn.image).texture(on: allocator.device)
+            let letters = sheet.glyphs.reading.map { letter in SIMD4<Float>(Float(letter), 0, 0, 0) }
+            let text: [imaging_glyph_role: any MTLTexture] = try letters.isEmpty ? [:] : [.text: ImageColorTable(letters, on: allocator.device).texture]
+            allocator.track(characters)
+            text.values.forEach { text in allocator.track(text) }
+            return (characters: characters, text: text, count: drawn.count, weights: drawn.weights)
         }
-        var placed = placed(in: colors.map { color in frame.context.straight(color, in: working) }, setting: sheet, over: frame)
+        var placed = placed(in: authoredColors.map { color in color.resolved(in: frame.context) }, space: working, side: sheet.side, count: held.count, weights: held.weights, over: frame)
         placed.luminance = .init(working.gamut.luminanceWeights)
         let set = placed.held
-        let held = try graph.textures(of: self.laid, over: textures, in: frame) { role in
-            switch role {
-            case .detail: .map(atAnySize: true)
-            case .inks: .swatch(shading_color_pixel(space: working, alpha: .straight))
-            default: .table
-            }
+        func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_glyph_role: any MTLTexture] {
+            try graph.textures(of: laid, over: textures, in: frame) { role in
+                switch role {
+                case .detail: .map(atAnySize: true)
+                case .inks: .swatch(shading_color_pixel(space: working, alpha: .straight))
+                default: .table
+                }
+            }.merging(held.text) { _, text in text }
         }
-        let laid = text.map { text in held.merging([.text: text]) { _, text in text } } ?? held
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, graph throws(RenderingError) in
-            try guides.passes(Self.self, for: .init(input.pixelFormat, set.size, set.aspect), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
+        try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
+            let key = ComputeEffectSession.Identity(input.pixelFormat, set.size, set.aspect)
+            let standing = laid.mapValues { _ in input }.merging(held.text) { _, text in text }
+            return try guides.passes(Self.self, for: key, of: input, into: output, by: textures, in: frame, into: &graph, reading: read(in:_:)) { step, led, own, shown, stream throws(RenderingError) in
                 var page = set
                 page.course = guides.course(set.course, at: step)
-                return page.plan(of: input, from: characters, led: led, reading: laid, into: shown, on: stream, step: stream.map { _ in step.index })
+                return page.plan(of: input, from: held.characters, led: led, reading: own ?? standing, into: shown, on: stream, step: stream.map { _ in step.index })
             }
         }
     }
@@ -244,7 +259,11 @@ extension GlyphMosaic.Glyphs {
 
 extension GlyphMosaic.Sheet {
     fileprivate func draw() -> Drawn? {
-        let (tiles, weights) = glyphs.reading.isEmpty ? (tiles.sorted { left, right in left.ink < right.ink }, 1) : (tiles, faces.count)
+        let (faces, reading, room) = (faces, glyphs.reading, Self.widest / side)
+        let (count, overflows) = glyphs.characters.multipliedReportingOverflow(by: max(faces.count, 1))
+        let made = !overflows && count <= room * room && reading.allSatisfy((0..<glyphs.characters).contains) ? tiles(in: faces) : []
+        let (shown, weights) = (made.compactMap(\.self), reading.isEmpty ? 1 : faces.count)
+        let tiles = reading.isEmpty ? shown.sorted { left, right in left.ink < right.ink } : shown.count == made.count ? shown : []
         let columns = Int(Double(tiles.count).squareRoot().rounded(.up))
         let sheet = tiles.isEmpty ? nil : canvas(columns, (tiles.count + columns - 1) / columns)
         let height = sheet?.height ?? 0
@@ -253,9 +272,8 @@ extension GlyphMosaic.Sheet {
             sheet?.draw(tile.image, in: CGRect(x: across, y: up, width: side, height: side))
         }
         let inks = tiles.map { tile in UInt32(tile.ink) }
-        let letters = glyphs.reading.map { letter in UInt32(exactly: letter) ?? .max }
-        let reading = letters.isEmpty ? RecordRows() : RecordRows(letters + inks + inks.sorted())
-        return sheet?.makeImage().map { image in Drawn(image: image, count: tiles.count, weights: weights, reading: reading) }
+        let rows = reading.isEmpty ? RecordRows() : RecordRows(reading.map(UInt32.init) + inks + inks.sorted())
+        return sheet?.makeImage().map { image in Drawn(image: image, count: tiles.count, weights: weights, reading: rows) }
     }
 
     private var faces: [CTFont] {
@@ -267,28 +285,25 @@ extension GlyphMosaic.Sheet {
         }
     }
 
-    private var tiles: [(image: CGImage, ink: Int)] {
+    private func tiles(in faces: [CTFont]) -> [Tile?] {
         let size = CGFloat(side)
         switch glyphs {
         case .text(let text, _, let letters):
-            return product(faces, text).compactMap { font, text in
+            return product(faces, text).map { font, text in
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
                 return tile { canvas in
-                    let bounds = CTLineGetImageBounds(line, canvas)
-                    switch bounds.isEmpty {
-                    case true: ()
-                    case false:
-                        let scale = min(1, size / max(bounds.width, bounds.height))
-                        let middle = letters.isEmpty ? bounds.midY : (CTFontGetAscent(font) - CTFontGetDescent(font)) / 2
-                        canvas.translateBy(x: size / 2, y: size / 2)
-                        canvas.scaleBy(x: scale, y: scale)
-                        canvas.translateBy(x: -bounds.midX, y: -middle)
-                        CTLineDraw(line, canvas)
-                    }
+                    let inked = CTLineGetImageBounds(line, canvas)
+                    let bounds = inked.isNull ? .zero : inked
+                    let scale = min(1, size / max(bounds.width, bounds.height, 1))
+                    let middle = letters.isEmpty ? bounds.midY : (CTFontGetAscent(font) - CTFontGetDescent(font)) / 2
+                    canvas.translateBy(x: size / 2, y: size / 2)
+                    canvas.scaleBy(x: scale, y: scale)
+                    canvas.translateBy(x: -bounds.midX, y: -middle)
+                    CTLineDraw(line, canvas)
                 }
             }
         case .shapes(let shapes):
-            return shapes.compactMap { shape in
+            return shapes.map { shape in
                 tile { canvas in
                     canvas.translateBy(x: 0, y: size)
                     canvas.scaleBy(x: size, y: -size)
@@ -299,7 +314,7 @@ extension GlyphMosaic.Sheet {
         }
     }
 
-    private func tile(_ draw: (CGContext) -> Void) -> (image: CGImage, ink: Int)? {
+    private func tile(_ draw: (CGContext) -> Void) -> Tile? {
         canvas(1, 1).flatMap { canvas in
             draw(canvas)
             let ink: Int? = unsafe canvas.data.map { base in
@@ -314,7 +329,7 @@ extension GlyphMosaic.Sheet {
                 }
                 return Int(ink.rounded())
             }
-            return canvas.makeImage().map { image in (image, ink ?? 0) }
+            return canvas.makeImage().map { image in Tile(image: image, ink: ink ?? 0) }
         }
     }
 
@@ -327,16 +342,8 @@ extension GlyphMosaic.Sheet {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_mosaic_role: @retroactive CodingKeyRepresentable {}
-
-extension imaging_glyph_role: @retroactive CodingKeyRepresentable {}
-
 extension EffectFrame {
-    private var shortSide: Double { Double(max(context.pixelLength, min(bounds.width, bounds.height))) }
-
-    fileprivate var pixelShare: Float { Float(Double(context.pixelLength) / shortSide) }
-
-    func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
+    fileprivate var pixelShare: Float { Float(Double(pixelSize.width) / shortSide) }
 
     fileprivate func reach(of height: Float, proportion: Float) -> CGSize {
         let extent = SIMD2(Float(bounds.width), Float(bounds.height))

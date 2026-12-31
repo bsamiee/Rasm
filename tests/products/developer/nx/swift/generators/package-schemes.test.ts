@@ -72,16 +72,17 @@ describe('package-schemes sync generator', () => {
         { scope: 'a target skipping cases', options: { skippedTests: ['Timing/dispatches()'] }, hosted: [testTarget('CoreBenchmarks')] },
     ])('fills the default plan when the alternate declares $scope, retaining ordinary variations and options', async ({ options, hosted }, { tree, workspace }) => {
         const core = { parallelizable: false, target: { ...testTarget('CoreTests').target, name: 'Displayed Core Tests' } };
-        const alternate = [{ ...testTarget('CoreBenchmarks'), ...options }, testTarget('CoreTests'), { ...testTarget('MiddleTests'), selectedTests: ['Value/loads()'] }, { target: { ...testTarget('AppTests').target, containerPath: 'container:Viewer.xcodeproj' } }];
-        workspace.write({ [DEFAULT]: testPlanText([core, testTarget('GoneTests')]), [BENCHMARKS]: testPlanText([...alternate, testTarget('GoneTests')]) });
+        const other = { target: { ...testTarget('CoreBenchmarks').target, containerPath: 'container:Viewer.xcodeproj', name: 'Viewer Measurements' }, parallelizable: false };
+        const alternate = [{ ...testTarget('CoreBenchmarks'), ...options }, testTarget('CoreTests'), { ...testTarget('MiddleTests'), selectedTests: ['Value/loads()'] }, other];
+        workspace.write({ [DEFAULT]: testPlanText([core, testTarget('GoneTests'), other]), [BENCHMARKS]: testPlanText([...alternate, testTarget('GoneTests')]) });
 
         await writePackageSchemes(tree);
 
-        expect(readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets).toStrictEqual([core, testTarget('MiddleTests'), ...hosted]);
+        expect(readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets).toStrictEqual([core, testTarget('MiddleTests'), ...hosted, other]);
         expect(readJson<{ readonly testTargets: readonly object[] }>(tree, BENCHMARKS).testTargets).toStrictEqual(alternate);
     });
 
-    it.for([{ enabled: false }, { selectedTests: ['Timing/dispatches()'] }])('retains an explicit default membership when the whole hosted suite moves in and out of another plan', async (options, { tree }) => {
+    it.for([{ enabled: false }, { selectedTests: ['Timing/dispatches()'] }, { skippedTests: ['Timing/dispatches()'] }])('retains an explicit default membership when the whole hosted suite moves in and out of another plan', async (options, { tree }) => {
         const host = testTarget('CoreBenchmarks');
         const primary = [testTarget('CoreTests'), testTarget('MiddleTests'), { ...host, ...options }];
         tree.write(DEFAULT, testPlanText(primary));
@@ -94,6 +95,47 @@ describe('package-schemes sync generator', () => {
         await writePackageSchemes(tree);
 
         expect(readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets).toStrictEqual(primary);
+    });
+
+    it('lists the shared header target once and moves only whole hosted suites out of the default plan', async ({ workspace, swiftpm, tree }) => {
+        const alternate = [
+            testTarget('MaterialsMetalTests'),
+            { ...testTarget('EffectsMetalTests'), selectedTests: ['Effects/shade()'] },
+            { ...testTarget('VisionTests'), enabled: false },
+            testTarget('PlainMetalTests'),
+        ];
+        workspace.write({
+            ...swiftpm({
+                'Package.swift': `let package = Package(name: "Fixture", products: [
+    .library(name: "NativeHeaders", targets: ["NativeHeaders"]),
+    .library(name: "Effects", targets: ["Effects", "NativeHeaders"]),
+    .library(name: "Rendering", targets: ["Rendering", "NativeHeaders"]),
+    .plugin(name: "MetalShaderPlugin", targets: ["MetalShaderPlugin"])
+], targets: [
+    .target(name: "NativeHeaders"),
+    .systemLibrary(name: "Layout"),
+    .target(name: "Rendering", dependencies: ["Layout"], plugins: ["MetalShaderPlugin"]),
+    .target(name: "Effects", dependencies: ["Rendering"]),
+    .plugin(name: "MetalShaderPlugin", capability: .buildTool()),
+    .testTarget(name: "Examples", dependencies: ["Effects"]),
+    .testTarget(name: "MaterialsMetalTests", linkerSettings: [.linkedFramework("Metal")]),
+    .testTarget(name: "EffectsMetalTests", dependencies: ["Effects"], linkerSettings: [.linkedFramework("MetalFX")]),
+    .testTarget(name: "VisionTests", linkerSettings: [.linkedFramework("Vision")]),
+    .testTarget(name: "PlainMetalTests", dependencies: ["Effects"])
+])
+`,
+            }),
+            [DEFAULT]: testPlanText([testTarget('MaterialsMetalTests'), testTarget('GoneTests')]),
+            [BENCHMARKS]: testPlanText(alternate),
+        });
+
+        await writePackageSchemes(tree);
+
+        const listed = await entries(read(tree, SCHEME));
+
+        expect(listed.map(({ references }) => references[0]?.['BlueprintIdentifier'])).toStrictEqual(['NativeHeaders', 'Rendering', 'Effects']);
+        expect(readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets).toStrictEqual(['Examples', 'EffectsMetalTests', 'VisionTests', 'PlainMetalTests'].map(testTarget));
+        expect(readJson<{ readonly testTargets: readonly object[] }>(tree, BENCHMARKS).testTargets).toStrictEqual(alternate);
     });
 
     it('leaves a scheme building a target outside any package as written', async ({ tree }) => {
@@ -113,8 +155,17 @@ describe('package-schemes sync generator', () => {
         expect(outOfSyncDetails.toSorted()).toStrictEqual([DEFAULT, SCHEME]);
     });
 
-    it('leaves a scheme and its default plan listing what SwiftPM declares byte for byte as written', async ({ workspace, tree }) => {
-        workspace.write({ [SCHEME]: schemeText(['Core', 'Middle', 'Tool'].map((name) => actionEntry(name))), [DEFAULT]: testPlanText([testTarget('CoreTests'), testTarget('MiddleTests')]) });
+    it('leaves a scheme and its default plan listing what SwiftPM declares byte for byte as written, preserving row key order', async ({ workspace, tree }) => {
+        const ordered = `{
+  "configurations": [{ "id": "8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4", "name": "Test Scheme Action", "options": {} }],
+  "defaultOptions": { "codeCoverage": false },
+  "testTargets": [
+    { "parallelizable": false, "target": { "name": "CoreTests", "containerPath": "container:", "identifier": "CoreTests" } },
+    { "target": { "name": "MiddleTests", "containerPath": "container:", "identifier": "MiddleTests" } }
+  ],
+  "version": 1
+}\n`;
+        workspace.write({ [SCHEME]: schemeText(['Core', 'Middle', 'Tool'].map((name) => actionEntry(name))), [DEFAULT]: ordered });
 
         await writePackageSchemes(tree);
 

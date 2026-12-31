@@ -1,5 +1,4 @@
 internal import Accessibility
-internal import AppKit
 internal import Color
 public import Foundation
 internal import MemberwiseInit
@@ -56,11 +55,13 @@ public struct Notice: Sendable {
     let progress: Progress?
     fileprivate let actions: [Action]
 
-    fileprivate var announcement: AttributedString {
-        let traits = severity.traits
-        let (level, heading) = (String(localized: traits.label), String(localized: title))
-        let summary = message.map { message in String(localized: "\(level): \(heading). \(String(localized: message))", bundle: .module) } ?? String(localized: "\(level): \(heading)", bundle: .module)
-        return AttributedString(summary, attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(traits.speech))
+    fileprivate var announcement: @Sendable (Locale) -> AttributedString {
+        { [severity, title, message] locale in
+            let (level, heading) = (severity.traits.label.resolved(in: locale), title.resolved(in: locale))
+            let detailed = message.map { message in LocalizedStringResource("\(level): \(heading). \(message.resolved(in: locale))", bundle: .module) }
+            let summary = detailed ?? LocalizedStringResource("\(level): \(heading)", bundle: .module)
+            return AttributedString(summary.resolved(in: locale), attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(severity.traits.speech))
+        }
     }
 }
 
@@ -99,7 +100,10 @@ public struct NoticeBanner: View {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.overlayPresentation) private var overlay
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
+    @Environment(\.accessibilitySwitchControlEnabled) private var isSwitchControlEnabled
 
+    @State private var mount = UUID()
     @State private var isExpanded = false
     @FocusState private var keyboardFocus: ReadingTarget?
     @AccessibilityFocusState private var accessibilityFocus: ReadingTarget?
@@ -108,10 +112,11 @@ public struct NoticeBanner: View {
         let traits = notice.severity.traits
         let (colors, fonts, spacing) = (theme.colors, theme.typography, theme.spacing.item)
         let isReading = isEnabled && (isExpanded || keyboardFocus != nil || accessibilityFocus != nil)
-        let (tier, dismiss, complete): (SurfaceStyle.Tier, (@MainActor () -> Void)?, (@MainActor () -> Void)?) =
+        let isAssisted = isVoiceOverEnabled || isSwitchControlEnabled
+        let (tier, card, dismiss): (SurfaceStyle.Tier, Overlay.Presentation?, (@MainActor () -> Void)?) =
             switch presentation {
-            case .inline(let onDismiss): (.opaque(.raisedSurface), onDismiss, nil)
-            case .overlay: (.panel, overlay.map { context in { @MainActor in context.dismiss() } }, overlay.map { context in { @MainActor in context.dismissUnlessReplaced() } })
+            case .inline(let onDismiss): (.opaque(.raisedSurface), nil, onDismiss)
+            case .overlay: (.panel, overlay, overlay.map { card in { @MainActor in card.dismiss() } })
             }
 
         let icon = (notice.image ?? traits.role.status.symbol.map(Image.init(systemName:)))?.accessibilityHidden(true)
@@ -131,7 +136,7 @@ public struct NoticeBanner: View {
                 reading(.action(offset)) {
                     Button(action.title, role: action.role) {
                         action.perform()
-                        complete?()
+                        card?.dismissUnlessReplaced()
                     }
                 }
             }
@@ -149,7 +154,8 @@ public struct NoticeBanner: View {
             notice.actions.isEmpty ? nil : actions
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(.card)).onChange(
             of: isReading, initial: true
-        ) { overlay?.holdReading(isReading) }.onDisappear { overlay?.holdReading(false) }.accessibilityElement(children: .contain)
+        ) { card?.holdReading(isReading, by: mount) }.onChange(of: isAssisted, initial: true) { card?.holdAutomaticTimeout(isAssisted) }.onDisappear { card?.holdReading(false, by: mount) }
+            .accessibilityElement(children: .contain)
     }
 
     private func reading(_ target: ReadingTarget, @ContentBuilder content: () -> some View) -> some View {
@@ -159,35 +165,26 @@ public struct NoticeBanner: View {
 
 extension NoticeBanner { public init(_ notice: Notice, onDismiss: (@MainActor () -> Void)? = nil) { self.init(notice: notice, presentation: .inline(onDismiss: onDismiss)) } }
 
-private struct NoticeOverlayContainer: View {
-    let notice: Notice
-
-    @Environment(\.theme) private var theme
-
-    var body: some View { NoticeBanner(notice: notice, presentation: .overlay).padding(theme.spacing.contentPadding) }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension OverlayController {
     @discardableResult public func presentNotice(
         _ notice: Notice, replacing previous: Overlay.Presentation? = nil, overlay: Overlay = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
     ) -> Overlay.Presentation {
-        let metrics = metrics ?? scope.environment.configuredTheme.notice
+        let metrics = metrics ?? scope.theme.notice
         let edge: Edge = overlay.placement.point.map { $0.y < 0.5 } == true ? .top : .bottom
-        let timeout: Duration? =
+        let (timeout, isAutomatic): (Duration?, Bool?) =
             switch (lifetime, notice.severity, notice.details, notice.progress, notice.actions.isEmpty) {
-            case (.after(let duration), _, _, _, _): duration
-            case (.automatic, .information, nil, nil, true), (.automatic, .success, nil, nil, true):
-                NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled ? nil : metrics.automaticTimeout
-            case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
+            case (.after(let duration), _, _, _, _): (duration, nil)
+            case (.automatic, .information, nil, nil, true), (.automatic, .success, nil, nil, true): (metrics.automaticTimeout, true)
+            case (.automatic, _, _, _, _), (.persistent, _, _, _, _): (nil, nil)
             }
         let shown = Overlay(overlay) { shown in
             (shown.priority, shown.timeout, shown.maxWidth) = (notice.severity.traits.priority, timeout, shown.maxWidth ?? .points(metrics.overlayMaxWidth))
             shown.swipe = shown.swipe ?? Overlay.Swipe(toward: edge == .top ? .top : .trailing)
             shown.transition = { AnyTransition(SlideTransition.slide(toward: edge, distance: metrics.slideOffset).combined(with: .opacity)) }
-            shown.announcement = announces ? notice.announcement : nil
+            shown.announcement = announces ? shown.announcement : nil
         }
-        return present(shown, replacing: previous) { NoticeOverlayContainer(notice: notice) }
+        return present(shown, replacing: previous, holdsAutomaticTimeout: isAutomatic, announcing: announces ? notice.announcement : nil) { NoticeBanner(notice: notice, presentation: .overlay) }
     }
 }

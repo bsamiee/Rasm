@@ -99,7 +99,8 @@ typedef struct effect_precipitation_population {
 #ifndef __METAL_VERSION__
 typedef struct SUBJECT(form) effect_precipitation_scene {
     double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
-    const shading_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
+    const shading_light* _Nullable lamps
+        MEANING("Lamps and suns that light the drops, beside what the picture shows. Their pictures, profiles and masks are bound by resource ID and address, and none has a spectrum");
     shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     shading_weather_storm storm;
     effect_precipitation look;

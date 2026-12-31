@@ -15,16 +15,19 @@ public import ShadingLayout
         case silhouette(depth: any MTLTexture, bend: Float)
 
         fileprivate var marked: (guide: any MTLTexture, record: imaging_contour_mark) {
-            switch self {
-            case .mask(let picture, let light): (picture, .init(kind: .mask, limit: light))
-            case .identity(let numbers):
-                switch numbers.pixelFormat {
-                case .r8Uint, .r16Uint, .r32Uint, .rg8Uint, .rg16Uint, .rg32Uint, .rgba8Uint, .rgb10a2Uint, .rgba16Uint, .rgba32Uint: (numbers, .init(kind: .unsigned, limit: 0))
-                case .r8Sint, .r16Sint, .r32Sint, .rg8Sint, .rg16Sint, .rg32Sint, .rgba8Sint, .rgba16Sint, .rgba32Sint: (numbers, .init(kind: .signed, limit: 0))
-                default: (numbers, .init(kind: .fraction, limit: 0))
+            get throws(RenderingError) {
+                switch self {
+                case .mask(let picture, let light): (picture, .init(kind: .mask, limit: light))
+                case .identity(let numbers):
+                    switch numbers.pixelFormat.layout.sampled {
+                    case .uint: (numbers, .init(kind: .unsigned, limit: 0))
+                    case .int: (numbers, .init(kind: .signed, limit: 0))
+                    case .float: (numbers, .init(kind: .fraction, limit: 0))
+                    default: throw .unmet(.pixelFormat(numbers.pixelFormat))
+                    }
+                case .crease(let normals, let radians): (normals, .init(kind: .crease, limit: radians))
+                case .silhouette(let depth, let bend): (depth, .init(kind: .silhouette, limit: bend))
                 }
-            case .crease(let normals, let radians): (normals, .init(kind: .crease, limit: radians))
-            case .silhouette(let depth, let bend): (depth, .init(kind: .silhouette, limit: bend))
             }
         }
     }
@@ -46,7 +49,7 @@ extension ImageContours {
         into drawing: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         let chains = try strokes.map { stroke throws(RenderingError) in try AuthoredRecord(stroke.line, stroke.members).chain(on: sheet.canvas, over: drawing, made: made) }
-        let marks = strokes.flatMap { $0.marks.map(\.marked) }
+        let marks = try strokes.flatMap(\.marks).map { mark throws(RenderingError) in try mark.marked }
         let pictures = marks.map(\.guide) + chains.flatMap(\.pictures)
         try RenderingError.requireDisjoint(pictures, from: drawing)
         let reading = try imaging_contour_role.guide.resources(following: pictures, beside: [.depth: depth, .under: under])

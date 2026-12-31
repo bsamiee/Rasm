@@ -14,11 +14,12 @@ const MAX_STEP_DURATION = Duration.minutes(2);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface PointerFields extends Pick<Schema.Struct.Type<typeof pacing>, 'count'> {
+interface PointerFields extends Pick<Schema.Struct.Type<typeof pacing>, 'count' | 'edge'> {
     readonly pointer?: unknown;
     readonly path?: readonly unknown[];
     readonly button?: unknown;
     readonly by?: readonly [horizontal: number, vertical: number];
+    readonly unit?: 'pixel' | 'line';
 }
 
 // --- [INPUT]
@@ -37,7 +38,10 @@ const pacingChecks = [
 ] as const;
 const pointerChecks = [
     Schema.makeFilter(({ pointer, path = [] }: PointerFields) => [pointer, ...path].filter(isSample).every(([x, y]) => Math.abs(x) <= MAX_COORDINATE && Math.abs(y) <= MAX_COORDINATE), { expected: 'coordinates within 32 bits' }),
-    Schema.makeFilter(({ by: [horizontal, vertical] = [1, 1] }: PointerFields) => Number.between(Math.round(Math.max(Math.abs(horizontal), Math.abs(vertical))), { minimum: 1, maximum: MAX_COORDINATE - 1 }), { expected: 'by of 1 or more, within 32 bits' }),
+    Schema.makeFilter(({ by: [horizontal, vertical] = [1, 1], count = 1, edge, unit = 'pixel' }: PointerFields) => {
+        const isLift = horizontal === 0 && vertical === 0 && edge === 'up' && unit === 'pixel' && count === 1;
+        return isLift || Number.between(Math.round(Math.max(Math.abs(horizontal), Math.abs(vertical))), { minimum: 1, maximum: MAX_COORDINATE - 1 });
+    }, { expected: 'by of 1 or more, within 32 bits, or [0, 0] to lift one pixel scroll' }),
     Schema.makeFilter(({ path = [], by, count = 1 }: PointerFields) => path.length === 0 || (by === undefined && count === 1), { expected: 'path without by or count' }),
     Schema.makeFilter(({ pointer, path = [], button = 'left', by }: PointerFields) => ([pointer, ...path].every(isPen) ? by === undefined && button === 'left' : ![pointer, ...path].some(isPen)), { expected: 'pen data on every point of a left press without by' }),
 ] as const;
@@ -67,7 +71,9 @@ const RouteKind = Schema.Literals(Struct.keys(Route.cases));
 const from = Schema.optionalKey(Schema.Literals(Struct.keys(Struct.omit(Route.cases, ['source']))));
 const copiedFields = { text: { value: Schema.String }, styled: { value: Schema.String, html: Schema.String }, files: { urls: Schema.NonEmptyArray(Schema.URL) }, image: { data: Schema.Uint8Array } };
 const Copied = Schema.TaggedUnion(copiedFields);
-const keyFields = { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(InterfaceQuery.Target), ...pacing, from };
+const isPhysical = Schema.is(Shortcut.PhysicalKeyCode);
+const Key = Shortcut.fields.key.check(Schema.makeFilter((key) => Predicate.isString(key) || isPhysical(key), { expected: 'a character, key name or physical key code' }));
+const keyFields = { key: Schema.optionalKey(Key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(InterfaceQuery.Target), ...pacing, from };
 const Step = Schema.Union([
     Schema.TaggedStruct('key', keyFields).check(
         ...pacingChecks,
@@ -96,6 +102,7 @@ const StepOutcome = Schema.Struct({
             description: 'Posted event count, receipt of the final event and remaining uncertainty, independent of the observed result.',
         }),
     ),
+    pasteboardPreparation: Schema.optionalKey(Schema.Int),
     tried: omitDefault(Schema.Array(Schema.Struct({ route: RouteKind, failure: AutomationError.Json })), []),
     observationFailure: Schema.optionalKey(AutomationError.Json),
     activation: Schema.optionalKey(Instance.ActivationState),
@@ -143,7 +150,7 @@ class Action extends Schema.Opaque<Action>()(
                         processorIdle: Schema.optionalKey(Schema.Finite),
                         processorsIdle: Schema.Finite.pipe(Schema.NullOr, Schema.Array),
                         vmStatistics: statistics,
-                        end: Schema.Struct({ vmStatistics: statistics, swapUsage: statistics, memoryFreePercentage: Schema.Int, loadAverage: Schema.Array(Schema.Finite) }),
+                        end: Schema.Struct({ vmStatistics: statistics, swapUsage: statistics, memoryFreePercentage: AutomationError.Result(Schema.Int), loadAverage: Schema.Array(Schema.Finite) }),
                     }),
                 ),
                 faults: Schema.Array(LogEntry).pipe(AutomationError.Result),

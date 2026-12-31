@@ -27,25 +27,27 @@ internal import SwiftUI
     public var backing: EffectColor = .clear
 
     public var drivers: EffectDriver { EffectDriver(lenses.flatMap { lens in [lens.center.drivers, lens.outline.drivers] }).union(picture?.drivers ?? []) }
-    public var authoredColors: [EffectColor] { [grid, mark, backing].compactMap(\.self) }
+    public var authoredColors: [EffectColor] { [grid ?? .black, mark, backing] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let context = frame.context
         let isIncreased = context.contrast == .increased
-        let placed = lenses.prefix(Int(effect_loupe_most_lenses)).map { lens in lens.placed(in: frame) }
+        let excess = RenderingError.Refusal.count(lenses.count, within: 0...Int(effect_loupe_most_lenses), at: "lenses").map(RenderingError.refused)
+        let placed = (excess == nil ? lenses : []).map { lens in lens.placed(in: frame) }
         let firsts = placed.reductions(0) { first, lens in first + lens.edge.regions.count }
         let records = zip(placed, firsts).map { lens, first in lens.record(after: first) }
         var record = effect_loupe()
         record.grid = (grid ?? .black.opacity(isIncreased ? 1 : 0.5)).sRGB(in: context)
         (record.mark, record.backing) = (mark.sRGB(in: context), backing.sRGB(in: context))
         record.onset = SIMD2(squares.lowerBound, squares.upperBound)
-        record.line = Float(line.map(frame.points) ?? (isIncreased ? 2 : 1) * Double(context.pixelLength))
+        record.line = Float(line.map(frame.points) ?? (isIncreased ? 2 : 1) * Double(frame.pixelSize.width))
         (record.lenses, record.pictured) = (UInt32(records.count), picture == nil ? 0 : 1)
         let (reach, spread) = placed.reduce((CGSize.zero, CGSize.zero)) { held, lens in (held.0.covering(lens.reach), held.1.covering(lens.spread)) }
         let shown = (placed.map(\.edge.picture) + [picture]).shared
+        let edge = placed.map(\.edge).joined(source: .regions)
         return EffectDraw(
-            record, payload: placed.map(\.edge).joined(source: .regions).rows(after: RecordRows(records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread,
-            refusal: shown.refusal)
+            record, payload: edge.rows(after: RecordRows(records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread,
+            refusal: excess ?? edge.refusal ?? shown.refusal)
     }
 }
 
@@ -78,10 +80,10 @@ extension PixelLoupe.Lens {
         let moved = offset.map { offset in CGSize(width: looked.x + offset.width - drawn.midX, height: looked.y + offset.height - drawn.midY) } ?? .zero
         let shown = drawn.offsetBy(dx: moved.width, dy: moved.height)
         let shrunk = (1 - 1 / max(1, zoom)) / 2
-        let margin = 2.5 * frame.context.pixelLength
+        let margin = 2.5 * frame.pixelSize.extent
         return Placed(
             edge: edge.placed(movedBy: SIMD2(Float(moved.width), Float(moved.height))), center: looked, anchor: CGPoint(x: shown.midX, y: shown.midY), zoom: zoom, bezel: frame.points(bezel),
-            marked: marked, reach: CGSize(width: abs(looked.x - shown.midX) + shown.width * shrunk + margin, height: abs(looked.y - shown.midY) + shown.height * shrunk + margin),
+            marked: marked, reach: CGSize(width: abs(looked.x - shown.midX) + shown.width * shrunk + CGFloat(margin.x), height: abs(looked.y - shown.midY) + shown.height * shrunk + CGFloat(margin.y)),
             spread: CGSize(width: max(0, -shown.minX, shown.maxX - size.width), height: max(0, -shown.minY, shown.maxY - size.height)))
     }
 }

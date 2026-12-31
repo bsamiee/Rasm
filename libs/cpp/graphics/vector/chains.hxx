@@ -12,6 +12,10 @@
 
 CONSTANT uint32_t chain_length_block MEANING("Joints one thread adds up") = 64U;
 
+#ifdef __METAL_VERSION__
+constexpr constant uint chain_restart = 1U << 31U;
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Chain_link {
@@ -32,6 +36,27 @@ struct Chain_count {
 static_assert(sizeof(Chain_link) == 8U && sizeof(Chain_place) == 8U && sizeof(Chain_count) == 8U);
 
 #ifdef __METAL_VERSION__
+
+struct Path_length {
+    float length;
+    bool restarted;
+
+    static auto distance(const float3 from, const float3 to) -> float {
+#pragma METAL fp math_mode(safe)
+        const float3 delta = metal::abs(to - from);
+        const float extent = metal::max3(delta.x, delta.y, delta.z);
+        const float direct = metal::length(delta);
+        return extent > 0.0F && metal::isfinite(extent) && (direct <= 0.0F || !metal::isfinite(direct)) ? extent * metal::length(delta / extent) : direct;
+    }
+
+    static auto of(const uint stored) -> Path_length { return {as_type<float>(stored & ~chain_restart), (stored & chain_restart) != 0U}; }
+
+    auto stored() const thread -> uint { return (as_type<uint>(length) & ~chain_restart) | (restarted ? chain_restart : 0U); }
+
+    auto then(const Path_length next) const thread -> Path_length { return {next.restarted ? next.length : length + next.length, restarted || next.restarted}; }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Each stride adds at most UINT32_MAX, so every wrap decreases the sum across one stride") static inline auto wrapped_sum(const device uint* const sums, const uint count, const uint stride)
     -> bool {

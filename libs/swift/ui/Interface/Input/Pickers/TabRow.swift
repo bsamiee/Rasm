@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AppKit
 public import Color
 public import CoreFoundation
 private import Desktop
@@ -42,6 +43,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
     @State private var frames: [Item.ID: CGRect] = [:]
     @State private var hovered: Item.ID?
     @State private var previewed: Item.ID?
+    @State private var sliding: (origin: Item.ID?, end: TimeInterval?) = (nil, nil)
     @Namespace private var track
     @FocusState private var focused: Item.ID?
 
@@ -71,9 +73,11 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
             strip
             strip.labelStyle(.iconOnly)
         }.theme { [glyphSize] theme in theme.glyphSize = glyphSize }.onRovingMoveCommand(axes: .horizontal, perform: move).defaultFocus($focused, available.first(where: selection.ids.contains))
-            .onChange(of: available) { previous, current in focused = RovingFocus.reconcile(in: current, current: focused, previousOrder: previous) }.onChange(of: Set(items.lazy.map(\.id))) {
-                _, ids in frames = frames.filter { entry in ids.contains(entry.key) }
-            }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).accessibilityAddTraits(selection.allowsSeveral ? [] : .isTabBar)
+            .onChange(of: available) { previous, current in
+                focused = RovingFocus.reconcile(in: current, current: focused, previousOrder: previous)
+                previewed = previewed.flatMap { id in current.contains(id) ? id : nil }
+            }.onChange(of: Set(items.lazy.map(\.id))) { _, ids in frames = frames.filter { entry in ids.contains(entry.key) } }.onDisappear { (previewed, sliding) = (nil, (nil, nil)) }
+            .accessibilityElement(children: .contain).accessibilityLabel(Text(title)).accessibilityAddTraits(selection.allowsSeveral ? [] : .isTabBar)
     }
 
     private func row(offering available: Set<Item.ID>) -> some View {
@@ -81,33 +85,35 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         let shape = RoundedRectangle(cornerRadius: theme.radii.control + inset)
         let engaged = selection.ids.union([hovered, previewed, focused].compacted())
         let divided = Set(items.lazy.map(\.id).adjacentPairs().filter { leading, trailing in !engaged.contains(leading) && !engaged.contains(trailing) }.map(\.1))
-        return layout { ForEach(items) { item in tab(item, isAvailable: available.contains(item.id), isDivided: divided.contains(item.id)) } }.motionAnimation(
+        let followed = position?.frame(among: items.map { item in frames[item.id] })
+        return layout { ForEach(items) { item in tab(item, isAvailable: available.contains(item.id), isDivided: divided.contains(item.id), isFollowed: followed != nil) } }.motionAnimation(
             .snappy, value: selection.ids, fallback: .cut
         ).geometryGroup().padding(inset).coordinateSpace(.named(track)).background {
-            let frame = position?.frame(among: items.compactMap { frames[$0.id] })
-            switch (style.fill[.selected], frame) {
-            case (let fill?, let frame?):
-                ConcentricRectangle().fill(fill).frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY).environment(\.layoutDirection, .leftToRight).allowsHitTesting(
-                    false
-                ).accessibilityHidden(true)
-            default: EmptyView()
+            if let fill = style.fill[.selected], let followed {
+                ConcentricRectangle().fill(fill).frame(width: followed.width, height: followed.height).position(x: followed.midX, y: followed.midY).environment(\.layoutDirection, .leftToRight)
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
         }.background(style.track, in: shape).containerShape(shape).pointerDrag(
-            Drag.Configuration(axisLock: .horizontal), coordinateSpace: .named(track), isEnabled: !available.isEmpty && !selection.allowsSeveral, onTransition: slide)
+            Drag.Configuration(axisLock: .horizontal), coordinateSpace: .named(track), isEnabled: !available.isEmpty && !selection.allowsSeveral,
+            shouldBegin: { contact in
+                sliding.origin = tab(at: contact.start)
+                return sliding.origin != nil
+            }, onTransition: slide)
     }
 
-    private func tab(_ item: Item, isAvailable: Bool, isDivided: Bool) -> some View {
+    private func tab(_ item: Item, isAvailable: Bool, isDivided: Bool, isFollowed: Bool) -> some View {
         let (space, option) = (track, option(item))
         let title = Text(verbatim: option.text.title)
         let selected = selection.ids.contains(item.id)
         let state: ControlState = [selected ? .selected : [], hovered == item.id || previewed == item.id ? .hovered : [], focused == item.id ? .focused : [], isAvailable ? [] : .disabled]
         return Button {
-            option.activate { selection.toggle(item.id) }
+            let isSlide = sliding.origin != nil || sliding.end != nil && sliding.end == NSApp.currentEvent?.timestamp
+            option.activate { selection.toggle(isSlide ? nil : item.id) }
         } label: {
             option.view.accessibilityHidden(true).font(theme.typography.font(for: style.font)).lineLimit(1).foregroundStyle(theme.colors[style.ink[state]]).padding(
                 .horizontal, style.labelPadding ?? theme.spacing.sm
             ).frame(maxWidth: sizing == .fitted ? nil : .infinity, minHeight: max(0, height - 2 * inset)).overlay(alignment: .bottom) { selected ? nil : drawMark(item) }.background {
-                (selected && position == nil ? style.fill[state] : nil).map { fill in ConcentricRectangle().fill(fill).matchedGeometryEffect(id: selection.allowsSeveral ? item.id : nil, in: space) }
+                (selected && !isFollowed ? style.fill[state] : nil).map { fill in ConcentricRectangle().fill(fill).matchedGeometryEffect(id: selection.allowsSeveral ? item.id : nil, in: space) }
             }
         }.buttonStyle(TabButtonStyle(fill: style.fill, state: state)).focused($focused, equals: item.id).focusEffectDisabled().focusVisibleRing(
             isFocused: focused == item.id, in: ConcentricRectangle()
@@ -123,31 +129,24 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         }
     }
 
+    private func tab(at point: CGPoint) -> Item.ID? { eligible.first { frames[$0]?.contains(point) == true } }
+
     private func slide(_ transition: Drag.Transition) {
-        let target = transition.sample.flatMap { sample in
-            let available = eligible
-            return available.contains { frames[$0]?.contains(sample.startLocation) == true } ? available.first { frames[$0]?.contains(sample.location) == true } : nil
-        }
+        let isOffered = sliding.origin.map(eligible.contains) == true
+        let target = isOffered ? transition.sample.flatMap { sample in tab(at: sample.location) } : nil
         switch transition.phase {
         case .active: previewed = target
         case .ended:
-            previewed = nil
-            focused = target ?? focused
+            (previewed, sliding) = (nil, (nil, transition.sample?.timestamp))
             selection.choose(target)
-        case .cancelled: previewed = nil
+            focused = target.flatMap { id in selection.ids.contains(id) ? id : nil } ?? focused
+        case .cancelled: (previewed, sliding) = (nil, (nil, nil))
         case .idle, .pending: break
         }
     }
 
     private func move(_ delta: RovingDelta) -> Bool {
-        let next: Item.ID? =
-            switch delta {
-            case .left: RovingFocus.step(in: eligible, current: focused, offset: -1)
-            case .right: RovingFocus.step(in: eligible, current: focused, offset: 1)
-            case .home: eligible.first
-            case .end: eligible.last
-            default: nil
-            }
+        let next = RovingFocus.step(in: eligible, current: focused, delta: delta, along: .horizontal)
         focused = next ?? focused
         selection.choose(selection.isRequired ? next : nil)
         return next != nil
@@ -197,10 +196,12 @@ private struct EqualWidthLayout: Layout {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PagePosition {
-    func frame(among frames: [CGRect]) -> CGRect? {
+    func frame(among frames: [CGRect?]) -> CGRect? {
         let place = min(max(value, 0), Double(max(frames.count - 1, 0)))
-        return Int(exactly: place.rounded(.down)).flatMap { frames.indices.contains($0) ? $0 : nil }.map { page in
-            frames[page].interpolated(to: frames[min(page + 1, frames.count - 1)], at: place - Double(page))
+        return Int(exactly: place.rounded(.down)).flatMap { page in
+            let start = frames.indices.contains(page) ? frames[page] : nil
+            let end = place == Double(page) ? start : frames[page + 1]
+            return start.flatMap { start in end.map { end in start.interpolated(to: end, at: place - Double(page)) } }
         }
     }
 }

@@ -305,12 +305,13 @@ static inline auto projected(const shading_camera_lens lens, const float3 view) 
 // --- [OPTICS]
 
 [[kernel]] void spectral_probe(device metal::float3x4* output [[buffer(0)]], const device shading_optical_index* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float3 lines(shading_fraunhofer_wavelengths);
     const shading_optical_index curve = curves[index];
-    const float middle = curve({float4(fraunhofer_wavelengths.y), 0.0F}).x;
+    const float middle = curve({float4(lines.y), 0.0F}).x;
     const auto ramp = [&](const float length) { return metal::saturate(0.75F + 5.0F * (middle - curve({float4(length), 0.0F}).x)); };
     const auto colored = dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
     const auto neutral = dispersed(shading_spectrum_samples_visible.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
-    output[index] = metal::float3x4(curve({fraunhofer_wavelengths.zyxx, 0.0F}), colored, neutral);
+    output[index] = metal::float3x4(curve({lines.zyxx, 0.0F}), colored, neutral);
 }
 
 [[kernel]] void two_flux_probe(device packed_float2* output [[buffer(0)]], const device packed_float3* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {

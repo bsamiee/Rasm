@@ -1,10 +1,14 @@
+using System.Drawing;
 using System.Numerics;
+using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Xunit;
 
@@ -59,6 +63,27 @@ public sealed class FiltersAndConvolutionTests {
         Fault<MetalReason> refused = Expect.FailedReason(Filtered(new ImageFilter.Correlation(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp)), MetalReason.Invalid);
         Assert.Contains("weight_count", $"{refused.Subject}", StringComparison.Ordinal);
         _ = Expect.FailedReason(Filtered(new ImageFilter.Dilate(2, 3, [0f, 0f, 0f, 0f, 0f])), ImagingReason.Miscounted);
+    }
+
+    // --- [GLASS]
+
+    [Fact]
+    public void AStripOfAPaneShowsItsRimAndLightWhereTheWholeDoes() {
+        PixelExtent canvas = PixelExtent.Validated(120, 80).ThrowIfFail();
+        Glass pane = new() {
+            Front = None, Corner = ShortSideLength.Create(0.1f), Bezel = ShortSideLength.Create(0.05f), Thickness = ShortSideLength.Create(0.05f),
+            Lamps = [EffectLamp.Aimed(new Vector3(-0.4f, 0f, 1f), Vector3.Zero, new Vector2(0.2f), new Vector3(20f))],
+        };
+
+        ReadOnlyMemory2D<Vector4> whole = Glazed(canvas, Point.Empty).View;
+        Vector4 plain = whole.Span[40, 90];
+        Vector4[] covered = [.. whole.Span.Slice(10, 0, 40, 30)];
+
+        Assert.Contains(covered, pixel => Vector4.Distance(pixel, plain) > 0.01f);
+        Expect.Close(covered, [.. Glazed(PixelExtent.Validated(30, 40).ThrowIfFail(), new Point(0, 10)).View.Span], 1e-3f);
+
+        PixelFrame Glazed(PixelExtent extent, Point origin)
+            => TestHost.Renderer.Rendered(new Picture.Filtered(extent.Solid(new Vector4(0.25f, 0.5f, 0.75f, 1f)), new GlassFilter(pane, canvas, origin, Gamut.StandardRgb)), extent).Run();
     }
 
     // --- [RESAMPLING]

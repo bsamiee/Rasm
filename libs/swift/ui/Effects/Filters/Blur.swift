@@ -26,7 +26,7 @@ public import SwiftUI
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { opening.drawing?.drivers ?? [] }
 
-    private func record(in frame: EffectFrame, share: Double = 1) -> imaging_blur {
+    private func record(in frame: EffectFrame, share: Double) -> imaging_blur {
         let radius = SIMD2(frame.points(radius), frame.points(across ?? radius)) * share
         let (opening, softness, pupil, highlights): (imaging_blur_opening, Float, imaging_lens_pupil, Float) =
             switch opening {
@@ -41,35 +41,34 @@ public import SwiftUI
 
     // --- [VIEWS]
 
-    public func draw(in frame: EffectFrame) -> EffectDraw { draw(record(in: frame), in: frame) }
-
-    public func draws(in frame: EffectFrame) -> [EffectDraw] {
-        let record = record(in: frame)
-        let lines = imaging_blur_lines(record)
-        return lines > 0 ? (0..<lines).map { index in MotionBlur.draw(imaging_blur_line(record, index), in: frame) } : [draw(record, in: frame)]
-    }
-
-    private func draw(_ record: imaging_blur, in frame: EffectFrame) -> EffectDraw {
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        let record = record(in: frame, share: 1)
         let (wide, narrow) = (abs(Double(record.radius.x)), abs(Double(record.radius.y)))
         let (along, across) = (cos(angle.radians), sin(angle.radians))
-        let (picture, reach): (FieldPicture?, CGSize) =
+        let reach: CGSize =
             switch opening {
-            case .even: (nil, CGSize(width: hypot(wide * along, narrow * across), height: hypot(wide * across, narrow * along)))
-            case .lens: (nil, .square(imaging_lens_reach(record.pupil) * Float(max(wide, narrow))))
-            case .picture(let picture, _): (picture, CGSize(width: abs(wide * along) + abs(narrow * across), height: abs(wide * across) + abs(narrow * along)))
+            case .even: CGSize(width: hypot(wide * along, narrow * across), height: hypot(wide * across, narrow * along))
+            case .lens: .square(imaging_lens_reach(record.pupil) * Float(max(wide, narrow)))
+            case .picture: CGSize(width: abs(wide * along) + abs(narrow * across), height: abs(wide * across) + abs(narrow * along))
             }
-        return EffectDraw(record, picture: picture, reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true)
+        var draw = EffectDraw(record, picture: opening.drawing, reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true)
+        let rows: @Sendable (Double) -> [EffectDraw] = { share in lines(in: frame, share: share) }
+        draw.rows = imaging_blur_lines(record) == 0 ? nil : rows
+        return draw
+    }
+
+    private func lines(in frame: EffectFrame, share: Double) -> [EffectDraw] {
+        let record = record(in: frame, share: share)
+        return (0..<imaging_blur_lines(record)).map { index in MotionBlur.draw(imaging_blur_line(record, index), in: frame) }
     }
 
     // --- [TEXTURES]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let share = try textures.share(in: frame, into: &graph)
-        let opened = try graph.texture(of: opening.drawing, over: textures, in: frame)
-        let work = imaging_blur_work(blur: record(in: frame, share: share.value).held, frame: imaging_blur_frame(frame, of: source).held)
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, opening: opened, into: output))]
+        try textures.drawing(in: frame, into: &graph) { share, textures, frame, graph throws(RenderingError) in
+            let opened = try graph.texture(of: opening.drawing, over: textures, in: frame)
+            let work = imaging_blur_work(blur: record(in: frame, share: share.value).held, frame: imaging_blur_frame(frame, of: try textures.content()).held)
+            try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, opening: opened, into: output))] }
         }
     }
 }
@@ -89,7 +88,7 @@ extension imaging_blur_frame {
     init(_ frame: EffectFrame, of picture: any MTLTexture) {
         let format = picture.pixelFormat
         self.init(
-            pixel: Float(frame.context.pixelLength), reads: UInt32(frame.reads()), primaries: frame.context.destination.stored(in: format).displayEncoding.primaries,
+            pixel: Float(frame.pixelSize.width), reads: UInt32(frame.reads()), primaries: frame.context.destination.stored(in: format).displayEncoding.primaries,
             exact: format == .rgba32Float ? 1 : 0)
     }
 }

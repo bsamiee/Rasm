@@ -46,6 +46,51 @@ public enum RenderActivity: Hashable, Sendable {
     }
 }
 
+struct PausedTimelineSchedule<Base: TimelineSchedule>: TimelineSchedule {
+    let base: Base
+    let isPaused: Bool
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> { isPaused ? AnySequence(CollectionOfOne(startDate)) : AnySequence(base.entries(from: startDate, mode: mode)) }
+}
+
+extension PausedTimelineSchedule: Sendable where Base: Sendable {}
+
+public struct ActivityTimelineView<Schedule: TimelineSchedule, Content: View>: View {
+    @Environment(\.renderActivity) private var renderActivity
+
+    private let schedule: Schedule
+    private let content: (TimelineViewDefaultContext) -> Content
+
+    public init(_ schedule: Schedule, @ContentBuilder content: @escaping (TimelineViewDefaultContext) -> Content) { (self.schedule, self.content) = (schedule, content) }
+
+    public var body: some View { TimelineView(PausedTimelineSchedule(base: schedule, isPaused: renderActivity.isPaused), content: content) }
+}
+
+struct AmbientCycle<Content: View, Still: View>: View {
+    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.renderActivity) private var renderActivity
+    @Environment(\.theme.progress.reducedOpacity) private var reducedOpacity
+
+    let period: TimeInterval
+    var rest: Double = 0
+    @ContentBuilder let content: (Double) -> Content
+    @ContentBuilder let still: () -> Still
+
+    var body: some View {
+        switch (motionPolicy, renderActivity.isPaused, period.positiveFinite) {
+        case (.system, false, let period?): PhaseAnimator([0.0, 1.0], content: content) { phase in phase == 1 ? .linear(duration: period) : nil }.id(period)
+        case (.reduced, false, let period?):
+            PhaseAnimator([1.0, min(1, max(0, reducedOpacity))]) { opacity in
+                still().opacity(opacity)
+            } animation: { _ in
+                .easeInOut(duration: period / 2)
+            }.id(period)
+        case (.system, true, _): content(rest)
+        case (_, _, _): still()
+        }
+    }
+}
+
 private struct RenderActivityModifier: ViewModifier {
     @Environment(\.powerMonitor) private var monitor
     @Environment(\.renderActivityPolicy) private var policy

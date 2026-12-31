@@ -1,10 +1,11 @@
 internal import Algorithms
-internal import Color
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import IdentifiedCollections
 internal import Testing
+
+@testable internal import Color
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -202,6 +203,16 @@ struct PerceptualColorTests {
         #expect(isClose(mixed.xyz, PerceptualColor.white.xyz, within: 1e-12))
         expectNoDifference(mixed.alpha, 0.5)
         #expect(PerceptualColor.white.mixed(with: .clear, in: .linear, premultiplied: false).luminance < 0.6)
+    }
+
+    @Test(arguments: [false, true]) func aBarelyVisibleColorKeepsItsShareOfAMix(isReversed: Bool) {
+        let solid = PerceptualColor(gamut: .sRGB, linear: SIMD3(1, 0, 0), headroom: 2)
+        let faint = PerceptualColor(gamut: .sRGB, linear: SIMD3(0, 0, 1), alpha: 0x1p-54, headroom: 4)
+        let ratio = 1.0.nextDown
+        let mixed = isReversed ? faint.mixed(with: solid, ratio: 1 - ratio, in: .linear) : solid.mixed(with: faint, ratio: ratio, in: .linear)
+        #expect(isClose(mixed.linear(.sRGB), SIMD3(2.0 / 3, 0, 1.0 / 3), within: 1e-9))
+        #expect(abs(mixed.alpha - 0x3p-54) <= 0x1p-104)
+        expectNoDifference(mixed.headroom, 4)
     }
 
     @Test func mixingWithANeutralKeepsTheOnlyHueThereIs() throws {
@@ -443,13 +454,40 @@ struct ViewingConditionsTests {
             Self.daylight.color(.brightness(appearance.brightness), .colorfulness(appearance.colorfulness), .quadrature(appearance.hueQuadrature), model: model),
             Self.daylight.color(.lightness(appearance.lightness), .saturation(appearance.saturation), .angle(appearance.hue), model: model)
         ]
-        #expect(inverted.allSatisfy { restored in isClose(restored.xyz, color.xyz, within: 1e-6) })
+        #expect(inverted.allSatisfy { restored in restored.map { restored in isClose(restored.xyz, color.xyz, within: 1e-6) } == true })
     }
 
-    @Test func glareLowersContrastAndUnveilingRemovesIt() throws {
+    @Test(arguments: [
+        (ViewingConditions.Lightness.lightness(0), ViewingConditions.Chroma.chroma(1), ViewingConditions.Hue.angle(0), ViewingConditions.Model.cam16),
+        (.lightness(50), .saturation(-1), .angle(0), .cam16), (.lightness(50), .chroma(1), .angle(.nan), .cam16), (.lightness(50), .chroma(1_000), .angle(270), .cam16),
+        (.lightness(100), .colorfulness(1_000_000), .angle(0), .hellwig2022)
+    ]) func anAppearanceNoLightHasIsNoColor(
+        lightness: ViewingConditions.Lightness, chroma: ViewingConditions.Chroma, hue: ViewingConditions.Hue, model: ViewingConditions.Model
+    ) { expectNoDifference(Self.daylight.color(lightness, chroma, hue, model: model), nil) }
+
+    @Test func aNeutralRunsFromBlackPastWhite() throws {
+        expectNoDifference([Self.daylight.color(.lightness(0), .chroma(0), .angle(0)), Self.daylight.color(.brightness(0), .saturation(0), .quadrature(0))], [.black, .black])
+        let bright = try #require(Self.daylight.color(.lightness(110), .chroma(0), .angle(0)))
+        #expect(isClose(Self.daylight.correlates(of: bright).lightness, 110, within: 1e-6))
+        #expect(bright.luminance > 1)
+    }
+
+    @Test func glareTakenOffBelowItsFloorLeavesNothingAndAboveItsCeilingReachesOn() {
+        let conditions = ViewingConditions(white: PerceptualColor.white.withAlpha(0.5), adapting: 40, background: 0.2, surround: 0.2, glare: 0.05)
+        let (hidden, solid) = (PerceptualColor(xyz: .one, alpha: 0, headroom: 2), PerceptualColor(xyz: SIMD3(0.1, 0.2, 0.3), headroom: 2))
+        expectNoDifference([hidden, solid].map { color in conditions.withGlare(color).alpha }, [0.025 / 1.05, 1.025 / 1.05])
+        let cleared = PerceptualColor(xyz: .zero, alpha: 0, headroom: 2)
+        expectNoDifference([solid.withAlpha(0.01), conditions.withGlare(hidden)].map(conditions.withoutGlare), [cleared, cleared])
+        expectNoDifference(conditions.withoutGlare(conditions.withGlare(solid)).alpha, 1)
+        let beyond = conditions.withoutGlare(PerceptualColor(xyz: PerceptualColor.white.xyz / 2))
+        #expect(isClose(beyond.xyz, PerceptualColor.white.xyz * 20 / 41, within: 1e-12))
+        expectNoDifference(beyond.alpha, 1)
+    }
+
+    @Test func glareLowersContrastAndTakingItOffRestoresTheColor() throws {
         let conditions = ViewingConditions(adapting: 40, background: 0.2, surround: 0.69, glare: 0.25)
         let color = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.2, 0.5, 0.8), alpha: 0.5)
-        let restored = conditions.unveiled(conditions.veiled(color))
+        let restored = conditions.withoutGlare(conditions.withGlare(color))
         #expect(isClose(restored.xyz, color.xyz, within: 1e-9))
         #expect(abs(restored.alpha - color.alpha) < 1e-9)
         let veiled = try #require(PerceptualColor.black.contrast(against: .white, view: conditions.corresponding))
@@ -474,11 +512,6 @@ struct ViewingConditionsTests {
 struct ColorGradientTests {
     private static let blue = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.1, 0.3, 0.9))
     private static let coral = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.95, 0.35, 0.25))
-    private static let mesh: GradientFill.Geometry = {
-        let handles = ColorMesh.Point.Handles(leading: SIMD2(0, 0.1), top: SIMD2(0.2, 0), trailing: SIMD2(0.3, 0), bottom: SIMD2(0, 0.4))
-        let points = [blue, coral, coral, blue].enumerated().map { index, color in ColorMesh.Point(position: SIMD2(Double(index % 2), Double(index / 2)), color: color, handles: handles) }
-        return ColorMesh(columns: 2, points: points, background: coral, smoothsColors: false, interpolation: .perceptual).map(GradientFill.Geometry.mesh) ?? .linear()
-    }()
 
     @Test(arguments: [(0.75, [0.5, 0.75]), (7, [0.5, 1]), (-2, [0, 0.5]), (.nan, [0, 0.5])] as [(Double, [Double])]) func aMovedStopStaysInOrderAndInsideItsGradient(
         location: Double, expected: [Double]
@@ -490,14 +523,6 @@ struct ColorGradientTests {
     }
 
     @Test func aGradientWithoutStopsHasNoColor() { expectNoDifference([ColorGradient().color(at: 0.5), ColorGradient().average()], [nil, nil]) }
-
-    @Test(arguments: [
-        GradientFill.Geometry.linear(angleDegrees: 30), .radial(center: CGPoint(x: 0.2, y: 0.8), startRadiusRatio: 0.1, endRadiusRatio: 0.7),
-        .angular(center: CGPoint(x: 0.4, y: 0.6), angleDegrees: 12), mesh
-    ]) func storedFillsReadBackAsTheyWereWritten(geometry: GradientFill.Geometry) throws {
-        let fill = GradientFill(gradient: ColorGradient(colors: [Self.blue, Self.coral.withAlpha(0.3), .white], interpolation: .encoded(.a98RGB)), geometry: geometry)
-        expectNoDifference(try JSONDecoder().decode(GradientFill.self, from: JSONEncoder().encode(fill)), fill)
-    }
 
     @Test func hardEdgesTakeTheLaterStopAndEndsHoldTheirColor() {
         let gradient = ColorGradient(stops: [.init(color: .black, location: 0.2), .init(color: .black, location: 0.5), .init(color: .white, location: 0.5), .init(color: .white, location: 0.8)])
@@ -534,6 +559,48 @@ struct ColorGradientTests {
         #expect(abs(average.alpha - alpha) < 1e-6)
     }
 
+    @Test(arguments: [(1, [0, 1]), (2, [0, 0.5, 1]), (3, [0, 0.5, 0.75, 1])] as [(Int, [Double])]) func aStraightChordIsSplitWhereAColorFades(budget: Int, locations: [Double]) {
+        let red = PerceptualColor(gamut: .sRGB, linear: SIMD3(1, 0, 0))
+        let gradient = ColorGradient(colors: [red, PerceptualColor(gamut: .sRGB, linear: SIMD3(0, 0, 1), alpha: 0)], interpolation: .linear)
+        let straight = gradient.approximated(in: .linear, premultiplied: false, samplesPerSegment: budget)
+        expectNoDifference(straight.stops.map(\.location), locations)
+        #expect(straight.stops.dropLast().allSatisfy { stop in isClose(stop.color.linear(.sRGB), red.linear(.sRGB), within: 1e-9) })
+    }
+
+    @Test func theAverageOfOneColorIsThatColor() {
+        let faint = PerceptualColor(xyz: SIMD3(0.1, 0.2, 0.3), alpha: 0.1, headroom: 2)
+        let gradients = [faint, faint.withAlpha(0)].map { color in ColorGradient(colors: [color]) }
+        expectNoDifference(gradients.map { gradient in gradient.average() }, [faint, .clear])
+        expectNoDifference(gradients.map { gradient in gradient.average(ignoringAlpha: true) }, [faint.withAlpha(1), faint.withAlpha(1)])
+        let bright = PerceptualColor(xyz: SIMD3(repeating: 0x1p1023))
+        expectNoDifference(ColorGradient(colors: [bright, bright], interpolation: .linear).average(), bright)
+    }
+
+    @Test(arguments: [(0.5, 1, 2), (0.75, 1, 8), (0.75, 0, 2)] as [(Double, Double, Double)]) func onlyAColorWithLengthRaisesTheHeadroomOfTheAverage(
+        end: Double, alpha: Double, expected: Double
+    ) throws {
+        let peaks = [PerceptualColor(xyz: .zero, headroom: 2), PerceptualColor(gamut: .sRGB, linear: SIMD3(1, 0, 0), alpha: alpha, headroom: 8), PerceptualColor(xyz: .one, headroom: 1)]
+        let gradient = ColorGradient(stops: zip(peaks, [0.5, 0.5, end]).map { color, location in ColorGradient.Stop(color: color, location: location) }, interpolation: .linear)
+        expectNoDifference(gradient.average()?.headroom, expected)
+        expectNoDifference(try #require(gradient.cgGradient()).contentHeadroom, 8)
+    }
+
+    @Test func theLongerArcTurnsBetweenTwoStopsAndNeverAroundOne() {
+        let color = PerceptualColor(oklch: .init(lightness: 0.65, chroma: 0.08, hue: 30))
+        func hues(_ colors: [PerceptualColor?]) -> [Double?] { colors.map { color in color?.oklch.hue?.rounded() } }
+        let locations = [0, 0.25, 0.5, 0.75, 1]
+        let (lone, pair) = (ColorGradient(colors: [color], interpolation: .oklch(.longer)), ColorGradient(colors: [color, color], interpolation: .oklch(.longer)))
+        expectNoDifference(hues(locations.map(lone.color)), [30, 30, 30, 30, 30])
+        expectNoDifference(hues(locations.map(pair.color)), [30, 120, 210, 300, 30])
+        let short = ColorGradient(stops: [.init(color: color, location: 0.5), .init(color: color, location: 0.50390625)], interpolation: .oklch(.longer))
+        expectNoDifference(hues(short.evenlySpaced(5)), [30, 120, 210, 300, 30])
+    }
+
+    @Test func aStopWithNoRoomBeforeItStillCountsAsAStep() {
+        let stops: [ColorGradient.Stop] = [.init(color: .black, location: 0.5.nextDown), .init(color: .white, location: 0.5), .init(color: .black, location: 0.5)]
+        expectNoDifference(ColorGradient(stops: stops, interpolation: .linear).evenlySpaced(3), [.black, .white, .black])
+    }
+
     @Test func evenSpacingStepsLightnessEvenlyWhateverSpaceTheGradientMixesIn() {
         let gradient = ColorGradient(colors: [.black, .white], interpolation: .linear)
         let lightnesses = [6, 1].map { count in gradient.evenlySpaced(count).map(\.oklch.lightness) }
@@ -557,32 +624,61 @@ struct ColorGradientTests {
         }
     }
 
+    @Test(arguments: [
+        (CGColorSpace.linearGray as String, true), (CGColorSpace.genericCMYK as String, true), (CGColorSpace.genericXYZ as String, true), (CGColorSpace.itur_2100_PQ as String, true),
+        (CGColorSpace.genericLab as String, false)
+    ]) func quartzTakesTheModelsAGradientIsDrawnIn(name: String, isDrawn: Bool) throws {
+        let space = try #require(CGColorSpace(name: name as CFString))
+        let gradients = [ColorGradient(colors: [Self.blue]), ColorGradient(colors: [Self.blue, Self.coral]), ColorGradient()]
+        expectNoDifference(gradients.map { gradient in gradient.cgGradient(in: space) != nil }, [isDrawn, isDrawn, false])
+    }
+
+    @Test func aProfileOfNoNamedGamutIsDrawnThroughItsOwnTransfer() throws {
+        let white: [CGFloat] = [0.95047, 1, 1.08883]
+        let (gamma, matrix): ([CGFloat], [CGFloat]) = ([1.8, 1.8, 1.8], [0.4124, 0.2126, 0.0193, 0.3576, 0.7152, 0.1192, 0.1805, 0.0722, 0.9505])
+        let profile = try #require(unsafe CGColorSpace(calibratedRGBWhitePoint: white, blackPoint: nil, gamma: gamma, matrix: matrix))
+        #expect(Gamut(profile) == nil)
+        let gradient = try #require(ColorGradient(colors: [.black, .white], interpolation: .linear).cgGradient(in: profile, samplesPerSegment: 1))
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let layout = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little)
+        let context = try #require(unsafe CGContext(data: nil, width: 101, height: 1, bitsPerComponent: 32, bytesPerRow: 101 * 16, space: space, bitmapInfo: layout))
+        context.drawLinearGradient(gradient, start: CGPoint(x: 0.5, y: 0), end: CGPoint(x: 100.5, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        let bytes = try #require(context.makeImage()?.dataProvider?.data) as Data
+        let middle = unsafe bytes.withUnsafeBytes { buffer in unsafe buffer.loadUnaligned(fromByteOffset: 50 * 16, as: SIMD4<Float>.self) }
+        #expect(abs(Double(middle.y) - pow(0.5, 1.8)) < 0.02)
+    }
+
+    @Test(arguments: 0..<12) func aFailureInAnyStepOfASubdivisionEndsItWithThatFailure(step: Int) {
+        let gradient = ColorGradient(colors: [Self.blue, Self.coral], interpolation: .oklch(.longer))
+        var steps = 0
+        func pass() throws(ColorError) {
+            defer { steps += 1 }
+            try (steps == step ? Result<Void, ColorError>.failure(.invalidHex("\(step)")) : .success(())).get()
+        }
+        #expect(throws: ColorError.invalidHex("\(step)")) {
+            try gradient.sampled(maximumDeltaE: 1e-6, samplesPerSegment: 4) { color throws(ColorError) -> (color: PerceptualColor, components: [CGFloat]) in
+                try pass()
+                return (color, [])
+            } chord: { start, end, ratio throws(ColorError) -> PerceptualColor in
+                try pass()
+                return start.color.mixed(with: end.color, ratio: ratio, in: .linear)
+            } emission: { sample throws(ColorError) -> Double in
+                try pass()
+                return sample.location
+            }
+        }
+        #expect(steps == step + 1)
+    }
+
+    @Test(arguments: [(3, false), (4, true), (5, false)]) func aRowHoldsOneNumberForEachChannelAndItsOpacity(count: Int, isWhole: Bool) throws {
+        let space = try #require(Gamut.sRGB.colorSpace())
+        expectNoDifference(ColorGradient.row(Array(repeating: 1, count: count), in: space) != nil, isWhole)
+        expectNoDifference(ColorGradient.row([1, .nan, 1, 1], in: space), nil)
+    }
+
     @Test func quartzGradientsKeepTheHighestHeadroomOfTheirColors() throws {
         let bright = PerceptualColor(gamut: .displayP3, linear: SIMD3(repeating: 3), headroom: 4)
         let gradient = try #require(ColorGradient(colors: [.black, bright], interpolation: .linear).cgGradient())
         expectNoDifference(gradient.contentHeadroom, 4)
-    }
-}
-
-struct ColorMeshTests {
-    @Test func meshesHoldFullRowsWithHandlesOnEveryPointOrNone() throws {
-        let mesh = try #require(ColorMesh(columns: 2, rows: 3) { position in PerceptualColor.black.mixed(with: .white, ratio: position.y) })
-        let handled = ColorMesh.Point(position: .zero, color: .white, handles: .init(leading: .zero, top: .zero, trailing: .zero, bottom: .zero))
-        expectNoDifference(mesh.points.map(\.position), [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 0.5), SIMD2(1, 0.5), SIMD2(0, 1), SIMD2(1, 1)])
-        expectNoDifference(mesh.rows, 3)
-        let refused: [(columns: Int, points: [ColorMesh.Point])] = [
-            (6, mesh.points), (1, mesh.points), (0, []), (-2, mesh.points), (2, mesh.points.dropLast()), (2, mesh.points.dropLast() + [handled]), (.max, mesh.points)
-        ]
-        #expect(refused.allSatisfy { columns, points in ColorMesh(columns: columns, points: points) == nil })
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(ColorMesh.self, from: Data(#"{"columns":2,"points":[],"background":{"xyz":[0,0,0],"alpha":0},"smoothsColors":true,"interpolation":"device"}"#.utf8))
-        }
-    }
-
-    @Test func editedPointsKeepTheHandlesOfTheirMesh() throws {
-        let handles = ColorMesh.Point.Handles(leading: .zero, top: .zero, trailing: .one, bottom: .one)
-        var mesh = try #require(ColorMesh(columns: 2, points: Array(repeating: .init(position: .zero, color: .black, handles: handles), count: 4)))
-        mesh[3] = ColorMesh.Point(position: .one, color: .white)
-        expectNoDifference(mesh[3], ColorMesh.Point(position: .one, color: .white, handles: handles))
     }
 }

@@ -31,7 +31,7 @@ target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-tes
 
 add_library(rasm-test-operations INTERFACE)
 set(operations operation.hxx pictures.hxx)
-target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES ${operations})
+target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES ${operations} refusals.hxx)
 set_source_files_properties(${operations} PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-operations INTERFACE rasm-test-metal rasm-graphics)
 

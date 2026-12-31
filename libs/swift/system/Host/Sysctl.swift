@@ -16,20 +16,24 @@ internal import System
         try unsafe readKernel { buffer throws(HostError) in try HostQuery.sysctl(name).check(size: unsafe read(into: buffer.baseAddress, capacity: buffer.count), expected: buffer.count) }
     }
 
+    func count() throws(HostError) -> Int32 {
+        let count = try value(as: Int32.self)
+        return try HostError.require(count < 0 ? nil : count, or: .outOfRange(.sysctl(name), Double(count)))
+    }
+
     func string(capacity: Int = 0, limit: Int = 1 << 20) throws(HostError) -> String {
+        let exhausted = HostError.system(.sysctl(name), .noMemory)
         let required = try unsafe read(into: nil, capacity: 0)
         let room = min(max(required, capacity), limit)
-        switch room {
-        case ..<required: throw .system(.sysctl(name), .noMemory)
-        case 0: return ""
-        default: break
-        }
+        try HostError.require(required <= room, exhausted)
         do throws(HostError) {
-            return try String(unsafeUninitializedCapacity: room) { buffer throws(HostError) in
-                let count = try unsafe read(into: buffer.baseAddress, capacity: room)
-                return unsafe buffer.prefix(count).firstIndex(of: 0) ?? count
-            }
-        } catch where error == .system(.sysctl(name), .noMemory) && room < limit { return try string(capacity: room + min(room, limit - room), limit: limit) }
+            return try required == 0
+                ? ""
+                : String(unsafeUninitializedCapacity: room) { buffer throws(HostError) in
+                    let count = try unsafe read(into: buffer.baseAddress, capacity: room)
+                    return unsafe buffer.prefix(count).firstIndex(of: 0) ?? count
+                }
+        } catch where error == exhausted && room < limit { return try string(capacity: room + min(room, limit - room), limit: limit) }
     }
 
     private func read(into buffer: UnsafeMutableRawPointer?, capacity: Int) throws(HostError) -> Int {

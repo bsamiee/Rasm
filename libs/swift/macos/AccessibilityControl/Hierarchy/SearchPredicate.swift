@@ -2,6 +2,7 @@ public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
+internal import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -56,12 +57,8 @@ extension Element {
 
     public func count(matching predicate: SearchPredicate = .init(), file: StaticString = #fileID, line: UInt = #line) async throws(AccessibilityError) -> Int {
         try await search(using: predicate, file: file, line: line) { target throws(AccessibilityError) in
-            switch predicate.keys.isEmpty {
-            case true: return 0
-            case false:
-                let result = try target.searchAnswer(.init(rawValue: "AXUIElementCountForSearchPredicate"), passing: predicate.parameter(limit: nil))
-                return try (AttributeValue<AXElementHandle>.decode(result)?.index).required()
-            }
+            let result = predicate.keys.isEmpty ? nil : try target.searchAnswer(.init(rawValue: "AXUIElementCountForSearchPredicate"), passing: predicate.parameter(limit: nil))
+            return try result.map { value throws(AccessibilityError) in try (AttributeValue<AXElementHandle>.decode(value)?.index).required() } ?? 0
         }
     }
 
@@ -95,10 +92,8 @@ extension AXUIElement {
             let found = try fields[NSAccessibilitySearchResultElementKey].map { raw throws(AccessibilityError) in try client.bind(AXUIElement.decode(raw).required()) }
             let loader = fields[NSAccessibilitySearchResultLoaderKey].map { CFGetTypeID($0) != CFNullGetTypeID() } ?? false
             let description = try fields[NSAccessibilitySearchResultDescriptionOverrideKey].map { raw throws(AccessibilityError) in try (raw as? String).required() }
-            return switch (found, loader) {
-            case (nil, false): throw .malformed
-            case (.some, _), (_, true): TextSearchResult(element: found, hasLoader: loader, range: range, description: description)
-            }
+            try AccessibilityError.require(found != nil || loader, .malformed)
+            return TextSearchResult(element: found, hasLoader: loader, range: range, description: description)
         }
     }
 
@@ -106,12 +101,8 @@ extension AXUIElement {
         switch (predicate.keys.isEmpty, predicate.limit) {
         case (true, _), (_, 0?): return []
         default:
-            let limit: Int? =
-                switch attribute {
-                case .uiElementsForSearchPredicateParameterizedAttribute: predicate.limit ?? Int(UInt32.max)
-                default: predicate.limit
-                }
-            let result = try searchAnswer(attribute, passing: predicate.parameter(limit: limit))
+            let isElementSearch = attribute == .uiElementsForSearchPredicateParameterizedAttribute
+            let result = try searchAnswer(attribute, passing: predicate.parameter(limit: predicate.limit ?? (isElementSearch ? Int(UInt32.max) : nil)))
             let values: [AnyObject] =
                 switch result {
                 case let array as [AnyObject]: array
@@ -128,7 +119,7 @@ extension AXUIElement {
         case (.success, .some): throw .null
         case (.success, nil): throw .missing
         case (.notImplemented, _), (.parameterizedAttributeUnsupported, _): throw .unsupported
-        case (let refusal, _): throw AccessibilityError(refusal, process: process)
+        case (let answer, _): throw AccessibilityError(answer)
         }
     }
 }

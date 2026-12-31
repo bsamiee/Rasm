@@ -127,12 +127,12 @@ struct NotchScene: Equatable, Sendable {
 
     var envelope: CGRect {
         let stages: [NotchStage] = peek == nil ? [.closed, .open] : [.closed, .peeking, .open]
-        let reach = style.exteriorShadow.radius * 3 + abs(style.exteriorShadow.yOffset)
+        let reach = style.exteriorShadow.reach
         let whole = stages.reduce(CGRect.null) { bounds, stage in
             let region = frame(in: stage)
             return companions(in: stage, around: region).reduce(bounds.union(region)) { envelope, companion in envelope.union(companion) }
         }
-        return whole.insetBy(dx: -reach, dy: -reach).intersection(geometry.screenFrame).pixelAligned(scale: geometry.backingScaleFactor)
+        return whole.insetBy(dx: -reach.width, dy: -reach.height).intersection(geometry.screenFrame).pixelAligned(scale: geometry.backingScaleFactor)
     }
 
     func shape(in stage: NotchStage) -> NotchIslandShape {
@@ -147,18 +147,16 @@ struct NotchScene: Equatable, Sendable {
 
     // --- [WINDOW]
 
-    var origin: CGPoint { CGPoint(x: geometry.notchCenterX, y: geometry.screenFrame.maxY) }
+    var datum: CGRect { CGRect(x: geometry.notchCenterX, y: geometry.screenFrame.maxY, width: 0, height: 0) }
 
     func contains(_ point: CGPoint, in stage: NotchStage, of window: CGRect) -> Bool {
-        let corner = CGPoint(x: window.minX, y: window.maxY)
         let region = frame(in: stage)
-        return shape(in: stage).path(in: region.below(corner)).contains(point) || companions(in: stage, around: region).contains { $0.below(corner).contains(point) }
+        return window.isFiniteNonEmpty
+            && (shape(in: stage).path(in: region.flippedTopLeft(in: window)).contains(point) || companions(in: stage, around: region).contains { $0.flippedTopLeft(in: window).contains(point) })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CGRect { func below(_ corner: CGPoint) -> CGRect { CGRect(x: minX - corner.x, y: corner.y - maxY, width: width, height: height) } }
 
 extension ContainerValues { @Entry var notchSlot = NotchSlot.body }
 

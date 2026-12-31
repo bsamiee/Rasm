@@ -1,0 +1,23 @@
+#include "view.h"
+#include "Shade.inc"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Ring {
+    float radius;
+    float4 color;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto drawn(const thread Ring& halo, const Site at) -> float4 {
+    const float coverage = metal::saturate((halo.radius * radiusScale - metal::length(at.centered())) / at.pixel);
+    const shading_color_encoding p3{shading_color_primaries_display_p3, shading_color_transfer_linear};
+    const float4 light = display_decoded(premultiply(halo.color, coverage), p3);
+    return coverage > 0.0F ? at.shown(source_over(at.linear(at.color), light)) : at.color;
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+INSTANTIATE_EFFECT(Ring);
+INSTANTIATE_VIEW(Ring);

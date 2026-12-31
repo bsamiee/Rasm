@@ -38,15 +38,16 @@ type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof Interf
 // --- [INPUTS]
 
 const ElementTarget = Schema.Union([InterfaceElement.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
+const WindowTarget = Schema.Union([InterfaceQuery.fields.root.schema.cases.window, ElementTarget]).annotate({ description: 'Window number, control reference or label path. Use a window root to choose a window by ID when a control has that number.' });
 const ActionTarget = Schema.Union([InterfaceQuery.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from inspect' });
 const Image = Schema.String.check(Schema.isUUID());
-const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for absolute screen points. Omit to use the last image of the whole window. Pixels of a rectangle or element need its image ID.' });
+const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for desktop points. Omit for the latest whole window image, falling back to its latest crop. Take a new image if the latest capture has stale bounds.' });
 const Sample = Schema.Array(Schema.Finite)
     .check(Schema.isMinLength(2), Schema.isMaxLength(5))
     .pipe(Schema.refine(Schema.is(Action.PointerInput.fields.pointer), { expected: '[x, y], [x, y, pressure], or [x, y, pressure, tiltX, tiltY]' }));
-const Key = Schema.Union([Schema.String, Shortcut.KeyCode])
+const Key = Schema.Union([Schema.String, Shortcut.PhysicalKeyCode])
     .annotate({ description: 'Character, key name (return, tab, escape, left, f1-f20, ...), or virtual key code' })
-    .pipe(Schema.decodeTo(Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
+    .pipe(Schema.decodeTo(Action.Step.cases.key.fields.key.schema, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
 const Position = Schema.Union([ActionTarget, Sample]);
 const FileLocation = ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' }));
 const timeout = (description: string) => Schema.optionalKey(AutomationRpcs.Timeout.pipe(Schema.annotateEncoded({ description })));
@@ -78,10 +79,10 @@ const Step = Schema.Union([
             pointer: Position.annotate({ description: 'Element or [x, y] point, with optional pen pressure and tilt' }),
             path: Position.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Positions moved through after pointer' }),
             button: fields.button.annotate({ description: 'left when absent, none hovers, 3 to 31 an auxiliary button by its macOS number' }),
-            by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
+            by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]. Use [0, 0] only for a single pixel lift.' }),
             unit: fields.unit.annotate({ description: 'pixel when absent' }),
             ...timing,
-            in: Schema.optionalKey(ElementTarget.annotate({ description: 'Window number or reference for coordinate input. Identifies the window when several are visible.' })),
+            in: Schema.optionalKey(WindowTarget),
             space: Space,
             from: fields.from.annotate({ description: 'First macOS route allowed. Choose window for a position inside a custom drawing or canvas.' }),
         }),
@@ -139,7 +140,7 @@ const ShownElement: Schema.Codec<ShownElement, Schema.Json> = Schema.Union([
 ]);
 const ShownTree = InterfaceTree.mapFields(Struct.assign({ elements: shownChildren }));
 const Pasteboard = Action.Pasteboard.mapFields(({ content, ...fields }) => ({ ...Struct.omit(fields, ['locator']), content: Schema.optionalKey(Schema.Union(Record.values(Struct.evolve(content.schema.cases, { image: (image) => image.mapFields(Struct.omit(['data'])) })))) }));
-const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions']));
+const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions', 'referenceScope']));
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const RememberedItem = Schema.Struct({ ref: InterfaceElement.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Scalar) });
 const LogRecord = LogFile.Line.mapFields(Struct.omit(['severity_number', 'trace_flags', 'resource']));
@@ -159,8 +160,8 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
     const objects = identified.some(isObject);
     const choices = DISJUNCTION.format(identified.map((each) => `of:"${each}"`));
     return Schema.Struct({
-        of: Schema.optionalKey(Schema.Union([subjects, ActionTarget, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(identified)} by id, window number, inspect reference, label path, or rectangle [x, y, width, height]` })),
-        in: Schema.optionalKey(ElementTarget.annotate({ description: 'Window number, reference, or label path of the window holding the rectangle, among several viewed' })),
+        of: Schema.optionalKey(Schema.Union([subjects, InterfaceQuery.fields.root.schema.cases.window, ActionTarget, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(identified)} by id, window root or number, inspect reference, label path, or rectangle [x, y, width, height]` })),
+        in: Schema.optionalKey(WindowTarget),
         space: Space,
         id: Schema.optionalKey(Schema.String.annotate({ description: identified.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
         annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
@@ -172,8 +173,7 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
         Schema.makeFilter((input) => {
             const { of, id, annotations = false, text = false, duration, keyFrameLimit, movie } = input;
             return refusals({
-                annotations: annotations && isIdentified(of) && `not taken with ${choices}`,
-                text: text && isObject(of) && 'not taken with of:"object"',
+                ...Record.map({ annotations, text }, (requested) => requested && isObject(of) && 'not taken with of:"object"'),
                 duration: duration !== undefined && (annotations || text || isObject(of)) && `not taken with ${DISJUNCTION.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}`,
                 ...(duration === undefined && { keyFrameLimit: keyFrameLimit !== undefined && 'takes duration', movie: movie !== undefined && 'takes duration' }),
                 id: isIdentified(of) === (id === undefined) && `${id === undefined ? 'required with' : 'takes'} ${choices}`,
@@ -230,6 +230,7 @@ const view = Tool.make('view', {
     success: Schema.Struct({
         captures: omitDefault(Schema.Array(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(ShownImage)), movie: Schema.optionalKey(Schema.URL) }))), []),
         elements: omitDefault(Schema.Array(ShownElement), [], { decode: 'absent' }),
+        unreadable: omitDefault(Schema.Array(AutomationError.Thrown), [], { decode: 'absent' }),
         object: Schema.optionalKey(Schema.Struct({ title: Schema.String, ...Struct.pick(ShownImage.fields, ['width', 'height']) })),
         ...hostState,
     }),
@@ -355,7 +356,7 @@ const act = Tool.make('act', {
         written: Schema.URL.pipe(Schema.Array, Schema.optionalKey),
         pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
         frames: omitDefault(Schema.Array(ShownImage), [], { decode: 'absent' }),
-        unreadable: omitDefault(Schema.Array(AutomationError.Thrown).annotate({ description: 'Failures reading written files, recorded frames or controls after the run' }), [], { decode: 'absent' }),
+        unreadable: omitDefault(Schema.Array(AutomationError.Thrown).annotate({ description: 'Failures reading written files, recorded frames or controls, or storing routes after the run' }), [], { decode: 'absent' }),
         movies: omitDefault(Schema.Array(Schema.URL), [], { decode: 'absent' }),
         recordingGaps: omitDefault(Schema.Array(Schema.Struct({ steps: Schema.Array(Schema.Natural), reason: Schema.Literals(['linkedSource', 'noSource', 'noFrames']) })), [], { decode: 'absent' }),
         events: omitDefault(Schema.Array(InstanceEvent.fields.change), []),

@@ -50,7 +50,7 @@ static inline auto view_site(const Site site, const half4 color, const thread ef
 
 [[gnu::always_inline]] static inline auto view_site(const Site site, const SwiftUI::Layer layer, const thread effect_placement& placed) -> Layer_site<View_layer> {
     const float4 margin(placed.margin);
-    const float edge = 0.5F * site.pixel;
+    const float edge = 0.5F * site.pixel();
     return layered(site, View_layer{layer, site.bounds.xy - margin.xy - edge, site.bounds.xy + site.bounds.zw + margin.zw + edge});
 }
 
@@ -63,20 +63,30 @@ template <typename Effect, bool Varied>
     const device void* const record,
     const int size,
     const device half4* const palette,
-    const int,
+    const int palette_count,
     const metal::texture2d<half> image,
     const device void* const placement,
     const int placement_size) {
-    const float pixel = swiftui_pixel_width(position);
-    const auto shown = [&](const effect_placement placed) __attribute__((always_inline)) {
+    constexpr int probes = 2;
+    const auto original = [&] { return view_content(input, position); };
+    const auto laid = [&](const effect_placement placed, const Placed_rows rows) __attribute__((always_inline)) {
         const shading_color_encoding encoding = swiftui_display_encoding(palette[0], palette[1]);
-        const Placed_rows rows(placement);
         const Site site{
-            bounds, position, pixel, encoding, placed.image != 0U ? rows.picture(image, placed.image - 1U) : Effect_picture{}, float4(0.0F), palette + 2, step_after<Effect>(record), placed.reads
+            bounds,
+            position,
+            float2(swiftui_pixel_width(position)),
+            encoding,
+            placed.image != 0U ? rows.picture(image, placed.image - 1U) : Effect_picture{},
+            float4(0.0F),
+            palette + probes,
+            step_after<Effect>(record),
+            placed.reads,
+            uint(palette_count - probes),
+            payload_length<Effect>(record, uint(size))
         };
         return applied<Effect, Varied>(view_site(site, input, placed), record, size, placed, rows.chain(placed.chain), Field_textures{nullptr, bounds.zw}, rows.pictures(image, encoding));
     };
-    return half4(load_record<effect_placement>(placement, placement_size, [&] { return view_content(input, position); }, shown));
+    return half4(placed_within<Varied>(placement, uint(placement_size), ~0U, original, laid));
 }
 
 #define INSTANTIATE_NAMED_VIEW(name, ...) \

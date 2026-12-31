@@ -19,26 +19,34 @@ public final class SharedTasks<Key: Hashable & Sendable, Value: Sendable, Failur
     public init() {}
 
     public func outcome(for key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) async -> Result<Value, Failure>? {
-        switch Task.isCancelled {
-        case true: return nil
-        case false:
-            let run = runs.withLock { held in held[key, default: start(key, work)].join() }
-            run.task.escalatePriority(to: Task.currentPriority)
-            defer { leave(key, run.outcome) }
-            return await run.outcome.outcome()
-        }
+        await Task.isCancelled ? nil : join(key, work)
     }
 
     public func value(for key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) async throws(Failure) -> Value where Failure: CancellableError {
         try await (outcome(for: key, work) ?? .failure(.cancelled)).get()
     }
 
+    private func join(_ key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) async -> Result<Value, Failure>? {
+        let run = runs.withLock { held in held[key, default: start(key, work)].join() }
+        return await withTaskCancellationHandler {
+            await withTaskPriorityEscalationHandler {
+                run.task.escalatePriority(to: Task.currentPriority)
+                return await run.outcome.outcome()
+            } onPriorityEscalated: { _, priority in
+                run.task.escalatePriority(to: priority)
+            }
+        } onCancel: {
+            leave(key, run.outcome)
+        }
+    }
+
     private func start(_ key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) -> Run {
         let outcome = Deferred<Value, Failure>()
         let task = Task {
             let result = await Result(catching: work)
-            runs.withLock { held in held[key] = held[key]?.outcome === outcome ? nil : held[key] }
+            let finished = runs.withLock { held in held[key]?.outcome === outcome ? held.removeValue(forKey: key) : nil }
             outcome.resolve(with: result)
+            extendLifetime(finished)
         }
         return Run(outcome: outcome, task: task)
     }

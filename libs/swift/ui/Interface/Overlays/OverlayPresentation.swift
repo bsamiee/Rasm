@@ -25,14 +25,17 @@ extension Overlay {
         let content = OverlayContent()
         let origin: CGPoint?
         @ObservationIgnored private(set) weak var controller: OverlayController?
-        @ObservationIgnored private(set) var confirmation: Task<Void, Never>?
+        @ObservationIgnored private(set) var confirmation: Task<Void, any Error>?
         @ObservationIgnored fileprivate var answer: (any Sendable)?
         @ObservationIgnored private var onEnd: (@MainActor (EndReason) -> Void)?
+        @ObservationIgnored private var wording: (@Sendable (Locale) -> AttributedString)?
+        @ObservationIgnored private var isHeldByCaller = false
+        @ObservationIgnored private var readers: Set<UUID> = []
         @ObservationIgnored let shown = Deferred<Bool, Never>()
         @ObservationIgnored private let end = Deferred<EndReason, Never>()
 
-        init(_ overlay: Overlay, controller: OverlayController, onEnd: (@MainActor (EndReason) -> Void)? = nil) {
-            (self.overlay, self.controller, self.onEnd, origin) = (overlay, controller, onEnd, controller.pressOrigin)
+        init(_ overlay: Overlay, controller: OverlayController, announcing wording: (@Sendable (Locale) -> AttributedString)? = nil, onEnd: (@MainActor (EndReason) -> Void)? = nil) {
+            (self.overlay, self.controller, self.wording, self.onEnd, origin) = (overlay, controller, wording, onEnd, controller.pressOrigin)
         }
 
         // --- [WAITING]
@@ -45,8 +48,10 @@ extension Overlay {
 
         public func update<Content: View>(@ContentBuilder _ content: @escaping @MainActor () -> Content) {
             switch phase {
-            case .finished: break
-            default: self.content.update(content)
+            case .finished: ()
+            case .queued, .presenting, .presented, .confirmingClose, .dismissing:
+                self.content.update(content)
+                controller?.holdAutomaticTimeout(nil, of: id)
             }
         }
 
@@ -54,43 +59,54 @@ extension Overlay {
 
         public func dismissUnlessReplaced() { controller?.dismissUnlessReplaced(id) }
 
-        public func holdReading(_ isHeld: Bool) { controller?.holdReading(isHeld, of: id) }
+        public func holdReading(_ isHeld: Bool) { hold(byCaller: isHeld, readers: readers) }
+
+        func holdReading(_ isHeld: Bool, by source: UUID) { hold(byCaller: isHeldByCaller, readers: isHeld ? readers.union([source]) : readers.subtracting([source])) }
+
+        private func hold(byCaller isHeld: Bool, readers next: Set<UUID>) {
+            (isHeldByCaller, readers) = (isHeld, next)
+            controller?.holdReading(isHeld || !next.isEmpty, of: id)
+        }
+
+        func holdAutomaticTimeout(_ isHeld: Bool) { controller?.holdAutomaticTimeout(isHeld, of: id) }
+
+        var announces: Bool { overlay.announcement != nil || wording != nil }
+
+        func takeAnnouncement(in locale: Locale) -> AttributedString? {
+            let wording = wording.take()
+            return overlay.announcement ?? wording?(locale)
+        }
 
         public func renew() { controller?.renew(id) }
 
         func withdraw(animated: Bool) { controller?.withdraw(id, animated: animated) }
 
         func confirmClose(_ reason: DismissReason, resolve: @escaping @MainActor (Bool) -> Void) {
-            switch (phase, overlay.shouldClose) {
-            case (.confirmingClose(reason), let shouldClose?):
-                confirmation = Task {
-                    do {
-                        try Task.checkCancellation()
-                        let closes = await shouldClose(reason)
-                        try Task.checkCancellation()
-                        resolve(closes)
-                    } catch { return }
+            confirmation = overlay.shouldClose.map { shouldClose in
+                Task {
+                    try Task.checkCancellation()
+                    let closes = await shouldClose(reason)
+                    try Task.checkCancellation()
+                    resolve(closes)
                 }
-            default: break
             }
         }
 
         func enter(_ next: Phase) {
-            switch phase {
-            case .confirmingClose where next.confirmingClose == nil:
-                confirmation.take()?.cancel()
-                answer = next.endReason == nil ? nil : answer
-            default: break
-            }
+            let isConfirming = next.confirmingClose != nil
+            answer = phase.confirmingClose != nil && !isConfirming && next.endReason == nil ? nil : answer
+            let settled = isConfirming ? nil : confirmation.take()
+            settled?.cancel()
             phase = next
             switch next {
             case .dismissing(let reason): onEnd.take()?(reason)
             case .finished(let reason):
                 content.update { EmptyView() }
+                wording = nil
                 shown.resolve(false)
                 end.resolve(reason)
                 onEnd.take()?(reason)
-            case .queued, .presenting, .presented, .confirmingClose: break
+            case .queued, .presenting, .presented, .confirmingClose: ()
             }
         }
     }
@@ -99,22 +115,22 @@ extension Overlay {
         public let presentation: Presentation
 
         public func callAsFunction(_ output: Output) {
-            switch presentation.phase {
-            case .queued, .presenting, .presented:
+            switch (presentation.phase, presentation.answer) {
+            case (.queued, nil), (.presenting, nil), (.presented, nil):
                 presentation.answer = output
                 presentation.dismiss()
-            case .confirmingClose, .dismissing, .finished: break
+            case (_, _): ()
             }
         }
 
         func value() async -> Output? {
             defer { presentation.answer = nil }
             switch await presentation.ended() {
-            case .dismissed: return presentation.answer as? Output
+            case .dismissed(.programmatic): return presentation.answer as? Output
             case nil:
                 presentation.withdraw(animated: false)
                 return nil
-            case .replaced, .replacementUnavailable, .placementUnavailable, .timedOut, .overflowed, .ownerReleased, .invalidated: return nil
+            case .dismissed, .replaced, .replacementUnavailable, .placementUnavailable, .timedOut, .overflowed, .ownerReleased, .invalidated: return nil
             }
         }
     }

@@ -90,7 +90,7 @@ constant bool ribbon_deep [[function_constant(0)]];
     const uint length = look.stations;
     const uint first = index * length;
     const uint count = head.y;
-    const auto sample = [&](const uint age) { return history[first + (head.x + length - age) % length]; };
+    const auto sample = [&](const uint age) { return history[first + (age <= head.x ? head.x - age : length - (age - head.x))]; };
     const auto position = [&](const effect_ribbon_station station, const uint age) {
         const float3 place(station.place);
         return age + 1U < count && station.gain > 0.0F ? metal::mix(float3(sample(age + 1U).place), place, look.share) : place;
@@ -114,18 +114,13 @@ constant bool ribbon_deep [[function_constant(0)]];
         };
         return age > 0U ? segment() : 0.0F;
     };
-    simd_scan<vector_curve_limit>(count, written, [&](const uint age, const float along, const float) { distances[first + age] = along; });
+    simd_scan<~0U / least_lanes + 1U>(count, written, [&](const uint age, const float along, const float) { distances[first + age] = along; });
     metal::simdgroup_barrier(metal::mem_flags::mem_device);
-    metal::simd_is_first() ? void(paths[index] = {first, count, 0U}) : void();
-    constexpr uint pieces = vector_ribbon_group_limit * vector_ribbon_group_pieces;
-    const uint runs = 1U + (length - 2U) / pieces;
-    each_share<vector_curve_limit>(runs, Worker::active(), [&](const uint run) {
-        const uint start = run * pieces;
-        const uint last = metal::min(start + pieces, metal::subsat(count, 1U));
-        const bool drawn = last > start;
-        const auto ink = [&](const uint age) { return drawn ? packed_float4(joints[first + age].values) : packed_float4(0.0F); };
-        ribbons[index * runs + run] = {
-            .path = index, .start = {drawn ? start : 1U, 0.0F, ink(start)}, .end = {drawn ? last - 1U : 0U, 1.0F, ink(last)}, .beneath = vector_none, .beneath_paint = vector_none
-        };
-    });
+    const bool drawn = count > 1U;
+    const auto ink = [&](const uint age) { return drawn ? packed_float4(joints[first + age].values) : packed_float4(0.0F); };
+    const auto joined = [&] {
+        paths[index] = {first, count, 0U};
+        ribbons[index] = {.path = index, .start = {drawn ? 0U : 1U, 0.0F, ink(0U)}, .end = {drawn ? count - 2U : 0U, 1.0F, ink(count - 1U)}, .beneath = vector_none, .beneath_paint = vector_none};
+    };
+    metal::simd_is_first() ? joined() : void();
 }

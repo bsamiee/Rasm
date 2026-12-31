@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
@@ -38,7 +39,9 @@ struct DiagramTests {
     }
 
     @Test(arguments: [CGFloat.nan, .infinity]) func anEdgeIsDrawnWithAClearanceThatIsNoLength(_ clearance: CGFloat) throws {
-        let request = GraphRouteRequest(start: .zero, end: CGPoint(x: 200, y: 90), relays: [CGPoint(x: 80, y: 40)], style: .orthogonal(), edgeStyle: GraphStyle.Edge(obstacleClearance: clearance))
+        let request = GraphRouteRequest(
+            from: GraphPortGeometry(center: .zero, edge: .trailing), to: GraphPortGeometry(center: CGPoint(x: 200, y: 90), edge: .leading), relays: [CGPoint(x: 80, y: 40)], style: .orthogonal(),
+            edgeStyle: GraphStyle.Edge(obstacleClearance: clearance))
         let route = try request.route().get()
         #expect(route.waypoints.allSatisfy { point in point.x.isFinite && point.y.isFinite } && route.cost.isFinite)
         expectNoDifference([route.start, route.end], [.zero, CGPoint(x: 200, y: 90)])
@@ -47,7 +50,10 @@ struct DiagramTests {
     @Test func aRouteSearchThroughACrowdedGraphEndsAtItsLimit() {
         let boxes = product(0..<12, 0..<12).map { column, row in CGRect(x: 100 + 60 * column, y: 60 * row, width: 40, height: 40) }
         func route(_ limits: GraphStyle.Edge) -> Result<GraphEdgeRoute, GraphRouteFailure> {
-            GraphRouteRequest(start: CGPoint(x: 0, y: 20), end: CGPoint(x: 900, y: 680), style: .obstacleAware(clearance: 8), obstacles: boxes, edgeStyle: limits).route()
+            GraphRouteRequest(
+                from: GraphPortGeometry(center: CGPoint(x: 0, y: 20), edge: .trailing), to: GraphPortGeometry(center: CGPoint(x: 900, y: 680), edge: .leading), style: .obstacleAware(clearance: 8),
+                obstacles: boxes, edgeStyle: limits
+            ).route()
         }
         #expect(throws: GraphRouteFailure.stepLimitReached) { try route(GraphStyle.Edge(maximumRouteSteps: 10)).get() }
         #expect(throws: Never.self) { try route(.standard).get() }
@@ -99,6 +105,8 @@ struct DiagramTests {
         #expect(isMoved)
         expectNoDifference(graph.nodes.map(\.frame.origin), [CGPoint(x: 30, y: -10), CGPoint(x: 230, y: -10), CGPoint(x: 400, y: 0)])
         expectNoDifference(graph.portPlacements["b.in"]?.center, CGPoint(x: 230, y: 15))
+        graph.moveNodes(to: ["c": CGPoint(x: 0, y: -20)])
+        expectNoDifference(Array(graph.focusableNodes), ["c", "a", "b"])
     }
 
     @Test func aDragAsksForNewRoutesOfTheEdgesItTouchesAlone() {
@@ -113,8 +121,115 @@ struct DiagramTests {
         let settled = graph.routeRequests(edgeStyle: .standard)
         let moving = graph.routeRequests(settled, moving: ["n5": CGPoint(x: 10, y: 5000)], edgeStyle: .standard)
         expectNoDifference(Set(moving.moved.keys), ["n5"])
+        expectNoDifference(Set(moving.pending.keys), ["n5"])
+        expectNoDifference(moving.atRest, settled)
         expectNoDifference(moving["n5"]?.start, CGPoint(x: 110, y: 5025))
         expectNoDifference(moving["n6"], settled["n6"])
+    }
+
+    @Test func movingAnObstacleAcrossANonIncidentRouteRepairsAndRestoresIt() throws {
+        let obstacle = GraphNodeSpec<String, String, String>(id: "wall", frame: CGRect(x: 140, y: 200, width: 40, height: 40), ports: [])
+        let graph = GraphModel(nodes: Self.chain().nodes + [obstacle], edges: [try #require(Self.chain().edge(for: "a-b"))])
+        let settled = graph.routeRequests(edgeStyle: .standard)
+        let blocked = graph.routeRequests(settled, moving: ["wall": CGPoint(x: 130, y: 5)], edgeStyle: .standard)
+        expectNoDifference(Set(blocked.moved.keys), ["a-b"])
+        #expect(blocked["a-b"]?.obstacles.isEmpty == false)
+        let restored = graph.routeRequests(settled, moving: ["wall": CGPoint(x: 140, y: 200)], edgeStyle: .standard)
+        expectNoDifference(restored.moved, [:])
+        expectNoDifference(restored["a-b"], settled["a-b"])
+    }
+
+    @Test func reverseConnectionStartResolvesSourceBeforeTargetUnderAsymmetricPolicy() throws {
+        let scalar = GraphNodeSpec(id: "s", frame: CGRect(x: 0, y: 0, width: 80, height: 40), ports: [GraphPort(id: "s.out", edge: .trailing, kind: "scalar", direction: .output)])
+        let vector = GraphNodeSpec(id: "v", frame: CGRect(x: 200, y: 0, width: 80, height: 40), ports: [GraphPort(id: "v.in", edge: .leading, kind: "vector", direction: .input)])
+        let graph = GraphModel<String, String, String, String>(nodes: [scalar, vector])
+        let policy = GraphConnectionPolicy<String>(areKindsCompatible: { source, target in source == "scalar" && target == "vector" })
+        let oriented = try graph.validateConnection(from: "v.in", to: "s.out", policy: policy).get()
+        expectNoDifference([oriented.sourceNode, oriented.sourcePort, oriented.targetNode, oriented.targetPort], ["s", "s.out", "v", "v.in"])
+    }
+
+    @Test(
+        arguments: [
+            ("a corner of the box around it", CGRect(x: 1, y: 1, width: 0.2, height: 0.2), []), ("a strip through its middle", CGRect(x: -2, y: -0.1, width: 4, height: 0.2), ["square"]),
+            ("a strip past its point", CGRect(x: -0.1, y: 1.5, width: 0.2, height: 1), [])
+        ] as [(String, CGRect, Set<String>)]) func aMarqueeOverATurnedNodeTakesItWhereTheyMeet(name: String, marquee: CGRect, taken: Set<String>) throws
+    {
+        let square = GraphNodeSpec<String, String, String>(id: "square", frame: CGRect(x: -1, y: -1, width: 2, height: 2), ports: [])
+        let group = GraphGroup(title: "Closed", memberNodeIDs: ["hidden"], isCollapsed: true)
+        let graph = GraphModel<String, String, String, String>(nodes: [square, GraphNodeSpec(id: "hidden", frame: square.frame, ports: [])], groups: [group])
+        let turned = try #require(CanvasViewport(rotation: .degrees(45)))
+        expectNoDifference(graph.nodes(touching: marquee, in: turned), taken, name)
+    }
+
+    @Test func measuredPortOffsetsSurviveNodeTranslation() throws {
+        var graph = Self.chain()
+        let node = try #require(graph.node(for: "a"))
+        graph.applyMeasuredPorts(["a.out": GraphPortGeometry(center: CGPoint(x: 92, y: 31), edge: .trailing)])
+        expectNoDifference(graph.portPlacements["a.out"]?.center, CGPoint(x: 92, y: 31))
+        expectNoDifference(graph.measured(["a.out": GraphPortGeometry(center: CGPoint(x: 92.2, y: 31), edge: .trailing)], of: node, within: 0.5), nil)
+        let adjusted = try #require(graph.measured(["a.out": GraphPortGeometry(center: CGPoint(x: 95, y: 31), edge: .trailing)], of: node, within: 0.5))
+        expectNoDifference(adjusted.portPlacements["a.out"]?.center, CGPoint(x: 95, y: 31))
+        graph.moveNodes(to: ["a": CGPoint(x: 50, y: -20)])
+        expectNoDifference(graph.portPlacements["a.out"]?.center, CGPoint(x: 142, y: 11))
+    }
+
+    @Test func aPortNoLongerMeasuredReturnsToItsDeclaredPlace() throws {
+        var graph = Self.chain()
+        graph.applyMeasuredPorts(["a.in": GraphPortGeometry(center: CGPoint(x: 4, y: 9), edge: .leading), "a.out": GraphPortGeometry(center: CGPoint(x: 92, y: 31), edge: .trailing)])
+        let offset = GraphPortGeometry(center: CGPoint(x: 4, y: 9), edge: .leading)
+        let node = try #require(graph.node(for: "a"))
+        let withdrawn = try #require(graph.measured(["a.in": offset], of: node, within: 0.5))
+        expectNoDifference(["a.in", "a.out"].map { id in withdrawn.portPlacements[id]?.center }, [CGPoint(x: 4, y: 9), CGPoint(x: 100, y: 25)])
+    }
+
+    @Test func keyboardFocusFollowsWhereNodesAndPortsStand() {
+        let nodes = [("bottom", 300), ("top", 0)].map { id, y in
+            GraphNodeSpec(
+                id: id, frame: CGRect(x: 0, y: y, width: 100, height: 50), ports: [GraphPort(id: "\(id).in", edge: .leading, kind: "value"), GraphPort(id: "\(id).out", edge: .trailing, kind: "value")]
+            )
+        }
+        var graph = GraphModel<String, String, String, String>(nodes: nodes)
+        expectNoDifference(graph.nodes.map(\.id), ["bottom", "top"])
+        expectNoDifference([nil, "top", "bottom"].map { id in graph.nextFocusableNode(from: id, wrapping: false) }, ["top", "bottom", nil])
+        expectNoDifference([nil, "bottom", "top"].map { id in graph.nextFocusableNode(from: id, direction: -1, wrapping: false) }, ["bottom", "top", nil])
+        expectNoDifference(graph.nextFocusablePort(from: nil), "top.in")
+        graph.applyMeasuredPorts(["top.out": GraphPortGeometry(center: CGPoint(x: 50, y: 0), edge: .top)])
+        expectNoDifference([nil, "top.out", "top.in"].map { id in graph.nextFocusablePort(from: id) }, ["top.out", "top.in", "bottom.in"])
+        expectNoDifference(Array(graph.focusableNodes), ["top", "bottom"])
+    }
+
+    // --- [DOCUMENT]
+
+    @MainActor @Test func aHeldNudgeIsOneStepBackAndOneForward() {
+        let undoManager = UndoManager()
+        var graph = Self.chain()
+        graph.setSelection(["a"])
+        let document = GraphDocument<String, String, String, String>().attached(
+            to: Binding(get: { graph }, set: { next in graph = next }), .constant(CanvasViewport()), limits: .unlimited, undoManager: undoManager)
+        func nudge(_ phase: KeyPress.Phases) -> CGFloat? { document.nudge(by: CGVector(dx: 24, dy: 0), holding: .rightArrow, phase: phase) ? graph.node(for: "a")?.frame.minX : nil }
+        let places = [nudge(.down), nudge(.repeat), nudge(.repeat)]
+        expectNoDifference(places, [24, 48, 72])
+        document.endNudge()
+        let orphan = nudge(.repeat)
+        expectNoDifference(orphan, nil)
+        undoManager.undo()
+        expectNoDifference(graph.node(for: "a")?.frame.minX, 0)
+        undoManager.redo()
+        expectNoDifference(graph.node(for: "a")?.frame.minX, 72)
+    }
+
+    @MainActor @Test func aRotorEntryRevealsItsNodeWhereItStandsNow() throws {
+        let start = try #require(CanvasViewport(viewportSize: CGSize(width: 300, height: 200)))
+        var (graph, viewport) = (Self.chain(groups: [Self.pair]), start)
+        let document = GraphDocument<String, String, String, String>().attached(
+            to: Binding(get: { graph }, set: { next in graph = next }), Binding(get: { viewport }, set: { next in viewport = next }), limits: .unlimited, undoManager: nil)
+        graph.moveNodes(to: ["a": CGPoint(x: 900, y: 700)])
+        document.reveal("a")
+        #expect(viewport.visibleWorldBounds().contains(CGRect(x: 900, y: 700, width: 100, height: 50)))
+        graph.setCollapsed(true, for: Self.pair.id)
+        viewport = start
+        ["a", "gone"].forEach { id in document.reveal(id) }
+        expectNoDifference(viewport, start)
     }
 
     @Test(
@@ -142,9 +257,10 @@ struct DiagramTests {
         let viewport = try #require(CanvasViewport(viewportSize: CGSize(width: 800, height: 400)))
         let shown = [true, false].map { isCollapsed in
             graph.setCollapsed(isCollapsed, for: Self.pair.id)
-            return graph.visibleNodeIDs(in: viewport.region)
+            return (graph.visibleNodeIDs(in: viewport.region), Array(graph.focusableNodes))
         }
-        expectNoDifference(shown, [["c"], ["a", "b", "c"]])
+        expectNoDifference(shown.map(\.0), [["c"], ["a", "b", "c"]])
+        expectNoDifference(shown.map(\.1), [["c"], ["a", "b", "c"]])
         expectNoDifference(graph.selection, ["c"])
     }
 
@@ -155,43 +271,76 @@ struct DiagramTests {
     }
 
     @Test func aCancelledRoutingPassKeepsWhatItFoundAndNoFalseFailure() async throws {
-        func request(to x: CGFloat) -> GraphRouteRequest { GraphRouteRequest(start: .zero, end: CGPoint(x: x, y: 90), style: .obstacleAware()) }
+        func request(to x: CGFloat) -> GraphRouteRequest {
+            GraphRouteRequest(from: GraphPortGeometry(center: .zero, edge: .trailing), to: GraphPortGeometry(center: CGPoint(x: x, y: 90), edge: .leading), style: .obstacleAware())
+        }
         let original = request(to: 200)
         let moved = request(to: 300)
         let requests = [0: original, 1: moved]
         let live = GraphRouteRequests(requests)
         let cancelled = Task {
             do { try await Task.waitForCancellation() } catch {
-                var cache = GraphRouteCache<Int>()
-                _ = cache.resolve(edgeID: 0, request: original)
-                let found = await cache.resolving(live)
-                return [cache.count, found.count]
+                let found = await GraphRouteCache<Int>().resolving(live)
+                return requests.map { id, request in found.outcome(for: id, request: request) == nil }
             }
         }
         cancelled.cancel()
-        #expect(await cancelled.value == [0, 0])
+        #expect(await cancelled.value == [true, true])
 
         let start = GraphRouteCache<Int>()
         let early = await start.resolving(GraphRouteRequests([0: original, 1: original]))
         let late = await start.resolving(GraphRouteRequests([1: moved]))
-        try #require(early.cachedRoute(for: 1)?.end == original.end)
+        let earlyRoute = try #require(early.outcome(for: 1, request: original)).get()
+        #expect(earlyRoute.end == original.end)
         try [(early, late), (late, early)].forEach { first, second in
             var cache = start
             cache.add(first, for: live)
-            #expect(cache.cachedOutcome(for: 1, request: original) == nil)
+            #expect(cache.outcome(for: 1, request: original) == nil)
             cache.add(second, for: live)
             try requests.forEach { id, request in
-                let route = try #require(cache.cachedOutcome(for: id, request: request)).get()
+                let route = try #require(cache.outcome(for: id, request: request)).get()
                 #expect(route.start == request.start)
                 #expect(route.end == request.end)
             }
         }
     }
 
+    @Test func aRouteThatStillFitsOutlivesASearchCutShort() throws {
+        func request(around obstacles: [CGRect], steps: Int) -> GraphRouteRequest {
+            GraphRouteRequest(
+                from: GraphPortGeometry(center: .zero, edge: .trailing), to: GraphPortGeometry(center: CGPoint(x: 300, y: 100), edge: .leading), style: .obstacleAware(clearance: 8),
+                obstacles: obstacles, edgeStyle: GraphStyle.Edge(maximumRouteSteps: steps))
+        }
+        let held = try request(around: [], steps: 100_000).route().get()
+        let kept = try request(around: [CGRect(x: 100, y: 400, width: 40, height: 40)], steps: 1).route(previous: held).get()
+        #expect(kept == held)
+        let wall = CGRect(origin: held.labelAnchor, size: .zero).insetBy(dx: -10, dy: -10)
+        #expect(throws: GraphRouteFailure.stepLimitReached) { try request(around: [wall], steps: 1).route(previous: held).get() }
+    }
+
+    @Test func aCancelledSolveAnswersAndHoldsNothing() async {
+        let request = GraphRouteRequest(from: GraphPortGeometry(center: .zero, edge: .trailing), to: GraphPortGeometry(center: CGPoint(x: 200, y: 90), edge: .leading), style: .obstacleAware())
+        var cache = GraphRouteCache<Int>()
+        let answer = cache.resolve(edgeID: 0, request: request)
+        #expect(cache.outcome(for: 0) == answer)
+        cache.invalidate([0])
+        #expect(cache.count == 0)
+        let solving = Task { () async -> Result<GraphEdgeRoute, GraphRouteFailure>? in
+            do { try await Task.waitForCancellation() } catch {
+                var cache = GraphRouteCache<Int>()
+                let answered = cache.resolve(edgeID: 0, request: request)
+                return cache.count == 0 ? answered : nil
+            }
+        }
+        solving.cancel()
+        #expect(await solving.value == answer)
+    }
+
     @Test(arguments: Edge.allCases, Edge.allCases) func anOrthogonalEdgeLeavesAndMeetsItsPortsOutward(startEdge: Edge, endEdge: Edge) {
         let ends = [CGPoint(x: 120, y: 80), CGPoint(x: -120, y: 80), CGPoint(x: 0, y: 80), CGPoint(x: 120, y: 0), CGPoint(x: -60, y: -200)]
         ends.forEach { end in
-            let vertices = GraphRouteRequest(start: .zero, end: end, startEdge: startEdge, endEdge: endEdge, style: .orthogonal(), clearance: 10).orthogonalVertices()
+            let vertices = GraphRouteRequest(from: GraphPortGeometry(center: .zero, edge: startEdge), to: GraphPortGeometry(center: end, edge: endEdge), style: .orthogonal(), clearance: 10)
+                .orthogonalVertices()
             let legs = vertices.adjacentPairs().map { from, to in CGVector(dx: to.x - from.x, dy: to.y - from.y) }
             func outward(_ leg: CGVector, _ edge: Edge) -> CGFloat { leg.dx * edge.outwardNormal.dx + leg.dy * edge.outwardNormal.dy }
             #expect(legs.allSatisfy { $0.dx == 0 || $0.dy == 0 }, "to \(end)")

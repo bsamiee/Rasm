@@ -1,5 +1,7 @@
 internal import AppKit
+internal import Concurrency
 public import DeveloperToolsSupport
+internal import Files
 public import Foundation
 internal import QuickLookThumbnailing
 public import SwiftUI
@@ -75,24 +77,35 @@ public enum SymbolSource: Equatable, Sendable {
         return .symbol(SystemSymbol(expanded.map { $0 ? "folder.fill" : "folder" } ?? "doc"))
     }
 
-    @concurrent func artwork(by rules: FileIconRules, size: CGFloat, scale: CGFloat) async -> Artwork {
-        func thumbnail(of url: URL, _ types: QLThumbnailGenerator.Request.RepresentationTypes) async -> Artwork {
-            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: types)
-            request.iconMode = types == .icon
-            let image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
-            return .image(Image(nsImage: image ?? NSWorkspace.shared.icon(for: Self.namedType(of: url))))
-        }
+    @concurrent func artwork(by rules: FileIconRules, size: CGFloat, scale: CGFloat) async -> Artwork? {
         switch self {
-        case .artwork(let artwork): return artwork
-        case .contentType(let type, let isExpanded): return rules.artwork(for: type, isExpanded: isExpanded) ?? .image(Image(nsImage: NSWorkspace.shared.icon(for: type)))
-        case .file(let url, .preview, _): return await thumbnail(of: url, .all)
-        case .file(let url, .icon, let isExpanded):
-            let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
-            switch rules.artwork(for: type ?? Self.namedType(of: url), named: url.lastPathComponent, isExpanded: isExpanded) {
-            case let ruled?: return ruled
-            case nil: return await thumbnail(of: url, .icon)
+        case .artwork(let artwork): artwork
+        case .contentType(let type, let isExpanded): rules.artwork(for: type, isExpanded: isExpanded) ?? .image(Image(nsImage: NSWorkspace.shared.icon(for: type)))
+        case .file(let url, let representation, let isExpanded):
+            await [url].withSecurityScope {
+                let type = url.currentContentType()
+                let named = representation == .icon ? rules.artwork(for: type ?? Self.namedType(of: url), named: url.lastPathComponent, isExpanded: isExpanded) : nil
+                let drawn = named == nil ? await Self.thumbnail(of: url, type: type, as: representation, size: size, scale: scale) : nil
+                let thumbnail = drawn.map { image in Artwork.image(Image(decorative: image, scale: scale)) }
+                return Task.isCancelled ? nil : named ?? thumbnail ?? .image(Image(nsImage: NSWorkspace.shared.icon(for: type ?? Self.namedType(of: url))))
             }
         }
+    }
+
+    private static func thumbnail(of url: URL, type: UTType?, as representation: Representation, size: CGFloat, scale: CGFloat) async -> CGImage? {
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size), scale: scale, representationTypes: representation == .icon ? .icon : .all)
+        request.iconMode = representation == .icon
+        request.contentType = type
+        do { return try await drawing(request).value() } catch {
+            QLThumbnailGenerator.shared.cancel(request)
+            return nil
+        }
+    }
+
+    private static func drawing(_ request: QLThumbnailGenerator.Request) -> Deferred<CGImage?, Never> {
+        let drawn = Deferred<CGImage?, Never>()
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in drawn.resolve(representation?.cgImage) }
+        return drawn
     }
 }
 

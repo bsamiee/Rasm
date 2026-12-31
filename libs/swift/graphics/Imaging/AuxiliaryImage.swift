@@ -18,6 +18,9 @@ public struct AuxiliaryImageKind: Hashable, Sendable {
     public static let isoGainMap = Self(kCGImageAuxiliaryDataTypeISOGainMap)
 
     static let gainMaps: Set<Self> = [.hdrGainMap, .isoGainMap]
+    static let semanticMattes: Set<Self> = [
+        .semanticSegmentationSkinMatte, .semanticSegmentationHairMatte, .semanticSegmentationTeethMatte, .semanticSegmentationGlassesMatte, .semanticSegmentationSkyMatte
+    ]
 
     private let value: String
 
@@ -65,9 +68,10 @@ public struct AuxiliaryImage: Sendable {
             case .depth, .disparity: unsafe (try? AVDepthData(fromDictionaryRepresentation: own))?.applyingExifOrientation(orientation).dictionaryRepresentation(forAuxiliaryDataType: nil)
             case .portraitEffectsMatte:
                 unsafe (try? AVPortraitEffectsMatte(fromDictionaryRepresentation: own))?.applyingExifOrientation(orientation).dictionaryRepresentation(forAuxiliaryDataType: nil)
-            default:
+            case _ where AuxiliaryImageKind.semanticMattes.contains(kind):
                 unsafe (try? AVSemanticSegmentationMatte(fromImageSourceAuxiliaryDataType: kind.identifier, dictionaryRepresentation: own))?.applyingExifOrientation(orientation)
                     .dictionaryRepresentation(forAuxiliaryDataType: nil)
+            default: nil
             }
         return turned.flatMap { info in Self(info as CFDictionary) }
     }

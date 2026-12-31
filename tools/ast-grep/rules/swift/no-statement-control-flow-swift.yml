@@ -22,7 +22,7 @@ utils:
                   inside: { kind: switch_entry, inside: { kind: switch_statement, matches: value-expression } }
     opaque-view:
         kind: opaque_type
-        has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent)$' }
+        has: { kind: user_type, regex: '^((SwiftUI|Charts)(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent|ChartContent)$' }
     view-composition:
         all:
             - has: { kind: statements, has: { kind: 'call_expression, if_statement, switch_statement, simple_identifier, navigation_expression' } }
@@ -34,15 +34,9 @@ utils:
                         any:
                             - has: { matches: opaque-view }
                             - has: { kind: type_annotation, has: { matches: opaque-view } }
-                            - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(ViewBuilder|SceneBuilder|CommandsBuilder|ToolbarContentBuilder|TableRowBuilder|TableColumnBuilder)$' } } }
-    built-content:
-        all:
-            - not: { has: { stopBy: { matches: swift-function-scope }, kind: 'assignment, control_transfer_statement' } }
-            - inside: { stopBy: { matches: swift-function-scope }, kind: 'function_declaration, property_declaration', has: { kind: modifiers, has: { kind: attribute, regex: '^@(\w+(\.|::))?\w*Builder\b' } } }
-    built-value:
-        all:
-            - not: { has: { stopBy: { matches: swift-function-scope }, kind: 'assignment, control_transfer_statement' } }
-            - has: { kind: switch_entry, has: { kind: statements, any: [{ regex: '^\w+$', has: { kind: simple_identifier } }, { regex: '^\p{Lu}\w*[(<{]', not: { regex: '^(Task|Logger)\b' } }] } }
+                            - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(\w+(\.|::))?\w*Builder$' } } }
+    boolean-arm: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
+    unknown-arm: { kind: switch_entry, has: { kind: switch_pattern, regex: '^(nil|\.none)$' }, not: { has: { kind: switch_pattern, nthChild: { position: 2, ofRule: { kind: switch_pattern } } } } }
     fed-back:
         all:
             - has: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } }
@@ -62,16 +56,23 @@ rule:
               any:
                   - has: { field: collection, kind: value_pack_expansion }
                   - all:
-                        - regex: '^for\s+(try\s+)?await\b'
                         - has: { field: collection, kind: self_expression }
+                        - any:
+                              - regex: '^for\s+(try\s+)?await\b'
+                              - has: { kind: statements, regex: '^try\s+\w+\(\w+\)$' }
                   - all:
                         - inside: { kind: do_statement, has: { kind: throws_clause }, stopBy: { kind: 'do_statement, function_declaration, lambda_literal' } }
                         - has: { kind: statements, has: { kind: try_expression, has: { kind: await_expression } } }
                         - not: { has: { field: collection, any: [{ kind: array_type }, { kind: array_literal, not: { has: { regex: '^,$' } } }] } }
         - kind: while_statement
-          not: { any: [{ has: { kind: await_expression } }, { has: { kind: value_binding_pattern }, any: [{ has: { kind: try_expression } }, { matches: fed-back }] }, { has: { kind: try_expression, has: { kind: await_expression } } }] }
-        - kind: switch_statement
-          has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
-          not: { any: [{ matches: value-expression }, { matches: built-content }, { matches: built-value }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
+          not:
+              any:
+                  - has: { kind: await_expression }
+                  - has: { kind: value_binding_pattern }
+                    any: [{ has: { kind: try_expression } }, { matches: fed-back }]
+                  - has: { kind: try_expression, has: { kind: await_expression } }
+                  - has: { stopBy: { kind: statements }, kind: call_expression, has: { nthChild: 1, regex: '\.withLock$' } }
+                  - inside: { stopBy: { matches: swift-function-scope }, kind: function_declaration, has: { kind: modifiers, has: { regex: '^mutating$' } } }
+        - { kind: switch_statement, has: { matches: boolean-arm }, not: { has: { matches: unknown-arm } } }
         - { kind: ternary_expression, has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } }
 message: 'Select a value with an expression, call a member on the optional (`value?.close()`), set a field at construction so the question never comes up, return effects as values their caller performs (`[]` for none), or traverse with a named algorithm'

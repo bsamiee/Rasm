@@ -33,7 +33,11 @@ private func element(
         .role: .text(value: role.rawValue), .children: children.map { .list(values: $0.map(AttributeValue<ElementID>.element(id:))) }, .position: frame.map { .point(value: $0.origin) },
         .size: frame.map { .size(value: $0.size) }
     ]
-    return ElementSnapshot(id: id, values: values.merging(stated.compactMapValues(\.self)) { _, stated in stated }, actions: actions, window: window)
+    let defaults: [NSAccessibility.Attribute: AttributeObservation<ElementID>] = [.subrole: .refused(.noValue), .containsProtectedContent: .value(.bool(value: false))]
+    let merged = defaults.merging(values.merging(stated.compactMapValues(\.self)) { _, stated in stated }.mapValues(AttributeObservation<ElementID>.value)) { _, explicit in explicit }
+    return ElementSnapshot(
+        id: id, observations: merged.map { name, observation in ElementSnapshot.Field(name: name, observation: observation) },
+        metadata: ElementMetadata(actions: .success(actions), window: window.map { .success($0) }))
 }
 
 private func interface(
@@ -43,8 +47,8 @@ private func interface(
 ) -> InterfaceTree {
     InterfaceTree(
         AccessibilitySnapshot(
-            elements: elements, roots: roots, windows: windows, documents: [], regular: true, focused: nil, truncated: truncated, bars: bars, recognized: recognized, anchors: anchors), sequence: 1,
-        locale: .testPOSIX, account: account, ref: intern)
+            asked: .now, sequence: 1, elements: elements, roots: roots, windows: windows, documents: [], regular: true, focused: nil, truncated: truncated, bars: bars, recognized: recognized,
+            anchors: anchors), sequence: 1, locale: .testPOSIX, account: account, ref: intern)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -53,20 +57,44 @@ struct InterfaceSnapshotTests {
 
     // --- [RESPONSE_STATUS]
 
-    @Test func prolongedAccessibilitySilenceClearsOnANewReply() {
-        let started = ContinuousClock().systemEpoch
-        let timeout = Duration.seconds(1)
-        let halfway = started.advanced(by: timeout / 2)
-        let deadline = started.advanced(by: timeout)
-        var state = ApplicationSession.ReconciliationState()
+    private static let replies: [(replies: [(asked: Int, isAnswered: Bool)], accepted: [Bool], isStalled: Bool)] = [
+        ([(0, false)], [true], false), ([(0, false), (500, false)], [true, true], true), ([(0, false), (500, false), (1_000, true), (500, false)], [true, true, true, false], false),
+        ([(20, false), (520, false), (10, true)], [true, true, false], true), ([(20, false), (520, false), (520, true)], [true, true, true], false), ([(20, true), (20, false)], [true, false], false)
+    ]
 
-        state.recordAccessibilityReply(false, asked: started, checked: halfway)
-        #expect(!state.accessibilityStalled(after: timeout))
-        state.recordAccessibilityReply(false, asked: halfway, checked: deadline)
-        #expect(state.accessibilityStalled(after: timeout))
-        state.recordAccessibilityReply(true, asked: deadline, checked: deadline)
-        state.recordAccessibilityReply(false, asked: halfway, checked: deadline.advanced(by: timeout))
-        #expect(!state.accessibilityStalled(after: timeout))
+    @Test(arguments: Self.replies) func theLatestQuestionDecidesWhetherAnApplicationIsSilent(replies: [(asked: Int, isAnswered: Bool)], accepted: [Bool], isStalled: Bool) {
+        let started = ContinuousClock().systemEpoch
+        var state = ApplicationSession.ReconciliationState()
+        let taken = replies.map { asked, isAnswered in
+            state.recordAccessibilityReply(isAnswered, asked: started.advanced(by: .milliseconds(asked)), checked: started.advanced(by: .milliseconds(asked + 500)))
+        }
+        expectNoDifference(taken, accepted)
+        expectNoDifference(state.accessibilityStalled(after: .seconds(1)), isStalled)
+    }
+
+    // --- [DOCUMENTS]
+
+    @Test func aSnapshotNamesTheDocumentsOfEveryWindowAndKeepsNoneInAnAddress() throws {
+        let documents = [
+            URL(filePath: "/tmp/work/draft.canvas", directoryHint: .notDirectory), URL(filePath: "/tmp/work/Blue Harbor.CANVAS", directoryHint: .notDirectory),
+            try #require(URL(string: "https://example.com/Review.PDF")), URL(filePath: "/tmp/work/draft.canvas", directoryHint: .notDirectory)
+        ]
+        let windows = documents.enumerated().map { offset, url in
+            element(ElementID(rawValue: offset + 1), .window, [.document: .url(value: url), .title: .text(value: "draft.canvas")], window: CGWindowID(offset + 1))
+        }
+        let containers = interface(windows, roots: windows.map(\.id)).containers
+        let open = OrderedDictionary(uniqueKeysWithValues: containers.map { container in (container.ref, container) })
+        let first = try #require(containers.first)
+        let snapshot = try InterfaceSnapshot(first, in: open, build: nil, opener: nil, opened: .testEpoch, at: .testEpoch, locator: { _ in first.locator })
+        let expected = ["/tmp/work/draft.canvas", "file:///tmp/work/draft.canvas", "/tmp/work/Blue Harbor.CANVAS", "file:///tmp/work/Blue%20Harbor.CANVAS", "https://example.com/Review.PDF"]
+        expectNoDifference(containers.count, 4)
+        expectNoDifference(snapshot.title, nil)
+        expectNoDifference(Array(snapshot.documents), expected)
+        expectNoDifference(Array(snapshot.documentExtensions), ["canvas", "pdf"])
+        let written = try JSONValue(encoding: snapshot)
+        expectNoDifference(written["documents"], .array(expected.map(JSONValue.string)))
+        expectNoDifference(written["documentExtensions"], nil)
+        expectNoDifference(try containers.filter { container in try container.locator.text().contains("work") }, [])
     }
 
     // --- [SNAPSHOT_CONTENT]
@@ -193,7 +221,7 @@ struct InterfaceSnapshotTests {
             element(3, .button, [.title: .text(value: "Save")], actions: [.press], window: 601)
         ]
         let snapshot = AccessibilitySnapshot(
-            elements: elements, roots: [1, 2], windows: [host, popUp], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [2], headers: headers)
+            asked: .now, sequence: 1, elements: elements, roots: [1, 2], windows: [host, popUp], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [2], headers: headers)
         let (_, hosts, drawings) = snapshot.coverage(within: 2)
         expectNoDifference(hosts, expected)
         expectNoDifference(drawings.map(\.window.number), Array(expected.keys))
@@ -259,8 +287,9 @@ struct InterfaceSnapshotTests {
         expectNoDifference(controls.map(\.orientation), [.horizontal])
     }
 
-    @Test(arguments: [(0, nil), (3, Control.TextRange(location: 2, length: 3))] as [(Int, Control.TextRange?)]) func aFieldComposesOnlyOverMarkedCharacters(length: Int, composing: Control.TextRange?)
-    {
+    @Test(arguments: [(0, nil), (3, AccessibilityControl::TextRange(location: 2, length: 3))] as [(Int, AccessibilityControl::TextRange?)]) func aFieldComposesOnlyOverMarkedCharacters(
+        length: Int, composing: AccessibilityControl::TextRange?
+    ) {
         let field = element(2, .textField, [.value: .text(value: "ab\u{304B}\u{306A}\u{306E}"), .textInputMarkedRangeAttribute: .range(location: 2, length: length)])
         expectNoDifference(interface([element(1, .window, children: [2]), field]).controls.map(\.composing), [composing])
     }

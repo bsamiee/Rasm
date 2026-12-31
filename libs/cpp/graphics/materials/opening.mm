@@ -16,11 +16,11 @@
 
 #include "catalog.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/materials/processor/layouts.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "graphics/shading/pixel_format.h"
 #include "library.h"
 #include "library.hxx"
 #include "stage.h"
@@ -113,11 +113,11 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void {
     [texture getBytes:texels.data() bytesPerRow:texels.size() / texture.height fromRegion:MTLRegionMake2D(0U, 0U, texture.width, texture.height) mipmapLevel:0U];
 }
 
-auto Library::longest_side() const -> std::uint32_t { return static_cast<std::uint32_t>(imaging_pixel_texture_maximum_width(device(), MTLTextureType2D)); }
+auto longest_side(const Library& library) -> std::uint32_t { return static_cast<std::uint32_t>(imaging_pixel_texture_maximum_width(library.device(), MTLTextureType2D)); }
 
-auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) const -> bool {
+auto accepts(const Library& library, id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) -> bool {
     const id<MTLTexture> held = texture;
-    return held != nil && held.device == device() && held.textureType == type && !held.framebufferOnly && held.storageMode != MTLStorageModeMemoryless && pixel_type(held.pixelFormat) == value
+    return held != nil && held.device == library.device() && held.textureType == type && !held.framebufferOnly && held.storageMode != MTLStorageModeMemoryless && pixel_type(held.pixelFormat) == value
            && value != MTLDataTypeNone && scheduling::grants(held, usage);
 }
 

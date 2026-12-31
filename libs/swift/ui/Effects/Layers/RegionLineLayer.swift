@@ -23,11 +23,12 @@ internal import simd
         fileprivate let frameRate: ClosedRange<Float>?
 
         public init?(_ styles: [LayerStyle], in size: CGSize, along outline: some InsettableShape, over region: CGRect, context: EffectContext, frameRate: ClosedRange<Float>? = nil) {
-            let rows = styles.lowered(in: context.with { still in still.time = 0 })
-            strands = zip(styles, rows.styles).compactMap { style, row in RegionStrand(style, row, of: rows, along: outline, over: region) }
+            let rows = styles.lowered(in: context.with { still in still.time = frameRate == nil ? still.time : 0 })
+            let direction: LayoutDirection = context.isRTL ? .rightToLeft : .leftToRight
+            let drawn = zip(styles, rows.styles).compactMap { style, row in RegionStrand(style, row, of: rows, along: outline, over: region, in: size, for: direction) }
             (self.size, self.region, scale, self.frameRate) = (size, region, 1 / context.pixelLength, frameRate)
-            switch strands.count {
-            case styles.count: ()
+            switch drawn.count {
+            case styles.count where rows.refusals.isEmpty: strands = drawn
             default: return nil
             }
         }
@@ -36,28 +37,28 @@ internal import simd
     private static let epoch = CACurrentMediaTime()
 
     public let layer = CALayer()
-    private var shown: Drawing?
+    private var shown: (drawing: Drawing, lines: [CALayer])?
 
     public init() { layer.isGeometryFlipped = true }
 
     public func show(_ drawing: Drawing?) {
-        switch drawing == shown {
-        case true: ()
-        case false:
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let epoch = layer.convertTime(Self.epoch, from: nil)
-            layer.sublayers = drawing.map { drawing in drawing.strands.map { strand in strand.layer(of: drawing, since: epoch) } }
-            CATransaction.commit()
-            shown = drawing
-        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let epoch = layer.convertTime(Self.epoch, from: nil)
+        let held = shown.flatMap { shown in shown.drawing == drawing ? shown : nil }
+        shown = held ?? drawing.map { drawing in (drawing: drawing, lines: drawing.strands.map { strand in strand.layer(of: drawing, since: epoch) }) }
+        layer.sublayers = shown?.lines
+        CATransaction.commit()
     }
 }
 
 private struct RegionStrand: Equatable, Sendable {
     enum Course { case even, turning, sweeping, running }
 
+    private static let mostStops = 1 << 16
+
     let samples: Int
+    let cycles: Int
     let path: Path
     let line: effect_layer_line
     let cyclesPerSecond: Double
@@ -65,18 +66,18 @@ private struct RegionStrand: Equatable, Sendable {
     let ink: [SIMD4<Float>]
     let gamut: Gamut
 
-    init?(_ style: LayerStyle, _ row: effect_layer_style, of rows: StyleRows, along outline: some InsettableShape, over region: CGRect) {
-        let isPlain = row.side == effect_layer_style_side_over && row.offset == .zero && row.spread == 0 && style.curve.isEmpty && style.mode == .normal
+    init?(_ style: LayerStyle, _ row: effect_layer_style, of rows: StyleRows, along outline: some InsettableShape, over region: CGRect, in size: CGSize, for direction: LayoutDirection) {
+        let isPlain = row.side == .over && row.ink == .even && row.offset == .zero && row.spread == 0 && style.curve.isEmpty && style.mode == .normal
         let drawn = row.line > 0 ? rows.lines[Int(row.line) - 1] : nil
-        switch (drawn, style.line, drawn?.course) {
-        case (let line?, let stated?, let course?) where isPlain:
-            let own = rows.colors[Int(line.first_color)..<Int(line.first_color + line.color_count)]
-            let ink = own.isEmpty ? [row.color] : Array(own)
-            path = outline.inset(by: -CGFloat(line.place + line.side * line.width.y / 2)).path(in: region)
+        switch (drawn, style.line, drawn?.course, drawn?.cycles(over: region, in: size)) {
+        case (let line?, let stated?, let course?, let cycles?) where isPlain && cycles <= Self.mostStops / max(1, stated.samplesPerCycle):
+            let own = rows.colors[Int(line.first_color)..<Int(line.first_color + line.color_count)].map(\.displayP3)
+            let ink = own.isEmpty ? [row.color] : own
+            path = outline.inset(by: -CGFloat(line.place + line.side * line.width.y / 2)).path(in: region).applying(outline.layoutDirectionBehavior.transform(in: region, for: direction))
             (self.line, cyclesPerSecond, self.course, gamut) = (line, stated.cyclesPerSecond, course, own.isEmpty ? .sRGB : .displayP3)
-            samples = max(1, stated.samplesPerCycle)
+            (samples, self.cycles) = (max(1, stated.samplesPerCycle), cycles)
             self.ink = ink.map { color in color * SIMD4(color.w, color.w, color.w, 1) }
-        case (_, _, _): return nil
+        case (_, _, _, _): return nil
         }
     }
 
@@ -150,12 +151,10 @@ private struct RegionStrand: Equatable, Sendable {
         case .sweeping:
             let (waves, heading) = (abs(wave.turns.z), CGVector(dx: CGFloat(wave.heading.x), dy: CGFloat(wave.heading.y)))
             let side = max(region.width, region.height, 1)
-            let beyond = max(bounds.width / max(region.width, 1), bounds.height / max(region.height, 1))
-            let shown = Float(beyond * (abs(heading.dx) + abs(heading.dy)))
-            let count = (shown * waves + 2 * abs(wave.drift)).rounded(.up)
+            let count = Float(cycles)
             let (length, turned) = (side * CGFloat(count / waves), wave.turns.z < 0 ? -count : count)
             let (sheet, stretched) = (CAGradientLayer(), CALayer())
-            sheet.colors = colors(from: start - turned / 2, by: turned, cycles: Int(count))
+            sheet.colors = colors(from: start - turned / 2, by: turned, cycles: cycles)
             sheet.startPoint = CGPoint(x: 0.5 - heading.dx / 2, y: 0.5 - heading.dy / 2)
             sheet.endPoint = CGPoint(x: 0.5 + heading.dx / 2, y: 0.5 + heading.dy / 2)
             (sheet.bounds, sheet.position) = (CGRect(x: 0, y: 0, width: length, height: length), CGPoint(x: side / 2, y: side / 2))
@@ -222,7 +221,7 @@ private struct LineLayerView: NSViewRepresentable {
 }
 
 private struct OutlinedLines<Outline: InsettableShape>: ViewModifier {
-    @Environment(\.surfaceEffectContext) private var context
+    @Environment(\.self) private var environment
     var policy = EffectPolicy()
     let styles: [LayerStyle]
     let outline: Outline
@@ -235,6 +234,7 @@ private struct OutlinedLines<Outline: InsettableShape>: ViewModifier {
 
     @ContentBuilder private func lines(over bounds: CGRect) -> some View {
         let activity = policy.budget().activity
+        let context = EffectContext(resolving: environment, authoredColors: styles.flatMap(\.colors))
         let ceiling = min(frameRate.upperBound, activity.effectiveHz.map { hz in Float(hz) } ?? .infinity)
         let rate = activity.isPaused ? nil : min(frameRate.lowerBound, ceiling)...ceiling
         switch RegionLineLayer.Drawing(styles, in: bounds.size, along: outline, over: bounds, context: context, frameRate: rate) {
@@ -266,6 +266,12 @@ extension effect_layer_line {
         case (true, false, true, false) where brightens: .running
         case (_, _, _, _): nil
         }
+    }
+
+    fileprivate func cycles(over region: CGRect, in size: CGSize) -> Int? {
+        let beyond = max(size.width / max(region.width, 1), size.height / max(region.height, 1))
+        let swept = Float(beyond) * (abs(wave.heading.x) + abs(wave.heading.y)) * abs(wave.turns.z) + 2 * abs(wave.drift)
+        return course == .sweeping ? Int(exactly: swept.rounded(.up)) : 1
     }
 
     func stretches(bands: Int) -> [(start: Double, length: Double, opacity: Double)] {

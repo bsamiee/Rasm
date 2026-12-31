@@ -1,6 +1,5 @@
 internal import Algorithms
 public import Color
-internal import Concurrency
 public import CoreFoundation
 public import Foundation
 internal import MemberwiseInit
@@ -32,13 +31,13 @@ public struct MonthDatePickerStyle<Day: View>: DatePickerStyle {
         let bounds = earliest...max(earliest, configuration.maximumDate ?? .distantFuture)
         let time = configuration.displayedComponents.subtracting(.date)
         let field = DatePicker(selection: configuration.$selection, in: bounds, displayedComponents: time) { configuration.label }.datePickerStyle(.stepperField)
-        switch configuration.displayedComponents.contains(.date) {
-        case true:
+        if configuration.displayedComponents.contains(.date) {
             MonthCalendar(
                 label: configuration.label, selected: calendar.days(in: configuration.selection...configuration.selection), bounds: calendar.days(in: bounds), content: day,
                 footer: time.isEmpty ? nil : field.labelsHidden()
             ) { day in configuration.selection = calendar.date(on: day, atTimeOf: configuration.selection)[within: bounds] }
-        case false: field
+        } else {
+            field
         }
     }
 }
@@ -59,7 +58,9 @@ public struct DateRangePicker<Day: View>: View {
     public var body: some View {
         MonthCalendar(label: Text(title), selected: calendar.days(in: selection), bounds: calendar.days(in: bounds), content: day, footer: EmptyView()) { day in
             let chosen = selection.choosing(day, after: opened, in: bounds)
-            (opened, selection) = (opened == selection ? nil : chosen, chosen)
+            let isOpening = opened != selection
+            selection = chosen
+            opened = isOpening && selection == chosen ? chosen : nil
         }
     }
 }
@@ -100,9 +101,12 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
             }
         }.onChange(of: current) { _, day in spoken = isFocused ? day : spoken }.onChange(of: selected) { _, days in
             cursor = cursor.flatMap { day in day == days.lowerBound || day == days.upperBound ? day : nil }
-        }.task {
-            now = .now
-            await NotificationCenter.default.messages(of: Calendar.self, for: .calendarDayChanged).forEach { _ in now = .now }
+        }.task(id: [AnyHashable(today ?? now), AnyHashable(calendar), AnyHashable(today == nil)]) {
+            let midnight = today == nil ? calendar.dateInterval(of: .day, for: now)?.end : nil
+            let clock = midnight.map { _ in NotificationCenter.default.addObserver(of: Date.self, for: .systemClockDidChange) { _ in now = .now } }
+            defer { clock.map { token in NotificationCenter.default.removeObserver(token) } }
+            let isRested = (try? await Task.sleep(for: .seconds(max(0, midnight?.timeIntervalSinceNow ?? 0)), clock: .continuous)) != nil
+            now = isRested && midnight != nil ? .now : now
         }
     }
 
@@ -120,22 +124,31 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
         let metrics = theme.calendar
         return Grid(horizontalSpacing: metrics.columnSpacing ?? theme.spacing.xxs, verticalSpacing: metrics.rowSpacing ?? theme.spacing.xxs) {
             GridRow {
-                ForEach(weeks.first ?? [], id: \.self) { day in
-                    Text(day, format: format.weekday(.narrow)).textRole(.caption2).foregroundStyle(.theme(.secondary)).frame(maxWidth: .infinity, minHeight: metrics.weekdayHeight).accessibilityHidden(
-                        true)
+                ForEach(calendar.weekdays, id: \.self) { weekday in
+                    Text(verbatim: calendar.veryShortStandaloneWeekdaySymbols[weekday - 1]).textRole(.caption2).foregroundStyle(.theme(.secondary)).frame(
+                        maxWidth: .infinity, minHeight: metrics.weekdayHeight
+                    ).accessibilityHidden(true)
                 }
             }
-            ForEach(weeks, id: \.self) { week in GridRow { ForEach(week, id: \.self) { day in cell(day, in: month, isCurrent: day == current) } } }
-        }.fixedSize(horizontal: false, vertical: true).focusable(isEnabled).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
-            cursor = delta.day(from: current, in: calendar)
-            return true
-        }.onKeyPress(keys: [.return, .space], phases: .down) { press in
-            switch isEnabled && press.heldModifiers.isEmpty {
-            case true:
-                pick(current)
-                return .handled
-            case false: return .ignored
+            ForEach(weeks, id: \.self) { week in
+                let days = Dictionary(week.map { (calendar.component(.weekday, from: $0), $0) }) { first, _ in first }
+                GridRow {
+                    ForEach(calendar.weekdays, id: \.self) { weekday in
+                        if let day = days[weekday] {
+                            cell(day, in: month, isCurrent: day == current).id(day)
+                        } else {
+                            Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]).accessibilityHidden(true)
+                        }
+                    }
+                }
             }
+        }.fixedSize(horizontal: false, vertical: true).focusable(isEnabled).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
+            cursor = delta.day(from: current, in: calendar) ?? current
+            return true
+        }.onFieldKey([.return, .space], phases: .down) { press in
+            let isPick = isEnabled && press.heldModifiers.isEmpty
+            (isPick ? pick : nil)?(current)
+            return isPick
         }
     }
 
@@ -152,14 +165,9 @@ private struct MonthCalendar<Label: View, Day: View, Footer: View>: View {
                 content(day).textRole(.caption2)
             }.frame(minWidth: metrics.daySize.width, maxWidth: .infinity, maxHeight: .infinity, alignment: .top).foregroundStyle(.theme(ink)).grounded(
                 on: isEnd ? theme.colors[metrics.selectedColor] : nil
-            ).background {
-                switch (isEnd, selected.contains(day)) {
-                case (true, _): shape.fill(.theme(metrics.selectedColor))
-                case (false, true): Rectangle().fill(.theme(metrics.rangeColor))
-                case (false, false): EmptyView()
-                }
-            }.focusVisibleRing(isFocused: isFocused && isCurrent, in: shape).hairlineBorder(.theme(metrics.todayColor), in: shape, widthMultiplier: isToday && !isEnd ? metrics.todayBorder : 0)
-                .contentShape(.rect)
+            ).background { if isEnd { shape.fill(.theme(metrics.selectedColor)) } else if selected.contains(day) { Rectangle().fill(.theme(metrics.rangeColor)) } }.focusVisibleRing(
+                isFocused: isFocused && isCurrent, in: shape
+            ).hairlineBorder(.theme(metrics.todayColor), in: shape, widthMultiplier: isToday && !isEnd ? metrics.todayBorder : 0).contentShape(.rect)
         }.buttonStyle(.plain).focusable(false).disabled(!bounds.contains(day)).accessibilityFocused($spoken, equals: day).accessibilityLabel { existing in
             Text(day, format: format.weekday(.wide).month(.wide).day().year())
             existing
@@ -179,16 +187,7 @@ extension DatePickerStyle where Self == MonthDatePickerStyle<EmptyView> { public
 
 extension DatePickerStyle { public static func month<Day: View>(@ContentBuilder day: @escaping (Date) -> Day) -> Self where Self == MonthDatePickerStyle<Day> { Self(day: day) } }
 
-extension EnvironmentValues {
-    @Entry public var today: Date?
-
-    fileprivate var displayedCalendar: Calendar {
-        var displayed = calendar
-        (displayed.locale, displayed.timeZone) = (locale, timeZone)
-        displayed.firstWeekday = calendar.firstWeekday
-        return displayed
-    }
-}
+extension EnvironmentValues { @Entry public var today: Date? }
 
 extension ClosedRange<Date> {
     func choosing(_ day: Date, after opened: Self?, in bounds: Self) -> Self { (opened == self ? Swift.min(lowerBound, day)...Swift.max(upperBound, day) : day...day).clamped(to: bounds) }
@@ -197,15 +196,16 @@ extension ClosedRange<Date> {
 extension Calendar {
     func days(in range: ClosedRange<Date>) -> ClosedRange<Date> { startOfDay(for: range.lowerBound)...startOfDay(for: range.upperBound) }
 
+    var weekdays: [Int] { Array(chain(firstWeekday...weekdaySymbols.count, 1..<firstWeekday)) }
+
     func month(containing date: Date) -> (days: Range<Date>, weeks: [[Date]])? {
-        dateInterval(of: .month, for: date).flatMap { month in
-            dateInterval(of: .weekOfYear, for: month.start).map { first in
-                let starts = chain([first.start], dates(byAdding: .weekOfYear, startingAt: first.start, in: first.start..<month.end))
-                let weekdays = weekdaySymbols.indices
-                return (month.start..<month.end, starts.map { start in weekdays.compactMap { offset in self.date(byAdding: .day, value: offset, to: start).map(startOfDay(for:)) } })
-            }
+        dateInterval(of: .month, for: date).map { month in
+            let starts = sequence(first: month.start) { start in dateInterval(of: .weekOfYear, for: start).flatMap { week in week.end > start ? week.end : nil } }
+            return (month.start..<month.end, starts.prefix { start in start < month.end }.map(days(inWeekContaining:)))
         }
     }
+
+    fileprivate func day(matching day: Date, inWeekContaining date: Date) -> Date? { days(inWeekContaining: date).first { component(.weekday, from: $0) == component(.weekday, from: day) } }
 
     func date(on day: Date, atTimeOf date: Date) -> Date {
         let time = dateComponents([.hour, .minute, .second, .nanosecond], from: date)
@@ -217,10 +217,10 @@ extension Calendar {
 extension RovingDelta {
     func day(from day: Date, in calendar: Calendar) -> Date? {
         switch self {
-        case .left: calendar.date(byAdding: .day, value: -1, to: day)
-        case .right: calendar.date(byAdding: .day, value: 1, to: day)
-        case .up: calendar.date(byAdding: .weekOfYear, value: -1, to: day)
-        case .down: calendar.date(byAdding: .weekOfYear, value: 1, to: day)
+        case .left: calendar.dateInterval(of: .day, for: day).flatMap { today in calendar.dateInterval(of: .day, for: today.start.addingTimeInterval(-1)) }?.start
+        case .right: calendar.dateInterval(of: .day, for: day)?.end
+        case .up: calendar.dateInterval(of: .weekOfYear, for: day).flatMap { week in calendar.day(matching: day, inWeekContaining: week.start.addingTimeInterval(-1)) }
+        case .down: calendar.dateInterval(of: .weekOfYear, for: day).flatMap { week in calendar.day(matching: day, inWeekContaining: week.end) }
         case .pageUp: calendar.date(byAdding: .month, value: -1, to: day)
         case .pageDown: calendar.date(byAdding: .month, value: 1, to: day)
         case .home: calendar.dateInterval(of: .month, for: day)?.start

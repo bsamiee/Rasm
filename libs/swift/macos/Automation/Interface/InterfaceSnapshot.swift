@@ -39,6 +39,8 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         case modal(at: Locator?)
     }
 
+    private enum CodingKeys: CodingKey { case build, container, kind, title, modal, layer, size, `default`, cancel, close, opened, at, truncated, opener, documents, conditions, controls, layout, values }
+
     public let build: String?
     public let container: Locator
     public let kind: Container.Kind
@@ -54,13 +56,14 @@ public struct InterfaceSnapshot: Encodable, Sendable {
     public let truncated: Bool
     public let opener: Opener?
     public let documents: OrderedSet<String>
+    public let documentExtensions: OrderedSet<String>
     public let conditions: [Condition]
     public let controls: [String: ControlDescriptor]
     public let layout: [String: CGRect]
     public let values: [String: AttributeScalar]
 
     init(
-        _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, after last: Self?, at: Date, locator: (Int) -> Locator
+        _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, opened: Date, at: Date, locator: (Int) -> Locator
     ) throws(AutomationError) {
         let visible = container.controls.filter { $0.kind != .row && $0.kind != .label }
         let addressed = try visible.map { control throws(AutomationError) in (try control.locator.text(), Optional(control)) }
@@ -80,15 +83,12 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         self.default = container.default.map(locator)
         cancel = container.cancel.map(locator)
         close = container.close.map(locator)
-        opened =
-            switch last {
-            case let last? where last.container == container.locator && last.kind == container.kind && last.build == build: last.opened
-            default: at
-            }
+        self.opened = opened
         self.at = at
         truncated = container.truncated || keyed.count != visible.count
         self.opener = opener.map { entry in Opener(container: open[entry.container]?.locator ?? Locator(steps: Array(entry.control.locator.steps.dropLast())), control: entry.control.locator) }
-        documents = OrderedSet(held.map { url in url.pathExtension.lowercased() })
+        documents = OrderedSet(held.flatMap { url in url.isFileURL ? [url.path(percentEncoded: false), url.absoluteString] : [url.absoluteString] })
+        documentExtensions = OrderedSet(held.map { url in url.pathExtension.lowercased() })
         let scopes = sequence(first: container) { scope in scope.parent.flatMap { open[$0] } }.prefix(open.count + 1).uniqued(on: \.ref)
         let retained = Set(keyed.values.map(\.ref))
         let choices = scopes.flatMap { scope in scope.controls.filter { (scope.ref != container.ref || retained.contains($0.ref)) && ($0.kind == .choice || $0.kind == .toggle) } }

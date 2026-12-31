@@ -36,35 +36,29 @@ CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 
 #ifdef __OBJC__
-#define AX_ATTRIBUTE(name, stem) SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_##name##_attribute, NSAccessibility##stem##Attribute, @"AX" #stem)
-AX_ATTRIBUTE(content_size, ContentSize)
-AX_ATTRIBUTE(enhanced_user_interface, EnhancedUserInterface)
+#define AX_NAME(type, name, stem, kind) SPI_WEAK_OBJECT(NSAccessibility##type, ax_##name, NSAccessibility##stem##kind, @"AX" #stem)
+AX_NAME(AttributeName, content_size_attribute, ContentSize, Attribute)
+AX_NAME(AttributeName, enhanced_user_interface_attribute, EnhancedUserInterface, Attribute)
+AX_NAME(AttributeName, full_screen_attribute, FullScreen, Attribute)
+AX_NAME(AttributeName, preferred_language_attribute, PreferredLanguage, Attribute)
+AX_NAME(AttributeName, sections_attribute, Sections, Attribute)
+AX_NAME(AttributeName, supports_main_thread_idle_attribute, SupportsMainThreadIdleNotification, Attribute)
+AX_NAME(AttributeName, user_input_labels_attribute, UserInputLabels, Attribute)
+AX_NAME(NotificationName, event_processed_notification, EventProcessed, Notification)
+AX_NAME(NotificationName, focused_tab_changed_notification, FocusedTabChanged, Notification)
+AX_NAME(NotificationName, main_thread_idle_notification, MainThreadIdle, Notification)
+AX_NAME(NotificationName, remote_elements_added_notification, RemoteApplicationElementsAdded, Notification)
+AX_NAME(NotificationName, remote_elements_removed_notification, RemoteApplicationElementsRemoved, Notification)
+AX_NAME(NotificationUserInfoKey, event_source_process_id_key, EventSourceProcessIDKey, )
+AX_NAME(NotificationUserInfoKey, event_source_user_data_key, EventSourceUserDataKey, )
+AX_NAME(NotificationUserInfoKey, remote_application_elements_key, RemoteApplicationElementsKey, )
+AX_NAME(Subrole, segment_subrole, Segment, Subrole)
+#undef AX_NAME
+
 SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_frame_attribute, _NSAccessibilityFrameAttribute, @"AXFrame")
-AX_ATTRIBUTE(full_screen, FullScreen)
-AX_ATTRIBUTE(preferred_language, PreferredLanguage)
-AX_ATTRIBUTE(sections, Sections)
 SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_supports_event_processed_attribute, NSAccessibilitySupportsEventProcessedNotificationAttribute, @"AXSupportsEventProcessedAttribute")
-AX_ATTRIBUTE(supports_main_thread_idle, SupportsMainThreadIdleNotification)
-AX_ATTRIBUTE(user_input_labels, UserInputLabels)
-#undef AX_ATTRIBUTE
-
-SPI_WEAK_OBJECT(NSAccessibilityParameterizedAttributeName, ax_scroll_to_show_descendant_attribute, NSAccessibilityScrollToShowDescendantParameterizedAttributeAction, @"AXScrollToShowDescendant")
-SPI_WEAK_OBJECT(NSAccessibilitySubrole, ax_segment_subrole, NSAccessibilitySegmentSubrole, @"AXSegment")
-
-#define AX_NOTIFICATION(name, stem) SPI_WEAK_OBJECT(NSAccessibilityNotificationName, ax_##name##_notification, NSAccessibility##stem##Notification, @"AX" #stem)
-AX_NOTIFICATION(event_processed, EventProcessed)
-AX_NOTIFICATION(focused_tab_changed, FocusedTabChanged)
-AX_NOTIFICATION(main_thread_idle, MainThreadIdle)
-AX_NOTIFICATION(remote_elements_added, RemoteApplicationElementsAdded)
-AX_NOTIFICATION(remote_elements_removed, RemoteApplicationElementsRemoved)
-#undef AX_NOTIFICATION
-
-#define AX_INFO_KEY(name, key) SPI_WEAK_OBJECT(NSAccessibilityNotificationUserInfoKey, ax_##name##_key, NSAccessibility##key, @"AX" #key)
-AX_INFO_KEY(event_source_process_id, EventSourceProcessIDKey)
 SPI_WEAK_OBJECT(NSAccessibilityNotificationUserInfoKey, ax_event_source_state_id_key, NSAccessibilityEventSourceStateIDKey, @"AXEventSourceStateID")
-AX_INFO_KEY(event_source_user_data, EventSourceUserDataKey)
-AX_INFO_KEY(remote_application_elements, RemoteApplicationElementsKey)
-#undef AX_INFO_KEY
+SPI_WEAK_OBJECT(NSAccessibilityParameterizedAttributeName, ax_scroll_to_show_descendant_attribute, NSAccessibilityScrollToShowDescendantParameterizedAttributeAction, @"AXScrollToShowDescendant")
 #endif
 
 SPI_WEAK_SYMBOL(AXError, ax_ui_element_get_window, _AXUIElementGetWindow, AXUIElementRef element, CGWindowID* window);

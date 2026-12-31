@@ -95,26 +95,27 @@ internal sealed class UsdAsset {
 
     private UsdAsset(string stem, string chart, MaterialMaps maps, Option<MeshBody> mesh, Option<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> graph)
         => (_stem, _name, _chart, _maps, _mesh, _graph, _pictures) = (stem, Identifier(stem), chart, maps, mesh, graph,
-            Pictures(maps).ToFrozenDictionary(static picture => picture.Suffix, picture => picture.Measured(maps), StringComparer.Ordinal));
+            Pictures(maps).Map(picture => picture.Measured(maps)).Filter(static picture => picture.Picture != s_relief || picture.Range.Varies(1) || picture.Value.Y is not 0f)
+                .ToFrozenDictionary(static picture => picture.Picture.Suffix, StringComparer.Ordinal));
 
     // --- [CREATION]
 
     internal static Fin<UsdAsset> Of(MaterialMaps maps, string stem, Option<MaterialShape> shape, bool openPbr)
         => from stored in maps.Stored
-           from mesh in MaterialShape.Geometry(shape, stored)
+           from geometry in MaterialShape.Geometry(shape, stored)
            let chart = stored.Placement is MapPlacement.Unwrapped held ? held.UvMap.Map(Identifier).IfNone(PrimaryChart) : PrimaryChart
            from graph in openPbr
-               ? new MaterialX().Document(stored with { Placement = new MapPlacement.Unwrapped(chart, stored.Pitch) { Edges = stored.Placement.Edges } }, stem).Map(Some)
+               ? new MaterialX { IncludeOcclusion = false }.Document(stored with { Placement = new MapPlacement.Unwrapped(chart, stored.Pitch) { Edges = stored.Placement.Edges } }, stem).Map(Some)
                : Option<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)>.None
-           select new UsdAsset(stem, chart, stored, mesh, graph);
+           select new UsdAsset(stem, chart, stored, geometry.Map(static item => item.Mesh), graph);
 
     private static Seq<SurfacePicture> Pictures(MaterialMaps maps) {
         bool coated = maps.Reaches(MaterialProperty.Coat, 3);
         return [
-            .. coated || maps.Mixed || maps.Matters(MaterialProperty.Specular) || maps.Varies(MaterialProperty.SpecularIor) ? Seq(s_body, s_facing) : [s_color], s_surface, s_normal, s_presence,
+            .. coated || maps.Mixed || maps.Matters(MaterialProperty.Specular) || maps.Varies(MaterialProperty.SpecularIor) ? Seq(s_body, s_facing) : [s_color],
+            s_surface, s_normal, s_presence, s_relief,
             .. maps.Reaches(MaterialProperty.Emission, 3) ? Seq(s_light) : [],
             .. coated ? Seq(SurfacePicture.Coat(maps.Range(MaterialProperty.SpecularIor).Most.X) with { Suffix = CoatSuffix }) : [],
-            .. maps.Varies(MaterialProperty.CoatHeight) || maps.Varies(MaterialProperty.Height) ? Seq(s_relief) : [],
         ];
     }
 
@@ -165,18 +166,21 @@ internal sealed class UsdAsset {
         float index = _maps.Range(MaterialProperty.SpecularIor).Most.X;
         bool split = _pictures.ContainsKey(s_body.Suffix);
         bool clear = _maps.Reaches(MaterialProperty.Transmission, 3);
+        MeasuredPicture normal = _pictures[s_normal.Suffix];
+        Vector3 facing = normal.Value.AsVector3() * 2f - Vector3.One;
         Seq<UsdAttribute> inputs = [
             .. Colored(split ? s_body.Suffix : s_color.Suffix, "diffuseColor"),
             .. split ? Colored(s_facing.Suffix, "specularColor") : Lane(s_surface.Suffix, "metallic", 2),
             .. split ? Seq(UsdAttribute.Of("int", "inputs:useSpecularWorkflow", new UsdValue.Number(1d))) : [],
             .. Colored(s_light.Suffix, "emissiveColor").Map(static light => light with { Metadata = Luminance }),
             .. Lane(s_surface.Suffix, "roughness", 1),
-            .. Lane(s_surface.Suffix, "occlusion", 0),
+            .. _maps.Matters(MaterialProperty.Visibility) ? Lane(s_surface.Suffix, "occlusion", 0) : [],
             .. Lane(CoatSuffix, "clearcoat", 0), .. Lane(CoatSuffix, "clearcoatRoughness", 1),
             .. Lane(s_presence.Suffix, "opacity", 0),
             UsdAttribute.Of("token", "inputs:opacityMode", new UsdValue.Text(clear ? "transparent" : "presence")),
             UsdAttribute.Of("float", "inputs:ior", UsdValue.Of(index)),
-            .. _pictures[s_normal.Suffix].IsMap ? Seq(UsdAttribute.From("normal3f", "inputs:normal", $"{path}/{s_normal.Suffix}.outputs:rgb")) : [],
+            .. normal.IsMap ? Seq(UsdAttribute.From("normal3f", "inputs:normal", $"{path}/{s_normal.Suffix}.outputs:rgb"))
+                : facing == Vector3.UnitZ ? [] : Seq(UsdAttribute.Of("normal3f", "inputs:normal", UsdValue.Of(facing.X, facing.Y, facing.Z))),
             .. Lane(s_relief.Suffix, "displacement", 1),
         ];
         Seq<MeasuredPicture> maps = toSeq(_pictures.Values).Filter(static picture => picture.IsMap).Strict();
@@ -365,7 +369,8 @@ internal sealed class UsdNetwork {
                 Stated(_material.Stated("customData"), UsdAsset.AttributesKey).Bind(static text => text.Word).Map(static text => new XAttribute(MaterialExpression.StatementAttribute, text)).ToSeq(),
                 Link("surfaceshader", (surface, $"{Outputs}out")),
                 plain ? [] : Linked(_material, "outputs:mtlx:displacement").Map(static found => Link("displacementshader", found)).ToSeq()
-                    + Terminal("outputs:surface").Filter(static node => Identifier(node) is SurfaceModel.PreviewName).Bind(node => Linked(node, $"{Inputs}occlusion")).Map(static found => Link("occlusion", found)).ToSeq())));
+                    + Terminal("outputs:surface").Filter(static node => Identifier(node) is SurfaceModel.PreviewName).Bind(static node => node.Attribute($"{Inputs}occlusion"))
+                        .Map(attribute => Input(attribute, SurfaceModel.PreviewName, [])).ToSeq())));
     }
 
     private static XElement Link(string port, (UsdPrim Prim, string Port) source) => new("input", new XAttribute("name", port), new XAttribute("type", port), Source(source));

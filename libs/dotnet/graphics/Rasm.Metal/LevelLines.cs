@@ -29,9 +29,11 @@ public sealed record LevelLines(Picture Field, PixelExtent Extent, Seq<float> Le
         return from read in renderer.Measured((run.Rows(0).Read<vector_path>(), run.Rows(1).Read<VectorVerb>(), run.Rows(2).Read<Vector2>(), run.Rows(3).Read<uint>(), run.Rows(4).Read<vector_contour_counts>())
                    .Apply(static (paths, verbs, points, places, counts) => (Paths: paths, Verbs: verbs, Points: points, Places: places, Counts: counts)).As())
                let counts = read.Counts.Span[0]
+               from known in IO.lift(Fault.Unless(uint.Max(counts.curve_count, counts.path_count) <= NativeMethods.vector_curve_limit, MetalReason.Invalid, counts))
                from lines in counts.curve_count <= curves && counts.path_count <= paths
-                   ? IO.pure(VectorStrokes.Joined(read.Paths[..(int)counts.path_count], read.Verbs[..(int)counts.verb_count], read.Points).Zip(toSeq(read.Places.ToArray()), (path, place) => (Level: levels[place], Path: path)).Strict())
-                   : Traced(renderer, levels, int.CreateSaturating(uint.Max((uint)curves, counts.curve_count)), int.CreateSaturating(uint.Max((uint)paths, counts.path_count)))
+                   ? IO.pure(VectorStrokes.Joined(read.Paths[..(int)counts.path_count], read.Verbs[..(int)counts.verb_count], read.Points[..(int)counts.point_count])
+                       .Zip(toSeq(read.Places[..(int)counts.path_count].ToArray()), (path, place) => (Level: levels[place], Path: path)).Strict())
+                   : Traced(renderer, levels, int.Max(curves, (int)counts.curve_count), int.Max(paths, (int)counts.path_count))
                select lines;
     }
 

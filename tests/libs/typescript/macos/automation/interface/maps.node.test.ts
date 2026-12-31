@@ -8,21 +8,23 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import type { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { DateTime, Deferred, Effect, FileSystem, Layer, Option, Path, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, DateTime, Deferred, Effect, FileSystem, Function, Layer, Option, Path, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
 import { SampleApplication } from '#/interface/sample-application';
+import messages from '#/server-messages.json' with { type: 'json' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const storedReads = Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT locator, body ->> '$.container.stats.last' AS last FROM containers ORDER BY locator`);
+const decodePush = Schema.decodeUnknownEffect(Schema.toCodecJson(AutomationRpcs.Event.cases.observed));
 const observing = (read: InterfaceSnapshot) => (map: InterfaceMap) => map.observe(read, OWNER);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, OWNER, START, instant, newDocument, observation } = SampleApplication;
 const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => InterfaceMaps.database.layer(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
-const unlisted = { installed: { get: Effect.never, changes: Stream.never }, instances: { get: Effect.never, changes: Stream.never }, awaitExit: () => Effect.never };
+const unlisted = { installed: { get: Effect.never, changes: Stream.never }, instances: { get: Effect.never, changes: Stream.never }, watchId: () => Option.none(), isLive: Function.constFalse, listed: () => Option.none(), follow: () => Stream.never };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -149,6 +151,61 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
                     Record.map(yield* store.read(BUNDLE), (map) => Record.keys(map.containers)),
                     { en: [DOCUMENT], fr: [LAYOUT] },
                 );
+            }).pipe(Effect.provide(maps));
+        }),
+    );
+
+    suite.effect(
+        'stores the controls of a window as the server states them, a shortcut no key can type included',
+        Effect.fnUntraced(function* () {
+            const pushes = yield* Effect.forEach(messages.pushes.filter(Predicate.isTagged('observed')), (push) => decodePush(push));
+            const delivered = yield* Deferred.make<void>();
+            const storage = yield* storageLayer;
+            const observations = Stream.fromIterable(pushes).pipe(Stream.onEnd(Deferred.succeed(delivered, undefined)));
+            const maps = InterfaceMaps.layerNoDeps().pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations })), Layer.provide(storage));
+            yield* Effect.provide(Deferred.await(delivered), maps);
+            const stored = yield* InterfaceMaps.read('com.apple.TextEdit', 'en').pipe(Effect.provide(Layer.fresh(storage)));
+            assert.deepStrictEqual<unknown>(
+                Record.values(stored.containers).flatMap(({ controls }) => Record.values(controls).map(({ role, shortcut, options }) => [role, shortcut, options])),
+                [
+                    ['AXButton', Option.some({ key: 65_535, modifiers: ['command'] }), Option.none()],
+                    ['AXCheckBox', Option.some({ key: 65_535, modifiers: [] }), Option.none()],
+                    ['AXPopUpButton', Option.none(), Option.some(['Inches', 'Millimeters'])],
+                ],
+            );
+        }),
+    );
+
+    suite.effect(
+        'finds every container of an application that states no build, while it runs and after a restart',
+        Effect.fnUntraced(function* () {
+            const watched = { instance: yield* Schema.decodeEffect(Instance.fields.instance)('101@1001'), identifier: BUNDLE, language: 'en' };
+            const storage = yield* storageLayer;
+            const maps = InterfaceMaps.layerNoDeps().pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations: Stream.never })), Layer.provide(storage));
+            const coverage = InterfaceMaps.use(({ read }) => Effect.map(read(BUNDLE), (byLanguage) => Record.map(byLanguage, (map) => [map.coverage.containers, map.application.builds])));
+            const live = yield* InterfaceMaps.use(({ use }) => Effect.forEach(newDocument, (read) => use(watched, ({ modify }) => modify(observing(Struct.assign(read, { build: Option.none<string>() })))))).pipe(Effect.andThen(coverage), Effect.provide(maps));
+            const restarted = yield* Effect.provide(coverage, Layer.fresh(maps));
+            assert.deepStrictEqual<unknown>([live, restarted], Array.replicate({ en: [{ window: 1, dialog: 1 }, []] }, 2));
+        }),
+    );
+
+    suite.effect(
+        'reads a map from its database again once the process it was held for has exited',
+        Effect.fnUntraced(function* () {
+            const decodeInstance = Schema.decodeEffect(Instance.fields.instance);
+            const [exiting, replacement, exited, retired] = yield* Effect.all([decodeInstance('101@1001'), decodeInstance('101@2002'), Deferred.make<void>(), Deferred.make<void>()]);
+            const departure = Stream.fromEffect(Effect.as(Deferred.await(exited), Option.none())).pipe(Stream.ensuring(Deferred.succeed(retired, undefined)));
+            const follow = (instance: Instance['instance']) => (instance === exiting ? departure : Stream.never);
+            const maps = InterfaceMaps.layerNoDeps().pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, follow, observations: Stream.never })), Layer.provideMerge(yield* storageLayer));
+            yield* Effect.gen(function* () {
+                const [store, sql] = yield* Effect.all([InterfaceMaps, SqlClient.SqlClient]);
+                const application = { identifier: BUNDLE, language: 'en' };
+                const read = Effect.map(store.use({ ...application, instance: replacement }, Struct.get('get')), ({ containers }) => Record.keys(containers));
+                yield* store.use({ ...application, instance: exiting }, ({ modify }) => modify(observing(observation())));
+                yield* sql`DELETE FROM containers`;
+                yield* Deferred.succeed(exited, undefined);
+                yield* Deferred.await(retired);
+                assert.deepStrictEqual(yield* read, []);
             }).pipe(Effect.provide(maps));
         }),
     );

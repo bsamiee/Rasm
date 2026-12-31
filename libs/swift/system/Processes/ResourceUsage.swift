@@ -1,4 +1,6 @@
+internal import Concurrency
 public import Darwin
+internal import Encoding
 internal import Files
 internal import Foundation
 internal import MemberwiseInit
@@ -35,7 +37,7 @@ public import System
 
         public func count<Value: FixedWidthInteger>(_ counter: KeyPath<ResourceUsage, Value>) -> Int64 { Int64(truncatingIfNeeded: end[keyPath: counter] &- (start?[keyPath: counter] ?? 0)) }
 
-        public func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { Duration(machTicks: count(counter)) }
+        public func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { end.timebase.duration(forTicks: Int128(count(counter))) }
 
         public func encode(to encoder: any Encoder) throws(any Error) {
             var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -135,12 +137,14 @@ public import System
     public let task: proc_taskinfo
     public let descriptors: Int
     public let at: SuspendingClock.Instant
+    package let timebase: mach_timebase_info_data_t
 
-    var started: SuspendingClock.Instant { SuspendingClock().systemEpoch.advanced(by: Duration(machTicks: usage.ri_proc_start_abstime)) }
+    var started: SuspendingClock.Instant { SuspendingClock().systemEpoch.advanced(by: timebase.duration(forTicks: Int128(usage.ri_proc_start_abstime))) }
     public var lifetime: Interval { Interval(start: nil, end: self) }
 
     public static func == (left: Self, right: Self) -> Bool {
         (left.instance, left.descriptors, left.at) == (right.instance, right.descriptors, right.at)
+            && (left.timebase.numer, left.timebase.denom) == (right.timebase.numer, right.timebase.denom)
             && withUnsafeBytes(of: (left.usage, left.task)) { left in withUnsafeBytes(of: (right.usage, right.task)) { right in unsafe left.elementsEqual(right) } }
     }
 
@@ -191,17 +195,17 @@ public import System
 
 extension ResourceUsage {
     public init(of instance: ProcessInstance) throws(Errno) {
-        var usage = rusage_info_current()
-        _ = try fileCall {
-            withUnsafeMutablePointer(to: &usage) { usage in
-                unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
+        self = try instance.sample { () throws(Errno) in
+            let timebase = try Errno.require(mach_timebase_info_data_t.current, or: .ioError)
+            var usage = rusage_info_current()
+            _ = try fileCall(retryingInterrupts: true) {
+                withUnsafeMutablePointer(to: &usage) { usage in
+                    unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
+                }
             }
-        }
-        let descriptors = try fileDescriptors(of: instance.pid).count
-        let counted = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
-        switch ProcessInstance(counted.pbsd) {
-        case instance: self.init(instance: instance, usage: usage, task: counted.ptinfo, descriptors: descriptors, at: .now)
-        default: throw .noSuchProcess
+            let descriptors = try fileDescriptors(of: instance.pid).count
+            let counted = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
+            return (Self(instance: instance, usage: usage, task: counted.ptinfo, descriptors: descriptors, at: .now, timebase: timebase), counted.pbsd)
         }
     }
 }
@@ -210,22 +214,8 @@ extension ResourceUsage.Interval {
     public init(since start: ResourceUsage) throws(Errno) { try self.init(from: start, to: ResourceUsage(of: start.instance)) }
 
     public init(from start: ResourceUsage, to end: ResourceUsage) throws(Errno) {
-        switch end.instance {
-        case start.instance where start.at <= end.at: self.init(start: start, end: end)
-        default: throw .invalidArgument
-        }
+        let ratio = try Errno.require(start.timebase.nonzero, or: .invalidArgument)
+        try Errno.require(start.instance == end.instance && start.at <= end.at && (ratio.numer, ratio.denom) == (end.timebase.numer, end.timebase.denom), .invalidArgument)
+        self.init(start: start, end: end)
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Duration {
-    private static let timebase: mach_timebase_info_data_t = {
-        var timebase = mach_timebase_info_data_t()
-        let status = unsafe mach_timebase_info(&timebase)
-        precondition(status == KERN_SUCCESS)
-        return timebase
-    }()
-
-    fileprivate init(machTicks ticks: some BinaryInteger) { self = .nanoseconds(ticks) * Self.timebase.numer / Self.timebase.denom }
 }

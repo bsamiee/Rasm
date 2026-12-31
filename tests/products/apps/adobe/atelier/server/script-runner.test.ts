@@ -11,7 +11,6 @@ import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { Declarations } from '@rasm/atelier/declarations';
 import { makeLinkedPlugins } from '@rasm/atelier/linked-plugins';
 import { makeScriptRunner } from '@rasm/atelier/script-runner';
-import { ApplicationInterface } from '@rasm/automation-tools/application-interface';
 import { AppleEventValue } from '@rasm/macos-automation/application/apple-event';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
@@ -64,7 +63,7 @@ const install = (
     const identity = { url: new URL(`file:///Applications/${name}.app/`), identifier: product, name };
     return {
         application: ApplicationCatalog.Application.make({ ...identity, product, version: Option.some(version), channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular' }),
-        watched: Instance.Watched.make({ ...identity, instance: Instance.fields.instance.make(generation), language: 'en', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [] }), listeningPorts: Result.succeed([]) }),
+        watched: Instance.Watched.make({ ...identity, instance: Instance.fields.instance.make(generation), language: 'en', referenceScope: '00000000-0000-4000-8000-000000000042', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [] }), listeningPorts: Result.succeed([]) }),
         dictionaries,
         evaluate,
     };
@@ -146,7 +145,7 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
                 return yield* links.waitFor((peer) => !previous.includes(peer) && peer.identity.plugin === id && UxpPeer.runsIn(application)(peer.identity));
             }),
             quit: ({ watched }: Pick<typeof INSTALLED.acrobat, 'watched'>) => Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(Record.values(INSTALLED).flatMap((each) => (each.watched.instance === watched.instance ? [] : [each.watched]))) })),
-            run: ({ application, watched }: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>, code: string, within?: Duration.Duration) => runScript(new ApplicationInterface({ application, watched, source: Effect.succeedNone }), code, within),
+            run: runScript,
             findDrawing: (target: Pick<typeof INSTALLED.acrobat, 'application' | 'watched'>) => Effect.map(plugins.require(target, UxpPeer.Render), ({ identity }) => identity.plugin),
             call: Effect.fnUntraced(function* <A, E, R, E2, R2>(work: Effect.Effect<A, E, R>, meanwhile: Effect.Effect<unknown, E2, R2>) {
                 const start = Effect.provideContext(Effect.forkScoped(meanwhile), yield* Effect.context<R2 | Scope.Scope>());

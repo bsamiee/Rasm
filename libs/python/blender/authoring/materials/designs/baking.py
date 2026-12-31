@@ -25,7 +25,7 @@ from rasm.materials.designs.definitions import LIBRARY
 from rasm.materials.designs.live import copied_material, draft_of, LIVE, wearers, worn_designs
 from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.trees import NAMESPACE
-from rasm.records.faults import combined, completed, Fault, keyed, Outcome
+from rasm.records.faults import combined, Fault, keyed, Outcome
 from rasm.records.names import label
 from rasm.records.progress import chained, continued, portion
 from rasm.textures.materials.library import MaterialLibrary
@@ -161,7 +161,7 @@ def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, O
         stem, unread = bpy.path.clean_name(design.material.name), design.required.map(lambda tree: tuple(sorted(tree.attributes))).default_value(())
 
         def packed(path: Path, /) -> Generator[float, None, Outcome[Delivery]]:
-            return (yield from continued(MaterialFile.read(path), lambda file: profile.write(file, folder, stem)))
+            return (yield from continued(MaterialFile.read(path), lambda file: profile.write({stem: file}, folder)))
 
         def formed(raster: Raster, /) -> Generator[float, None, Outcome[Delivery]]:
             channels = profile.sources(raster.listing)
@@ -177,10 +177,8 @@ def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, O
         stem, lost = bpy.path.clean_name(bake.unwrapped.receiver.name), bake.losses
 
         def packed(files: dict[int, MaterialFile], /) -> Generator[float, None, Outcome[OperatorResult]]:
-            delivered = list[Outcome[Delivery]]()
-            for index, (tile, file) in enumerate(files.items()):
-                delivered.append((yield from portion(profile.write(file, folder, stem if len(files) == 1 else f"{stem}.{tile}"), start=index / len(files), share=1.0 / len(files))))
-            return completed(delivered).map(lambda held: finished((path for one in held for path in one.paths), (*lost, *(loss for one in held for loss in one.losses))))
+            written = yield from profile.write({stem if len(files) == 1 else f"{stem}.{tile}": file for tile, file in files.items()}, folder)
+            return written.map(lambda held: finished(held.paths, (*lost, *held.losses)))
 
         with TemporaryDirectory(dir=folder, prefix=".", ignore_cleanup_errors=True) as scratch:
             return (yield from chained(bake.write(Path(scratch), name=stem), packed, share=0.8))

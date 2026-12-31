@@ -1014,12 +1014,12 @@ auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std:
         auto results = found
                        | std::views::transform([&](const Search_result& result) { return scored(result.look->role == material_role_substance ? with_layers(*index, offered, thing, result) : result); })
                        | std::ranges::to<std::vector>();
-        std::ranges::for_each(found | std::views::filter([](const Search_result& result) static { return result.look->body.has_value(); }), [&](const Search_result& result) {
-            auto worn = scored(with_layers(*index, offered, thing, result));
-            auto& own = results[static_cast<std::size_t>(std::distance(index->looks.data(), worn.look))];
-            const bool better = worn.score > own.score;
-            own = better ? std::move(worn) : Search_result{std::move(own)};
-        });
+        auto worn = found | std::views::filter([](const Search_result& result) static { return result.look->body.has_value(); }) | std::views::transform([&](const Search_result& result) {
+            return scored(with_layers(*index, offered, thing, result));
+        }) | std::ranges::to<std::vector>();
+        const auto own = [&](const Search_result& result) -> Search_result& { return results[static_cast<std::size_t>(std::distance(index->looks.data(), result.look))]; };
+        std::ranges::for_each(
+            worn | std::views::filter([&](const Search_result& result) { return result.score > own(result).score; }), [&](Search_result& result) { own(result) = std::move(result); });
         auto terms = offered | std::views::transform(&Offered::term) | std::views::as_rvalue | std::ranges::to<std::vector>();
         return std::make_unique<material_matches>(std::move(index), ordered(std::move(results), least), std::move(terms));
     };
@@ -1081,9 +1081,13 @@ extern "C" auto material_matches_rank(const material_matches* matches,
     material_matches* _Nullable* _Nonnull ranked,
     void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answer(error, [&] -> std::expected<void, scheduling::Failure> {
+        const auto compared = borrowed(looks, matches->results.size());
+        const auto fits = [](const imaging_appearance_measurement& held) static { return held.color_count <= imaging_appearance_most_colors && held.octave_count <= imaging_appearance_most_octaves; };
+        const auto readable = [&](const imaging_appearance_measurement* _Nullable look) { return look == nullptr || fits(*look); };
         const bool compares = likeness->picture.color_count > 0U && likeness->color + (likeness->picture.octave_count > 0U ? likeness->texture : 0.0F) > 0.0F;
-        const auto rank = [&] { *ranked = alike(*matches, borrowed(looks, matches->results.size()), *likeness, std::clamp(least, 0.0F, 1.0F)).release(); };
-        return compares ? std::expected<void, scheduling::Failure>{}.transform(rank) : failure(Cause::invalid, "a likeness needs a picture with colors, and a weight on its colors or its patterns");
+        return scheduling::valid({{.holds = fits(likeness->picture) && std::ranges::all_of(compared, readable), .reason = "a measured picture holds up to 8 colors and 6 sizes of its pattern"},
+                                     {.holds = compares, .reason = "a likeness needs a picture with colors, and a weight on its colors or its patterns"}})
+            .transform([&] { *ranked = alike(*matches, compared, *likeness, std::clamp(least, 0.0F, 1.0F)).release(); });
     });
 }
 

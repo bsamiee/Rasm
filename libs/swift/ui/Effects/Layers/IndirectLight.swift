@@ -36,8 +36,8 @@ public import Rendering
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (source, destination, space) = (try textures.content(), textures.destination, frame.context.destination)
-        try destination.requireExtent(of: [source])
-        var light = light(in: frame, over: frame.context.pixelLength)
+        try RenderingError.requireMatchingExtent([source], destination)
+        var light = light(in: frame, over: frame.pixelSize.width)
         (light.source, light.destination) = (space.stored(in: source.pixelFormat).displayEncoding, space.stored(in: destination.pixelFormat).displayEncoding)
         try graph.encode(light.held.plan(of: source, into: [.picture: destination]))
     }
@@ -48,8 +48,7 @@ public import Rendering
 extension effect_indirect_light {
     public func plan(of scene: any MTLTexture, reading pictures: [effect_indirect_light_role: any MTLTexture] = [:], into results: [effect_indirect_light_role: any MTLTexture]) -> Pass.Plan {
         unsafe Pass.Plan(
-            effect_indirect_light_plan, self, reading: pictures.merging([.scene: scene]) { _, scene in scene }.mapValues { .texture($0) }, writing: results.mapValues { .texture($0) },
-            library: .bundle(EffectLibrary.bundle))
+            effect_indirect_light_plan, self, reading: .pictures(pictures.merging([.scene: scene]) { _, scene in scene }), writing: .pictures(results), library: EffectLibrary.planLibrary)
     }
 }
 

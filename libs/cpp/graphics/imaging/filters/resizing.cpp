@@ -11,10 +11,10 @@
 #include <vector>
 
 #include "graphics/imaging/analysis/pyramids.hxx"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/pixel_format.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "resizing.h"

@@ -74,7 +74,7 @@ public struct TransitionStage: Sendable {
         let pixels = shading_color_pixel(space: frame.context.destination)
         let arriving = try graph.texture(of: destination, as: pixels, over: textures, in: frame)
         try transition.encode(
-            from: textures.content(), progress: progress, rate: rate, into: textures.destination, graph: &graph, to: arriving, pixels: (source: pixels, destination: pixels, output: pixels), in: frame)
+            from: textures.content(), progress: progress, rate: rate, into: textures.destination, graph: &graph, to: arriving, pixels: (source: pixels, destination: pixels, output: pixels), in: frame, session: textures.session)
     }
 }
 
@@ -93,9 +93,11 @@ extension PairedTransition {
     public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try picture(in: pair.stage).encode(pair, into: &graph) }
 
     func layer(in stage: TransitionStage, to destination: Image? = nil, separation: CGFloat = 0, share: TransitionStage.Share = .whole) -> InlinePass {
-        stage.frame.budget.prefersTransitionCrossfade
-            ? PictureTransition<FlatGeometry>.crossfade.drawn(in: stage, to: destination, separation: separation, share: share)
-            : picture(in: stage).drawn(in: stage, to: destination, separation: separation, share: share)
+        do throws(RenderingError) {
+            return try stage.frame.budget.prefersTransitionCrossfade
+                ? PictureTransition<FlatGeometry>.crossfade.drawn(in: stage, to: destination, separation: separation, share: share)
+                : picture(in: stage).drawn(in: stage, to: destination, separation: separation, share: share)
+        } catch { return .unsupported(error) }
     }
 }
 
@@ -103,32 +105,25 @@ extension PairedTransition {
 
 extension PictureTransition: PairedTransition, Transition where Geometry: LayerGeometry { public func picture(in _: TransitionStage) -> Self { self } }
 
-func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
-
 extension ClosedRange<Float> { var ends: SIMD2<Float> { SIMD2(lowerBound, upperBound) } }
 
 // --- [DRAWING]
 
 extension PictureTransition {
-    func posed(in stage: TransitionStage) -> (record: effect_transition, field: Image?) {
-        let guided: Result<Image?, RenderingError> = Result { () throws(RenderingError) in try stage.changes ? guide?.input.field?.image(in: stage.frame) : nil }
-        var record = held(in: stage)
-        switch guided {
-        case .success(let image): return (record, image)
-        case .failure:
-            record.scene.wipe.influence = 0
-            return (record, nil)
-        }
+    func posed(in stage: TransitionStage) throws(RenderingError) -> (record: effect_transition, field: Image?) {
+        (record: held(in: stage), field: try stage.changes ? guide?.input.field?.image(in: stage.frame) : nil)
     }
 }
 
 extension PictureTransition where Geometry: LayerGeometry {
-    fileprivate func drawn(in stage: TransitionStage, to destination: Image?, separation: CGFloat, share: TransitionStage.Share) -> InlinePass {
+    fileprivate func drawn(in stage: TransitionStage, to destination: Image?, separation: CGFloat, share: TransitionStage.Share) throws(RenderingError) -> InlinePass {
         let extent = SIMD2<Float>(stage.extent)
-        let (record, field) = posed(in: stage)
+        let (record, field) = try posed(in: stage)
         let data = RecordRows([record.scene]).bytes + Geometry(of: record).bytes
         let whole = CGSize(width: CGFloat(extent.x.rounded(.up)), height: CGFloat(extent.y.rounded(.up)))
-        let image = field.map { field in field.packed(above: destination, in: whole) } ?? destination ?? EffectDraw.blank
+        let stacked = [field, destination].compactMap { image in image.map(DrawnPicture.image) }
+        let cells = stacked.indices.map { index in CGRect(origin: CGPoint(x: 0, y: CGFloat(index) * whole.height), size: whole) }
+        let image = field == nil ? destination ?? EffectDraw.blank : DrawnPicture.sheet(of: stacked, in: cells)
         let pictured: Float =
             switch (destination, share) {
             case (.some, _): 1
@@ -149,17 +144,5 @@ extension TransitionFieldGrid {
             return [.floatArray(values), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
         }
         return grids + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [.image(image), layout]
-    }
-}
-
-extension Image {
-    fileprivate func packed(above destination: Image?, in size: CGSize) -> Image {
-        Image(size: CGSize(width: size.width, height: size.height * (destination == nil ? 1 : 2)), colorMode: .extendedLinear) { context in
-            context.draw(self, in: CGRect(origin: .zero, size: size))
-            switch destination {
-            case let image?: context.draw(image, in: CGRect(origin: CGPoint(x: 0, y: size.height), size: size))
-            case nil: ()
-            }
-        }
     }
 }

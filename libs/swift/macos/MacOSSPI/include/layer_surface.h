@@ -7,16 +7,17 @@
 #include <CoreGraphics/CGColor.h>
 #include <CoreGraphics/CGColorSpace.h>
 #include <CoreGraphics/CGError.h>
+#include <CoreGraphics/CGImage.h>
 #include <CoreGraphics/CGWindow.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSValue.h>
 #include <MacTypes.h>
 #import <QuartzCore/CALayer.h>
 #include <stdbool.h>
-#include <string.h>
 
 #include "weak_symbol.h"
 
@@ -70,22 +71,22 @@ __attribute__((objc_runtime_visible))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define CA_COLOR_FILTER(name, stem) SPI_WEAK_OBJECT(NSString*, ca_filter_color_##name, kCAFilterColor##stem, @"color" #stem)
-CA_COLOR_FILTER(brightness, Brightness)
-CA_COLOR_FILTER(matrix, Matrix)
-CA_COLOR_FILTER(saturate, Saturate)
-#undef CA_COLOR_FILTER
+#define CA_FILTER_NAME(name, stem, fallback) SPI_WEAK_OBJECT(NSString*, ca_filter_##name, kCAFilter##stem, fallback)
+CA_FILTER_NAME(color_brightness, ColorBrightness, @"colorBrightness")
+CA_FILTER_NAME(color_matrix, ColorMatrix, @"colorMatrix")
+CA_FILTER_NAME(color_saturate, ColorSaturate, @"colorSaturate")
+CA_FILTER_NAME(gaussian_blur, GaussianBlur, @"gaussianBlur")
+CA_FILTER_NAME(input_amount, InputAmount, @"inputAmount")
+CA_FILTER_NAME(input_mask_image, InputMaskImage, @"inputMaskImage")
+CA_FILTER_NAME(input_normalize_edges, InputNormalizeEdges, @"inputNormalizeEdges")
+CA_FILTER_NAME(input_radius, InputRadius, @"inputRadius")
+CA_FILTER_NAME(sdr_normalize, SDRNormalize, @"sdrNormalize")
+CA_FILTER_NAME(variable_blur, VariableBlur, @"variableBlur")
+#undef CA_FILTER_NAME
 
-SPI_WEAK_OBJECT(NSString*, ca_filter_gaussian_blur, kCAFilterGaussianBlur, @"gaussianBlur")
-SPI_WEAK_OBJECT(NSString*, ca_filter_sdr_normalize, kCAFilterSDRNormalize, @"sdrNormalize")
-SPI_WEAK_OBJECT(NSString*, ca_filter_variable_blur, kCAFilterVariableBlur, @"variableBlur")
-
-#define CA_FILTER_INPUT(name, stem) SPI_WEAK_OBJECT(NSString*, ca_filter_input_##name, kCAFilterInput##stem, @"input" #stem)
-CA_FILTER_INPUT(amount, Amount)
-CA_FILTER_INPUT(mask_image, MaskImage)
-CA_FILTER_INPUT(normalize_edges, NormalizeEdges)
-CA_FILTER_INPUT(radius, Radius)
-#undef CA_FILTER_INPUT
+[[gnu::nothrow]] NSNumber* _Nullable ca_filter_number(CAFilter* filter, NSString* key) NS_SWIFT_NAME(layerFilterNumber(_:for:));
+[[gnu::nothrow]] bool ca_filter_has_mask(CAFilter* filter) NS_SWIFT_NAME(layerFilterHasMask(_:));
+[[gnu::nothrow]] CAFilter* _Nullable ca_filter_make(NSString* type, NSDictionary<NSString*, NSNumber*>* numbers, CGImageRef _Nullable mask) NS_SWIFT_NAME(makeLayerFilter(_:numbers:mask:));
 
 @interface CALayer (MacOSSPI)
 @property struct CACornerRadii cornerRadii;
@@ -102,8 +103,8 @@ CA_FILTER_INPUT(radius, Radius)
 [[gnu::nothrow]] CF_SWIFT_NAME(hasLayerCornerRadii()) static inline bool ca_layer_has_corner_radii(void) {
     NSMethodSignature* const getter = [CALayer instanceMethodSignatureForSelector:@selector(cornerRadii)];
     NSMethodSignature* const setter = [CALayer instanceMethodSignatureForSelector:@selector(setCornerRadii:)];
-    const char* const radii = @encode(struct CACornerRadii);
-    return getter.numberOfArguments == 2 && setter.numberOfArguments == 3 && strcmp(getter.methodReturnType, radii) == 0 && strcmp([setter getArgumentTypeAtIndex:2], radii) == 0;
+    NSString* const radii = @(@encode(struct CACornerRadii));
+    return getter.numberOfArguments == 2 && setter.numberOfArguments == 3 && [@(getter.methodReturnType) isEqualToString:radii] && [@([setter getArgumentTypeAtIndex:2]) isEqualToString:radii];
 }
 
 [[gnu::nothrow]] CF_SWIFT_NAME(isLayerContextAvailable()) static inline bool ca_context_is_available(void) { return CAContext.class != Nil; }

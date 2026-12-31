@@ -1,9 +1,11 @@
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
+internal import Encoding
 internal import Foundation
 public import ImageIO
 public import Rendering
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,9 +42,16 @@ public struct RasterRevision: Hashable, Sendable {
         ) { region in image.cropped(to: region) }
     }
 
-    public init(_ image: CGImage) {
-        let source = CIImage(cgImage: image)
-        self.init(bounds: source.extent, colorSpace: image.colorSpace, layout: BitmapLayout(holding: source)) { region in source.cropped(to: region) }
+    public init(_ image: CGImage) { self.init(image, holds: .color) }
+
+    init(
+        _ image: CGImage, holds content: field_picture_content, orientation: CGImagePropertyOrientation = .up, tags: Data? = nil, auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:]
+    ) {
+        let options: [CIImageOption: Any] = content == .color ? [:] : [.colorSpace: NSNull()]
+        let source = CIImage(cgImage: image, options: options).oriented(orientation)
+        self.init(
+            bounds: source.extent, colorSpace: content == .color ? image.colorSpace : nil, layout: BitmapLayout(holding: image), tags: tags, auxiliaryImages: auxiliaryImages
+        ) { region in source.cropped(to: region) }
     }
 
     public init(_ picture: ImageTexture, layout: BitmapLayout? = nil) throws(RenderingError) { try self.init(picture.image(), layout: layout) }
@@ -55,38 +64,61 @@ public struct RasterRevision: Hashable, Sendable {
 
     // --- [PIXELS]
 
-    public func image(in region: CGRect? = nil) -> CIImage {
-        switch pixelBounds(in: region) {
-        case let clipped where clipped.hasFinitePixels:
-            let image = renderRegion(clipped)
-            return image.extent == clipped ? image : image.composited(over: CIImage(color: .clear).cropped(to: clipped))
+    public func image(in topLeftRegion: CGRect? = nil) -> CIImage { rendered(in: bounds.selecting(topLeftRegion)) }
+
+    func rendered(in extent: CGRect) -> CIImage {
+        switch extent {
+        case _ where extent.hasFinitePixels:
+            let image = renderRegion(extent)
+            return image.extent == extent ? image : image.composited(over: CIImage(color: .clear).cropped(to: extent))
         default: return .empty()
         }
     }
 
-    func pixelBounds(in region: CGRect?) -> CGRect { region.map { $0.hasFinitePixels ? bounds.intersection($0.integral) : .null } ?? bounds }
-
-    public func edited(layout: BitmapLayout? = nil, _ change: (CIImage) throws(RenderingError) -> CIImage) throws(RenderingError) -> Self {
+    public func edited(layout: BitmapLayout? = nil, isRegistered: Bool = true, _ change: (CIImage) throws(RenderingError) -> CIImage) throws(RenderingError) -> Self {
         let image = try change(image())
         let extent = try image.extent.finitePixelExtent().integral
-        return Self(bounds: extent, colorSpace: colorSpace, layout: layout ?? BitmapLayout(self.layout.depth), tags: tags, auxiliaryImages: extent == bounds ? auxiliaryImages : [:]) { region in
-            image.cropped(to: region)
-        }
+        let companions = isRegistered && extent == bounds ? auxiliaryImages : [:]
+        return Self(bounds: extent, colorSpace: colorSpace, layout: layout ?? BitmapLayout(self.layout.depth), tags: tags, auxiliaryImages: companions) { region in image.cropped(to: region) }
+    }
+
+    func spread(over target: CGRect, keeping shown: CGRect) -> Self {
+        let scale = CGAffineTransform(scaleX: target.width / bounds.width, y: target.height / bounds.height)
+        let reduced = shown.applying(scale.inverted()).integral
+        let (left, bottom): (CGFloat, CGFloat) = (shown.minX > target.minX ? 1 : 0, shown.minY > target.minY ? 1 : 0)
+        let (right, top): (CGFloat, CGFloat) = (shown.maxX < target.maxX ? 1 : 0, shown.maxY < target.maxY ? 1 : 0)
+        let interior = CGRect(x: reduced.minX + left, y: reduced.minY + bottom, width: reduced.width - left - right, height: reduced.height - bottom - top)
+        let image = image().cropped(to: interior).clampedToExtent().transformed(by: scale).cropped(to: target)
+        return Self(bounds: target, colorSpace: colorSpace, layout: layout, tags: tags, auxiliaryImages: auxiliaryImages) { region in image.cropped(to: region) }
     }
 
     // --- [BITMAPS]
 
     @concurrent public func preview(
-        longestSide: Int, in region: CGRect? = nil, layout: BitmapLayout? = nil, colorSpace: CGColorSpace? = nil, context: CIContext? = nil, within memory: PixelBudget = .memory
+        longestSide: Int, in topLeftRegion: CGRect? = nil, layout: BitmapLayout? = nil, colorSpace: CGColorSpace? = nil, context: CIContext? = nil, within memory: PixelBudget = .memory
     ) async throws(RenderingError) -> CGImage {
-        try RenderingError.checkCancellation()
-        let image = try image(in: region).fitted(longestSide: longestSide).image
-        let (layout, space) = stored(image, as: layout, in: colorSpace)
-        return try await (context ?? ImagingContextCache.displayP3(for: layout)).cgImage(
-            of: image, in: image.extent, format: layout.ciFormat, colorSpace: space, calculatesHDRStats: layout.isFloating, within: memory)
+        try await preview(longestSide: longestSide, in: topLeftRegion, layout: layout, colorSpace: colorSpace, context: context, within: memory, holding: nil)
     }
 
-    func stored(_ image: CIImage, as stated: BitmapLayout?, in colorSpace: CGColorSpace?) -> (layout: BitmapLayout, space: CGColorSpace) {
+    func preview(
+        longestSide: Int, in topLeftRegion: CGRect?, layout: BitmapLayout?, colorSpace: CGColorSpace?, context: CIContext?, within memory: PixelBudget, holding reservation: Reservation?
+    ) async throws(RenderingError) -> CGImage {
+        try RenderingError.checkCancellation()
+        let (layout, space) = try stored(as: layout, in: colorSpace)
+        let renderer = context ?? ImageResources.bitmapContext(for: layout)
+        let fitted = try image(in: topLeftRegion).fitted(longestSide: longestSide).image
+        let image = try await layout.holdsHighlights(in: space) ? fitted : measured(fitted, compressing: true, by: renderer)
+        return try await renderer.cgImage(of: image, in: image.extent, format: layout.ciFormat, colorSpace: space, calculatesHDRStats: layout.isFloating, within: memory, holding: reservation)
+    }
+
+    func measured(_ image: CIImage, compressing: Bool, by context: CIContext) async throws(RenderingError) -> CIImage {
+        let isKnown = !layout.isFloating || image.contentHeadroom >= 1
+        let statistics = try await isKnown ? image : ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { context.calculateHDRStats(for: image) }
+        let measured = try RenderingError.require(statistics, or: .renderFailed(nil))
+        return try compressing && measured.contentHeadroom > 1 ? PixelContract.sdr.mapHighlights(measured, using: .compress(sourceHeadroom: measured.contentHeadroom)) : measured
+    }
+
+    func stored(as stated: BitmapLayout?, in colorSpace: CGColorSpace?, over background: CGColor? = nil) throws(RenderingError) -> (layout: BitmapLayout, space: CGColorSpace) {
         var layout = stated ?? self.layout
         let own: CGColorSpace? =
             switch (self.colorSpace, layout.isFloating) {
@@ -95,7 +127,13 @@ public struct RasterRevision: Hashable, Sendable {
             default: nil
             }
         let space = colorSpace ?? own ?? layout.colorSpace
-        (layout.isGray, layout.isOpaque) = (layout.isGray && space.model == .monochrome, image.isOpaque)
+        let isGray = space.model == .monochrome
+        let model = "A \(layout.isGray ? "gray" : "color") layout stores no pixels of this color space"
+        try RenderingError.require(isGray || space.model == .rgb, .unsupported, at: "colorSpace", stating: model)
+        try RenderingError.require(stated == nil || layout.isGray || !isGray, .unfit, at: "colorSpace", stating: model)
+        try RenderingError.require(
+            !layout.isOpaque || self.layout.isOpaque || background != nil, .unfit, at: "layout", stating: "An opaque layout drops the transparency of this picture without a background under it")
+        layout.isGray = isGray
         return (layout, space)
     }
 }

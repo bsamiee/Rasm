@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #ifdef __OBJC__
+#import <Metal/MTLFunctionStitching.h>
 #import <objc/NSObject.h>
 #endif
 
@@ -110,6 +111,24 @@ static_assert(sizeof(scheduling_opening) == 48U && sizeof(scheduling_attachments
 
 [[gnu::nothrow]] MEANING("Placement heap backing a sparse texture mapped by the scheduler, or null. Keep the texture alive and include this heap in the residency set of commands that use "
                          "it") void* _Nullable scheduling_placement_heap(const void* texture);
+
+[[gnu::nothrow]] MEANING("Whether a file holds a whole Metal archive header with its table of slices, which Metal expects of any archive it opens") bool scheduling_archive_readable(const char* path);
+
+#ifdef __OBJC__
+[[gnu::nothrow]] MEANING("Graph that hands its first input through the steps in order. Each step takes the inputs between as they are, and the last one after advance has moved it on, but for the "
+                         "first step") MTLFunctionStitchingGraph* scheduling_stitching_graph(NSString* name, NSArray<NSString*>* steps, NSString* _Nullable advance, NSUInteger inputs);
+#endif
+
+static inline void scheduling_request_cancellation(uint32_t* flag) {
+    uint32_t* const shared = flag;
+    __atomic_store_n(shared, 1U, __ATOMIC_RELAXED);
+}
+
+static inline double scheduling_read_progress(const double* share) {
+    double value = 0.0;
+    __atomic_load(share, &value, __ATOMIC_RELAXED);
+    return value;
+}
 
 #pragma clang assume_nonnull end
 

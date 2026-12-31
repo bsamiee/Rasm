@@ -1,55 +1,83 @@
-public import SwiftDiagnostics
-public import SwiftSyntax
-public import SwiftSyntaxMacros
+internal import SwiftDiagnostics
+internal import SwiftSyntax
+internal import SwiftSyntaxBuilder
+internal import SwiftSyntaxMacros
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private struct Field {
+    let name: TokenSyntax
+    let type: TypeSyntax?
+    let isSeconds: Bool
+    let isInitialized: Bool
+
+    var storage: String { isSeconds ? "_\(name.unescaped)" : name.text }
+
+    func assignment(from container: TokenSyntax, forKey key: String) -> String {
+        let wrapper: String? = isSeconds ? type.map { "Encoding::Seconds<\($0.trimmed)>.self, " } : nil
+        return "self.\(storage) = try \(container).decode(\(wrapper ?? "")forKey: \(key))"
+    }
+}
+
+struct DefaultedCodableMacro: ConformanceMacro {
+    static func conformances(of declaration: AnnotatedDeclaration<StructDeclSyntax>) throws(DiagnosticsError) -> [Conformance] {
+        let context = declaration.context
+        let isCoded = [CodingDirection.decode, .encode].contains { !declaration.stated.contains($0.witness) }
+        let variables = try (isCoded ? declaration.members : []).compactMap { $0.as(VariableDeclSyntax.self) }.map { variable throws(DiagnosticsError) in try variable.fields(in: context) }
+        let stated = declaration.members.first { $0.asProtocol((any NamedDeclSyntax).self)?.name.unescaped == "CodingKeys" }
+        let keys = try stated?.as(EnumDeclSyntax.self).map { keys throws(DiagnosticsError) -> [String: String] in
+            let cases = try context.active(keys.memberBlock.members).map(\.decl).cases
+            return Dictionary(cases.map { entry in (entry.name.unescaped, ".\(entry.name.text)") }) { first, _ in first }
+        }
+        func key(of name: TokenSyntax) -> String? {
+            switch keys {
+            case let keys?: keys[name.unescaped]
+            case nil: ".\(name.text)"
+            }
+        }
+        let fields = variables.flatMap(\.self).compactMap { field in key(of: field.name).map { (field: field, key: $0) } }
+        let types = fields.compactMap { field, _ -> (type: TypeSyntax, requirement: String?)? in field.type.map { ($0, field.isSeconds ? "Encoding::SecondsCodable" : nil) } }
+        let cases = fields.map { field, _ in "\ncase \(field.name.text)" }.joined()
+        let reader = declaration.coding(.decode, types, keyedBy: "CodingKeys") { _, container in
+            let reads = fields.map { field, key in (text: field.assignment(from: container, forKey: key), key: key, isOverride: field.isInitialized) }
+            return reads.filter { !$0.isOverride }.map(\.text) + reads.filter(\.isOverride).map { "if \(container).contains(\($0.key)) { \($0.text) }" }
+        }
+        let writer = declaration.coding(.encode, types, keyedBy: "CodingKeys") { _, container in fields.map { field, key in "try \(container).encode(self.\(field.storage), forKey: \(key))" } }
+        return [Conformance(type: nil, members: stated == nil && isCoded ? ["private enum CodingKeys: Swift::CodingKey {\(raw: cases)\n}"] : []), reader, writer]
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public struct DefaultedCodableMacro: ExtensionMacro, Sendable {
-    public static func expansion(
-        of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext
-    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
-        let (target, access, members) = try declaration.members(as: StructDeclSyntax.self, kind: "a struct", annotatedBy: attribute, in: context)
-        let stored = members.all(VariableDeclSyntax.self).filter { !$0.modifiers.contains { [.keyword(.static), .keyword(.lazy)].contains($0.name.tokenKind) } }.flatMap { variable in
-            variable.bindings.filter { binding in
-                switch binding.accessorBlock?.accessors {
-                case _ where binding.initializer != nil && variable.bindingSpecifier.tokenKind == .keyword(.let): false
-                case nil: true
-                case .accessors(let accessors): accessors.allSatisfy { [.keyword(.willSet), .keyword(.didSet)].contains($0.accessorSpecifier.tokenKind) }
-                default: false
-                }
+extension VariableDeclSyntax {
+    fileprivate func fields(in context: some MacroExpansionContext) throws(DiagnosticsError) -> [Field] {
+        let isInstance = !modifiers.contains(anyOf: .static, .class, .lazy)
+        let isConstant = bindingSpecifier.tokenKind == .keyword(.let)
+        let stored = bindings.indices.filter { index in isInstance && bindings[index].isStored && !(isConstant && bindings[index].initializer != nil) }
+        let unnamed = stored.map { bindings[$0].pattern }.filter { !$0.is(IdentifierPatternSyntax.self) }
+        try context.report(unnamed.map { Diagnostic(.unsupportedPattern, at: $0, "Each field needs a name of its own") })
+        let wrappers = try context.active(attributes).compactMap { $0.as(AttributeSyntax.self) }
+        let isWrapped = wrappers.contains { wrapper in wrapper.arguments?.as(LabeledExprListSyntax.self)?.contains { $0.label?.unescaped == "wrappedValue" } == true }
+        let seconds = wrappers.first { $0.attributeName.names("Seconds", in: "Encoding") }?.attributeName
+        let clauses = seconds?.children(viewMode: .sourceAccurate).compactMap { $0.as(GenericArgumentClauseSyntax.self) } ?? []
+        let specialization = clauses.first?.arguments.first?.argument.as(TypeSyntax.self)
+        return stored.compactMap { index in
+            let binding = bindings[index]
+            let next = bindings[index...].first { $0.typeAnnotation != nil || $0.initializer != nil }
+            let type = binding.typeAnnotation ?? (next?.initializer == nil ? next?.typeAnnotation : nil)
+            return binding.pattern.as(IdentifierPatternSyntax.self).map { pattern in
+                Field(name: pattern.identifier.trimmed, type: specialization ?? type?.type, isSeconds: seconds != nil, isInitialized: isWrapped || binding.initializer != nil)
             }
         }
-        let grouped = stored.filter { !$0.pattern.is(IdentifierPatternSyntax.self) }
-        let keys = members.all(EnumDeclSyntax.self).first { unescape($0.name) == "CodingKeys" }
-        let declared = keys.map { keys in Set(keys.memberBlock.members.map(\.decl).all(EnumCaseDeclSyntax.self).flatMap(\.elements).map { unescape($0.name) }) }
-        let fields = stored.compactMap { binding in
-            binding.pattern.as(IdentifierPatternSyntax.self).map { (name: $0.identifier.trimmed, type: binding.typeAnnotation?.type, isDefaulted: binding.initializer != nil) }
-        }.filter { field in declared?.contains(unescape(field.name)) ?? true }
-        let codingKeys = declared == nil ? ["private enum CodingKeys: Swift::CodingKey {\n\(fields.map { "case \($0.name)" }.joined(separator: "\n"))\n}"] : []
-        let reads = fields.filter { !$0.isDefaulted }.map { field in "self.\(field.name) = try fields.decode(forKey: .\(field.name))" }
-        let overrides = fields.filter(\.isDefaulted).map { field in "self.\(field.name) = try fields.decode(forKey: .\(field.name), default: self.\(field.name))" }
-        let generics = target.genericParameterClause?.parameters.map { unescape($0.name) } ?? []
-        return switch grouped {
-        case let grouped where !grouped.isEmpty: throw DiagnosticsError(diagnostics: grouped.map { Diagnostic(at: $0, "Each field needs a name of its own") })
-        default:
-            extensionDeclaration(
-                of: type, attachedTo: declaration, conformingTo: protocols.map { "Swift::\($0.trimmedDescription)" },
-                bounds: genericBounds(on: generics, namedIn: fields.compactMap(\.type), to: "Swift::Codable"),
-                codingKeys + [
-                    """
-                    \(access)init(from decoder: any Swift::Decoder) throws(any Swift::Error) {
-                    let fields = try decoder.container(keyedBy: CodingKeys.self)
-                    \((reads + overrides).joined(separator: "\n"))
-                    }
-                    """,
-                    """
-                    \(access)func encode(to encoder: any Swift::Encoder) throws(any Swift::Error) {
-                    var fields = encoder.container(keyedBy: CodingKeys.self)
-                    \(fields.map { field in "try fields.encode(self.\(field.name), forKey: .\(field.name))" }.joined(separator: "\n"))
-                    }
-                    """
-                ])
+    }
+}
+
+extension PatternBindingSyntax {
+    fileprivate var isStored: Bool {
+        switch accessorBlock?.accessors {
+        case nil: true
+        case .accessors(let accessors): !accessors.isEmpty && accessors.allSatisfy { [.keyword(.willSet), .keyword(.didSet)].contains($0.accessorSpecifier.tokenKind) }
+        case .getter: false
         }
     }
 }

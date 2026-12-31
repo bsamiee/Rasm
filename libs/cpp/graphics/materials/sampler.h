@@ -31,7 +31,7 @@ typedef struct material_points {
     const material_sampled_object* _Nullable objects
         MEANING("Surfaces to form, each with relief of its own. The planes keep what they hold at the points of any other, so several samplers fill one picture");
     size_t object_count MEANING("0 for every covered point, with the numbers of the instance");
-    float spacing PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Pixels from one point to the next, all of which a point covers. 0 for 1") USUAL(1.0F, 4.0F);
+    float spacing PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Pixels from one point to the next, all of which a point covers. 0 for 1") USUAL(1.0F, 4.0F);
     uint32_t reserved;
     uint64_t contents MEANING("Number the caller gives these points and changes with them. The same number as in the last call leaves them as they were read, 0 reads them anew");
 } material_points;

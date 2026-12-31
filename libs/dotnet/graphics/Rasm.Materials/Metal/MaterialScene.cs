@@ -153,7 +153,7 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
     internal static MeshBody Placeless(MeshBody body) => body with { Origin = default };
 
     internal Contents Held => new(
-        Form is SceneForm.Mesh mesh ? Some(Placeless(mesh.Body)) : None,
+        Form is SceneForm.Mesh mesh ? Some(mesh.Body with { Origin = default, Frame = default }) : None,
         Optional(Form as SceneForm.Positions),
         Form is SceneForm.Strands strands ? Some(strands.Rows) : None,
         Materials.Map(static material => material switch {
@@ -240,7 +240,7 @@ public closed record SceneMethod {
 public sealed record SceneSampling {
     private readonly material_sampling _held = NativeMethods.material_sampling_quick;
 
-    public static SceneSampling Moving { get; } = new() { Method = new SceneMethod.Denoised(), Samples = 256u };
+    public static SceneSampling Moving { get; } = new() { Method = new SceneMethod.Denoised(), Samples = NativeMethods.material_usual_settled };
 
     public SceneMethod Method { get; init; } = new SceneMethod.Traced();
     public uint Samples { get => _held.samples; init => _held.samples = value; }
@@ -252,6 +252,7 @@ public sealed record SceneSampling {
     public uint Seed { get => _held.seed; init => _held.seed = value; }
     public Option<Vector2> Jitter { get; init; }
 
+    internal uint Target => Samples is 0u && Method is SceneMethod.Denoised ? NativeMethods.material_usual_settled : Samples;
     internal SceneSampling Gathering => this with { Samples = 0u, Step = 0u };
 
     internal material_shot Shot(Camera camera, DepthRange depth, UnitsNet.Luminance white) {
@@ -263,7 +264,7 @@ public sealed record SceneSampling {
             sampling = Method switch {
                 SceneMethod.Shaded { Sharp: var sharp } => sampling with { method = sharp ? material_method.formed : material_method.shaded },
                 SceneMethod.Traced => sampling with { method = material_method.traced },
-                SceneMethod.Denoised { Scale: var scale, Paths: var paths } => sampling with { method = material_method.denoised, scale = scale, settled = Samples, samples = paths },
+                SceneMethod.Denoised { Scale: var scale, Paths: var paths } => sampling with { method = material_method.denoised, scale = scale, settled = Target, samples = paths },
                 SceneMethod.Surfaces => sampling with { method = material_method.surfaces },
             },
         };

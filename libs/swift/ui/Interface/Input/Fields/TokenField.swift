@@ -59,18 +59,26 @@ struct TokenList<Token: Hashable> {
 }
 
 public struct TokenField<Token: Hashable>: View {
-    private let field: @MainActor (Binding<TokenList<Token>.Refusal?>) -> TokenFieldHost<Token>
+    private let title: LocalizedStringResource
+    @Binding private var tokens: [Token]
+    private let prompt: LocalizedStringResource?
+    private let separators: CharacterSet
+    private let list: TokenList<Token>
+    private let suggestions: (String) -> [Token]
     @State private var refusal: TokenList<Token>.Refusal?
 
     public init(
         _ title: LocalizedStringResource, tokens: Binding<[Token]>, prompt: LocalizedStringResource? = nil, limit: Int? = nil, separators: CharacterSet = CharacterSet(charactersIn: ",\n"),
         label: @escaping (Token) -> String, parse: @escaping (String) -> Token?, suggestions: @escaping (String) -> [Token] = { _ in [] }
     ) {
-        let list = TokenList(limit: limit, label: label, parse: parse)
-        field = { TokenFieldHost(title: title, tokens: tokens, prompt: prompt, separators: separators, list: list, suggestions: suggestions, refusal: $0) }
+        (self.title, _tokens, self.prompt, self.separators, self.suggestions) = (title, tokens, prompt, separators, suggestions)
+        list = TokenList(limit: limit, label: label, parse: parse)
     }
 
-    public var body: some View { field($refusal).fieldFrame().fieldValidation(refusal.map { .warning($0.message) } ?? .valid) }
+    public var body: some View {
+        TokenFieldHost(title: title, tokens: $tokens, prompt: prompt, separators: separators, list: list, suggestions: suggestions, refusal: $refusal).fieldFrame().fieldValidation(
+            refusal.map { .warning($0.message) } ?? .valid)
+    }
 }
 
 extension TokenField where Token == String {
@@ -113,6 +121,8 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
         context.coordinator.show(tokens, in: field)
     }
 
+    static func dismantleNSView(_ field: NSTokenField, coordinator _: Coordinator) { field.delegate = nil }
+
     func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTokenField, context _: Context) -> CGSize? {
         proposal.width.map { width in
             let bounds = CGRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
@@ -123,80 +133,72 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, NSTokenFieldDelegate {
         var host: TokenFieldHost
-        private var shown: [Token] = []
-        private var released: Set<Token> = []
+        private var shown: [Token]?
+        private var replaced: Token?
 
         init(_ host: TokenFieldHost) { self.host = host }
 
+        private var kept: [Token] { (shown ?? []).filter { token in token != replaced } }
+
         func show(_ tokens: [Token], in field: NSTokenField) {
-            switch tokens == shown {
-            case true: ()
-            case false:
-                shown = tokens
-                field.objectValue = tokens.map { token in TokenList<Token>.Entry(token: token) }
+            let entries = tokens == shown ? nil : tokens.map { token in TokenList<Token>.Entry(token: token) }
+            entries.map { entries in
+                (shown, replaced) = (tokens, nil)
+                field.objectValue = entries
             }
         }
 
         private func store(_ entries: [Any], from field: NSTokenField) {
-            let kept = host.list.admitting(entries).entries
-            (shown, released) = (kept.map(\.token), [])
-            switch kept.count == entries.count {
-            case true: ()
-            case false: field.objectValue = kept
-            }
-            host.$tokens.commit(shown)
+            let tokens = host.list.admitting(entries).entries.map(\.token)
+            replaced = nil
+            host.$tokens.commit(tokens)
+            shown = tokens.count == entries.count ? tokens : nil
+            show(host.tokens, in: field)
             field.invalidateIntrinsicContentSize()
         }
 
-        private func admit(_ entries: [Any]) -> [Any] {
-            let (admitted, refusal) = host.list.admitting(entries, after: shown.filter { token in !released.contains(token) })
-            host.$refusal.commit(refusal)
-            return admitted
-        }
-
         func controlTextDidChange(_ notification: Notification) {
-            switch notification.object as? NSTokenField {
-            case let field?:
+            (notification.object as? NSTokenField).map { field in
                 let text = field.currentEditor()?.string ?? ""
                 host.$refusal.commit(text.unicodeScalars.allSatisfy { scalar in scalar == TokenList<Token>.mark } ? host.refusal : nil)
                 store(host.list.finished(field.objectValue as? [Any] ?? [], in: text), from: field)
-            case nil: ()
             }
         }
 
-        func controlTextDidEndEditing(_ notification: Notification) {
-            switch notification.object as? NSTokenField {
-            case let field?: store(field.objectValue as? [Any] ?? [], from: field)
-            case nil: ()
-            }
-        }
+        func controlTextDidEndEditing(_ notification: Notification) { (notification.object as? NSTokenField).map { field in store(field.objectValue as? [Any] ?? [], from: field) } }
 
-        private func release(_ entries: [Any]) { released.formUnion(entries.compactMap { entry in (entry as? TokenList<Token>.Entry)?.token }) }
+        func control(_: NSControl, textView _: NSTextView, doCommandBy command: Selector) -> Bool {
+            replaced = command == #selector(NSResponder.cancelOperation) ? nil : replaced
+            return false
+        }
 
         func tokenField(_: NSTokenField, representedObjectForEditing text: String) -> Any? { host.list.entry(for: text) }
 
         func tokenField(_: NSTokenField, displayStringForRepresentedObject entry: Any) -> String? { host.list.title(of: entry) }
 
         func tokenField(_: NSTokenField, editingStringForRepresentedObject entry: Any) -> String? {
-            release([entry])
+            replaced = (entry as? TokenList<Token>.Entry)?.token
             return host.list.title(of: entry)
         }
 
-        func tokenField(_: NSTokenField, shouldAdd entries: [Any], at _: Int) -> [Any] { admit(entries) }
+        func tokenField(_: NSTokenField, shouldAdd entries: [Any], at _: Int) -> [Any] {
+            let (admitted, refusal) = host.list.admitting(entries, after: kept)
+            host.$refusal.commit(refusal)
+            return admitted
+        }
 
         func tokenField(_: NSTokenField, completionsForSubstring text: String, indexOfToken _: Int, indexOfSelectedItem selected: UnsafeMutablePointer<Int>?) -> [Any]? {
             unsafe selected?.pointee = -1
-            return host.suggestions(text).filter { token in !shown.contains(token) }.map(host.list.label)
+            return host.suggestions(text).filter { [kept] token in !kept.contains(token) }.map(host.list.label)
         }
 
         func tokenField(_: NSTokenField, writeRepresentedObjects entries: [Any], to pasteboard: NSPasteboard) -> Bool {
-            release(entries)
-            pasteboard.clearContents()
-            return pasteboard.setString(entries.compactMap(host.list.title).joined(separator: "\n"), forType: .string)
+            pasteboard.setString(entries.compactMap(host.list.title).joined(separator: "\n"), forType: .string)
         }
 
         func tokenField(_: NSTokenField, readFrom pasteboard: NSPasteboard) -> [Any]? {
-            pasteboard.string(forType: .string).map { text in admit(text.components(separatedBy: host.separators).filter { part in !part.isEmpty }.map(host.list.entry)) }
+            pasteboard.string(forType: .string).map { text in text.components(separatedBy: host.separators.union(.newlines)).filter { part in part.contains { !$0.isWhitespace } }.map(host.list.entry)
+            }
         }
     }
 }

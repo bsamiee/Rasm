@@ -1,15 +1,17 @@
 internal import Algorithms
 internal import CasePaths
-internal import CoreGraphics
+@unsafe @preconcurrency internal import CoreGraphics
 internal import Encoding
 internal import Foundation
 internal import Keyboard
+internal import OrderedCollections
+internal import Pointer
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @CasePathable @dynamicMemberLookup enum InputContact: Hashable, Sendable, CustomStringConvertible {
-    case button(CGMouseButton)
+    case button(MouseButton)
     case hover
     case wheel(by: SIMD2<Double>, unit: CGScrollEventUnit)
     case key(Key)
@@ -38,26 +40,26 @@ internal import simd
 struct InputTimeline: ~Copyable {
     enum Control: Hashable, Sendable {
         case key(CGKeyCode)
-        case modifier(CGKeyCode, UInt64)
-        case button(CGMouseButton, up: CGEventType)
+        case modifier(CGKeyCode)
+        case button(MouseButton)
         case wheel
         case pen
 
-        var modifier: CGEventFlags {
+        var code: CGKeyCode? {
             switch self {
-            case .modifier(_, let flag): CGEventFlags(rawValue: flag)
-            case .key, .button, .wheel, .pen: []
+            case .key(let code), .modifier(let code): code
+            case .button, .wheel, .pen: nil
             }
         }
 
-        func release(from event: CGEvent, source: CGEventSource, flags: CGEventFlags) -> CGEvent? {
-            let point = SIMD2(Double(event.location.x), Double(event.location.y))
+        fileprivate func release(from event: CGEvent, source: CGEventSource) -> CGEvent? {
+            let (point, flags) = (SIMD2(Double(event.location.x), Double(event.location.y)), event.flags)
             switch self {
             case .key(let code): return CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.stamped(flags: flags, at: point)
-            case .modifier(let code, _): return CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.stamped(flags: flags, at: point, as: .flagsChanged)
-            case .button(_, let up):
+            case .modifier(let code): return CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.stamped(flags: flags, at: point, as: .flagsChanged)
+            case .button(let button):
                 return event.copy()?.stamped(
-                    flags: flags, at: point, as: up, integers: [(.mouseEventDeltaX, 0), (.mouseEventDeltaY, 0), (.tabletEventPointButtons, 0)],
+                    flags: flags, at: point, as: button.eventTypes.up, integers: [(.mouseEventDeltaX, 0), (.mouseEventDeltaY, 0), (.tabletEventPointButtons, 0)],
                     doubles: [(.mouseEventPressure, 0), (.tabletEventPointPressure, 0)])
             case .wheel:
                 return CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0)?.stamped(
@@ -71,6 +73,26 @@ struct InputTimeline: ~Copyable {
         case press(Control)
         case update(Control)
         case release(Control)
+
+        var control: Control {
+            switch self {
+            case .press(let control), .update(let control), .release(let control): control
+            }
+        }
+
+        var isRelease: Bool {
+            switch self {
+            case .release: true
+            case .press, .update: false
+            }
+        }
+    }
+
+    struct Partial: Sendable {
+        let contact: InputContact
+        let stroke: Stroke?
+        let modifiers: Set<Modifier>
+        let clickState: Int64
     }
 
     struct TimedEvent {
@@ -79,10 +101,57 @@ struct InputTimeline: ~Copyable {
         let transition: Transition?
     }
 
-    let source: CGEventSource
+    let owed: PendingReleases
     let events: [TimedEvent]
-    let partials: [(contact: InputContact, clickState: Int64)]
+    let partials: [Partial]
     let dwellAfterLastEvent: Duration
+}
+
+struct PendingReleases: ~Copyable {
+    struct Terminal {
+        let control: InputTimeline.Control
+        let stamp: Int64
+        let event: CGEvent
+    }
+
+    let source: CGEventSource
+    private var terminals: OrderedDictionary<InputTimeline.Control, Terminal> = [:]
+    private var flags: CGEventFlags = []
+
+    init(source: CGEventSource) { self.source = source }
+
+    var isEmpty: Bool { terminals.isEmpty }
+
+    var holdsPen: Bool { terminals[.pen] != nil }
+
+    func terminal(after transition: InputTimeline.Transition?, posting event: CGEvent, stamp: Int64) throws(AutomationError) -> Terminal? {
+        let control: InputTimeline.Control? =
+            switch transition {
+            case .press(let control)?: control
+            case .update(let control)? where terminals[control] != nil: control
+            case .update?, .release?, nil: nil
+            }
+        return try control.map { control throws(AutomationError) in
+            Terminal(control: control, stamp: stamp, event: try AutomationError.require(control.release(from: event, source: source), or: .refused))
+        }
+    }
+
+    mutating func commit(_ transition: InputTimeline.Transition?, _ event: CGEvent, owing terminal: Terminal?) {
+        let discharged = transition.flatMap { $0.isRelease ? $0.control : nil }
+        terminals = terminals.filter { control, _ in control != discharged }
+        terminals.merge(terminal.map { [($0.control, $0)] } ?? []) { _, latest in latest }
+        terminals[.pen]?.event.location = event.location
+        flags = event.flags
+    }
+
+    mutating func drain(delivering deliver: (CGEvent, Int64) throws(AutomationError) -> Void) -> [AutomationError] {
+        let owed = Array(exchange(&terminals, with: [:]).values.reversed())
+        let lowered = owed.reductions(flags) { held, terminal in terminal.control.code.map(held.releasing) ?? held }.dropFirst()
+        return zip(owed, lowered).compactMap { terminal, flags in
+            terminal.event.flags = flags.union(terminal.event.flags.intersection(.fixed))
+            return AutomationError.failure { () throws(AutomationError) in try deliver(terminal.event, terminal.stamp) }
+        }
+    }
 }
 
 extension InputTimeline {
@@ -99,10 +168,7 @@ extension InputTimeline {
 
 extension InputTimeline.TimedEvent {
     fileprivate init(at offset: Duration, _ transition: InputTimeline.Transition?, posting event: CGEvent?) throws(AutomationError) {
-        switch event {
-        case let event?: self.init(offset: offset, event: event, transition: transition)
-        case nil: throw .refused
-        }
+        self.init(offset: offset, event: try AutomationError.require(event, or: .refused), transition: transition)
     }
 }
 
@@ -117,6 +183,8 @@ struct Input<Point: Hashable & Sendable>: Hashable, Sendable {
     }
 
     var isStationaryHover: Bool { contact == .hover && path.count == 1 }
+
+    var isPixelLift: Bool { contact.wheel?.unit == .pixel && pacing.edge == .up && pacing.count == 1 }
 
     func along<Aimed: Hashable & Sendable>(_ path: [Aimed]) -> Input<Aimed> { Input<Aimed>(contact, along: path, modifiers: modifiers, pacing: pacing) }
 }
@@ -145,8 +213,12 @@ extension Input<ActionStep.PointerTarget> {
 extension Input<ActionStep.Sample> {
     func timeline(
         doubleClick interval: Duration, keyRepeat: (delay: Duration, interval: Duration)?, frame: (SIMD2<Double>) throws(AutomationError) -> Duration, layout: (Character, Set<Modifier>) -> [Stroke]?,
-        clickState first: Int64, using generator: inout some RandomNumberGenerator, source: CGEventSource? = nil, timing: ActionPolicy.InputTiming = .standard
-    ) throws(AutomationError) -> [InputTimeline.TimedEvent] {
+        clickState first: Int64, using generator: inout some RandomNumberGenerator, source: CGEventSource? = nil, timing: ActionPolicy.InputTiming = .standard, releasing released: Stroke? = nil,
+        holdingPen: Bool? = nil
+    ) throws(AutomationError) -> (events: [InputTimeline.TimedEvent], heldStroke: Stroke?) {
+        let stylus = holdingPen ?? (path.first?.usesPen == true)
+        try AutomationError.require(stylus || !path.contains(where: \.usesPen), .refused)
+        let path = path.map { point in stylus ? ActionStep.Sample(at: point.at, pressure: point.pressure ?? 1, tilt: point.tilt ?? .zero) : point }
         let (hold, edges) = (pacing.hold, pacing.edges)
         let walked: [Double] = path.adjacentPairs().map { from, to in simd_distance(from.at, to.at) }.reductions(+)
         let (travelled, traced, unhurried) = (walked.last ?? 0, walked.isEmpty ? [] : path.map(\.at), min(interval / 4, timing.maximumCadence))
@@ -156,12 +228,18 @@ extension Input<ActionStep.Sample> {
                 Int(exactly: min(max((distance / step).rounded(.up), Double(timing.dragStepRange.lowerBound)), Double(timing.dragStepRange.upperBound))) ?? timing.dragStepRange.upperBound
             default: 0
             }
+        let keyed: [Stroke] =
+            switch (contact, released) {
+            case (.key, let held?): [held]
+            case (.key(let key), nil): try AutomationError.catching { try KeyChord(key, modifiers).strokes(on: layout) }
+            case (.button, _), (.hover, _), (.wheel, _), (.text, _), (.modifiers, _): []
+            }
         let (travel, framed, least, cadence, strokes, spacing): (Double, [SIMD2<Double>], Int, Duration, [Stroke], Duration) =
             switch contact {
             case .button: (travelled, traced, max(walked.count, dragSteps), unhurried, [], .zero)
             case .hover: (travelled, traced, walked.count, unhurried, [], .zero)
-            case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.map(\.at), 1, unhurried, [], .zero)
-            case .key(let key): (0, [], 0, keyRepeat?.interval ?? .zero, try AutomationError.catching { try KeyChord(key, modifiers).strokes(on: layout) }, .zero)
+            case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), isPixelLift ? [] : path.map(\.at), 1, unhurried, [], .zero)
+            case .key: (0, [], 0, keyRepeat?.interval ?? .zero, keyed, .zero)
             case .text(let text): (0, [], 0, keyRepeat?.interval ?? .zero, Stroke.typing(text), timing.textStrokeSpacing)
             case .modifiers: (0, [], 0, unhurried, [], .zero)
             }
@@ -189,17 +267,10 @@ extension Input<ActionStep.Sample> {
             case _: throw .pastReplyDeadline(timing.replyLimit)
             }
         let flags = CGEventFlags(modifiers.map(\.key.flag))
-        let stylus = path.first?.usesPen == true
         let repeatable = strokes.last.map { stroke in Modifier.byCode[stroke.code] == nil && stroke.code != Key.Special.capsLock.codes.key } == true
         let repeating: [Duration] =
             (contact.key != nil && repeatable ? keyRepeat : nil).map { held in sequence(first: held.delay) { offset in offset + held.interval }.prefix { offset in offset <= hold } } ?? []
-        let (down, moved, up): (CGEventType, CGEventType, CGEventType) =
-            switch button {
-            case nil: (.mouseMoved, .mouseMoved, .mouseMoved)
-            case .left: (.leftMouseDown, .leftMouseDragged, .leftMouseUp)
-            case .right: (.rightMouseDown, .rightMouseDragged, .rightMouseUp)
-            case .some: (.otherMouseDown, .otherMouseDragged, .otherMouseUp)
-            }
+        let (down, moved, up) = button?.eventTypes ?? (.mouseMoved, .mouseMoved, .mouseMoved)
         let ends: [Int] = walked.indexed().map { index, distance in
             index + 1 + Int((Double(paced - walked.count) * (travel > 0 ? distance / travel : Double(index + 1) / Double(walked.count))).rounded())
         }
@@ -209,12 +280,12 @@ extension Input<ActionStep.Sample> {
                 stride(from: 1, through: bounds.1 - bounds.0, by: 1).map { move -> ActionStep.Sample in
                     let linear = Double(move) / Double(bounds.1 - bounds.0)
                     let share = button == nil ? linear : linear * linear * (3 - 2 * linear)
-                    return ActionStep.Sample(
-                        at: pair.0.at + (pair.1.at - pair.0.at) * share, pressure: pair.0.pressure.map { start in start + ((pair.1.pressure ?? start) - start) * share },
-                        tilt: pair.0.tilt.map { start in start + ((pair.1.tilt ?? start) - start) * share })
+                    let pressure = pair.0.pressure.flatMap { start in pair.1.pressure.map { end in start + (end - start) * share } }
+                    let tilt = pair.0.tilt.flatMap { start in pair.1.tilt.map { end in start + (end - start) * share } }
+                    return linear == 1 ? pair.1 : ActionStep.Sample(at: pair.0.at + (pair.1.at - pair.0.at) * share, pressure: pressure, tilt: tilt)
                 }
             }
-        let held: InputTimeline.Control? = button.map { button in .button(button, up: up) }
+        let held: InputTimeline.Control? = button.map(InputTimeline.Control.button)
         let generated: [InputTimeline.TimedEvent] =
             switch contact {
             case .button, .hover:
@@ -248,7 +319,7 @@ extension Input<ActionStep.Sample> {
                                     [(.mouseEventPressure, pressure), (.tabletEventPointPressure, pressure), (.tabletEventTiltX, sample.tilt?.x ?? 0), (.tabletEventTiltY, sample.tilt?.y ?? 0)]
                                 )
                             }
-                        let made = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: sample.at.x, y: sample.at.y), mouseButton: button ?? .left)
+                        let made = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: sample.at.x, y: sample.at.y), mouseButton: button?.cgMouseButton ?? .left)
                         return try InputTimeline.TimedEvent(at: offset, transition, posting: made?.stamped(flags: flags.union(.maskNonCoalesced), at: nil, integers: integers, doubles: doubles))
                     }
                 }.flatMap(\.self)
@@ -280,15 +351,14 @@ extension Input<ActionStep.Sample> {
                         let tapped: Set<ActionStep.Edge> = press.edges.contains(.down) ? Set(ActionStep.Edge.allCases) : []
                         let (posted, lifted, repeats): (Set<ActionStep.Edge>, Duration, [Duration]) =
                             order == strokes.indices.last ? (press.edges, max(pressed, press.start + hold), repeating) : (tapped, pressed, [])
-                        let marked = stroke.flags.union(flags)
+                        let implied = stroke.impliedModifiers(holding: flags)
+                        let marked = stroke.flags.union(flags).union(CGEventFlags(implied.map(\.flag)))
                         let struck: [InputTimeline.TimedEvent] = try posted.contains(.down) ? [keyboard(stroke.code, .down, at: pressed, flags: marked, source: source, text: stroke.text)] : []
                         let repeated: [InputTimeline.TimedEvent] = try (posted.contains(.down) ? repeats : []).map { offset throws(AutomationError) -> InputTimeline.TimedEvent in
                             try keyboard(stroke.code, .down, at: pressed + offset, flags: marked, source: source, text: stroke.text, repeating: true)
                         }
                         let raised: [InputTimeline.TimedEvent] = try posted.contains(.up) ? [keyboard(stroke.code, .up, at: lifted, flags: marked, source: source)] : []
-                        return try bracket(
-                            Modifier.allCases.filter { modifier in stroke.flags.contains(modifier.key.flag) && !modifiers.contains(modifier) }, holding: flags, around: struck + repeated + raised,
-                            edges: posted, source: source)
+                        return try bracket(implied, holding: flags, around: struck + repeated + raised, edges: posted, source: source)
                     }.flatMap(\.self)
                 }.flatMap(\.self)
             case .modifiers: []
@@ -303,23 +373,24 @@ extension Input<ActionStep.Sample> {
         }
         let entered = try proximity(.down, path.first?.at, .zero)
         let left = try proximity(.up, path.last?.at, generated.last?.offset ?? .zero)
-        let added = Modifier.allCases.filter { modifier in modifiers.contains(modifier) && !strokes.contains { $0.code == modifier.key.code } }
-        return try bracket(added, holding: [], around: entered + generated + left, edges: edges, source: source, releasingAfter: isStationaryHover ? lastStart + hold : .zero)
+        let added = Modifier.allCases.filter { modifier in modifiers.contains(modifier) && !strokes.contains { $0.code == modifier.key.code } }.map(\.key)
+        let events = try bracket(added, holding: [], around: entered + generated + left, edges: edges, source: source, releasingAfter: isStationaryHover ? lastStart + hold : .zero)
+        return (events, pacing.edge == .down ? strokes.last : nil)
     }
 
     private func bracket(
-        _ added: [Modifier], holding base: CGEventFlags, around inner: [InputTimeline.TimedEvent], edges: Set<ActionStep.Edge>, source: CGEventSource?, releasingAfter minimum: Duration = .zero
+        _ added: [(code: CGKeyCode, flag: CGEventFlags)], holding base: CGEventFlags, around inner: [InputTimeline.TimedEvent], edges: Set<ActionStep.Edge>, source: CGEventSource?, releasingAfter minimum: Duration = .zero
     ) throws(AutomationError) -> [InputTimeline.TimedEvent] {
-        let flags = added.reductions(base) { held, modifier in held.union(modifier.key.flag) }
+        let flags = added.reductions(base) { held, modifier in held.union(modifier.flag) }
         let pressed: [InputTimeline.TimedEvent] =
             try edges.contains(.down)
             ? zip(added, flags.dropFirst()).map { modifier, held throws(AutomationError) -> InputTimeline.TimedEvent in
-                try keyboard(modifier.key.code, .down, at: inner.first?.offset ?? .zero, flags: held, source: source)
+                try keyboard(modifier.code, .down, at: inner.first?.offset ?? .zero, flags: held, source: source)
             } : []
         let released: [InputTimeline.TimedEvent] =
             try edges.contains(.up)
             ? zip(added.reversed(), flags.dropLast().reversed()).map { modifier, held throws(AutomationError) -> InputTimeline.TimedEvent in
-                try keyboard(modifier.key.code, .up, at: max(minimum, inner.last?.offset ?? pacing.hold), flags: held, source: source)
+                try keyboard(modifier.code, .up, at: max(minimum, inner.last?.offset ?? pacing.hold), flags: held, source: source)
             } : []
         return pressed + inner + released
     }
@@ -328,17 +399,16 @@ extension Input<ActionStep.Sample> {
         _ code: CGKeyCode, _ edge: ActionStep.Edge, at offset: Duration, flags: CGEventFlags, source: CGEventSource?, text: Stroke.Text? = nil, repeating: Bool = false
     ) throws(AutomationError) -> InputTimeline.TimedEvent {
         let modifier: CGEventFlags? = Modifier.byCode[code]
-        let control: InputTimeline.Control = modifier.map { flag in .modifier(code, flag.rawValue) } ?? .key(code)
+        let control: InputTimeline.Control = modifier.map { _ in .modifier(code) } ?? .key(code)
         let transition: InputTimeline.Transition =
-            switch (edge, repeating) {
-            case (.down, false): .press(control)
-            case (.down, true): .update(control)
-            case (.up, _): .release(control)
+            switch edge {
+            case .down: repeating ? .update(control) : .press(control)
+            case .up: .release(control)
             }
         let made = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: edge == .down).map { (made: CGEvent) -> CGEvent in
-            let active = modifier.map { flag in edge == .down ? flags.union(flag) : flags.subtracting(flag) } ?? flags
+            let active = modifier.map { flag in edge == .down ? flags.union(flag) : flags.releasing(code) } ?? flags
             let event = made.stamped(
-                flags: ([CGEventType.keyDown, .keyUp].contains(made.type) ? made.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []).union(active), at: path.first?.at,
+                flags: ([CGEventType.keyDown, .keyUp].contains(made.type) ? made.flags.intersection(.fixed) : []).union(active), at: path.first?.at,
                 integers: repeating ? [(.keyboardEventAutorepeat, 1)] : [])
             switch (code, text) {
             case (Key.unmappedCode, .unicode(let unicode)):
@@ -355,16 +425,37 @@ extension Input<ActionStep.Sample> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SIMD2 where Scalar == Double {
-    var coordinates: String {
-        let format = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...17))
-        return "\(x.formatted(format)),\(y.formatted(format))"
+    var coordinates: String { "\(x.formatted(.roundTripping)),\(y.formatted(.roundTripping))" }
+}
+
+extension Stroke {
+    fileprivate func impliedModifiers(holding held: CGEventFlags) -> [(code: CGKeyCode, flag: CGEventFlags)] {
+        Modifier.allCases.flatMap { modifier -> [(code: CGKeyCode, flag: CGEventFlags)] in
+            let keys = [modifier.key, modifier.rightKey].compactMap(\.self)
+            let stated = keys.filter { key in !flags.isDisjoint(with: key.flag.subtracting(modifier.flag)) }
+            let isSatisfied = flags.isDisjoint(with: modifier.flag) || keys.contains { key in held.contains(key.flag) }
+            let chosen = !stated.isEmpty ? stated : isSatisfied ? [] : [modifier.key]
+            return chosen.filter { key in !held.contains(key.flag) && key.code != code }
+        }
+    }
+}
+
+extension CGEventFlags {
+    fileprivate static let fixed: Self = [.maskHelp, .maskSecondaryFn, .maskNumericPad]
+
+    fileprivate func releasing(_ code: CGKeyCode) -> Self {
+        let family = Modifier.allCases.first { modifier in modifier.key.code == code || modifier.rightKey?.code == code }
+        return family.map { modifier in
+            let remaining = subtracting((Modifier.byCode[code] ?? []).subtracting(modifier.flag))
+            return remaining.isDisjoint(with: modifier.sides) ? remaining.subtracting(modifier.flag) : remaining
+        } ?? self
     }
 }
 
 extension CGEvent {
     fileprivate func stamped(flags: CGEventFlags, at point: SIMD2<Double>?, as kind: CGEventType? = nil, integers: [(CGEventField, Int64)] = [], doubles: [(CGEventField, Double)] = []) -> CGEvent {
         self.flags = flags
-        _ = point.map { at in location = CGPoint(x: at.x, y: at.y) }
+        location = point.map { at in CGPoint(x: at.x, y: at.y) } ?? location
         type = kind ?? type
         integers.forEach { field, value in setIntegerValueField(field, value: value) }
         doubles.forEach { field, value in setDoubleValueField(field, value: value) }

@@ -23,19 +23,17 @@ struct LaunchdPlist: Decodable, Sendable {
         let seconds: Int64? = try read(LAUNCH_JOBKEY_EXITTIMEOUT)
         exitTimeout = seconds.flatMap { seconds in seconds > 0 ? .seconds(seconds) : nil }
     }
-}
-
-extension LaunchdPlist {
-    init(contentsOf url: URL) throws(HostingError) { self = try HostingError.catching(at: url) { try PropertyListDecoder().decode(Self.self, from: Data(contentsOf: url)) } }
 
     func resolveExecutable(in bundle: URL, isExecutable: (FilePath) -> Bool = { candidate in unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 } }) -> FilePath? {
-        let stated = (bundleProgram ?? program ?? programArguments?.first).map { FilePath($0) }.flatMap { path in path.isEmpty ? nil : path }
-        return switch (bundleProgram, program, stated) {
-        case (.some, _, let path?) where path.isRelative:
-            { root in root.lexicallyResolving(path).flatMap { candidate in candidate == root ? nil : candidate } }(FilePath(bundle.path(percentEncoded: false)).lexicallyNormalized())
-        case (nil, _, let path?) where path.isAbsolute: path
-        case (nil, nil, let path?): _PATH_STDPATH.split(separator: ":").lazy.map { directory in FilePath(String(directory)).appending(path.components) }.first(where: isExecutable)
-        case (.some, _, _), (nil, .some, _), (nil, nil, nil): nil
+        let stated = bundleProgram ?? program ?? programArguments?.first
+        let path = stated.flatMap { $0.isEmpty || $0.utf8.contains(0) ? nil : FilePath($0) }
+        switch (path, bundleProgram, program) {
+        case (let path?, .some, _) where path.isRelative:
+            let root = FilePath(bundle.path(percentEncoded: false)).lexicallyNormalized()
+            return root.lexicallyResolving(path).flatMap { $0 == root ? nil : $0 }
+        case (let path?, nil, _) where path.isAbsolute: return path
+        case (let path?, nil, nil): return _PATH_STDPATH.split(separator: ":").lazy.map { FilePath(String($0)).appending(path.components) }.first(where: isExecutable)
+        default: return nil
         }
     }
 }

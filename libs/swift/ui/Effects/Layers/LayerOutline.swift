@@ -10,6 +10,7 @@ internal import MemberwiseInit
 public import Rendering
 public import SwiftUI
 public import Vector
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,16 +59,15 @@ public import Vector
 
     fileprivate func regions(in frame: EffectFrame) -> [effect_layer_region] {
         let size = frame.bounds.size
-        let kept = min(max(count, 0), Int(effect_layer_most_regions))
-        let part = { (value: Double) in value - value.rounded(.down) }
+        let kept = max(count, 0)
         return (0..<kept).map { index in
-            let lived = life > 0 ? frame.context.time / life + part(Double(index) * 0.618_033_988_7) : 0.5
+            let lived = life > 0 ? frame.context.time / life + simd_fract(Double(index) * 0.618_033_988_7) : 0.5
             let place = Double(index) + Double(kept) * lived.rounded(.down) + Double(seed % 4096) * 97
-            let age = part(lived)
+            let age = simd_fract(lived)
             let shown = life > 0 ? min(1, 4 * age, 10 * (1 - age)) : 1
-            let share = pow(part(place * 0.414_213_562_4), max(gathering, 0))
+            let share = pow(simd_fract(place * 0.414_213_562_4), max(gathering, 0))
             let radius = shown * (Double(radii.lowerBound) + Double(radii.upperBound - radii.lowerBound) * share)
-            let center = CGPoint(x: part(0.5 + place * 0.754_877_666_2) * size.width, y: part(0.5 + place * 0.569_840_291) * size.height)
+            let center = CGPoint(x: simd_fract(0.5 + place * 0.754_877_666_2) * size.width, y: simd_fract(0.5 + place * 0.569_840_291) * size.height)
             return .ring(center: center, radii: 0...CGFloat(max(radius, 0)))
         }
     }
@@ -82,7 +82,8 @@ public import Vector
     case window(columns: Int = 2, rows: Int = 2, bar: EffectLength = 4, wall: EffectLength = .share(1), inset: EffectLength = 0)
     case path(PathOutline)
 
-    public static func glyph(_ glyph: Int, in atlas: GlyphAtlas, frame: CGRect, growth: EffectLength = 0) -> Self {
+    public static func glyph(_ glyph: Int, in atlas: GlyphAtlas, frame: CGRect, growth: EffectLength = 0) throws(RenderingError) -> Self {
+        try RenderingError.require(atlas.frames.indices.contains(glyph), .parameters)
         let (tile, sheet) = (atlas.tile, atlas.texture)
         let size = CGSize(width: CGFloat(tile.x) / CGFloat(sheet.width), height: CGFloat(tile.y) / CGFloat(sheet.height))
         let part = CGRect(origin: CGPoint(x: CGFloat(glyph % atlas.columns) * size.width, y: CGFloat(glyph / atlas.columns) * size.height), size: size)
@@ -93,6 +94,15 @@ public import Vector
         switch self {
         case .rounded(_, _, _, let part): part == nil
         case .region, .drops, .beads, .window, .path, .traced: false
+        }
+    }
+
+    fileprivate var count: Int {
+        switch self {
+        case .region, .rounded, .traced, .path: 1
+        case .drops(let drops): drops.count
+        case .beads(let beads): beads.count
+        case .window(let columns, let rows, _, _, _): Int(effect_layer_window_bars(UInt8(clamping: columns), UInt8(clamping: rows)))
         }
     }
 
@@ -148,6 +158,10 @@ public import Vector
         .figures([.path(PathOutline(path, drawnIn: size, growth: growth))], flow: flow)
     }
 
+    public static func glyph(_ glyph: Int, in atlas: GlyphAtlas, frame: CGRect, growth: EffectLength = 0) throws(RenderingError) -> Self {
+        .figures([try .glyph(glyph, in: atlas, frame: frame, growth: growth)], picture: .texture(atlas.texture))
+    }
+
     public static func shape(_ picture: FieldPicture, range: CGFloat) -> Self { .figures([range > 0 ? .traced(.level, range: .points(range)) : .traced()], picture: picture) }
 
     private var stated: (source: effect_layer_outline_source, figures: [LayerFigure], flow: EffectLength, drawing: FieldPicture?) {
@@ -167,8 +181,12 @@ public import Vector
     func drawn(by picture: FieldPicture) -> Self { stated.source == .regions ? .figures(stated.figures, flow: stated.flow, picture: picture) : self }
 
     func edge(in frame: EffectFrame) -> LayerEdge {
-        var edge = stated.figures.map { figure in figure.edge(in: frame) }.joined(source: stated.source)
-        (edge.regions, edge.flow, edge.picture) = (Array(edge.regions.prefix(Int(effect_layer_most_regions))), frame.points(stated.flow), stated.drawing)
+        func crowded(_ regions: Int) -> RenderingError.Refusal? { .count(regions, within: 0...Int(effect_layer_most_regions), at: "outline.figures", of: "regions") }
+        let asked = crowded(Int(clamping: stated.figures.reduce(Int128.zero) { total, figure in total + Int128(figure.count) }))
+        let drawn = (asked == nil ? stated.figures : []).map { figure in figure.edge(in: frame) }.joined(source: stated.source)
+        let excess = asked ?? crowded(drawn.regions.count) ?? .count(drawn.sides.count, within: 0...Int(effect_layer_most_sides), at: "outline.figures", of: "sides")
+        var edge = excess == nil ? drawn : LayerEdge(source: stated.source)
+        (edge.flow, edge.picture, edge.refusal) = (frame.points(stated.flow), stated.drawing, edge.refusal ?? excess.map(RenderingError.refused))
         return edge
     }
 }
@@ -179,6 +197,7 @@ struct LayerEdge: Sendable {
     var sides: [effect_layer_side] = []
     var flow: Double = 0
     var picture: FieldPicture? = nil
+    var refusal: RenderingError? = nil
 
     var shape: effect_layer_shape { effect_layer_shape(source: source, flow: Float(flow), regions: UInt32(regions.count)) }
 
@@ -232,7 +251,7 @@ extension Collection<LayerEdge> {
     func joined(source: effect_layer_outline_source) -> LayerEdge {
         let firsts = reductions(0) { count, edge in count + edge.sides.count }
         let regions = zip(self, firsts).flatMap { edge, first in edge.regions.map { region in region.with { region in region.first_side += UInt32(first) } } }
-        return LayerEdge(source: source, regions: regions, sides: flatMap(\.sides))
+        return LayerEdge(source: source, regions: regions, sides: flatMap(\.sides), refusal: lazy.compactMap(\.refusal).first)
     }
 }
 

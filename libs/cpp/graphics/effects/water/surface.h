@@ -123,7 +123,7 @@ typedef struct SUBJECT(light) effect_water_scene {
 #ifdef __METAL_VERSION__
     constant shading_light* lamps;
 #else
-    const shading_light* _Nullable lamps MEANING("Sun, moon and lamps");
+    const shading_light* _Nullable lamps MEANING("Sun, moon and lamps. Their pictures, profiles and masks are bound by resource ID and address, and none has a spectrum");
 #endif
     uint32_t lamp_count COUNTS("lamps");
     float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the still water");

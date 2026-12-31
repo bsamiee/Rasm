@@ -3,6 +3,7 @@
 #include <cavc/polyline.hpp>
 #include <cavc/polylinecombine.hpp>
 #include <cavc/staticspatialindex.hpp>
+#include <cavc/vector2.hpp>
 #include <glaze/core/meta.hpp>
 
 #include <algorithm>
@@ -32,6 +33,7 @@
 #include "catalog.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "design.h"
@@ -41,6 +43,7 @@
 #include "graphics/materials/layouts/bonds.h"
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/layouts/units.h"
+#include "graphics/materials/layouts/zones.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.h"
@@ -696,8 +699,7 @@ auto extent_of(const Set_units& found, const material_set_unit& unit, std::size_
 
 auto layout_record(const material_design& design, std::span<const material_node> given, std::uint32_t object, std::size_t node, const Library& library) -> std::expected<Layout_record, Failure> {
     const auto& graph = design.graph;
-    const auto fields = field_nodes(graph.fields);
-    const auto laid = [&](const Node& held, std::size_t surface, const Followed_stage& followed) -> std::expected<std::optional<Layout_record>, Failure> {
+    const auto laid = [&](std::span<const field_node> fields, const Node& held, std::size_t surface, const Followed_stage& followed) -> std::expected<std::optional<Layout_record>, Failure> {
         const auto kernels = [](const Part& part) static { return part.definition->name + "_units"; };
         const auto& stage = held.stage();
         return settled(fields, followed.settled, held.made).transform([&](const Record_bytes& made) {
@@ -733,25 +735,27 @@ auto layout_record(const material_design& design, std::span<const material_node>
         });
     };
     const auto searched = [&](const Built& built) {
-        return plan_fields(fields, graph.nodes)
-            .transform_error([&](const field_lowered& answer) { return field_failure(graph.fields, answer); })
+        const auto fields = field_nodes(built.fields);
+        return plan_fields(fields, built.nodes)
+            .transform_error([&](const field_lowered& answer) { return field_failure(built.fields, answer); })
             .and_then([&](const Field_plan& plan) {
                 const auto first = [&](std::optional<Layout_record> held, Shown_stage stage) -> std::expected<std::optional<Layout_record>, Failure> {
                     const auto earlier = [&] {
                         const auto index = stage.surface - 1U;
-                        return laid(built.nodes[index], stage.surface, plan.stages[index]).and_then([&](std::optional<Layout_record> found) -> std::expected<std::optional<Layout_record>, Failure> {
-                            const auto fired = [&] {
-                                const auto& kiln = built.nodes[stage.kiln - 1U];
-                                const auto& definition = kiln.stage();
-                                return settled(fields, plan.stages[stage.kiln - 1U].settled, kiln.made).transform([&](Record_bytes made) {
-                                    found->firing = Firing{.stage = &definition, .made = std::move(made)};
-                                    return std::move(found);
-                                });
-                            };
-                            return found && found->divided() && stage.kiln != 0U && found->stage->name != glz::name_v<material_fired_clay>
-                                       ? fired()
-                                       : std::expected<std::optional<Layout_record>, Failure>{found ? std::move(found) : std::move(held)};
-                        });
+                        return laid(fields, built.nodes[index], stage.surface, plan.stages[index])
+                            .and_then([&](std::optional<Layout_record> found) -> std::expected<std::optional<Layout_record>, Failure> {
+                                const auto fired = [&] {
+                                    const auto& kiln = built.nodes[stage.kiln - 1U];
+                                    const auto& definition = kiln.stage();
+                                    return settled(fields, plan.stages[stage.kiln - 1U].settled, kiln.made).transform([&](Record_bytes made) {
+                                        found->firing = Firing{.stage = &definition, .made = std::move(made)};
+                                        return std::move(found);
+                                    });
+                                };
+                                return found && found->divided() && stage.kiln != 0U && found->stage->name != glz::name_v<material_fired_clay>
+                                           ? fired()
+                                           : std::expected<std::optional<Layout_record>, Failure>{found ? std::move(found) : std::move(held)};
+                            });
                     };
                     return (held ? held->divided() : node != 0U && stage.surface != node) ? std::expected<std::optional<Layout_record>, Failure>{std::move(held)} : earlier();
                 };
@@ -835,30 +839,35 @@ auto searches(std::span<const material_unit_region> faces, const material_unit_m
         const auto beyond = [&](std::size_t axis) { return loose ? largest[axis] : 0.0F; };
         const auto first = [&](std::size_t axis) { return std::max(low[axis] - beyond(axis), from[axis] - std::max(square[axis], beyond(axis))); };
         const auto length = [&](std::size_t axis) { return std::max(0.0F, std::min(high[axis] + beyond(axis), to[axis] + std::max(square[axis], beyond(axis))) - first(axis)); };
-        const auto count = [&](std::size_t axis) { return static_cast<std::uint32_t>(length(axis) > 0.0F ? std::max(1.0F, std::ceil(length(axis) / square[axis])) : 0.0F); };
-        std::array<float, 3U> corner{};
-        corner[across] = first(across);
-        corner[up] = first(up);
-        corner[depth] = facing[depth] < 0.0F ? low[depth] : high[depth] - inward;
-        const auto columns = count(across);
-        const auto rows = count(up);
-        return std::equal_to{}(facing[depth], 0.0F)          ? failure(Cause::invalid, std::format("region {} faces no way", index))
-               : !std::isfinite(length(across) * length(up)) ? failure(Cause::invalid, std::format("region {} and the layout run on without end. Give one of them edges", index))
-               : !(square[across] > 0.0F) || !(square[up] > 0.0F)
-                   ? failure(Cause::invalid, "the units of the layout have no size")
-                   : std::expected<Unit_search, Failure>{Unit_search{
-                         .window =
-                             {.low = std::bit_cast<packed_float3>(corner),
-                                 .cell = {length(across) / static_cast<float>(std::max(columns, 1U)), length(up) / static_cast<float>(std::max(rows, 1U))},
-                                 .across = static_cast<std::uint32_t>(across),
-                                 .up = static_cast<std::uint32_t>(up),
-                                 .region = static_cast<std::uint32_t>(index),
-                                 .unit_capacity = 0U,
-                                 .corner_capacity = 0U,
-                                 .state = state},
-                         .columns = columns,
-                         .rows = rows,
-                     }};
+        const auto cells = [&](std::size_t axis) { return length(axis) > 0.0F ? std::max(1.0, std::ceil(double{length(axis)} / double{square[axis]})) : 0.0; };
+        const auto stated = [&] {
+            const auto columns = static_cast<std::uint32_t>(cells(across));
+            const auto rows = static_cast<std::uint32_t>(cells(up));
+            std::array<float, 3U> corner{};
+            corner[across] = first(across);
+            corner[up] = first(up);
+            corner[depth] = facing[depth] < 0.0F ? low[depth] : high[depth] - inward;
+            return Unit_search{
+                .window =
+                    {.low = std::bit_cast<packed_float3>(corner),
+                        .cell = {length(across) / static_cast<float>(std::max(columns, 1U)), length(up) / static_cast<float>(std::max(rows, 1U))},
+                        .across = static_cast<std::uint32_t>(across),
+                        .up = static_cast<std::uint32_t>(up),
+                        .region = static_cast<std::uint32_t>(index),
+                        .unit_capacity = 0U,
+                        .corner_capacity = 0U,
+                        .state = state},
+                .columns = columns,
+                .rows = rows,
+            };
+        };
+        const auto sized = [&](std::size_t axis) { return std::isfinite(square[axis]) && square[axis] > 0.0F; };
+        return std::equal_to{}(facing[depth], 0.0F)                           ? failure(Cause::invalid, std::format("region {} faces no way", index))
+               : !std::isfinite(length(across)) || !std::isfinite(length(up)) ? failure(Cause::invalid, std::format("region {} and the layout run on without end. Give one of them edges", index))
+               : !sized(across) || !sized(up)                                 ? failure(Cause::invalid, "the units of the layout have no size")
+               : std::max(cells(across), cells(up)) > double{std::numeric_limits<std::int32_t>::max()}
+                   ? failure(Cause::invalid, std::format("region {} spans more units along one side than a list numbers", index))
+                   : std::expected<Unit_search, Failure>{stated()};
     };
     return unlisted.empty() ? traverse(std::views::indices(faces.size()), searched) : failure(Cause::unsupported, std::string{unlisted});
 }
@@ -868,7 +877,7 @@ auto expected_units(std::span<const Unit_search> searches) -> material_unit_tota
     constexpr auto corners = 4U;
     const auto squares = [](const Unit_search& search) static { return (std::uint64_t{search.columns} + 2U) * (std::uint64_t{search.rows} + 2U); };
     const auto units = static_cast<std::uint32_t>(std::min(most, std::ranges::fold_left(searches | std::views::transform(squares), std::uint64_t{}, std::plus{})));
-    return {.units = units, .corners = corners * units, .placed = 0U};
+    return {.units = units, .corners = corners * units};
 }
 
 // --- [RESULTS]
@@ -890,7 +899,7 @@ auto arranged(std::span<const material_set_unit> units, std::span<const material
     return made;
 }
 
-auto cut_out(const Layout_record& record, const Set_units& whole, std::span<const material_unit_region> faces, const material_unit_measure& measure) -> Set_units {
+auto cut_out(const Layout_record& record, const Set_units& whole, std::span<const material_unit_region> faces, const material_unit_measure& measure) -> std::expected<Set_units, Failure> {
     const auto box = std::array{measure.low.x, measure.low.y, measure.high.x, measure.high.y};
     const auto straight = [&] {
         const auto corner = [](float x, float y) static { return material_set_corner{.place = {x, y}, .bulge = 0.0F, .ring = 0U, .sawn = 0U, .joint = 0U}; };
@@ -903,7 +912,7 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
     const auto corners_in = [&](const material_set_unit& unit) { return std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count); };
     const auto zones = zone_lines(whole);
     const auto orders = zones | std::views::transform([](const Zone_line& held) static { return std::pair{held.zone, held.order}; }) | std::ranges::to<std::map>();
-    const auto cut = [&](Set_units made, const material_set_unit& unit) {
+    const auto cut = [&](Set_units made, const material_set_unit& unit) -> std::expected<Set_units, Failure> {
         const auto& face = faces[unit.region];
         const auto corners = corners_in(unit);
         const bool front = std::abs(face.facing.z) > 0.0F;
@@ -924,18 +933,24 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
             const auto y = std::clamp(double{unit.middle.y}, extents.yMin, std::max(extents.yMin, extents.yMax - inward));
             return !front || (x >= double{face.low.x} && x < double{face.high.x} && y >= double{face.low.y} && y < double{face.high.y});
         };
-        return std::ranges::fold_left(std::views::enumerate(shapes | std::views::filter(held)), std::move(made), [&](Set_units next, auto&& entry) {
+        return data::outcomes::fold(std::views::enumerate(shapes | std::views::filter(held)), std::move(made), [&](Set_units next, auto&& entry) {
             auto& [piece, shape] = entry;
-            auto row = unit;
-            row.first_corner = static_cast<std::uint32_t>(next.corners.size());
-            row.piece = static_cast<std::uint32_t>(piece);
-            append_corners(next.corners, shape, molded, own);
-            row.corner_count = static_cast<std::uint32_t>(next.corners.size()) - row.first_corner;
-            next.units.push_back(row);
-            return next;
+            const auto first = next.corners.size();
+            const auto end = std::ranges::fold_left(shape.holes | std::views::transform(&cavc::Polyline<double>::size), first + shape.outline.size(), std::plus{});
+            const bool numbers = std::in_range<std::uint32_t>(end) && std::in_range<decltype(material_set_corner::ring)>(shape.holes.size());
+            const auto add = [&] {
+                auto row = unit;
+                row.first_corner = static_cast<std::uint32_t>(first);
+                row.corner_count = static_cast<std::uint32_t>(end - first);
+                row.piece = static_cast<std::uint32_t>(piece);
+                append_corners(next.corners, shape, molded, own);
+                next.units.push_back(row);
+                return std::move(next);
+            };
+            return data::outcomes::require(numbers, [] static { return failure(Cause::unsupported, "the cuts of the layout leave more corners or holes than a list numbers"); }).transform(add);
         });
     };
-    return std::ranges::fold_left(whole.units | std::views::filter(std::not_fn(is_line)), Set_units{.zones = zones_of(whole)}, cut);
+    return data::outcomes::fold(whole.units | std::views::filter(std::not_fn(is_line)), Set_units{.zones = zones_of(whole)}, cut);
 }
 
 // --- [JOINTS]
@@ -1371,7 +1386,10 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
             };
         };
         const auto placed = [&] { return placed_units(layout, found, units, corners, seats).transform(lists); };
-        return !fits ? std::expected<Unit_lists, material_unit_totals>{std::unexpected{found}} : laid && found.units > 0U ? placed() : lists(std::nullopt);
+        return found.failure != 0U        ? failure(Cause::unsupported, "the layout has more units, corners or copies of one zone than a list numbers")
+               : !fits                    ? std::expected<Unit_lists, material_unit_totals>{std::unexpected{found}}
+               : laid && found.units > 0U ? placed()
+                                          : lists(std::nullopt);
     });
 }
 
@@ -1392,12 +1410,12 @@ auto set_out(const Layout_record& record, const material_unit_request& request, 
                                 });
                             });
                         })
+                        .and_then([&](Unit_lists cut) {
+                            const auto trim = [&](Set_units& units) { return cut_out(record, units, regions, measure).transform([&](Set_units made) { units = std::move(made); }); };
+                            const auto trimmed = [&] { return trim(cut.nominal).and_then([&] { return data::outcomes::each(cut.placed, trim); }); };
+                            return (measure.listing == material_unit_listing_loose ? trimmed() : std::expected<void, Failure>{}).transform([&] { return std::move(cut); });
+                        })
                         .transform([&](Unit_lists cut) {
-                            const auto trim = [&](Set_units& units) {
-                                units = measure.listing == material_unit_listing_loose ? cut_out(record, units, regions, measure) : Set_units{std::move(units)};
-                            };
-                            trim(cut.nominal);
-                            std::ranges::for_each(cut.placed, trim);
                             auto& faces_cut = cut.placed ? *cut.placed : cut.nominal;
                             faces_cut.repeat = measure.repeat;
                             const bool once = request.region_count == 0U && record.edges.empty();

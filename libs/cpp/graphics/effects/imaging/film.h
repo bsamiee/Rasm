@@ -65,7 +65,7 @@ struct Film_run {
                    __attribute__((always_inline)) { return strength * marked.worn(point, asked); };
     }
 
-    auto scaled(const imaging_film_frame frame) const -> imaging_film_frame { return with<&imaging_film_frame::pixel>(frame, frame.pixel * at.pixel); }
+    auto scaled(const imaging_film_frame frame) const -> imaging_film_frame { return with<&imaging_film_frame::pixel>(frame, frame.pixel * at.pixel()); }
 
     auto fogged(const float4 light, const float2 place) const -> float4 {
         const auto lit = [&](const uint index, const float4 held) {
@@ -117,8 +117,8 @@ template <typename Layer, typename Read, typename Element>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_worn_film& record, const Layer_site<Layer> at, const Effect_mask<Read> mask, const Element elements) -> float4 {
     const Site site = at;
     const imaging_film_frame frame = Film_run{record, site}.scaled(record.gate.marking.frame);
-    const float2 corner = float2(record.corner) / site.pixel;
-    const auto position = [&](const float2 texel) { return site.bounds.xy + site.pixel * (texel - corner); };
+    const float2 corner = float2(record.corner) / site.pitch;
+    const auto position = [&](const float2 texel) { return site.bounds.xy + site.pitch * (texel - corner); };
     const auto strip = [&](const auto& light, const float2 place, const float blur) {
         const float2 scene = position(frame.picture(rotation(frame.gauge.travel) * frame.point(place)).texel);
         const float share = mask(scene);

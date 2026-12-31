@@ -37,7 +37,8 @@ const inspectionRoot = (target: ApplicationInterface, address: InspectParameters
     return Match.value(address).pipe(
         Match.when(Predicate.isUndefined, () => Effect.succeed(cases.application.make({}))),
         Match.when(Predicate.isString, pathRoot),
-        Match.orElse((ref) => Effect.succeed(Predicate.isNumber(ref) || !('_tag' in ref) ? cases.element.make({ ref }) : ref)),
+        Match.when(Predicate.isNumber, (number) => Effect.map(target.element(number), (ref) => cases.element.make({ ref }))),
+        Match.orElse((ref) => Effect.succeed('_tag' in ref ? ref : cases.element.make({ ref }))),
     );
 };
 
@@ -48,7 +49,6 @@ const showInspection = Effect.fnUntraced(function* ({ xml, ...capture }: typeof 
 });
 
 const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface, { in: address, at, space, query, parameterized, inspection }: InspectParameters) {
-    const client = yield* AutomationClient;
     const { cases, guards } = InterfaceQuery.fields.root.schema;
     const selected = yield* at === undefined ? inspectionRoot(target, address) : Effect.succeed(cases.point.make({ at }));
     const position = Option.fromUndefinedOr(parameterized).pipe(Option.filter((read) => 'at' in read));
@@ -64,8 +64,11 @@ const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface,
         return { root, attribute };
     });
     const { root, attribute } = guards.point(selected) || Option.isSome(position) ? yield* locate : { root: selected, attribute: parameterized };
-    const projection = query ?? (attribute === undefined ? { inspection: inspection ?? {} } : { parameterized: attribute });
-    const answer = yield* client.query({ instance: target.watched.instance, query: { root, ...projection } });
+    const candidates = query?.candidates;
+    const search = candidates?._tag === 'search' && Predicate.isNumber(candidates.start) ? { candidates: { ...candidates, start: yield* target.element(candidates.start) } } : {};
+    const read = attribute === undefined ? { inspection: inspection ?? {} } : { parameterized: attribute };
+    const projection = query === undefined ? read : { ...query, ...search };
+    const answer = yield* target.request((client) => client.query({ instance: target.watched.instance, query: { root, ...projection } }));
     const location = { ...Struct.pick(answer, ['visited', 'limits']), ...(root._tag === 'point' && Struct.omit(root, ['_tag'])) };
     return yield* Match.value(projection).pipe(
         Match.when(Predicate.hasProperty('inspection'), () => (answer.inspection === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'inspection') : Effect.map(showInspection(answer.inspection), (capture) => ({ inspection: { ...capture, ...location } })))),
@@ -96,12 +99,17 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
                 ),
             ),
         );
+    const displaced = client.connections.pipe(
+        Stream.mapEffect(() => target.ensureAttached),
+        Stream.runDrain,
+        Effect.andThen(Effect.never),
+    );
     const change = yield* Effect.gen(function* () {
         const empty = { event: Option.none<InstanceEvent>(), changed: false };
         const [wakes, pending] = yield* Effect.all([Queue.dropping<void>(1), Ref.make(empty)]);
         yield* Stream.merge(
-            client.events.pipe(
-                Stream.filter((event) => event.instance === instance && event.change._tag !== 'started'),
+            target.events.pipe(
+                Stream.filter((event) => event.change._tag !== 'started'),
                 Stream.map(Option.some),
             ),
             client.follow(instance).pipe(
@@ -122,7 +130,7 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
             }),
         );
         return yield* Stream.concat(Stream.succeed(Option.none()), changes).pipe(Stream.filterMapEffect(attempt), Stream.runHead);
-    }).pipe(Effect.scoped, Effect.timeoutOption(bound));
+    }).pipe(Effect.scoped, Effect.raceFirst(displaced), Effect.timeoutOption(bound));
     return yield* Option.match(Option.flatten(change), {
         onSome: Effect.succeed,
         onNone: () =>
@@ -136,7 +144,8 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
 // --- [SCOPES]
 
 const isClosedOpener = (read: InterfaceOutline, node: Node) => node.live && node.element._tag === 'control' && node.element.opens !== undefined && !read.isOpen(node.element.opens);
-const readSubject = Effect.fnUntraced(function* (target: ApplicationInterface, { in: container, from = 0, wait }: TreeParameters) {
+const readSubject = Effect.fnUntraced(function* (target: ApplicationInterface, { in: given, from = 0, wait }: TreeParameters) {
+    const container = Predicate.isNumber(given) ? yield* target.element(given) : given;
     const before = yield* target.current();
     const { rows } = yield* AutomationTools.Limits;
     const page = { from, count: rows };

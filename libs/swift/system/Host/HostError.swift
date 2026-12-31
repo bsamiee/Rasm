@@ -1,4 +1,6 @@
 public import CasePaths
+public import Concurrency
+public import CoreAudio
 public import CoreFoundation
 internal import Darwin
 public import Encoding
@@ -8,34 +10,27 @@ public import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @CaseDescription public enum HostQuery: Hashable, Sendable {
+    case audioDevices
     case audioOutput
     case audioProcesses
+    case audioProperty(uid: String, objectID: UInt32, address: AudioObjectPropertyAddress)
+    case audioRoute(AudioDevice.Route)
     case batteryPower
-    case sysctl(String)
-    case loadAdvisory
-    case loadAverage
-    case processorLoad
-    case vmStatistics
+    case bluetooth
+    case bluetoothDevice(String)
     case hostUUID
-    case powerSources
-    case powerSourceList
-    case powerSourceDescription
-    case powerSourceField(String)
-    case timeRemaining
-    case providingSource
-    case assertion(String)
-    case assertionsStatus
-    case assertionsByProcess
-    case powerManagement
-    case sleepSystem
-    case systemPowerRegistration
-    case allowPowerChange
-    case cancelPowerChange
     case notification(String)
+    case powerManagement
+    case powerSource(String)
+    case powerSources
     case process(pid_t)
+    case registry(String)
+    case sleepAssertion(String)
+    case sysctl(String)
+    case systemLoad
 }
 
-@CasePathable @DomainError public enum HostError: Hashable {
+@CasePathable @DomainError public enum HostError: AggregateError, CancellableError, Hashable {
     case absent(HostQuery)
     case audio(HostQuery, AudioStatus)
     case unsupported(HostQuery)
@@ -48,37 +43,26 @@ public import System
     case notify(HostQuery, NotifyStatus)
     case readBack(HostQuery, UInt64)
     case reserved(HostQuery, uid_t)
+    case superseded(HostQuery)
+    case timedOut(HostQuery)
+    case cancelled
+    indirect case bluetoothLink(address: String, requested: Bool, status: MachStatus, readBack: Result<BluetoothDevice, HostError>)
+    indirect case partialAudio(uid: String, applied: [AudioDevice.Change], cause: HostError)
+    indirect case unconfirmedAudio(property: HostQuery, attempted: AudioDevice.Change, readBack: Result<AudioDevice.Change, HostError>, cause: HostError)
+    case aggregate([HostError])
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HostQuery {
-    func require<Value>(_ answer: Value?) throws(HostError) -> Value {
-        switch answer {
-        case let value?: value
-        case nil: throw .absent(self)
-        }
-    }
+    func require<Value>(_ answer: Value?) throws(HostError) -> Value { try HostError.require(answer, or: .absent(self)) }
 
     func decode<Value>(_ answer: Any?) throws(HostError) -> Value {
         let answer = try require(answer)
-        return switch answer as? Value {
-        case let value?: value
-        case nil: throw .mistyped(self, CFGetTypeID(answer as CFTypeRef))
-        }
+        return try HostError.require(answer as? Value, or: .mistyped(self, CFGetTypeID(answer as CFTypeRef)))
     }
 
-    func check(_ status: kern_return_t) throws(HostError) {
-        switch status {
-        case KERN_SUCCESS: ()
-        case let failure: throw .mach(self, MachStatus(failure))
-        }
-    }
+    func check(_ status: kern_return_t) throws(HostError) { try HostError.require(status == KERN_SUCCESS, .mach(self, MachStatus(status))) }
 
-    func check(size: Int, expected: Int) throws(HostError) {
-        switch size {
-        case expected: ()
-        case let read: throw .size(self, expected: expected, read: read)
-        }
-    }
+    func check(size: Int, expected: Int) throws(HostError) { try HostError.require(size == expected, .size(self, expected: expected, read: size)) }
 }

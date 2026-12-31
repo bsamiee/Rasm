@@ -29,7 +29,7 @@
 
 #include "buffer.hxx"
 #include "data/outcomes/overloaded.hxx"
-#include "graphics/imaging/pixel_format.h"
+#include "graphics/shading/pixel_format.h"
 
 namespace test::metal {
 

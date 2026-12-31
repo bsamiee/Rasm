@@ -1,4 +1,4 @@
-internal import Color
+public import Color
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
@@ -6,7 +6,6 @@ internal import ImagingLayout
 internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +14,7 @@ public struct ImagePalette: Equatable, Sendable {
         public let linearRGB: SIMD3<Float>
         public let weight: Float
 
-        fileprivate var color: PerceptualColor { PerceptualColor(gamut: .sRGB, linear: SIMD3(linearRGB)) }
+        public var color: PerceptualColor { PerceptualColor(gamut: .sRGB, linear: SIMD3(linearRGB)) }
 
         public var relativeLuminance: Double { color.luminance }
 
@@ -71,7 +70,7 @@ public struct ImagePalette: Equatable, Sendable {
             pixels.coverage = 1
             let palette = imaging_palette(count: UInt32(clamping: count), turns: sampling.turns, perceived: sampling.isPerceptual ? 1 : 0, gamut: shading_color_gamut(.sRGB)).held
             let found = try await PictureMeasurement(rows: [pixels], palette: palette).answers(of: picture.texture, using: renderer).palette
-            let swatches = found.map { color, share, _ in Swatch(linearRGB: simd_clamp(color, .zero, .one), weight: share) }
+            let swatches = found.map { color, share, _ in Swatch(linearRGB: color, weight: share) }
             return Self(swatches.sorted { left, right in left.dominance > right.dominance }, minimumDeltaE: sampling.minimumDeltaE)
         case let bounds where bounds.isEmpty: return nil
         default: throw .unmet(.region)

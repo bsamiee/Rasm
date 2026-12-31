@@ -1,0 +1,13 @@
+language: swift
+severity: error
+utils:
+    mapped:
+        any:
+            - { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: suffix, has: { field: suffix, regex: '^(flatMap|map)$' } } } }
+            - { kind: 'await_expression, try_expression, unsafe_expression', has: { field: expr, matches: mapped } }
+            - { kind: nil_coalescing_expression, has: { field: value, matches: mapped } }
+rule:
+    any:
+        - all: [{ kind: assignment }, { has: { field: target, regex: '^_$' } }, { has: { field: result, matches: mapped } }]
+        - all: [{ kind: property_declaration }, { has: { field: name, has: { kind: wildcard_pattern } } }, { has: { field: value, matches: mapped } }]
+message: 'This closure runs for its effect, as nobody reads the value it builds. Call the member on the optional (`value?.close()`), visit a sequence with `forEach`, or return the work from the operation that decides it'

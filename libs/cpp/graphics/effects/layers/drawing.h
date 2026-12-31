@@ -36,8 +36,8 @@ enum { effect_layer_group_corners = 10, effect_layer_most_pictures = 62 };
 // --- [GROUPS]
 
 typedef struct effect_layer_canvas {
-    packed_float2 size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across and down the target");
-    float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across one of its pixels");
+    packed_float2 size PARAMETER(parameter_unit_drawing, 0x1p-126F, __FLT_MAX__, "Points across and down the target");
+    packed_float2 texel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across and down one of its pixels");
     shading_color_encoding encoding MEANING("Form of its colors");
 } effect_layer_canvas;
 
@@ -50,11 +50,12 @@ typedef struct effect_layer_group {
     uint32_t colors MEANING("Bytes from the first body to the first of this group's premultiplied half4 colors, 0 for none");
     shading_texture_wrap across MEANING("What its body shows to the left and right of its picture");
     shading_texture_wrap down MEANING("The same above and below it");
-    uint32_t reserved;
+    uint32_t color_count MEANING("Colors there");
 } effect_layer_group;
 
-static_assert(sizeof(effect_layer_canvas) == 16U && alignof(effect_layer_canvas) == 4U);
-static_assert(sizeof(effect_layer_group) == 48U && alignof(effect_layer_group) == 16U);
+static_assert(
+    sizeof(effect_layer_canvas) == 20U && alignof(effect_layer_canvas) == 4U && __builtin_offsetof(effect_layer_canvas, texel) == 8U && __builtin_offsetof(effect_layer_canvas, encoding) == 16U);
+static_assert(sizeof(effect_layer_group) == 48U && alignof(effect_layer_group) == 16U && __builtin_offsetof(effect_layer_group, color_count) == 44U);
 
 #ifndef __METAL_VERSION__
 
@@ -94,7 +95,7 @@ typedef struct effect_layer_drawing {
     effect_layer layer;
     const effect_layer_finish* _Nullable finish MEANING("Foil and flakes over the layer, none where it is null. The body it holds is that of the layer");
     packed_float4 margin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points of room the texture holds past the layer for what its styles throw: left, top, right and bottom");
-    float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the layer") USUAL(0.25F, 1.0F);
+    packed_float2 size PARAMETER(parameter_unit_drawing, 0x1p-126F, __FLT_MAX__, "Points across and down the whole texture, each from 1/1024 to 1024 for a pixel") LANES("width", "height");
     shading_color_encoding encoding MEANING("Form of the colors of the layer and of the result");
     uint32_t reads PARAMETER(parameter_unit_one, 1U, effect_most_reads, "Most reads of the layer a pixel takes to soften it") USUAL(8U, 64U);
     shading_texture_wrap across MEANING("What the body shows to the left and right of its picture, which ends where the layer does, or the texture where that ends first. A margin is room for the "
@@ -122,11 +123,13 @@ typedef enum __attribute__((enum_extensibility(open))) effect_layer_sheet_role :
 typedef struct effect_layer_sheet {
     const effect_layer_placed* _Nullable groups MEANING("From the bottom up");
     size_t group_count;
-    float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the target") USUAL(0.25F, 1.0F);
+    packed_float2 size PARAMETER(parameter_unit_drawing, 0x1p-126F, __FLT_MAX__, "Points across and down the whole target, each from 1/1024 to 1024 for a pixel") LANES("width", "height");
     shading_color_encoding encoding MEANING("Form of the colors of the target and of every picture");
     uint32_t cleared PARAMETER(parameter_unit_one, 0U, 1U, "1 to start from a clear target, 0 to draw over what it holds");
-    uint32_t reserved;
 } effect_layer_sheet;
+
+static_assert(sizeof(effect_layer_sheet) == 32U && alignof(effect_layer_sheet) == 8U && __builtin_offsetof(effect_layer_sheet, size) == 16U && __builtin_offsetof(effect_layer_sheet, encoding) == 24U);
+static_assert(sizeof(effect_layer_drawing) == sizeof(effect_layer) + 48U && alignof(effect_layer_drawing) == 16U && __builtin_offsetof(effect_layer_drawing, size) == sizeof(effect_layer) + 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -138,9 +141,9 @@ MEANING("Rows of a layer in one block, as its shaders read them after the record
 [[gnu::nothrow]] size_t
 effect_layer_rows(const effect_layer* layer, effect_layer_body* counted, void* _Nullable rows, size_t size);
 
-[[gnu::nothrow]] MEANING("Whether a pixel of a layer this wide and high can visit every place its flakes ask for. Past that flakes would go missing. "
+[[gnu::nothrow]] MEANING("Whether a pixel of a layer of this extent can visit every place its flakes ask for, both in points and the texel being one pixel. Past that flakes would go missing. "
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. effect_layer_plan refuses the same way") bool
-effect_layer_finish_fits(const effect_layer_finish* finish, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
+effect_layer_finish_fits(const effect_layer_finish* finish, packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal);
 
 MEANING("Passes that draw one layer over the whole of a texture. They measure its outline and soften it only where the layer reads that") [[gnu::nothrow]] size_t effect_layer_plan(
     const effect_layer_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

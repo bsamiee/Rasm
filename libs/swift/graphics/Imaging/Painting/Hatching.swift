@@ -11,12 +11,8 @@ extension imaging_hatching {
     ) throws(RenderingError) -> Pass.Plan {
         let owned = try imaging_hatching_role.grounds.numbering(grounds.flatMap { ground in [ground.form, ground.area] }, limit: 2 * Int(imaging_hatch_most_layers))
         let guided = guides.roles(from: imaging_hatching_role.guides).merging(pictures) { guide, _ in guide }
-        let fields = owned.merging(guided) { ground, _ in ground }
-        return Pass.Plan(reading: fields.resources, writing: [.drawing: .texture(drawing)], stream: stream, step: step, library: .imaging) { request, storage, size, refusal in
-            layers.withUnsafeBufferPointer { rows in
-                let work = unsafe imaging_hatching_work(hatching: self, layers: rows.baseAddress, layer_count: UInt32(rows.count))
-                return withUnsafePointer(to: work) { work in unsafe imaging_hatching_plan(work, request, storage, size, refusal) }
-            }
+        return unsafe Pass.Plan(imaging_hatching_plan, sampling: owned.merging(guided) { ground, _ in ground }, writing: [.drawing: drawing], stream: stream, step: step) { arena in
+            unsafe imaging_hatching_work(hatching: self, layers: arena.buffer(layers), layer_count: UInt32(layers.count))
         }
     }
 }

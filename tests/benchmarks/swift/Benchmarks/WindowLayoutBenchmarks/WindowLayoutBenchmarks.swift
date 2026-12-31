@@ -1,6 +1,8 @@
+internal import AppKit
 internal import BenchmarkSupport
 internal import CoreGraphics
 internal import Desktop
+internal import Pointer
 
 // --- [INPUTS] --------------------------------------------------------------------------
 
@@ -72,39 +74,75 @@ private struct Swipe: Sendable {
     }
 }
 
+private struct Routing: Equatable, Sendable {
+    static let packets: [(timing: WheelEvent.Timing, over: Int)] = [
+        (.init(direct: .began, timestamp: .zero), 1), (.init(direct: [], timestamp: .milliseconds(200)), 2), (.init(direct: .changed, timestamp: .milliseconds(500)), 3),
+        (.init(direct: .ended, timestamp: .seconds(1)), 3), (.init(direct: [], timestamp: .milliseconds(1_100), momentum: .began), 3),
+        (.init(direct: [], timestamp: .milliseconds(1_200), momentum: .ended), 3)
+    ]
+
+    var recipients = Array(repeating: 0, count: packets.count)
+    var offers = 0
+    var starts = 0
+    var held = 0
+
+    mutating func route() {
+        var capture: WheelCapture<Int>?
+        Self.packets.enumerated().forEach { place, packet in
+            let routed = packet.timing.route(capture) { _ in
+                offers += 1
+                return packet.over
+            }
+            capture = routed.capture
+            recipients[place] += routed.owner ?? 0
+            starts += routed.startsSequence ? 1 : 0
+        }
+        held += capture == nil ? 0 : 1
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
     [8, 64].forEach { count in
-        BenchmarkCase("fill-free-space", "overlapping", count, "windows", moves: [.instructions, .counted, .timed], input: windows) { obstacles in
-            WindowPlacement(.fill(avoiding: obstacles), in: display, minimumSize: .zero)?.frame
-        } check: { obstacles, frame in
+        BenchmarkCase(
+            "fill-free-space", "overlapping", count, "windows", moves: [.instructions, .counted, .timed], input: windows,
+            run: .synchronous { obstacles in WindowPlacement(.fill(avoiding: obstacles), in: display, minimumSize: .zero)?.frame }
+        ) { obstacles, frame in
             let frame = frame ?? .null
             let covered = obstacles.contains { obstacle in obstacle.insetBy(dx: 1e-6, dy: 1e-6).intersects(frame) }
             let missing = largestFreeArea(avoiding: obstacles) - frame.width * frame.height
             return !covered && display.contains(frame) && abs(missing) < 1
         }.register()
-        BenchmarkCase("drag-window", "balanced", count, "windows", moves: [.instructions, .counted, .timed]) { count in
-            let root = (1...count).reduce(TilingWorkspace<Int>()) { workspace, id in workspace.inserting(id, beside: id > 1 ? id / 2 : nil, axis: id.isMultiple(of: 2) ? .horizontal : .vertical) }
-                .balancing().root
-            let placed = root?.frames(in: display, gap: Double(gap)) ?? [:]
-            let frames = (1...count).compactMap { id in placed[id] }
-            let dividers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.maxX + gap / 2, y: frame.midY) }.filter { point in point.x < display.maxX }
-            let centers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.midX, y: frame.midY) }
-            return (root: root, zones: ZoneLayout(name: "zones", kind: .priorityGrid(count: 8)), dividers: Array(dividers.prefix(16)), centers: Array(centers.prefix(16)))
-        } run: { input in
-            (input.dividers + input.centers).map { point in
-                let isOnDivider = input.root?.divider(at: point, in: display, gap: Double(gap)) != nil
-                return (isOnDivider: isOnDivider, zone: input.zones.selectZone(at: point, in: display), frames: input.root?.frames(in: display, gap: Double(gap)) ?? [:])
+        BenchmarkCase(
+            "drag-window", "balanced", count, "windows", moves: [.instructions, .counted, .timed],
+            input: { count in
+                let root = (1...count).reduce(TilingWorkspace<Int>()) { workspace, id in workspace.inserting(id, beside: id > 1 ? id / 2 : nil, axis: id.isMultiple(of: 2) ? .horizontal : .vertical) }
+                    .balancing().root
+                let placed = root?.layout(in: display, gap: Double(gap)).frames ?? [:]
+                let frames = (1...count).compactMap { id in placed[id] }
+                let dividers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.maxX + gap / 2, y: frame.midY) }.filter { point in point.x < display.maxX }
+                let centers = frames.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.midX, y: frame.midY) }
+                return (root: root, zones: ZoneLayout(name: "zones", kind: .priorityGrid(count: 8)), dividers: Array(dividers.prefix(16)), centers: Array(centers.prefix(16)))
+            },
+            run: .synchronous { input in
+                let zones = input.zones.resolved(in: display)
+                let tiles = input.root?.layout(in: display, gap: Double(gap))
+                let steps = (input.dividers + input.centers).map { point in (isOnDivider: tiles?.divider(at: point) != nil, zone: zones.selectZone(at: point)) }
+                return (frames: tiles?.frames ?? [:], steps: steps)
             }
-        } check: { input, steps in
-            let onDivider = steps.map(\.isOnDivider)
+        ) { input, result in
+            let onDivider = result.steps.map(\.isOnDivider)
             let expected = Array(repeating: true, count: input.dividers.count) + Array(repeating: false, count: input.centers.count)
-            return onDivider == expected && steps.allSatisfy { step in step.zone != nil && step.frames.count == count && fillsDisplay(Array(step.frames.values)) }
+            return onDivider == expected && result.frames.count == count && fillsDisplay(Array(result.frames.values)) && result.steps.allSatisfy { step in step.zone != nil }
         }.register()
     }
     let columns = 32
-    BenchmarkCase("swipe-strip", "scrolled", columns, "columns", moves: [.instructions, .counted, .timed], input: { Swipe(columns: $0) }, run: \.frames) { swipe, frames in
+    BenchmarkCase("swipe-strip", "scrolled", columns, "columns", moves: [.instructions, .counted, .timed], input: { Swipe(columns: $0) }, run: .synchronous(\.frames)) { swipe, frames in
         frames.elementsEqual(swipe.offsets) { observed, offset in observed == stripFrames(columns, at: offset) }
     }.register()
+    BenchmarkCase(
+        "route-wheel", "interleaved", 128 * Routing.packets.count, "packets", moves: [.instructions, .counted, .timed], input: { count in count / Routing.packets.count },
+        run: .synchronous { gestures in (0..<gestures).reduce(into: Routing()) { routing, _ in routing.route() } }
+    ) { gestures, routing in routing == Routing(recipients: [1, 2, 1, 1, 1, 1].map { owner in owner * gestures }, offers: 2 * gestures, starts: 2 * gestures) }.register()
 }

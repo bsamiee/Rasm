@@ -22,6 +22,20 @@ public enum InterfaceCondition: Sendable {
         }
     }
 
+    fileprivate var isFocus: Bool {
+        switch self {
+        case .focused: true
+        case .selected, .value: false
+        }
+    }
+
+    fileprivate var isElementScoped: Bool {
+        switch self {
+        case .value: true
+        case .focused, .selected: false
+        }
+    }
+
     fileprivate func matches(_ element: AXUIElement) throws(AccessibilityError) -> Bool? {
         switch self {
         case .focused: try element.requiredFlag(.focused)
@@ -31,72 +45,68 @@ public enum InterfaceCondition: Sendable {
     }
 }
 
+extension InterfaceCondition {
+    static func wait<Owner: Actor, C: Clock<Duration>>(
+        on owner: isolated Owner, until expires: C.Instant, clock: C, timeout: Duration, stopped: AsyncStream<Void>, requiring current: @escaping @Sendable (isolated Owner) throws(AutomationError) -> Void,
+        reading read: @escaping @Sendable (Duration) async throws(AutomationError) -> Bool?,
+        observing observe: @escaping @Sendable (Duration, @Sendable () async throws(AutomationError) -> Bool) async throws(AutomationError) -> Bool
+    ) async throws(AutomationError) {
+        let allowance = { @Sendable () throws(AutomationError) -> Duration in
+            let remaining = clock.now.duration(to: expires)
+            try AutomationError.require(remaining > .zero, .unanswered)
+            return timeout > .zero ? min(timeout, remaining) : remaining
+        }
+        let check = { @Sendable () async throws(AutomationError) -> Bool in
+            try await current(owner)
+            let matched = try await AutomationError.require(read(allowance()), or: .secureField)
+            try await current(owner)
+            return matched
+        }
+        let reached = try await Task.withDeadline(at: expires, clock: clock) { () async throws(AutomationError) -> Bool in
+            try await Task.race(
+                { () async throws(AutomationError) -> Bool in try await observe(allowance(), check) },
+                against: { () async -> Result<Bool, AutomationError>? in
+                    _ = await stopped.first { _ in true }
+                    return .failure(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+                })
+        }
+        try AutomationError.checkCancellation()
+        try current(owner)
+        try AutomationError.require(reached == true && clock.now < expires, .unanswered)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
     public func wait(
         for condition: InterfaceCondition, on reference: ElementReference, within deadline: Duration, pollingEvery interval: Duration? = nil, clock: some Clock<Duration> = SuspendingClock()
     ) async throws(AutomationError) {
+        let expires = clock.now.advanced(by: deadline)
         try requireOpen()
         let target = try scopedElement(reference)
-        let client = accessibility
-        let subject: Element =
-            switch condition {
-            case .focused, .selected: try AutomationError.catching { try client.application(target.receiver) }
-            case .value: target.bound(to: client)
-            }
-        let timeout = policy.messagingTimeout
-        let source = subject.withMessagingTimeout(min(deadline, timeout))
-        let stopped = stopping.stream()
-        let process = instance.process
-        let notifications = condition.notifications
-        let expires = clock.now.advanced(by: deadline)
+        let (client, process, timeout) = (accessibility, instance.process, policy.timing.messaging)
+        let element = target.bound(to: client)
+        let id = try AutomationError.require(elementReferences.identities[target.element], or: .notOpen(nearest: nil))
         let cadence = interval ?? max(.milliseconds(10), min(timeout, deadline / 4))
-        let polling = AsyncTimerSequence(interval: max(clock.minimumResolution, cadence), clock: clock).map { _ in () }
-        let host =
-            switch condition {
-            case .focused where target.receiver != process: notices(of: .focusedUIElementChanged)
-            default: AsyncStream<Void> { $0.finish() }
-            }
-        let read = { @Sendable () async throws(AutomationError) -> Bool in
-            let remaining = clock.now.duration(to: expires)
-            let limit: Duration =
-                switch remaining {
-                case ...Duration.zero: throw .unanswered
-                default: remaining
+        let isRemoteFocus = condition.isFocus && target.receiver != process
+        let host = isRemoteFocus ? channels.notices(of: .focusedUIElementChanged) : AsyncStream<Void> { $0.finish() }
+        let stopped = channels.stopping.stream()
+        try await InterfaceCondition.wait(
+            on: self, until: expires, clock: clock, timeout: timeout, stopped: stopped,
+            requiring: { session throws(AutomationError) in
+                try session.requireOpen()
+                _ = try session.scopedElement(reference, matching: (id, element))
+            },
+            reading: { limit async throws(AutomationError) in try await AutomationError.catching { try await target.read(in: process, via: client, timeout: limit, condition.matches) } },
+            observing: { limit, check async throws(AutomationError) in
+                let subject = try condition.isElementScoped ? element : AutomationError.catching { try client.application(target.receiver) }
+                return try await subject.withMessagingTimeout(limit).withNotifications(condition.notifications, bufferingPolicy: .bufferingNewest(1), mapping: AutomationError.init) {
+                    updates async throws(AutomationError) in
+                    let polling = AsyncTimerSequence(interval: max(clock.minimumResolution, cadence), clock: clock).map { _ in () }
+                    let initial = try await check()
+                    return try await AutomationError.catching { try await initial ? true : merge(updates.map { _ in () }, host, polling).contains { _ in try await check() } }
                 }
-            let matched = try await AutomationError.catching { try await target.read(in: process, via: client, timeout: min(limit, timeout), condition.matches) }
-            return switch matched {
-            case let matched?: matched
-            case nil: throw .secureField
-            }
-        }
-        let ended: @Sendable () -> AutomationError = {
-            switch Task.isCancelled {
-            case true: .cancelled
-            case false: .system(.noSuchProcess)
-            }
-        }
-        let reached: Bool? = try await Task.withDeadline(in: deadline, clock: clock) { () async throws(AutomationError) -> Bool in
-            try await Task.race { () async throws(AutomationError) -> Bool in
-                try await source.withNotifications(notifications, bufferingPolicy: .bufferingNewest(1), mapping: AutomationError.init) { updates async throws(AutomationError) in
-                    do {
-                        return switch try await read() {
-                        case true: true
-                        case false: try await merge(updates.map { _ in () }, host, polling).contains { _ in try await read() }
-                        }
-                    } catch { throw AutomationError(error) }
-                }
-            } against: {
-                _ = await stopped.first { _ in true }
-                return .failure(ended())
-            }
-        }
-        switch reached {
-        case true?: break
-        case false?: throw ended()
-        case nil: throw .unanswered
-        }
-        try requireOpen()
+            })
     }
 }

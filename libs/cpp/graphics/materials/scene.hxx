@@ -21,6 +21,33 @@ enum { material_path_side = 8, material_path_steps = 16, material_stored_paths =
 
 enum { material_cube_columns = 3, material_cube_rows = 2 };
 
+enum : uint32_t { material_slot_instances, material_slot_tables, material_slot_view, material_slot_lights, material_slot_openings, material_slot_paths };
+
+enum : uint32_t {
+    material_guide_normals,
+    material_guide_diffuse,
+    material_guide_specular,
+    material_guide_depths,
+    material_guide_motions,
+    material_guide_roughness,
+    material_guide_reflections,
+    material_guide_changes,
+    material_guide_count
+};
+
+enum : uint32_t { material_plane_radiance, material_plane_reflected, material_plane_guides };
+
+enum : uint32_t {
+    material_plane_identities = material_plane_guides + uint32_t{material_guide_count},
+    material_plane_places,
+    material_plane_steps,
+    material_plane_parts,
+    material_plane_depths,
+    material_plane_formed_rows,
+    material_plane_formed_parts,
+    material_plane_count
+};
+
 CONSTANT uint64_t material_surface_rows = material_stored_rows(material_property_pores) - 1U;
 CONSTANT uint64_t material_wall_rows =
     material_stored_rows(material_property_wall, material_property_wall_depth, material_property_second_wall, material_property_second_wall_depth, material_property_drop_slope);
@@ -150,6 +177,8 @@ struct material_shape_instance {
 struct material_tables {
     DEVICE_POINTER(material_shape_instance) instances;
     DEVICE_POINTER(material_part) parts;
+    DEVICE_POINTER(packed_float3) corners MEANING("Origin of each part on its material, with 1 for a plane, -1 for space and 0 for a part read from maps");
+    uint32_t faces MEANING("Triangles of the first part, for a lone plane");
 };
 
 struct material_triangles {
@@ -164,6 +193,8 @@ struct material_triangles {
 };
 
 // --- [PATHS]
+
+enum material_shading : uint32_t { material_shading_light, material_shading_surfaces, material_shading_guides, material_shading_points };
 
 enum __attribute__((flag_enum)) material_path_state : uint32_t {
     material_path_state_ended = 0U,
@@ -214,7 +245,7 @@ struct material_path_view {
     uint32_t round MEANING("Dispatches this sample already took");
     uint32_t rounds MEANING("Dispatches the sample may take");
     uint32_t mask_count;
-    uint32_t surfaces MEANING("1 to gather what the picture shows in place of its light, its color and its normal");
+    material_shading shading;
     imaging_lens_focus focus;
     uint64_t formed MEANING("Bit of every row formed at the pixels of this picture, 0 to read all from the maps");
     DEVICE_POINTER(shading_light_mask) masks MEANING("Masks of the rig, which hide the surroundings behind them");
@@ -222,6 +253,7 @@ struct material_path_view {
 
 static_assert(sizeof(material_part) == sizeof(material_texel) + 112U && alignof(material_part) == 16U && sizeof(material_shape_instance) == 120U && sizeof(material_triangles) == 64U);
 static_assert(sizeof(material_vertex) == 36U && sizeof(material_rim) == 28U && __builtin_offsetof(material_rim, flags) == 24U);
+static_assert(sizeof(material_tables) == 32U && alignof(material_tables) == 8U && __builtin_offsetof(material_tables, corners) == 16U && __builtin_offsetof(material_tables, faces) == 24U);
 static_assert(sizeof(material_path) == 136U && sizeof(material_path_view) == 552U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 144U);
 
 #ifndef __METAL_VERSION__

@@ -150,11 +150,19 @@ struct Box {
         return held.empty() ? Box{} : held;
     }
 
-    auto grown(double margin) const -> Box { return {.low = low - margin, .high = high + margin}; }
+    auto grown(double margin) const -> Box { return empty() ? Box{} : Box{.low = low - margin, .high = high + margin}; }
 
-    auto corners() const -> packed_float4 { return {static_cast<float>(low.x), static_cast<float>(low.y), static_cast<float>(high.x), static_cast<float>(high.y)}; }
+    MEANING("Corners as floats, rounded away from the box where they lie between two") auto corners() const -> packed_float4 {
+        constexpr auto most = std::numeric_limits<float>::max();
+        const auto outward = [](double edge, float way) static {
+            const auto near = static_cast<float>(edge);
+            return (double{near} - edge) * double{way} < 0 ? std::nextafter(near, way) : near;
+        };
+        const auto held = shared(endless());
+        return {outward(held.low.x, -most), outward(held.low.y, -most), outward(held.high.x, most), outward(held.high.y, most)};
+    }
 
-    auto packed() const -> packed_float4 { return empty() ? packed_float4{0, 0, 0, 0} : shared(endless()).corners(); }
+    auto packed() const -> packed_float4 { return empty() ? packed_float4{0, 0, 0, 0} : corners(); }
 };
 
 struct Projective {
@@ -258,8 +266,8 @@ struct Path_record {
             count = items.size();
         };
         vector_paths record{};
-        store(paths, record.paths, record.path_count);
         store(points, record.points, record.point_count);
+        store(paths, record.paths, record.path_count);
         store(weights, record.weights, record.weight_count);
         store(samples, record.samples, record.sample_count);
         store(verbs, record.verbs, record.verb_count);
@@ -440,9 +448,11 @@ struct Outlined_paths {
         : Outlined_paths{paths, vector_paths_outline(paths, nullptr, nullptr, nullptr)} {}
 
     static auto trace(const vector_paths& paths, float flatness = 0) -> std::expected<Outlined_paths, scheduling_refusal> {
-        const auto needs = vector_paths_outline(paths, nullptr, nullptr, nullptr);
-        return scheduling::every(scheduling::within("paths.verbs", needs.curve_count, paths.verb_count > 0U ? 1U : 0U, std::uint32_t{vector_curve_limit}),
-            scheduling::within("flatness", flatness, 0, scheduling::greatest_finite))
+        const auto needs = counted(paths);
+        const auto places = data::outcomes::borrowed(static_cast<const float*>(__builtin_assume_aligned(paths.points, alignof(float))), 2U * paths.point_count);
+        return scheduling::every(scheduling::within("paths.verbs", needs.curve_count, 0U, std::uint32_t{vector_curve_limit}),
+            scheduling::within("flatness", flatness, 0, scheduling::greatest_finite),
+            scheduling::finite("paths.points", places, 2U))
             .transform([&] { return Outlined_paths{paths, needs}; });
     }
 
@@ -469,6 +479,8 @@ struct Outlined_paths {
 
 private:
     Outlined_paths(const vector_paths& paths, vector_outline needs);
+
+    MEANING("Curves and contours of paths, vector_none curves where the verbs take other points and weights than given") static auto counted(const vector_paths& paths) -> vector_outline;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -9,22 +9,19 @@ public import ShadingLayout
 extension imaging_defocus {
     public func plan(
         of scene: any MTLTexture, following fields: Data = Data(), over pictures: [any MTLTexture] = [], reading measures: [imaging_defocus_role: any MTLTexture] = [:], into picture: any MTLTexture
-    ) -> Pass.Plan {
-        let followed = imaging_defocus_role.followed.binding(pictures)
+    ) throws(RenderingError) -> Pass.Plan {
+        let first = imaging_defocus_role.followed
+        let followed = try first.numbering(pictures, limit: UInt64.bitWidth - Int(first.rawValue))
         let reading = measures.merging(followed) { stated, _ in stated }.merging([.scene: scene]) { _, light in light }
-        return plan(reading: reading.mapValues { texture in .texture(texture) }, following: fields, writing: [.picture: .texture(picture)])
+        return plan(reading: reading.resources, following: fields, writing: [.picture: .texture(picture)])
     }
 
     public func plan(
         size: SIMD2<Int>? = nil, reading: [imaging_defocus_role: Pass.Plan.Resource?], following fields: Data = Data(), halved halvings: Int = 0, from origin: shading_kernel_origin = .init(),
         in whole: shading_kernel_origin = .init(), shapes: imaging_defocus_shapes = .init(), writing: [imaging_defocus_role: Pass.Plan.Resource] = [:], making: Set<imaging_defocus_role> = []
     ) -> Pass.Plan {
-        Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { request, storage, size, refusal in
-            unsafe fields.withUnsafeBytes { chain in
-                let shot = unsafe imaging_defocus_shot(
-                    fields: chain.isEmpty ? nil : chain.baseAddress, defocus: self, shapes: shapes, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
-                return withUnsafePointer(to: shot) { shot in unsafe imaging_defocus_plan(shot, request, storage, size, refusal) }
-            }
+        unsafe Pass.Plan(imaging_defocus_plan, size: size, reading: reading, writing: writing, making: making, library: .imaging) { arena in
+            unsafe imaging_defocus_shot(fields: arena.chain(fields), defocus: self, shapes: shapes, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
         }
     }
 

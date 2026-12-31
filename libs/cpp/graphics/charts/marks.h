@@ -4,9 +4,9 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "frame.h"
-#ifdef __METAL_VERSION__
-#include "graphics/shading/fields/shapes.h"
-#else
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/value_scale.h"
+#ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
 
@@ -100,6 +100,87 @@ MEANING("Cushion of a tile that rises inside its parent, by the shares of the fr
     return cushion;
 }
 
+// --- [SHAPES]
+
+MEANING("Half the size of a mark drawn to weigh as much as a disk of a radius, then the share of that box it covers") static inline packed_float3 chart_shape_extent(
+    const chart_shape shape, const float radius) {
+    const float stretch = SCALAR(sqrt)(shape.aspect);
+    const packed_float2 sides = {1.0F / stretch, stretch};
+    const float arm = shape.arm * SCALAR(fmin)(sides.x, sides.y);
+    const float sector = 0.5F * math_tau / SCALAR(fmax)(shape.corners, 3.0F);
+    const float star = SCALAR(fmax)(shape.corners * SCALAR(cos)(sector) * (1.0F - shape.inset) * SCALAR(sin)(sector), 0x1p-4F);
+    const float drawn = arm > 0.0F ? 4.0F * arm * (sides.x + sides.y - arm) / (sides.x * sides.y) : shape.corners >= 3.0F ? star : 0.5F * math_tau;
+    const bool traced = shape.ink > 0.0F;
+    const float area = traced ? shape.ink : drawn;
+    const float width = traced ? 0.5F * shape.tile.z : 1.0F;
+    const float height = traced ? 0.5F * shape.tile.w : 1.0F;
+    const float scale = radius * SCALAR(sqrt)(0.5F * math_tau / area);
+    const packed_float3 extent = {scale * width * sides.x, scale * height * sides.y, shading_value_scale_clipped(0.25F * area / (width * height))};
+    return extent;
+}
+
+MEANING("Edge of an ellipse in its own axes") static inline chart_contour chart_ellipse_edge(const packed_float2 extent, const packed_float2 at) {
+    const packed_float2 unit = {at.x / extent.x, at.y / extent.y};
+    const packed_float2 rate = {unit.x / extent.x, unit.y / extent.y};
+    const float length = SCALAR(sqrt)(unit.x * unit.x + unit.y * unit.y);
+    const float steep = SCALAR(sqrt)(rate.x * rate.x + rate.y * rate.y);
+    const float interior = SCALAR(fmin)(extent.x, extent.y);
+    const float inside = SCALAR(fmin)(length, 1.0F);
+    const float scale = interior + inside * inside * (3.0F - 2.0F * inside) * ((steep > 0.0F ? length / steep : interior) - interior);
+    const float inverse = steep > 0.0F ? 1.0F / steep : 0.0F;
+    const chart_contour contour = {(length - 1.0F) * scale, {inverse * rate.x, inverse * rate.y}, 2.0F * interior};
+    return contour;
+}
+
+MEANING("Edge of a polygon or star with a point up, in its own axes") static inline chart_contour chart_star_edge(const chart_shape shape, const packed_float2 extent, const packed_float2 at) {
+    const packed_float2 unit = {at.x / extent.x, at.y / extent.y};
+    const float sector = 0.5F * math_tau / shape.corners;
+    const float turn = 2.0F * sector * SCALAR(rint)(PRECISE(atan2)(unit.x, unit.y) / (2.0F * sector));
+    const packed_float2 axis = {SCALAR(cos)(turn), SCALAR(sin)(turn)};
+    const float beside = unit.x * axis.x - unit.y * axis.y;
+    const float side = beside < 0.0F ? -1.0F : 1.0F;
+    const float tip = 1.0F - shape.roundness;
+    const float valley = SCALAR(cos)(sector) * (1.0F - shape.inset);
+    const packed_float2 way = {tip * valley * SCALAR(sin)(sector), tip * valley * SCALAR(cos)(sector) - tip};
+    const packed_float2 from = {side * beside, unit.x * axis.y + unit.y * axis.x - tip};
+    const float squared = way.x * way.x + way.y * way.y;
+    const float along = squared > 0.0F ? shading_value_scale_clipped((from.x * way.x + from.y * way.y) / squared) : 0.0F;
+    const packed_float2 apart = {from.x - along * way.x, from.y - along * way.y};
+    const float length = SCALAR(sqrt)(apart.x * apart.x + apart.y * apart.y);
+    const float outside = way.x * from.y - way.y * from.x < 0.0F ? -1.0F : 1.0F;
+    const float inverse = length > 0.0F ? outside / length : 0.0F;
+    const packed_float2 normal = {side * inverse * apart.x, inverse * apart.y};
+    const packed_float2 rate = {(normal.x * axis.x + normal.y * axis.y) / extent.x, (normal.y * axis.x - normal.x * axis.y) / extent.y};
+    const float steep = SCALAR(sqrt)(rate.x * rate.x + rate.y * rate.y);
+    const float narrow = SCALAR(fmin)(extent.x, extent.y);
+    const float scale = steep > 0.0F ? 1.0F / steep : narrow;
+    const chart_contour contour = {scale * (outside * length - shape.roundness), {scale * rate.x, scale * rate.y}, narrow * (1.0F + valley)};
+    return contour;
+}
+
+MEANING("Edge of a shape in its own axes, right and up, without the distances of an atlas") static inline chart_contour chart_shape_edge(
+    const chart_shape shape, const packed_float2 extent, const packed_float2 at) {
+    const float arm = shape.arm * SCALAR(fmin)(extent.x, extent.y);
+    const float rounded = shape.roundness * arm;
+    const chart_sector across = {{0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}, {extent.x, arm}, {1.0F, 0.0F}, 0.0F, 0.0F, {rounded, rounded, rounded, rounded}, chart_layout_rectangular};
+    const chart_sector up = {{0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}, {arm, extent.y}, {1.0F, 0.0F}, 0.0F, 0.0F, {rounded, rounded, rounded, rounded}, chart_layout_rectangular};
+    const chart_contour first = chart_sector_contour(across, at);
+    const chart_contour second = chart_sector_contour(up, at);
+    return shape.arm > 0.0F ? (first.distance < second.distance ? first : second) : shape.corners < 3.0F ? chart_ellipse_edge(extent, at) : chart_star_edge(shape, extent, at);
+}
+
+MEANING("Page from a mark's middle offset by so much to its edge, below 0 inside, for a shape without an atlas. The turn adds to its own")
+MEMBER(chart_shape, distance(self:at:radius:turned:)) static inline float
+chart_shape_distance(const chart_shape shape, const packed_float2 offset, const float radius, const float turn) {
+    const float angle = shape.turn + turn;
+    const float cosine = SCALAR(cos)(angle);
+    const float sine = SCALAR(sin)(angle);
+    const packed_float3 drawn = chart_shape_extent(shape, radius);
+    const packed_float2 extent = {drawn.x, drawn.y};
+    const packed_float2 at = {cosine * offset.x + sine * offset.y, sine * offset.x - cosine * offset.y};
+    return chart_shape_edge(shape, extent, at).distance;
+}
+
 #ifndef __METAL_VERSION__
 
 // --- [PLANS]
@@ -115,28 +196,4 @@ MEANING("Passes that list the marks in view and draw those, in the order of thei
 #ifdef __cplusplus
 }
 #endif
-#else
-namespace graphics::charts {
-
-static inline auto shape_bounds(const chart_shape shape, const float radius) -> Shape_bounds {
-    const float2 aspect(metal::rsqrt(shape.aspect), metal::sqrt(shape.aspect));
-    const auto polygon = [&] {
-        const float half_sector = M_PI_F / shape.corners;
-        return metal::max(shape.corners * metal::cos(half_sector) * (1.0F - shape.inset) * metal::sin(half_sector), 0x1p-4F);
-    };
-    const float2 size = shape.ink > 0.0F ? 0.5F * float4(shape.tile).zw : float2(1.0F);
-    const float arm = shape.arm * metal::min(aspect.x, aspect.y);
-    const float area = shape.ink > 0.0F ? shape.ink : arm > 0.0F ? 4.0F * Shape_bounds::cross(aspect, arm).filled : shape.corners >= 3.0F ? polygon() : M_PI_F;
-    return {radius * metal::sqrt(M_PI_F / area) * size * aspect, metal::saturate(0.25F * area / (size.x * size.y))};
-}
-
-template <typename Draw>
-static inline auto shape_drawn(const chart_shape shape, const float2 extent, const Draw draw) {
-    const float arm = shape.arm * metal::min(extent.x, extent.y);
-    return shape.arm > 0.0F       ? draw(cross_bars(extent, arm, shape.roundness * arm))
-           : shape.corners < 3.0F ? draw(superellipse(extent, 2.0F))
-                                  : draw(star_polygon(extent, shape.corners, shape.inset, shape.roundness));
-}
-
-}
 #endif

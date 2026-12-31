@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -13,6 +14,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "design.hxx"
@@ -54,7 +56,7 @@ auto validate_window(const Bake& bake, const Output& output) -> std::expected<vo
     return scheduling::valid(
         {{.holds = fits(0) && fits(1) && (output.rows != nil || !output.planes.empty()), .reason = "the output window and its source blocks must fit inside the domain"},
             {.holds = output.writable(library, target), .reason = "every plane needs a writable texture on this device at the common output size"},
-            {.holds = library.rows(output.rows, output.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
+            {.holds = accepts_rows(library, output.rows, output.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
             {.holds = independent(output.textures(), bake.inputs(), program.images), .reason = "the bake destinations overlap one another or a material input"}});
 }
 
@@ -98,17 +100,56 @@ auto owner_of(std::optional<const material_instance&> instance) -> Host_object {
     return instance ? Host_object{.object = instance->object, .instance = instance->instance, .face = instance->face} : Host_object{};
 }
 
-auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, Failure> {
-    const auto textures = instance ? instance->texture_count : 0UZ;
-    const auto given = instance ? data::outcomes::borrowed(instance->given, instance->given_count) : std::span<const material_node>{};
-    const auto& library = *program->library;
+auto Instanced::repeats(const Program& earlier) const -> bool {
+    const auto& held = earlier.surfaces;
+    const auto same = [&](const Built& graph) { return graph.seed == held.graph.seed && graph.formed == held.graph.formed && graph.nodes == held.nodes && graph.fields == held.fields; };
+    return composed ? same(*composed) : images == earlier.images;
+}
+
+auto Instanced::made() && -> std::expected<std::shared_ptr<const Program>, Failure> {
+    const auto read = [&](Built graph, std::span<const Stage_parts> parts) { return Program::make(*program->library, std::move(graph), program->backing, parts); };
+    return composed                    ? read(*std::move(composed), {})
+           : images == program->images ? std::expected<std::shared_ptr<const Program>, Failure>{program}
+                                       : read(textured(Built::of(program->surfaces), stated), program->parts);
+}
+
+namespace {
+
+auto substituted(std::optional<const material_instance&> instance) {
+    const auto stated = instance.value_or(material_instance{});
+    return data::outcomes::borrowed(stated.textures, stated.texture_count) | std::views::transform([](const auto& image) static { return id<MTLTexture>{image}; });
+}
+
+auto displaced(const Program& original, const Program& effective, std::optional<const material_instance&> instance) -> std::vector<id<MTLTexture>> {
+    const auto unread = [&](id<MTLTexture> image) { return !std::ranges::contains(effective.images, image); };
+    return std::views::concat(original.images, substituted(instance) | std::views::drop(effective.images.size()) | std::views::transform(scheduling::filled<id<MTLTexture>>) | std::views::join)
+           | std::views::filter(unread)
+           | std::ranges::to<std::vector>();
+}
+
+}
+
+auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<Instanced, Failure> {
+    const auto textures = substituted(instance);
+    const auto stated = instance.value_or(material_instance{});
+    const auto given = data::outcomes::borrowed(stated.given, stated.given_count);
     const auto& surfaces = program->surfaces;
-    const auto read = [&](Built built) { return Program::make(library, std::move(built), program->backing, given.empty() ? std::span{program->parts} : std::span<const Stage_parts>{}); };
-    const auto made = [&] { return composed(*library.catalog, surfaces, given).transform([&](Built built) { return textured(std::move(built), *instance); }).and_then(read); };
-    return textures == 0U && given.empty() ? std::expected<std::shared_ptr<const Program>, Failure>{program}
-           : textures != 0U && (instance->textures == nullptr || textures != surfaces.images.size())
-               ? failure(Cause::invalid, std::format("the instance gives {} textures for {} images", textures, surfaces.images.size()))
-               : made();
+    const auto chosen = [](const auto& pair) static {
+        const auto& [held, other] = pair;
+        return scheduling::filled(other).value_or(held);
+    };
+    const auto resolved = [&](std::optional<Built> graph) {
+        return Instanced{
+            .program = program,
+            .stated = stated,
+            .images = textures.empty() ? program->images : std::views::zip(program->images, textures) | std::views::transform(chosen) | std::ranges::to<std::vector>(),
+            .composed = std::move(graph)
+        };
+    };
+    const auto compose = [&] { return composed(*program->library->catalog, surfaces, given).transform([&](Built graph) { return std::optional{textured(std::move(graph), stated)}; }); };
+    return stated.texture_count != 0U && textures.size() != surfaces.images.size()
+               ? failure(Cause::invalid, std::format("the instance gives {} textures for {} images", stated.texture_count, surfaces.images.size()))
+               : (given.empty() ? std::expected<std::optional<Built>, Failure>{std::nullopt} : compose()).transform(resolved);
 }
 
 auto holds_guide(const Definition& definition) -> bool {
@@ -122,7 +163,7 @@ auto validate_program(const Program& program, const material_domain& domain) -> 
     const bool measures = program.measures<material_weathering, material_shelter, material_curvature, material_edge>();
     return scheduling::valid(
         {{.holds = library.layouts.surface > 0U, .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
-            {.holds = !measures || (domain.placement.texel > 0.0F && std::max(domain.width, domain.height) <= library.longest_side()),
+            {.holds = !measures || (domain.placement.texel > 0.0F && std::max(domain.width, domain.height) <= longest_side(library)),
                 .reason = "a stage measures the relief around a point, so the domain states its meters per texel and fits the textures of this device"}});
 }
 
@@ -134,7 +175,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     const std::array labels{id<MTLTexture>{domain.charts}, id<MTLTexture>{domain.slots}};
     const auto absent = [](const auto& images) static { return std::ranges::all_of(images, [](id<MTLTexture> _Nullable image) static { return image == nil; }); };
     const auto readable = [&](const auto& images, MTLDataType kind) {
-        return std::ranges::all_of(images, [&](id<MTLTexture> _Nullable image) { return image == nil || library.accepts(image, MTLTextureUsageShaderRead, kind); });
+        return std::ranges::all_of(images, [&](id<MTLTexture> _Nullable image) { return image == nil || accepts(library, image, MTLTextureUsageShaderRead, kind); });
     };
     const auto whole = [&](id<MTLTexture> _Nullable image) { return image == nil || (image.width == domain.width && image.height == domain.height); };
     const auto& origin = domain.placement.origin;
@@ -143,7 +184,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     const auto search = passes.exposure != nullptr ? *passes.exposure : imaging_relief_sky_view{};
     const bool relief =
         passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.grouping != nullptr || (outline != nullptr && outline->mask != nullptr);
-    const auto most = library.longest_side();
+    const auto most = longest_side(library);
     const bool pictured = relief || !absent(surfaces) || !absent(labels);
     return scheduling::valid(
         {{.holds = domain.width > 0U && domain.height > 0U && std::max(domain.width, domain.height) <= (pictured ? most : (1U << std::uint32_t{std::numeric_limits<float>::digits})),
@@ -207,7 +248,10 @@ auto Formation::laying_tasks() -> std::vector<Task> {
     return made;
 }
 
-auto Formation::run(Progress progress) const -> std::expected<void, Failure> { return recorder.advance(work_over(largest_batch.texels(), count()), stages.program->backing, progress); }
+auto Formation::run(Progress progress, std::shared_ptr<const Program> other) const -> std::expected<void, Failure> {
+    const std::array<std::shared_ptr<const void>, 2U> retained{stages.program, std::move(other)};
+    return recorder.advance(work_over(largest_batch.texels(), count()), std::span{retained}.first(retained.back() != nullptr ? 2UZ : 1UZ), progress);
+}
 
 auto Formation::change(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> Unchanged {
     const auto prior = stages.program;
@@ -243,6 +287,13 @@ Bake::Bake(Recorder& into, std::shared_ptr<const Program> stated, Domain over, E
     plan_overview(false);
 }
 
+auto Bake::make(std::shared_ptr<const Program> stated, Domain over, Environment around, float memory, scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake>, Failure> {
+    const auto share = static_cast<double>(memory > 0.0F ? std::min(memory, 1.0F) : usual_memory);
+    const auto bytes = share * static_cast<double>(stated->library->room());
+    auto bake = std::make_unique<material_bake>(std::move(stated), std::move(over), std::move(around), bytes, pace);
+    return bake->work.refitted().transform([&] { return std::move(bake); });
+}
+
 auto Bake::create(const material_program& program,
     std::optional<const material_instance&> instance,
     const material_domain& over,
@@ -250,17 +301,18 @@ auto Bake::create(const material_program& program,
     float memory,
     scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake>, Failure> {
     const auto around = outside.value_or(material_environment{});
-    const auto made = [&](std::shared_ptr<const Program> stated) -> std::expected<std::unique_ptr<material_bake>, Failure> {
-        const auto share = static_cast<double>(memory > 0.0F ? std::min(memory, 1.0F) : usual_memory);
-        const auto bytes = share * static_cast<double>(stated->library->room());
-        auto bake = std::make_unique<material_bake>(std::move(stated), Domain{.bounds = over, .owner = owner_of(instance)}, Environment{around}, bytes, pace);
-        bake->work.fit(1U, 0.0);
-        return bake->recorder.storing().outcome.transform([&] { return std::move(bake); });
+    const auto opened = [&](std::shared_ptr<const Program> stated) {
+        auto replaced = displaced(*program.state, *stated, instance);
+        return make(std::move(stated), Domain{.bounds = over, .owner = owner_of(instance)}, Environment{around}, memory, pace).transform([&](std::unique_ptr<material_bake> bake) {
+            bake->work.displaced_ = std::move(replaced);
+            return bake;
+        });
     };
     return validate_program(*program.state, over)
         .and_then([&] { return validate_domain(*program.state->library, over, around); })
         .and_then([&] { return instanced(program.state, instance); })
-        .and_then(made);
+        .and_then(&Instanced::made)
+        .and_then(opened);
 }
 
 auto Bake::abandon(bool discard) -> void {
@@ -410,14 +462,13 @@ auto Bake::preparing_tasks() -> std::vector<Task> {
     return made;
 }
 
-auto Bake::advance(Progress progress) -> std::expected<void, Failure> {
-    return run(progress).or_else(std::bind_front(&Bake::undone, this)).transform([this] {
-        const auto finish = [this] {
-            stages.finish_keeping();
-            return std::nullopt;
-        };
-        request_ = recorder.finished() ? finish() : std::move(request_);
-    });
+auto Bake::advance(Progress progress, std::shared_ptr<const Program> other) -> std::expected<void, Failure> {
+    const auto finished = [this] {
+        stages.finish_keeping();
+        return std::optional<Output>{};
+    };
+    const auto ran = [&] { request_ = recorder.finished() ? finished() : std::exchange(request_, std::nullopt); };
+    return contain([&] { return run(progress, std::move(other)).transform(ran); }).or_else(std::bind_front(&Bake::undone, this));
 }
 
 // --- [MEMORY]
@@ -476,6 +527,13 @@ auto Bake::fitted(std::uint32_t reduction, double beside) -> std::expected<void,
                                          : std::expected<void, Failure>{};
 }
 
+auto Bake::refitted() -> std::expected<void, Failure> {
+    return contain([this] {
+        fit(1U, 0.0);
+        return recorder.storing().outcome;
+    });
+}
+
 auto Bake::cost() const -> material_cost {
     const std::unique_lock held{guard_};
     return cost_;
@@ -517,7 +575,7 @@ auto Bake::write(const material_window& window, Progress progress, std::optional
     const auto start = [&](const Output& wanted) {
         return !commands && !recorder.finished() && request_ == wanted ? std::expected<void, Failure>{} : validate_window(*this, wanted).and_then([&] { return begin(wanted); });
     };
-    const auto whole = [&] { std::ranges::for_each(data::outcomes::borrowed(progress.share), [](double& into) static { into = 1.0; }); };
+    const auto whole = [&] { std::ranges::for_each(data::outcomes::borrowed(progress.share), [](double& into) static { std::atomic_ref{into}.store(1.0, std::memory_order_relaxed); }); };
     return Output::over(*stages.program->library, window).and_then(start).and_then([&] { return commands ? record(*commands).transform(whole) : advance(progress); });
 }
 
@@ -559,11 +617,10 @@ auto Bake::compare(const material_program& program, std::optional<const material
     auto limit = least;
     std::ranges::for_each(std::array{&material_threshold::color, &material_threshold::gloss, &material_threshold::slope, &material_threshold::share, &material_threshold::gain},
         [&](auto member) { limit.*member = limit.*member > 0.0F ? limit.*member : material_threshold_seen.*member; });
-    const auto compared = [&](std::shared_ptr<const Program> stated) -> std::expected<material_difference, Failure> {
+    const auto compared = [&](std::shared_ptr<const Program> stated, id<MTLBuffer> found, const material_difference& measured) -> std::expected<material_difference, Failure> {
         auto over = domain;
         over.owner = owner_of(instance);
         Bake other{recorder, std::move(stated), over, environment, beside};
-        const id<MTLBuffer> found = recorder.storing().copy(std::array{material_difference{.low = {.x = ~0U, .y = ~0U}}});
         const auto unchanged = other.domain.owner == domain.owner ? unchanged_stages(*stages.program, *other.stages.program) : 0U;
         const auto compare_tile = [&](const Tile& tile) {
             const id<MTLBuffer> _Nullable own = seams.form(tile);
@@ -607,23 +664,38 @@ auto Bake::compare(const material_program& program, std::optional<const material
         };
         abandon();
         const auto outcome = contain([&] { return other.fitted().and_then([&] { return fitted(1U, beside); }).and_then(queued); }).or_else(std::bind_front(&Bake::undone, this)).and_then([&] {
-            return advance(progress);
+            return advance(progress, other.stages.program);
         });
         abandon();
         recorder.storing().outcome = {};
-        fit(1U, 0.0);
-        return outcome.transform([&] { return *static_cast<const material_difference*>(found.contents); });
+        const auto restored = refitted();
+        recorder.storing().outcome = {};
+        return outcome.and_then([&] { return restored; }).transform([&] { return measured; });
+    };
+    const auto clear = [&](const auto&... held) {
+        return scheduling::Rule{.holds = independent(std::array<id<MTLTexture> _Nullable, 1U>{difference}, held...), .reason = "the texture of a comparison overlaps a material input"};
     };
     const auto compatible = [&] {
         const auto& own = *stages.program;
         return scheduling::valid(
             {{.holds = own.library == program.state->library, .reason = "both programs of a comparison come from one library"},
-                {.holds = own.library->accepts(difference, MTLTextureUsageShaderWrite) && difference.width == bounds.width && difference.height == bounds.height,
+                {.holds = accepts(*own.library, difference, MTLTextureUsageShaderWrite) && difference.width == bounds.width && difference.height == bounds.height,
                     .reason = "a comparison needs a writable floating point texture of the size of the domain"},
-                {.holds = independent(std::array<id<MTLTexture> _Nullable, 1U>{difference}, inputs(), own.images, program.state->images),
-                    .reason = "the texture of a comparison overlaps a material input"}});
+                clear(inputs(), own.images, displaced_, program.state->images)});
     };
-    return compatible().and_then([&] { return validate_program(*program.state, bounds); }).and_then([&] { return instanced(program.state, instance); }).and_then(compared);
+    const auto apart = [&](std::shared_ptr<const Program> stated) { return scheduling::valid({clear(stated->images, substituted(instance))}).transform([&] { return std::move(stated); }); };
+    return compatible()
+        .and_then([&] { return validate_program(*program.state, bounds); })
+        .and_then([&] { return instanced(program.state, instance); })
+        .and_then(&Instanced::made)
+        .and_then(apart)
+        .and_then([&](std::shared_ptr<const Program> stated) {
+            constexpr std::array alike{material_difference{.low = {.x = ~0U, .y = ~0U}}};
+            return scheduling::buffer(recorder.storing().memory, std::as_bytes(std::span{alike})).and_then([&](id<MTLBuffer> found) {
+                return data::outcomes::present(static_cast<const material_difference*>(found.contents), Failure{.cause = Cause::failed, .message = "the result of a comparison cannot be read"})
+                    .and_then([&](const material_difference& measured) { return compared(std::move(stated), found, measured); });
+            });
+        });
 }
 
 // --- [EDITING]
@@ -640,20 +712,27 @@ auto Bake::adopt(std::shared_ptr<const Program> stated, Host_object owner, const
     plan_overview(around.has_value());
 }
 
-auto Bake::edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> around) -> std::expected<void, Failure> {
-    const auto taken = [&](std::shared_ptr<const Program> stated) -> std::expected<void, Failure> {
-        recorder.storing().outcome = {};
-        const auto owner = owner_of(instance);
+auto Bake::take(std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around) -> std::expected<void, Failure> {
+    recorder.storing().outcome = {};
+    return contain([&] {
         abandon(domain.owner != owner || stages.program->library != stated->library);
-        adopt(std::move(stated), owner, around.transform([](const material_environment& next) static { return Environment{next}; }));
-        fit(1U, 0.0);
+        adopt(std::move(stated), owner, around);
         return recorder.storing().outcome;
+    }).and_then([this] { return refitted(); });
+}
+
+auto Bake::edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> around) -> std::expected<void, Failure> {
+    const auto taken = [&](const std::shared_ptr<const Program>& stated) {
+        auto replaced = displaced(*program.state, *stated, instance);
+        const auto outcome = take(stated, owner_of(instance), around.transform([](const material_environment& next) static { return Environment{next}; }));
+        displaced_ = std::exchange(stages.program == stated ? replaced : displaced_, {});
+        return outcome;
     };
     const auto compatible = [&](std::shared_ptr<const Program> stated) {
         const auto surrounded = [&] { return around ? validate_domain(*stated->library, domain.bounds, *around) : std::expected<void, Failure>{}; };
         return validate_program(*stated, domain.bounds).and_then(surrounded).transform([&] { return std::move(stated); });
     };
-    return instanced(program.state, instance).and_then(compatible).and_then(taken);
+    return instanced(program.state, instance).and_then(&Instanced::made).and_then(compatible).and_then(taken);
 }
 
 // --- [INTERFACE]

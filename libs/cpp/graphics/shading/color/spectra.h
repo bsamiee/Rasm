@@ -497,6 +497,7 @@ PRESET(shading_spectrum_observer, cie_1931) = {
 };
 
 CONSTANT float shading_luminous_efficacy = 683.002F;
+CONSTANT packed_float3 shading_fraunhofer_wavelengths = {0.6562725F, 0.5875618F, 0.4861327F};
 CONSTANT packed_float3 shading_daylight_components[] = {
     {0.04F, 0.02F, 0.0F},
     {6.0F, 4.5F, 2.0F},
@@ -702,6 +703,20 @@ MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own uni
     }
 }
 
+// --- [INDEX]
+
+MEANING("Index of refraction at a wavelength in um") METAL_INLINE float shading_optical_index_at(const shading_optical_index held, const float wavelength) {
+    const float squared = wavelength * wavelength;
+    const float terms = held.strengths.x * squared / (squared - held.resonances.x) + held.strengths.y * squared / (squared - held.resonances.y)
+                        + held.strengths.z * squared / (squared - held.resonances.z) + held.strengths.w * squared / (squared - held.resonances.w);
+    return SCALAR(sqrt)(1.0F + terms) + (held.cauchy.x + held.cauchy.y / squared) / squared;
+}
+
+MEANING("Inverse Abbe number over the Fraunhofer C, d and F lines, 0 where the index at d is 1 or less") METAL_INLINE float shading_optical_index_inverse_abbe(const shading_optical_index held) {
+    const float middle = shading_optical_index_at(held, shading_fraunhofer_wavelengths.y);
+    return middle > 1.0F ? (shading_optical_index_at(held, shading_fraunhofer_wavelengths.z) - shading_optical_index_at(held, shading_fraunhofer_wavelengths.x)) / (middle - 1.0F) : 0.0F;
+}
+
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage end
 #endif
@@ -782,7 +797,6 @@ static inline packed_float3 shading_air_seen(const packed_float4 light) {
 #ifdef __METAL_VERSION__
 
 constexpr constant float photopic_wavelength = 0.55F;
-constexpr constant float3 fraunhofer_wavelengths(0.6562725F, 0.5875618F, 0.4861327F);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -1003,13 +1017,12 @@ static inline auto dispersed(const uint count, const Tap& tap, const shading_col
 // --- [REFRACTION]
 
 inline auto shading_optical_index::spectral_values(const Wavelengths at) const -> float4 {
-    const float4 squared = at.length * at.length;
-    const float4 terms = unrolled<0, 4>(float4(0.0F), [&](const int term, const float4 sum) { return sum + strengths[term] * squared / (squared - resonances[term]); });
-    return metal::sqrt(1.0F + terms) + (cauchy.x + cauchy.y / squared) / squared;
+    return lanes_of<4, float>([&](const int lane) { return shading_optical_index_at(*this, at.length[lane]); });
 }
 
 static inline auto refractive_index(const float index, const float inverse_abbe = 0.0F) -> shading_optical_index {
-    constexpr float3 wavenumbers = 1.0F / (fraunhofer_wavelengths * fraunhofer_wavelengths);
+    const float3 wavelengths(shading_fraunhofer_wavelengths);
+    const float3 wavenumbers = 1.0F / (wavelengths * wavelengths);
     const float slope = (index - 1.0F) * inverse_abbe / (wavenumbers.z - wavenumbers.x);
     const float level = index - slope * wavenumbers.y;
     return {.strengths = packed_float4(level * level - 1.0F, 0.0F, 0.0F, 0.0F), .resonances = packed_float4(0.0F), .cauchy = packed_float2(slope, 0.0F)};

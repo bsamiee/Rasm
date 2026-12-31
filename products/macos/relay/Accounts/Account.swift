@@ -9,7 +9,6 @@ internal import Hosting
 internal import JSONRPC
 internal import Logging
 internal import Processes
-internal import Security
 internal import Subprocess
 internal import System
 
@@ -79,9 +78,7 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
     func isSameAccount(as other: Self) -> Bool { accountID == other.accountID && organizationID == other.organizationID }
 }
 
-nonisolated struct Account: Codable, Identifiable, Sendable {
-    private enum CodingKeys: CodingKey { case id, provider }
-
+nonisolated struct Account: Equatable, Identifiable, Sendable {
     let id: UUID
     let provider: Provider
     var identity: AccountIdentity
@@ -96,35 +93,6 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
 
     func metadata(_ fields: Logger.Metadata = [:]) -> Logger.Metadata {
         provider.metadata(id, fields.merging(identity.email.map { email in ["email": "\(email, privacy: .private)"] } ?? [:]) { stated, _ in stated })
-    }
-}
-
-nonisolated extension Account {
-    init(from decoder: any Decoder) throws(any Error) {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self = try Self(id: fields.decode(UUID.self, forKey: .id), provider: fields.decode(Provider.self, forKey: .provider), identity: AccountIdentity(from: decoder))
-    }
-
-    func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(id, forKey: .id)
-        try fields.encode(provider, forKey: .provider)
-        try identity.encode(to: encoder)
-    }
-}
-
-enum AccountOperation: String, Sendable {
-    case refresh = "Refreshing usage"
-    case activate = "Switching account"
-    case signIn = "Signing in"
-    case remove = "Removing account"
-
-    struct Run: Sendable {
-        let account: UUID
-        let token: UUID
-        let kind: AccountOperation
-        let cancel: @Sendable () -> Void
-        let wait: @Sendable () async -> Void
     }
 }
 
@@ -146,6 +114,7 @@ struct SignInAttempt: Sendable {
     let provider: Provider
     let run: AccountOperation.Run
     var phase = Phase.pending
+    var isUnseen = false
 
     var id: UUID { phase[case: \.connected] ?? run.account }
     var isRunning: Bool { phase.is(\.pending) || phase.is(\.cancelling) }
@@ -163,7 +132,7 @@ struct SignInAttempt: Sendable {
     case decoding(DecodingError)
     case encoding(EncodingError)
     case file(FileError)
-    case keychain(OSStatus)
+    case keychain(SecurityStatus)
     case keychainItemMissing(KeychainItem)
     case keychainItemConflict(KeychainItem)
     case keychainItemUnreadable(KeychainItem)
@@ -194,7 +163,6 @@ struct SignInAttempt: Sendable {
     var recoverySuggestion: String? {
         switch self {
         case .file(let failure) where failure.is(\.alreadyLocked): "Retry when the credential update finishes"
-        case .keychain(let status): SecCopyErrorMessageString(status, nil) as String?
         case .notInstalled(let provider): "Install \(provider.tool) to use \(provider.name) accounts"
         case .signInPageUnopened(let page): "Open \(page.absoluteString) in a browser"
         case .accountOnHold(let appeal): "View details or appeal at \(appeal.absoluteString)"
@@ -204,6 +172,7 @@ struct SignInAttempt: Sendable {
         case .desktopRunning(let provider): "Quit the \(provider.tool) app and try again"
         case .sessionsOnDaemon: "Switch again once these Codex sessions in a terminal end"
         case .loginRenewing: "Switch again once these Codex sessions renew the login or end"
+        case .aggregate(let failures): failures.first?.recoverySuggestion
         default: underlyingRecoverySuggestion
         }
     }
@@ -212,9 +181,10 @@ struct SignInAttempt: Sendable {
         self =
             switch error {
             case is CancellationError: .cancelled
+            case let code as Errno where code == .canceled: .cancelled
             case let failure as DecodingError: .decoding(failure)
             case let failure as EncodingError: .encoding(failure)
-            case let failure as ApplicationError: .application(failure)
+            case let failure as ApplicationError: Self(failure.errors.map { cause in cause.is(\.cancelled) ? .cancelled : .application(cause) }) ?? .application(failure)
             case let failure as FileError: Self(failure.errors.map { cause in cause.is(\.cancelled) ? .cancelled : .file(cause) }) ?? .file(failure)
             case let failure as ProcessError where failure.is(\.cancelled): .cancelled
             case let failure as ProcessError: .process(failure)
@@ -240,6 +210,10 @@ nonisolated extension AccountError {
     }
 
     var cause: Self { errors.first ?? self }
+
+    func replacingCause(with cause: Self) -> Self { cause.adding(Array(errors.dropFirst())) }
+
+    var presentation: String { [cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". ") }
 
     var signIn: SignInCause? { cause[case: \.signInRequired]?.1 }
 

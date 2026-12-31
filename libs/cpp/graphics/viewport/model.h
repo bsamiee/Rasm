@@ -9,6 +9,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/primitives.h"
 #include "view.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
@@ -44,24 +45,14 @@ typedef enum __attribute__((flag_enum)) viewport_vertex_flags : uint32_t {
 } viewport_vertex_flags;
 
 typedef struct viewport_body {
-#ifdef __METAL_VERSION__
-    const device packed_float3* positions;
-    const device uint* triangles;
-    const device packed_float3* normals;
-    const device uint* slots;
-    const device uint* materials;
-    const device uint* parts;
-    const device half4* colors;
-#else
-    uint64_t positions MEANING("GPU address of the vertices");
-    uint64_t triangles MEANING("GPU address of three vertices for each triangle, counterclockwise from outside");
-    uint64_t normals MEANING("GPU address of three floats for the outward normal at each triangle corner, 0 for flat faces");
-    uint64_t slots MEANING("GPU address of the material slot of each triangle, 0 for one slot numbered 0");
-    uint64_t materials MEANING("GPU address of the material in each slot, 0 to count slots up from the body's own material");
-    uint64_t parts MEANING("GPU address of the part each triangle belongs to, counted from 0 and added to the number of the object. 0 for a body of one part. A cut names the first part, so solids "
-                           "a cut tells apart are bodies of their own");
-    uint64_t colors MEANING("GPU address of four half floats for the color at each triangle corner, linear with its opacity apart, which multiplies that of the material, as a scan has. 0 for none");
-#endif
+    DEVICE_POINTER(packed_float3) positions MEANING("GPU address of the vertices");
+    DEVICE_POINTER(uint) triangles MEANING("GPU address of three vertices for each triangle, counterclockwise from outside");
+    DEVICE_POINTER(packed_float3) normals MEANING("GPU address of three floats for the outward normal at each triangle corner, 0 for flat faces");
+    DEVICE_POINTER(uint) slots MEANING("GPU address of the material slot of each triangle, 0 for one slot numbered 0");
+    DEVICE_POINTER(uint) materials MEANING("GPU address of the material in each slot, 0 to count slots up from the body's own material");
+    DEVICE_POINTER(uint) parts MEANING("GPU address of the part each triangle belongs to, counted from 0 and added to the number of the object. 0 for a body of one part. A cut names the first part, so solids "
+                                       "a cut tells apart are bodies of their own");
+    DEVICE_POINTER(half4) colors MEANING("GPU address of four half floats for the color at each triangle corner, linear with its opacity apart, which multiplies that of the material, as a scan has. 0 for none");
     packed_float3 x MEANING("Meters in the scene for one unit along the first axis of the body");
     packed_float3 y;
     packed_float3 z;

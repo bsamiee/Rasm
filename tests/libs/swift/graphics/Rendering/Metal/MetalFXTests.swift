@@ -15,9 +15,9 @@ internal import simd
 private struct Scene: Sendable {
     static let side = 64
     static let limit = Duration.milliseconds(500)
-    static let projection = simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])
 
     let ring: FrameRing
+    let camera: Camera
     let depth: any MTLTexture
     let still: any MTLTexture
     let upscaler = TemporalUpscaler()
@@ -25,8 +25,13 @@ private struct Scene: Sendable {
     init() throws {
         let device = try GPU.current.device
         ring = try FrameRing.alone(on: device, limit: Self.limit)
+        camera = try #require(Camera(clipFromScene: simd_float4x4(rows: [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -1.001, -0.1), SIMD4(0, 0, -1, 0)])))
         depth = try device.texture(.depth32Float, Self.side, Self.side, usage: [.shaderRead, .renderTarget], storage: .private)
         still = try device.texture(.rg16, Self.side, Self.side) { _, _ in .zero }
+    }
+
+    func rendered(_ color: any MTLTexture, motion: (any MTLTexture)? = nil, at time: Double) -> RenderedFrame {
+        RenderedFrame(color: color, depth: depth, motion: motion ?? still, from: camera, at: time)
     }
 
     func send(_ side: Int, _ pass: (any MTLTexture) -> Pass) async throws -> (command: GPUSubmission, picture: any MTLTexture) {
@@ -44,11 +49,14 @@ private struct Scene: Sendable {
             let level = Float16((x + y + phase) % 2)
             return SIMD4(level, level, level, 1)
         }
-        return try await send(side) { output in .upscale(TemporalUpscaler.Frame(color: color, depth: depth, motion: still, into: output, at: time, previousTime: previous), using: upscaler) }
+        return try await send(side) { output in .upscale(TemporalUpscaler.Frame(rendered(color, at: time), into: output, previousTime: previous), using: upscaler) }
     }
 }
 
-private func meanDifference(_ first: [Float], _ second: [Float]) -> Float { zip(first, second).reduce(0) { total, pair in total + abs(pair.0 - pair.1) } / Float(first.count) }
+private func meanDifference(_ first: [Float], _ second: [Float]) throws -> Float {
+    try #require(first.count == second.count)
+    return zip(first, second).reduce(0) { total, pair in total + abs(pair.0 - pair.1) } / Float(first.count)
+}
 
 private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLFXTemporalScalerDescriptor.supportsMetal4FX($0) })
 
@@ -64,17 +72,41 @@ private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLF
 
     private static func shown(_ frame: (command: GPUSubmission, picture: any MTLTexture)) async throws -> [Float] {
         _ = try await frame.command.completion()
-        return try frame.picture.raster(.rgba16).values.map { Float($0.x) }
+        let pixels = try frame.picture.raster(.rgba16).values
+        try #require(pixels.allSatisfy { pixel in pixel.isFinite }, "A pixel holds no number")
+        return pixels.map { pixel in Float(pixel.x) }
     }
 
     // --- [UPSCALER]
+
+    @Test(temporal) func aFrameThatCouldNotBeMadeLeavesTheHistoryAsItWas() async throws {
+        let (scene, whole) = (try Scene(), try Scene())
+        func next(_ phase: Int, at time: Double, after previous: Double?) async throws -> [Float] {
+            let frame = try await Self.shown(scene.board(phase, at: time, after: previous))
+            let apart = try await meanDifference(frame, Self.shown(whole.board(phase, at: time, after: previous)))
+            #expect(apart < 0.001)
+            return frame
+        }
+        let first = try await next(0, at: 1, after: nil)
+        await #expect(throws: AllocationError.texture(.rgba16Float, width: 0, height: 0)) { try await scene.board(1, at: 2, after: 1, side: 0) }
+        _ = try await next(1, at: 2, after: 1)
+        let third = try await next(0, at: 3, after: 2)
+        #expect(try meanDifference(first, third) > 0.01)
+    }
+
+    @Test(temporal) func aPictureOnlyTheGPUCanReadIsNoAnswer() async throws {
+        let scene = try Scene()
+        let command = try await scene.ring.submit { _ in }
+        let picture = try scene.ring.device.output(.rgba16, 4, 4, storage: .private)
+        await #expect(throws: AllocationError.unreadable(.rgba16Float, as: .rgba16Float, storage: .private)) { try await Self.shown((command, picture)) }
+    }
 
     @Test(temporal) func aFrameOfEqualInputsChangesWithTheFramesBeforeIt() async throws {
         let scene = try Scene()
         let first = try await Self.shown(scene.board(0, at: 1, after: nil))
         _ = try await Self.shown(scene.board(1, at: 2, after: 1))
         let third = try await Self.shown(scene.board(0, at: 3, after: 2))
-        #expect(meanDifference(first, third) > 0.01, "The scaler starts over at every frame")
+        #expect(try meanDifference(first, third) > 0.01, "The scaler starts over at every frame")
     }
 
     @Test(temporal, arguments: Restart.allCases) func aFrameWithoutItsHistoryEqualsAFirstFrame(_ restart: Restart) async throws {
@@ -88,7 +120,7 @@ private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLF
         case .anotherSize, .cut: ()
         }
         let restarted = try await Self.shown(scene.board(1, at: 2, after: restart == .cut ? nil : 1, side: side))
-        #expect(meanDifference(first, restarted) < 0.001, "The frame shows what came before it")
+        #expect(try meanDifference(first, restarted) < 0.001, "The frame shows what came before it")
     }
 
     @Test(temporal) func framesSentAtOnceShowWhatFramesAwaitedInTurnShow() async throws {
@@ -99,7 +131,7 @@ private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLF
                 let sent = try await together.board(index, at: time, after: previous)
                 return (sent: sent, expected: try await Self.shown(inTurn.board(index, at: time, after: previous)))
             })
-        let differences = try await Array(frames.async.map { frame in meanDifference(try await Self.shown(frame.sent), frame.expected) })
+        let differences = try await Array(frames.async.map { frame in try meanDifference(await Self.shown(frame.sent), frame.expected) })
         #expect(differences.allSatisfy { $0 < 0.001 })
     }
 
@@ -121,8 +153,8 @@ private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLF
             let frame = try await scene.send(2 * side) { output in
                 .denoise(
                     TemporalDenoiser.Frame(
-                        color: color, depth: scene.depth, motion: scene.still, diffuseAlbedo: white, specularAlbedo: dark, normal: facing, roughness: rough, into: output, at: Double(index),
-                        worldToView: matrix_identity_float4x4, viewToClip: Scene.projection, previousTime: index == 0 ? nil : Double(index - 1)), using: denoiser)
+                        scene.rendered(color, at: Double(index)), diffuseAlbedo: white, specularAlbedo: dark, normal: facing, roughness: rough, into: output,
+                        previousTime: index == 0 ? nil : Double(index - 1)), using: denoiser)
             }
             let shown = try await Self.shown(frame)
             let noisy = noise.values.reduce(Float.zero) { sum, level in sum + abs(Float(level) - 0.5) }
@@ -148,9 +180,8 @@ private let temporal = Scoped<GPU>.gpu("MetalFX temporal scaling", isMet: { MTLF
         let shown = try await (1..<squares.count).async.reduce([Float]()) { _, index in
             let frame = try await scene.send(side) { output in
                 .interpolate(
-                    FrameInterpolator.Frame(
-                        color: squares[index], depth: scene.depth, motion: motion, into: output, between: Double(index - 1), and: Double(index), worldToView: matrix_identity_float4x4,
-                        viewToClip: Scene.projection, previousColor: squares[index - 1]), using: interpolator)
+                    FrameInterpolator.Frame(scene.rendered(squares[index], motion: motion, at: Double(index)), after: Double(index - 1), into: output, previousColor: squares[index - 1]),
+                    using: interpolator)
             }
             return try await Self.shown(frame)
         }

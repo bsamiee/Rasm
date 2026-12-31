@@ -1,5 +1,4 @@
 public import AccessibilityControl
-internal import ApplicationServices.HIServices
 public import Applications
 public import CasePaths
 public import Concurrency
@@ -62,6 +61,9 @@ public import WindowServer
     case notOnConsole
     case screenLocked
     case displayAsleep
+    case desktop(DesktopError)
+    case keyLayout(KeyboardError)
+    case pasteboardWriteRefused(preparation: Int)
     case accessibility(AccessibilityStatus)
     case accessibilityResponse(AccessibilityError)
     case windowServer(GraphicsStatus)
@@ -99,6 +101,7 @@ public import WindowServer
         case .alreadyRunning: "Attach to the running instance or request a new instance when launching."
         case .notOnConsole: "Switch the macOS session back to the active console."
         case .screenLocked: "Unlock the macOS screen before running desktop automation."
+        case .pasteboardWriteRefused: "The pasteboard was cleared for this write and took none of its content. Read it before writing again."
         case .displayAsleep: "Wake the display before running desktop automation."
         case .closedToCapture: "Allow screen recording for the window or choose an eligible capture source."
         case .spansDisplays: "Move the window onto a single display or capture a single-display region."
@@ -141,6 +144,8 @@ public import WindowServer
 
 extension AutomationError {
     var isUnanswered: Bool { accessibilityFailure?.isUnanswered == true }
+
+    static func notOpen(near container: Container?) -> Self { .notOpen(nearest: container.map { NearestContainer(kind: $0.kind, title: $0.title) }) }
 
     public init(_ error: PrivacyError) { self = .privacy(error) }
 
@@ -194,10 +199,9 @@ extension AutomationError {
             case .file(let failure): .file(failure)
             case .process(let failure): .process(failure)
             case .aggregate(let errors): .aggregate(errors.map { error in Self(error) })
-            case .launchTimedOut, .unsupportedOpenParameters, .undeclared, .invalidDefinition, .encodingFailed, .activating, .deadlineExpired, .invalidReply, .osa, .notPermitted, .undelivered,
-                .unanswered, .replied:
+            case .launchTimedOut, .terminationTimedOut, .unsupportedOpenParameters, .undeclared, .invalidDefinition, .encodingFailed, .activating, .deadlineExpired, .invalidReply, .osa, .notPermitted,
+                .undelivered, .unanswered, .replied, .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint:
                 .event(error)
-            case .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint: .foundation(error as NSError)
             }
     }
 
@@ -230,8 +234,11 @@ extension AutomationError {
     init(_ error: DesktopError) {
         self =
             switch error {
-            case .graphics(_, let status): .windowServer(status)
-            case .size, .unsupported: .foundation(error as NSError)
+            case .cancelled: .cancelled
+            case .notOnConsole: .notOnConsole
+            case .screenLocked: .screenLocked
+            case .displayAsleep: .displayAsleep
+            default: .desktop(error)
             }
     }
 
@@ -247,20 +254,11 @@ extension AutomationError {
         self =
             switch error {
             case .unmapped, .keyboards, .keyboard: .absent
-            case .inputSource, .symbolicHotKeys, .eventHandler, .hotKeyRegistration, .sharingConflict, .mappingConflict, .malformedMapping, .mappingRefused: .foundation(error as NSError)
+            default: .keyLayout(error)
             }
     }
 
     init(_ code: CGError) { self.init(WindowServerError(code)) }
-
-    init(_ error: AXError, process: pid_t?, call: AccessibilityCall = .read) { self.init(AccessibilityError(error, process: process, call: call)) }
-
-    init(_ error: AXError, process: ProcessInstance, call: AccessibilityCall = .read) {
-        let failure = AccessibilityError(error, process: process.pid, call: call)
-        self =
-            switch failure {
-            case .unanswered where process.hasExited, .notOpen where process.hasExited: .system(.noSuchProcess)
-            default: Self(failure)
-            }
-    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------

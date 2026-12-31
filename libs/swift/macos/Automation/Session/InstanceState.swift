@@ -11,7 +11,7 @@ public import Processes
 internal import Subprocess
 public import System
 internal import Tagged
-internal import WindowServer
+public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,16 +24,16 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
     }
 
     public let id: UInt64
-    public let type: UInt32
+    public let type: SpaceRecord.TypeCode?
     public let shown: Bool
     public let display: UUID?
 
-    init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id.rawValue, record.rawType, record.isOrderedIn, display) }
+    init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id.rawValue, record.type, record.isOrderedIn, display) }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(AttributeInteger(id), forKey: .id)
-        try fields.encode(type, forKey: .type)
+        try fields.encodeIfPresent(type, forKey: .type)
         try fields.encode(shown, forKey: .shown)
         try fields.encodeIfPresent(display, forKey: .display)
     }
@@ -186,17 +186,19 @@ extension InstanceState.Activity: Encodable {
 }
 
 extension InstanceState.Activity {
-    static func statusItemCounts(_ items: [pid_t: ServerConnection.StatusItems]) async -> (observed: [ProcessInstance: Int], failure: AutomationError?) {
+    static func statusItemCounts(
+        _ items: [pid_t: ServerConnection.StatusItems],
+        firstChild: @escaping @Sendable (Element) async throws(AccessibilityError) -> Element? = { item async throws(AccessibilityError) in try await item.children(range: 0..<1, priority: .low).first }
+    ) async -> (observed: [ProcessInstance: Int], failure: AutomationError?) {
         let hosts = await items.values.concurrentMap { host async -> (counts: [ProcessInstance: Int], failures: [AutomationError]) in
             let owners = await host.elements.concurrentMap { item async -> Result<ProcessInstance, AutomationError> in
-                let reference: Element
-                do throws(AccessibilityError) { reference = try await item.children(range: 0..<1, priority: .low).first ?? item } catch
-                    where error.isAbsent && error.cause != .missing && error.cause != .null
-                { reference = item } catch { return .failure(AutomationError(error)) }
-                return reference.applicationProcess.map(Result.success) ?? .failure(.unanswered)
+                let child = await Result { () async throws(AccessibilityError) in try await firstChild(item) }
+                return child.flatMapError { error in error.isAbsent && error.cause != .missing && error.cause != .null ? .success(nil) : .failure(error) }.mapError(AutomationError.init).flatMap { child in
+                    (child ?? item).applicationProcess.map(Result.success) ?? .failure(.unanswered)
+                }
             }
-            let counts = Dictionary(owners.lazy.compactMap { $0[case: \.success] }.map { ($0, 1) }, uniquingKeysWith: +)
-            let failures = owners.compactMap { $0[case: \.failure] }
+            let counts = Dictionary(owners.lazy.compactMap { $0.success }.map { ($0, 1) }, uniquingKeysWith: +)
+            let failures = owners.compactMap { $0.failure }
             return (counts, failures + [host.failure.map(AutomationError.init)].compactMap(\.self))
         }
         let counts = Dictionary(hosts.lazy.flatMap(\.counts).map { ($0.key, $0.value) }, uniquingKeysWith: max)
@@ -265,10 +267,7 @@ extension InstanceState.Window {
         let placements: [(SpaceRecord.ID, (record: SpaceRecord, display: UUID?))] =
             windows.first.map { _ in connection.managedDisplays().flatMap { display in display.spaces.map { record in (record.id, (record: record, display: Optional(display.displayUUID))) } } } ?? []
         let spaces = Dictionary(placements) { shared, next in
-            switch shared.display == next.display {
-            case true: (next.record, next.display)
-            case false: (next.record, nil)
-            }
+            (next.record, shared.display == next.display ? next.display : nil)
         }.mapValues { placed in SpaceSnapshot(placed.record, display: placed.display) }
         return windows.map { record in
             let placed = (record.spaceIDs ?? []).compactMap { id in spaces[id] }

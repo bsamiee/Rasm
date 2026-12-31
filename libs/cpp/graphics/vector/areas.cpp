@@ -16,6 +16,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
@@ -326,11 +327,20 @@ struct Hatcher {
     Draws draws{.seed = hatch.seed};
     vector_fill_rule rule;
 
-    auto most() const -> double {
-        const auto span = bounds.high - bounds.low;
-        const auto pieces = span.x / pattern.period + 2;
-        const auto each = hatch.family.dashes > 0U ? pieces * hatch.family.dashes : hatch.family.marks.length > 0.0F ? pieces : 2.0;
-        return outline.empty() ? 0.0 : (span.y / spacing + 1) * each;
+    MEANING("Pieces its rows take, each edge of the outline cut by the rows it spans") auto most() const -> double {
+        const auto span = simd_max(bounds.high - bounds.low, simd_double2{});
+        const auto cuts = std::ranges::fold_left(outline, 0.0, [this](double held, const Quadratic& edge) {
+            const auto placed = base.place(edge);
+            return held + (placed.high().y - placed.low().y) / spacing + 1;
+        });
+        const bool parted = hatch.family.dashes > 0U || hatch.family.marks.length > 0.0F;
+        return (cuts + (parted ? (span.y / spacing + 1) * span.x / pattern.period : 0.0)) * std::max(hatch.family.dashes, 1U);
+    }
+
+    MEANING("Rows and repeats from the start of the pattern to the far side of the area") auto farthest() const -> double {
+        const auto reach = simd_max(simd_max(-bounds.low, bounds.high), simd_double2{});
+        const auto rows = reach.y / spacing + 1;
+        return std::max(rows, (reach.x + rows * std::abs(double{hatch.family.shift})) / pattern.period + 1);
     }
 
     // --- [PIECES]
@@ -489,7 +499,7 @@ struct Hatcher {
         const auto middle = std::midpoint(bounds.low.x, bounds.high.x);
         const auto strays = 0.5 * double{hatch.family.marks.unevenness};
         const auto first = std::ceil(bounds.low.y / spacing - strays);
-        const auto count = std::max(static_cast<std::int64_t>(std::floor(bounds.high.y / spacing + strays) - first) + 1, std::int64_t{0});
+        const auto count = static_cast<std::int64_t>(std::max(std::floor(bounds.high.y / spacing + strays) - first, -1.0)) + 1;
         const bool joins = hatch.joined > 0.0F && hatch.family.dashes == 0U && !(hatch.family.marks.length > 0.0F);
         std::ranges::for_each(strands(first, joins ? count : 0, middle), [&](const Strand& strand) { zigzag(made, strand); });
         std::ranges::for_each(std::views::indices(joins ? 0 : count), [&](std::int64_t index) {
@@ -502,22 +512,24 @@ struct Hatcher {
 };
 
 auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, vector_fill_rule rule) -> std::expected<Path_record, scheduling_refusal> {
-    const Outlined_paths drawn{area};
-    const auto outline = drawn.closed(drawn.contours, finest_of(drawn.curves)) | std::views::join | std::ranges::to<std::vector>();
-    return data::outcomes::fold(std::views::enumerate(hatches), Path_record{}, [&](Path_record made, const auto& entry) {
-        const auto& [index, hatch] = entry;
-        const auto row = static_cast<std::uint32_t>(index + 1);
-        const Hatcher hatcher{.hatch = hatch, .outline = outline, .rule = rule};
-        return every(kept_within(std::as_bytes(std::span{&hatch, 1UZ}), limits_of<vector_hatch>(), row),
-            within("family.spacing", hatch.family.spacing, least_normal, greatest_finite, row),
-            within("family.lengths", hatch.family.dashes > 0U ? hatcher.pattern.period : 1.0, least_normal, greatest_finite, row))
-            .and_then([&] {
-                const auto least = double{hatch.family.spacing} * (hatcher.most() + static_cast<double>(made.verbs.size())) / static_cast<double>(vector_curve_limit);
-                return within("family.spacing", hatch.family.spacing, least, greatest_finite, row).transform([&] {
-                    std::ranges::for_each(std::views::repeat(hatcher, outline.empty() ? 0 : 1), [&](const Hatcher& held) { held.cover(made); });
+    return Outlined_paths::trace(area).and_then([&](const Outlined_paths& drawn) {
+        const auto outline = drawn.closed(drawn.contours, finest_of(drawn.curves)) | std::views::join | std::ranges::to<std::vector>();
+        return data::outcomes::fold(std::views::enumerate(hatches), Path_record{}, [&](Path_record made, const auto& entry) {
+            const auto& [index, hatch] = entry;
+            const auto row = static_cast<std::uint32_t>(index + 1);
+            const Hatcher hatcher{.hatch = hatch, .outline = outline, .rule = rule};
+            return every(kept_within(std::as_bytes(std::span{&hatch, 1UZ}), limits_of<vector_hatch>(), row),
+                within("family.spacing", hatch.family.spacing, least_normal, greatest_finite, row),
+                within("family.lengths", hatch.family.dashes > 0U ? hatcher.pattern.period : 1.0, least_normal, greatest_finite, row))
+                .and_then([&] {
+                    const auto least = double{hatch.family.spacing} * (hatcher.most() + static_cast<double>(made.verbs.size())) / static_cast<double>(vector_curve_limit);
+                    return every(within("start", hatcher.farthest(), 0, 0x1p53, row), within("family.spacing", hatch.family.spacing, least, greatest_finite, row));
+                })
+                .transform([&] {
+                    hatcher.cover(made);
                     return std::move(made);
                 });
-            });
+        });
     });
 }
 

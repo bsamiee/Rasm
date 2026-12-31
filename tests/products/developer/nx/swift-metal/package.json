@@ -1,0 +1,36 @@
+{
+    "name": "@rasm/test-nx-swift-metal",
+    "private": true,
+    "description": "Build and draw with an external Swift package and its generated Metal shaders",
+    "os": [
+        "darwin"
+    ],
+    "type": "module",
+    "devDependencies": {
+        "@rasm/nx-swift": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "host": "metal"
+        },
+        "implicitDependencies": [
+            "Rasm-Package"
+        ],
+        "targets": {
+            "test-host": {
+                "parallelism": false,
+                "inputs": [
+                    "...",
+                    "^default",
+                    "{workspaceRoot}/.config/xcode/*-Metal.xctestplan",
+                    "xcode"
+                ]
+            }
+        }
+    }
+}

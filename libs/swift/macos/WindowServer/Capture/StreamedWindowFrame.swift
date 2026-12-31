@@ -1,3 +1,4 @@
+internal import CasePathsCore
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 public import CoreMedia
@@ -5,6 +6,7 @@ internal import CoreVideo
 internal import Desktop
 internal import Encoding
 internal import Foundation
+public import ImageIO
 @unsafe @preconcurrency public import IOSurface
 @unsafe @preconcurrency public import ScreenCaptureKit
 internal import Synchronization
@@ -18,24 +20,33 @@ public struct ScreenFrameInfo: Sendable {
     public let contentRect: CGRect?
     public let scaleFactor: CGFloat?
     public let contentScale: CGFloat?
+    public let videoOrientation: CGImagePropertyOrientation?
     public let displayTime: UInt64?
     public let dirtyRects: [CGRect]
 
     public init?(_ sample: CMSampleBuffer, clock: CMClock? = nil) {
         let attachments = sample.sampleAttachments.first
         func value(_ key: SCStreamFrameInfo) -> Any? { attachments?[.init(rawValue: key.rawValue as CFString)] }
+        func number(_ key: SCStreamFrameInfo) -> JSONValue? { (value(key) as? NSNumber).map { JSONValue($0) } }
+        func integer<Value: BinaryInteger>(_ key: SCStreamFrameInfo) -> Value? { number(key)?.integer.flatMap { Value(exactly: $0) } }
+        func scale(_ key: SCStreamFrameInfo) -> CGFloat? {
+            let factor = CGFloat(number(key)?.double ?? 0)
+            return factor.isFinite && factor > 0 ? factor : nil
+        }
         let content = value(.contentRect)
         let area = Self.rect(content)
-        switch ((value(.status) as? Int).flatMap(SCFrameStatus.init(rawValue:)), content, area) {
+        switch (integer(.status).flatMap(SCFrameStatus.init(rawValue:)), content, area) {
         case (nil, _, _), (.complete?, .some, nil), (.started?, .some, nil): return nil
         case (let status?, _, _): self.status = status
         }
         screenRect = Self.rect(value(.screenRect))
         contentRect = area
-        scaleFactor = (value(.scaleFactor) as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        contentScale = (value(.contentScale) as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        scaleFactor = scale(.scaleFactor)
+        contentScale = scale(.contentScale)
+        videoOrientation = integer(.videoOrientation).flatMap(CGImagePropertyOrientation.init(rawValue:))
+        let shownAt: UInt64? = integer(.displayTime)
         displayTime =
-            switch value(.displayTime) as? UInt64 {
+            switch shownAt {
             case let time? where time > 0: time
             default:
                 clock.flatMap { source in
@@ -88,18 +99,24 @@ public struct StreamedWindowFrame: Sendable {
                 var session: VTPixelTransferSession?
                 let status = unsafe VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session)
                 return switch session {
-                case let session?: session
-                case nil: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+                case let session? where status == noErr: session
+                default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
                 }
             }
+
+            func invalidate() { VTPixelTransferSessionInvalidate(session) }
 
             func copy(_ source: CVReadOnlyPixelBuffer) throws(any Error) -> CVReadOnlyPixelBuffer {
                 let copy = try pool.makeMutablePixelBuffer()
                 let status = source.withUnsafeBuffer { source in
                     copy.withUnsafeBuffer { target in
                         CVBufferRemoveAllAttachments(target)
-                        CVBufferSetAttachments(target, CVBufferCopyAttachments(source, .shouldNotPropagate) ?? [:] as CFDictionary, .shouldNotPropagate)
-                        return VTPixelTransferSessionTransferImage(session, from: source, to: target)
+                        let status = VTPixelTransferSessionTransferImage(session, from: source, to: target)
+                        let local = status == noErr ? CVBufferCopyAttachments(source, .shouldNotPropagate) as? [String: AnyObject] : nil
+                        local?.lazy.filter { !CVBufferHasAttachment(target, $0.key as CFString) }.forEach { key, value in
+                            CVBufferSetAttachment(target, key as CFString, value, .shouldNotPropagate)
+                        }
+                        return status
                     }
                 }
                 return switch status {
@@ -113,9 +130,10 @@ public struct StreamedWindowFrame: Sendable {
 
         public init() {}
 
+        deinit { tools.withLock { held -> Void in held?.invalidate() } }
+
         fileprivate func copy(_ source: CVReadOnlyPixelBuffer) throws(any Error) -> CVReadOnlyPixelBuffer {
-            let format = source.withUnsafeBuffer { buffer in CVPixelBufferGetPixelFormatType(buffer) }
-            var attributes = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: format), size: source.size, compatibility: .metalTexture)
+            var attributes = CVPixelBufferCreationAttributes(pixelFormatType: source.pixelFormatType, size: source.size, compatibility: .metalTexture)
             attributes.backing = .ioSurface
             return try tools.withLock { [attributes] held in
                 let current = try Tools(for: attributes, reusing: held)
@@ -134,18 +152,16 @@ public struct StreamedWindowFrame: Sendable {
     private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer, copier: Copier) throws(WindowServerError) {
         let extent = CGRect(origin: .zero, size: CGSize(pixels.size))
         let density = info.scaleFactor ?? 1
-        contentPixels = info.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(extent) ?? extent
+        let content = info.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)) ?? extent
+        try WindowServerError.require(content.isFiniteNonEmpty, .init(CGError.illegalArgument))
+        contentPixels = content.integral.intersection(extent)
         (self.scope, self.info, self.pixels, self.copier) = (scope, info, pixels, copier)
-        try WindowServerError.check(contentPixels.isFiniteNonEmpty && bounds.isFiniteNonEmpty ? .success : .illegalArgument)
+        try WindowServerError.require(contentPixels.isFiniteNonEmpty && bounds.isFiniteNonEmpty, .init(CGError.illegalArgument))
     }
 
     public init(_ sample: CMSampleBuffer, info: ScreenFrameInfo, scope: Scope, copier: Copier = Copier()) throws(WindowServerError) {
-        switch sample.isValid && sample.dataReadiness == .ready ? sample.imageBuffer : nil {
-        case let source?:
-            nonisolated(unsafe) let pixels = source
-            try self.init(scope: scope, info: info, pixels: unsafe CVReadOnlyPixelBuffer(unsafeBuffer: pixels), copier: copier)
-        case nil: throw WindowServerError.absent
-        }
+        nonisolated(unsafe) let pixels = try WindowServerError.require(sample.isValid && sample.dataReadiness == .ready ? sample.imageBuffer : nil, or: .absent)
+        try self.init(scope: scope, info: info, pixels: unsafe CVReadOnlyPixelBuffer(unsafeBuffer: pixels), copier: copier)
     }
 
     public func detached() throws(WindowServerError) -> Self { try Self(scope: scope, info: info, pixels: WindowServerError.catching { try copier.copy(pixels) }, copier: copier) }
@@ -163,9 +179,9 @@ public struct StreamedWindowFrame: Sendable {
     public var dirtyBounds: CGRect? {
         let region = bounds
         let content = contentPixels
-        let placing = CGAffineTransform(translationX: region.minX, y: region.minY).scaledBy(x: region.width / content.width, y: region.height / content.height).translatedBy(
-            x: -content.minX, y: -content.minY)
-        let dirty = info.dirtyRects.reduce(CGRect.null) { joint, rect in joint.union(rect.applying(placing).intersection(region)) }
+        let visible = info.dirtyRects.reduce(CGRect.null) { joint, rect in joint.union(rect.intersection(content)) }
+        let scale = CGAffineTransform(scaleX: region.width / content.width, y: region.height / content.height)
+        let dirty = visible.offsetBy(dx: -content.minX, dy: -content.minY).applying(scale).offsetBy(dx: region.minX, dy: region.minY).intersection(region)
         return dirty.isFiniteNonEmpty ? dirty : nil
     }
 }

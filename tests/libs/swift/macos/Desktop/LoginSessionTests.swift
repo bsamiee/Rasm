@@ -1,8 +1,10 @@
+internal import CoreGraphics
 internal import CustomDump
-internal import Desktop
 internal import Foundation
-internal import Synchronization
+internal import TestSupport
 internal import Testing
+
+@testable internal import Desktop
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -10,6 +12,40 @@ private let availabilityCases: [(onConsole: Bool, locked: Bool, asleep: Bool, ex
     (false, false, false, .notOnConsole), (false, true, false, .notOnConsole), (false, false, true, .notOnConsole), (false, true, true, .notOnConsole), (true, true, false, .screenLocked),
     (true, true, true, .screenLocked), (true, false, true, .displayAsleep), (true, false, false, .available)
 ]
+
+private let awake = LoginSession(onConsole: true, locked: false, asleep: false)
+private let asleep = LoginSession(onConsole: true, locked: false, asleep: true)
+private let locked = LoginSession(onConsole: true, locked: true, asleep: false)
+private let elsewhere = LoginSession(onConsole: false, locked: false, asleep: false)
+private let unreadable = DesktopError.graphics(.onlineDisplays, GraphicsStatus(.cannotComplete))
+
+private struct Activity: ~Copyable, Sendable {
+    let log: Recorded<String>
+
+    init(recordedIn log: Recorded<String>) {
+        self.log = log
+        log.append("activated")
+    }
+
+    deinit { log.append("released") }
+}
+
+private let wakes: [(limit: Duration, readings: [Result<LoginSession, DesktopError>], outcome: Result<LoginSession, DesktopError>, log: [String])] = [
+    (.zero, [.success(asleep)], .failure(.displayAsleep), []), (.seconds(5), [.success(awake)], .success(awake), []), (.seconds(5), [.success(locked)], .failure(.screenLocked), []),
+    (.seconds(5), [.success(asleep), .success(awake)], .success(awake), ["observed"]),
+    (.seconds(5), [.success(asleep), .success(asleep), .success(asleep), .success(awake)], .success(awake), ["observed", "activated", "released"]),
+    (.seconds(5), [.success(asleep), .success(asleep), .success(locked)], .failure(.screenLocked), ["observed", "activated", "released"]),
+    (.seconds(5), [.success(asleep), .success(asleep), .success(elsewhere)], .failure(.notOnConsole), ["observed", "activated", "released"]),
+    (.seconds(5), [.success(asleep), .success(asleep), .failure(unreadable)], .failure(unreadable), ["observed", "activated", "released"])
+]
+
+private func script(_ readings: [Result<LoginSession, DesktopError>]) -> @Sendable () async throws(DesktopError) -> LoginSession {
+    let read = Recorded<Void>()
+    return { () async throws(DesktopError) in
+        read.append(())
+        return try readings[min(read.elements.count, readings.count) - 1].get()
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -37,18 +73,57 @@ struct LoginSessionTests {
         expectNoDifference(states, [true, false, true])
     }
 
-    @Test func observationEmitsInitialStateAndDistinguishesSecureInputWhileLocked() async {
-        let open = LoginSession(onConsole: true, locked: false, asleep: false)
-        let locked = LoginSession(onConsole: true, locked: true, asleep: false)
-        let secure = LoginSession(onConsole: true, locked: true, asleep: false, secureInput: .init())
-        let samples = [open, locked, locked, secure]
-        let pending = Mutex(samples[...])
+    @Test func onlyAnEqualReadingIsLeftOutOfTheChanges() async {
+        let secured = LoginSession(onConsole: true, locked: true, asleep: false, secureInput: .init())
+        let readings: [Result<LoginSession, DesktopError>] = [.success(awake), .success(locked), .success(locked), .success(secured), .failure(unreadable), .failure(unreadable), .success(secured)]
         let events = AsyncStream<Void> { continuation in
-            samples.dropFirst().forEach { _ in continuation.yield() }
+            readings.dropFirst().forEach { _ in continuation.yield() }
             continuation.finish()
         }
-        let changes = LoginSession.changes(on: events) { pending.withLock { $0.popFirst() ?? open } }
-        let states = await changes.reduce(into: [LoginSession]()) { values, session in values.append(session) }
-        expectNoDifference(states, [open, locked, secure])
+        let changes = LoginSession.changes(on: events, read: script(readings))
+        let states = await changes.reduce(into: [Result<LoginSession, DesktopError>]()) { states, session in states.append(session) }
+        expectNoDifference(states, [readings[0], readings[1], readings[3], readings[4], readings[5], readings[6]])
+    }
+
+    // --- [WAKE]
+
+    @Test(arguments: wakes) func aSleepingDisplayStaysAwakeOnlyWhileItIsAwaited(
+        limit: Duration, readings: [Result<LoginSession, DesktopError>], outcome: Result<LoginSession, DesktopError>, log: [String]
+    ) async {
+        let seen = Recorded<String>()
+        let settled = await Result { () async throws(DesktopError) in
+            try await LoginSession.require(
+                waking: limit, clock: HeldClock.stopped, read: script(readings),
+                observe: {
+                    seen.append("observed")
+                    return AsyncStream<Void> { continuation in
+                        readings.forEach { _ in continuation.yield() }
+                        continuation.finish()
+                    }
+                }, activate: { Activity(recordedIn: seen) })
+        }
+        expectNoDifference(settled, outcome)
+        expectNoDifference(seen.elements, log)
+    }
+
+    @Test(arguments: [(true, DesktopError.cancelled), (false, .displayAsleep)]) func aWakeNobodyAnswersReleasesTheDisplay(isCancelled: Bool, failure: DesktopError) async throws {
+        let (pauses, pause) = Call<Duration, Void>.held()
+        let (activations, activated) = AsyncStream<Void>.makeStream()
+        let events = AsyncStream<Void>.makeStream()
+        let seen = Recorded<String>()
+        let waking = Task {
+            try await LoginSession.require(
+                waking: .seconds(5), clock: HeldClock(pause: pause), read: { asleep }, observe: { events.stream },
+                activate: {
+                    defer { activated.yield() }
+                    return Activity(recordedIn: seen)
+                })
+        }
+        let timer = try #require(await pauses.first { _ in true })
+        _ = await activations.first { _ in true }
+        isCancelled ? waking.cancel() : timer.answer()
+        await #expect(throws: failure) { try await waking.value }
+        expectNoDifference(seen.elements, ["activated", "released"])
+        events.continuation.finish()
     }
 }

@@ -1,17 +1,9 @@
-internal import Concurrency
 internal import CustomDump
-internal import MemberwiseInit
 internal import Synchronization
 internal import TestSupport
 internal import Testing
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-@MemberwiseInit(.fileprivate) private final class Release: Sendable {
-    @Init(label: "_") fileprivate let notify: @Sendable () -> Void
-
-    deinit { notify() }
-}
+@testable internal import Concurrency
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -33,7 +25,14 @@ internal import Testing
     }
 
     @Test func aRunningKeyHoldsUpNoOther() async {
-        let image = Task.immediate { await tasks.outcome(for: "image") { [gate] () async throws(Refusal) in try await gate.value() } }
+        let running = Deferred<Void, Never>()
+        let image = Task.immediate {
+            await tasks.outcome(for: "image") { [gate] () async throws(Refusal) in
+                running.resolve()
+                return try await gate.value()
+            }
+        }
+        _ = await running.outcome()
         let icon = await tasks.outcome(for: "icon") { 1 }
         gate.resolve(7)
         let outcomes = [icon, await image.value]
@@ -42,20 +41,23 @@ internal import Testing
 
     @Test func aFailureReachesEveryCallerAndIsNotKept() async throws {
         let waiting = (0..<2).map { _ in Task.immediate { await tasks.outcome(for: "image") { [gate] () async throws(Refusal) in try await gate.value() } } }
-        gate.resolve(with: .failure(Refusal(field: "work")))
-        #expect(await waiting[0].value == .failure(Refusal(field: "work")))
-        #expect(await waiting[1].value == .failure(Refusal(field: "work")))
+        gate.resolve(with: .failure(Refusal("work")))
+        #expect(await waiting[0].value == .failure(Refusal("work")))
+        #expect(await waiting[1].value == .failure(Refusal("work")))
         #expect(try await tasks.value(for: "image") { 1 } == 1)
     }
 
     @Test func aCancelledCallerLeavesAtOnceAndTheLastToLeaveCancelsTheWork() async throws {
+        let running = Deferred<Void, Never>()
         let ended = Deferred<Bool, Never>()
         let work = { @Sendable [gate] () async throws(Refusal) in
+            running.resolve()
             _ = await gate.outcome()
             ended.resolve(Task.isCancelled)
             return 1
         }
         let waiting = (0..<2).map { _ in Task.immediate { await Result { () async throws(Refusal) in try await tasks.value(for: "image", work) } } }
+        _ = await running.outcome()
         waiting[0].cancel()
         #expect(await waiting[0].value == .failure(.cancelled))
         #expect(!ended.isResolved)
@@ -76,29 +78,69 @@ internal import Testing
     }
 
     @Test func aCallerOfHigherPriorityRaisesTheWork() async {
+        let running = Deferred<TaskPriority, Never>()
         let work = { @Sendable [gate] () async throws(Refusal) in
+            running.resolve(Task.currentPriority)
             _ = try await gate.value()
             return Int(Task.currentPriority.rawValue)
         }
-        let patient = Task.immediate(priority: .background) { await tasks.outcome(for: "image", work) }
+        let patient = Task.detached(priority: .background) { [tasks] in await tasks.outcome(for: "image", work) }
+        let initial = await running.wait().get()
+        #expect(initial < .high)
         let urgent = Task.immediate(priority: .high) { await tasks.outcome(for: "image", work) }
         gate.resolve(7)
         #expect(await patient.value == .success(Int(TaskPriority.high.rawValue)))
         #expect(await urgent.value == .success(Int(TaskPriority.high.rawValue)))
     }
 
-    @Test func anAbandonedRunEndsWithoutTheRunThatFollowedIt() async {
-        let ended = Deferred<Void, Never>()
-        let abandoned = Task.immediate {
-            await tasks.outcome(for: "image") { [gate, release = Release { ended.resolve() }] () async throws(Refusal) in
-                defer { extendLifetime(release) }
-                return await withTaskCancellationShield { await gate.outcome() == nil ? 1 : 2 }
+    @Test func raisingAnExistingCallerPromotesTheProducerOutsideTheQueueLock() async {
+        let installed = Deferred<TaskPriority, Never>()
+        let raised = Deferred<TaskPriority, Never>()
+        let failure = Refusal("work")
+        let patient = Task.detached(priority: .background) { [tasks, gate] in
+            await tasks.outcome(for: "image") { () async throws(Refusal) in
+                let outcome = await withTaskPriorityEscalationHandler {
+                    installed.resolve(Task.currentPriority)
+                    return await gate.wait()
+                } onPriorityEscalated: { _, priority in
+                    raised.resolve(priority)
+                }
+                return try outcome.get()
             }
         }
+        let initial = await installed.wait().get()
+        #expect(initial < .high)
+        patient.escalatePriority(to: .high)
+        let priority = await raised.outcome()
+        #expect((priority?.get() ?? .background) >= .high)
+        let neighbor = Task.immediate { await tasks.outcome(for: "image") { 0 } }
+        gate.resolve(with: .failure(failure))
+        #expect(await patient.value == .failure(failure))
+        #expect(await neighbor.value == .failure(failure))
+    }
+
+    @Test func anAbandonedRunEndsWithoutTheRunThatFollowedIt() async {
+        let running = Deferred<Void, Never>()
+        let ended = Deferred<Void, Never>()
+        let abandoned = Task.immediate {
+            await tasks.outcome(for: "image") { [gate, release = Snapshot(value: 0) { ended.resolve() }] () async throws(Refusal) in
+                defer { extendLifetime(release) }
+                running.resolve()
+                return await gate.wait() == .success(7) ? 2 : 1
+            }
+        }
+        _ = await running.outcome()
         abandoned.cancel()
         #expect(await abandoned.value == nil)
         let next = Deferred<Int, Refusal>()
-        let second = Task.immediate { await tasks.outcome(for: "image") { () async throws(Refusal) in try await next.value() } }
+        let started = Deferred<Void, Never>()
+        let second = Task.immediate {
+            await tasks.outcome(for: "image") { () async throws(Refusal) in
+                started.resolve()
+                return try await next.value()
+            }
+        }
+        _ = await started.outcome()
         gate.resolve(7)
         _ = await ended.outcome()
         let third = Task.immediate { await tasks.outcome(for: "image") { 4 } }
@@ -119,6 +161,7 @@ internal import Testing
             return try await gates[start].value()
         }
         let executor = ManualExecutor()
+        defer { executor.release() }
         let slow = Task(executorPreference: executor) { await tasks.outcome(for: "image", work) }
         executor.runUntilIdle()
         let asking = Task(executorPreference: InlineExecutor()) {
@@ -128,7 +171,7 @@ internal import Testing
         }
         gates[0].resolve(1)
         _ = await restarted.outcome()
-        executor.release()
+        executor.runUntilIdle()
         #expect(await slow.value == .success(1))
         gates[1].resolve(2)
         #expect(await asking.value == [.success(1), .success(2)])

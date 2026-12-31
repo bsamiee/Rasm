@@ -12,6 +12,15 @@ import simd
 
 extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer)?.colors as? [CGColor] ?? (sublayers ?? []).lazy.compactMap(\.cone).first } }
 
+private struct LeadingBar: InsettableShape {
+    let layoutDirectionBehavior: LayoutDirectionBehavior
+    var margin: CGFloat = 0
+
+    func path(in region: CGRect) -> Path { Path(CGRect(x: region.minX, y: region.minY, width: 20, height: region.height).insetBy(dx: margin, dy: margin)) }
+
+    func inset(by amount: CGFloat) -> Self { Self(layoutDirectionBehavior: layoutDirectionBehavior, margin: margin + amount) }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct RegionLineLayerTests {
@@ -41,5 +50,44 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
 
     @Test(arguments: [(.rotating, true), (.aurora, false)] as [(effect_layer_line, Bool)]) func aLineWithNoiseIsNoLayer(line: effect_layer_line, isLayered: Bool) {
         #expect((Self.drawing(line) != nil) == isLayered)
+    }
+
+    @Test(arguments: [(64, true), (0, false), (.max, false)] as [(Int, Bool)]) func aLineThatAsksForMoreSamplesThanACycleHoldsIsNoLayer(samples: Int, isLayered: Bool) {
+        let line = LayerStyle.stroke(RegionLine(.rotating, thickness: 2, cyclesPerSecond: 1, samplesPerCycle: samples), color: .white)
+        let bounds = CGRect(x: 0, y: 0, width: 80, height: 48)
+        #expect((RegionLineLayer.Drawing([line], in: bounds.size, along: Rectangle(), over: bounds, context: .idle) != nil) == isLayered)
+    }
+
+    @Test(arguments: [(LayoutDirectionBehavior.mirrors, 120...140), (.fixed, 40...60)] as [(LayoutDirectionBehavior, ClosedRange<CGFloat>)]) func aLineTurnsAroundWithTheOutlineItFollows(
+        behavior: LayoutDirectionBehavior, span: ClosedRange<CGFloat>
+    ) throws {
+        let line = LayerStyle.stroke(RegionLine(.rotating, thickness: 2, side: 0, cyclesPerSecond: 1), color: .white)
+        let region = CGRect(x: 40, y: 0, width: 100, height: 48)
+        let host = RegionLineLayer()
+        host.show(RegionLineLayer.Drawing([line], in: CGSize(width: 180, height: 48), along: LeadingBar(layoutDirectionBehavior: behavior), over: region, context: EffectContext(isRTL: true)))
+        let stroke = try #require(host.layer.sublayers?.first?.mask?.sublayers?.last as? CAShapeLayer)
+        let frame: CGRect = try #require(stroke.path).boundingBoxOfPath
+        #expect(frame.minX == span.lowerBound && frame.maxX == span.upperBound)
+    }
+
+    @Test func anOutlineKeepsItsCornerAndCurveAtEveryScale() {
+        let edges = [1, 0x1p-80, 0x1p80].map { (side: Double) -> [effect_layer_side] in
+            let contour = Path { path in
+                path.move(to: .zero)
+                path.addQuadCurve(to: CGPoint(x: side, y: side), control: CGPoint(x: side, y: 0))
+                path.closeSubpath()
+            }
+            return PathOutline(contour, drawnIn: CGSize(width: side, height: side)).edge(in: EffectFrame(size: CGSize(width: 64, height: 64))).sides
+        }
+        #expect(edges[0].contains { side in side.bulge != 0 })
+        #expect(edges[0].first?.corner == edges[0].last?.corner)
+        let counts: [Int] = edges.map(\.count)
+        #expect(counts.allSatisfy { count in count == counts[0] })
+        edges.forEach { sides in
+            let moved: [Float] = zip(sides, edges[0]).map { side, reference in simd_distance(side.corner, reference.corner) }
+            let bent: [Float] = zip(sides, edges[0]).map { side, reference in abs(side.bulge - reference.bulge) }
+            #expect(moved.allSatisfy { distance in distance < 1e-3 })
+            #expect(bent.allSatisfy { change in change < 1e-5 })
+        }
     }
 }

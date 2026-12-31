@@ -95,7 +95,7 @@ public struct MachineLock: Sendable {
 
     private func locked<Value>(_ url: URL, _ body: () async throws -> Value) async throws -> Value {
         try Task.checkCancellation()
-        let descriptor = try FileDescriptor.open(url.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)
+        let descriptor = try FileDescriptor.open(url.localPath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)
         return try await Result {
             do { try await descriptor.lock(.exclusive) } catch where Task.isCancelled { throw CancellationError() }
             try Task.checkCancellation()

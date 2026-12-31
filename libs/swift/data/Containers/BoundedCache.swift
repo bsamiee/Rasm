@@ -1,5 +1,3 @@
-public import Synchronization
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct BoundedCache<Key: Hashable, Value> {
@@ -7,7 +5,7 @@ public struct BoundedCache<Key: Hashable, Value> {
     public let costLimit: Int?
     private let policy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))?
     private var indices: [Key: Int] = [:]
-    private var entries: [(key: Key, value: Value, cost: Int128, pinned: Bool)] = []
+    private var entries: [(key: Key, value: Value, cost: Int)] = []
     private var links = [(older: 0, newer: 0)]
     private var cost: Int128 = 0
     private var pinnedCost: Int128 = 0
@@ -26,13 +24,7 @@ public struct BoundedCache<Key: Hashable, Value> {
     // --- [LOOKUPS]
 
     public subscript(key: Key) -> Value? {
-        mutating get {
-            indices[key].map { index in
-                unlink(index)
-                link(index)
-                return entries[index].value
-            }
-        }
+        mutating get { indices[key].map { index in entries[promote(index)].value } }
         set {
             switch newValue {
             case let value?: insert(value, forKey: key)
@@ -48,103 +40,109 @@ public struct BoundedCache<Key: Hashable, Value> {
 
     public func peek(_ key: Key) -> Value? { indices[key].map { index in entries[index].value } }
 
-    public mutating func value<Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Value) throws(Failure) -> Value {
+    public mutating func value<Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Value) throws(Failure) -> Value { try resolve(forKey: key, orInsert: make).value }
+
+    mutating func resolve<Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Value) throws(Failure) -> (value: Value, displaced: [(key: Key, value: Value)]) {
         switch self[key] {
-        case let held?: return held
+        case let held?: return (held, [])
         case nil:
             let made = try make()
-            insert(made, forKey: key)
-            return made
+            return (made, admit(made, forKey: key, replacing: nil).displaced)
         }
     }
 
     // --- [MUTATIONS]
 
-    @discardableResult public mutating func insert(_ value: Value, forKey key: Key) -> [(key: Key, value: Value)] {
+    @discardableResult public mutating func insert(_ value: Value, forKey key: Key) -> (displaced: [(key: Key, value: Value)], absent: ArraySlice<(key: Key, value: Value)>) {
+        let replacing = indices.removeValue(forKey: key)
+        return admit(value, forKey: key, replacing: replacing)
+    }
+
+    private mutating func admit(_ value: Value, forKey key: Key, replacing: Int?) -> (displaced: [(key: Key, value: Value)], absent: ArraySlice<(key: Key, value: Value)>) {
+        var displaced = replacing.map { [remove(at: $0)] } ?? []
         let (stated, isPinned) = policy?(key, value) ?? (cost: 1, pinned: false)
-        let cost = Int128(max(0, stated))
-        let replaced = removeValue(forKey: key).map { value in [(key: key, value: value)] } ?? []
-        let isAdmitted = CollectionOfOne(key).contains(key) && (isPinned || !exceedsLimit(pinnedCost + cost))
-        return replaced + (isAdmitted ? admit((key, value, cost, isPinned)) : [(key, value)])
-    }
-
-    private mutating func admit(_ entry: (key: Key, value: Value, cost: Int128, pinned: Bool)) -> [(key: Key, value: Value)] {
-        let index = entries.endIndex
-        indices[entry.key] = index
-        entries.append(entry)
-        links.append((older: 0, newer: 0))
-        link(index)
-        charge(entry.cost, pinned: entry.pinned)
-        return remove(excess)
-    }
-
-    @discardableResult public mutating func removeValue(forKey key: Key) -> Value? {
-        indices[key].map { index in
-            let last = entries.endIndex - 1
-            unlink(index)
-            entries.swapAt(index, last)
-            link(index, moving: last)
-            indices[entries[index].key] = index
-            indices[key] = nil
-            links.removeLast()
-            let removed = entries.removeLast()
-            charge(-removed.cost, pinned: removed.pinned)
-            return removed.value
+        let candidateCost = max(0, stated)
+        let charge = Int128(candidateCost)
+        let countLimit = capacity ?? .max
+        let node = links.endIndex
+        let neighbors: (older: Int, newer: Int)
+        switch (CollectionOfOne(key).contains(key), isPinned) {
+        case (true, true):
+            neighbors = (node, node)
+            pinnedCost += charge
+        case (true, false) where (count < countLimit || links[0].newer != 0) && !exceedsLimit(pinnedCost + charge):
+            neighbors = link(node)
+        default:
+            displaced.append((key, value))
+            return (displaced, displaced[...])
         }
+
+        indices[key] = entries.endIndex
+        entries.append((key, value, candidateCost))
+        links.append(neighbors)
+        cost += charge
+
+        let firstAbsent = displaced.endIndex
+        while links[0].newer != 0, count > countLimit || exceedsLimit(cost) {
+            let index = links[0].newer - 1
+            indices[entries[index].key] = nil
+            displaced.append(remove(at: index))
+        }
+        return (displaced, displaced[firstAbsent...])
+    }
+
+    @discardableResult public mutating func removeValue(forKey key: Key) -> Value? { indices.removeValue(forKey: key).map { remove(at: $0).value } }
+
+    private mutating func remove(at index: Int) -> (key: Key, value: Value) {
+        let node = index + 1
+        let (older, newer) = links[node]
+        let charge = Int128(entries[index].cost)
+        cost -= charge
+        switch newer {
+        case node: pinnedCost -= charge
+        default: connect(older, to: newer)
+        }
+        let tail = links.removeLast()
+        var removed = entries.removeLast()
+        (index..<entries.endIndex).prefix(1).forEach { vacated in
+            swap(&entries[vacated], &removed)
+            links[node] = tail.newer == links.endIndex ? (node, node) : link(node, between: tail)
+            indices[entries[vacated].key] = vacated
+        }
+        return (removed.key, removed.value)
     }
 
     @discardableResult public mutating func removeAll(where predicate: (Key, Value) -> Bool) -> [(key: Key, value: Value)] {
-        remove(entries.compactMap { entry in predicate(entry.key, entry.value) ? entry.key : nil })
+        let removed = entries.compactMap { entry in predicate(entry.key, entry.value) ? (key: entry.key, value: entry.value) : nil }
+        removed.forEach { entry in removeValue(forKey: entry.key) }
+        return removed
     }
-
-    private mutating func remove(_ keys: [Key]) -> [(key: Key, value: Value)] { keys.compactMap { key in removeValue(forKey: key).map { value in (key, value) } } }
 
     public mutating func removeAll() { self = Self(capacity: capacity, costLimit: costLimit, policy: policy) }
 
     private func exceedsLimit(_ cost: Int128) -> Bool { costLimit.map { cost > $0 } ?? false }
 
-    private var excess: [Key] {
-        Array(
-            sequence(state: (node: links[0].newer, count: count, cost: cost)) { rest in
-                let isOver = rest.count > (capacity ?? .max) || exceedsLimit(rest.cost)
-                return (isOver && rest.node != 0 ? entries[rest.node - 1] : nil).map { oldest in
-                    rest = (links[rest.node].newer, rest.count - 1, rest.cost - oldest.cost)
-                    return oldest.key
-                }
-            })
-    }
-
-    private mutating func charge(_ change: Int128, pinned: Bool) { (cost, pinnedCost) = (cost + change, pinnedCost + (pinned ? change : 0)) }
-
     // --- [ORDER_OF_USE]
 
-    private mutating func link(_ index: Int, moving last: Int? = nil) {
-        let node = index + 1
-        let (older, newer) = entries[index].pinned ? (node, node) : last.map { links[$0 + 1] } ?? (links[0].older, 0)
-        links[node] = (older, newer)
-        (links[older].newer, links[newer].older) = (node, node)
-    }
-
-    private mutating func unlink(_ index: Int) {
+    private mutating func promote(_ index: Int) -> Int {
         let node = index + 1
         let (older, newer) = links[node]
-        (links[older].newer, links[newer].older) = (newer, older)
-        links[node] = (node, node)
+        switch newer {
+        case 0, node: return index
+        default:
+            connect(older, to: newer)
+            links[node] = link(node)
+            return index
+        }
+    }
+
+    private mutating func connect(_ older: Int, to newer: Int) { (links[older].newer, links[newer].older) = (newer, older) }
+
+    private mutating func link(_ node: Int, between neighbors: (older: Int, newer: Int)? = nil) -> (older: Int, newer: Int) {
+        let (older, newer) = neighbors ?? (links[0].older, 0)
+        (links[older].newer, links[newer].older) = (node, node)
+        return (older, newer)
     }
 }
 
 extension BoundedCache: Sendable where Key: Sendable, Value: Sendable {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Mutex {
-    public borrowing func value<Key: Sendable, Entry: Sendable, Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Entry) throws(Failure) -> Entry
-    where Value == BoundedCache<Key, Entry> {
-        switch withLock({ cache in cache[key] }) {
-        case let held?: return held
-        case nil:
-            let made = try make()
-            return withLock { cache in cache.value(forKey: key) { made } }
-        }
-    }
-}

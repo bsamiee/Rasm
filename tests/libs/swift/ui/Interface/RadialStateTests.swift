@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
@@ -81,5 +82,18 @@ struct RadialStateTests {
     @Test func anArrowComesToRestBetweenTwoSlotsAtOneDistance() {
         let steps = sequence(first: RadialState(origin: .zero, slotCount: 7, currentSlot: 3)) { $0.stepping(toward: 180) }
         expectNoDifference(steps.prefix(4).map(\.currentSlot), [3, 3, 3, 3])
+    }
+
+    // --- [MAGNIFICATION]
+
+    @Test(
+        arguments: [
+            (.max / 4, [0x1p61, 0x1p61], [.max / 4, .max / 4]), (.max / 4, [0x1p61, .nan], [.max / 4, .max / 4]), (.max / 4, [.greatestFiniteMagnitude], [.max / 4]),
+            (.max, [-.greatestFiniteMagnitude, .greatestFiniteMagnitude, -.greatestFiniteMagnitude], [0, .max, 0])
+        ] as [(Int, [Double], [Int])]) func aMagnificationStopsAtTheLastRingAndCountsAScaleOnce(rings: Int, scales: [Double], reached: [Int])
+    {
+        let metrics = RadialMetrics(magnifyStepThreshold: 1)
+        let states = scales.reductions(RadialState(origin: .zero, slotCount: 8)) { state, scale in state.magnifying(to: scale, maxRings: rings, metrics: metrics) }
+        expectNoDifference(states.dropFirst().map(\.ringIndex), reached)
     }
 }

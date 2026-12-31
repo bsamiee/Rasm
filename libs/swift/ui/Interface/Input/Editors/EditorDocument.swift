@@ -1,6 +1,5 @@
-internal import Algorithms
 internal import AppKit
-internal import Color
+public import CoreGraphics
 public import Foundation
 internal import MemberwiseInit
 internal import Observation
@@ -16,6 +15,13 @@ public enum CodeEditingCommand: Hashable, Sendable {
     case unfoldAll
     case nextProblem
     case previousProblem
+
+    var editsText: Bool {
+        switch self {
+        case .moveLinesUp, .moveLinesDown, .indentLines, .outdentLines: true
+        case .toggleFold, .unfoldAll, .nextProblem, .previousProblem: false
+        }
+    }
 }
 
 public enum Indentation: Hashable, Sendable {
@@ -45,38 +51,10 @@ public enum Indentation: Hashable, Sendable {
     public func isSameLineage(as other: Self) -> Bool { documentID == other.documentID && lineage == other.lineage }
 }
 
-@MemberwiseInit(.public) public struct CodeDiagnostic: Hashable, Sendable {
-    public enum Severity: CaseIterable, Comparable, Hashable, Sendable {
-        case note
-        case warning
-        case error
-
-        var symbolName: String {
-            switch self {
-            case .note: "info.circle.fill"
-            case .warning: "exclamationmark.triangle.fill"
-            case .error: "xmark.octagon.fill"
-            }
-        }
-
-        func color(in palette: ResolvedPalette) -> PerceptualColor {
-            switch self {
-            case .note: palette[SyntaxRole.comment]
-            case .warning: palette[ColorToken.diagnosticWarning]
-            case .error: palette[ColorToken.diagnosticError]
-            }
-        }
-    }
-
-    public var range: NSRange
-    public var severity: Severity
-    public var message: String
-}
-
-struct EditorDocumentDelta {
-    let from: EditorDocumentVersion
-    let to: EditorDocumentVersion
+struct EditorChange {
     let edit: EditorSourceEdit
+    let text: String
+    let lines: CodeLineIndex
 }
 
 @Observable @MainActor public final class EditorDocument: Identifiable {
@@ -84,7 +62,7 @@ struct EditorDocumentDelta {
         weak var session: EditorSession?
         let position: EditorSession.Position?
         let actionName: String?
-        var edit: EditorSourceEdit
+        private(set) var edit: EditorSourceEdit
 
         init(session: EditorSession?, actionName: String?, edit: EditorSourceEdit) {
             self.session = session
@@ -92,18 +70,25 @@ struct EditorDocumentDelta {
             self.actionName = actionName
             self.edit = edit
         }
+
+        func extended(by inverse: EditorSourceEdit, in session: EditorSession?) -> UndoStep? {
+            (self.session === session ? inverse.joined(to: edit) : nil).map { joined in
+                edit = joined
+                return self
+            }
+        }
     }
 
     public nonisolated let id = UUID()
     public private(set) var text: String
-    public var diagnostics: [CodeDiagnostic] = []
     public let undoManager = UndoManager()
     public private(set) var lineage: UInt64 = 0
     public private(set) var revision = 0
 
+    private(set) var problems = CodeDiagnosticIndex()
     @ObservationIgnored private(set) var lineIndex: CodeLineIndex
-    @ObservationIgnored private(set) var lastDelta: EditorDocumentDelta?
-    @ObservationIgnored private var typing: UndoStep?
+    @ObservationIgnored private(set) var lastDelta: (from: EditorDocumentVersion, edit: EditorSourceEdit)?
+    @ObservationIgnored private weak var typing: UndoStep?
     @ObservationIgnored private let sessions = NSHashTable<EditorSession>.weakObjects()
 
     public init(_ text: String = "") {
@@ -115,139 +100,185 @@ struct EditorDocumentDelta {
     public var version: EditorDocumentVersion { EditorDocumentVersion(documentID: id, lineage: lineage, revision: revision) }
     var hasActiveInput: Bool { sessions.allObjects.contains(where: \.hasActiveInput) }
 
-    public func replace(with text: String) {
-        switch text.hasSameBytes(as: self.text) {
-        case false:
-            undoManager.removeAllActions()
-            (typing, lastDelta, diagnostics) = (nil, nil, [])
-            self.text = text
-            lineage &+= 1
-            revision += 1
-            lineIndex = CodeLineIndex(text: text)
-            sessions.allObjects.forEach { session in session.resetAfterReplacement() }
-        case true: ()
-        }
+    public var diagnostics: [CodeDiagnostic] {
+        get { problems.ordered }
+        set { problems = CodeDiagnosticIndex(newValue, in: lineIndex.utf16Length) }
     }
 
     func attach(_ session: EditorSession) { sessions.add(session) }
 
     func endTyping() { typing = nil }
 
+    // --- [EDITS]
+
+    public func replace(with next: String) {
+        switch next {
+        case _ where next.hasSameBytes(as: text): ()
+        default:
+            undoManager.removeAllActions()
+            (typing, lastDelta, problems) = (nil, nil, CodeDiagnosticIndex())
+            text = next
+            lineage &+= 1
+            revision += 1
+            lineIndex = CodeLineIndex(text: next)
+            sessions.allObjects.forEach { session in session.restart() }
+        }
+    }
+
+    func change(_ edit: EditorSourceEdit) -> EditorChange {
+        let next = edit.applying(to: text)
+        return EditorChange(edit: edit, text: next, lines: lineIndex.applying(edit, to: next as NSString))
+    }
+
     func commit(
-        _ text: String, edit: EditorSourceEdit?, selection: EditorSession.Position, in session: EditorSession, at expected: EditorDocumentVersion, actionName: String? = nil, isTyping: Bool = false,
-        lines: CodeLineIndex? = nil
+        _ change: EditorChange, at expected: EditorDocumentVersion, selecting position: EditorSession.Position, in session: EditorSession, actionName: String? = nil, isTyping: Bool = false
     ) {
-        let stated = edit.flatMap { edit in edit.isEmpty ? nil : edit }
-        let change = stated ?? (text.hasSameBytes(as: self.text) ? nil : EditorSourceEdit(from: self.text, to: text))
-        switch (version == expected, change) {
-        case (true, let change?): apply(change, giving: text, position: selection, in: session, actionName: actionName, isTyping: isTyping, lines: lines)
-        case (true, nil): session.position = selection
-        case (false, _): ()
+        switch version {
+        case expected where change.edit.isEmpty: session.position = position
+        case expected: apply(change, selecting: position, in: session, actionName: actionName, isTyping: isTyping)
+        default: ()
         }
     }
 
-    private func apply(
-        _ edit: EditorSourceEdit, giving after: String, position: EditorSession.Position?, in session: EditorSession?, actionName: String?, isTyping: Bool = false, lines: CodeLineIndex? = nil
-    ) {
-        let reverse = edit.inverted(in: text)
-        let isKey = actionName == nil && !undoManager.isUndoing && !undoManager.isRedoing && (isTyping || edit.isOneCharacter(over: reverse))
-        let joined = isKey ? typing.flatMap { step in step.session === session ? reverse.joined(to: step.edit) : nil } : nil
-        switch joined {
-        case let joined?: typing?.edit = joined
-        case nil:
-            let step = UndoStep(session: session, actionName: isKey ? String(localized: LocalizedStringResource.typing) : actionName, edit: reverse)
-            registerUndo(of: step)
-            typing = isKey ? step : nil
-        }
-        typing = edit.breaksLine ? nil : typing
-        let previous = version
-        text = after
+    private func apply(_ change: EditorChange, selecting position: EditorSession.Position?, in session: EditorSession?, actionName: String?, isTyping: Bool = false) {
+        record(change.edit.inverted(in: text), of: change.edit, in: session, actionName: actionName, isTyping: isTyping)
+        lastDelta = (version, change.edit)
+        (text, lineIndex) = (change.text, change.lines)
         revision += 1
-        lineIndex = lines ?? lineIndex.applying(edit, to: after as NSString)
-        lastDelta = EditorDocumentDelta(from: previous, to: version, edit: edit)
-        diagnostics = diagnostics.map { diagnostic in
-            var moved = diagnostic
-            moved.range = edit.translate(diagnostic.range)
-            return moved
-        }
+        problems = problems.translated(by: change.edit, in: lineIndex.utf16Length)
         sessions.allObjects.forEach { pane in
-            pane.scrollPosition = pane.scrollPosition.map { place in .init(offset: edit.translate(NSRange(location: place.offset, length: 0)).location, distance: place.distance, x: place.x) }
-            switch (pane === session, position) {
-            case (true, let position?): pane.position = position
-            default: pane.position = pane.position.translating(edit, in: after, lineIndex: pane.folds.isEmpty ? nil : lineIndex)
-            }
+            let stated = pane === session ? position : nil
+            pane.scrollPosition = pane.scrollPosition?.translated(by: change.edit)
+            pane.position = stated ?? pane.position.translated(by: change)
         }
     }
 
-    private func registerUndo(of step: UndoStep) {
-        let register = { [undoManager] in
-            undoManager.registerUndo(withTarget: self) { document in
-                document.apply(step.edit, giving: step.edit.applying(to: document.text), position: step.position, in: step.session, actionName: step.actionName)
-            }
-            step.actionName.map(undoManager.setActionName)
-        }
-        switch undoManager.groupingLevel {
-        case 0:
-            undoManager.beginUndoGrouping()
-            register()
-            undoManager.endUndoGrouping()
-        default: register()
-        }
+    private func record(_ inverse: EditorSourceEdit, of edit: EditorSourceEdit, in session: EditorSession?, actionName: String?, isTyping: Bool) {
+        let isKey = actionName == nil && undoManager.groupingLevel == 0 && !undoManager.isUndoing && !undoManager.isRedoing && (isTyping || edit.isOneCharacter(over: inverse))
+        let run = isKey ? typing?.extended(by: inverse, in: session) : nil
+        let step = run ?? register(UndoStep(session: session, actionName: isKey ? String(localized: LocalizedStringResource.typing) : actionName, edit: inverse))
+        typing = isKey && !edit.breaksLine ? step : nil
+    }
+
+    private func register(_ step: UndoStep) -> UndoStep {
+        let opened = undoManager.groupingLevel > 0 ? nil : undoManager
+        opened?.beginUndoGrouping()
+        undoManager.registerUndo(withTarget: self) { document in document.apply(document.change(step.edit), selecting: step.position, in: step.session, actionName: step.actionName) }
+        step.actionName.map(undoManager.setActionName)
+        opened?.endUndoGrouping()
+        return step
     }
 }
 
 @Observable @MainActor public final class EditorSession {
-    struct Position: Equatable {
-        var selections = [NSRange(location: 0, length: 0)]
-        var folds = Set<Range<Int>>()
-        var affinity: NSSelectionAffinity = .downstream
+    public enum ScrollTarget: Equatable, Sendable {
+        case top
+        case bottom
+        case leading
+        case trailing
+        case selection
+        case point(CGPoint)
+        case rect(CGRect)
+    }
 
-        func selecting(_ ranges: [NSRange], in text: String, affinity: NSSelectionAffinity? = nil) -> Self {
-            let source = text as NSString
-            let normalized = ranges.compactMap { range -> NSRange? in
-                switch range.location {
-                case NSNotFound: return nil
-                default:
-                    let start = min(max(0, range.location), source.length)
-                    let length = min(max(0, range.length), source.length - start)
-                    let characters = source.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: length))
-                    return length == 0 ? NSRange(location: characters.location, length: 0) : characters
-                }
+    struct ScrollRequest: Identifiable {
+        let id = UUID()
+        let target: ScrollTarget
+        let motion: Motion.Timing
+    }
+
+    struct Selection: Hashable {
+        var ranges = [NSRange(location: 0, length: 0)]
+        var affinity = NSSelectionAffinity.downstream
+        var granularity = NSSelectionGranularity.selectByCharacter
+        var isLogical = false
+        var secondary: Int?
+
+        var start: Int { ranges.first?.location ?? 0 }
+        var end: Int { ranges.last?.upperBound ?? 0 }
+
+        func composed(in text: NSString) -> Self? {
+            let placed = ranges.filter { range in range.location != NSNotFound }.map { range in
+                let start = min(max(0, range.location), text.length)
+                let characters = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: min(max(0, range.length), text.length - start)))
+                return range.length > 0 && start < text.length ? characters : NSRange(location: characters.location, length: 0)
             }
-            let spans = RangeSet(normalized.lazy.filter { $0.length > 0 }.map { $0.location..<$0.upperBound })
-            let carets = normalized.lazy.filter { $0.length == 0 && !spans.contains($0.location) }.uniqued()
-            let ordered = (spans.ranges.map(NSRange.init) + carets).sorted { first, next in first.location < next.location }
-            let selection = ordered.isEmpty ? Self().selections : ordered
-            return Self(selections: selection, folds: folds, affinity: affinity ?? self.affinity)
+            return placed.isEmpty ? nil : covering(placed)
         }
 
-        func translating(_ edit: EditorSourceEdit, in text: String, lineIndex: CodeLineIndex?, selectionStart: EditorSourceEdit.InsertionAffinity = .after) -> Self {
-            let ranges = selections.map { edit.translate($0, start: $0.length > 0 ? selectionStart : .after) }
-            let nextFolds = lineIndex.map { $0.completeLineFolds(edit.translate(folds)) } ?? []
-            return Self(selections: selections, folds: nextFolds, affinity: affinity).selecting(ranges, in: text)
+        func merging(_ next: Self) -> Self? { next.start < end || next.start == start ? covering(ranges + next.ranges) : nil }
+
+        func shifted(by offset: Int) -> Self {
+            var next = self
+            next.ranges = ranges.map { range in range.shifted(by: offset) }
+            next.secondary = secondary.map { place in place + offset }
+            return next
+        }
+
+        func translated(by edit: EditorSourceEdit, start: EditorSourceEdit.InsertionAffinity) -> Self {
+            var next = self
+            next.ranges = ranges.map { range in edit.translate(range, start: range.length > 0 ? start : .after) }
+            next.secondary = secondary.map { offset in edit.offset(offset) }
+            return next
+        }
+
+        private func covering(_ placed: [NSRange]) -> Self {
+            let covered = RangeSet(placed.map { range in range.lowerBound..<range.upperBound })
+            var next = self
+            next.ranges = covered.isEmpty ? Array(placed.prefix(1)) : covered.ranges.map(NSRange.init)
+            return next
+        }
+    }
+
+    struct Position: Equatable {
+        var selections = [Selection()]
+        var folds = Set<Range<Int>>()
+
+        var ranges: [NSRange] { selections.flatMap(\.ranges).sorted { left, right in left.location < right.location } }
+        var revealed: Self { Self(selections: selections, folds: folds.filter { fold in !selections.contains { selection in fold.contains(selection.start) } }) }
+
+        func selecting(_ given: [Selection], in text: String) -> Self {
+            let source = text as NSString
+            let ordered = given.compactMap { selection in selection.composed(in: source) }.sorted { left, right in left.start < right.start }
+            let distinct = ordered.reduce(into: [Selection]()) { kept, next in
+                let merged = kept.last?.merging(next)
+                kept.replaceSubrange((kept.endIndex - (merged == nil ? 0 : 1))..., with: [merged ?? next])
+            }
+            return Self(selections: distinct.isEmpty ? Self().selections : distinct, folds: folds)
+        }
+
+        func translated(by change: EditorChange, selectionStart: EditorSourceEdit.InsertionAffinity = .after) -> Self {
+            let moved = selections.map { selection in selection.translated(by: change.edit, start: selectionStart) }
+            return Self(folds: change.lines.completeLineFolds(change.edit.translate(folds))).selecting(moved, in: change.text)
         }
     }
 
     struct Presentation: Equatable {
         let version: EditorDocumentVersion
         let position: Position
-        let diagnostics: [CodeDiagnostic]
-        let reveals: Int
+        let problems: CodeDiagnosticIndex
+        let scroll: ScrollRequest.ID?
     }
 
-    struct ScrollPosition: Equatable {
-        let offset: Int
-        let distance: CGFloat
-        let x: CGFloat
+    enum ScrollPosition: Equatable {
+        case top
+        case fragment(offset: Int, distance: CGFloat, x: CGFloat)
+
+        func translated(by edit: EditorSourceEdit) -> Self {
+            switch self {
+            case .top: .top
+            case .fragment(let offset, let distance, let x): .fragment(offset: edit.offset(offset), distance: distance, x: x)
+            }
+        }
     }
 
     public let document: EditorDocument
     var position = Position()
     var hasActiveInput = false
 
-    private var reveals = 0
+    private var request: ScrollRequest?
 
-    @ObservationIgnored private var revealed = 0
+    @ObservationIgnored private var answered: ScrollRequest.ID?
     @ObservationIgnored var scrollPosition: ScrollPosition?
 
     public init(document: EditorDocument) {
@@ -255,263 +286,111 @@ struct EditorDocumentDelta {
         document.attach(self)
     }
 
-    public var selectedRanges: [NSRange] { position.selections }
+    public var selectedRanges: [NSRange] { position.ranges }
     var folds: Set<Range<Int>> { position.folds }
-    var presentation: Presentation { Presentation(version: document.version, position: position, diagnostics: document.diagnostics, reveals: reveals) }
+    var presentation: Presentation { Presentation(version: document.version, position: position, problems: document.problems, scroll: request?.id) }
 
-    public func select(_ ranges: [NSRange], scrolls: Bool = false) {
-        let next = position.selecting(ranges, in: document.text)
-        let open = scrolls ? folds.filter { fold in !next.selections.contains { range in fold.contains(range.location) } } : folds
-        position = Position(selections: next.selections, folds: open, affinity: next.affinity)
-        reveals += scrolls ? 1 : 0
+    // --- [SELECTION]
+
+    public func select(_ ranges: [NSRange]) {
+        let held = Dictionary(position.selections.map { selection in (selection.ranges, selection) }) { first, _ in first }
+        position = position.selecting(ranges.map { range in held[[range]] ?? Selection(ranges: [range]) }, in: document.text)
     }
 
-    func takeReveal() -> NSRange? { exchange(&revealed, with: reveals) == reveals ? nil : selectedRanges.first }
+    func move(to next: Position) {
+        switch next {
+        case position: ()
+        default:
+            document.endTyping()
+            position = next
+        }
+    }
 
-    fileprivate func resetAfterReplacement() { position = Position(selections: selectedRanges, affinity: position.affinity).selecting(selectedRanges, in: document.text) }
+    public func scroll(to target: ScrollTarget, motion: Motion.Timing = .instant) {
+        position = target == .selection ? position.revealed : position
+        request = ScrollRequest(target: target, motion: motion)
+    }
 
-    func unfold(_ range: Range<Int>) { position.folds = folds.subtracting([range]) }
+    func takeScroll() -> ScrollRequest? { exchange(&answered, with: request?.id) == request?.id ? nil : request }
 
-    func replace(_ edit: EditorSourceEdit, at version: EditorDocumentVersion, selectionStart: EditorSourceEdit.InsertionAffinity, actionName: String) -> String? {
-        switch document.version {
-        case version where !document.hasActiveInput:
-            let text = edit.applying(to: document.text)
-            let lines = document.lineIndex.applying(edit, to: text as NSString)
-            let selection = position.translating(edit, in: text, lineIndex: lines, selectionStart: selectionStart)
-            document.commit(text, edit: edit, selection: selection, in: self, at: version, actionName: actionName, lines: lines)
-            return text
-        default: return nil
+    func unfold(_ range: Range<Int>) { position.folds.remove(range) }
+
+    fileprivate func restart() {
+        position = Position().selecting(position.selections, in: document.text)
+        (scrollPosition, request) = (nil, nil)
+    }
+
+    // --- [EDITING]
+
+    @discardableResult func replace(
+        _ edit: EditorSourceEdit, at version: EditorDocumentVersion, selecting ranges: [NSRange]? = nil, selectionStart: EditorSourceEdit.InsertionAffinity = .after, actionName: String
+    ) -> String? {
+        let change = document.version == version && !document.hasActiveInput && !edit.isEmpty ? document.change(edit) : nil
+        return change.map { change in
+            let moved = position.translated(by: change, selectionStart: selectionStart)
+            let stated = ranges.map { ranges in moved.selecting(ranges.map { range in Selection(ranges: [range]) }, in: change.text) }
+            document.commit(change, at: version, selecting: stated ?? moved, in: self, actionName: actionName)
+            return change.text
         }
     }
 
     public func perform(_ command: CodeEditingCommand, indentation: Indentation = .automatic, tabWidth: Int = 4) {
-        switch document.hasActiveInput {
-        case true: ()
-        case false:
-            let (text, lines) = (document.text, document.lineIndex)
-            switch command {
-            case .unfoldAll: position.folds = []
-            case .nextProblem, .previousProblem:
-                let problems = document.diagnostics.map(\.range).sorted { first, next in first.location < next.location }
-                let caret = selectedRanges.first?.location ?? 0
-                let next = command == .nextProblem ? problems.first { range in range.location > caret } ?? problems.first : problems.last { range in range.location < caret } ?? problems.last
-                select(next.map { range in [range] } ?? selectedRanges, scrolls: next != nil)
-            case .toggleFold:
-                let selectedLines = lines.covering(selectedRanges)
-                let selected = Set(
-                    selectedLines.ranges.compactMap { block -> Range<Int>? in
-                        switch block.count {
-                        case 1:
-                            let end = lines.lineRange(forLine: block.lowerBound).upperBound
-                            return folds.filter { fold in fold.lowerBound == end }.max { first, next in first.upperBound < next.upperBound }
-                        default:
-                            let start = lines.lineStart(forLine: block.lowerBound + 1)
-                            let end = lines.lineRange(forLine: block.upperBound - 1).upperBound
-                            return start < end ? start..<end : nil
-                        }
-                    })
-                let nextFolds = folds.symmetricDifference(selected)
-                let selections = selectedRanges.map { range in
-                    nextFolds.lazy.filter { $0.contains(range.location) }.map(\.lowerBound).min().map { start in NSRange(location: max(0, start - 1), length: 0) } ?? range
-                }
-                position = Position(selections: selectedRanges, folds: nextFolds, affinity: position.affinity).selecting(selections, in: text)
-            case .moveLinesUp, .moveLinesDown:
-                let changed = lines.moving(lines.covering(selectedRanges), down: command == .moveLinesDown, in: text, selections: selectedRanges, folds: folds)
-                document.commit(
-                    changed.text, edit: changed.edit, selection: Position(selections: changed.selections, folds: changed.folds, affinity: position.affinity), in: self, at: document.version,
-                    actionName: String(localized: LocalizedStringResource.moveLines))
-                reveals += 1
-            case .indentLines, .outdentLines:
-                let source = text as NSString
-                let unit = indentation.unit(in: text)
-                let width = unit == "\t" ? max(1, tabWidth) : unit.count
-                let replacements = lines.covering(selectedRanges).ranges.joined().compactMap { line -> EditorSourceEdit.Replacement? in
-                    let range = lines.lineRange(forLine: line)
-                    switch command {
-                    case .indentLines: return .init(range: NSRange(location: range.location, length: 0), text: unit)
-                    default:
-                        let prefix = (range.location..<(range.location + min(range.length, width))).lazy.map(source.character(at:))
-                        let count = prefix.first == 9 ? 1 : prefix.prefix { $0 == 32 }.count
-                        return count > 0 ? .init(range: NSRange(location: range.location, length: count), text: "") : nil
-                    }
-                }
-                let edit = EditorSourceEdit(replacements)
-                let selection = Position(selections: selectedRanges.map(edit.translate), folds: edit.translate(folds, affinity: .before), affinity: position.affinity)
-                let actionName = command == .indentLines ? String(localized: LocalizedStringResource.indentLines) : String(localized: LocalizedStringResource.outdentLines)
-                document.commit(edit.applying(to: text), edit: edit, selection: selection, in: self, at: document.version, actionName: actionName)
-            }
-        }
-    }
-}
-
-struct EditorSourceEdit {
-    enum InsertionAffinity { case before, after }
-
-    struct Replacement {
-        let range: NSRange
-        let text: String
-    }
-
-    private struct Change {
-        let replacement: Replacement
-        let inserted: NSRange
-    }
-
-    private let changes: [Change]
-    let breaksLine: Bool
-
-    init(_ replacements: [Replacement]) {
-        let shifts = replacements.reductions(0) { shift, replacement in shift + replacement.text.utf16.count - replacement.range.length }
-        changes = zip(replacements, shifts).map { replacement, shift in
-            Change(replacement: replacement, inserted: NSRange(location: replacement.range.location + shift, length: replacement.text.utf16.count))
-        }
-        breaksLine = replacements.contains { replacement in replacement.text.utf8.contains { byte in byte == 10 || byte == 13 } }
-    }
-
-    init(from before: String, to after: String) {
-        let beforeLength = before.utf16.count
-        let afterLength = after.utf16.count
-        func sharedLength(_ left: some Sequence<Unicode.Scalar>, _ right: some Sequence<Unicode.Scalar>) -> Int {
-            zip(left, right).lazy.prefix(while: ==).reduce(0) { length, pair in length + pair.0.utf16.count }
-        }
-
-        let prefix = sharedLength(before.unicodeScalars, after.unicodeScalars)
-        let remaining = min(beforeLength, afterLength) - prefix
-        let suffix = min(remaining, sharedLength(before.unicodeScalars.reversed().prefix(remaining), after.unicodeScalars.reversed()))
-        let removed = NSRange(prefix..<(beforeLength - suffix))
-        let inserted = NSRange(prefix..<(afterLength - suffix))
-        self.init(removed.length == 0 && inserted.length == 0 ? [] : [Replacement(range: removed, text: (after as NSString).substring(with: inserted))])
-    }
-
-    var isEmpty: Bool { changes.isEmpty }
-
-    var changeCount: Int { changes.count }
-
-    var totalUTF16Delta: Int { changes.reduce(0) { sum, change in sum + change.inserted.length - change.replacement.range.length } }
-
-    private var sole: Replacement? { changes.count == 1 ? changes.first?.replacement : nil }
-
-    func isOneCharacter(over inverse: Self) -> Bool { sole.flatMap { change in inverse.sole.map { removed in change.text.count + removed.text.count == 1 } } ?? false }
-
-    func joined(to earlier: Self) -> Self? {
-        switch (sole, earlier.sole) {
-        case (let next?, let last?) where next.text.isEmpty && last.range.length > 0 && next.range.length > 0 && next.range.location == last.range.upperBound:
-            Self([Replacement(range: NSUnionRange(last.range, next.range), text: last.text)])
-        case (let next?, let last?) where next.range.length == 0 && last.range.length == 0 && next.range.location + next.text.utf16.count == last.range.location:
-            Self([Replacement(range: next.range, text: next.text + last.text)])
-        default: nil
+        switch command {
+        case _ where document.hasActiveInput: ()
+        case .moveLinesUp: moveLines(down: false)
+        case .moveLinesDown: moveLines(down: true)
+        case .indentLines:
+            let unit = indentation.unit(in: document.text)
+            replaceIndentation(named: .indentLines) { _ in (0, unit) }
+        case .outdentLines:
+            let unit = indentation.unit(in: document.text)
+            let width = unit == "\t" ? max(1, tabWidth) : unit.count
+            replaceIndentation(named: .outdentLines) { line in (line.first == "\t" ? 1 : line.prefix(width).prefix { character in character == " " }.count, "") }
+        case .toggleFold: toggleFolds()
+        case .unfoldAll: position.folds = []
+        case .nextProblem: selectProblem { ranges, caret in ranges.first { range in range.location > caret } ?? ranges.first }
+        case .previousProblem: selectProblem { ranges, caret in ranges.last { range in range.location < caret } ?? ranges.last }
         }
     }
 
-    // --- [APPLICATION]
+    private func moveLines(down: Bool) {
+        let (change, moved) = document.lineIndex.moving(position, down: down, in: document.text)
+        document.commit(change, at: document.version, selecting: moved, in: self, actionName: String(localized: LocalizedStringResource.moveLines))
+        scroll(to: .selection)
+    }
 
-    func applying(to text: String) -> String {
-        let source = text as NSString
-        switch changes.count {
-        case 0: return text
-        case 1:
-            let replacement = changes[0].replacement
-            return source.replacingCharacters(in: replacement.range, with: replacement.text)
-        default:
-            let starts = [0] + changes.dropLast().map(\.replacement.range.upperBound)
-            let pieces = zip(starts, changes).map { start, change in source.substring(with: NSRange(start..<change.replacement.range.location)) + change.replacement.text }
-            return pieces.joined() + source.substring(from: changes.last?.replacement.range.upperBound ?? 0)
+    private func replaceIndentation(named name: LocalizedStringResource, _ change: (_ line: String) -> (removed: Int, text: String)) {
+        let (source, lines) = (document.text as NSString, document.lineIndex)
+        let replacements = lines.covering(selectedRanges).ranges.joined().map { line -> EditorSourceEdit.Replacement in
+            let range = lines.lineRange(forLine: line)
+            let (removed, text) = change(source.substring(with: range))
+            return .init(range: NSRange(location: range.location, length: removed), text: text)
         }
+        replace(EditorSourceEdit(replacements.filter { change in change.range.length > 0 || !change.text.isEmpty }), at: document.version, actionName: String(localized: name))
     }
 
-    func inverted(in text: String) -> Self {
-        let source = text as NSString
-        return Self(changes.map { change in Replacement(range: change.inserted, text: source.substring(with: change.replacement.range)) })
-    }
-
-    @MainActor func apply(to storage: NSTextStorage) -> Bool {
-        let isValid = !changes.isEmpty && changes.allSatisfy { change in change.replacement.range.location >= 0 && change.replacement.range.upperBound <= storage.length }
-        (isValid ? changes : []).reversed().forEach { change in storage.replaceCharacters(in: change.replacement.range, with: change.replacement.text) }
-        return isValid
-    }
-
-    func matchesInsertedSlices(in storage: NSString) -> Bool {
-        changes.allSatisfy { change in
-            change.inserted.location >= 0 && change.inserted.upperBound <= storage.length && storage.substring(with: change.inserted).utf16.elementsEqual(change.replacement.text.utf16)
+    private func toggleFolds() {
+        let lines = document.lineIndex
+        let selected = lines.covering(selectedRanges).ranges.compactMap { block -> Range<Int>? in
+            let end = lines.lineRange(forLine: block.upperBound - 1).upperBound
+            let body = lines.lineRange(forLine: block.lowerBound).upperBound..<end
+            return block.count == 1 ? folds.longest(from: end) : body.isEmpty ? nil : body
         }
-    }
-
-    // --- [TRANSLATION]
-
-    func translate(_ range: NSRange) -> NSRange { translate(range, start: .after) }
-
-    func translate(_ range: NSRange, start: InsertionAffinity) -> NSRange { NSRange(offset(range.lowerBound, affinity: start)..<offset(range.upperBound, affinity: .after)) }
-
-    func translate(_ folds: Set<Range<Int>>, affinity: InsertionAffinity = .after) -> Set<Range<Int>> {
-        Set(
-            folds.compactMap { fold in
-                let start = offset(fold.lowerBound, affinity: affinity)
-                let end = offset(fold.upperBound, affinity: affinity)
-                return start < end ? start..<end : nil
-            })
-    }
-
-    private func offset(_ offset: Int, affinity: InsertionAffinity) -> Int {
-        let index = changes.partitioningIndex { change in
-            let start = change.replacement.range.location
-            return affinity == .before ? start >= offset : start > offset
+        let next = folds.symmetricDifference(selected)
+        let shown = position.selections.map { selection in
+            next.lazy.filter { fold in fold.contains(selection.start) }.map(\.lowerBound).min().map { start in Selection(ranges: [NSRange(location: max(0, start - 1), length: 0)]) } ?? selection
         }
-        switch changes.prefix(index).last {
-        case let change?:
-            let removed = change.replacement.range
-            return offset < removed.upperBound ? change.inserted.location : offset + change.inserted.upperBound - removed.upperBound
-        case nil: return offset
-        }
+        position = Position(folds: next).selecting(shown, in: document.text)
     }
 
-    func following(_ range: NSRange, documentLength: Int) -> NSRange? {
-        let grown = translate(range)
-        return breaksLine ? shiftedUntouchedRange(range, documentLength: documentLength) : grown.length > 0 && grown.upperBound <= documentLength ? grown : nil
-    }
-
-    private func shiftedUntouchedRange(_ range: NSRange, documentLength: Int) -> NSRange? {
-        let index = changes.partitioningIndex { change in change.replacement.range.upperBound > range.location }
-        let overlaps = index < changes.count && changes[index].replacement.range.location < range.upperBound
-        let shift = changes.prefix(index).last.map { change in change.inserted.upperBound - change.replacement.range.upperBound } ?? 0
-        let next = NSRange(location: range.location + shift, length: range.length)
-        return !overlaps && next.location >= 0 && next.upperBound <= documentLength ? next : nil
-    }
-
-    var insertedSpan: Range<Int> { changes.first.flatMap { first in changes.last.map { last in first.inserted.lowerBound..<last.inserted.upperBound } } ?? 0..<0 }
-
-    func localizedGroups(in index: CodeLineIndex) -> [(oldRange: Range<Int>, newRange: Range<Int>, delta: Int)] {
-        changes.reduce(into: [(oldRange: Range<Int>, newRange: Range<Int>, delta: Int)]()) { groups, change in
-            let old = change.replacement.range.lowerBound..<change.replacement.range.upperBound
-            let inserted = change.inserted.lowerBound..<change.inserted.upperBound
-            let delta = inserted.count - old.count
-            switch groups.last {
-            case let last? where index.lineIndex(atUTF16Offset: old.lowerBound) <= index.lineIndex(atUTF16Offset: last.oldRange.upperBound) + 3:
-                groups[groups.count - 1] = (oldRange: last.oldRange.lowerBound..<old.upperBound, newRange: last.newRange.lowerBound..<inserted.upperBound, delta: last.delta + delta)
-            default: groups.append((oldRange: old, newRange: inserted, delta: delta))
-            }
+    private func selectProblem(_ choose: ([NSRange], Int) -> NSRange?) {
+        choose(document.diagnostics.map(\.range), selectedRanges.first?.location ?? 0).map { range in
+            select([range])
+            scroll(to: .selection)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Set<Range<Int>> {
-    func translated(by delta: Int, replacing range: NSRange) -> Self {
-        Self(
-            compactMap { fold in
-                let start = movedOffset(fold.lowerBound, by: delta, replacing: range)
-                let end = movedOffset(fold.upperBound, by: delta, replacing: range)
-                return start < end ? start..<end : nil
-            })
-    }
-}
-
-private func movedOffset(_ offset: Int, by delta: Int, replacing range: NSRange) -> Int {
-    switch offset {
-    case ..<range.location: offset
-    case range.location..<range.upperBound: range.location
-    default: offset + delta
-    }
-}
-
-extension String { func hasSameBytes(as other: String) -> Bool { isTriviallyIdentical(to: other) || utf8.elementsEqual(other.utf8) } }
+extension Set<Range<Int>> { func longest(from start: Int) -> Element? { filter { fold in fold.lowerBound == start }.max { left, right in left.upperBound < right.upperBound } } }

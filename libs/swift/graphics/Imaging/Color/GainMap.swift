@@ -65,12 +65,7 @@ extension AuxiliaryImage {
             case (let prefix?, let count?, let base?, let alternate?, let working?)
             where (count == 1 || count == 3) && min(base, alternate) >= 1 && base.isFinite && alternate.isFinite && base != alternate && ["true", "false", "1", "0"].contains(working):
                 let format = layout[kCGImagePropertyPixelFormat as String].flatMap { UInt32(exactly: $0) }.flatMap { metalFormat(for: $0, plane: 0) }
-                let shared =
-                    switch format {
-                    case .r8Unorm, .r16Unorm, .r16Float, .r32Float: true
-                    case nil: colorSpace.map { $0.numberOfComponents == 1 } ?? (count == 1)
-                    default: false
-                    }
+                let shared = format.map { format in format.layout.channels == 1 } ?? colorSpace.map { space in space.numberOfComponents == 1 } ?? (count == 1)
                 let fields = imaging_gain_map.fields(reversed: base > alternate)
                 let decoded = fields.compactMap { name, field, direction -> (WritableKeyPath<imaging_gain_map, packed_float3>, packed_float3)? in
                     let numbers = (0..<count).compactMap { index -> Float? in
@@ -117,15 +112,13 @@ extension Renderer {
         measuring.applied = 0
         _ = try await run([.plan(measuring.plan(of: shown, with: other, into: target))])
         let row = width * (map.isShared ? 1 : 4)
-        let codes = unsafe [UInt8](unsafeUninitializedCapacity: row * height) { bytes, count in
-            unsafe target.getBytes(bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: row, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-            count = row * height
-        }
+        let codes = try map.isShared
+            ? target.texels(UInt8.self).withUnsafeBytes { bytes in unsafe Data(bytes) } : target.texels(SIMD4<UInt8>.self).withUnsafeBytes { bytes in unsafe Data(bytes) }
         let layout: [CFString: Int] = [
             kCGImagePropertyWidth: width, kCGImagePropertyHeight: height, kCGImagePropertyBytesPerRow: row,
             kCGImagePropertyPixelFormat: Int(map.isShared ? kCVPixelFormatType_OneComponent8 : kCVPixelFormatType_32BGRA)
         ]
-        var info: [CFString: Any] = [kCGImageAuxiliaryDataInfoData: Data(codes), kCGImageAuxiliaryDataInfoDataDescription: layout]
+        var info: [CFString: Any] = [kCGImageAuxiliaryDataInfoData: codes, kCGImageAuxiliaryDataInfoDataDescription: layout]
         info[kCGImageAuxiliaryDataInfoMetadata] = measuring.metadata(headroom: headroom)
         switch AuxiliaryImage(info as CFDictionary) {
         case let gain?: return gain

@@ -4,6 +4,8 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#define SPI_PROPERTY(type, name) __attribute__((swift_name("getter:" #type "." #name "(self:)")))
+
 #define SPI_WEAK_IMPORT(result, name, symbol, ...) [[clang::weak_import, gnu::nothrow]] result name(__VA_ARGS__) __asm__("_" #symbol)
 
 #define SPI_WEAK_SYMBOL(result, name, symbol, ...) \
@@ -18,6 +20,6 @@
 
 #define SPI_WEAK_OBJECT(type, name, symbol, fallback) \
     [[gnu::nothrow]] static inline type name(void) { \
-        [[clang::weak_import]] extern type const _Nullable name##_import __asm__("_" #symbol); \
+        [[clang::weak_import]] extern type const name##_import __asm__("_" #symbol); \
         return &name##_import != nullptr && name##_import != nullptr ? name##_import : (fallback); \
     }

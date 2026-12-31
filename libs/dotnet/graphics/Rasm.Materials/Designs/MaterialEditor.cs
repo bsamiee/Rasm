@@ -101,11 +101,9 @@ public static class MaterialEditor {
 
     internal static Seq<(string Path, Field<MaterialDesign> Field)> Leaves(MaterialStep step, MaterialRecord record, string within) {
         string outer = step.Called(within);
-        return step.Places(record, step.Placed(within)).Bind(place => MaterialRows.Drawn(step, place).Map(static drawn => Seq<Field<MaterialDesign>>(drawn)).IfNone(() => place switch {
-                { IsList: true } => [],
-                { Parameter: MaterialParameter.Choice { Flags: true } choice } => Seq(Several(step, place, choice)),
-            _ => Controls(step, place, place.Label, []),
-        })).Bind(static field => field.Cons(field.Folded.ToSeq().Bind(static group => group.Rows).Choose(static row => Optional(row as Field<MaterialDesign>))))
+        return step.Places(record, step.Placed(within)).Bind(place => MaterialRows.Drawn(step, place).Map(static drawn => Seq<Field<MaterialDesign>>(drawn))
+            .IfNone(() => place.IsList ? [] : Controls(step, place, place.Label, [])))
+            .Bind(static field => field.Cons(field.Folded.ToSeq().Bind(static group => group.Rows).Choose(static row => Optional(row as Field<MaterialDesign>))))
             .Map(field => (MaterialPath.Inside(step.Called(MaterialPath.PathOf(field.Property.Key)), outer), field));
     }
 
@@ -217,7 +215,7 @@ public static class MaterialEditor {
                 None: () => (place.IsList ? toSeq(Range(0, parameter.Count.IfNone(0))).Map(place.At) : Seq(place))
                     .Bind(held => {
                         string label = flat ? held.Title : held.Label;
-                        Seq<Field<MaterialDesign>> controls = Controls(step, held, label, Measures);
+                        Seq<Field<MaterialDesign>> controls = Controls(step, held, label, Measures, switches: true);
                         return held.Parameter is MaterialParameter.Number { ColorSpread: true } ? Spread(step, held.Path, label, controls) : controls;
                     }).Map(field => (place.Subject, (Row<MaterialDesign>)field))));
         }
@@ -292,14 +290,15 @@ public static class MaterialEditor {
 
     // --- [CONTROLS]
 
-    private static Seq<Field<MaterialDesign>> Controls(MaterialStep step, MaterialPlace place, string title, Seq<MeasuredProperty> measures) {
+    private static Seq<Field<MaterialDesign>> Controls(MaterialStep step, MaterialPlace place, string title, Seq<MeasuredProperty> measures, bool switches = false) {
         (string key, string path) = (step.Key, place.Path);
         string at = $"{key}.{path}";
         return place.Parameter switch {
             MaterialParameter.Color color when place.Lane.IsNone && !step.Numbers(path).Exists(static held => held.Divided) => [
                 Driven(MaterialValue.Color(color.Lanes), new Domain<Unicolour>.Any(), None), .. toSeq(Range(3, int.Max(0, color.Lanes - 3))).Bind(Lane),
             ],
-            MaterialParameter.Choice { Flags: true } choice => choice.Cases.Map(Flagged),
+            MaterialParameter.Choice { Flags: true } choice => switches ? choice.Switches.Map(Flagged)
+                : [Driven(MaterialValue.Number, new Domain<double>.Measured(Scaled(choice, whole: true)), Some<Func<double, Item<double>>>(bits => new(choice.Named((long)bits))))],
             MaterialParameter.Choice choice => [Driven(MaterialValue.Case(choice), new Domain<MaterialCase>.Offered(choice.Cases),
                 Some<Func<MaterialCase, Item<MaterialCase>>>(static held => new(held.Title) { Note = held.Meaning }))],
             MaterialParameter.Entry entry => [Choosing("None", now => place.Around.Map(static outer => outer.Path).Add("")
@@ -320,7 +319,7 @@ public static class MaterialEditor {
 
         Seq<Field<MaterialDesign>> Lane(int lane)
             => step.Placed(string.Create(CultureInfo.InvariantCulture, $"{path}[{lane}]")).ToSeq().Bind(found => Controls(step, found,
-                $"{title} {(place.Parameter is MaterialParameter.Valued valued ? valued.LaneNames.At(lane) : None).IfNone("XYZW"[lane].ToString())}", measures));
+                $"{title} {(place.Parameter is MaterialParameter.Valued valued ? valued.LaneNames.At(lane) : None).IfNone("XYZW"[lane].ToString())}", measures, switches));
 
         Field<MaterialDesign, T> Own<T>(Field<MaterialDesign, T> field) where T : notnull => new(field.Member with { Section = step.Section(place), Help = place.Parameter.Meaning }) { Face = field.Face };
 
@@ -347,7 +346,8 @@ public static class MaterialEditor {
 
         Field<MaterialDesign> Flagged(MaterialCase held)
             => Own(Row.Of<MaterialDesign, bool>(held.Title, design => Bits(design, key, path).Map(bits => (bits & held.Value) == held.Value),
-                (design, on) => design.Edit(MaterialEdit.Set(at, (Bits(design, key, path).IfNone(0L) & ~held.Value) | (on ? held.Value : 0L))), key: MaterialPath.KeyOf(key, $"{path}.{held.Name}")));
+                (design, on) => Bits(design, key, path).ToFin(Fault.Of(MaterialReason.Absent, new MaterialRefusal(at))).Bind(bits =>
+                    design.Edit(MaterialEdit.Stated(at, ("value", JsonValue.Create(on ? bits | held.Value : bits & ~held.Value))))), key: MaterialPath.KeyOf(key, $"{path}.{held.Name}")));
 
         Field<MaterialDesign> Choosing(string none, Func<MaterialStep, Seq<Option<string>>> names)
             => Own(Row.Of<MaterialDesign, string>(title,
@@ -384,17 +384,6 @@ public static class MaterialEditor {
         Field<MaterialDesign> Curved<T>(MaterialValue<T> value) where T : notnull
             => Own(Row.Of<MaterialDesign, Response<T>>(title, design => design.Step(key).Bind(now => now.Response(path)).Map(held => value.Response(held.Curve)),
                 (design, response) => design.Edit(MaterialEdit.Stated(at, value.Curved(response))), key: MaterialPath.KeyOf(key, path)));
-    }
-
-    private static Field<MaterialDesign> Several(MaterialStep step, MaterialPlace place, MaterialParameter.Choice choice) {
-        (string key, string path) = (step.Key, place.Path);
-        return new Field<MaterialDesign, Seq<MaterialCase>>(new Property<MaterialDesign, Seq<MaterialCase>>(MaterialPath.KeyOf(key, path), choice.Title,
-            design => Bits(design, key, path).Map(bits => choice.Cases.Filter(held => held.Value is not 0L && (bits & held.Value) == held.Value).Strict())) {
-            Section = step.Section(place),
-            Help = choice.Meaning,
-            Write = Some<Func<MaterialDesign, Seq<MaterialCase>, Fin<MaterialDesign>>>((design, cases) =>
-                design.Edit(MaterialEdit.Set($"{key}.{path}", cases.Fold(0L, static (bits, held) => bits | held.Value)))),
-        }) { Face = static (_, cases) => new Item<Seq<MaterialCase>>(string.Join(", ", cases.Map(static held => held.Title))) };
     }
 
     private static Option<long> Bits(MaterialDesign design, string key, string path) => design.Step(key).Bind(now => now.Lanes(path)).Bind(static lanes => lanes.Head).Map(static bits => (long)bits);

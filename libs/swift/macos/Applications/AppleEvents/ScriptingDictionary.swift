@@ -5,11 +5,9 @@ internal import CasePathsCore
 public import CoreServices.AE
 internal import Darwin
 internal import Encoding
-internal import Files
 public import Foundation
 internal import OrderedCollections
 internal import Privacy
-internal import Processes
 internal import Search
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,13 +65,6 @@ public struct ScriptingDictionary: Encodable, Sendable {
         case valueType = "value-type"
         case directParameter = "direct-parameter"
         case respondsTo = "responds-to"
-
-        var pluralSuffix: String? {
-            switch self {
-            case .class, .recordType, .valueType: "s"
-            case .dictionary, .suite, .command, .enumeration, .enumerator, .property, .contents, .element, .parameter, .result, .synonym, .type, .classExtension, .directParameter, .respondsTo: nil
-            }
-        }
     }
 
     public enum Primitive: String, CaseIterable, Sendable {
@@ -190,10 +181,10 @@ public struct ScriptingDictionary: Encodable, Sendable {
         var code: UInt64 { UInt64(eventClass: eventClass, eventID: eventID) }
 
         fileprivate func accepts(_ arguments: Set<String>) -> Bool {
-            lazy var scope = Scope(parameters)
-            let supplied = Set(
-                arguments.compactMap { name in scope.matches(name).flatMap { choices in choices.first.flatMap { first in choices.allSatisfy { $0.code == first.code } ? first.code : nil } } })
-            return supplied.count == arguments.count && parameters.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
+            let scopes = [Scope(parameters)]
+            let supplied = Set(arguments.compactMap { name in ScriptingDictionary.resolve(name, in: scopes)[case: \.success]?.code })
+            return supplied.count == arguments.count && supplied.isSubset(of: parameters.map(\.code))
+                && parameters.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
         }
 
         public func encode(to encoder: any Encoder) throws(any Error) {
@@ -233,7 +224,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         }
     }
 
-    static let undeclared = Result { () throws(ApplicationError) in try Self(XMLDocument(rootElement: XMLElement(name: Kind.dictionary.rawValue))) }
+    static let undeclared = Self(suites: [])
 
     public let commands: [Command]
     public var scriptCandidates: [Command] { OrderedSet(scripts.joined()).elements }
@@ -247,26 +238,16 @@ public struct ScriptingDictionary: Encodable, Sendable {
     private let enumerations: [String: Scope]
 
     public init(definition data: Data) throws(ApplicationError) { try self.init(ApplicationError.catching { try XMLDocument(data: data, options: .documentXInclude) }) }
-
     public init(contentsOf file: URL) throws(ApplicationError) { try self.init(ApplicationError.catching { try XMLDocument(contentsOf: file, options: .documentXInclude) }) }
 
-    init?(ifPresent file: URL) throws(ApplicationError) {
-        switch try ApplicationError.catching({ try file.ifPresent { try XMLDocument(contentsOf: file, options: .documentXInclude) } }) {
-        case let document?: try self.init(document)
-        case nil: return nil
-        }
+    private init(_ document: XMLDocument) throws(ApplicationError) {
+        let root = document.rootElement()
+        try ApplicationError.require(root?.dictionaryKind == .dictionary, .invalidDefinition)
+        let levels = sequence(first: [root].compactMap(\.self)) { (level: [XMLElement]) -> [XMLElement]? in level.flatMap { dictionary in dictionary.elements(.dictionary) } }
+        self.init(suites: levels.prefix { level in !level.isEmpty }.joined().flatMap { dictionary in dictionary.elements(.suite) })
     }
 
-    private init(_ document: XMLDocument) throws(ApplicationError) {
-        let root: XMLElement =
-            switch document.rootElement() {
-            case let root? where root.dictionaryKind == .dictionary: root
-            case .some, nil: throw .invalidDefinition
-            }
-        let dictionaries: [[XMLElement]] = sequence(first: [root]) { (level: [XMLElement]) -> [XMLElement]? in level.flatMap { dictionary in dictionary.elements(.dictionary) } }.prefix { level in
-            !level.isEmpty
-        }
-        let suites: [XMLElement] = dictionaries.joined().flatMap { dictionary in dictionary.elements(.suite) }
+    private init(suites: [XMLElement]) {
         let children: [XMLElement] = suites.flatMap { (suite: XMLElement) -> [XMLElement] in (suite.children ?? []).compactMap { node in node as? XMLElement } }
         let kinds: [Kind?: [XMLElement]] = Dictionary(grouping: children, by: \.dictionaryKind)
         let enumerated: [(element: XMLElement, enumerators: [Term])] = kinds[.enumeration, default: []].map { enumeration in
@@ -339,20 +320,15 @@ extension ScriptingDictionary {
     // --- [DEFINITIONS]
 
     static func definition(of application: RunningApplication, by deadline: ContinuousClock.Instant?, prompting: Bool = false) async throws(ApplicationError) -> Data {
-        let eventClass = AEEventClass(kASAppleScriptSuite)
-        let eventID = AEEventID(0x6773_6466)
-        switch prompting {
-        case true:
-            let status: Permission.Status = try await application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline)
-            try status.requireAutomation()
-        case false: ()
-        }
-        let target = NSAppleEventDescriptor(processIdentifier: application.process.pid)
-        return try await NSAppleEventDescriptor.send(.event(class: eventClass, id: eventID, target: target), to: application, by: deadline) { reply throws(ApplicationError) in
-            switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
-            case let text? where !text.data.isEmpty: text.data
-            case .some, nil: throw .invalidDefinition
-            }
+        let (eventClass, eventID) = (AEEventClass(kASAppleScriptSuite), AEEventID(0x6773_6466))
+        let access: Permission.Status = try await prompting ? application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline) : .granted
+        try access.requireAutomation()
+        return try await NSAppleEventDescriptor.send(
+            making: { pid in .event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid)) }, to: application, by: deadline
+        ) { reply throws(ApplicationError) in
+            let text = try ApplicationError.require(reply.coerce(toDescriptorType: DescType(typeUTF8Text)), or: .invalidDefinition).data
+            try ApplicationError.require(!text.isEmpty, .invalidDefinition)
+            return text
         }
     }
 
@@ -361,21 +337,17 @@ extension ScriptingDictionary {
             var copied: Unmanaged<CFData>?
             let status = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
             let definition = unsafe copied?.takeRetainedValue() as Data?
-            return switch status {
-            case noErr: definition
-            case OSStatus(resNotFound): nil
-            case let status: throw .osa(AppleEventStatus(status))
-            }
+            try ApplicationError.require(status == noErr || status == OSStatus(resNotFound), .osa(AppleEventStatus(status)))
+            return definition
         }
     }
 
     // --- [TERMS]
 
     static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, ApplicationError> {
-        let named = scopes.firstNonNil { scope in scope.byName[name] } ?? []
         let code = FourCharCode(codeString: name)
-        let terms = named.isEmpty ? code.flatMap { code in scopes.firstNonNil { scope in scope.byCode[code] } } ?? [] : named
-        let matches = named.isEmpty ? [code].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
+        let terms = scopes.firstNonNil { scope in scope.byName[name] } ?? code.flatMap { code in scopes.firstNonNil { scope in scope.byCode[code] } } ?? []
+        let matches = terms.isEmpty ? [code].compactMap(\.self) : OrderedSet(terms.map(\.code)).elements
         return SearchError.single(matches, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
             Term(name: name, code: code, types: Set(terms.flatMap(\.types)), isList: terms.contains(where: \.isList))
         }.mapError(ApplicationError.unmatched)
@@ -429,43 +401,25 @@ extension ScriptingDictionary {
         ).mapError(ApplicationError.unmatched).get()
     }
 
-    package func send(
-        _ resolved: Command, _ arguments: [String: AppleEventValue], to application: RunningApplication, by deadline: ContinuousClock.Instant?, activation: Activation = .preserveForeground,
-        replyDepthLimit: Int? = nil
-    ) async throws(ApplicationError) -> AppleEventValue {
-        try await NSAppleEventDescriptor.send(
-            event(resolved, arguments, to: application.process.pid, activation: activation), to: application, by: deadline,
-            formatOffending: { object in
-                let value = AppleEventValue(object, in: self, remainingDepth: replyDepthLimit)
-                return switch Result(catching: { try JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601).encode(value) }) {
-                case .success(let data): String(validating: data, as: UTF8.self)
-                case .failure(let error): error.localizedDescription
-                }
-            }, reading: { reply in AppleEventValue(reply, in: self, remainingDepth: replyDepthLimit) })
-    }
-
     func event(_ resolved: Command, _ arguments: [String: AppleEventValue], to pid: pid_t, activation: Activation) throws(ApplicationError) -> sending NSAppleEventDescriptor {
         let scopes = [Scope(resolved.parameters)]
         let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try arguments.sorted { left, right in left.key < right.key }.mapCollectingErrors { key, value throws(ApplicationError) in
             let term = try Self.resolve(key, in: scopes).get()
             return (term.code, try value.descriptor(as: term.types, in: self))
         }
-        let event =
-            switch resolved.parameters.contains(where: { $0.isDirect && !$0.isOptional }) {
-            case true where !parameters.contains(where: { $0.0 == AEKeyword(keyDirectObject) }): throw ApplicationError.encodingFailed
-            default:
-                try NSAppleEventDescriptor.event(
-                    class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters.requiringUniqueKeywords(),
-                    attributes: [(AEKeyword(keySubjectAttr), .null())])
-            }
+        let requiresDirect = resolved.parameters.contains { $0.isDirect && !$0.isOptional }
+        try ApplicationError.require(!requiresDirect || parameters.contains { $0.0 == AEKeyword(keyDirectObject) }, .encodingFailed)
+        let event = try NSAppleEventDescriptor.event(
+            class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters.requiringUniqueKeywords(),
+            attributes: [(AEKeyword(keySubjectAttr), .null())])
         let direct = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))
-        return switch (activation, resolved.eventClass, resolved.eventID, direct?.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue, direct?.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue) {
-        case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),
-            (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
-            (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
-        where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil: throw .activating
-        default: event
-        }
+        let property = direct?.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue == FourCharCode(formPropertyID) ? direct?.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue : nil
+        let statesFront = event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil
+        let setsFront = property == FourCharCode(pIsFrontProcess) || property == FourCharCode(pProperties) && statesFront
+        let activates = resolved.code == UInt64(eventClass: AEEventClass(kAEMiscStandards), eventID: AEEventID(kAEActivate))
+        let sets = resolved.code == UInt64(eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAESetData))
+        try ApplicationError.require(activation == .allow || !activates && !(sets && setsFront), .activating)
+        return event
     }
 }
 
@@ -495,7 +449,9 @@ extension XMLElement {
             case (nil, _, _), (_, nil, _): nil
             }
         return identity.map { identity in
-            let plurals: [String] = ([(name: identity.name, plural: self[.plural])] + named).compactMap { entry in entry.plural ?? dictionaryKind?.pluralSuffix.map { suffix in entry.name + suffix } }
+            let takesPlural = [.class, .recordType, .valueType].contains(dictionaryKind)
+            let stated: [(name: String, plural: String?)] = [(identity.name, self[.plural])] + named
+            let plurals = stated.compactMap { name, plural -> String? in takesPlural ? plural ?? name + "s" : plural }
             return ScriptingDictionary.Term(
                 name: identity.name, code: identity.code, types: declared.types, isList: declared.list, isOptional: self[flag: .optional], members: members(declared.types),
                 synonyms: named.map(\.name) + plurals, codes: synonyms.compactMap { synonym in synonym.code() }, isHidden: self[flag: .hidden],

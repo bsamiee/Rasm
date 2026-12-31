@@ -11,7 +11,7 @@ private struct Addition: Codable, Sendable {
     let right: Int
 }
 
-private enum Call: Decodable, Sendable { case add(Addition) }
+private enum Call: Decodable, Sendable { case add(left: Int, right: Int) }
 
 private let add = RemoteMethod<Addition, Int>("add")
 
@@ -29,7 +29,7 @@ private struct Socket: Sendable {
                     let client = Connection<JSONRPCError>(to: transport)
                     let server = Server(on: transport, onReady: { opened.resolve(client) }) { (call: Call) in
                         switch call {
-                        case .add(let addition): .value(addition.left + addition.right)
+                        case .add(let left, let right): .value(left + right)
                         }
                     }
                     try await withThrowingTaskGroup(of: Void.self) { group in
@@ -66,27 +66,44 @@ private struct Socket: Sendable {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
+    let drain = { @Sendable (streams: [AsyncStream<Int>]) async in
+        await streams.concurrentMap(maxConcurrent: streams.count) { stream in await stream.reduce(0) { next, message in message == next ? next + 1 : .min } }
+    }
     [1, 16].forEach { count in
-        BenchmarkCase("broadcast-messages", "drained", count, "readers", moves: [.counted, .timed]) { _ in
-            Array(0..<1_024)
-        } run: { messages in
+        BenchmarkCase(
+            "broadcast-messages", "drained", count, "readers", moves: [.counted, .timed], input: { _ in Array(0..<1_024) },
+            run: .asynchronous { messages in
+                let broadcast = Broadcast<Int>()
+                let streams = (0..<count).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(messages.count)) }
+                async let read = drain(streams)
+                messages.forEach(broadcast.yield)
+                broadcast.finish()
+                return await read
+            }
+        ) { messages, read in read == Array(repeating: messages.count, count: count) }.register()
+    }
+    BenchmarkCase(
+        "broadcast-messages", "slow-reader", 16, "readers", moves: [.counted, .timed], input: { _ in Array(0..<1_024) },
+        run: .asynchronous { messages in
             let broadcast = Broadcast<Int>()
-            let streams = (0..<count).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(messages.count)) }
-            async let sums = streams.concurrentMap(maxConcurrent: count) { stream in await stream.reduce(0) { sum, message in sum + message } }
+            let streams = (1..<16).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(messages.count)) }
+            let slow = broadcast.stream(bufferingNewest: 8)
+            async let read = drain(streams)
             messages.forEach(broadcast.yield)
             broadcast.finish()
-            return await sums
-        } check: { messages, sums in
-            sums == Array(repeating: messages.count * (messages.count - 1) / 2, count: count)
-        }.register()
-    }
+            let kept = await slow.reduce(into: [(missed: Int, element: Int)]()) { kept, message in kept.append(message) }
+            return (read: await read, kept: kept)
+        }
+    ) { messages, answer in
+        answer.read == Array(repeating: messages.count, count: 15) && answer.kept.map(\.element) == messages.suffix(8)
+            && answer.kept.map(\.missed) == [messages.count - 8] + Array(repeating: 0, count: 7)
+    }.register()
     [1, 64].forEach { count in
-        BenchmarkCase("answer-requests", "socket", count, "concurrent", moves: [.timed]) { count in
-            try await Socket(concurrent: count)
-        } run: { socket in
-            try await socket.requests.concurrentMap(maxConcurrent: socket.requests.count) { request async throws(JSONRPCError) in try await socket.connection.request(add, request) }
-        } check: { socket, sums in
-            socket.requests.elementsEqual(sums) { request, sum in request.left + request.right == sum }
-        }.register { socket in try await socket.close() }
+        BenchmarkCase(
+            "answer-requests", "socket", count, "concurrent", moves: [.timed], input: { count in try await Socket(concurrent: count) },
+            run: .asynchronous { socket in
+                try await socket.requests.concurrentMap(maxConcurrent: socket.requests.count) { request async throws(JSONRPCError) in try await socket.connection.request(add, request) }
+            }
+        ) { socket, sums in socket.requests.elementsEqual(sums) { request, sum in request.left + request.right == sum } }.register { socket in try await socket.close() }
     }
 }

@@ -11,20 +11,20 @@ internal import Testing
     @Test func deliversWhatItHoldsAheadOfTheFirstEnding() async {
         let (stream, continuation) = ThrowingStream<Int, Refusal>.makeStream(bufferingPolicy: .bufferingNewest(2))
         [1, 2, 3].forEach { element in continuation.yield(element) }
-        continuation.finish(throwing: Refusal(field: "first"))
-        continuation.finish(throwing: Refusal(field: "second"))
+        continuation.finish(throwing: Refusal("first"))
+        continuation.finish(throwing: Refusal("second"))
         continuation.finish()
         let received = await Array(stream.results())
-        expectNoDifference(received, [.success(2), .success(3), .failure(Refusal(field: "first"))])
+        expectNoDifference(received, [.success(2), .success(3), .failure(Refusal("first"))])
     }
 
     @Test func endsWithTheFailureOfItsProducer() async {
         let stream = ThrowingStream<Int, Refusal> { continuation async throws(Refusal) in
             continuation.yield(1)
-            throw Refusal(field: "producer")
+            throw Refusal("producer")
         }
         let received = await Array(stream.results())
-        expectNoDifference(received, [.success(1), .failure(Refusal(field: "producer"))])
+        expectNoDifference(received, [.success(1), .failure(Refusal("producer"))])
     }
 
     @Test func aFailureIsItsLastResult() async {
@@ -32,11 +32,11 @@ internal import Testing
         let stream = ThrowingStream<Int, Refusal> { () async throws(Refusal) in
             switch steps.add(1, ordering: .relaxed).newValue {
             case 1: 1
-            default: throw Refusal(field: "source")
+            default: throw Refusal("source")
             }
         }
         let results = await Array(stream.results().prefix(3))
-        expectNoDifference(results, [.success(1), .failure(Refusal(field: "source"))])
+        expectNoDifference(results, [.success(1), .failure(Refusal("source"))])
     }
 
     @Test func cancellingTheReaderOfAnUnfoldedStreamReachesItsSource() async {
@@ -48,22 +48,52 @@ internal import Testing
         #expect(cancelled.isResolved)
     }
 
-    private static let endings: [@Sendable (Refusal) -> (stream: ThrowingStream<Int, Refusal>, finish: @Sendable () -> Void)] = [
-        { failure in
-            let (stream, continuation) = ThrowingStream<Int, Refusal>.makeStream()
-            return (stream, { continuation.finish(throwing: failure) })
-        },
-        { failure in
-            let broadcast = ThrowingStream<Int, Refusal>.Broadcast()
-            return (broadcast.stream(), { broadcast.finish(throwing: failure) })
-        }
-    ]
+    @Test(arguments: [true, false]) func aReaderWokenByTheEndFindsItsFailure(end: Bool) async {
+        let failure = Refusal("end")
+        let (stream, continuation) = ThrowingStream<Int, Refusal>.makeStream()
+        let broadcast = ThrowingStream<Int, Refusal>.Broadcast()
+        let subscription = end ? broadcast.stream() : stream
+        let reader = Task(executorPreference: InlineExecutor()) { await Array(subscription.results()) }
+        let finish = end ? broadcast.finish(throwing:) : continuation.finish(throwing:)
+        finish(failure)
+        #expect(await reader.value == [.failure(failure)])
+    }
 
-    @Test(arguments: endings) func aReaderWokenByTheEndFindsItsFailure(end: @Sendable (Refusal) -> (stream: ThrowingStream<Int, Refusal>, finish: @Sendable () -> Void)) async {
-        let (stream, finish) = end(Refusal(field: "end"))
-        let reader = Task(executorPreference: InlineExecutor()) { await Array(stream.results()) }
-        finish()
-        #expect(await reader.value == [.failure(Refusal(field: "end"))])
+    @Test func droppingAnUnreadStreamCancelsTheProducerAndRunsLateCleanup() async {
+        let entered = Deferred<Void, Never>()
+        let cancelled = Deferred<Bool, Never>()
+        let cleanup = Deferred<Bool, Never>()
+        var stream: ThrowingStream<Int, Never>? = ThrowingStream { continuation in
+            entered.resolve()
+            _ = await Result(catching: Task.waitForCancellation)
+            cancelled.resolve(Task.isCancelled)
+            continuation.onTermination = { reason in
+                switch reason {
+                case .cancelled: cleanup.resolve(true)
+                default: cleanup.resolve(false)
+                }
+            }
+        }
+        _ = await entered.outcome()
+        extendLifetime(stream)
+        stream = nil
+        #expect(await cancelled.outcome() == .success(true))
+        #expect(await cleanup.outcome() == .success(true))
+    }
+
+    @Test func replacingCleanupCanReenterAndARegistrationAfterFinishRunsImmediately() async {
+        let (stream, continuation) = ThrowingStream<Int, Refusal>.makeStream()
+        let calls = Recorded<String>()
+        continuation.onTermination = { [release = Snapshot(value: 1) {
+            continuation.yield(1)
+            calls.append("released")
+        }] _ in extendLifetime(release) }
+        continuation.onTermination = { _ in calls.append("finished") }
+        continuation.finish()
+        continuation.onTermination = { _ in calls.append("late") }
+        let values = await Array(stream.results())
+        expectNoDifference(values, [.success(1)])
+        expectNoDifference(calls.elements, ["released", "finished", "late"])
     }
 
     @Test func releasingTheStreamCancelsItsProducerAndRunsItsCleanup() async {

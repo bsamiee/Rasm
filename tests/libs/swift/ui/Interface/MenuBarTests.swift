@@ -20,8 +20,12 @@ internal import Testing
 
 private struct StatusItemSchemeFill: View {
     @Environment(\.colorScheme) private var colorScheme
+    let lightSide: CGFloat
 
-    var body: some View { colorScheme == .dark ? Color(.sRGB, white: 1) : Color(.sRGB, white: 0) }
+    var body: some View {
+        let isDark = colorScheme == .dark
+        Color(.sRGB, white: isDark ? 1 : 0).frame(width: isDark ? 4 : lightSide, height: isDark ? 4 : lightSide)
+    }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -76,6 +80,12 @@ struct MenuBarTests {
         expectNoDifference(columns.filter { column in (column.minX * 2).truncatingRemainder(dividingBy: 1) != 0 }, [])
     }
 
+    @Test func columnsOfAWidthThatDoesNotDivideMeetOnWholePixels() {
+        let metrics = StatusItemMetrics(sparklineColumnFraction: 1, sparklineMinimumColumnWidth: 1)
+        let columns = StatusItemSparkline(values: [1, 1], metrics: metrics, scale: 1).columns(in: CGRect(x: 0, y: 0, width: 5, height: 10))
+        expectNoDifference(columns.map { column in [column.minX, column.maxX] }, [[0, 3], [3, 5]])
+    }
+
     // --- [LABELS]
 
     @MainActor @Test(.timeLimit(.minutes(1))) func labelIsDrawnAgainWhenAValueItReadsChanges() async throws {
@@ -88,9 +98,10 @@ struct MenuBarTests {
         expectNoDifference(renderer.image(height: nil, renderingMode: .template)?.size, CGSize(width: 30, height: 10))
     }
 
-    @MainActor @Test(arguments: [(NSAppearance.Name.aqua, UInt8(0)), (.darkAqua, 255)]) func coloredLabelFollowsTheAppearanceItIsDrawnIn(name: NSAppearance.Name, white: UInt8) throws {
-        let renderer = StatusItemLabelRenderer { StatusItemSchemeFill().frame(width: 4, height: 4) }
-        let image = try #require(renderer.image(height: nil, renderingMode: .original))
+    @MainActor @Test(arguments: [(.aqua, 4, 0), (.darkAqua, 4, 255), (.aqua, 0, 255)] as [(NSAppearance.Name, CGFloat, UInt8)]) func aColoredLabelTakesTheDrawingOfItsAppearanceOrTheOnlyOneItHas(
+        name: NSAppearance.Name, lightSide: CGFloat, white: UInt8
+    ) throws {
+        let image = try #require(StatusItemLabelRenderer { StatusItemSchemeFill(lightSide: lightSide) }.image(height: nil, renderingMode: .original))
         let appearance = try #require(NSAppearance(named: name))
         let raster = try Raster(
             CGImage.drawn(width: 4, height: 4) { context in

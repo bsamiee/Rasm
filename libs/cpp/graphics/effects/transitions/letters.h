@@ -21,7 +21,8 @@ typedef struct effect_text_line {
 typedef struct effect_text_slot {
     float start;
     float end;
-    float rank MEANING("Place in the order the slots change in, and the draw of its random choices");
+    float time MEANING("Share of its change that has passed, from 0 to 1 before easing");
+    uint32_t seed MEANING("Draw of its random choices, the low 32 bits of its place in the order the slots change in");
 } effect_text_slot;
 
 typedef struct SUBJECT(motion) effect_text_transition {
@@ -38,5 +39,13 @@ typedef struct SUBJECT(motion) effect_text_transition {
 } effect_text_transition;
 
 static_assert(sizeof(effect_text_line) == 20U && alignof(effect_text_line) == 4U);
-static_assert(sizeof(effect_text_slot) == 12U && alignof(effect_text_slot) == 4U);
+static_assert(sizeof(effect_text_slot) == 16U && alignof(effect_text_slot) == 4U && __builtin_offsetof(effect_text_slot, time) == 8U);
 static_assert(sizeof(effect_text_transition) == 40U && alignof(effect_text_transition) == 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("How much of a letter shows at a share of its change, eased at both ends and falling where the text leaves") METAL_INLINE float effect_text_shown(
+    const effect_text_transition text, const float time) {
+    const float phase = time * time * time * (time * (6.0F * time - 15.0F) + 10.0F);
+    return text.leaving != 0U ? 1.0F - phase : phase;
+}

@@ -20,6 +20,7 @@
 
 #include "catalog.hxx"
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "forming.h"
@@ -210,10 +211,10 @@ auto making(std::string_view name) -> std::optional<const field_type&> {
 auto grown(Record_bytes record, const field_type& type, const field_member& member, const Part& part) -> std::expected<Record_bytes, Failure> {
     const auto* const stated = record.at(part.at).data();
     const auto rows = type.made(stated, nullptr);
+    std::vector<std::byte> tree(rows.reason == 0U ? rows.bytes : 0UZ);
+    const auto written = tree.empty() ? rows : type.made(stated, tree.data());
     const auto add = [&] {
         const Address list{.list = part.at.list, .offset = part.at.offset + member.offset};
-        std::vector<std::byte> tree(rows.bytes);
-        type.made(stated, tree.data());
         const auto authored = record.list_at(list);
         const auto target = authored != 0U ? authored : record.list(list);
         record.lists[target - 1U] = std::move(tree);
@@ -221,8 +222,10 @@ auto grown(Record_bytes record, const field_type& type, const field_member& memb
         record.linked();
         return std::move(record);
     };
-    return rows.reason != 0U ? failure(Cause::invalid, std::format("{} cannot be laid out for a shader. Entry {} is refused for reason {}", part.place, rows.entry, rows.reason))
-                             : std::expected<Record_bytes, Failure>{add()};
+    return written.reason != 0U ? failure(Cause::invalid, std::format("{} cannot be laid out for a shader. Entry {} is refused for reason {}", part.place, written.entry, written.reason))
+           : written.bytes != rows.bytes || written.count != rows.count
+               ? failure(Cause::invalid, std::format("{} makes {} rows in {} bytes, and measured {} in {}", part.place, written.count, written.bytes, rows.count, rows.bytes))
+               : std::expected<Record_bytes, Failure>{add()};
 }
 
 // --- [RECORDS]
@@ -318,7 +321,7 @@ auto reads_of(std::span<const field_node> fields) -> std::vector<Surface_reads> 
 }
 
 auto shares_of(std::span<const field_node> fields, std::span<const Node> stages) -> std::vector<Field_share> {
-    const auto controls = [](const Node& node [[clang::lifetimebound]]) static { return std::span{node.made.controls}; };
+    const auto controls = [](const Node& node [[clang::lifetimebound]]) static { return node.made.executing(); };
     auto shares = std::views::concat(fields | std::views::transform(controls_of), stages | std::views::transform(controls))
                   | std::views::join
                   | std::views::filter([](const field_control& control) static { return control.response.measure != field_measure_value; })
@@ -359,7 +362,7 @@ auto reason_of(const field_lowered& answer) -> std::string {
     case field_refusal_visits:
         return "asks a point to visit more places than a scatter does, and elements past that would go missing. A wider spacing, smaller elements or fewer layers pass";
     case field_refusal_capacity:
-        return "does not fit the room it measured itself";
+        return std::format("needs more room than a shader has, which takes up to {} varying controls in one stage", std::to_underlying(field_controls_limit));
     case field_refusal_memory:
         return "ran out of memory";
     }
@@ -398,9 +401,18 @@ struct Planner {
 
     auto add(const Node& node) -> std::expected<void, field_lowered> {
         auto& stage = plan.stages.emplace_back();
-        return each(node.made.controls, [&](const field_control& control) {
-            const auto follow = [&] { stage.controls.emplace_back(control).field = static_cast<std::uint32_t>(include(stage.followed, evaluated(control, node.before))); };
-            return accepted(lowered(fields, std::span{&control, 1UZ}, {})).transform([&](const field_lowered& alone) { alone.steps == 0U ? stage.settled.push_back(control) : follow(); });
+        return each(node.made.executing(), [&](const field_control& control) {
+            const auto follow = [&] {
+                const auto place = include(stage.followed, evaluated(control, node.before));
+                stage.controls.emplace_back(control).field = static_cast<std::uint32_t>(place);
+            };
+            return accepted(lowered(fields, std::span{&control, 1UZ}, {})).and_then([&](const field_lowered& alone) {
+                const bool varying = alone.steps != 0U;
+                const bool full = varying && stage.controls.size() == field_controls_limit;
+                return data::outcomes::require(!full, field_lowered{.refusal = field_refusal_capacity, .field = control.field}).transform([&] {
+                    varying ? follow() : stage.settled.push_back(control);
+                });
+            });
         });
     }
 };
@@ -415,9 +427,9 @@ auto field_nodes(std::span<const Node> fields) -> std::vector<field_node> {
         const auto found = std::ranges::find(types, node.stage().name, &field_type::name);
         return field_node{
             .type = found != types.end() ? 1U + static_cast<std::uint32_t>(found - types.begin()) : std::uint32_t{field_kind_none},
-            .control_count = static_cast<std::uint32_t>(node.made.controls.size()),
+            .control_count = static_cast<std::uint32_t>(node.made.executing().size()),
             .record = node.made.record.data(),
-            .controls = node.made.controls.data()
+            .controls = node.made.executing().data()
         };
     }) | std::ranges::to<std::vector>();
 }

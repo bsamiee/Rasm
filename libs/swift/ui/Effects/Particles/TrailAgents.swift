@@ -1,9 +1,8 @@
-internal import Containers
+public import Color
 public import EffectsLayout
 internal import Encoding
 internal import Foundation
 internal import Imaging
-public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
@@ -19,7 +18,7 @@ internal import ShadingLayout
     public var span: EffectLength = .share(1)
     public var count: Int = 1 << 16
     public var food: Field? = nil
-    public var color: EffectColor = .theme(\.accent)
+    public var color: EffectColor = .theme(.accent)
     public var starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65)
     public var cells: Int = 1080
     public var clock: SimulationClock = .init()
@@ -37,14 +36,12 @@ internal import ShadingLayout
         hasher.combine(id)
     }
 
-    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.drawn(by: self)] }
+    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let space = frame.context.working(for: textures.destination)
-        try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.TrailAgents", into: &graph) { light, picture, graph throws(RenderingError) in
+        try textures.inked(by: authoredColors, in: frame, label: "Effects.TrailAgents", into: &graph) { inks, graph throws(RenderingError) in
             let level = try field(.density, of: textures, in: frame, into: &graph)
-            let ink = Field.value(exp(Float(-1))).combined(.power, with: level).inverted.combined(.product, with: .value(frame.context.light(color, in: space)))
-            try graph.write([FieldTarget(ink.covering(light), into: picture)], over: FieldBox(SIMD2(1, 1)), of: textures, in: frame)
+            return Field.value(exp(Float(-1))).combined(.power, with: level).inverted.combined(.product, with: .value(inks[0]))
         }
     }
 
@@ -54,10 +51,11 @@ internal import ShadingLayout
         let grid = try SimulationSpace(cells: cells, across: .periodic, down: .periodic).grid(in: frame)
         let (size, extent) = (SIMD2(grid.cells.x, grid.cells.y), frame.bounds.size.extent)
         let scale = frame.points(span) * Double(size.min()) / Double(extent.min())
+        try RenderingError.require(count: count, within: 1...Int(UInt32.max), at: "count", of: "agents")
         let content = try textures.content(for: [food] + (starts?.followed ?? []), in: frame, into: &graph)
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, reading: [effect_trails_role: Pass.Plan.Resource] = [:], from starts: LoweredRecord? = nil) -> Pass.Plan {
             let walk = effect_trails_step(
-                trails: trails.held, scale: Float(scale), interval: Float(step.seconds), seed: seed, index: UInt32(truncatingIfNeeded: step.index), count: UInt32(exactly: count) ?? 0)
+                trails: trails.held, scale: Float(scale), interval: Float(step.seconds), seed: seed, index: UInt32(truncatingIfNeeded: step.index), count: UInt32(count))
             return Pass.Plan(size: size, reading: reading, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) { request, storage, bytes, refusal in
                 let sites = starts.map { starts in unsafe starts.bytes.withUnsafeBytes { data in unsafe data.loadUnaligned(as: shading_scatter_settings.self) } } ?? shading_scatter_settings()
                 return unsafe (starts?.chain ?? Data()).withUnsafeBytes { chain in
@@ -66,7 +64,7 @@ internal import ShadingLayout
                 }
             }
         }
-        let grown = try textures.session.solver(Self.self, as: id, of: .init(with { agents in agents.color = .theme(\.accent) }), in: graph).evolve(
+        let grown = try textures.session.solver(Self.self, as: id, of: .init(ComputeEffectSession.RecordKey(trails), span, count, food, starts, cells, clock, seed), in: &graph).evolve(
             Self.self, for: .init(count, seed, starts), over: [size.x, size.y], clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, on: stream) } },
             step: { stream, step, graph throws(RenderingError) in

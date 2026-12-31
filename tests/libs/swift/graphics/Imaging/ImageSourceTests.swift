@@ -105,7 +105,7 @@ struct ImageSourceTests {
     @Test func aCancelledTaskDecodesNothing() async throws {
         let source = try file(widths: [8])
         let decoding = Task { () async throws -> CGImage in
-            unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
+            Task.cancelCurrent()
             return try await source.decode(longestSide: 8)
         }
         await #expect(throws: RenderingError.cancelled) { _ = try await decoding.value }

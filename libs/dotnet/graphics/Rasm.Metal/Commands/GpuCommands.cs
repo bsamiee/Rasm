@@ -9,20 +9,21 @@ namespace Rasm.Metal.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union GpuCommands(IMTLCommandBuffer, MTL4CommitOptions, (IMTLSharedEvent Event, ulong Value)) {
-    public Unit Keep(IDisposable owner) {
-        return this switch {
+    public Unit Keep(IDisposable owner)
+        => this switch {
             CommandStream stream => stream.Resources.Keep(owner),
-            IMTLCommandBuffer { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } command => WorkEnd.Follow(command, _ => owner.Dispose()),
-            IMTLCommandBuffer command => ignore(CommandStream.EndAsync(command).ContinueWith(_ => owner.Dispose(), TaskScheduler.Default)),
-            MTL4CommitOptions commit => Ended(release => commit.AddFeedbackHandler(_ => release())),
-            ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => Ended(release => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => release())),
+            IMTLCommandBuffer or MTL4CommitOptions or ValueTuple<IMTLSharedEvent, ulong> => ignore(EndAsync().ContinueWith(_ => owner.Dispose(), TaskScheduler.Default)),
         };
 
-        Unit Ended(Action<Action> follow) {
-            follow(new WorkEnd(_ => owner.Dispose()).Watch().Dispose);
-            return unit;
-        }
-    }
+    internal Task<Fin<Unit>> EndAsync()
+        => this switch {
+            CommandStream stream => CommandStream.EndAsync(stream),
+            IMTLCommandBuffer { Status: MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled } running
+                => CommandStream.EndAsync(Optional(Runtime.GetINativeObject<IMTLCommandBuffer>(running.Handle, owns: false)).IfNone(running)),
+            IMTLCommandBuffer command => CommandStream.EndAsync(command),
+            MTL4CommitOptions commit => WorkEnd.EndAsync(end => commit.AddFeedbackHandler(feedback => end(feedback.Error is null ? unit : Errors.Closed))),
+            ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => WorkEnd.EndAsync(end => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => end(Errors.Closed))),
+        };
 }
 
 internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
@@ -38,6 +39,16 @@ internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
         using NSData watch = end.Watch();
         objc_setAssociatedObject((nint)commands.Handle, (nint)watch.Handle, (nint)watch.Handle, 1);
         return unit;
+    }
+
+    internal static Task<Fin<Unit>> EndAsync(Action<Action<Fin<Unit>>> follow) {
+        TaskCompletionSource<Fin<Unit>> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action<Action> watched = release => follow(outcome => {
+            ignore(ended.TrySetResult(outcome));
+            release();
+        });
+        watched(new WorkEnd(_ => ended.TrySetResult(Errors.Closed)).Watch().Dispose);
+        return ended.Task;
     }
 
     private void Reached(Option<IMTLCommandBuffer> commands) {

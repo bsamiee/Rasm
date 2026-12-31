@@ -50,7 +50,7 @@ struct RefreshScheduleTests {
     @MainActor @Test(arguments: [(0, false), (1_799, false), (1_800, true), (-60, true)] as [(TimeInterval, Bool)]) func accountIsReadAgainAfterItsRestAndAfterAClockSetBack(
         elapsed: TimeInterval, isDue: Bool
     ) throws {
-        let model = AccountModel(Account(id: UUID(), provider: .claude, identity: try AccountIdentity(accountID: "ada", organizationID: nil, email: nil, plan: nil)))
+        let model = AccountModel(.init(account: try .named("ada")))
         model.recordUsage(AccountUsage(observedAt: .testEpoch), at: .testEpoch)
         expectNoDifference(model.needsUsage(at: .testEpoch + elapsed), isDue)
     }
@@ -64,9 +64,9 @@ struct RefreshScheduleTests {
         expectNoDifference(wait(schedule, signInEnds: [20]), .seconds(21))
     }
 
-    @Test func sleepingDisplayStopsReadsAndItsWakeStartsOne() {
+    @Test(arguments: [(false, true), (true, false)]) func sleepOrALostNetworkStopsReadsAndItsReturnStartsOne(displayIsAwake: Bool, networkIsReachable: Bool) {
         var schedule = schedule()
-        schedule.apply(.init(displayIsAwake: false, networkIsReachable: true, savesEnergy: false))
+        schedule.apply(.init(displayIsAwake: displayIsAwake, networkIsReachable: networkIsReachable, savesEnergy: false))
         expectNoDifference(wait(schedule, resets: [1]), nil)
         schedule.apply(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
         expectNoDifference(wait(schedule), .zero)

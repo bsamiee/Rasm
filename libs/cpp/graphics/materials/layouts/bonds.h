@@ -442,7 +442,7 @@ struct Bond_lines {
                                found.after + int(inside && !before)
                            };
         };
-        const Stretch found = fold(Steps<field_rows_limit>(lane < 2 && !held.divided(lane) ? lines.count : 0U), wall, along);
+        const Stretch found = fold(Steps<field_rows_limit + 2U>(lane < 2 && !held.divided(lane) ? lines.count : 0U), wall, along);
         const bool open = !metal::isfinite(low) && !metal::isfinite(high);
         const bool single = found.before + found.after == 1 && (found.low.crosses || found.high.crosses);
         return open && single ? wall : found;

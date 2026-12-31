@@ -37,5 +37,5 @@ extension imaging_lens_focus: @retroactive Animatable {
 }
 
 extension imaging_lens {
-    func stopped(over size: CGSize, pixelLength: CGFloat) -> Self { imaging_lens_stopped(self, UInt32(max(1, size.width / pixelLength)), UInt32(max(1, size.height / pixelLength))) }
+    func stopped(over raster: SIMD2<Int>) -> Self { imaging_lens_stopped(self, UInt32(clamping: max(1, raster.x)), UInt32(clamping: max(1, raster.y))) }
 }

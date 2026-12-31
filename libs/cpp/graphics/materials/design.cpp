@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -50,7 +49,6 @@ using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::One_of;
 using data::outcomes::Overloaded;
-using graphics::scheduling::contain;
 
 namespace graphics::materials {
 namespace {
@@ -557,9 +555,8 @@ struct Builder {
                        ? refused(material_refusal_unfit, joined(place, at), std::format("is \"{}\", which was measured on one sample, so nobody knows how far it varies", name))
                        : lay();
         };
-        const auto each_color = [&](const auto& held) {
-            const auto& [seat, parameter, value] = held;
-            return each(value.controls, [&](Control& control) { return names_color(parameter, control) ? paint(seat.place, parameter, control) : accepted(); });
+        const auto each_color = [&](const Placed_value& held) {
+            return each(held.value.get().controls, [&](Control& control) { return names_color(held.parameter, control) ? paint(held.seat.place, held.parameter, control) : accepted(); });
         };
         return each(values_in(record, uses_color), each_color).and_then([&] { return node_of(catalog, record, place, numbering(laying)); });
     }
@@ -754,10 +751,10 @@ auto part_of(const Catalog& catalog, const Document& whole, const std::string& p
                 std::ranges::for_each(inserted.stages, add);
             });
         });
-        const auto outside = [&](const std::optional<Input>& input) { return input && !input->surface.empty() && !own.contains(input->surface); };
+        const auto outside = [&](const Input& input) { return !input.surface.empty() && !own.contains(input.surface); };
         return each(made.formed, [&](Step& step) -> std::expected<void, Refusal> {
-            step.on = outside(step.on) ? std::nullopt : std::move(step.on);
-            return outside(step.with) ? refused(material_refusal_unfit, joined(place, "with"), std::format("joins \"{}\", which lies outside the part", step.with->surface)) : accepted();
+            step.on = step.on.and_then([&](const Input& input) { return outside(input) ? std::nullopt : std::optional{input}; });
+            return step.with && outside(*step.with) ? refused(material_refusal_unfit, joined(place, "with"), std::format("joins \"{}\", which lies outside the part", step.with->surface)) : accepted();
         });
     };
     const bool stands = stood && (chain || field || stood->is_array() || member(*stood, "stage") || member(*stood, "chain"));
@@ -994,6 +991,10 @@ struct Editor {
         return change({.place = place, .value = value, .inserts = index_in(steps).has_value()});
     }
 
+    auto laid(const material_design& given, const std::string& place) -> std::expected<void, Refusal> {
+        return given.library.catalog.get() == &catalog.get() ? design(given, place) : refused(material_refusal_unfit, place, "is laid from a design of another library");
+    }
+
     auto design(const material_design& given, const std::string& place) -> std::expected<void, Refusal> {
         auto part = given.document;
         const auto steps = tokens(place);
@@ -1064,8 +1065,8 @@ struct Editor {
         const auto carry_value = [&](const material_parameter& parameter, Value& own, std::optional<const Value&> theirs, const std::string& at) -> std::expected<void, Refusal> {
             const auto number = [&](const auto& ends) -> std::expected<void, Refusal> {
                 const auto& [control, end] = ends;
-                const bool same = control.name == end.name && std::ranges::equal(control.lanes, end.lanes, [](double one, double two) static { return std::is_eq(one <=> two); });
-                const bool plain = parameter.case_count == 0U && control.followers.empty() && end.followers.empty() && control.name == end.name;
+                const bool numeric = parameter.case_count == 0U && (parameter.kind == material_parameter_kind_number || parameter.kind == material_parameter_kind_color);
+                const bool plain = numeric && control.followers.empty() && end.followers.empty();
                 const auto follow = [&] {
                     control.followers = {
                         {.source = field,
@@ -1076,14 +1077,15 @@ struct Editor {
                     own.stated = true;
                     return accepted();
                 };
-                return same ? accepted() : plain ? follow() : refused(material_refusal_unfit, at, stranger);
+                return alike(parameter, control, end) ? accepted() : plain ? follow() : refused(material_refusal_unfit, at, stranger);
             };
             const auto compare = [&](const Value& there) {
-                return own.records.size() != there.records.size()  ? refused(material_refusal_unfit, at, std::format("holds {} entries and the variant {}", own.records.size(), there.records.size()))
-                       : own.slot && !alike(parameter, own, there) ? refused(material_refusal_unfit, at, stranger)
-                                                                   : each(std::views::zip(own.controls, there.controls), number);
+                const bool whole = own.slot || !own.records.empty();
+                return own.records.size() != there.records.size() ? refused(material_refusal_unfit, at, std::format("holds {} entries and the variant {}", own.records.size(), there.records.size()))
+                       : whole && !alike(parameter, own, there)   ? refused(material_refusal_unfit, at, stranger)
+                                                                  : each(std::views::zip(own.controls, there.controls), number);
             };
-            return theirs ? compare(*theirs) : accepted();
+            return theirs ? compare(*theirs) : refused(material_refusal_unfit, at, stranger);
         };
         return each_pair(held, other, carry_value, place);
     }
@@ -1097,7 +1099,8 @@ struct Editor {
             return each(std::views::indices(std::max(mine.size(), theirs.size())), [&](std::size_t index) {
                 const auto at = indexed(place, index);
                 const auto* const definition = index < mine.size() ? mine[index].record.definition : nullptr;
-                const bool paired = index < mine.size() && index < theirs.size() && definition == theirs[index].record.definition && around(mine[index]) == around(theirs[index]);
+                const bool paired = index < mine.size() && index < theirs.size() && definition == theirs[index].record.definition && mine[index].record.name == theirs[index].record.name
+                                    && around(mine[index]) == around(theirs[index]);
                 return !paired                 ? refused(material_refusal_unfit, at, "is another stage in the variant or takes other surfaces and fields, so no field carries one into the other")
                        : definition == nullptr ? accepted()
                                                : carry(mine[index].record, theirs[index].record, field, at);
@@ -1111,13 +1114,22 @@ struct Editor {
             });
         };
         const auto defined = [&](const std::string& list, const auto& mine, const auto& theirs, auto json) {
-            return each(theirs, [&](const auto& row) -> std::expected<void, Refusal> {
-                const auto held = mine.find(row.first);
-                const bool same = held != mine.end() && text_of(json(held->second)) == text_of(json(row.second));
-                return same ? accepted() : refused(material_refusal_unfit, joined(list, row.first), "is another in the variant, and a field carries the numbers of stages alone");
-            });
+            const auto shared = [&](const std::string& name) {
+                return mine.contains(name) && theirs.contains(name)
+                           ? accepted()
+                           : refused(material_refusal_unfit, joined(list, name), "stands in one of the design and its variant alone, and a field carries the numbers of stages");
+            };
+            const auto same = [&](const auto& pair) {
+                const auto& [own, end] = pair;
+                return text_of(json(own.second)) == text_of(json(end.second))
+                           ? accepted()
+                           : refused(material_refusal_unfit, joined(list, own.first), "is another in the variant, and a field carries the numbers of stages alone");
+            };
+            return each(std::views::concat(mine | std::views::keys, theirs | std::views::keys), shared).and_then([&] { return each(std::views::zip(mine, theirs), same); });
         };
-        return lists(document.formed, other.formed, "formed")
+        const bool seeded = document.seed == other.seed;
+        return (seeded ? accepted() : refused(material_refusal_unfit, "seed", "is another in the variant, and no field carries one draw into another"))
+            .and_then([&] { return lists(document.formed, other.formed, "formed"); })
             .and_then([&] { return lists(document.weathered, other.weathered, "weathered"); })
             .and_then(given)
             .and_then([&] { return defined("fields", document.fields, other.fields, step_json); })
@@ -1163,7 +1175,7 @@ struct Editor {
         case material_edit_kind_control:
             return control(edit, place);
         case material_edit_kind_design:
-            return design(*static_cast<const material_design*>(edit.value), place);
+            return laid(*static_cast<const material_design*>(edit.value), place);
         case material_edit_kind_move:
             return transfer(whole_place(document, static_cast<const char*>(edit.value)), place, true);
         case material_edit_kind_copy:
@@ -1197,24 +1209,33 @@ struct Editor {
 
 // --- [CHANGES]
 
-auto differences(const glz::generic& one, const glz::generic& other, const std::string& place, std::vector<std::string>& made) -> void {
+enum class Within : std::uint8_t { document, variants, variant, edits, other };
+
+constexpr auto within(Within at, std::string_view key) -> Within {
+    return at == Within::document && key == "variants" ? Within::variants : at == Within::variants ? Within::variant : at == Within::variant && key == "edits" ? Within::edits : Within::other;
+}
+
+auto differences(const glz::generic& one, const glz::generic& other, const std::string& place, Within at, std::vector<std::string>& made) -> void {
     const auto* const mine = one.get_if<glz::generic::object_t>();
     const auto* const theirs = other.get_if<glz::generic::object_t>();
     const auto* const rows = one.get_if<glz::generic::array_t>();
     const auto* const others = other.get_if<glz::generic::array_t>();
-    const glz::generic none{};
     const auto objects = [&] {
-        const auto missing = [&](const std::string& key) { return !mine->contains(key); };
-        auto keys = std::views::concat(*mine | std::views::keys, *theirs | std::views::keys | std::views::filter(missing));
+        const auto shared = [](const glz::generic::object_t& from, const glz::generic::object_t& to) static {
+            return from | std::views::keys | std::views::filter([&to](const std::string& key) { return to.contains(key); });
+        };
+        made.insert(made.end(), at == Within::edits && !std::ranges::equal(shared(*mine, *theirs), shared(*theirs, *mine)) ? 1U : 0U, place);
+        auto keys = std::views::concat(*mine | std::views::keys, *theirs | std::views::keys | std::views::filter([&](const std::string& key) { return !mine->contains(key); }));
         std::ranges::for_each(keys, [&](const std::string& key) {
             const auto before = member(one, key);
             const auto after = member(other, key);
-            differences(before ? *before : none, after ? *after : none, joined(place, key), made);
+            before&& after ? differences(*before, *after, joined(place, key), within(at, key), made) : made.push_back(joined(place, key));
         });
     };
     const auto lists = [&] {
-        std::ranges::for_each(std::views::indices(std::max(rows->size(), others->size())),
-            [&](std::size_t index) { differences(index < rows->size() ? (*rows)[index] : none, index < others->size() ? (*others)[index] : none, indexed(place, index), made); });
+        std::ranges::for_each(std::views::indices(std::max(rows->size(), others->size())), [&](std::size_t index) {
+            index < rows->size() && index < others->size() ? differences((*rows)[index], (*others)[index], indexed(place, index), Within::other, made) : made.push_back(indexed(place, index));
+        });
     };
     const bool records = rows != nullptr && others != nullptr && std::ranges::any_of(std::views::concat(*rows, *others), [](const glz::generic& row) static { return row.is_object(); });
     const auto leaf = [&] { made.insert(made.end(), text_of(one) != text_of(other) ? 1U : 0U, place); };
@@ -1269,6 +1290,7 @@ auto bound(const material_design& design, const material_instance& instance) -> 
 }
 
 auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, scheduling::Failure> {
+    auto made = Built::of(graph);
     const auto place_in = [](const material_node& node) static { return std::string{text_of(node.place)}; };
     const auto numbers = std::views::indices(graph.fields.size()) | std::views::transform([](std::size_t index) static { return indexed({}, index); }) | std::ranges::to<std::vector>();
     const auto names = given | std::views::transform([&](const material_node& node) {
@@ -1282,7 +1304,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
             return index ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(*index) + 1U}
                          : refused(material_refusal_unfit, place, std::format("follows {}, no field of the design", held.name));
         },
-        .fields = graph.fields,
+        .fields = made.fields,
     };
     const Importer standing{.catalog = catalog, .added = numbers};
     const Importer reader{.catalog = catalog, .added = names, .seed = graph.graph.seed};
@@ -1291,11 +1313,12 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
         const auto lists = [&](std::string_view part) {
             return holds(held.stage(), [=](const material_parameter& parameter) { return parameter.kind == material_parameter_kind_rows && text_of(parameter.part) == part; });
         };
-        return std::ranges::any_of(given, [&](const material_node& node) { return place_in(node).empty() ? lists(node.stage) : place_in(node).starts_with(held.place); });
+        return (held.nested != nullptr && !given.empty())
+               || std::ranges::any_of(given, [&](const material_node& node) { return place_in(node).empty() ? lists(node.stage) : place_in(node).starts_with(held.place); });
     };
     const auto open = [&](const auto& pair) {
         const auto& [held, stated] = pair;
-        return standing.step(stated, held.place).transform([&](Step step) { return Opened{.node = held, .record = std::move(step.record)}; });
+        return standing.step(stated, held.place, held).transform([&](Step step) { return Opened{.node = held, .record = std::move(step.record)}; });
     };
     const auto succeed = [&](Record& held, const material_node& node, const std::string& place) {
         const auto keep = [](const material_parameter&, Value& next, std::optional<const Value&> previous, const std::string&) static {
@@ -1320,14 +1343,13 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
     const auto give = [&](std::vector<Opened>& opened, const material_node& node) -> std::expected<void, Refusal> {
         const auto place = place_in(node);
         const auto field = std::ranges::find_if(opened, [&](const Opened& held) { return held.record.definition->role == material_role_field && held.node.get().place == place; });
-        std::vector<std::pair<const material_parameter&, Value&>> lists;
+        std::vector<Placed_value> lists;
         const auto rows_of = [&](const material_parameter& parameter, const Value&) {
             return parameter.kind == material_parameter_kind_rows && (!place.empty() || text_of(parameter.part) == node.stage);
         };
         std::ranges::for_each(std::span{opened}.first(field == opened.end() ? opened.size() : 0UZ), [&](Opened& held) {
-            const auto rows = values_in(held.record, rows_of);
-            const auto matches = [&](const auto& row) { return place.empty() || joined(held.node.get().place, std::get<0>(row).place) == place; };
-            std::ranges::for_each(rows | std::views::filter(matches), [&](const auto& row) { lists.emplace_back(std::get<1>(row), std::get<2>(row)); });
+            const auto matches = [&](const Placed_value& row) { return place.empty() || joined(held.node.get().place, row.seat.place) == place; };
+            lists.append_range(values_in(held.record, rows_of) | std::views::filter(matches));
         });
         const auto stride = catalog.record(node.stage).transform([](const Definition& part) static { return part.size; }).value_or(1UZ);
         const auto fill = [&] {
@@ -1336,9 +1358,9 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
                 return reader.step({.stage = node.stage, .record = bytes.subspan(index * stride).data(), .size = stride}, indexed(place, index)).transform([](Step step) static {
                     return std::move(step.record);
                 });
-            }).transform([&](const std::vector<Record>& rows) { std::ranges::for_each(lists, [&](const auto& held) { held.second.records = rows; }); });
+            }).transform([&](const std::vector<Record>& rows) { std::ranges::for_each(lists, [&](const Placed_value& held) { held.value.get().records = rows; }); });
         };
-        const auto list = data::outcomes::at(std::span{lists}, 0UZ).transform([](const auto& held [[clang::lifetimebound]]) static -> const auto& { return held.first; });
+        const auto list = data::outcomes::at(std::span{lists}, 0UZ).transform([](const Placed_value& held [[clang::lifetimebound]]) static -> const material_parameter& { return held.parameter; });
         return field != opened.end() ? succeed(field->record, node, place)
                : !list
                    ? refused(material_refusal_absent, place, place.empty() ? std::format("was given rows of {}, which no list of it holds", node.stage) : "names no field and no list of the design")
@@ -1347,10 +1369,19 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
                : node.size % stride != 0U ? refused(material_refusal_malformed, place, std::format("holds {} bytes, no whole number of {}", node.size, node.stage))
                                           : fill();
     };
-    auto made = Built::of(graph);
-    const auto close = [&](const Opened& held) { return node_of(catalog, held.record, held.node.get().place, numbering).transform([&](Node next) { held.node.get().made = std::move(next.made); }); };
+    const auto close = [&](const Opened& held) {
+        return node_of(catalog, held.record, held.node.get().place, numbering).transform([&](Node next) {
+            held.node.get().made = std::move(next.made);
+            held.node.get().nested = std::move(next.nested);
+        });
+    };
+    const auto of_kind = [](bool field) static { return std::views::filter([field](const Opened& held) { return (held.record.definition->role == material_role_field) == field; }); };
     return data::outcomes::traverse(std::views::zip(std::views::concat(made.nodes, made.fields), graph.described) | std::views::filter(concerned), open)
-        .and_then([&](std::vector<Opened> opened) { return each(given, [&](const material_node& node) { return give(opened, node); }).and_then([&] { return each(opened, close); }); })
+        .and_then([&](std::vector<Opened> opened) {
+            return each(given, [&](const material_node& node) { return give(opened, node); }).and_then([&] { return each(opened | of_kind(true), close); }).and_then([&] {
+                return each(opened | of_kind(false), close);
+            });
+        })
         .transform([&] { return std::move(made); });
 }
 
@@ -1417,14 +1448,22 @@ extern "C" auto material_design_weave_read(const material_design* design, const 
     });
 }
 
-extern "C" auto material_design_changes_read(const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity) noexcept -> size_t {
-    return contain([&] -> std::expected<std::size_t, scheduling::Failure> {
-        std::vector<std::string> made{};
-        differences(document_json(design->document), document_json(other->document), {}, made);
-        std::ranges::for_each(
-            std::views::zip(made, borrowed(places, std::min(capacity, made.size()))), [&](const auto& row) -> void { std::get<1>(row) = design->library.catalog->kept(std::get<0>(row)).c_str(); });
-        return made.size();
-    }).value_or(0UZ);
+extern "C" auto material_design_changes_read(
+    const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity, size_t* count, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
+    return answer(error, [&] -> std::expected<void, Refusal> {
+        const auto read = [&] {
+            std::vector<std::string> made{};
+            differences(document_json(design->document), document_json(other->document), {}, Within::document, made);
+            std::ranges::for_each(
+                std::views::zip(made, borrowed(places, std::min(capacity, made.size()))), [&](const auto& row) -> void { std::get<1>(row) = design->library.catalog->kept(std::get<0>(row)).c_str(); });
+            *count = made.size();
+            return accepted();
+        };
+        return design->library.catalog != other->library.catalog ? refused(material_refusal_unfit, {}, "compares designs of two libraries")
+               : capacity != 0U && places == nullptr             ? refused(material_refusal_malformed, {}, std::format("was given room for {} places and no array", capacity))
+                                                                 : read();
+    });
 }
 
 extern "C" auto material_design_destroy(material_design* _Nullable design) noexcept -> void { std::default_delete<material_design>{}(design); }

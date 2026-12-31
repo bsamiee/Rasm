@@ -16,11 +16,13 @@ struct PolicyTests {
         try read(#"{"snapThreshold": 6}"#, EdgeSnap.Policy(snapThreshold: 6))
         try read(#"{"width": {"_tag": "points", "value": 300}}"#, WindowArrangement.Cascade(width: .points(value: 300)))
         try read(#"{"outer": {"top": 8}, "windowGap": 4}"#, PaddingPolicy(outer: PaddingInsets(top: 8), windowGap: 4))
+        try read(#"{"span": 0.08}"#, VelocityEstimator.Method.window(.milliseconds(80)))
+        try read(#"{"span": 0.2, "weight": 0.35}"#, VelocityEstimator.Method.smoothed(weight: 0.35, gap: .milliseconds(200)))
     }
 
-    @Test(arguments: [0, -1, -Double.infinity, .nan]) func aSwipeTakesAnyVelocityWindow(window: Double) {
-        let tracker = VelocityEstimator(.window(seconds: window)).recording(.zero, at: 0).recording(CGPoint(x: 30, y: 0), at: 0.1)
-        expectNoDifference(tracker.velocity(releasedAt: CGPoint(x: 30, y: 0), time: 0.1), nil)
+    @Test(arguments: [Duration.zero, .seconds(-1)]) func aSwipeTakesAnyVelocityWindow(window: Duration) {
+        let tracker = VelocityEstimator(.window(window)).recording(.zero, at: .zero).recording(CGPoint(x: 30, y: 0), at: .milliseconds(100))
+        expectNoDifference(tracker.velocity(releasedAt: CGPoint(x: 30, y: 0), time: .milliseconds(100)), nil)
     }
 
     @Test(arguments: Direction.allCases, [StashPolicy(peekWidth: -40), StashPolicy(maxPeekFraction: -1), StashPolicy(maxPeekFraction: 0, peekWidth: 0)])

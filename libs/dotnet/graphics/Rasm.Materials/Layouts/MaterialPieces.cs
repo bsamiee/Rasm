@@ -6,6 +6,7 @@ using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
+using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Storage.Digests;
 using static Rasm.Materials.MaterialTypes;
@@ -24,8 +25,10 @@ public sealed record LayoutEntry(uint Number, Option<string> Name) {
     }
 }
 
-public readonly record struct LayoutPlace(int Along, int Course, int Leaf = 0,
-    uint Zone = 0u);
+public readonly record struct LayoutPlace(int Along, int Course, int Leaf = 0, uint Zone = 0u) {
+    public bool SameRing(LayoutPlace other)
+        => Leaf is material_leaf_voussoir && other.Leaf is material_leaf_voussoir && Zone == other.Zone && Course % ShadingTypes.field_rows_limit == other.Course % ShadingTypes.field_rows_limit;
+}
 
 public sealed record LayoutDraw(
     LayoutPlace Place,

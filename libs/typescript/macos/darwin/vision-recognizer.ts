@@ -3,96 +3,95 @@ import { PdfError } from '@rasm/pdf/errors';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
-import { Array, Effect, Layer, Match, Option, Schema, String, Struct, Tuple, flow } from 'effect';
+import { Point } from '@rasm/vector/primitives/point';
+import type { Quad } from '@rasm/vector/primitives/quad';
+import { Array, Effect, Layer, Option, Result, Schema, String, Struct, Tuple, flow } from 'effect';
+import type { RecognizedDocument } from '#/recognized-document';
 import { Vision } from '#/vision';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const ENGINE = { _tag: 'Failed', engine: 'vision' } as const satisfies PdfError['reason'];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Word = typeof Recognition.Word.Type;
 type Line = typeof Recognition.Line.Type;
-type Block = typeof Recognition.Block.Encoded;
-type PlacedBlock = { readonly block: Block; readonly bounds: Box | undefined; readonly words: readonly Word[] };
+type Block = Extract<typeof Recognition.Block.Type, { readonly _tag: 'Heading' | 'Paragraph' | 'List' | 'Table' }>;
 
-const Options = Schema.Union([Schema.Struct({ request: Schema.Literal('Text'), level: Schema.optionalKey(Schema.Literals(['Accurate', 'Fast'])) }), Schema.Struct({ request: Schema.Literal('Documents') })]).mapMembers(Tuple.map(Schema.fieldsAssign({ words: Schema.String.pipe(Schema.Array, Schema.optionalKey) })));
+const Options = Schema.Union([Schema.Struct({ request: Schema.Literal('Text'), level: Schema.optionalKey(Schema.Literals(['Accurate', 'Fast'])) }), Schema.Struct({ request: Schema.Literal('Documents') })])
+    .mapMembers(Tuple.map(Schema.fieldsAssign({ words: Schema.String.pipe(Schema.Array, Schema.optionalKey) })))
+    .pipe(Schema.toTaggedUnion('request'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRecognition = Schema.decodeEffect(Recognition);
 
+// --- [LINES]
+
 const joinWords = (line: string, words: Array.NonEmptyReadonlyArray<Word>): Array.NonEmptyReadonlyArray<Word> =>
     Array.mapAccum(words, 0, (from, word, index) => {
-        const end = Math.max(line.indexOf(word.text, from), from) + word.text.length;
+        const start = line.indexOf(word.text, from);
+        const end = start === -1 ? from : start + word.text.length;
         const next = words[index + 1];
-        return [end, next !== undefined && line.startsWith(next.text, end) ? { ...word, isJoined: true } : word];
+        return [end, start !== -1 && next !== undefined && line.startsWith(next.text, end) ? { ...word, isJoined: true } : word];
     })[1];
 
-const toLines = (lines: readonly (typeof Vision.Line.Type)[]): readonly Line[] =>
-    lines.flatMap((line) => {
-        const score = line.confidence ?? line.words.find((word) => word.confidence !== undefined)?.confidence;
-        return Array.fromNullishOr(score).flatMap((value): readonly Line[] => {
-            const token = ({ text, quad, confidence }: (typeof line.words)[number]): readonly Word[] => (quad !== undefined && String.hasNonWhitespace(text) ? [{ text, quad, confidence: confidence ?? value }] : []);
-            const tokens = line.words.flatMap(token);
-            const words = Array.isArrayNonEmpty(tokens) && tokens.length === line.words.length ? joinWords(line.text, tokens) : token(line);
-            return Array.isReadonlyArrayNonEmpty(words) ? [{ words, confidence: value }] : [];
-        });
-    });
-
-const ownersOf = (words: Iterable<Word>): ReadonlyMap<string, readonly Word[]> => Map.groupBy(words, ({ text }) => text.normalize());
-
-const withoutOwned = (lines: readonly Line[], owners: ReadonlyMap<string, readonly Word[]>): readonly Line[] =>
-    lines.flatMap(({ words, confidence }) =>
-        Array.groupWith(
-            Array.map(words, (word) => ({ word, owned: owners.get(word.text.normalize())?.some((other) => other.quad.bounds.containsPoint(word.quad.center) && word.quad.bounds.containsPoint(other.quad.center)) ?? false })),
-            (left, right) => left.owned === right.owned,
-        ).flatMap((group) => (group[0].owned ? [] : [{ confidence, words: Array.map(group, ({ word }) => word) }])),
-    );
-
-const wordsIn = (lines: readonly Line[]): readonly Word[] => lines.flatMap(({ words }) => words);
-const placed = (block: Extract<typeof Recognition.Block.Type, { readonly _tag: 'Heading' | 'Paragraph' }>, bounds?: Box): PlacedBlock => {
-    const words = wordsIn(block.lines);
-    return { block, bounds: bounds ?? Option.getOrUndefined(Box.unionAll(words.map(({ quad }) => quad.bounds))), words };
+const hasArea = ({ lowerLeft, lowerRight, upperLeft }: Quad) => {
+    const area = Point.cross(Point.subtract(lowerRight, lowerLeft), Point.subtract(upperLeft, lowerLeft));
+    return Number.isFinite(area) && area !== 0;
 };
 
-const blockLines = (block: Block): readonly (typeof Recognition.Line.Encoded)[] =>
-    Match.value(block).pipe(
-        Match.tag('List', ({ items }) => items.flat()),
-        Match.tag('Table', ({ cells }) => cells.flatMap(({ lines }) => lines)),
-        Match.orElse(({ lines }) => lines),
+const toLines = (lines: readonly (typeof RecognizedDocument.Line.Type)[]): readonly Line[] =>
+    lines.flatMap((line) => {
+        const score = line.confidence ?? line.words.find((word) => word.confidence !== undefined)?.confidence;
+        const token = ({ text, quad, confidence = score }: (typeof line.words)[number]): readonly Word[] => (quad !== undefined && confidence !== undefined && String.hasNonWhitespace(text) && hasArea(quad) ? [{ text, quad, confidence }] : []);
+        const tokens = line.words.flatMap(token);
+        const words = Array.isArrayNonEmpty(tokens) && tokens.length === line.words.length ? joinWords(line.text, tokens) : token(line);
+        return score !== undefined && Array.isReadonlyArrayNonEmpty(words) ? [{ words, confidence: score }] : [];
+    });
+
+// --- [BLOCKS]
+
+const wordsIn = (lines: readonly Line[]): readonly Word[] => lines.flatMap(Struct.get('words'));
+const blockLines = Recognition.Block.matchOrElse({ List: ({ items }): readonly Line[] => items.flat(), Table: ({ cells }) => cells.flatMap(Struct.get('lines')) }, ({ lines }) => lines);
+const placed = (block: Block, bounds?: Box) => {
+    const lines = blockLines(block);
+    const words = wordsIn(lines);
+    return { block, lines, words, bounds: bounds ?? ('lines' in block ? Option.getOrUndefined(Box.fromPoints(words.flatMap(({ quad }) => quad.corners))) : undefined) };
+};
+
+const spelling = ({ text }: Word) => text.normalize();
+const ownersOf = (blocks: readonly ReturnType<typeof placed>[]): ReadonlyMap<string, readonly Word[]> => Map.groupBy(blocks.flatMap(Struct.get('words')), spelling);
+const withoutOwned = (lines: readonly Line[], owners: ReturnType<typeof ownersOf>): readonly Line[] =>
+    lines.flatMap(({ words, confidence }) =>
+        Array.groupWith(
+            Array.map(words, (word) => ({ word, owned: owners.get(spelling(word))?.some((other) => other.quad.bounds.containsPoint(word.quad.center) && word.quad.bounds.containsPoint(other.quad.center)) ?? false })),
+            (left, right) => left.owned === right.owned,
+        ).flatMap((run) => (run[0].owned ? [] : [{ confidence, words: Array.map(run, Struct.get('word')) }])),
     );
 
-const project = ({ text, title, paragraphs, lists, tables }: typeof Vision.Container.Type): readonly PlacedBlock[] => {
-    const headings = Array.fromNullishOr(title).map(({ lines, bounds }) => placed({ _tag: 'Heading', level: 1, lines: toLines(lines) }, bounds));
-    const listBlocks = lists.map(({ bounds, items }): PlacedBlock => {
-        const contents = items.map(({ content }) => project(content));
-        return { block: { _tag: 'List', items: contents.map((item) => item.flatMap(({ block }) => blockLines(block))) }, bounds, words: contents.flatMap((item) => item.flatMap(({ words }) => words)) };
+const project = ({ text, title, paragraphs, lists, tables }: RecognizedDocument): readonly ReturnType<typeof placed>[] => {
+    const structured = [
+        ...Array.fromNullishOr(title).map(({ lines, bounds }) => placed({ _tag: 'Heading', level: 1, lines: toLines(lines) }, bounds)),
+        ...lists.map(({ bounds, items }) => placed({ _tag: 'List', items: items.map(({ content }) => project(content).flatMap(Struct.get('lines'))) }, bounds)),
+        ...tables.flatMap(({ bounds, cells }) => {
+            const [retained, separate] = Array.partition(cells, ({ content, rows: [row, lastRow], columns: [column, lastColumn] }) => {
+                const blocks = project(content);
+                return content.bounds === undefined
+                    ? Result.fail(blocks)
+                    : Result.succeed({ row, column, rowSpan: lastRow - row + 1, columnSpan: lastColumn - column + 1, header: false, bounds: content.bounds, lines: blocks.flatMap(Struct.get('lines')) });
+            });
+            return [placed({ _tag: 'Table', cells: retained }, bounds), ...separate.flat()];
+        }),
+    ];
+    const owners = ownersOf(structured);
+    const paragraphsOf = (groups: readonly (readonly Line[])[]) => groups.filter((lines) => lines.length > 0).map((lines) => placed({ _tag: 'Paragraph', lines }));
+    const paragraphBlocks = paragraphs.flatMap((paragraph) => {
+        const lines = toLines(paragraph.lines);
+        const unclaimed = withoutOwned(lines, owners);
+        return paragraphsOf(wordsIn(unclaimed).length === wordsIn(lines).length ? [lines] : unclaimed.map(Array.of));
     });
-    const tableBlocks = tables.flatMap(({ bounds, cells }): readonly PlacedBlock[] => {
-        const contents = cells.map(({ content, rows: [row, last], columns: [column, end] }) => {
-            const blocks = project(content);
-            return { blocks, cell: { row, column, rowSpan: last - row + 1, columnSpan: end - column + 1, header: false, bounds: content.bounds, lines: blocks.flatMap(({ block }) => blockLines(block)) } };
-        });
-        return [
-            { block: { _tag: 'Table', cells: contents.flatMap(({ cell }) => (cell.bounds === undefined ? [] : [{ ...cell, bounds: cell.bounds }])) }, bounds, words: contents.flatMap(({ blocks }) => blocks.flatMap(({ words }) => words)) },
-            ...contents.flatMap(({ cell, blocks }) => (cell.bounds === undefined ? blocks : [])),
-        ];
-    });
-    const structured = [...headings, ...listBlocks, ...tableBlocks];
-    const owners = ownersOf(structured.flatMap(({ words }) => words));
-    const paragraphLines = paragraphs.map(({ lines }) => toLines(lines));
-    const paragraph = (lines: readonly Line[]): readonly PlacedBlock[] => (Array.isReadonlyArrayNonEmpty(lines) ? [placed({ _tag: 'Paragraph', lines })] : []);
-    const paragraphPerLine = (lines: readonly Line[]) => lines.flatMap((line) => paragraph([line]));
-    const paragraphBlocks = paragraphLines.flatMap((lines) => {
-        const remainder = withoutOwned(lines, owners);
-        return wordsIn(remainder).length === wordsIn(lines).length ? paragraph(remainder) : paragraphPerLine(remainder);
-    });
-    const remainingLines = withoutOwned(withoutOwned(toLines(text.lines), ownersOf(paragraphLines.flatMap(wordsIn))), owners);
-    const placedBlocks = [...structured, ...paragraphBlocks, ...(structured.length === 0 ? paragraph(remainingLines) : paragraphPerLine(remainingLines))];
-    const boundedBlocks = placedBlocks.flatMap(({ bounds, ...block }) => (bounds === undefined ? [] : [{ ...block, bounds }]));
-    return [...sortByReadingOrder(boundedBlocks, { bounds: ({ bounds }) => bounds, text: ({ words }) => words.map(Struct.get('text')).join(' ') }), ...placedBlocks.filter(({ bounds }) => bounds === undefined)];
+    const claimed = [...structured, ...paragraphBlocks];
+    const remainder = withoutOwned(toLines(text.lines), ownersOf(claimed));
+    const [bounded, unbounded] = Array.partition([...claimed, ...paragraphsOf(structured.length === 0 ? [remainder] : remainder.map(Array.of))], (entry) => (entry.bounds === undefined ? Result.fail(entry) : Result.succeed({ ...entry, bounds: entry.bounds })));
+    return [...sortByReadingOrder(bounded, { bounds: Struct.get('bounds'), text: ({ words }) => words.map(Struct.get('text')).join(' ') }), ...unbounded];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -101,21 +100,15 @@ const layerNoDeps = (options: typeof Options.Type) =>
     Layer.effect(
         Recognizer,
         Vision.useSync((vision) => ({
-            recognize: Effect.fn('Recognizer.recognize')(function* (...[raster, { languages }]: Parameters<Recognizer['Service']['recognize']>) {
-                const blocks = yield* Match.value(options).pipe(
-                    Match.discriminatorsExhaustive('request')({
-                        Text: ({ request: _, ...settings }) => Effect.map(vision.recognizeText(raster, { languages, ...settings }), (lines): readonly Block[] => toLines(lines).map((line) => ({ _tag: 'Paragraph', lines: [line] }))),
-                        Documents: ({ request: _, ...settings }) => Effect.map(vision.recognizeDocument(raster, { languages, minimumTextHeightFraction: 0, detectsData: false, detectsBarcodes: false, ...settings }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
-                    }),
-                    Effect.catchReason(
-                        'PlatformError',
-                        'BadArgument',
-                        (_, error) => Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'page recognition', error)),
-                        (_, error) => Effect.fail(PdfError.of(ENGINE, 'page recognition', error)),
-                    ),
-                );
-                return yield* decodeRecognition({ ...Struct.omit(raster, ['data']), rotation: 0, blocks }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
-            }),
+            recognize: Effect.fn('Recognizer.recognize')((...[raster, { languages }]: Parameters<Recognizer['Service']['recognize']>) =>
+                Options.match(options, {
+                    Text: ({ request: _, ...settings }) => Effect.map(vision.recognizeText(raster, { languages, ...settings }), (lines): readonly Block[] => toLines(lines).map((line) => ({ _tag: 'Paragraph', lines: [line] }))),
+                    Documents: ({ request: _, ...settings }) => Effect.map(vision.recognizeDocument(raster, { languages, minimumTextHeightFraction: 0, detectsData: false, detectsBarcodes: false, ...settings }), ({ documents }) => documents.flatMap((document) => project(document).map(Struct.get('block')))),
+                }).pipe(
+                    Effect.flatMap((blocks) => decodeRecognition({ ...Struct.omit(raster, ['data']), rotation: 0, blocks })),
+                    Effect.mapError((cause) => PdfError.of({ _tag: cause._tag === 'PlatformError' && cause.reason._tag === 'BadArgument' ? 'Unsupported' : 'Failed', engine: 'vision' }, 'page recognition', cause)),
+                ),
+            ),
         })),
     );
 

@@ -23,7 +23,7 @@ public closed record FieldPart(int Offset) {
         public (field_control Control, field_knot[] Knots) Control() {
             field_knot[] knots = [.. Field.Response.ToSeq().Bind(static curve => curve.Knots).Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })];
             return (new field_control {
-                lane = Lanes is 1 && Field.Lane is FieldLane.Each ? FieldLane.X : Field.Lane, reach = Once ? FieldReach.Surface : FieldReach.Texel, offset = (uint)Offset, lanes = (uint)Lanes,
+                lane = Lanes is 1 && Field.Lane is FieldLane.Each ? FieldLane.X : Field.Lane, reach = Once ? FieldReach.Surface : FieldReach.Texel, offset = (uint)Offset, lanes = (ushort)Lanes,
                 scalar = Number == typeof(uint) ? parameter_scalar.uint32 : Number == typeof(int) ? parameter_scalar.int32 : parameter_scalar.float32,
                 response = Field.Response.Map(static curve => new field_response {
                     blend = curve.Blend.Map(smooth: field_blend.smooth, linear: field_blend.linear, step: field_blend.step, pigment: field_blend.pigment, perceptual: field_blend.perceptual),

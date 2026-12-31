@@ -64,7 +64,7 @@ auto irradiance(const test::metal::Operation_stage& stage, const effect_sky_scen
 
 auto sunlight(const effect_sky_scene& scene) -> std::array<double, 3> {
     std::array<shading_light, effect_sky_most_bodies> lamps{};
-    REQUIRE(effect_sky_lights_read(&scene, lamps.data()) == 1U);
+    REQUIRE(effect_sky_lights_read(&scene, lamps.data(), lamps.size()) == 1U);
     const auto& lamp = lamps.front();
     const auto spread = std::numbers::pi * std::pow(std::sin(double{lamp.angular_radius}), 2.0);
     return {spread * double{lamp.radiance.x}, spread * double{lamp.radiance.y}, spread * double{lamp.radiance.z}};
@@ -73,6 +73,25 @@ auto sunlight(const effect_sky_scene& scene) -> std::array<double, 3> {
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("An incomplete light list leaves every lamp untouched", "[sky]") {
+    auto scene = clear_day(32U, 50);
+    scene.count = 2;
+    scene.bodies[1] = scene.bodies[0];
+    scene.bodies[1].direction = toward(20);
+    std::array<shading_light, 2> lamps{};
+    const auto untouched = [](const shading_light& lamp) static { return lamp.angular_radius == 0.0F; };
+    CHECK(effect_sky_lights_read(&scene, nullptr, 0U) == 0U);
+    CHECK(effect_sky_lights_read(&scene, lamps.data(), lamps.size() - 1U) == 0U);
+    CHECK(std::ranges::all_of(lamps, untouched));
+    scene.samples = 0;
+    CHECK(effect_sky_lights_read(&scene, lamps.data(), lamps.size()) == 0U);
+    CHECK(std::ranges::all_of(lamps, untouched));
+    scene.samples = 32;
+    REQUIRE(effect_sky_lights_read(&scene, lamps.data(), lamps.size()) == 2U);
+    CHECK(std::ranges::none_of(lamps, untouched));
+    CHECK(lamps[0].center.y > lamps[1].center.y);
+}
 
 TEST_CASE("Sunlight comes through the air in the color and strength of its spectrum", "[sky]") {
     struct Seen {

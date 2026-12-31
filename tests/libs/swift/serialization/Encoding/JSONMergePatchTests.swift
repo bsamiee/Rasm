@@ -16,13 +16,19 @@ struct JSONMergePatchTests {
         expectNoDifference(patched, try decoded(JSONValue.self, result))
     }
 
-    private static let documents = [#"{}"#, #"{"a":"b"}"#, #"{"a":{"b":"c"},"d":[1,2]}"#, #"{"a":{"b":{"c":1},"e":true}}"#, #"{"a":{},"d":[2,1]}"#]
+    private static let documents = ["7", "[1,2]", #"{}"#, #"{"a":"b"}"#, #"{"a":{"b":"c"},"d":[1,2]}"#, #"{"a":{"b":{"c":1},"e":true}}"#, #"{"a":{},"d":[2,1]}"#]
 
     @Test(arguments: documents, documents) func aPatchLeadsFromOneDocumentToTheOther(from: String, to: String) throws {
         let (original, target) = try (decoded(JSONValue.self, from), decoded(JSONValue.self, to))
         let patch = try original.patch(to: target)
         #expect((patch == nil) == (original == target))
-        expectNoDifference(original.applying(patch ?? .object([:])), target)
+        expectNoDifference(patch.map(original.applying) ?? original, target)
+    }
+
+    @Test func distinguishesUnchangedScalarFromReplacementWithEmptyObject() throws {
+        expectNoDifference(try JSONValue.integer(7).patch(to: .integer(7)), nil)
+        expectNoDifference(try JSONValue.integer(7).patch(to: .object([:])), .object([:]))
+        expectNoDifference(JSONValue.integer(7).applying(.object([:])), .object([:]))
     }
 
     @Test(arguments: [("{}", #"{"a":null}"#), (#"{"a":"b"}"#, #"{"a":null}"#), (#"{"a":1}"#, #"{"a":{"b":null}}"#)]) func refusesATargetWhoseNullAPatchReadsAsRemoval(from: String, to: String) throws {

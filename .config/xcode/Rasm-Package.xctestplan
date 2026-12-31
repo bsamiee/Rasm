@@ -60,6 +60,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "MaterialsTests",
+        "name": "MaterialsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "RenderingTests",
         "name": "RenderingTests"
       }
@@ -69,6 +76,13 @@
         "containerPath": "container:../..",
         "identifier": "VectorTests",
         "name": "VectorTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "HIDDevicesTests",
+        "name": "HIDDevicesTests"
       }
     },
     {
@@ -252,6 +266,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "ColorUITests",
+        "name": "ColorUITests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "EffectsTests",
         "name": "EffectsTests"
       }
@@ -261,6 +282,20 @@
         "containerPath": "container:../..",
         "identifier": "InterfaceTests",
         "name": "InterfaceTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "MaterialsUITests",
+        "name": "MaterialsUITests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "ViewportTests",
+        "name": "ViewportTests"
       }
     }
   ],

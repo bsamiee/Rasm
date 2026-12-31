@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_match : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_match : uint32_t {
     material_match_random MEANING("Every piece from a place of its own"),
     material_match_slip MEANING("Pieces in the order they left the block, all facing one way"),
     material_match_book MEANING("Every second one turned over like the page of a book, so the two faces of one cut lie side by side"),

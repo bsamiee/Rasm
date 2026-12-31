@@ -5,6 +5,7 @@ import { Array, Schema } from 'effect';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const { validate } = Schema.toStandardSchemaV1(Capture, { parseOptions: { errors: 'first' } })['~standard'];
+const image = Schema.toStandardSchemaV1(Capture.Image, { parseOptions: { errors: 'first' } })['~standard'];
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -18,6 +19,10 @@ const RECORDING = {
     },
     mode: { _tag: 'recording', keyFrameLimit: 3, duration: 60_000 },
 } as const;
+const FRAME = [
+    [0, 0],
+    [40, 20],
+] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -31,5 +36,14 @@ describe(Capture, () => {
     ])('refuses $raw at $path alone', async ({ raw, path }) => {
         const { issues = [] } = await validate(raw);
         assert.deepStrictEqual<unknown>(Array.dedupe(issues.map((issue) => issue.path)), [path]);
+    });
+
+    it.each([
+        { range: [4, 4], paths: [] },
+        { range: [0, Number.MAX_SAFE_INTEGER], paths: [] },
+        { range: [4, 2], paths: [['tables', 0, 'rows', 0, 0, 'rowRange']] },
+    ] as const)('reads the rows $range of a table cell as its first and last one', async ({ range, paths }) => {
+        const { issues = [] } = await image.validate({ png: Uint8Array.of(1), width: 40, height: 20, frame: FRAME, windows: [7], backingStore: true, tables: [{ frame: FRAME, rows: [[{ text: 'Cell', frame: FRAME, rowRange: range, columnRange: [0, 0] }]] }] });
+        assert.deepStrictEqual<unknown>(Array.dedupe(issues.map((issue) => issue.path)), paths);
     });
 });

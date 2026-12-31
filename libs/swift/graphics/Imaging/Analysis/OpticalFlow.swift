@@ -7,7 +7,7 @@ public import ShadingLayout
 
 extension imaging_flow {
     public func plan(from first: any MTLTexture, to second: any MTLTexture, forward: (any MTLTexture)? = nil, backward: (any MTLTexture)? = nil, making: Set<imaging_flow_role> = []) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_flow_plan, self, size: SIMD2(first.width, first.height), sampling: [.first: first, .second: second], writing: [.forward: forward, .backward: backward], making: making)
+        Pass.Plan(unsafe imaging_flow_plan, self, size: first.extent, sampling: [.first: first, .second: second], writing: [.forward: forward, .backward: backward], making: making)
     }
 }
 

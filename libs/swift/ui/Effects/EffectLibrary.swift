@@ -1,14 +1,15 @@
 internal import Concurrency
-public import CoreGraphics
-internal import EffectsLayout
+internal import Containers
+internal import Encoding
 public import Foundation
 internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
+internal import Vector
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum EffectLibrary: Sendable {
     public enum Pipeline: Hashable, Sendable {
@@ -16,9 +17,8 @@ public enum EffectLibrary: Sendable {
         case render(vertex: String, fragment: String, blend: PipelineBlendMode = .disabled, vertexConstants: [Int: FunctionConstantValue] = [:])
     }
 
-    private enum Filter<Owner> {}
-
     public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
+    package static let planLibrary = Pass.Library.bundle(bundle, dependencies: [.imaging, VectorScene.shaders])
     static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
 
     // --- [PIPELINES]
@@ -26,69 +26,57 @@ public enum EffectLibrary: Sendable {
     public static func pipelineLibrary(on device: any MTLDevice) throws(RenderingError) -> PipelineLibrary { try Renderer.shared(for: device).pipelineLibrary(bundle: bundle) }
 
     @concurrent public static func prewarm(
-        _ chain: EffectChain, in frame: EffectFrame = EffectFrame(size: CGSize(width: 1, height: 1)), maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount
-    ) async -> [RenderingError] { await prewarm(passes: chain.inlinePasses(in: frame), maxConcurrent: maxConcurrent) }
+        _ chain: EffectChain, in frame: EffectFrame, maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) async -> [RenderingError] {
+        let grids = await FieldGrids()
+        let held = frame.with { frame in frame.grids = frame.grids ?? grids }
+        let first = chain.inlinePasses(in: held)
+        await held.grids?.settle()
+        return await prewarm(passes: first.allSatisfy(\.isSettled) ? first : chain.inlinePasses(in: held), maxConcurrent: maxConcurrent)
+    }
 
     @concurrent public static func prewarm(passes: [InlinePass], maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount) async -> [RenderingError] {
-        let shaders = passes.compactMap(\.configuration)
-        let failures = await shaders.concurrentMap(maxConcurrent: maxConcurrent) { shader, _, usage -> RenderingError? in
-            do throws(RenderingError) {
-                try RenderingError.checkCancellation()
-                try await RenderingError.bridging(as: { .pipelineCompilationFailed(shader.function.name, $0) }) { try await shader.compile(as: usage) }
-                return nil
-            } catch { return error == .cancelled ? nil : error }
+        let failures = await passes.concurrentMap(maxConcurrent: maxConcurrent) { pass -> RenderingError? in
+            let pass = pass.checked()
+            return switch (pass, pass.configuration) {
+            case (.unsupported(let error), _): error
+            case (.awaitingField(let name), _): .unmet(.measuredField(name))
+            case (_, let (shader, _, usage)?):
+                await RenderingError.failure { () async throws(RenderingError) in
+                    try await RenderingError.bridging(as: { error in Task.isCancelled ? .cancelled : .pipelineCompilationFailed(shader.function.name, error) }) { try await shader.compile(as: usage) }
+                }
+            case (_, nil): nil
+            }
         }
-        return failures.compactMap(\.self) + (Task.isCancelled ? [RenderingError.cancelled] : [])
+        return failures.compactMap { failure in failure == .cancelled ? nil : failure } + (Task.isCancelled ? [.cancelled] : [])
     }
 
     @concurrent static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {
         let renderer = try Renderer.shared(for: device)
-        let library = try pipelines.isEmpty ? nil : renderer.pipelineLibrary(bundle: bundle)
-        _ = try await pipelines.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { pipeline async throws(RenderingError) in
+        try await pipelines.concurrentForEach(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { pipeline async throws(RenderingError) in
             try RenderingError.checkCancellation()
             switch pipeline {
-            case .compute(let function, let constants): _ = try await library?.pipeline(for: ComputeRequest(function, constants: constants))
+            case .compute(let function, let constants):
+                let request = ComputeRequest(function, constants: constants)
+                _ = try await renderer.pipelineLibrary(for: request, in: planLibrary).pipeline(for: request)
             case .render(let vertex, let fragment, let blend, let constants):
-                _ = try await library?.pipeline(for: RenderRequest(.vertex(vertex), fragment: fragment, attachments: [.init(format, blend: blend)], geometryConstants: constants))
+                let request = RenderRequest(.vertex(vertex), fragment: fragment, attachments: [.init(format, blend: blend)], geometryConstants: constants)
+                _ = try await renderer.pipelineLibrary(for: request, in: planLibrary).pipeline(for: request)
             }
         }
         try await renderer.flushPipelineArchive()
         return renderer
     }
 
-    static func computePipeline(_ kernel: String, device: any MTLDevice, constants: [Int: FunctionConstantValue] = [:]) throws(RenderingError) -> any MTLComputePipelineState {
-        try pipelineLibrary(on: device).prepared(ComputeRequest(kernel, constants: constants))
+    static func computePipeline(_ kernel: String, renderer: Renderer, constants: [Int: FunctionConstantValue] = [:]) throws(RenderingError) -> any MTLComputePipelineState {
+        let request = ComputeRequest(kernel, constants: constants)
+        return try renderer.pipelineLibrary(for: request, in: planLibrary).prepared(request)
     }
 
     // --- [ENCODING]
 
     static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: [Int: FunctionConstantValue] = [:], grid: Pass.Grid? = nil) -> Pass {
         Pass(function, bindings: Pass.bindings(textures, buffers: buffers), library: .bundle(bundle), constants: constants, grid: grid)
-    }
-
-    static func filter<Owner>(
-        _: Owner.Type, source: any MTLTexture, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
-        destinationSpace: PixelColorSpace? = nil, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
-    ) throws(RenderingError) {
-        try destination.requireExtent(of: [source])
-        let color = context.destination.stored(in: source.pixelFormat)
-        let target = (destinationSpace ?? context.destination).stored(in: destination.pixelFormat)
-        let (width, height, isEncoded) = (source.width, source.height, color != color.linear)
-        let needsEncoding = target != color.linear || !isEncoded && StorageIdentity.overlaps(source, destination)
-        let isWide = source.pixelFormat.working == .rgba32Float || destination.pixelFormat.working == .rgba32Float
-        let format: MTLPixelFormat = isWide && source.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
-        let linear = try session.resources(of: Filter<Owner>.self, for: .init(width, height, format, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
-            (
-                input: isEncoded ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Source") : nil,
-                output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Filtered") : nil
-            )
-        }
-        func converted(_ source: any MTLTexture, into target: any MTLTexture, from: PixelColorSpace, to: PixelColorSpace) throws(RenderingError) -> [Pass] {
-            try ImagePresentation.copy(source, into: target, color: .init(from: shading_color_pixel(space: from), to: shading_color_pixel(space: to)))
-        }
-        let imported = try linear.input.map { texture throws(RenderingError) in try converted(source, into: texture, from: color, to: color.linear) } ?? []
-        let presented = try linear.output.map { texture throws(RenderingError) in try converted(texture, into: destination, from: color.linear, to: target) } ?? []
-        try encode(imported + passes(linear.input ?? source, linear.output ?? destination, &graph) + presented, into: &graph)
     }
 
     static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) { try graph.encode(passes, bundle: bundle, label: label) }

@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <algorithm>
 #include <cstdint>
 #include <expected>
@@ -11,8 +12,10 @@
 #include "delivery.h"
 #include "domain.hxx"
 #include "graphics/scheduling/objects.hxx"
+#include "graphics/shading/color/spectra.h"
 #include "stages.hxx"
 #include "surveys.hxx"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 

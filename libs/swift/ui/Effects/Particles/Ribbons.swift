@@ -66,7 +66,7 @@ internal import simd
     public var drivers: EffectDriver { EffectDriver([box().field?.drivers, starts?.drivers].compactMap(\.self)).union(.clock) }
     public var authoredColors: [EffectColor] { [root, tip] + (colors?.authoredColors ?? []) }
 
-    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.drawn(by: self)] }
+    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
 
     // --- [DRAWING]
 
@@ -96,7 +96,7 @@ internal import simd
         let extent = SIMD2(Float(picture.width), Float(picture.height))
         let (inBox, across): (Bool, Double) =
             switch width {
-            case .length(let length): (false, frame.points(length) / Double(frame.context.pixelLength))
+            case .length(let length): (false, frame.points(length) / Double(frame.pixelSize.width))
             case .inBox(let length): (true, length)
             }
         let knots = (colors?.knots(in: frame.context) ?? []).map { knot in
@@ -112,29 +112,25 @@ internal import simd
         case let camera?:
             let (placement, clip) = (try camera.flatView(of: picture), try camera.matrix.columns)
             view = vector_ribbon_view(transform: packed_float4x4(rows: clip), extent: extent, scale: extent.y / placement.camera.lens.size.y, nearest: 0x1p-20, moving: 1)
-        case nil:
-            let scale = extent.min()
-            let horizontal = SIMD4<Float>(2 * scale / extent.x, 0, 0, 0)
-            let vertical = SIMD4<Float>(0, -2 * scale / extent.y, 0, 0)
-            view = vector_ribbon_view(transform: packed_float4x4(rows: (horizontal, vertical, .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: scale, nearest: 0x1p-20, moving: 0)
+        case nil: view = vector_ribbon_view(over: extent, scale: extent.min())
         }
         let joints = try graph.buffer(of: vector_joint.self, count: count * stations, label: "Effects.Ribbons.Joints")
         let lengths = try graph.buffer(of: Float.self, count: count * stations, label: "Effects.Ribbons.Lengths")
         let paths = try graph.buffer(of: vector_ribbon_path.self, count: count, label: "Effects.Ribbons.Paths")
-        let runs = count * (1 + (stations - 2) / Int(vector_ribbon_group_limit * vector_ribbon_group_pieces))
-        let ribbons = try graph.buffer(of: vector_ribbon.self, count: runs, label: "Effects.Ribbons.Runs")
-        let groups = MTLSize(width: count, height: 1, depth: 1)
+        let ribbons = try graph.buffer(of: vector_ribbon.self, count: count, label: "Effects.Ribbons.Histories")
+        let head = Self.head(after: last.index, keeping: stations)
+        let histories = MTLSize(width: count, height: 1, depth: 1)
         let buffers: [Pass.Argument] = [
-            .buffer(history), .value(Self.head(after: last.index, keeping: stations)), .value(look), .array(knots.isEmpty ? [field_knot()] : knots, accesses: []), .buffer(joints), .buffer(lengths),
-            .buffer(paths), .buffer(ribbons)
+            .buffer(history), .value(head), .value(look), .array(knots.isEmpty ? [field_knot()] : knots, accesses: []), .buffer(joints), .buffer(lengths), .buffer(paths), .buffer(ribbons)
         ]
-        let joined = EffectLibrary.pass("effect_ribbons_join", buffers: buffers, grid: .cooperative(groups, simdgroups: 1))
+        let joined = EffectLibrary.pass("effect_ribbons_join", buffers: buffers, grid: .cooperative(histories, simdgroups: 1))
         let pen = VectorStrokeStyle(start: .butt, end: .butt, space: inBox ? .user : .pixels)
+        let rows = VectorRibbons.Joined(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(lengths))
+        let slice = VectorRibbons.Slice(ribbons: .buffer(ribbons), grid: .threadgroups(histories), measured: { _ in (max(Int(head.y) - 1, 0), 0, nil) })
         let drawing = VectorRibbons(
-            strokes: [.init(width: Float(across), style: pen, softness: Float(softness))], paints: [.one], joined: .init(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(lengths)),
-            view: view, colored: true, blend: blend)
+            strokes: [.init(width: Float(across), style: pen, softness: Float(softness))], paints: [.one], joined: rows, view: view, colored: true, blend: blend)
         let ink = try drawing.pass(
-            [(ribbons: .buffer(ribbons), grid: .threadgroups(MTLSize(width: runs, height: 1, depth: 1)))], into: picture, load: isLit ? .load : .clear, label: "Effects.Ribbons", graph: &graph)
+            [slice], into: picture, load: isLit ? .load : .clear, label: "Effects.Ribbons", graph: &graph)
         return [joined, ink]
     }
 

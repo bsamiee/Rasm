@@ -483,7 +483,7 @@ template <typename Layer, typename Element>
     const Site site = at;
     const float side = site.side();
     const metal::float2x2 turn = rotation(record.turn);
-    const auto color = [&](const uint index) { return site.linear(site.colors[index]).rgb; };
+    const auto color = [&](const uint index) { return site.light(index).rgb; };
     const auto inked = [&](const uint begins, const uint count, const float draw) {
         const auto interpolated = [&] {
             const uint last = count - 1U;
@@ -497,7 +497,7 @@ template <typename Layer, typename Element>
     const auto tint = [&](const float draw) { return inked(0U, record.colors, draw); };
     const auto read = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), side * turn); };
     const auto shone = [&] {
-        return Star_walk{record, site.pixel / side, turn}(
+        return Star_walk{record, site.pixel() / side, turn}(
             site.centered() / side * turn, read(__builtin_offsetof(effect_star_field, stars)), read(__builtin_offsetof(effect_star_field, clusters)), tint);
     };
     const auto glowing = [&] { return record.gas * inked(record.colors, record.gas_colors, record.gas_color); };
@@ -517,10 +517,10 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place the field asks for. Past that the picture would miss stars. "
+[[gnu::nothrow]] MEANING("Whether a pixel of a layer of this extent can visit every place the field asks for, both in points and the texel being one pixel. Past that the picture would miss stars. "
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. "
                          "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
-effect_star_field_fits(const effect_star_field* field, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
+effect_star_field_fits(const effect_star_field* field, packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal);
 
 typedef enum __attribute__((enum_extensibility(open))) effect_star_field_role : uint32_t {
     effect_star_field_role_picture MEANING("The scene with the stars before it, premultiplied"),

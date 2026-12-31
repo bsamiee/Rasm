@@ -29,6 +29,40 @@ internal import Testing
 
     // --- [MEMORY]
 
+    @Test func aSubmittedFrameKeepsItsRingWithoutACallerOrTicket() async throws {
+        var owner: FrameRing? = try FrameRing.alone(on: device)
+        weak let pending = owner
+        let queue = try #require(owner?.commandQueue)
+        let retired = try await queue.held(by: #require(device.makeSharedEvent())) {
+            _ = try await owner?.submit { _ in }
+            owner = nil
+            let held = try #require(pending)
+            #expect(held.inFlightCount == 1)
+            return held
+        }
+        try await retired.waitForRetirement()
+        #expect(retired.inFlightCount == 0)
+    }
+
+    @Test func aTicketAnswersEveryReaderAfterOneOfThemLeaves() async throws {
+        let ring = try FrameRing.alone(on: device)
+        let ticket = try await ring.commandQueue.held(by: #require(device.makeSharedEvent())) {
+            let ticket = try await ring.submit { _ in }
+            let executor = ManualExecutor()
+            defer { executor.release() }
+            let leaving = Task(executorPreference: executor) { try await ticket.completion() }
+            executor.runUntilIdle()
+            leaving.cancel()
+            executor.runUntilIdle()
+            await #expect(throws: RenderingError.cancelled) { try await leaving.value }
+            #expect(ring.inFlightCount == 1)
+            return ticket
+        }
+        let answers = try await [ticket.completion(), ticket.completion()]
+        #expect(answers.map(\.id) == [ticket.id, ticket.id])
+        #expect(answers[0].gpuEndTime == answers[1].gpuEndTime)
+    }
+
     @Test func threeFramesInFlightKeepTheirOwnMemoryAndTheNextThreeTakeItOver() async throws {
         let ring = try FrameRing.alone(on: device, scratch: ScratchArena.Configuration(initialCapacity: 256))
         let gate = try #require(device.makeSharedEvent())
@@ -37,7 +71,7 @@ internal import Testing
         let held = try await Array(
             (0..<8).async.map { round in
                 let numbers = outputs.indices.map { UInt32(round * outputs.count + $0) }
-                let frames = try await ring.held(by: gate) {
+                let frames = try await ring.commandQueue.held(by: gate) {
                     let frames = try await Array(
                         zip(numbers, outputs).async.map { number, output in
                             var slab: (any MTLBuffer)?
@@ -64,9 +98,23 @@ internal import Testing
         let ring = try FrameRing.alone(on: device)
         weak var lent: (any MTLBuffer)?
         _ = try await ring.submit { graph throws(RenderingError) in lent = try graph.buffer(of: UInt8.self, count: 64) }.completion()
+        try await ring.waitForRetirement()
         ring.releaseIdleMemory()
-        let isGone = await AsyncTimerSequence(interval: .milliseconds(10), clock: .continuous).prefix(200).contains { _ in lent == nil }
-        #expect(isGone)
+        #expect(lent == nil)
+    }
+
+    @Test func aProgramCountsTheTimeItsCommandsRanAndNoneBetweenThem() async throws {
+        let (source, target) = (try device.buffer([UInt32(7)]), try device.buffer([UInt32(0)]))
+        let ticket = try await FrameRing.alone(on: device).submit { graph throws(RenderingError) in
+            try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: target, destinationOffset: 0, size: source.length) }
+        }
+        let last = try await ticket.completion()
+        let untimed = GPUCommitMetrics(id: ticket.id, gpuStartTime: 0, gpuEndTime: 0)
+        let earlier = [(5, 3), (7, 4)].map { from, to in GPUCommitMetrics(id: ticket.id, gpuStartTime: last.gpuStartTime - from, gpuEndTime: last.gpuStartTime - to) }
+        let whole = try await ticket.following([untimed] + earlier).completion()
+        #expect(whole.gpuStartTime == last.gpuStartTime - 7)
+        #expect(whole.gpuEndTime == last.gpuEndTime)
+        #expect(abs(whole.gpuTime - last.gpuTime - 4) < 1e-6)
     }
 
     // --- [ORDER]
@@ -77,6 +125,7 @@ internal import Testing
         let source = try device.buffer([UInt32(0)])
         let target = try device.buffer([UInt32(0)])
         let executor = ManualExecutor()
+        defer { executor.release() }
         let frame = Task(executorPreference: executor) {
             try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(RenderingError) in
                 try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: target, destinationOffset: 0, size: source.length) }

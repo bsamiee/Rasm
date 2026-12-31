@@ -32,6 +32,8 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
                 'packages/provider-one/Package.swift': 'let package = Package(name: "ProviderOne", products: [.library(name: "Shared", targets: ["One"])], targets: [.target(name: "One")])\n',
                 'packages/provider-two/Package.swift': 'let package = Package(name: "ProviderTwo", products: [.library(name: "Shared", targets: ["Two"])], targets: [.target(name: "Two")])\n',
             }),
+            'packages/consumer/Package.resolved': Formatter.formatJson({ version: 3, pins: [] }),
+            'packages/provider-one/Package.resolved': Formatter.formatJson({ version: 3, pins: [] }),
             'packages/consumer/Sources/Tool/Tool.swift': 'import One\npublic let tool = 1\n',
             'packages/consumer/Sources/RemoteTool/RemoteTool.swift': 'public let tool = 2\n',
             'packages/provider-one/Sources/One/One.swift': 'public let one = 1\n',
@@ -41,6 +43,8 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
         const warm = await workspace.graph(swiftPlugin);
         const hashed = cold.nodes['Consumer']?.data.targets?.['build']?.inputs ?? [];
 
+        expect(hashed).toContain('{workspaceRoot}/packages/consumer/Package.resolved');
+        expect(hashed).not.toContain('{workspaceRoot}/packages/provider-one/Package.resolved');
         expect({ linked: [cold, warm].map(({ dependencies }) => [linked(dependencies['Tool']), linked(dependencies['RemoteTool'])]), hashed: ['one/Sources/One', 'two/Sources/Two'].filter((folder) => hashed.includes(`{workspaceRoot}/packages/provider-${folder}/**/*`)) }).toStrictEqual({
             linked: [
                 [['One'], []],

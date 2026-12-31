@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -20,10 +21,12 @@
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 
@@ -136,9 +139,10 @@ struct Recorder {
     auto add(std::vector<Task> next) -> void;
 
     MEANING("Runs tasks in batches of most work, each one ended by the GPU before the next begins. The tasks a refused or stopped batch had not settled go back to the front") auto advance(
-        double most, id<NSObject> _Nullable backing, Progress progress) -> std::expected<void, scheduling::Failure>;
+        double most, std::span<const std::shared_ptr<const void>> retained MEANING("Owners of what the tasks read, each command keeps them until it ends"), Progress progress)
+        -> std::expected<void, scheduling::Failure>;
 
-    MEANING("Records every task in the caller's commands and tells whether later calls would depend on their results") auto record(scheduling_commands commands, std::shared_ptr<const void> backing)
+    MEANING("Records every task in the caller's commands and tells whether later calls would depend on their results") auto record(scheduling_commands commands, std::shared_ptr<const void> retained)
         -> std::expected<bool, scheduling::Failure>;
 
 private:
@@ -159,7 +163,7 @@ private:
         const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
         const std::map<std::uint32_t, id<MTLResource> _Nullable>& outputs,
         std::uint64_t allocated) -> void;
-    auto batch(double most, id<NSObject> _Nullable backing, const Progress& progress) -> std::expected<void, scheduling::Failure>;
+    auto batch(double most, std::span<const std::shared_ptr<const void>> retained, const Progress& progress) -> std::expected<void, scheduling::Failure>;
 };
 
 }

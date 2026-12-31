@@ -48,17 +48,16 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] CF_SWIFT_NAME(getter : tcc_service_identifier.name(self:)) static inline CFStringRef
-    _Nullable tcc_service_identifier_get_name(tcc_service_identifier service) CF_RETURNS_NOT_RETAINED {
-#define TCC_SERVICE_SYMBOL(identifier, symbol) [[clang::weak_import]] extern const CFStringRef kTCCService##symbol;
+[[gnu::nothrow]] SPI_PROPERTY(tcc_service_identifier, name) static inline CFStringRef _Nullable tcc_service_identifier_get_name(tcc_service_identifier service) CF_RETURNS_NOT_RETAINED {
+#define TCC_SERVICE_SYMBOL(identifier, symbol) [[clang::weak_import]] extern const CFStringRef _Nullable kTCCService##symbol;
     TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_SYMBOL)
 #undef TCC_SERVICE_SYMBOL
 
 #define TCC_SERVICE_NAME(identifier, symbol) &kTCCService##symbol,
-    const CFStringRef* const _Nullable names[] = {TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME)};
+    static const CFStringRef _Nullable* const _Nullable names[] = {TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME)};
 #undef TCC_SERVICE_NAME
 
-    const CFStringRef* const name = (size_t)service < sizeof(names) / sizeof(*names) ? names[service] : nullptr;
+    const CFStringRef _Nullable* const _Nullable name = (size_t)service < sizeof(names) / sizeof(*names) ? names[service] : nullptr;
     return name != nullptr ? *name : nullptr;
 }
 

@@ -50,9 +50,9 @@ template <typename Layer>
         return float2(record.lane == field_lane_luminance ? luminance(straight.rgb) : straight[uint(record.lane) & 3U], color.a);
     };
     const auto compared = [&](const float2 position) {
-        const auto first = [&](const int2 shift) { return graphics::imaging::seen(light(position + site.pixel * float2(shift))); };
+        const auto first = [&](const int2 shift) { return graphics::imaging::seen(light(position + site.pitch * float2(shift))); };
         const auto second = [&](const int2 shift) {
-            const float2 place = transform(record.alignment) * float3((position + site.pixel * float2(shift) - site.bounds.xy) / site.extent(), 1.0F);
+            const float2 place = transform(record.alignment) * float3((position + site.pitch * float2(shift) - site.bounds.xy) / site.extent(), 1.0F);
             return metal::all(place >= 0.0F && place <= 1.0F) ? graphics::imaging::seen(site.linear(site.image.sample(place))) : float4(0.0F);
         };
         const graphics::imaging::Step found = graphics::imaging::between(first, second, record.reach);
@@ -71,14 +71,14 @@ template <typename Layer>
     };
     const float2 center = measured(site.position);
     const auto steep = [&](const float2 axis) {
-        const float2 low = site.within(site.position - site.pixel * axis);
-        const float2 high = site.within(site.position + site.pixel * axis);
+        const float2 low = site.within(site.position - site.pitch * axis);
+        const float2 high = site.within(site.position + site.pitch * axis);
         const float span = metal::dot(high - low, axis);
-        return span > 0.0F ? shading_value_scale_rise(record.scale, measured(low).x, measured(high).x) * (site.pixel / span) : 0.0F;
+        return span > 0.0F ? shading_value_scale_rise(record.scale, measured(low).x, measured(high).x) * (metal::dot(site.pitch, axis) / span) : 0.0F;
     };
     const bool stepped = record.lines.interval > 0.0F || (record.scale.interval > 0.0F && record.scale.banding > 0.0F);
     const float2 slope = stepped ? float2(steep(float2(1.0F, 0.0F)), steep(float2(0.0F, 1.0F))) : float2(0.0F);
-    const float4 color = Value_colors::of(record.scale, shading_texture_table{}, record.colors, site.items<field_knot>()).across(center.x, slope);
+    const float4 color = Value_colors::of(record.scale, shading_texture_table{}, record.colors, site.items<field_knot>().first).across(center.x, slope);
     const float4 ink = graphics::charts::isoline_ink(record.lines, record.scale, center.x, slope);
     return site.shown(center.y * source_over(premultiply(color), premultiply(ink)));
 }

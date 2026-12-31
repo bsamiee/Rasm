@@ -1,0 +1,128 @@
+internal import Color
+internal import Desktop
+public import IdentifiedCollections
+public import Interface
+internal import MemberwiseInit
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+    public let id: WindowID
+    public let title: String
+    public let frame: CGRect
+    public var tint: AdaptiveColor? = nil
+    public var isFocused: Bool = false
+    public var isMinimized: Bool = false
+
+    public func normalizedRect(within displayFrame: CGRect) -> CGRect { frame.normalized(in: displayFrame) }
+
+    public func accessibilityDimensionsLabel(within displayFrame: CGRect) -> String {
+        let normalized = normalizedRect(within: displayFrame)
+        let style = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
+        func percent(_ value: CGFloat) -> String { Double(min(max(value, 0), 1)).formatted(style) }
+        return String(localized: "\(percent(normalized.width)) wide, \(percent(normalized.height)) high, \(percent(normalized.minX)) from left, \(percent(normalized.minY)) from top", bundle: .module)
+    }
+}
+
+struct HUDTileFrame: LayoutValueKey { static let defaultValue = CGRect(x: 0, y: 0, width: 1, height: 1) }
+
+struct HUDCanvasLayout: Layout {
+    let referenceSize: CGSize
+    let minimumTileEdge: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let size = referenceSize.isPositiveFinite ? referenceSize : CGSize(width: 1, height: 1)
+        let axes = [(proposal.width, size.width), (proposal.height, size.height)]
+        let scale =
+            axes.lazy.compactMap { offered, extent in offered.flatMap { value in value.isFinite ? value / extent : nil } }.min() ?? idealScale(for: subviews, within: CGRect(origin: .zero, size: size))
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    private func idealScale(for subviews: Subviews, within reference: CGRect) -> CGFloat {
+        let minimum = minimumTileEdge / min(reference.width, reference.height)
+        return min(
+            max(1, minimum),
+            subviews.reduce(minimum) { scale, subview in
+                let ideal = subview.sizeThatFits(.unspecified)
+                let visible = reference.intersection(subview[HUDTileFrame.self].denormalized(in: reference))
+                let size = visible.isFiniteNonEmpty ? visible.size : reference.size
+                return max(scale, ideal.width / size.width, ideal.height / size.height)
+            })
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let minimum = CGSize(width: minimumTileEdge, height: minimumTileEdge)
+        subviews.forEach { subview in
+            let candidate = subview[HUDTileFrame.self].denormalized(in: bounds)
+            let intersection = bounds.intersection(candidate)
+            let visible = intersection.isNull ? CGRect(x: candidate.midX, y: candidate.midY, width: 0, height: 0) : intersection
+            let target = visible.clamped(to: bounds, minSize: minimum)
+            subview.place(at: CGPoint(x: target.midX, y: target.midY), anchor: .center, proposal: ProposedViewSize(target.size))
+        }
+    }
+}
+
+public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    public let displayFrame: CGRect
+    public let windows: IdentifiedArrayOf<WindowArrangementItem<WindowID>>
+    @Binding public var selectedID: WindowID?
+    public let onActivate: ((WindowID) -> Void)?
+    public let emptyTitle: LocalizedStringResource
+
+    @State private var hoveredID: WindowID?
+
+    public init(
+        displayFrame: CGRect, windows: some Sequence<WindowArrangementItem<WindowID>>, selectedID: Binding<WindowID?> = .constant(nil), emptyTitle: LocalizedStringResource? = nil,
+        onActivate: ((WindowID) -> Void)? = nil
+    ) {
+        self.displayFrame = displayFrame
+        self.windows = IdentifiedArray(windows, uniquingIDsWith: { _, latest in latest })
+        self._selectedID = selectedID
+        self.onActivate = onActivate
+        self.emptyTitle = emptyTitle ?? LocalizedStringResource("No windows", bundle: .module)
+    }
+
+    public var body: some View {
+        HUDCanvasLayout(referenceSize: displayFrame.size, minimumTileEdge: theme.spacing.md) {
+            windows.isEmpty
+                ? Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted])).frame(
+                    maxWidth: .infinity, maxHeight: .infinity
+                ).environment(\.layoutDirection, layoutDirection) : nil
+            ForEach(windows) { item in windowTile(for: item).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: item.normalizedRect(within: displayFrame)) }
+        }.environment(\.layoutDirection, .leftToRight).padding(theme.spacing.sm).surface(.panel)
+    }
+
+    private func windowTile(for item: WindowArrangementItem<WindowID>) -> some View {
+        let isSelected = selectedID == item.id
+        let isHovered = hoveredID == item.id
+        let surfaceTier: SurfaceStyle.Tier? =
+            switch (item.isMinimized, isSelected, isHovered || item.isFocused) {
+            case (true, _, _): nil
+            case (false, true, _): .accent(item.tint)
+            case (false, false, true): .control(isInteractive: true)
+            case (false, false, false): .clearPanel
+            }
+
+        return Button {
+            selectedID = item.id
+            onActivate?(item.id)
+        } label: {
+            let outline = theme.surfaceShape(.control)
+            let tile = Text(item.title).font(theme.typography.caption).lineLimit(1).truncationMode(.tail).padding(.horizontal, theme.spacing.xs).frame(
+                minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            switch surfaceTier {
+            case nil:
+                tile.foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.disabledSurface])).background(theme.colors[.disabledSurface], in: outline).hairlineBorder(
+                    theme.colors[isSelected ? .accent : .border], in: outline
+                ).contentShape([.interaction, .focusEffect], outline)
+            case let tier?: tile.surface(tier, in: outline)
+            }
+        }.buttonStyle(.plain).onHoverIntent(item.id, tracking: $hoveredID, in: theme.surfaceShape(.control)).accessibilityLabel(Text(item.title)).accessibilityValue(
+            Text(item.accessibilityDimensionsLabel(within: displayFrame))
+        ).accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}

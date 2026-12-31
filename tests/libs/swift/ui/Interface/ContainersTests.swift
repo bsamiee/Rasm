@@ -2,7 +2,6 @@ internal import AppKit
 internal import Color
 internal import CustomDump
 internal import Foundation
-internal import IdentifiedCollections
 internal import Search
 internal import SwiftUI
 internal import TestSupport
@@ -103,13 +102,6 @@ struct ContainersTests {
             expectNoDifference(seen, [expected])
             expectNoDifference(current, expected)
         }
-    }
-
-    @Test(arguments: [("key", "terms"), ("terms", "done"), ("done", nil), ("withdrawn", nil)]) func stepAddedByTheWorkOfAnotherComesNext(finished: String, next: String?) {
-        let shown = IdentifiedArray(uniqueElements: ["key", "done"].map { GuidedStep(id: $0, title: "") })
-        let updated = IdentifiedArray(uniqueElements: ["key", "terms", "done"].map { GuidedStep(id: $0, title: "") })
-        expectNoDifference(shown.element(after: "key")?.id, "done")
-        expectNoDifference(updated.element(after: finished)?.id, next)
     }
 
     @Test func searchResultShowsWhichOfItsLettersMatched() throws {

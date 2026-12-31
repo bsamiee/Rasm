@@ -53,15 +53,15 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
 
     // --- [FORMS]
 
-    public Fin<MeshBody> ByVertex() => Validated().Map(static body => body.Normals.Follows(body) && body.Coordinates.Follows(body) ? body : body.Split());
+    public Fin<MeshBody> ByVertex() => Validated().Map(static body => body.Normals.Follows(body) && body.Coordinates.Follows(body) ? body : body.Split(static _ => 0f));
 
-    private MeshBody Split() {
+    private MeshBody Split(Func<int, float> side) {
         (ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<uint> triangles) = (Positions, Triangles);
         (ReadOnlyMemory<Vector3> normals, ReadOnlyMemory<Vector2> coordinates) = (Normals.Corners, Coordinates.Corners);
-        (uint Position, Vector3 Normal, Vector2 Coordinate)[] corners = [.. Enumerable.Range(0, triangles.Length).Select(corner => (triangles.Span[corner],
-            normals.IsEmpty ? default : normals.Span[corner], coordinates.IsEmpty ? default : coordinates.Span[corner]))];
-        (uint Position, Vector3 Normal, Vector2 Coordinate)[] vertices = [.. corners.Distinct()];
-        FrozenDictionary<(uint Position, Vector3 Normal, Vector2 Coordinate), uint> numbers = vertices.Index().ToFrozenDictionary(static row => row.Item, static row => (uint)row.Index);
+        (uint Position, Vector3 Normal, Vector2 Coordinate, float Side)[] corners = [.. Enumerable.Range(0, triangles.Length).Select(corner => (triangles.Span[corner],
+            normals.IsEmpty ? default : normals.Span[corner], coordinates.IsEmpty ? default : coordinates.Span[corner], side(corner)))];
+        (uint Position, Vector3 Normal, Vector2 Coordinate, float Side)[] vertices = [.. corners.Distinct()];
+        FrozenDictionary<(uint Position, Vector3 Normal, Vector2 Coordinate, float Side), uint> numbers = vertices.Index().ToFrozenDictionary(static row => row.Item, static row => (uint)row.Index);
         uint[] indices = [.. corners.Select(corner => numbers[corner])];
         return this with {
             Positions = vertices.Select(vertex => positions.Span[(int)vertex.Position]).ToArray(),
@@ -112,46 +112,67 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
         ReadOnlyMemory<uint> Named(ReadOnlyMemory<uint> names) => names.IsEmpty ? default : kept.Where(static (_, at) => at % 3 is 0).Select(corner => names.Span[corner.Triangle]).ToArray();
     }
 
-    public MeshBody Framed() {
-        Matrix4x4 frame = Frame;
-        Matrix4x4 turned = Matrix4x4.Invert(frame, out Matrix4x4 back) ? Matrix4x4.Transpose(back) : frame;
-        bool forward = frame.GetDeterminant() >= 0f;
+    public Fin<MeshBody> Framed() {
+        float scale = Frame.GetDeterminant();
+        bool invertible = Matrix4x4.Invert(Frame, out Matrix4x4 back) && float.IsFinite(scale);
+        Matrix4x4 turned = Matrix4x4.Transpose(back);
         ReadOnlyMemory<uint> triangles = Mirrored(Triangles);
-        return frame.IsIdentity ? this : this with {
-            Frame = Matrix4x4.Identity,
-            Positions = MemoryMarshal.ToEnumerable(Positions).Select(at => Vector3.Transform(at, frame)).ToArray(),
-            Triangles = triangles,
-            Normals = Normals.Values.IsEmpty ? default
-                : new(MemoryMarshal.ToEnumerable(Normals.Values).Select(normal => Vector3.Normalize(Vector3.TransformNormal(normal, turned))).ToArray(), Winding(Normals.Indices)),
-            Coordinates = Coordinates.Values.IsEmpty ? default : Coordinates with { Indices = Winding(Coordinates.Indices) },
-        };
+        ReadOnlyMemory<Vector3> positions = Frame.IsIdentity ? Positions : MemoryMarshal.ToEnumerable(Positions).Select(at => Vector3.Transform(at, Frame)).ToArray();
+        Vector3[] normals = [.. MemoryMarshal.ToEnumerable(Normals.Values).Select(normal => Direction(Vector3.TransformNormal(normal, turned)))];
+        return from solved in Fault.Unless(invertible, GeometryReason.Singular, Frame)
+               from points in Fault.Unless(IsFinite(positions.Span), GeometryReason.OutOfRange, nameof(Positions))
+               from places in Fault.Unless(IsFinite(Coordinates.Values.Span), GeometryReason.OutOfRange, nameof(Coordinates))
+               from faces in Fault.Unless(IsFinite(normals), GeometryReason.Degenerate, nameof(Normals))
+               select this with {
+                   Frame = Matrix4x4.Identity, Positions = positions, Triangles = triangles,
+                   Normals = normals.Length is 0 ? default : new(normals, Winding(Normals.Indices)),
+                   Coordinates = Coordinates.Values.IsEmpty ? default : Coordinates with { Indices = Winding(Coordinates.Indices) },
+               };
 
         ReadOnlyMemory<uint> Winding(ReadOnlyMemory<uint> corners) => corners.Equals(Triangles) ? triangles : Mirrored(corners);
 
         ReadOnlyMemory<uint> Mirrored(ReadOnlyMemory<uint> corners)
-            => forward ? corners : Enumerable.Range(0, Triangles.Length).Select(static at => (at % 3) switch { 1 => at + 1, 2 => at - 1, _ => at })
+            => scale > 0f ? corners : Enumerable.Range(0, Triangles.Length).Select(static at => (at % 3) switch { 1 => at + 1, 2 => at - 1, _ => at })
                 .Select(corner => corners.IsEmpty ? (uint)corner : corners.Span[corner]).ToArray();
     }
 
-    public ReadOnlyMemory<Vector4> Tangents() {
-        (Vector3 Across, Vector3 Up)[] sums = new (Vector3 Across, Vector3 Up)[Positions.Length];
-        (ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<Vector2> coordinates) = (Positions, Coordinates.Values);
-        for (int offset = 0; offset < Triangles.Length; offset += 3) {
-            ReadOnlySpan<uint> corners = Triangles.Span.Slice(offset, 3);
-            (int start, int next, int last) = ((int)corners[0], (int)corners[1], (int)corners[2]);
-            (Vector3 first, Vector3 second) = (positions.Span[next] - positions.Span[start], positions.Span[last] - positions.Span[start]);
-            (Vector2 near, Vector2 far) = (coordinates.Span[next] - coordinates.Span[start], coordinates.Span[last] - coordinates.Span[start]);
-            float turn = float.Sign(near.X * far.Y - far.X * near.Y);
-            Vector3 across = turn * (first * far.Y - second * near.Y);
-            Vector3 up = turn * (second * near.X - first * far.X);
-            foreach (uint corner in corners) sums[corner] = (sums[corner].Across + across, sums[corner].Up + up);
-        }
+    private static bool IsFinite<T>(ReadOnlySpan<T> values) where T : unmanaged
+        => !MemoryMarshal.Cast<T, float>(values).ContainsAnyExceptInRange(float.MinValue, float.MaxValue);
 
-        return sums.Zip(MemoryMarshal.ToEnumerable(Normals.Values), static (sum, normal) => {
-            Vector3 across = sum.Across - normal * Vector3.Dot(normal, sum.Across);
-            Vector3 tangent = Vector3.Normalize(across.LengthSquared() > 0f ? across : Vector3.Cross(normal, float.Abs(normal.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY));
-            return new Vector4(tangent, Vector3.Dot(Vector3.Cross(normal, tangent), sum.Up) < 0f ? -1f : 1f);
-        }).ToArray();
+    private static Vector3 Direction(Vector3 vector) => Vector3.Normalize(vector / float.Abs(float.MaxMagnitude(vector.X, float.MaxMagnitude(vector.Y, vector.Z))));
+
+    public Fin<(MeshBody Mesh, ReadOnlyMemory<Vector4> Tangents)> Tangents()
+        => from aligned in ByVertex()
+           from present in Fault.Unless(!aligned.Triangles.IsEmpty && !aligned.Normals.Values.IsEmpty && !aligned.Coordinates.Values.IsEmpty,
+               MeshReason.Missing, (aligned.Triangles.Length, aligned.Normals.Values.Length, aligned.Coordinates.Values.Length))
+           from mesh in aligned.Framed()
+           let oriented = mesh.Oriented()
+           from usable in Fault.Unless(IsFinite(oriented.Tangents.Span), GeometryReason.Degenerate, nameof(Tangents))
+           select oriented;
+
+    private (MeshBody Mesh, ReadOnlyMemory<Vector4> Tangents) Oriented() {
+        Vector4[] gradients = [.. Enumerable.Range(0, Triangles.Length / 3).Select(Gradient)];
+        bool mirrored = MemoryMarshal.ToEnumerable(Triangles).Select((vertex, corner) => (Vertex: vertex, Hand: gradients[corner / 3].W)).Distinct()
+            .CountBy(static corner => corner.Vertex).Any(static vertex => vertex.Value > 1);
+        MeshBody mesh = mirrored ? Split(corner => gradients[corner / 3].W) : this;
+        Vector4[] sums = new Vector4[mesh.Positions.Length];
+        foreach ((int corner, uint vertex) in MemoryMarshal.ToEnumerable(mesh.Triangles).Index())
+            sums[vertex] += gradients[corner / 3];
+        return (mesh, sums.Zip(MemoryMarshal.ToEnumerable(mesh.Normals.Values), static (sum, normal) => {
+            Vector3 across = Vector3.Cross(Vector3.Cross(normal, sum.AsVector3()), normal);
+            return new Vector4(Direction(across == Vector3.Zero ? Vector3.Cross(normal, float.Abs(normal.X) < float.Abs(normal.Y) ? Vector3.UnitX : Vector3.UnitY) : across), sum.W < 0f ? -1f : 1f);
+        }).ToArray());
+    }
+
+    private Vector4 Gradient(int triangle) {
+        ReadOnlySpan<uint> corners = Triangles.Span.Slice(3 * triangle, 3);
+        ReadOnlySpan<Vector3> positions = Positions.Span;
+        ReadOnlySpan<Vector2> coordinates = Coordinates.Values.Span;
+        (int start, int next, int last) = ((int)corners[0], (int)corners[1], (int)corners[2]);
+        (Vector2 near, Vector2 far) = (coordinates[next] - coordinates[start], coordinates[last] - coordinates[start]);
+        float turn = near.X * far.Y - far.X * near.Y;
+        float hand = float.IsFinite(turn) ? turn < 0f ? -1f : 1f : float.NaN;
+        return new(turn is 0f ? Vector3.Zero : hand * ((positions[next] - positions[start]) * far.Y - (positions[last] - positions[start]) * near.Y), hand);
     }
 
     public Fin<PinnedMesh> Pin() => Validated().Map(static body => new PinnedMesh(body));

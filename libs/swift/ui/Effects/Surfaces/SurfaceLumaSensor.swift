@@ -42,11 +42,11 @@ public struct SurfaceLumaSensor: Sendable {
     public let maxAnalysisDimension: Int
     private let renderer: Renderer
 
-    public init(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(), maxAnalysisDimension: Int = 256) throws(RenderingError) {
+    public init(device: (any MTLDevice)? = nil, maxAnalysisDimension: Int = 256) throws(RenderingError) {
         renderer =
             switch device {
             case let device?: try Renderer.shared(for: device)
-            case nil: throw .metal4Unsupported
+            case nil: try Renderer.shared
             }
         self.maxAnalysisDimension = max(1, maxAnalysisDimension)
     }
@@ -64,8 +64,8 @@ public struct SurfaceLumaSensor: Sendable {
     ) async throws(RenderingError) -> Double? {
         switch texture.textureType {
         case _ where texture.device !== renderer.device: throw .unmet(.sameDevice)
-        case .type2D where !texture.isFramebufferOnly && (texture.usage.isEmpty || texture.usage.contains(.shaderRead)): try await reduce(texture, pixels: pixels, sampling: sampling)
-        case .type2D: throw .unmet(.textureUsage(texture.usage))
+        case .type2D where texture.allows(.shaderRead): try await reduce(texture, pixels: pixels, sampling: sampling)
+        case .type2D: throw .unmet(.textureUsage(.shaderRead))
         case let type: throw .unmet(.textureType(type))
         }
     }

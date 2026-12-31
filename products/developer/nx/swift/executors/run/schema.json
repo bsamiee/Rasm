@@ -5,11 +5,18 @@
     "properties": {
         "commands": { "type": "array", "description": "Invocations as argument lists, run in order up to the first failure", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
         "checks": { "type": "array", "description": "Invocations run in order after successful commands, collecting all failures", "default": [], "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
-        "timeLimit": { "type": "number", "description": "Seconds after which a check still running ends with the processes it started" },
+        "timeLimit": { "anyOf": [{ "type": "number" }, { "type": "null" }], "description": "Seconds after which a check ends with its processes. Null clears an inherited deadline" },
         "results": { "type": "array", "description": "One output directory per check in order. Each run replaces the directory with its numbered Xcode result bundles", "items": { "type": "string", "minLength": 1 } },
+        "artifact": {
+            "type": "object",
+            "properties": { "output": { "type": "string", "minLength": 1 }, "variable": { "type": "string", "minLength": 1 } },
+            "required": ["output", "variable"],
+            "additionalProperties": true,
+            "description": "Dependency output whose directory Xcode passes to the test runner in the named environment variable"
+        },
         "stage": { "type": "string", "minLength": 1, "description": "Unwatched folder where Xcode stages results. Defaults to the parent of each output directory" },
         "sdk": { "type": "string", "minLength": 1, "description": "Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations" },
-        "compilerLog": { "type": "string", "minLength": 1, "description": "Workspace-relative file holding the newest Swift compiler invocation of each source the commands of every task naming it compiled" },
+        "compilerLog": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "Workspace-relative file holding the latest Swift compiler invocation for each source. Null disables an inherited log" },
         "refresh": {
             "type": "object",
             "properties": { "folders": { "type": "array", "items": { "type": "string" } }, "commands": { "type": "array", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } } },

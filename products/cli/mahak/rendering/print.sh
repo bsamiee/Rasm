@@ -18,7 +18,7 @@ case ${unit} in
         "${lower[@]}" "${unit}.ii" "${unit}" -I.
         exec "${lower[@]}" "${unit}.o" "${unit}.ii" "${flags[@]}"
         ;;
-    *.cpp) exec "${lower[@]}" "${unit%.cpp}.o" "${unit}" "${flags[@]}" -fexperimental-library ;;
+    *.cpp) exec "${lower[@]}" "${unit%.cpp}.o" "${unit}" "${flags[@]}" ;;
 esac
 declare -A systems=([msys]=windows [cygwin]=windows)
 host=${OSTYPE%%[-0-9]*}

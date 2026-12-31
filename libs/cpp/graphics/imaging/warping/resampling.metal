@@ -157,7 +157,7 @@ auto content_of(const uint plane) -> imaging_warp_content { return static_cast<i
     const uint center = warp_middle(sampling, start / extent);
     const Warp_walk<5> walk = chains.walk(warp_moment_at(chains.first(), center), center, start, sampling.share);
     const Warp_place middle = warp_place(walk.sites, sampling.period(extent));
-    const Warp_path path = warp_path(sampling, chains.first(), start, extent, 1.0F, middle, [&](const device uchar* const moment, const float seconds) __attribute__((always_inline)) {
+    const Warp_path path = warp_path(sampling, chains.first(), start, extent, float2(1.0F), middle, [&](const device uchar* const moment, const float seconds) __attribute__((always_inline)) {
         return chains.chain(moment, seconds).traced(start, [&](const float2) { return sampling.share; });
     });
     const float frosted = metal::saturate(metal::abs(sampling.share));

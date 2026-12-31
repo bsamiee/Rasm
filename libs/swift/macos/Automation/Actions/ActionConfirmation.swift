@@ -3,6 +3,7 @@ internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
 internal import AsyncAlgorithms
+internal import CasePaths
 internal import CasePathsCore
 internal import Concurrency
 internal import Containers
@@ -10,11 +11,63 @@ internal import CoreGraphics
 internal import Encoding
 internal import Foundation
 internal import Imaging
+internal import OrderedCollections
 internal import Processes
 internal import System
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+extension ActionStep {
+    @CasePathable @dynamicMemberLookup enum ReadBack: Sendable {
+        case posting
+        case change
+        case pixels
+        case value(element: Element, attribute: NSAccessibility.Attribute, before: AttributeScalar?, after: AttributeScalar, increment: Double? = nil, emptyAllowsNewline: Bool = false)
+        case position(ActionStep.ScrollArea)
+
+        init(of input: Input<some Hashable & Sendable>, observing: Set<ActionPolicy.Observation> = []) {
+            self =
+                switch (input.contact, input.pacing.edge) {
+                case (.hover, _) where observing.contains(.pixels): .pixels
+                case (.hover, _), (.modifiers, _), (_, .some): .posting
+                default: .change
+                }
+        }
+    }
+
+    struct PressExpectation: Sendable {
+        let beforeMark: AttributeObservation<Element>?
+        let beforeValue: AttributeScalar?
+    }
+}
+
+extension ActionStep.PressExpectation {
+    func changed(by action: NSAccessibility.Action, on element: Element) async throws(AccessibilityError) -> Bool {
+        let evidence: [(NSAccessibility.Attribute, Bool)] = [(.menuItemMarkChar, beforeMark != nil), (.value, beforeValue != nil)]
+        let names = evidence.filter { $0.1 }.map { $0.0 }
+        return try await action == .press && !names.isEmpty ? changed(on: element, reading: names) : false
+    }
+
+    private func changed(on element: Element, reading names: [NSAccessibility.Attribute]) async throws(AccessibilityError) -> Bool {
+        let read = try await element.snapshot(.init(attributes: names, retryingOmissions: true, excludingProtectedContent: true))
+        let mark = read.observations.first { $0.name == .menuItemMarkChar }?.observation
+        switch (read.canDisclose, beforeMark, mark) {
+        case (false, _, _): return false
+        case (true, .value(.text(let before))?, .value(.text(let after))?) where before != after: return true
+        case (true, .refused(.noValue)?, .value(.text(let after))?) where !after.isEmpty: return true
+        case (true, .value(.text(let before))?, .refused(.noValue)?) where !before.isEmpty: return true
+        default:
+            let value = try read.observations.first { $0.name == .value }?.observation.value()?.scalar
+            switch (beforeValue, value) {
+            case (let before?, let after?) where before != after: return true
+            default:
+                _ = try mark?.value()
+                return false
+            }
+        }
+    }
+}
 
 extension ActionStep.Delivery {
     struct TextState: Sendable {
@@ -49,13 +102,14 @@ extension ActionStep.Delivery {
         switch await Result(catching: { () async throws(AutomationError) in
             try await settling(
                 after: { true },
-                { limit async throws(AutomationError) in
-                    try await session.next(
+                { end async throws(AutomationError) in
+                    try await session.policy.next(
                         { message in
                             await session.evidence(of: message, target: target).map { evidence in
                                 ActionStep.StepOutcome(proof: .change, activation: activation ?? message.event?.change.prompting?.activation, evidence: evidence)
                             }
-                        }, in: changes, clock: environment.clock, within: limit)
+                        }, in: changes, clock: environment.clock, until: end
+                    ).flatMap(\.self)
                 })
         }) {
         case .success(let observed): observed ?? ActionStep.StepOutcome(proof: .accepted)
@@ -74,10 +128,7 @@ extension ActionStep.Delivery {
             case .success(let outcome): outcome
             case .failure(let failure): accessibilityOutcome(failure, fallback: .unanswered)
             }
-        return switch uncertain {
-        case true: result.with { $0.tried.insert(.accessibility(.unansweredMayHaveRun), at: 0) }
-        case false: result
-        }
+        return result.with { $0.tried = (uncertain ? [.accessibility(.unansweredMayHaveRun)] : []) + $0.tried }
     }
 
     private func accessibilityOutcome(_ failure: AutomationError, fallback: ActionStep.StepOutcome.Proof) -> ActionStep.StepOutcome {
@@ -97,15 +148,14 @@ extension ActionStep.Delivery {
             let found: ActionStep.StepOutcome.Evidence? =
                 switch readBack {
                 case .change:
-                    try await settling(after: delivered) { limit async throws(AutomationError) in
-                        try await session.next(
+                    try await settling(after: delivered) { end async throws(AutomationError) in
+                        try await session.policy.next(
                             { (message: ApplicationSession.Message) async -> ActionStep.StepOutcome.Evidence? in
                                 let evidence = await session.evidence(of: message, target: target)
-                                return switch (ignoringFocusAndSelection, evidence?.change) {
-                                case (true, .focused), (true, .selection): nil
-                                default: evidence
-                                }
-                            }, in: events, clock: clock, within: limit)
+                                let isPrepared = ignoringFocusAndSelection && (evidence?.change == .focused || evidence?.change == .selection)
+                                return isPrepared ? nil : evidence
+                            }, in: events, clock: clock, until: end
+                        ).flatMap(\.self)
                     }
                 case .posting, .pixels, .value, .position: nil
                 }
@@ -130,26 +180,23 @@ extension ActionStep.Delivery {
                     }
                 case (nil, _, nil): missing
                 }
-            return observed.with { $0.observationFailure = AutomationError([$0.observationFailure, textChange?[case: \.failure]]) }
+            return observed.with { $0.observationFailure = AutomationError([$0.observationFailure, textChange?.failure]) }
         case .value(let element, let attribute, let before, let after, let increment, let emptyAllowsNewline):
             let matches = { @Sendable (value: AttributeScalar?) in value.states(after, within: increment, emptyAllowsNewline: emptyAllowsNewline) }
             let read = { @Sendable () async throws(AutomationError) -> AttributeScalar? in
                 try await AutomationError.catching {
                     let request = ElementSnapshotRequest(attributes: [attribute], retryingOmissions: true, excludingProtectedContent: true)
                     let sample = try await element.snapshot(request).readableContent
-                    let value = try sample.observations.first { $0.name == attribute }?.observation.value(process: element.process?.pid)
+                    let value = try sample.observations.first { $0.name == attribute }?.observation.value()
                     let direct: AttributeScalar? =
                         switch after {
                         case .bool: value?.flag.map(AttributeScalar.bool)
                         default: value?.scalar
                         }
                     return switch (attribute, after, direct) {
-                    case (.value, .text, nil), (.value, .text, .text("")): try await element.access { raw throws(AccessibilityError) in try raw.textViaMarkers().map(AttributeScalar.text) } ?? direct
+                    case (.value, .text, nil), (.value, .text, .text("")): try await element.access { raw throws(AccessibilityError) in try raw.markerText().map(AttributeScalar.text) } ?? direct
                     case (.value, .text(let goal), .text(let text)) where !goal.isEmpty && text.unicodeScalars.contains(where: { Int($0.value) == NSTextAttachment.character }):
-                        switch try await element.hasToken(goal, budget: session.policy.walkBudget) {
-                        case true: after
-                        case false: direct
-                        }
+                        try await element.hasToken(goal, budget: session.policy.limits.walk) ? after : direct
                     default: direct
                     }
                 }
@@ -158,8 +205,8 @@ extension ActionStep.Delivery {
             let awaited: Result<AttributeScalar?, AutomationError>? =
                 try await matches(first)
                 ? .success(first)
-                : settling(after: delivered) { limit async throws(AutomationError) in
-                    try await session.next(
+                : settling(after: delivered) { end async throws(AutomationError) in
+                    try await session.policy.next(
                         { (message: ApplicationSession.Message) async -> Result<AttributeScalar?, AutomationError>? in
                             switch await session.evidence(of: message, target: target) {
                             case .some:
@@ -170,7 +217,8 @@ extension ActionStep.Delivery {
                                 }
                             case nil: nil
                             }
-                        }, in: events, clock: clock, within: limit)
+                        }, in: events, clock: clock, until: end
+                    ).flatMap(\.self)
                 }
             let value: AttributeScalar? =
                 switch awaited {
@@ -183,9 +231,9 @@ extension ActionStep.Delivery {
             case let value: throw .readBack(value)
             }
         case .position(let area):
-            let reached: ActionStep.StepOutcome.Proof? = try await settling(after: delivered) { limit async throws(AutomationError) in
-                try await Task.withDeadline(in: limit, clock: clock) { () async throws(AutomationError) -> ActionStep.StepOutcome.Proof? in
-                    let values = valued ?? session.notices(of: .valueChanged)
+            let reached: ActionStep.StepOutcome.Proof? = try await settling(after: delivered) { end async throws(AutomationError) in
+                try await Task.withDeadline(at: end, clock: clock) { () async throws(AutomationError) -> ActionStep.StepOutcome.Proof? in
+                    let values = valued ?? session.channels.notices(of: .valueChanged)
                     let movement = values.map { _ in await Result { () async throws(AutomationError) in try await area.movement() } }
                     return switch try await area.movement() {
                     case let proof?: proof
@@ -201,35 +249,26 @@ extension ActionStep.Delivery {
     }
 
     private func settling<Value: Sendable>(
-        after arrived: @escaping @Sendable () async -> Bool, _ wait: @escaping @Sendable (Duration) async throws(AutomationError) -> Value?
+        after arrived: @escaping @Sendable () async -> Bool, _ wait: @escaping @Sendable (Timing.Instant) async throws(AutomationError) -> Value?
     ) async throws(AutomationError) -> Value? {
-        let (clock, settle, limit) = (environment.clock, environment.policy.inputTiming.settle, session.policy.messagingTimeout)
+        let (clock, settle, limit) = (environment.clock, environment.policy.inputTiming.settle, session.policy.timing.messaging)
         let start = clock.now
         let settled = await session.quiescence()
         return try await Task.race(
-            { () async throws(AutomationError) -> Value? in try await wait(limit + settle) },
+            { () async throws(AutomationError) -> Value? in try await wait(start.advanced(by: limit + settle)) },
             against: { () async -> Result<Value?, AutomationError>? in
-                switch await arrived() {
-                case true:
-                    _ = await settled.debounce(for: settle, clock: clock).first(where: \.self)
-                    return .success(nil)
-                case false:
-                    return await Result(catching: { () async throws(AutomationError) in try await AutomationError.catching { try await clock.sleep(until: start.advanced(by: limit), tolerance: .zero) }
-                        }).map { _ -> Value? in nil }
-                }
+                let quiet = { @Sendable () async throws(any Error) in extendLifetime(await settled.debounce(for: settle, clock: clock).first(where: \.self)) }
+                let expiry = { @Sendable () async throws(any Error) in try await clock.sleep(until: start.advanced(by: limit), tolerance: .zero) }
+                let waited = await arrived() ? quiet : expiry
+                return await Result(catching: waited).mapError(AutomationError.init(classifying:)).map { _ -> Value? in nil }
             })
     }
 
     private func drawn(_ shot: (source: Capture.Source, first: CGImage, second: CGImage)) async throws(AutomationError) -> ActionStep.StepOutcome.Evidence? {
+        try AutomationError.require(shot.first.width == shot.second.width && shot.first.height == shot.second.height, .readBack(nil))
         let image = try await session.still(shot.source)
-        switch [shot.first, shot.second].allSatisfy({ $0.width == image.width && $0.height == image.height }) {
-        case false: throw .readBack(nil)
-        case true: break
-        }
-        return switch try await AutomationError.catching({ try await image.drew(after: shot.first, shot.second) }) {
-        case true: ActionStep.StepOutcome.Evidence(ref: await session.number(of: shot.source.element), change: .drawn)
-        case false: nil
-        }
+        let isDrawn = try await AutomationError.catching { try await image.drew(after: shot.first, shot.second, using: CapturePlan.imageContext) }
+        return await isDrawn ? ActionStep.StepOutcome.Evidence(ref: session.number(of: shot.source.element), change: .drawn) : nil
     }
 
     // --- [TEXT_STATE]
@@ -246,21 +285,20 @@ extension ActionStep.Delivery {
                 case nil: return nil
                 case let selected?:
                     return try await selected.access { element throws(AccessibilityError) in
-                        let attributes = try element.attributes(InterfaceQuery.protectionAttributes + [.value, .numberOfCharacters, .selectedTextRange]).answered()
+                        let attributes = try element.attributes(contentProtectionAttributes.elements + [.numberOfCharacters, .selectedTextRange]).answered()
+                        let isWithheld = try attributes.isProtected()
                         let characters = try attributes.value(.numberOfCharacters)?.index
-                        let protected = try attributes.isProtected()
+                        let indexed = try attributes.value(.selectedTextRange)?.characterRange
+                        let markers = try indexed == nil && !isWithheld ? selected.textMarkerRange(on: element) : nil
                         let selection: Range<Int>? =
-                            switch (try attributes.value(.selectedTextRange)?.characterRange, protected) {
-                            case (nil, false): try selected.textMarkerRange(on: element).flatMap { markers throws(AccessibilityError) in try selected.textOffsets(of: markers, on: element) }
-                            case (let range, _): range
+                            switch (indexed, markers) {
+                            case (let range?, _): range
+                            case (nil, let markers?): try selected.textOffsets(of: markers, on: element)
+                            case (nil, nil): nil
                             }
-                        let value = try attributes.value(.value)?.scalar
-                        let content: AttributeScalar? =
-                            switch (protected, value, characters) {
-                            case (true, _, _): nil
-                            case (false, nil, nil), (false, nil, 0?), (false, .text("")?, nil), (false, .text("")?, 0?): try element.textViaMarkers().map(AttributeScalar.text) ?? value
-                            case (false, _, _): value
-                            }
+                        let value = try isWithheld ? nil : element.unprotected { () throws(AccessibilityError) in try element.value(.value)?.scalar }.flatMap(\.self)
+                        let isBlank = !isWithheld && (value == nil || value == .text("")) && (characters ?? 0) == 0
+                        let content = try isBlank ? element.markerText().map(AttributeScalar.text) ?? value : value
                         return TextState(element: selected, value: content, characters: characters, selection: selection)
                     }
                 }
@@ -277,13 +315,13 @@ extension Element {
                 switch event {
                 case .element(let child, _):
                     let token = try await child.snapshot(request)
-                    let value = try token.observations.first { $0.name == .value }?.observation.value(process: child.process?.pid)
+                    let value = try token.observations.first { $0.name == .value }?.observation.value()
                     return switch value?.string ?? token.text(.title) {
                     case text? where token.canDisclose: true
                     default: nil
                     }
                 case .failure(_, let error): throw error
-                case .limit: return nil
+                case .limit(let limit): throw .incomplete(limit)
                 }
             }
             return found == true
@@ -320,35 +358,5 @@ extension AttributeScalar {
 extension AttributeScalar? {
     func states(_ asked: AttributeScalar, within step: Double? = nil, masked: Bool = false, emptyAllowsNewline: Bool = false) -> Bool {
         map { $0.states(asked, within: step, masked: masked, emptyAllowsNewline: emptyAllowsNewline) } ?? false
-    }
-}
-
-extension ActionStep.PressExpectation {
-    func changed(by action: NSAccessibility.Action, on element: Element) async throws(AccessibilityError) -> Bool {
-        let evidence: [(NSAccessibility.Attribute, Bool)] = [(.menuItemMarkChar, beforeMark != nil), (.value, beforeValue != nil)]
-        let names = evidence.filter { $0.1 }.map { $0.0 }
-        return switch (action, names.isEmpty) {
-        case (.press, false): try await changed(on: element, reading: names)
-        default: false
-        }
-    }
-
-    private func changed(on element: Element, reading names: [NSAccessibility.Attribute]) async throws(AccessibilityError) -> Bool {
-        let read = try await element.snapshot(.init(attributes: names, retryingOmissions: true, excludingProtectedContent: true))
-        let mark = read.observations.first { $0.name == .menuItemMarkChar }?.observation
-        switch (read.canDisclose, beforeMark, mark) {
-        case (false, _, _): return false
-        case (true, .value(.text(let before))?, .value(.text(let after))?) where before != after: return true
-        case (true, .refused(.noValue)?, .value(.text(let after))?) where !after.isEmpty: return true
-        case (true, .value(.text(let before))?, .refused(.noValue)?) where !before.isEmpty: return true
-        default:
-            let value = try read.observations.first { $0.name == .value }?.observation.value(process: element.process?.pid)?.scalar
-            switch (beforeValue, value) {
-            case (let before?, let after?) where before != after: return true
-            default:
-                _ = try mark?.value(process: element.process?.pid)
-                return false
-            }
-        }
     }
 }

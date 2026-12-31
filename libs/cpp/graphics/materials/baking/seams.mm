@@ -76,7 +76,7 @@ auto Seams::blended(const Tile& tile, std::uint32_t axis, std::uint32_t row, con
         const auto columns = static_cast<std::uint32_t>(std::ceil(seam.width / stages.domain.relief.texel_size[axis]));
         return std::min(length, std::saturating_sub(columns, first));
     };
-    const auto blend = [&](std::uint32_t count) {
+    const auto blend = [&](std::uint32_t count, id<MTLBuffer> into) {
         auto strip = tile;
         (axis == 0U ? strip.width : strip.height) = count;
         auto settings = stages.domain.region(strip, stages.side, {.x = 0U, .y = row});
@@ -84,12 +84,12 @@ auto Seams::blended(const Tile& tile, std::uint32_t axis, std::uint32_t row, con
         settings.cut = {.x = 0U, .y = seam.places};
         settings.spacing = seam.spacing;
         settings.feather = seam.feather;
-        stages.recorder.enqueue(strip.placed(Recorder::pass({.name = "material_closed"}, strip, {}, {{0U, seam.path}, {4U, own}, {5U, make(strip, 1U)}}, settings)));
-        return own;
+        stages.recorder.enqueue(strip.placed(Recorder::pass({.name = "material_closed"}, strip, {}, {{0U, seam.path}, {4U, into}, {5U, make(strip, 1U)}}, settings)));
+        return into;
     };
     const bool closes = own != nil && seam.path != nil && (!tile.points || (tile.points->closing >> axis & 1U) != 0U);
     const auto count = closes && !tile.points ? overlap() : length;
-    return closes && count > 0U ? blend(count) : own;
+    return closes && count > 0U ? blend(count, own) : own;
 }
 
 auto Seams::across(const Tile& tile, std::uint32_t row, std::optional<std::size_t> surface) -> id<MTLBuffer> _Nullable {

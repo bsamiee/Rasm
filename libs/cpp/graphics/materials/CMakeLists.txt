@@ -50,7 +50,8 @@ foreach(library IN LISTS libraries)
     )
     install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${library}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 endforeach()
-get_target_property(kernels ${PROJECT_NAME}-processor SOURCE_SET_kernels)
+get_property(kernels TARGET ${PROJECT_NAME}-processor PROPERTY SOURCE_SET_kernels)
+get_property(functions TARGET ${PROJECT_NAME}-processor PROPERTY SOURCE_SET_shader_functions)
 
 # --- [PROCESSOR]
 
@@ -87,7 +88,7 @@ if(TARGET rasm-scheduling)
             list(APPEND stages "${kernel}")
         endif()
     endforeach()
-    target_metal_archive(${PROJECT_NAME} FROM pipelines.jq TIMINGS compilation.tsv SOURCES ${kernels} "${CMAKE_CURRENT_SOURCE_DIR}/fields/stages.metal")
+    target_metal_archive(${PROJECT_NAME} FROM pipelines.jq TIMINGS compilation.tsv SOURCES ${kernels} ${functions})
     target_metallib(
         ${PROJECT_NAME}
         INTERFACE interface.h ${stages}

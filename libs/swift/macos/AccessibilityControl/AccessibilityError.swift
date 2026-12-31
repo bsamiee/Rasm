@@ -1,4 +1,3 @@
-internal import AppKit
 public import ApplicationServices.HIServices
 public import CasePaths
 public import Concurrency
@@ -6,7 +5,7 @@ public import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import Privacy
-internal import Processes
+package import Processes
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,8 +19,6 @@ public enum AccessibilityCall: Sendable {
     public static let errorDomain = "AXError"
 
     @Init(label: "_") public let code: AXError
-
-    public var errorCode: Int { Int(code.rawValue) }
 
     public var recoverySuggestion: String? {
         switch code {
@@ -94,16 +91,17 @@ public enum AccessibilityCall: Sendable {
     }
 
     public init(_ error: AXError, process: pid_t? = nil, call: AccessibilityCall = .read) {
-        let hasExited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
+        self.init(error, call: call) { () throws(Self) in try process.map { pid throws(Self) in try ProcessInstance(resolving: pid) } }
+    }
+
+    package init(_ error: AXError, process: ProcessInstance, call: AccessibilityCall = .read) { self.init(error, call: call) { () throws(Self) in try process.requireLiving() } }
+
+    private init(_ error: AXError, call: AccessibilityCall, confirmingReceiver confirm: () throws(Self) -> ProcessInstance?) {
         self =
             switch (error, call) {
-            case (.apiDisabled, _):
-                Permission.accessibility(of: process.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }.map { [$0] } ?? []).missing.map(Self.privacy)
-                    ?? .accessibility(AccessibilityStatus(error))
             case (.cannotComplete, .action): .unansweredMayHaveRun
-            case (.cannotComplete, .read) where hasExited(), (.invalidUIElement, _) where hasExited(): .noSuchProcess
-            case (.cannotComplete, .read): .unanswered
-            case (.invalidUIElement, _): .notOpen
+            case (.cannotComplete, .read): Result(catching: confirm)[case: \.failure] ?? .unanswered
+            case (.invalidUIElement, _): Result(catching: confirm)[case: \.failure] ?? .notOpen
             default: .accessibility(AccessibilityStatus(error))
             }
     }
@@ -139,6 +137,29 @@ public enum AccessibilityCall: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AXError {
+    package var isAbsent: Bool {
+        switch self {
+        case .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported, .actionUnsupported, .notImplemented: true
+        default: false
+        }
+    }
+
+    public var isRegistrationAccepted: Bool { self == .success || self == .notificationAlreadyRegistered }
+
+    package var confirmsNotificationRemoval: Bool { self == .success || self == .notificationNotRegistered }
+
+    package func answered<Value>(_ value: Value?, call: AccessibilityCall = .read) throws(AccessibilityError) -> Value? {
+        switch (self, call) {
+        case (.success, _): try value.required(or: .missing)
+        case (let absent, .read) where absent.isAbsent: nil
+        default: throw AccessibilityError(self, call: call)
+        }
+    }
+
+    package func check(call: AccessibilityCall = .read) throws(AccessibilityError) { try AccessibilityError.require(self == .success, AccessibilityError(self, call: call)) }
+}
 
 extension Result where Failure == AccessibilityError {
     package func available<Thrown: Error>(as convert: (AccessibilityError) -> Thrown = { (error: AccessibilityError) in error }) throws(Thrown) -> Success? {

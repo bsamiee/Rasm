@@ -1,4 +1,6 @@
 internal import Containers
+internal import CoreGraphics
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -7,12 +9,6 @@ internal import ParametersLayout
 public import ShadingLayout
 internal import Synchronization
 internal import simd
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let distributions = PipelineCache<FieldShare, Data>(limit: 256)
-
-private let earlier = Mutex(BoundedCache<FieldShare, Data>(capacity: 256))
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,7 +44,7 @@ public struct FieldTarget: Sendable {
     fileprivate struct Shape: Hashable {
         let cells: SIMD3<Int>
         let isVolume: Bool
-        let turn: Int
+        var turn = 0
     }
 
     public let field: Field
@@ -59,11 +55,66 @@ public struct FieldTarget: Sendable {
 
     fileprivate var cells: SIMD3<Int> { SIMD3(texture.width, texture.height, texture.depth) }
 
-    fileprivate var output: field_output { field_output(texture: texture.gpuResourceID._impl, holds: moments == nil ? .lanes : .moments, lane: moments ?? .x) }
+    fileprivate var output: field_output { field_output(texture: texture.gpuResourceID.handle, holds: moments == nil ? .lanes : .moments, lane: moments ?? .x) }
 
-    fileprivate func shape(after earlier: some Sequence<Self>) throws(RenderingError) -> Shape {
+    fileprivate func shape(on device: any MTLDevice, counting turns: inout [Field: [Shape: Int]]) throws(RenderingError) -> Shape {
+        try RenderingError.require(texture.device === device, .sameDevice)
         try RenderingError.require([.type2D, .type3D].contains(texture.textureType), .textureType(.type3D))
-        return Shape(cells: cells, isVolume: texture.textureType == .type3D, turn: earlier.count { target in target.field == field && target.cells == cells })
+        try RenderingError.require(texture.sampleCount == 1, .sampleCount(1))
+        try RenderingError.require(texture.allows(.shaderWrite), .textureUsage(.shaderWrite))
+        let shape = Shape(cells: cells, isVolume: texture.textureType == .type3D)
+        var occurrence = shape
+        occurrence.turn = turns[field]?[shape] ?? 0
+        turns[field, default: [:]][shape] = occurrence.turn + 1
+        return occurrence
+    }
+}
+
+final class FieldDistributions: Sendable {
+    private struct Input: Hashable, Sendable {
+        let share: FieldShare
+        let versions: [FieldPicture: FieldImages.Version]
+    }
+
+    private struct Display: Sendable {
+        let requested: SIMD2<Float>
+        let answer: Data?
+    }
+
+    @TaskLocal private static var measuring: Set<FieldShare> = []
+    private let distributions = PipelineCache<Input, Data>(limit: 256)
+    private let earlier = Mutex(BoundedCache<Input, Display>(capacity: 256))
+
+    func distribution(for share: FieldShare, pictures: OrderedSet<FieldPicture>, on renderer: Renderer) throws(RenderingError) -> Data {
+        let name = share.field.record.name
+        try RenderingError.require(!Self.measuring.contains(share), .circular, at: name, stating: "\(name) requests its own unfinished measurement")
+        let images = FieldImages.current
+        let inputs = try pictures.elements.map { picture throws(RenderingError) in (picture, try images.resolved(picture)) }
+        let versions = Dictionary(uniqueKeysWithValues: inputs.map { ($0.0, $0.1.version) })
+        let retained = Dictionary(uniqueKeysWithValues: inputs.compactMap { picture, resolved in resolved.image.map { (picture, $0) } })
+        let exact = Input(share: share, versions: versions)
+        let display = Input(share: share.anywhere, versions: versions)
+        let (old, displaced) = earlier.withLock { held in
+            let value = held[display]?.answer
+            return (value, held.insert(Display(requested: share.extent, answer: value), forKey: display).displaced)
+        }
+        extendLifetime(displaced)
+        let fallback = SubmissionWaits.current?.showsEarlier == true ? old : nil
+        let ready = try distributions.ready(for: exact, requiring: fallback == nil ? .measuredField(name) : nil) { [self] () async throws(RenderingError) in
+            let active = Self.measuring.union([share])
+            let data = try await Self.$measuring.withValue(active) {
+                await FieldImages.$retained.withValue(retained) { await Result { () async throws(RenderingError) in try await share.measured(on: renderer) } }
+            }.get()
+            publish(data, for: display, at: share.extent)
+            return data
+        }
+        ready.map { publish($0, for: display, at: share.extent) }
+        return try RenderingError.require(ready ?? fallback, or: .unmet(.measuredField(name)))
+    }
+
+    private func publish(_ answer: Data, for key: Input, at extent: SIMD2<Float>) {
+        let displaced = earlier.withLock { entries in entries.peek(key)?.requested == extent ? entries.insert(Display(requested: extent, answer: answer), forKey: key).displaced : [] }
+        extendLifetime(displaced)
     }
 }
 
@@ -74,7 +125,7 @@ public struct FieldTarget: Sendable {
 extension FieldShare {
     private static let side: Float = 1_024
 
-    private var anywhere: Self {
+    fileprivate var anywhere: Self {
         var share = self
         share.extent = .zero
         return share
@@ -83,23 +134,31 @@ extension FieldShare {
     var blank: FieldMeasurement { FieldMeasurement(field, measure, distribution: Data(count: MemoryLayout<field_distribution>.size)) }
 
     func measurement() throws(RenderingError) -> FieldMeasurement? {
-        let isKnowable = extent.isFinite && extent.min() > 0 && field.isMeasurable
-        let ready = try isKnowable ? distributions.ready(for: self) { () async throws(RenderingError) in try await measured() } : nil
-        let shown = ready ?? (SubmissionWaits.current?.showsEarlier == true ? earlier.withLock { held in held[anywhere] } : nil)
-        switch (shown, isKnowable) {
-        case (let distribution?, _): return FieldMeasurement(field, measure, distribution: distribution)
-        case (nil, true): throw .unmet(.measuredField(field.record.name))
-        case (nil, false): return nil
+        let pictures = try extent.isFinite && extent.min() > 0 ? field.sources(over: extent) : nil
+        switch pictures {
+        case let pictures? where pictures.allSatisfy(\.isMeasurable):
+            let devices = pictures.compactMap { picture -> (any MTLDevice)? in
+                switch picture.source {
+                case .texture(let texture): texture.device
+                default: nil
+                }
+            }
+            let renderer = try Renderer.current(for: devices.first)
+            try RenderingError.require(devices.allSatisfy { $0 === renderer.device }, .sameDevice)
+            try RenderingError.require(pictures.allSatisfy { $0.part == nil }, .region)
+            let value = try renderer.fieldDistributions.distribution(for: self, pictures: pictures, on: renderer)
+            return FieldMeasurement(field, measure, distribution: value)
+        default: return nil
         }
     }
 
-    private func measured() async throws(RenderingError) -> Data {
-        let renderer = try Renderer.shared
+    fileprivate func measured(on renderer: Renderer) async throws(RenderingError) -> Data {
         let cells = pointwiseMax(SIMD2<Int>((extent / extent.max() * Self.side).rounded(.up)), .one)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: cells.x, height: cells.y, mipmapped: false)
         (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
         let plane = try renderer.device.texture(descriptor, label: "Fields.Share")
-        let found = try renderer.device.buffer(copying: blank.distribution.map(\.self).span, label: "Fields.Distribution")
+        let found = try renderer.device.buffer(of: field_distribution.self, count: 1, options: .storageModeShared, label: "Fields.Distribution")
+        unsafe found.contents().initializeMemory(as: UInt8.self, repeating: 0, count: MemoryLayout<field_distribution>.size)
         let counted = ["shading_area_reached", "shading_area_counted"].map { function in
             Pass(function, bindings: Pass.bindings([plane], buffers: [.buffer(found)]), library: .rendering, grid: .threads(MTLSize(width: cells.x, height: cells.y, depth: 1)))
         }
@@ -107,9 +166,7 @@ extension FieldShare {
             try Pass.fields([FieldTarget(field, into: plane)], over: FieldBox(extent), extent: extent).passes
             counted
         }
-        let distribution = unsafe Data(bytes: found.contents(), count: found.length)
-        earlier.withLock { held in held[anywhere] = distribution }
-        return distribution
+        return unsafe Data(bytes: found.contents(), count: MemoryLayout<field_distribution>.size)
     }
 }
 
@@ -120,15 +177,33 @@ extension Pass {
         _ targets: [FieldTarget], over box: FieldBox, extent: SIMD2<Float>? = nil, time: Double = 0, shutter: Double = 0, content: FieldPicture? = nil,
         made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> (passes: [Self], isMoving: Bool) {
-        let shaped = try targets.indices.map { index throws(RenderingError) in (shape: try targets[index].shape(after: targets[..<index]), target: targets[index]) }
-        let prepared = try OrderedDictionary(grouping: shaped, by: \.shape).elements.map { shape, members throws(RenderingError) in
-            try writing(members.map(\.target), as: shape, over: box, under: FieldConditions(extent: extent ?? box.extent, time: time, shutter: shutter, content: content), made: made)
+        switch targets.first {
+        case nil: return ([], false)
+        case let first?:
+            let renderer = try Renderer.current(for: first.texture.device)
+            let conditions = FieldConditions(extent: extent ?? box.extent, time: time, shutter: shutter, content: content)
+            var turns: [Field: [FieldTarget.Shape: Int]] = [:]
+            var writes: [StorageIdentity.Region] = []
+            var groups: OrderedDictionary<FieldTarget.Shape, [FieldTarget]> = [:]
+            try targets.encodeEach { target throws(RenderingError) in
+                let shape = try target.shape(on: renderer.device, counting: &turns)
+                let regions = StorageIdentity.regions(of: target.texture)
+                try RenderingError.require(!StorageIdentity.overlaps(writes, regions), .disjointStorage)
+                writes += regions
+                groups[shape, default: []].append(target)
+            }
+            let prepared = try Renderer.$active.withValue(renderer) {
+                Result { () throws(RenderingError) in
+                    try groups.elements.map { shape, members throws(RenderingError) in try writing(members, as: shape, over: box, under: conditions, avoiding: writes, made: made) }
+                }
+            }.get()
+            return (prepared.map(\.pass), prepared.contains { $0.isMoving })
         }
-        return (prepared.map(\.pass), prepared.contains { $0.isMoving })
     }
 
     private static func writing(
-        _ targets: [FieldTarget], as shape: FieldTarget.Shape, over box: FieldBox, under conditions: FieldConditions, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
+        _ targets: [FieldTarget], as shape: FieldTarget.Shape, over box: FieldBox, under conditions: FieldConditions, avoiding writes: [StorageIdentity.Region],
+        made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> (pass: Self, isMoving: Bool) {
         let roots = targets.map { target in AuthoredRecord(UInt32.zero, [.field(target.field, at: \.self)]) }
         let record = roots.dropFirst().reduce(roots[0]) { record, root in record.followed(by: root) }
@@ -136,14 +211,21 @@ extension Pass {
         try RenderingError.require(!lowered.readsContent, .requiredInput)
         let device = targets[0].texture.device
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in
-            let texture = try picture.texture(on: device, made: made)
             try RenderingError.require(picture.part == nil, .region)
-            try RenderingError.require(texture.textureType == picture.form.textureType, .textureType(picture.form.textureType))
+            let texture = try picture.texture(on: device, made: made)
+            try RenderingError.require(!StorageIdentity.overlaps(writes, StorageIdentity.regions(of: texture)), .disjointStorage)
+            try RenderingError.require(texture.sampleCount == 1, .sampleCount(1))
+            try RenderingError.require(texture.allows(.shaderRead), .textureUsage(.shaderRead))
             return texture
         }
-        let handles = pictures.map(\.gpuResourceID).withUnsafeBytes { bytes in unsafe Array(bytes) }
+        let stride = MemoryLayout<MTLResourceID>.stride
+        try RenderingError.require(pictures.count <= (device.maxBufferLength - lowered.chain.count) / stride, .capacity(pictures.count, limit: device.maxBufferLength / stride))
+        var chain: [UInt8] = []
+        chain.reserveCapacity(lowered.chain.count + pictures.count * stride)
+        chain.append(contentsOf: lowered.chain)
+        pictures.forEach { picture in withUnsafeBytes(of: picture.gpuResourceID) { bytes in unsafe chain.append(contentsOf: bytes) } }
         let bindings = Self.bindings(buffers: [
-            .bytes(Array(lowered.chain) + handles, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }),
+            .bytes(chain, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }),
             .value(box.grid(of: shape.cells, extent: conditions.extent, time: conditions.time, shutter: conditions.shutter)),
             .array(targets.map(\.output), accesses: targets.map { target in PassResourceUsage(resource: target.texture, access: .write(stages: .dispatch)) })
         ])
@@ -151,15 +233,5 @@ extension Pass {
             shape.isVolume ? "shading_fields_box" : "shading_fields_plane", bindings: bindings, library: .rendering, constants: [40: .bool(false)],
             grid: .threads(MTLSize(width: shape.cells.x, height: shape.cells.y, depth: shape.cells.z)))
         return (pass, lowered.isMoving)
-    }
-}
-
-extension field_picture_form {
-    fileprivate var textureType: MTLTextureType {
-        switch self {
-        case .single: .type2D
-        case .layers: .type2DArray
-        case .volume: .type3D
-        }
     }
 }

@@ -42,7 +42,8 @@ public import SwiftUI
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { (motion?.picture.drivers ?? []).union(dragged != 0 ? .drag : []) }
 
-    private func record(in frame: EffectFrame, share: Double = 1) -> imaging_path_blur {
+    private func record(in frame: EffectFrame) -> imaging_path_blur {
+        let share = frame.share.value
         let velocity = frame.context.interaction.velocity
         let exposed = SIMD2(Double(velocity.dx), Double(velocity.dy)) * (dragged / 2)
         let stated = SIMD2(cos(angle.radians), sin(angle.radians)) * frame.points(travel)
@@ -69,12 +70,10 @@ public import SwiftUI
     // --- [TEXTURES]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let share = try textures.share(in: frame, into: &graph)
-        let moved = try motion.map { motion throws(RenderingError) in try graph.motion(laying: motion.picture, by: motion.field, over: textures, in: frame) }
-        let work = imaging_path_blur_work(blur: record(in: frame, share: share.value), motion: moved?.field ?? shading_motion_field(), frame: imaging_blur_frame(frame, of: source)).held
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: moved?.picture, into: output))]
+        try textures.drawing(in: frame, into: &graph) { share, textures, frame, graph throws(RenderingError) in
+            let moved = try motion.map { motion throws(RenderingError) in try graph.motion(laying: motion.picture, by: motion.field, over: textures, in: frame) }
+            let work = imaging_path_blur_work(blur: record(in: frame), motion: moved?.field ?? shading_motion_field(), frame: imaging_blur_frame(frame, of: try textures.content())).held
+            try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: moved?.picture, into: output))] }
         }
     }
 }
@@ -108,7 +107,7 @@ public import SwiftUI
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(over: frame.bounds.size, in: frame).refusals }
 
     private func traveled(over size: SIMD2<Int>) throws(RenderingError) -> (traveled: reconstruction_frame_motion, poses: [packed_float4x4]) {
-        try RenderingError.require(interval.isFinite && interval > 0, .parameters)
+        try RenderingError.require(Float(interval).isNormal && interval > 0, .parameters)
         return try reconstruction_frame_motion(camera, after: previous, over: size).parted(over: shutter.held, after: Float(interval))
     }
 
@@ -127,13 +126,13 @@ public import SwiftUI
         let shown = part.map { part in view.part(from: part.origin, size: size) } ?? view
         let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
         let record = record(behind: view.current.depth, over: frame.size(of: source), in: frame).held
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+        try textures.filter(in: frame, into: &graph) {
             input, output, _ throws(RenderingError) in
             let read = seen.merging([.motion: motion, .scene: input]) { _, own in own }
             let exposure = record.plan(
-                turning: poses, reading: read.mapValues { texture in .texture(texture) }, from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
+                turning: poses, reading: .pictures(read), from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
             return [
-                .plan(reconstruction_frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
+                .plan(try reconstruction_frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
                 .plan(exposure)
             ]
         }

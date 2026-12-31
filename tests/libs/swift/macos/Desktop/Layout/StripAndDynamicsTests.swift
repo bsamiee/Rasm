@@ -26,7 +26,7 @@ struct StripAndDynamicsTests {
 
         let main = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let leftMonitor = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
-        let hidden = CGRect(x: 560, y: 240, width: 800, height: 600).parked(beyond: .left, of: main, peek: 1, avoiding: [leftMonitor])
+        let hidden = CGRect(x: 560, y: 240, width: 800, height: 600).moved(beyond: .left, of: main, peek: 1, avoiding: [leftMonitor])
         expectNoDifference(hidden.minX, main.maxX - 1)
     }
 
@@ -41,6 +41,21 @@ struct StripAndDynamicsTests {
         expectNoDifference(requests.spans(in: 120, gap: 10), [45, 10, 45])
         expectNoDifference(requests.spans(in: 20, gap: 0), [40, 0, 0])
         expectNoDifference(requests.spans(in: 240, gap: 0), [100, 10, 100])
+        let extreme = [SpanConstraint(min: 0, weight: .greatestFiniteMagnitude), SpanConstraint(min: 0, weight: .greatestFiniteMagnitude), SpanConstraint(min: 100, max: 100)]
+        expectNoDifference(extreme.spans(in: 220, gap: 0), [60, 60, 100])
+        let tinyWeight = [SpanConstraint(min: 0, max: 500, weight: .leastNormalMagnitude)]
+        expectNoDifference(tinyWeight.spans(in: 120, gap: 0), [120])
+        expectNoDifference(tinyWeight.spans(in: 600, gap: 0), [500])
+    }
+
+    @Test(arguments: [([1, 2, 3], [1, 2, 3]), ([2, 3], [2, 3])] as [(Set<Int>, [Int])]) func aStripAsksAboutEachMemberOnce(kept: Set<Int>, members: [Int]) {
+        var asked: [Int] = []
+        let retained = Self.pair.retaining { member in
+            asked.append(member)
+            return kept.contains(member)
+        }
+        expectNoDifference(asked.sorted(), [1, 2, 3])
+        expectNoDifference(retained.columns.flatMap(\.members), members)
     }
 
     // --- [COLUMNS]

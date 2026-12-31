@@ -149,14 +149,15 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
 
     // --- [DOCUMENTS]
 
-    internal XDocument Document(Seq<MaterialExpression> images, Option<MaterialExpression> visibility, string statement) {
-        Seq<MaterialExpression> occlusion = visibility.Filter(static value => !value.Nodes.IsEmpty).ToSeq();
+    internal XDocument Document(Option<MaterialExpression> visibility, string statement) {
+        Seq<MaterialExpression> occlusion = visibility.Filter(static value => value.Number != Some(1f))
+            .Map(static value => value.Nodes.IsEmpty ? Apply("ND_constant_float", "visibility", value) : value).ToSeq();
         XElement material = new(Nodes[^1]);
         material.Add(new XAttribute(StatementAttribute, statement));
         return new(new XElement(s_surface.Name, s_surface.Attribute("version"), new XAttribute("colorspace", "lin_rec709"),
             new XElement("attributedef", new XAttribute("name", $"AD_{StatementAttribute}"), new XAttribute("attrname", StatementAttribute),
                 new XAttribute("type", "string"), new XAttribute("value", ""), new XAttribute("elements", material.Name.LocalName)),
-            ((images + occlusion).Bind(static image => image.Nodes) + Nodes.Take(Nodes.Count - 1)).DistinctBy(Name, StringComparer.Ordinal),
+            (Nodes.Take(Nodes.Count - 1) + occlusion.Bind(static value => value.Nodes)).DistinctBy(Name, StringComparer.Ordinal),
             occlusion.Map(static value => new XElement("output", new XAttribute("name", "occlusion"), new XAttribute("type", "float"), value.Attributes)), material));
     }
 
@@ -181,8 +182,8 @@ internal sealed class MaterialGraph {
         internal Signal Map(Func<Vector4, Vector4> change) => Varies ? new(index => change(At(index)), Varies: true) : Of(change(At(0)));
     }
 
-    private sealed record Root(string Name, XElement Shader, Option<XElement> Displacement, Option<XElement> Material) {
-        internal Seq<XElement> Reached { get; } = Beyond([], Shader.Cons(Displacement.ToSeq()) + Material.ToSeq());
+    private sealed record Root(string Name, XElement Shader, Option<XElement> Displacement, Option<XElement> Material, Option<XElement> Occlusion) {
+        internal Seq<XElement> Reached { get; } = Beyond([], Shader.Cons(Displacement.ToSeq()) + Material.ToSeq() + Occlusion.Bind(Referenced).ToSeq());
 
         private static Seq<XElement> Beyond(Seq<XElement> known, Seq<XElement> edge) {
             Seq<XElement> held = (known + edge).Strict();
@@ -402,12 +403,14 @@ internal sealed class MaterialGraph {
 
     private static Seq<Root> Roots(XDocument document) {
         Seq<XElement> materials = toSeq(document.Descendants("surfacematerial")).Strict();
+        Option<XElement> occlusion = materials.Count is 1
+            ? toSeq(document.Root?.Elements("output") ?? []).Find(static output => (string?)output.Attribute("name") is "occlusion") : None;
         FrozenSet<string> used = document.Descendants("input").Select(static input => (string?)input.Attribute("nodename")).OfType<string>().ToFrozenSet(StringComparer.Ordinal);
         return materials.IsEmpty
             ? toSeq(document.Descendants()).Filter(node => (string?)node.Attribute("type") is "surfaceshader" && node.Name.LocalName is not ("input" or "output" or "nodegraph") && !used.Contains(Name(node)))
-                .Map(shader => new Root(Name(shader), shader, Optional(document.Descendants("displacement").FirstOrDefault()), None)).Strict()
-            : materials.Choose(static material => Port(material, "surfaceshader").Bind(Shown).Map(shader =>
-                new Root(Name(material), shader, Port(material, "displacementshader").Bind(Shown), Some(material)))).Strict();
+                .Map(shader => new Root(Name(shader), shader, Optional(document.Descendants("displacement").FirstOrDefault()), None, None)).Strict()
+            : materials.Choose(material => Port(material, "surfaceshader").Bind(Shown).Map(shader =>
+                new Root(Name(material), shader, Port(material, "displacementshader").Bind(Shown), Some(material), occlusion))).Strict();
     }
 
     internal Fin<Seq<MaterialImport>> Materials => Fault.Unless(!_roots.IsEmpty, ImagingReason.NoSamples, "surfacematerial").Bind(_ => _roots.Traverse(Formed).As());
@@ -420,7 +423,7 @@ internal sealed class MaterialGraph {
                .Map(static fields => toMap(fields.Select(static field => (field.Key, field.Value)))).IfNone(Map<string, string>()))
            from surface in Texel(root.Shader, SurfaceModel.Coated(description.Values)).ToFin(Fault.Of(ImagingReason.Unsupported, $"{root.Name}: {root.Shader.Name.LocalName}"))
            let height = root.Displacement.Bind(node => (Input(node, "displacement"), Input(node, "scale")).Apply(static (raised, scale) => Signal.From(static (v, _) => v[0] * v[1], 1, [raised, scale])).As())
-           let shade = root.Material.Bind(material => Input(material, "occlusion"))
+           let shade = root.Material.Bind(material => Input(material, "occlusion")) || root.Occlusion.Bind(Source)
            let mixed = root.Reached.Exists(static node => node.Name.LocalName is "mix" && (string?)node.Attribute("type") is "surfaceshader")
            let written = (root.Reached.Bind(static node => SurfaceModel.Listed.TryGetValue(node.Name.LocalName, out SurfaceModel? model) ? model.Stated(name => Port(node, name).IsSome) : [])
                + height.Map(static _ => MaterialProperty.Height).ToSeq() + shade.Map(static _ => MaterialProperty.Visibility).ToSeq()

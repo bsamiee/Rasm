@@ -26,10 +26,8 @@ public import SwiftUI
     }
 
     @ContentBuilder private func drawing(of artwork: Artwork, font: Font, side: CGFloat) -> some View {
-        switch artwork {
-        case .symbol(let symbol): symbol.resolved.font(font)
-        case .image(let image): image.resizable().scaledToFit().frame(width: side, height: side)
-        }
+        let (image, isSymbol) = artwork.resolved
+        if isSymbol { image.font(font) } else { image.resizable().scaledToFit().frame(width: side, height: side) }
     }
 }
 
@@ -53,7 +51,7 @@ private struct LoadedArtwork<Drawing: View>: View {
         let request = Request(source: source, rules: rules, size: size, scale: displayScale)
         drawing(loaded.flatMap { $0.request == request ? $0.artwork : nil } ?? source.placeholder).task(id: request) {
             let artwork = await request.source.artwork(by: request.rules, size: request.size, scale: request.scale)
-            loaded = Task.isCancelled ? loaded : (request, artwork)
+            loaded = Task.isCancelled ? loaded : artwork.map { (request, $0) }
         }
     }
 }

@@ -28,7 +28,16 @@
                 }
             }
         },
-        { "plugin": "@rasm/nx-swift", "options": { "outputPath": ".artifacts/swift/{projectName}", "swiftlint": ".config/swiftlint.yml" } },
+        {
+            "plugin": "@rasm/nx-swift",
+            "options": {
+                "outputPath": ".artifacts/swift/{projectName}",
+                "swiftlint": ".config/swiftlint.yml",
+                "suiteArtifacts": {
+                    "MaterialsMetalTests": { "project": "rasm-materials", "output": "librasm-materials.dylib", "variable": "MATERIALS_LIBRARY" }
+                }
+            }
+        },
         "@rasm/nx-rust",
         { "plugin": "@rasm/nx-cpp", "options": { "outputPath": ".artifacts/cmake/projects/{projectName}", "hostPackages": { "rhino_sdk_cpp": "rhino" } } },
         { "plugin": "@rasm/nx-dotnet", "options": { "workloads": ".config/dotnet/workloads.json" } },

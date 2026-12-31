@@ -24,9 +24,15 @@ public import System
 
     public init(classifying error: any Error) { self.init(classifying: error, at: nil) }
 
-    private init(classifying error: any Error, at path: FilePath?) {
+    init(classifying error: any Error, at path: FilePath?) {
         self =
             switch error {
+            case let failure as Self:
+                switch failure {
+                case .system(let code, at: nil): .system(code, at: path)
+                case .decoding(let cause, at: nil): .decoding(cause, at: path)
+                default: failure
+                }
             case is CancellationError: .cancelled
             case let code as Errno: .system(code, at: path)
             case let posix as POSIXError: .system(Errno(rawValue: posix.code.rawValue), at: path)
@@ -36,26 +42,34 @@ public import System
             default: .foundation(error as NSError)
             }
     }
-}
 
-extension FileError {
     public static func catching<Value: ~Copyable>(at path: FilePath, _ body: () throws(any Error) -> Value) throws(Self) -> Value {
-        do { return try body() } catch { throw error as? Self ?? Self(classifying: error, at: path) }
+        do { return try body() } catch { throw Self(classifying: error, at: path) }
     }
 
-    public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching(at: file.localPath) { try file.ifPresent(read) } }
+    public static func ifPresent<Value, Failure: Error>(_ read: () throws(Failure) -> Value) throws(Failure) -> Value? {
+        do { return try read() } catch {
+            switch Self(error) {
+            case .system(.noSuchFileOrDirectory, at: _), .cocoa(CocoaError.fileNoSuchFile), .cocoa(CocoaError.fileReadNoSuchFile): return nil
+            default: throw error
+            }
+        }
+    }
+
+    public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching(at: file.localPath) { try ifPresent(read) } }
 }
 
-extension Result {
-    func joined(with cleanup: FileError?) throws(Failure) -> Success where Failure: AggregateError & ClassifyingError {
-        try Failure.combine(self, cleanup.map { failure in .failure(Failure(failure)) } ?? Result<Void, Failure>.success(())).0
-    }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    @_disfavoredOverload func joined(with cleanup: FileError?) throws(any Error) -> Success {
-        switch (self, cleanup) {
-        case (.failure(let failure), let cleanup?): throw FileError(failure).adding([cleanup])
-        case (.success, let cleanup?): throw cleanup
-        case (_, nil): try get()
+extension Result where Success: ~Copyable {
+    @_disfavoredOverload consuming func joined(with cleanup: FileError?) throws(any Error) -> Success {
+        switch cleanup {
+        case nil: return try get()
+        case let cleanup?:
+            switch consume self {
+            case .success: throw cleanup
+            case .failure(let failure): throw FileError(failure).adding([cleanup])
+            }
         }
     }
 }

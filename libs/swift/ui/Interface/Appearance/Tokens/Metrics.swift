@@ -1,5 +1,6 @@
 public import Color
 public import CoreFoundation
+internal import Encoding
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -151,6 +152,10 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
         public var yOffset: CGFloat = 0
         public var opacity: Double = 0
 
+        var isVisible: Bool { opacity > 0 && (radius > 0 || xOffset != 0 || yOffset != 0) }
+
+        var reach: CGSize { CGSize(width: 3 * radius + abs(xOffset), height: 3 * radius + abs(yOffset)) }
+
         fileprivate var isReadable: Bool { radius >= 0 && opacity.isFinite && [radius, xOffset, yOffset].allSatisfy(\.isFinite) }
     }
 
@@ -209,7 +214,10 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
         try fields.encodeIfPresent(itemSpacing?.nonnegativeFinite, forKey: .itemSpacing)
         try fields.encodeIfPresent(contentPadding?.nonnegativeFinite, forKey: .contentPadding)
         let radii = radii.compactMapValues(\.nonnegativeFinite)
-        let shadows = shadows.mapValues { shadows in shadows.filter(\.isReadable) }
+        let shadows = shadows.compactMapValues { stated in
+            let readable = stated.filter(\.isReadable)
+            return readable.isEmpty && !stated.isEmpty ? nil : readable
+        }
         try fields.encodeIfPresent(radii.isEmpty ? nil : radii, forKey: .radii)
         try fields.encodeIfPresent(shadows.isEmpty ? nil : shadows, forKey: .shadows)
     }

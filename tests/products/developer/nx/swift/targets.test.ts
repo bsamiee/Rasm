@@ -27,10 +27,10 @@ const it = test
                     ...scheme('Fixture.xcworkspace', 'Fixture', { builds: ['Core', 'Middle', 'Loose', 'Tool'], plans: ['Fixture', 'Performance'], projects: ['apps/Viewer/Viewer.xcodeproj'] }),
                     ...Record.fromIterableWith(['Fixture', 'Performance'], (plan) => [
                         `${plan}.xctestplan`,
-                        Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }], defaultOptions: {}, testTargets: [{ target: { containerPath: 'container:', identifier: 'CoreTests', name: 'CoreTests' } }], version: 1 }),
+                        Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }], defaultOptions: { codeCoverage: plan === 'Performance' }, testTargets: [{ target: { containerPath: 'container:', identifier: 'CoreTests', name: 'CoreTests' } }], version: 1 }),
                     ]),
                 })
-                .graph(swiftPlugin, { outputPath: 'dist' }),
+                .graph(swiftPlugin, { outputPath: 'dist', swiftlint: '.swiftlint.yml' }),
         };
     })
     .extend('benchmarked', { scope: 'file' }, async ({ benchmarks }, { onCleanup }) => {
@@ -118,6 +118,17 @@ describe('targets of a package a workspace scheme builds', () => {
         });
     });
 
+    it('isolates coverage and sanitizers from the ordinary build and lifts only the sanitizer deadlines', async ({ planned: { graph, workspace } }) => {
+        const task = { graph, project: 'Fixture-Package', target: 'test' };
+        const options = await Promise.all([undefined, 'asan', 'tsan', 'performance'].map((configuration) => workspace.targetOptions(runExecutor.options, { ...task, configuration })));
+        const build = await workspace.targetOptions(runExecutor.options, { ...task, target: 'build' });
+
+        expect(options.map(({ timeLimit, compilerLog }) => [timeLimit, compilerLog])).toStrictEqual([[600, expect.stringMatching(/\/Logs\/Debug\.log$/v)], [null, null], [null, null], [600, null]]);
+        expect(options.flatMap(({ commands }) => commands.map((argv) => basename(argv[argv.indexOf('-derivedDataPath') + 1] ?? '')))).toStrictEqual(['DerivedData', 'DerivedData-asan', 'DerivedData-tsan', 'DerivedData-coverage']);
+        expect(options.flatMap(({ commands }) => commands.map((argv) => argv.includes('DISABLE_STALE_FILE_REMOVAL=YES')))).toStrictEqual([true, true, true, true]);
+        expect([...build.commands.flat(), ...options.flatMap(({ checks }) => checks?.flat() ?? [])]).not.toContain('DISABLE_STALE_FILE_REMOVAL=YES');
+    });
+
     it.for([
         {
             configuration: 'asan',
@@ -143,11 +154,23 @@ describe('targets of a package a workspace scheme builds', () => {
 });
 
 describe('targets of benchmark packages', () => {
-    it('builds each benchmark executable in release with no allocation trait', async ({ benchmarked: { graph, workspace } }) => {
-        const { commands } = await workspace.targetOptions(runExecutor.options, { graph, project: 'CoreBenchmarks', target: 'build' });
-        const words = new Set(commands.flat());
+    it('compiles every suite of a benchmark package to check it and runs its registration tests alone', async ({ benchmarked: { graph, workspace } }) => {
+        const [check, run] = await Promise.all(['check', 'test'].map((target) => workspace.targetOptions(runExecutor.options, { graph, project: 'swift-benchmarks', target })));
+        const words = [check, run].flatMap((options) => options?.commands ?? []);
 
-        expect({ release: words.has('release'), traits: words.has('--traits'), product: words.has('CoreBenchmarks') }).toStrictEqual({ release: true, traits: false, product: true });
+        expect(words.map(([, action]) => action)).toStrictEqual(['build', 'test']);
+        expect(words[0]).toContain('--build-tests');
+        expect(words.flat()).not.toContain('--traits');
+        expect(graph.nodes).not.toHaveProperty('BenchmarkSupportTests');
+    });
+
+    it.for(['CoreBenchmarks', 'SmoothnessHost'])('builds %s alone in release with no allocation trait', async (project, { benchmarked: { graph, workspace } }) => {
+        const { commands } = await workspace.targetOptions(runExecutor.options, { graph, project, target: 'build' });
+        const valueOf = (flag: string) => commands.flat().filter((_, index, words) => words[index - 1] === flag);
+
+        expect(valueOf('--product')).toStrictEqual([project]);
+        expect(valueOf('--configuration')).toStrictEqual(['release']);
+        expect(valueOf('--traits')).toStrictEqual([]);
     });
 
     it.for([
@@ -155,6 +178,6 @@ describe('targets of benchmark packages', () => {
         { project: 'CoreBenchmarks', configuration: 'stacks', options: { target: 'CoreBenchmarks', mode: 'stacks' } },
         { project: 'SmoothnessHost', configuration: undefined, options: { mode: 'executable', executable: 'SmoothnessHost' } },
     ])('benches $project under $configuration in the folder of its package', async ({ project, configuration, options }, { benchmarked: { graph, workspace } }) => {
-        await expect(workspace.targetOptions(benchExecutor.options, { graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) })).resolves.toMatchObject({ packagePath: graph.nodes['swift-benchmarks']?.data.root, ...options });
+        await expect(workspace.targetOptions(benchExecutor.options, { graph, project, target: 'bench', configuration })).resolves.toMatchObject({ packagePath: 'tests/benchmarks/swift', dynamicManifest: true, ...options });
     });
 });

@@ -12,9 +12,11 @@ extension imaging_dither_thresholds {
 
 extension imaging_error_diffusion {
     public init(_ rows: [[Float]], offset: UInt32, jitter: Float = 0, clustering: Float = 0, seed: UInt32 = 0) throws(RenderingError) {
-        let (columns, shares) = (rows.first?.count ?? 0, rows.flatMap(\.self))
+        let columns = rows.first?.count ?? 0
         self.init()
-        try RenderingError.require(rows.allSatisfy { row in row.count == columns } && shares.count * MemoryLayout<Float>.stride <= MemoryLayout.size(ofValue: weights), .parameters)
+        let most = MemoryLayout.size(ofValue: weights) / MemoryLayout<Float>.stride
+        try RenderingError.require(columns <= 16 && offset < 16 && rows.allSatisfy { row in row.count == columns } && rows.count <= most / max(columns, 1), .parameters)
+        let shares = rows.flatMap(\.self)
         withUnsafeMutableBytes(of: &weights) { held in shares.withUnsafeBytes { bytes in unsafe held.copyMemory(from: bytes) } }
         (self.columns, self.offset, self.jitter, self.clustering, self.seed) = (UInt32(columns), offset, jitter, clustering, seed)
     }

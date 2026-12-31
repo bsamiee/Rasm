@@ -1,12 +1,15 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Desktop
 internal import Foundation
 internal import PropertyBased
+internal import Synchronization
 internal import Tagged
+internal import TestSupport
 internal import Testing
 
-// --- [DOUBLES] -------------------------------------------------------------------------
+@testable internal import Desktop
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class StoredDefaults: UserDefaults {
     private let stored: [String: Bool]
@@ -18,6 +21,29 @@ private final class StoredDefaults: UserDefaults {
 
     override func object(forKey name: String) -> Any? { stored[name] }
 }
+
+private func listed(answering counts: [UInt32], retries: Int) throws(DesktopError) -> [Display.ID] {
+    var answers = counts[...]
+    return try unsafe Display.listed(.activeDisplays, retries: retries) { capacity, ids, count in
+        let present = answers.popFirst() ?? 0
+        unsafe count?.pointee = present
+        (0..<Int(min(capacity, present))).forEach { index in unsafe ids?[index] = CGDirectDisplayID(index + 10) }
+        return .success
+    }
+}
+
+private let listings: [(counts: [UInt32], retries: Int, displays: Result<[Display.ID], DesktopError>)] = [
+    ([0, 0], 1, .success([])), ([2, 2], 0, .success([10, 11])), ([2, 3, 2, 2], 2, .success([10, 11])), ([2, 3, 3, 3], 1, .success([10, 11, 12])),
+    ([2, 3, 2, 3], 1, .failure(.size(.activeDisplays, expected: 2, read: 3)))
+]
+
+private let unsupported = DesktopError.graphics(.configureMirror, GraphicsStatus(.illegalArgument))
+
+private let transactions: [(refuses: Bool, cancel: CGError, complete: CGError, failure: DesktopError?, log: [String])] = [
+    (false, .success, .success, nil, ["begin", "1", "2", "complete"]),
+    (false, .success, .cannotComplete, .graphics(.completeConfiguration, GraphicsStatus(.cannotComplete)), ["begin", "1", "2", "complete"]),
+    (true, .success, .success, unsupported, ["begin", "1", "2", "cancel"]), (true, .failure, .success, .cancellationFailed(unsupported, GraphicsStatus(.failure)), ["begin", "1", "2", "cancel"])
+]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -148,9 +174,137 @@ struct DisplayTests {
             as [(Double, Double, Range<Double>?, [Range<Double>])]) func theMenuBarIsFreeBetweenItsItemsExceptBehindTheNotch(
             left: Double, right: Double, notch: Range<Double>?, expected: [Range<Double>]
         )
-    { expectNoDifference(MenuBarClearance(displayID: 1, menuBarHeight: 32, leftOccupiedMaxX: left, rightOccupiedMinX: right, notch: notch).clearSpans, expected) }
+    {
+        let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        expectNoDifference(MenuBarClearance(displayID: 1, displayBounds: bounds, menuBarHeight: 32, leftOccupiedMaxX: left, rightOccupiedMinX: right, notch: notch).clearSpans, expected)
+    }
 
     @Test(arguments: [(300, 300..<763), (500, 949..<1300)] as [(Double, Range<Double>)]) func theWiderSideOfTheNotchIsOffered(left: Double, expected: Range<Double>) {
-        expectNoDifference(MenuBarClearance(displayID: 1, menuBarHeight: 32, leftOccupiedMaxX: left, rightOccupiedMinX: 1300, notch: 763..<949).clearSpan, expected)
+        let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        expectNoDifference(MenuBarClearance(displayID: 1, displayBounds: bounds, menuBarHeight: 32, leftOccupiedMaxX: left, rightOccupiedMinX: 1300, notch: 763..<949).clearSpan, expected)
+    }
+
+    @Test func menuBarClearanceTranslatesOnceAndRefusesChangedWidthOrDisplay() throws {
+        let source = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+        let clearance = MenuBarClearance(displayID: 7, displayBounds: source, menuBarHeight: 32, leftOccupiedMaxX: -1340, rightOccupiedMinX: -200, notch: -840..<(-654))
+        let moved = try #require(clearance.translated(to: CGRect(x: 0, y: 0, width: 1440, height: 900), on: 7))
+        expectNoDifference([moved.leftOccupiedMaxX, moved.rightOccupiedMinX], [100, 1240])
+        expectNoDifference(moved.notch, 600..<786)
+        expectNoDifference(clearance.translated(to: CGRect(x: 0, y: 0, width: 1512, height: 900), on: 7), nil)
+        expectNoDifference(clearance.translated(to: CGRect(x: 0, y: 0, width: 1440, height: 900), on: 8), nil)
+    }
+
+    // --- [CONFIGURATION_AND_OBSERVATION]
+
+    @Test func configurationDistinguishesMeasuredMillimetersCallerDiagonalAndModeScale() {
+        let mode = Display.Mode(id: 9, size: CGSize(width: 1920, height: 1080), pixelSize: CGSize(width: 3840, height: 2160), refreshInterval: .seconds(1) / 120)
+        let measured = Display.Configuration(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), reportedSizeMillimeters: CGSize(width: 304.8, height: 406.4))
+        #expect(abs(measured.diagonalInches - 20) < 1e-6)
+        let overridden = Display.Configuration(
+            id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), scale: 1, diagonalInches: 14.2, mode: mode, reportedSizeMillimeters: CGSize(width: 0, height: 200))
+        expectNoDifference(overridden.reportedSizeMillimeters, nil)
+        expectNoDifference(overridden.diagonalInches, 14.2)
+        expectNoDifference(overridden.scale, 2)
+        expectNoDifference(overridden.pixelSize, mode.pixelSize)
+        expectNoDifference(overridden.refreshInterval, mode.refreshInterval)
+    }
+
+    @Test func aConfigurationComesBackFromItsOwnText() throws {
+        let bounds = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+        let mode = Display.Mode(id: 9, size: bounds.size, pixelSize: CGSize(width: 2880, height: 1800), refreshInterval: .seconds(1) / 120)
+        let configurations = [
+            Display.Configuration(id: 1, bounds: bounds),
+            Display.Configuration(
+                id: 2, bounds: bounds, uuid: UUID(), diagonalInches: 14.2, rotation: 90, isMain: true, isAsleep: true, isOnline: false, mirroredID: 1, mode: mode,
+                reportedSizeMillimeters: CGSize(width: 304.8, height: 190.5), isActive: false)
+        ]
+        let read = try JSONDecoder().decode([Display.Configuration].self, from: JSONEncoder().encode(configurations))
+        expectNoDifference(read, configurations)
+    }
+
+    @Test func fullObserversShareOneRegistrationUntilTheLastLeaves() async throws {
+        let (events, event) = AsyncStream<String>.makeStream()
+        let notify = Mutex<(@Sendable (Display.ID, CGDisplayChangeSummaryFlags) -> Void)?>(nil)
+        let observation = DisplayObservation(windowManager: nil, dock: nil) { deliver in
+            event.yield("registered")
+            notify.withLock { $0 = deliver }
+            return { event.yield("unregistered") }
+        }
+        var log = events.makeAsyncIterator()
+        var survivor: AsyncStream<Void>? = try observation.hardwareChanges()
+        _ = try observation.hardwareChanges()
+        notify.withLock(\.self)?(1, .setModeFlag)
+        let wake: Void? = await survivor?.first { _ in true }
+        try #require(wake != nil)
+        survivor = nil
+        let changes = [await log.next(), await log.next()]
+        expectNoDifference(changes, ["registered", "unregistered"])
+        _ = try observation.hardwareChanges()
+        let renewed = await log.next()
+        expectNoDifference(renewed, "registered")
+    }
+
+    @Test func aRefusedRegistrationLeavesNothingToObserve() {
+        let failure = DesktopError.graphics(.reconfigurationCallback, GraphicsStatus(.failure))
+        let observation = DisplayObservation(windowManager: nil, dock: nil) { _ throws(DesktopError) in throw failure }
+        #expect(throws: failure) { try observation.hardwareChanges() }
+        expectNoDifference(observation.observation, nil)
+    }
+
+    @Test(arguments: [(1, CGDisplayChangeSummaryFlags.removeFlag, nil), (1, .setModeFlag, 7), (2, .removeFlag, 7)] as [(Display.ID, CGDisplayChangeSummaryFlags, Int?)])
+    func aReadingEndsWithTheAttachmentItBegan(changed: Display.ID, flags: CGDisplayChangeSummaryFlags, value: Int?) throws {
+        let notify = Mutex<(@Sendable (Display.ID, CGDisplayChangeSummaryFlags) -> Void)?>(nil)
+        let observation = DisplayObservation(windowManager: nil, dock: nil) { deliver in
+            notify.withLock { $0 = deliver }
+            return {}
+        }
+        let changes = try observation.hardwareChanges()
+        let read = observation.sampling(1) { _ in
+            notify.withLock(\.self)?(changed, flags)
+            return 7
+        }
+        expectNoDifference(read, value)
+        let before = observation.sampling(1) { attachment in attachment }
+        [CGDisplayChangeSummaryFlags.removeFlag, .addFlag].forEach { flags in notify.withLock(\.self)?(1, flags) }
+        let after = observation.sampling(1) { attachment in attachment }
+        #expect(before != after)
+        extendLifetime(changes)
+    }
+
+    // --- [CALLS]
+
+    @Test(arguments: listings) func aListThatGrowsIsReadAgain(counts: [UInt32], retries: Int, displays: Result<[Display.ID], DesktopError>) {
+        expectNoDifference(Result { () throws(DesktopError) in try listed(answering: counts, retries: retries) }, displays)
+    }
+
+    @Test func aRefusedListIsNotReadAgain() {
+        #expect(throws: DesktopError.graphics(.onlineDisplays, GraphicsStatus(.cannotComplete))) { try unsafe Display.listed(.onlineDisplays, retries: 3) { _, _, _ in .cannotComplete } }
+    }
+
+    @Test(arguments: transactions) func aChangeThatIsRefusedCancelsWhatWasStaged(refuses: Bool, cancel: CGError, complete: CGError, failure: DesktopError?, log: [String]) {
+        var seen: [String] = []
+        let applied = Result { () throws(DesktopError) in
+            try Display.apply(
+                [.mirror(1, of: nil), .mirror(2, of: 1)], begin: { seen.append("begin") },
+                stage: { change, _ throws(DesktopError) in
+                    let name =
+                        switch change {
+                        case .mirror(let id, _): String(id.rawValue)
+                        case .mode, .origin: "other"
+                        }
+                    seen.append(name)
+                    try (refuses && name == "2" ? Result<Void, DesktopError>.failure(unsupported) : .success(())).get()
+                },
+                cancel: { _ in
+                    seen.append("cancel")
+                    return cancel
+                },
+                complete: { _ in
+                    seen.append("complete")
+                    return complete
+                })
+        }
+        expectNoDifference(applied.map { _ in true }, failure.map(Result.failure) ?? .success(true))
+        expectNoDifference(seen, log)
     }
 }

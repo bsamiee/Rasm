@@ -5,6 +5,7 @@ public import Interface
 internal import MemberwiseInit
 internal import Rendering
 public import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,21 +47,22 @@ public import SwiftUI
         let context = frame.context
         let (isStill, isIncreased) = (frame.budget.prefersTransitionCrossfade, context.contrast == .increased)
         let edge = outline.edge(in: frame)
-        let (pixel, lean) = (Double(context.pixelLength), tilt.radians + (isStill ? 0 : sway.radians))
+        let (pixel, lean) = (Double(frame.pixelSize.width), tilt.radians + (isStill ? 0 : sway.radians))
         let lengths = SIMD2(max(frame.points(wavelength), pixel), max(frame.points(ripple), pixel))
         let falling = (max(gravity, 0) / (2 * Double.pi * lengths)).squareRoot()
         let rates = wavesPerSecond ?? SIMD2(falling.x, -falling.y)
         let turned = { (rate: SIMD2<Double>) in
-            let turns = rate * (phase ?? context.time)
-            return SIMD2<Float>(turns - turns.rounded(.down))
+            SIMD2<Float>(simd_fract(rate * (phase ?? context.time)))
         }
         let line = rim.sRGB(in: context)
         let palette = colors.map { color in
-            let light = color.displayP3(in: context)
-            return SIMD4(light.x, light.y, light.z, context.reduceTransparency && light.w > 0 ? 1 : light.w)
+            let light = color.resolved(in: context)
+            return context.reduceTransparency && light.sRGB.w > 0 ? light.opaque : light
         }
         var record = effect_level()
-        record.surface = Capacity(of: edge, in: frame, isRound: depth == .round).surface(holding: min(max(Double(level), 0), 1), falling: SIMD2(sin(lean), cos(lean)))
+        let unmeasured = RenderingError.failure { () throws(RenderingError) in
+            record.surface = try Capacity.measured(of: edge, in: frame, isRound: depth == .round).surface(holding: Double(level).unitClamped, falling: SIMD2(sin(lean), cos(lean)))
+        }
         record.rim = isIncreased && line.w > 0 ? SIMD4(line.x, line.y, line.z, 1) : line
         record.width = Float(max(frame.points(rimWidth), (isIncreased ? 2 : 1) * pixel))
         (record.lengths, record.phase) = (SIMD2<Float>(lengths), turned(rates))
@@ -68,7 +70,7 @@ public import SwiftUI
         (record.amplitude, record.meniscus) = (isStill ? 0 : Float(frame.points(amplitude)), Float(frame.points(meniscus)))
         (record.noise, record.crest, record.seed, record.colors) = (Float(noise), Float(crest), seed, UInt32(palette.count))
         record.shape = edge.shape
-        return EffectDraw(record, payload: edge.rows(), colors: palette, picture: edge.picture)
+        return EffectDraw(record, payload: edge.rows(), palette: palette, picture: edge.picture, refusal: edge.refusal ?? unmeasured)
     }
 }
 

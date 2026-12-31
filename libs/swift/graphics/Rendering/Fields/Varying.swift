@@ -19,7 +19,10 @@ extension Varying: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
         let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
         switch stated.stated ?? stated["value"]?.stated {
-        case let value?: self.init(value, follows: try stated["times"].map { times throws(RenderingError) in try Following(times, by: parts) })
+        case let value?:
+            self.init(
+                value,
+                follows: try stated["times"].map { times throws(RenderingError) in try Following(times, by: parts, at: DesignStep.inner("times", of: DesignParts.path(for: decoder.codingPath))) })
         case nil: throw RenderingError.refused(.init(.malformed, stating: "\(stated.text) is no number, nor a value times what a field answers"))
         }
     }
@@ -40,8 +43,8 @@ extension Varying {
 
     public var isMoving: Bool { value != 0 && follows?.field.isMoving == true }
 
-    public func members<Record: BitwiseCopyable>(at member: KeyPath<Record, some FieldNumber>, reach: field_reach? = nil) -> [FieldMember<Record>] {
-        let followed = control.map { following -> FieldMember<Record> in .varying(member, following: following.with { each in each.reach = reach ?? following.reach }) }
+    public func members<Record: BitwiseCopyable>(at member: KeyPath<Record, some FieldNumber>, reach: field_reach? = nil, storage: RecordStorage<Record>? = nil) -> [FieldMember<Record>] {
+        let followed = control.map { following -> FieldMember<Record> in .varying(member, following: following.with { each in each.reach = reach ?? following.reach }, storage: storage) }
         return [followed].compactMap(\.self)
     }
 

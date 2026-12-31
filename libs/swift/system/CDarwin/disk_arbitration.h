@@ -9,8 +9,16 @@ CF_ASSUME_NONNULL_BEGIN
 
 #pragma clang attribute push(__attribute__((external_source_symbol(language = "C", defined_in = "DiskArbitration"))), apply_to = any(type_alias, variable, function))
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 typedef void (*DADiskListCompleteCallback)(void* _Nullable context);
+
+// --- [VALUES] --------------------------------------------------------------------------
+
 extern const CFStringRef kDADiskDescriptionAppearanceTimeKey;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extern pid_t DADissenterGetProcessID(DADissenterRef dissenter);
 extern void DARegisterDiskListCompleteCallback(DASessionRef session, DADiskListCompleteCallback callback, void* _Nullable context);
 

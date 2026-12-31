@@ -76,7 +76,7 @@ template <typename Layer, typename Read, typename Element>
         const float blur = measured ? lens_blur(lens, elements(inside).depth, (inside - site.bounds.xy) / site.extent()) : lens.radius;
         return metal::isfinite(blur) ? mask(inside) * metal::clamp(blur, -lens.limit, lens.limit) * site.extent().y : 0.0F;
     };
-    return site.shown(defocused(lens, site.position, site.bounds, site.pixel, site.reads, site.draw(), !measured && !mask.varies, at.clamped_linear(), radius_at));
+    return site.shown(defocused(lens, site.position, site.bounds, site.pixel(), site.reads, site.draw(), !measured && !mask.varies, at.clamped_linear(), radius_at));
 }
 
 // --- [SPREADING]
@@ -90,7 +90,7 @@ template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_glare& record, const Layer_site<Layer> at, const Read elements) -> float4 {
     const Site site = at;
     const auto sent = [&](const float2 offset) {
-        const float2 place = site.position + site.pixel * offset;
+        const float2 place = site.position + site.pitch * offset;
         const effect_glare here = elements(site.within(place));
         return record.glare.sent(light_at(at, place), here.from, here.meters);
     };
@@ -103,7 +103,7 @@ template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread imaging_diffraction_view& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const auto tap = [&](const float2 place) { return site.linear(at.sample(place)); };
-    return site.shown(diffracted(record, site.position, site.items<float4>(), tap));
+    return site.shown(diffracted(record, site.position, site.items<float4>().first, tap));
 }
 
 template <typename Layer, typename Read>
@@ -129,11 +129,11 @@ template <typename Layer, typename Read>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_flare& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const device auto* const lamps = site.items<effect_flare_lamp>();
-    const device auto* const elements = reinterpret_cast<const device imaging_flare_element*>(lamps + record.lamps);
+    const auto lamps = site.items<effect_flare_lamp>();
+    const device auto* const elements = site.items<imaging_flare_element, effect_flare_lamp>(record.lamps).first;
     const auto measured = [&](const imaging_lamp& lamp) {
         const float2 source = site.bounds.xy + anchor_point(lamp.anchor).xy;
-        const Steps<uint(effect_flare_lamp_reads)> reads(lamp.radius * site.side() > site.pixel ? float(effect_flare_lamp_reads) : 1.0F);
+        const Steps<uint(effect_flare_lamp_reads)> reads(lamp.radius * site.side() > site.pixel() ? float(effect_flare_lamp_reads) : 1.0F);
         const auto read = [&] {
             const float4 seen = fold(reads, float4(0.0F), [&](const uint index, const float4 held) {
                 const float2 place = source + lamp.radius * site.side() * fibonacci_point(index, reads.count).disc();
@@ -145,7 +145,7 @@ template <typename Layer>
     };
     const float3 light = fold(Steps<uint(imaging_lamp_limit)>(record.lamps), float3(0.0F), [&](const uint index, const float3 held) {
         const effect_flare_lamp seen = lamps[index];
-        const Flare_view view = Flare_view::of(seen.flare, seen.lamp.radius, anchor_point(seen.lamp.anchor).xy / site.pixel, 1.0F, site.texel(), site.extent() / site.pixel);
+        const Flare_view view = Flare_view::of(seen.flare, seen.lamp.radius, anchor_point(seen.lamp.anchor).xy / site.pitch, 1.0F, site.texel(), site.extent() / site.pitch);
         const float3 arriving = flare_elements(view, seen.flare.elements, Clear_glass{}, elements + seen.first);
         return held + (metal::any(arriving > 0.0F) ? arriving * measured(seen.lamp) : float3(0.0F));
     });

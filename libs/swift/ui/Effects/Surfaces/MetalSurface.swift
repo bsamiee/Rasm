@@ -47,31 +47,57 @@ public struct SurfaceDrawing<State: Sendable>: Sendable {
 }
 
 public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
-    let bundle: ShaderBundle?
-    let execution: MetalSurfaceExecutionPolicy?
-    let make: @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]
-
-    public static func encoder(_ encode: @escaping @MainActor @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self { recording(unsafe free(encode), on: nil) }
-
-    public static func encoder(on execution: MetalSurfaceExecutionPolicy, _ encode: @escaping @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
-        recording(encode, on: execution)
+    private enum Builder: Sendable {
+        case main(@MainActor @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass])
+        case worker(MetalSurfaceExecutionPolicy, @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass])
     }
 
-    private static func recording(_ encode: @escaping @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void, on execution: MetalSurfaceExecutionPolicy?) -> Self {
-        Self(bundle: nil, execution: execution) { _, drawing throws(RenderingError) in
+    let bundle: ShaderBundle?
+    private let builder: Builder
+
+    var execution: MetalSurfaceExecutionPolicy? {
+        switch builder {
+        case .main: nil
+        case .worker(let policy, _): policy
+        }
+    }
+
+    public static func encoder(_ encode: @escaping @MainActor @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
+        passes { _, drawing in
+            [.recorded(drawing.label, filling: drawing.target) { graph throws(RenderingError) in
+                let result: Result<Void, RenderingError> = MainActor.assumeIsolated {
+                    Result { () throws(RenderingError) in try encode(&graph, drawing) }
+                }
+                try result.get()
+            }]
+        }
+    }
+
+    public static func encoder(on execution: MetalSurfaceExecutionPolicy, _ encode: @escaping @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
+        passes(on: execution) { _, drawing in
             [.recorded(drawing.label, filling: drawing.target) { graph throws(RenderingError) in try encode(&graph, drawing) }]
         }
     }
 
     public static func passes(bundle: ShaderBundle? = nil, _ make: @escaping @MainActor @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]) -> Self {
-        Self(bundle: bundle, execution: nil, make: unsafe free(make))
+        Self(bundle: bundle, builder: .main(make))
     }
 
     public static func passes(
         bundle: ShaderBundle? = nil, on execution: MetalSurfaceExecutionPolicy, _ make: @escaping @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]
-    ) -> Self { Self(bundle: bundle, execution: execution, make: make) }
+    ) -> Self { Self(bundle: bundle, builder: .worker(execution, make)) }
 
-    @unsafe private static func free<Isolated, Free>(_ closure: Isolated) -> Free { unsafe unsafeBitCast(closure, to: Free.self) }
+    func make(_ frame: Frame, _ drawing: SurfaceDrawing<State>) throws(RenderingError) -> [Pass] {
+        switch builder {
+        case .main(let build):
+            let result: Result<[Pass], RenderingError> = MainActor.assumeIsolated {
+                Result { () throws(RenderingError) in try build(frame, drawing) }
+            }
+            return try result.get()
+        case .worker(_, let build): return try build(frame, drawing)
+        }
+    }
+
 }
 
 @MemberwiseInit(.public) public struct MetalSurfaceContent<State: Equatable & Sendable>: Sendable {
@@ -97,7 +123,9 @@ public struct EmptySurfaceState: Equatable, Hashable, Sendable { public init() {
 
 @MemberwiseInit(.public) public struct SurfacePresentation<State: Sendable>: Sendable {
     public let state: State
-    public let time: Double
+    public let frame: EffectFrame
+    public var context: EffectContext { frame.context }
+    public var time: Double { context.time }
     public let target: TimeInterval
     public let presented: TimeInterval?
     public let gpu: Duration?
@@ -183,7 +211,11 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
         view.isInView = showsSurfaces
         view.clock = policy.heldTime.map { time in EffectClock().holding(time) } ?? given?.clock
         view.follow(environment.surfaceFrame)
-        (view.onPresentation, view.onStatusChange) = (onPresentation, statusHandler)
+        view.onPresentation = onPresentation
+        view.onStatusChange = { [statusHandler, failures = environment.effectFailures] status in
+            failures?.found([status.error].compactMap(\.self))
+            statusHandler?(status)
+        }
         view.update(
             content: content, configuration: configuration, context: given?.context ?? EffectContext(environment: environment, colors: colors), budget: policy.budget,
             renderActivity: policy.effectiveActivity, pipelines: pipelines)
@@ -196,6 +228,7 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
 }
 
 @MemberwiseInit(.package) package struct SurfaceFrame: Sendable {
+    package let owner: any AnyObject & Sendable
     package let leads: @MainActor (Bool) -> Void
     package let present: @MainActor () -> Void
 }

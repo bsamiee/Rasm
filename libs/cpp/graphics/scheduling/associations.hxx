@@ -21,12 +21,16 @@ static inline NSMutableData* scheduling_storage(NSUInteger length) {
 }
 
 static inline id scheduling_associated(id owner, SEL key, id(NS_NOESCAPE ^ open)(void)) {
-    @synchronized(owner) {
-        const id found = objc_getAssociatedObject(owner, key);
-        const id value = found != nil ? found : open();
-        objc_setAssociatedObject(owner, key, value, OBJC_ASSOCIATION_RETAIN);
-        return value;
-    }
+    const auto attach = [&] {
+        @synchronized(owner) {
+            const id raced = objc_getAssociatedObject(owner, key);
+            const id value = raced != nil ? raced : open();
+            objc_setAssociatedObject(owner, key, value, OBJC_ASSOCIATION_RETAIN);
+            return value;
+        }
+    };
+    const id found = objc_getAssociatedObject(owner, key);
+    return found != nil ? found : attach();
 }
 
 CF_EXTERN_C_END

@@ -99,7 +99,7 @@ auto dearer(const scheduling_cost& kept, const scheduling_cost& candidate) -> sc
 
 Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, 0, claim_, 0.0); }
 
-auto Turn::acquire(bool committing) -> std::expected<void, Failure> {
+auto Turn::acquire(bool committing) -> std::expected<std::chrono::steady_clock::time_point, Failure> {
     const auto entered = stamp(now_());
     const auto longest = static_cast<double>(std::max(pace_.command, scheduling_pace_shared.command));
     return data::outcomes::iterate(now_(), [&](auto current) {
@@ -119,7 +119,14 @@ auto Turn::acquire(bool committing) -> std::expected<void, Failure> {
         return stopped(cancelled_) ? failure(Cause::cancelled, "the caller stopped the work")
                : remaining <= 0.0  ? failure(Cause::interrupted, std::format("the queue made no progress for {} s", pace_.timeout))
                                    : attempt();
-    }).transform([&](auto acquired) { committed_ = committing ? stamp(acquired) : committed_; });
+    });
+}
+
+auto Turn::commit() -> std::expected<void, Failure> {
+    return acquire(true).transform([this](std::chrono::steady_clock::time_point acquired) {
+        committed_ = stamp(acquired);
+        cancelled_.reset();
+    });
 }
 
 auto Turn::land(double measured) -> Taken {

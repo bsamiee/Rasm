@@ -52,12 +52,9 @@ extension imaging_tone_by_area {
         _ tone: imaging_local_tone, gains: [imaging_detail_gain], area: Float, veil: Float, density: Float, measuresAir: Bool, origin: shading_kernel_origin = .init(),
         whole: shading_kernel_origin = .init(), reading: [imaging_local_tone_role: any MTLTexture], writing: [imaging_local_tone_role: any MTLTexture]
     ) -> Pass.Plan {
-        Pass.Plan(reading: reading.mapValues { texture in .texture(texture) }, writing: writing.mapValues { texture in .texture(texture) }, library: .imaging) { request, storage, size, refusal in
-            gains.withUnsafeBufferPointer { gains in
-                let settings = unsafe Self(
-                    tone: tone, gains: gains.baseAddress, gain_count: gains.count, area: area, veil: veil, density: density, measures_air: measuresAir ? 1 : 0, origin: origin, whole: whole)
-                return withUnsafePointer(to: settings) { settings in unsafe imaging_local_tone_plan(settings, request, storage, size, refusal) }
-            }
+        unsafe Pass.Plan(imaging_local_tone_plan, sampling: reading, writing: writing) { arena in
+            unsafe Self(
+                tone: tone, gains: arena.buffer(gains), gain_count: gains.count, area: area, veil: veil, density: density, measures_air: measuresAir ? 1 : 0, origin: origin, whole: whole)
         }
     }
 }

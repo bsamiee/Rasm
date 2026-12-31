@@ -1,7 +1,8 @@
 @unsafe @preconcurrency public import ApplicationServices.HIServices
-package import Concurrency
 internal import CoreGraphics
+internal import Encoding
 public import Processes
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,11 +15,7 @@ public import Processes
 
     package init(element: AXUIElement, client: AccessibilityClient, process: ProcessInstance?, owner: ProcessInstance? = nil, messagingTimeout: Duration? = nil) {
         (self.element, self.client, self.process, self.messagingTimeout) = (element, client, process, messagingTimeout)
-        self.owner =
-            switch owner {
-            case process: nil
-            default: owner
-            }
+        self.owner = owner == process ? nil : owner
     }
 
     public var rawValue: AXUIElement { element }
@@ -35,10 +32,18 @@ public import Processes
         hasher.combine(element)
     }
 
-    package func receiver() throws(AccessibilityError) -> ProcessInstance? {
-        try owner?.requireLiving()
-        try process?.requireLiving()
+    @discardableResult package func receiver() throws(AccessibilityError) -> ProcessInstance? {
+        try owner?.requireLiving(through: client.calls)
+        try process?.requireLiving(through: client.calls)
         return process
+    }
+
+    package func handle(in client: AccessibilityClient, relativeTo parent: Element? = nil) throws(AccessibilityError) -> AXElementHandle {
+        let isPeer = parent.map { $0.client === client && process != nil && process == $0.process && owner == $0.owner } ?? true
+        try AccessibilityError.require(self.client === client && isPeer, .notOpen)
+        try client.requireOpen()
+        try receiver()
+        return AXElementHandle(element)
     }
 
     // --- [MESSAGING_TIMEOUT]
@@ -58,49 +63,59 @@ public import Processes
     public func element(
         at point: CGPoint, fallingBackToSystem: Bool = false, priority: AccessibilityClient.Priority = .medium, file: StaticString = #fileID, line: UInt = #line
     ) async throws(AccessibilityError) -> Self? {
+        let (start, timeout) = (client.currentInstant(), requestTimeout(limitedTo: nil))
+        func hit(_ application: Self) async throws(AccessibilityError) -> Self? {
+            try await application.withMessagingTimeout(timeout).access(priority: priority, startingAt: start) { [client] raw throws(AccessibilityError) in try raw.element(at: point).map(client.bind) }
+        }
+        func systemHit() async throws(AccessibilityError) -> Self? {
+            try receiver()
+            let found = try await hit(client.systemWide)
+            try receiver()
+            return found
+        }
         do throws(AccessibilityError) {
-            switch (Float(point.x), Float(point.y)) {
-            case (let x, let y) where x.isFinite && y.isFinite:
-                let (started, timeout) = (ContinuousClock.now, requestTimeout(limitedTo: nil))
-                func hit(_ target: Self) async throws(AccessibilityError) -> Self? {
-                    let worker = try client.worker(for: target.process)
-                    return try await worker.access(worker.application, owner: target.owner, priority: priority, timeout: timeout, startingAt: started) { [client] raw throws(AccessibilityError) in
-                        try raw.element(at: point).map(client.bind)
-                    }
+            try AccessibilityError.require(Float(point.x).isFinite && Float(point.y).isFinite, .invalidValue(.rect(CGRect(origin: point, size: .zero))))
+            let own = await Result { () async throws(AccessibilityError) in try await hit(Self(element: client.worker(for: process).application, client: client, process: process, owner: owner)) }
+            let isMiss =
+                switch own {
+                case .success(nil), .failure(.notOpen), .failure(.unanswered): true
+                default: false
                 }
-                let result = await Result { () async throws(AccessibilityError) in try await hit(self) }
-                switch (fallingBackToSystem && process != nil && (timeout == .zero || started.duration(to: .now) < timeout), result) {
-                case (true, .success(nil)), (true, .failure(.notOpen)), (true, .failure(.unanswered)): return try await hit(client.systemWide)
-                default: return try result.get()
-                }
-            default: throw .invalidValue(.rect(CGRect(origin: point, size: .zero)))
-            }
+            let hasTime = timeout == .zero || client.currentInstant() < start.advanced(by: timeout)
+            return try await fallingBackToSystem && process != nil && isMiss && hasTime ? systemHit() : own.get()
         } catch { throw error.located(file: file, line: line) }
     }
 
     // --- [REQUESTS]
 
     package func access<Value: Sendable>(
-        priority: AccessibilityClient.Priority = .medium, call: AccessibilityCall = .read, timeout: Duration? = nil, _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
-    ) async throws(AccessibilityError) -> Value { try await access(priority: priority, call: call, timeout: timeout, mapping: { $0 }, observing: { $0 }, operation) }
+        priority: AccessibilityClient.Priority = .medium, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil, startingAt start: ContinuousClock.Instant? = nil,
+        _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
+    ) async throws(AccessibilityError) -> Value {
+        let options = RequestOptions(
+            priority: priority, ignoresCircuit: ignoringCircuit, call: call, timeout: requestTimeout(limitedTo: timeout), start: start ?? client.currentInstant(), target: AXElementHandle(element),
+            owner: owner)
+        return try await client.worker(for: process).perform(options) { [element] () throws(AccessibilityError) in try operation(element) }
+    }
 
-    package func access<Value: Sendable, Failure: CancellableError>(
-        priority: AccessibilityClient.Priority = .medium, call: AccessibilityCall = .read, timeout: Duration? = nil, mapping: @escaping @Sendable (AccessibilityError) -> Failure,
-        observing: @escaping @Sendable (Failure) -> AccessibilityError?, _ operation: @escaping @Sendable (AXUIElement) throws(Failure) -> Value
-    ) async throws(Failure) -> Value {
-        let worker = try Result { () throws(AccessibilityError) in try client.worker(for: process) }.mapError(mapping).get()
-        return try await worker.access(element, owner: owner, priority: priority, call: call, timeout: requestTimeout(limitedTo: timeout), mapping: mapping, observing: observing, operation)
+    func reading<Value: Sendable>(
+        priority: AccessibilityClient.Priority, call: AccessibilityCall = .read, timeout: Duration?, file: StaticString, line: UInt,
+        _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
+    ) async throws(AccessibilityError) -> Value {
+        do throws(AccessibilityError) { return try await access(priority: priority, call: call, timeout: timeout, operation) } catch { throw error.located(file: file, line: line) }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ProcessInstance {
-    func requireLiving() throws(AccessibilityError) {
-        switch Result(catching: presence) {
-        case .success(.living): ()
-        case .success: throw .noSuchProcess
-        case .failure(let error): throw .system(error)
-        }
+    init(resolving pid: pid_t, through calls: HostCalls = .live) throws(AccessibilityError) {
+        self = try AccessibilityError.catching(calls.instance(pid), as: { (error: Errno) in error == .noSuchProcess ? .noSuchProcess : .system(error) })
+    }
+
+    @discardableResult func requireLiving(through calls: HostCalls = .live) throws(AccessibilityError) -> Self {
+        let presence = try AccessibilityError.catching(calls.presence(self), as: AccessibilityError.system)
+        try AccessibilityError.require(presence == .living, .noSuchProcess)
+        return self
     }
 }

@@ -1,8 +1,8 @@
 public import AppKit
 internal import Carbon.HIToolbox
 public import CoreGraphics
+public import CoreHID
 internal import IOKit.hidsystem
-public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,13 +16,21 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
     public static let byCode: [CGKeyCode: CGEventFlags] = Dictionary(
         uniqueKeysWithValues: allCases.flatMap { modifier in [modifier.key, modifier.rightKey].compactMap(\.self) }.map { key in (key.code, key.flag) })
 
-    private var row: (flag: CGEventFlags, event: SwiftUI::EventModifiers, symbol: String, left: (code: Int, device: Int32, carbon: Int), right: (code: Int, device: Int32, carbon: Int)?) {
+    private static let byUsage: [HIDUsage: CGEventFlags] = {
+        let families: [Self] = [.control, .shift, .option, .command]
+        let flags: [CGEventFlags] = families.map(\.key.flag) + families.compactMap(\.rightKey?.flag)
+        let first = HIDUsage.KeyboardOrKeypadUsage.keyboardLeftControl.rawValue
+        let sided = flags.enumerated().map { index, flag in (HIDUsage(page: HIDUsage.KeyboardOrKeypadUsage.page, usage: first + UInt16(index)), flag) }
+        return Dictionary(uniqueKeysWithValues: sided + [(HIDUsage(page: 0xFF, usage: 3), function.key.flag)])
+    }()
+
+    private var row: (flag: CGEventFlags, symbol: String, left: (code: Int, device: Int32, carbon: Int), right: (code: Int, device: Int32, carbon: Int)?) {
         switch self {
-        case .command: (.maskCommand, .command, "⌘", (kVK_Command, NX_DEVICELCMDKEYMASK, cmdKey), (kVK_RightCommand, NX_DEVICERCMDKEYMASK, cmdKey))
-        case .shift: (.maskShift, .shift, "⇧", (kVK_Shift, NX_DEVICELSHIFTKEYMASK, shiftKey), (kVK_RightShift, NX_DEVICERSHIFTKEYMASK, rightShiftKey))
-        case .option: (.maskAlternate, .option, "⌥", (kVK_Option, NX_DEVICELALTKEYMASK, optionKey), (kVK_RightOption, NX_DEVICERALTKEYMASK, rightOptionKey))
-        case .control: (.maskControl, .control, "⌃", (kVK_Control, NX_DEVICELCTLKEYMASK, controlKey), (kVK_RightControl, NX_DEVICERCTLKEYMASK, rightControlKey))
-        case .function: (.maskSecondaryFn, [], "fn", (kVK_Function, NX_SECONDARYFNMASK, kEventKeyModifierFnMask), nil)
+        case .command: (.maskCommand, "⌘", (kVK_Command, NX_DEVICELCMDKEYMASK, cmdKey), (kVK_RightCommand, NX_DEVICERCMDKEYMASK, cmdKey))
+        case .shift: (.maskShift, "⇧", (kVK_Shift, NX_DEVICELSHIFTKEYMASK, shiftKey), (kVK_RightShift, NX_DEVICERSHIFTKEYMASK, rightShiftKey))
+        case .option: (.maskAlternate, "⌥", (kVK_Option, NX_DEVICELALTKEYMASK, optionKey), (kVK_RightOption, NX_DEVICERALTKEYMASK, rightOptionKey))
+        case .control: (.maskControl, "⌃", (kVK_Control, NX_DEVICELCTLKEYMASK, controlKey), (kVK_RightControl, NX_DEVICERCTLKEYMASK, rightControlKey))
+        case .function: (.maskSecondaryFn, "fn", (kVK_Function, NX_SECONDARYFNMASK, kEventKeyModifierFnMask), nil)
         }
     }
 
@@ -34,9 +42,11 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
 
     public var rightKey: (code: CGKeyCode, flag: CGEventFlags)? { row.right.map { right in sided(right.code, right.device) } }
 
-    fileprivate var event: SwiftUI::EventModifiers { row.event }
-
     fileprivate var carbon: (written: Int, read: Int) { (row.left.carbon, row.left.carbon | (row.right?.carbon ?? 0)) }
+
+    package var sides: CGEventFlags { key.flag.union(rightKey?.flag ?? []).subtracting(flag) }
+
+    public static func flags(for usage: HIDUsage) -> CGEventFlags? { byUsage[usage.canonical] }
 
     private func sided(_ code: Int, _ device: Int32) -> (code: CGKeyCode, flag: CGEventFlags) { (CGKeyCode(code), flag.union(CGEventFlags(rawValue: UInt64(device)))) }
 }
@@ -45,30 +55,42 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
 
 extension Set<Modifier> { public var symbols: String { [.control, .option, .shift, .command, .function].filter(contains).map(\.symbol).joined() } }
 
-extension KeyedEncodingContainer {
-    public mutating func encode(_ modifiers: Set<Modifier>, forKey key: Key) throws(any Error) { try encode(Modifier.allCases.filter(modifiers.contains), forKey: key) }
-}
+extension HIDUsage { var canonical: Self { Self(page: page, usage: usage) } }
 
 extension CGEventFlags {
+    private static let families = Modifier.allCases.map { modifier in (modifier.flag, modifier.sides) } + [(.maskAlphaShift, [])]
+
     public init(_ modifiers: Set<Modifier>) { self.init(modifiers.map(\.flag)) }
 
     public init(_ flags: NSEvent.ModifierFlags) { self.init(rawValue: UInt64(flags.rawValue)) }
 
     init(carbon: Int) { self = Self(Set(Modifier.allCases.filter { modifier in carbon & modifier.carbon.read != 0 })).union(carbon & alphaLock == 0 ? [] : .maskAlphaShift) }
 
-    public var modifiers: Set<Modifier> { Set(Modifier.allCases.filter { modifier in contains(modifier.flag) }) }
+    public var modifiers: Set<Modifier> {
+        let held = normalizedModifiers
+        return Set(Modifier.allCases.filter { modifier in held.contains(modifier.flag) })
+    }
 
-    public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { !modifiers.contains { modifier in contains(modifier.flag) } }
+    public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { normalizedModifiers.isDisjoint(with: Self(modifiers)) }
 
     var carbon: UInt32 { UInt32(Modifier.allCases.reduce(contains(.maskAlphaShift) ? alphaLock : 0) { bits, modifier in contains(modifier.flag) ? bits | modifier.carbon.written : bits }) }
 
     var layoutState: UInt32 { carbon >> 8 & 0xFF }
+
+    var normalizedModifiers: Self { Self.families.reduce(self) { flags, family in flags.isDisjoint(with: family.1) ? flags : flags.union(family.0) } }
+
+    public func match(required: Self, allowing extras: Self?) -> (matched: Self, remaining: Self, requiredCount: Int)? {
+        let parts = Self.families.map { family, sides in
+            let held = isDisjoint(with: sides) ? intersection(family) : intersection(sides)
+            let asked = required.isDisjoint(with: sides) ? required.intersection(family) : required.intersection(sides)
+            let taken = asked == family ? held : asked
+            let left = held.subtracting(taken)
+            let isAllowed = extras.map { extras in extras.isDisjoint(with: sides) ? left.isEmpty || extras.contains(family) : left.isSubset(of: extras.intersection(sides)) } ?? true
+            return (asked: asked, taken: taken, left: left, fits: isAllowed && taken.isSubset(of: held) && taken.isEmpty == asked.isEmpty)
+        }
+        let count = parts.reduce(0) { count, part in count + part.asked.rawValue.nonzeroBitCount }
+        return parts.allSatisfy(\.fits) ? (Self(parts.map(\.taken)).normalizedModifiers, Self(parts.map(\.left)).normalizedModifiers, count) : nil
+    }
 }
 
 extension NSEvent.ModifierFlags { public init(_ flags: CGEventFlags) { self.init(rawValue: UInt(flags.rawValue)) } }
-
-extension SwiftUI::EventModifiers {
-    public init(_ modifiers: Set<Modifier>) { self.init(modifiers.map(\.event)) }
-
-    public var modifiers: Set<Modifier> { Set(Modifier.allCases.filter { modifier in !isDisjoint(with: modifier.event) }) }
-}

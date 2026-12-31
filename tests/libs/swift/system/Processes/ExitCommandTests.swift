@@ -1,4 +1,3 @@
-internal import Concurrency
 internal import CustomDump
 internal import Darwin
 internal import Files
@@ -17,8 +16,7 @@ internal import Testing
     init() throws { path = try TemporaryFolder.current.url.appending(component: "written").path(percentEncoded: false) }
 
     @Test func runsItsCommandWhenItsWholeProcessGroupIsKilled() async throws {
-        _ = try fileCall { unsafe FilePath(path).withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
-        let reading = OwnedFileDescriptor(try FileDescriptor.open(FilePath(path), .readWrite))
+        let written = try NamedPipe("written")
         await #expect(processExitsWith: .signal(SIGKILL)) { [path = path as String] in
             switch getpgrp() {
             case getpid(): break
@@ -29,16 +27,8 @@ internal import Testing
             pause()
             try command.cancel()
         }
-        let chunks = reading.descriptor.chunks()
-        let written = try await Task.withDeadline(in: .seconds(10)) {
-            var message = Data()
-            _ = try await chunks.first { chunk in
-                message.append(chunk)
-                return message.contains(UInt8(ascii: "\n"))
-            }
-            return message
-        }
-        expectNoDifference(try #require(written), Data("ran\n".utf8))
+        let line = try await written.line(within: .seconds(10))
+        expectNoDifference(line, "ran")
     }
 
     @Test func runsNothingOnceCancelled() async throws {
@@ -47,5 +37,19 @@ internal import Testing
         try command.cancel()
         _ = try await process.waitForExit()
         #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test func cancellationAfterTheReaderExitsReportsTheBrokenPipe() async {
+        await #expect(processExitsWith: .success) { [path = path as String] in
+            let command = try ExitCommand("/usr/bin/touch", arguments: [path])
+            let process = command.process
+            try process.signal(SIGKILL)
+            _ = try await process.waitForExit()
+            do throws(Errno) {
+                try command.cancel()
+                Issue.record("Cancellation wrote to a departed command")
+            } catch { #expect(error == .brokenPipe) }
+            #expect(!FileManager.default.fileExists(atPath: path))
+        }
     }
 }

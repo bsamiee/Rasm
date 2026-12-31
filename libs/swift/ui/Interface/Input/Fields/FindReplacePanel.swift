@@ -64,11 +64,7 @@ public struct FindQuery: Hashable, Sendable {
             expression = compiled?[case: \.success]
             let (found, complete) = expression.map { FindQuery.scan($0, in: input) } ?? ([], true)
             matches = found.map(\.range)
-            error =
-                switch complete {
-                case true: compiled?[case: \.failure]
-                case false: .slowPattern(input.pattern, limit: input.limit)
-                }
+            error = complete ? compiled?[case: \.failure] : .slowPattern(input.pattern, limit: input.limit)
             captures = Mutex(complete && input.options.contains(.regularExpression) ? found : [])
         }
 
@@ -81,7 +77,7 @@ public struct FindQuery: Hashable, Sendable {
         let active: NSRange?
     }
 
-    fileprivate struct ReplacementPlan {
+    fileprivate struct ReplacementPlan: Sendable {
         let edit: EditorSourceEdit
         let count: Int
         let lastInsertion: NSRange
@@ -121,7 +117,7 @@ public struct FindQuery: Hashable, Sendable {
 
     func presentation(in text: String, selections: [NSRange]) -> Presentation? {
         currentSearch.flatMap { search in
-            let current = options.contains(.inSelection) ? search.input == input(for: text, ranges: selections) : search.input.text.hasSameBytes(as: text)
+            let current = search.input.text.hasSameBytes(as: text) && (!options.contains(.inSelection) || search.input.ranges == input(for: text, ranges: selections).ranges)
             return current ? Presentation(matches: search.matches, active: selectedIndex.map { search.matches[$0] }) : nil
         }
     }
@@ -153,11 +149,10 @@ public struct FindQuery: Hashable, Sendable {
     fileprivate func input(for text: String, ranges: [NSRange]?) -> SearchInput {
         let source = text as NSString
         let ranges = (ranges ?? (options.contains(.inSelection) ? [] : nil)).map { ranges in
-            let isScalarBoundary: (Int) -> Bool = { offset in offset == source.length || !UTF16.isTrailSurrogate(source.character(at: offset)) }
-            return RangeSet(
+            RangeSet(
                 ranges.compactMap { range -> Range<Int>? in
                     let valid = (0..<source.length).contains(range.location) && (1...source.length - range.location).contains(range.length)
-                    return valid && isScalarBoundary(range.location) && isScalarBoundary(range.upperBound) ? range.location..<range.upperBound : nil
+                    return valid && source.isScalarBoundary(range.location) && source.isScalarBoundary(range.upperBound) ? range.location..<range.upperBound : nil
                 }
             ).ranges.map(NSRange.init)
         }
@@ -168,17 +163,16 @@ public struct FindQuery: Hashable, Sendable {
         switch currentSearch {
         case _ where input.pattern.isEmpty: return input.ranges.map { _ in Search(input) }
         case let cached? where cached.input == input: return cached
-        case let previous:
+        default:
+            let held = lastSearch.flatMap { search in search.input.pattern.hasSameBytes(as: input.pattern) && search.input.options == input.options ? search.expression : nil }
             let compiled: Result<NSRegularExpression, InterfaceError> =
-                previous?.expression.map(Result.success)
+                held.map(Result.success)
                 ?? Result { () throws(InterfaceError) in
                     let pattern = Self.expressionPattern(for: input)
-                    let flags: NSRegularExpression.Options =
-                        switch input.options.contains(.caseSensitive) {
-                        case true: [.useUnicodeWordBoundaries]
-                        case false: [.caseInsensitive, .useUnicodeWordBoundaries]
-                        }
-                    return try InterfaceError.catching(NSRegularExpression(pattern: pattern, options: flags)) { (failure: any Error) in .invalidPattern(pattern, failure as NSError) }
+                    let flags: NSRegularExpression.Options = input.options.contains(.caseSensitive) ? [] : .caseInsensitive
+                    return try InterfaceError.catching(NSRegularExpression(pattern: pattern, options: flags.union(.useUnicodeWordBoundaries))) { (failure: any Error) in
+                        .invalidPattern(pattern, failure as NSError)
+                    }
                 }
             return Search(input, compiled: compiled)
         }
@@ -208,18 +202,10 @@ public struct FindQuery: Hashable, Sendable {
     }
 
     private static func scan(_ regex: NSRegularExpression, in input: SearchInput) -> (found: [NSTextCheckingResult], isComplete: Bool) {
-        let ranges = input.ranges ?? [NSRange(0..<input.text.utf16.count)]
         let clock = ContinuousClock()
-        let deadline = clock.now + input.limit
-        let batches = Array(
-            sequence(state: ranges[...]) { pending -> (found: [NSTextCheckingResult], isComplete: Bool)? in
-                pending.first.map { range in
-                    let (found, complete) = regex.matches(in: input.text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: range, until: deadline, clock: clock)
-                    pending = complete ? pending.dropFirst() : []
-                    return (found.filter { $0.range.upperBound <= range.upperBound }, complete)
-                }
-            })
-        return (batches.flatMap(\.found), batches.last?.isComplete ?? true)
+        return regex.matches(
+            in: input.text, options: [.withTransparentBounds, .withoutAnchoringBounds], ranges: input.ranges ?? [NSRange(0..<input.text.utf16.count)], until: clock.now.advanced(by: input.limit),
+            clock: clock)
     }
 
     fileprivate mutating func publish(_ search: Search?, advancing plan: ReplacementPlan? = nil) {
@@ -236,6 +222,8 @@ public struct FindQuery: Hashable, Sendable {
         case nil: selectedIndex = keepSelection ? selectedIndex : nil
         }
     }
+
+    @concurrent fileprivate func planned(for input: SearchInput, replacing scope: Replacement) async -> ReplacementPlan? { plan(for: input, replacing: scope) }
 
     fileprivate func plan(for input: SearchInput, replacing scope: Replacement) -> ReplacementPlan? {
         switch currentSearch {
@@ -287,6 +275,14 @@ public struct FindReplacePanel: View {
         }
     }
 
+    private struct Request {
+        let id = UUID()
+        let query: FindQuery
+        let input: FindQuery.SearchInput
+        let version: EditorDocumentVersion?
+        let scope: FindQuery.Replacement
+    }
+
     private struct AnnouncementKey: Equatable {
         let pattern: String
         let matchCount: Int?
@@ -302,9 +298,14 @@ public struct FindReplacePanel: View {
     @Environment(\.findReplacePanelMetrics) private var metrics
     @Environment(\.locale) private var locale
     @State private var isReplaceExpanded = true
+    @State private var request: Request?
+    @State private var written: (text: String, plan: FindQuery.ReplacementPlan)?
     @FocusState private var isFindFocused: Bool
-    @FocusState private var focusedOption: FindOption?
     @FocusState private var isDismissFocused: Bool
+
+    private init(query: Binding<FindQuery>, document: Document, onDismiss: @escaping @MainActor () -> Void) { (_query, self.document, self.onDismiss) = (query, document, onDismiss) }
+
+    private var isComposing: Bool { document.session?.document.hasActiveInput ?? NSTextInputContext.isComposing }
 
     private var searchInput: FindQuery.SearchInput {
         let ranges = query.options.contains(.inSelection) ? document.session?.selectedRanges : nil
@@ -313,9 +314,8 @@ public struct FindReplacePanel: View {
 
     public var body: some View {
         let input = searchInput
-        let version = document.session?.document.version
         let result = query.currentSearch.flatMap { $0.input == input ? $0 : nil }
-        let ready = document.session?.document.hasActiveInput != true && result?.error == nil
+        let ready = request == nil && document.session?.document.hasActiveInput != true && result?.error == nil
         let canReplace = ready && result != nil && query.activeIndex != nil
         let canReplaceAll = ready && result?.matches.isEmpty == false
         let (summary, announcement) = summary(for: result)
@@ -327,8 +327,8 @@ public struct FindReplacePanel: View {
                 DisclosureGroup(isExpanded: $isReplaceExpanded) {
                     HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
                         TextField(LocalizedStringResource.replace, text: $query.replacement).textFieldStyle(.framed)
-                        Button(LocalizedStringResource.replace) { replace(.active, matching: input, version: version) }.disabled(!canReplace)
-                        Button(LocalizedStringResource.replaceAll) { replace(.all, matching: input, version: version) }.disabled(!canReplaceAll)
+                        Button(LocalizedStringResource.replace) { request = Request(query: query, input: input, version: document.session?.document.version, scope: .active) }.disabled(!canReplace)
+                        Button(LocalizedStringResource.replaceAll) { request = Request(query: query, input: input, version: document.session?.document.version, scope: .all) }.disabled(!canReplaceAll)
                     }
                 } label: {
                     row
@@ -338,34 +338,45 @@ public struct FindReplacePanel: View {
         }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).environment(\.fieldChrome, .inset).onExitCommand(perform: onDismiss).task(id: input) {
             [snapshot = query] in
             let result = await snapshot.search(input)
-            switch (searchInput == input, Task.isCancelled) {
-            case (true, false): query.publish(result)
-            case (false, _), (_, true): ()
+            let publish: (() -> Void)? =
+                Task.isCancelled || searchInput != input
+                ? nil
+                : {
+                    query.publish(result, advancing: written.flatMap { edit in edit.text.hasSameBytes(as: input.text) ? edit.plan : nil })
+                    written = nil
+                }
+            publish?()
+        }.task(id: request?.id) {
+            let held = request
+            let plan = await held?.query.planned(for: held?.input ?? input, replacing: held?.scope ?? .active)
+            let isCurrent = !Task.isCancelled && request?.id == held?.id
+            (isCurrent ? held : nil).map { held in
+                request = nil
+                plan.map { plan in write(plan, for: held) }
             }
-        }.onChange(of: announcementKey) { _, _ in
-            switch announcement {
-            case let message? where !query.pattern.isEmpty: AccessibilityNotification.Announcement(message).post()
-            default: break
-            }
-        }.motionAnimation(.snappy, value: isReplaceExpanded)
+        }.onDisappear { request = nil }.onChange(of: announcementKey) { (query.pattern.isEmpty ? nil : announcement).map { message in AccessibilityNotification.Announcement(message).post() } }
+            .motionAnimation(.snappy, value: isReplaceExpanded)
     }
 
-    private func replace(_ scope: FindQuery.Replacement, matching input: FindQuery.SearchInput, version: EditorDocumentVersion?) {
-        let plan = searchInput == input ? query.plan(for: input, replacing: scope) : nil
-        switch (plan, document, version) {
-        case (let plan?, .editable(let text), _):
-            text.wrappedValue = plan.edit.applying(to: input.text)
-            query.publish(query.resolve(searchInput), advancing: plan)
-        case (let plan?, .session(let session), let version?):
-            let action = scope == .all ? String(localized: LocalizedStringResource.replaceAll) : String(localized: LocalizedStringResource.replace)
-            switch session.replace(plan.edit, at: version, selectionStart: input.ranges == nil ? .after : .before, actionName: action) {
-            case let text?:
-                let updated = query.input(for: text, ranges: input.ranges.map { _ in session.selectedRanges })
-                query.publish(query.resolve(updated), advancing: plan)
-            case nil: ()
+    private func write(_ plan: FindQuery.ReplacementPlan, for request: Request) {
+        let isCurrent = !isComposing && searchInput == request.input && query.activeIndex == request.query.activeIndex && query.replacement.hasSameBytes(as: request.query.replacement)
+        let proposal = plan.edit.applying(to: request.input.text)
+        let accepted: String? =
+            switch (isCurrent && !plan.edit.isEmpty ? document : nil, request.version) {
+            case (.editable(let text)?, _):
+                {
+                    text.wrappedValue = proposal
+                    return text.wrappedValue
+                }()
+            case (.session(let session)?, let version?):
+                session.replace(
+                    plan.edit, at: version, selectionStart: request.input.ranges == nil ? .after : .before,
+                    actionName: (request.scope == .all ? LocalizedStringResource.replaceAll : .replace).resolved(in: locale))
+            case (.readOnly?, _), (.session?, nil), (nil, _): nil
             }
-        case (nil, _, _), (.some, .readOnly, _), (.some, .session, nil): ()
-        }
+        written = accepted.flatMap { text in text.hasSameBytes(as: proposal) ? (text, plan) : nil }
+        let advance: (() -> Void)? = isCurrent && plan.edit.isEmpty ? { query.publish(query.currentSearch, advancing: plan) } : nil
+        advance?()
     }
 
     private func step(by offset: Int) {
@@ -403,10 +414,7 @@ public struct FindReplacePanel: View {
             optionToggle(.wholeWord, LocalizedStringResource.wholeWord, systemImage: "character.textbox")
             optionToggle(.regularExpression, LocalizedStringResource.regularExpression, systemImage: "asterisk")
             optionToggle(.wrapAround, LocalizedStringResource.wrapAround, systemImage: "repeat")
-            switch document {
-            case .session: optionToggle(.inSelection, LocalizedStringResource.findInSelection, systemImage: "selection.pin.in.out")
-            case .readOnly, .editable: EmptyView()
-            }
+            document.session.map { _ in optionToggle(.inSelection, LocalizedStringResource.findInSelection, systemImage: "selection.pin.in.out") }
             Group {
                 Button(LocalizedStringResource.previousMatch, systemImage: "chevron.up") { step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift]).help(Text(.previousMatch))
                 Button(LocalizedStringResource.nextMatch, systemImage: "chevron.down") { step(by: 1) }.keyboardShortcut("g").help(Text(.nextMatch))
@@ -417,15 +425,9 @@ public struct FindReplacePanel: View {
     }
 
     private func optionToggle(_ option: FindOption, _ title: LocalizedStringResource, systemImage: String) -> some View {
-        let isOn = query.options.contains(option)
-        return Button {
-            query.options.formSymmetricDifference([option])
-        } label: {
-            Label(title, systemImage: systemImage).font(theme.typography.caption).foregroundStyle(theme.colors[isOn ? .accent : .secondary]).frame(
-                width: metrics.optionButtonSize, height: metrics.optionButtonSize
-            ).background(isOn ? theme.colors[.selected].swiftUIColor : .clear, in: theme.surfaceShape(.control))
-        }.buttonStyle(.plain).focused($focusedOption, equals: option).focusEffectDisabled().focusVisibleRing(isFocused: focusedOption == option).accessibilityAddTraits(isOn ? .isSelected : []).help(
-            Text(title))
+        Toggle(isOn: $query.options[contains: option]) {
+            Label(title, systemImage: systemImage).font(theme.typography.caption).frame(width: metrics.optionButtonSize, height: metrics.optionButtonSize)
+        }.toggleStyle(.control(.icon)).help(Text(title))
     }
 }
 
@@ -443,13 +445,8 @@ extension NSPasteboard.Name {
     @MainActor fileprivate var searchString: String? { NSPasteboard(name: self).string(forType: .string) }
 
     @MainActor func share(_ searchString: String) {
-        let board = NSPasteboard(name: self)
-        switch searchString.isEmpty || searchString == self.searchString {
-        case true: ()
-        case false:
-            board.clearContents()
-            board.setString(searchString, forType: .string)
-        }
+        let isNew = !searchString.isEmpty && self.searchString?.hasSameBytes(as: searchString) != true
+        _ = (isNew ? NSPasteboard(name: self) : nil)?.replaceText(searchString)
     }
 }
 

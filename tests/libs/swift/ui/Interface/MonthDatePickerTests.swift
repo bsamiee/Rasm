@@ -21,8 +21,8 @@ private func zoned(_ system: Calendar.Identifier = .gregorian, in zone: String =
     return calendar
 }
 
-private func date(_ month: Int, _ day: Int, hour: Int = 0, minute: Int = 0, in zone: String = "GMT") throws -> Date {
-    try #require(zoned(in: zone).date(from: DateComponents(year: 2025, month: month, day: day, hour: hour, minute: minute)))
+private func date(_ month: Int, _ day: Int, year: Int = 2025, hour: Int = 0, minute: Int = 0, in zone: String = "GMT") throws -> Date {
+    try #require(zoned(in: zone).date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -73,6 +73,39 @@ struct MonthDatePickerTests {
         let bounds = try date(1, 3, hour: 15)...date(1, 20, hour: 9)
         let begun = try (date(1, 5)...date(1, 6)).choosing(date(1, 3), after: nil, in: bounds)
         expectNoDifference(try begun.choosing(date(1, 20), after: begun, in: bounds), try bounds.lowerBound...date(1, 20))
+    }
+
+    @Test func weekDaysPreserveSantiagoSpringForwardAndApiaSkippedFriday() throws {
+        let santiago = try zoned(in: "America/Santiago", firstWeekday: 1)
+        let sept7 = try date(9, 7, year: 2025, hour: 1, in: "America/Santiago")
+        let santiagoWeek = santiago.days(inWeekContaining: sept7)
+        let sept7Start = try #require(santiagoWeek.first)
+        let sept8Start = try #require(santiagoWeek.dropFirst().first)
+        expectNoDifference(santiago.dateComponents([.year, .month, .day, .hour], from: sept7Start), DateComponents(year: 2025, month: 9, day: 7, hour: 1))
+        expectNoDifference(santiago.dateComponents([.year, .month, .day, .hour], from: sept8Start), DateComponents(year: 2025, month: 9, day: 8, hour: 0))
+        expectNoDifference(sept8Start.timeIntervalSince(sept7Start), 23 * 3_600)
+
+        let apia = try zoned(in: "Pacific/Apia", firstWeekday: 1)
+        let dec25 = try date(12, 25, year: 2011, in: "Pacific/Apia")
+        let apiaWeek = apia.days(inWeekContaining: dec25)
+        expectNoDifference(apiaWeek.map { apia.component(.day, from: $0) }, [25, 26, 27, 28, 29, 31])
+        expectNoDifference(apiaWeek.map { apia.component(.weekday, from: $0) }, [1, 2, 3, 4, 5, 7])
+    }
+
+    @Test(arguments: [(23, nil), (24, 31)] as [(Int, Int?)]) func aWeekOnStaysPutWhereItsDayNeverCame(day: Int, landing: Int?) throws {
+        let zone = "Pacific/Apia"
+        let moved = try RovingDelta.down.day(from: date(12, day, year: 2011, in: zone), in: zoned(in: zone, firstWeekday: 1))
+        expectNoDifference(moved, try landing.map { day in try date(12, day, year: 2011, in: zone) })
+    }
+
+    @Test func aCalendarKeepsItsOwnWeekInAnotherLanguage() throws {
+        var environment = EnvironmentValues()
+        environment.calendar = try zoned()
+        environment.calendar.minimumDaysInFirstWeek = 4
+        (environment.locale, environment.timeZone) = (Locale(identifier: "en_US"), .gmt)
+        let shown = environment.displayedCalendar
+        expectNoDifference(shown.component(.yearForWeekOfYear, from: try date(1, 1, year: 2021)), 2020)
+        expectNoDifference(shown.locale?.identifier, "en_US")
     }
 }
 

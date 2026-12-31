@@ -1,7 +1,7 @@
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/pixel_format.h"
 #include "sorting.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

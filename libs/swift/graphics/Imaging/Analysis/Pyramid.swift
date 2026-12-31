@@ -1,3 +1,4 @@
+internal import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -12,10 +13,8 @@ public struct MipPyramid: Sendable {
     public init(_ texture: any MTLTexture, slice: Int = 0) throws(RenderingError) {
         self.texture = texture
         levels = try (0..<texture.mipmapLevelCount).map { level throws(RenderingError) in
-            switch texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: slice..<(slice + 1)) {
-            case let view?: return view
-            case nil: throw .unavailable(.texture(width: max(1, texture.width >> level), height: max(1, texture.height >> level)))
-            }
+            let view = texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: slice..<(slice + 1))
+            return try RenderingError.require(view, or: .unavailable(.texture(width: max(1, texture.width >> level), height: max(1, texture.height >> level))))
         }
     }
 
@@ -42,9 +41,9 @@ public struct MipPyramid: Sendable {
         restraint: Float = 0
     ) throws(RenderingError) -> [Pass] {
         let writing = try imaging_pyramid_role.level.numbering(levels, limit: Int(imaging_pyramid_level_slots))
-        let holdsHalves = levels.contains { [.r16Float, .rg16Float, .rgba16Float].contains($0?.pixelFormat) }
+        let holdsHalves = levels.contains { level in level?.pixelFormat.layout.component == .half }
         let record = imaging_pyramid(reduction: reduction, reading: reading, restraint: restraint, ceiling: holdsHalves ? Float(Float16.greatestFiniteMagnitude) : 0, region: region)
-        return [.plan(Pass.Plan(unsafe imaging_pyramid_plan, record, size: SIMD2(source.width, source.height), sampling: [.picture: source], writing: writing))]
+        return [.plan(Pass.Plan(unsafe imaging_pyramid_plan, record, size: source.extent, sampling: [.picture: source], writing: writing))]
     }
 
     private static func descriptor(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int) -> MTLTextureDescriptor {

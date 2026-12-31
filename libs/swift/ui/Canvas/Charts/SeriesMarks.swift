@@ -1,6 +1,8 @@
 internal import Algorithms
 public import Charts
 public import Color
+internal import ColorUI
+internal import Concurrency
 internal import Effects
 public import Foundation
 public import Interface
@@ -14,7 +16,7 @@ internal import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SeriesPlotStyle: Sendable {
+public enum SeriesPlotStyle: Equatable, Sendable {
     public enum Interpolation: Hashable, Sendable {
         case linear, monotone, stepStart, stepCenter, stepEnd
         case cardinal(tension: CGFloat = 0)
@@ -27,22 +29,28 @@ public enum SeriesPlotStyle: Sendable {
         case spaced(by: CGFloat = 7)
     }
 
+    case points
     case bars(axis: Axis = .vertical, stacking: MarkStackingMethod? = nil)
     case line(interpolation: Interpolation = .linear, area: Bool = false, minimumPointSpacing: CGFloat? = nil, points: Points = .isolated, showsExtrema: Bool = false)
 
-    var lineOptions: (area: Bool, spacing: CGFloat?)? {
+    var lineOptions: (interpolation: Interpolation, area: Bool, spacing: CGFloat?)? {
         switch self {
-        case .bars: nil
-        case .line(_, let area, let spacing, _, _): (area, spacing)
+        case .bars, .points: nil
+        case .line(let interpolation, let area, let spacing, _, _): (interpolation, area, spacing)
         }
     }
 
-    var isLine: Bool { lineOptions != nil }
-
-    var isVertical: Bool {
+    var positionAxis: Axis {
         switch self {
-        case .bars(let axis, _): axis == .horizontal
-        case .line: false
+        case .bars(.horizontal, _): .vertical
+        case .bars(.vertical, _), .line, .points: .horizontal
+        }
+    }
+
+    var usesNativeStack: Bool {
+        switch self {
+        case .bars(_, .center?), .bars(_, .normalized?): true
+        default: false
         }
     }
 }
@@ -52,6 +60,13 @@ public enum SeriesPlotStyle: Sendable {
         case at(Position)
         case after(Position)
         case value(Double)
+
+        var isLevel: Bool {
+            switch self {
+            case .value: true
+            case .at, .after: false
+            }
+        }
     }
 
     @Init(label: "_") public let anchor: Anchor
@@ -59,285 +74,357 @@ public enum SeriesPlotStyle: Sendable {
     @Init(default: nil) public var label: LocalizedStringResource?
 }
 
-@MemberwiseInit(.internal) public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
-    @Init(.internal, label: "_") private let data: ChartData<Position>
-    @Init(.internal) private let titles: (position: Text, value: Text, series: Text)
-    @Init(.internal) private let style: SeriesPlotStyle
-    @Init(.internal) private let guides: [ChartGuide<Position>]
-    @Init(.internal) private let visible: ClosedRange<Double>?
-    @Init(.internal) private let columns: Int
-    @Init(.internal) private let plotSize: CGSize
-    @Init(.internal) private let differentiatesWithoutColor: Bool
-    @Init(.internal) private let chartStyle: ChartStyle
-    @Init(.internal) private let theme: Theme
+public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+    enum Part { case drawn, printed, captions }
+
+    struct Mark: Equatable, Sendable {
+        let observation: ChartData<Position>.Observation
+        let name: String
+        let across: ClosedRange<Double>
+        let along: ClosedRange<Double>
+        var isDecoration = false
+
+        var start: Double { across.lowerBound }
+        var end: Double { across.upperBound }
+        var center: Double { across.midpoint }
+        var startDate: Date { Date(timeIntervalSinceReferenceDate: start) }
+        var endDate: Date { Date(timeIntervalSinceReferenceDate: end) }
+        var centerDate: Date { Date(timeIntervalSinceReferenceDate: center) }
+        var low: Double { along.lowerBound }
+        var high: Double { along.upperBound }
+        var middle: Double { along.midpoint }
+
+        subscript(label text: SeriesText<Position>) -> String { LocalizedStringResource("\(text.heading(observation.position)); \(name)", bundle: .module).resolved(in: text.locale) }
+
+        subscript(reading text: SeriesText<Position>) -> String {
+            LocalizedStringResource("\(text.values.title.resolved(in: text.locale)): \(text.value(observation.value))", bundle: .module).resolved(in: text.locale)
+        }
+    }
+
+    struct Slice: Equatable, Sendable {
+        let lines: [Mark]
+        let bridges: [Mark]
+        let points: [Mark]
+        let bars: [Mark]
+        let span: ClosedRange<Double>?
+        let segments: [Position.PrimitivePlottable: [Mark]]
+
+        init(_ data: ChartData<Position>, style: SeriesPlotStyle, visible: ClosedRange<Double>?, columns: Int, size: CGSize, filling: CGFloat) {
+            func marked(_ rows: [ChartData<Position>.Observation], hiding isHidden: (ChartData<Position>.Observation) -> Bool = { _ in false }) -> [Mark] {
+                rows.map { row in data.mark(row, isDecoration: isHidden(row) || visible?.contains(row.offset) == false) }
+            }
+            switch style {
+            case .points: (lines, bridges, points, bars, span) = ([], [], marked(data.samples(in: visible)), [], nil)
+            case .bars(_, let stacking):
+                let all = data.bars(inBands: data.isBanded(on: style.positionAxis), stacking: stacking, filling: Double(filling))
+                (lines, bridges, points, bars) = ([], [], [], all.filter { bar in visible?.overlaps(bar.across) != false })
+                span = all.flatMap { bar in [bar.low, bar.high] }.extent
+            case .line(let interpolation, _, _, let shown, let extrema):
+                let marks = data.lineMarks(in: visible, columns: columns, neighbors: interpolation == .linear ? 1 : 2, marksExtremes: extrema)
+                let decorates =
+                    switch shown {
+                    case .all: true
+                    case .spaced(let minimum): marks.spacing(over: visible, across: size.width).map { spacing in spacing >= minimum } ?? true
+                    case .isolated: false
+                    }
+                let along = Set(marks.lines.lazy.map(\.source))
+                let dots = ((decorates ? marks.lines : []) + marks.points).uniqued(on: \.source)
+                (lines, bridges, bars, span) = (marked(marks.lines), marked(marks.bridges) { _ in true }, [], nil)
+                points = marked(dots) { row in along.contains(row.source) }
+            }
+            segments = Dictionary(grouping: bars, by: \.observation.position)
+        }
+    }
+
+    private struct Track<X: Plottable> {
+        let place: KeyPath<Mark, X>
+        let start: KeyPath<Mark, X>
+        let end: KeyPath<Mark, X>
+        let plotted: (Double) -> X
+    }
+
+    private let data: ChartData<Position>
+    private let text: SeriesText<Position>
+    private let titles: (position: Text, value: Text, series: Text)
+    private let style: SeriesPlotStyle
+    private let guides: [ChartGuide<Position>]
+    private let chartStyle: ChartStyle
+    private let theme: Theme
+    private let symbols: [Int: ChartSeriesStyle.Symbol]
+    private let strokes: [StrokeStyle]
+    let rows: Slice
 
     public init(
         _ data: ChartData<Position>, positions: LocalizedStringResource, values: LocalizedStringResource, series: LocalizedStringResource? = nil, style: SeriesPlotStyle = .line(),
         guides: [ChartGuide<Position>] = [], visible: ClosedRange<Position.PrimitivePlottable>? = nil, columns: Int? = nil, plotSize: CGSize = .zero, differentiatesWithoutColor: Bool = false,
         chartStyle: ChartStyle = ChartStyle(), theme: Theme = .default
     ) {
-        let ends = visible.map { visible in [visible.lowerBound, visible.upperBound].compactMap(data.offset(of:)) }?.minAndMax()
-        let series = series ?? LocalizedStringResource("Series", bundle: .module)
+        let text = SeriesText(
+            positions: ChartDimension<Position>(positions), values: ChartDimension<Double>(values), domain: data.positions, locale: .current, calendar: .current, supplied: data.supplied)
+        let limits = visible.flatMap { range in [range.lowerBound, range.upperBound].compactMap { end in data.offset(of: end, on: style.positionAxis) }.extent }
+        let budget = columns ?? chartStyle.columns(for: data.series.count, across: plotSize.width)
         self.init(
-            data, titles: (Text(positions), Text(values), Text(series)), style: style, guides: guides, visible: ends.map { ends in ends.min...ends.max },
-            columns: columns ?? chartStyle.columns(for: data.series.count, across: plotSize.width), plotSize: plotSize, differentiatesWithoutColor: differentiatesWithoutColor, chartStyle: chartStyle,
-            theme: theme)
+            data, text: text, series: series ?? LocalizedStringResource("Series", bundle: .module), style: style, guides: guides,
+            rows: Slice(data, style: style, visible: limits, columns: budget, size: plotSize, filling: chartStyle.barFillRatio), differentiatesWithoutColor: differentiatesWithoutColor,
+            chartStyle: chartStyle, theme: theme)
     }
 
-    // --- [ROWS]
-
-    private var isBanded: Bool { style.isVertical || ChartData<Position>.isCategorical }
-    private var symbols: [Int: ChartSeriesStyle.Symbol] { data.symbols(differentiatesWithoutColor: differentiatesWithoutColor) }
-    private var guideStroke: StrokeStyle { StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern?.visible ?? [theme.spacing.xxs, theme.spacing.xxs]) }
-
-    private var strokes: [(series: ChartData<Position>.Series, stroke: StrokeStyle)] {
+    init(
+        _ data: ChartData<Position>, text: SeriesText<Position>, series: LocalizedStringResource, style: SeriesPlotStyle, guides: [ChartGuide<Position>], rows: Slice, differentiatesWithoutColor: Bool,
+        chartStyle: ChartStyle, theme: Theme
+    ) {
+        (self.data, self.text, self.style, self.guides, self.rows, self.chartStyle, self.theme) = (data, text, style, guides, rows, chartStyle, theme)
+        titles = (Text(text.positions.title), Text(text.values.title), Text(series))
+        symbols = data.symbols(differentiatesWithoutColor: differentiatesWithoutColor)
         let cues = differentiatesWithoutColor && !chartStyle.seriesDashPatterns.isEmpty ? chartStyle.seriesDashPatterns : [[]]
-        return zip(data.series, cues.cycled()).map { held, cue in (series: held, stroke: StrokeStyle(lineWidth: held.style.lineWidth ?? chartStyle.lineWidth, dash: (held.style.dash ?? cue).visible)) }
+        strokes = zip(data.series, cues.cycled()).map { held, cue in StrokeStyle(lineWidth: held.style.lineWidth ?? chartStyle.lineWidth, dash: (held.style.dash ?? cue).visible) }
     }
 
-    var bars: [ChartData<Position>.Bar] {
-        switch style {
-        case .bars(_, let stacking): data.bars(inBands: isBanded, stacking: stacking, filling: Double(chartStyle.barFillRatio))
-        case .line: []
+    // --- [CONTENT]
+
+    private var isUpright: Bool { style.positionAxis == .horizontal }
+    private var isBanded: Bool { data.isBanded(on: style.positionAxis) }
+    private var share: CGFloat { min(1, max(0, chartStyle.barFillRatio)) }
+    private var symbolSize: CGSize { CGSize(width: chartStyle.symbolSize, height: chartStyle.symbolSize) }
+    private var guideStroke: StrokeStyle { StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern?.visible ?? [theme.spacing.xxs, theme.spacing.xxs]) }
+    private var value: PlottableProjection<Mark, Double> { .value(titles.value, \.observation.value) }
+    private var series: PlottableProjection<Mark, Int> { .value(titles.series, \.observation.series) }
+
+    public var body: some ChartContent { content(.drawn) }
+
+    @ChartContentBuilder func content(_ part: Part) -> some ChartContent {
+        if isBanded {
+            content(part, on: Track(place: \.observation.position, start: \.observation.position, end: \.observation.position) { place in data.supplied[Int(place)] })
+        } else if ChartData<Position>.isDated {
+            content(part, on: Track(place: \.centerDate, start: \.startDate, end: \.endDate) { place in Date(timeIntervalSinceReferenceDate: place) })
+        } else {
+            content(part, on: Track(place: \.center, start: \.start, end: \.end) { place in place })
         }
     }
 
-    private var lineMarks: ChartData<Position>.LineMarks {
-        switch style {
-        case .bars: return ChartData<Position>.LineMarks(lines: [], bridges: [], points: [])
-        case .line(let interpolation, _, _, let points, let showsExtrema):
-            let marks = data.lineMarks(in: visible, columns: columns, neighbors: interpolation == .linear ? 1 : 2, marksExtremes: showsExtrema)
-            return marksEverySample(points, in: marks) ? ChartData<Position>.LineMarks(lines: marks.lines, bridges: marks.bridges, points: marks.lines + marks.points) : marks
+    @ChartContentBuilder private func content<X: Plottable>(_ part: Part, on track: Track<X>) -> some ChartContent {
+        switch (part, style) {
+        case (.captions, _): dots([rows.lines.first, rows.bars.first, rows.points.first].compactMap(\.self), at: value, on: track).foregroundStyle(by: series).opacity(0).accessibilityHidden(true)
+        case (_, .bars(_, let stacking?)) where style.usesNativeStack: nativeBars(stacking, on: track)
+        case (_, .bars(_, let stacking)): bars(grouped: stacking == nil, on: track)
+        case (_, .line(let interpolation, let area, _, _, _)):
+            lines(interpolation: interpolation.method, area: area, on: track)
+            points(on: track)
+        case (_, .points): points(on: track)
+        }
+        ForEach(guides.enumerated(), id: \.offset) { _, guide in rule(for: guide, in: part, on: track) }
+    }
+
+    private func labeled(_ marks: some VectorizedChartContent<Mark>) -> some VectorizedChartContent<Mark> {
+        marks.foregroundStyle(by: series).accessibilityLabel(\.[label: text]).accessibilityValue(\.[reading: text]).accessibilityHidden(\.isDecoration)
+    }
+
+    private func dots<X: Plottable>(_ marks: [Mark], at level: PlottableProjection<Mark, Double>, on track: Track<X>) -> some VectorizedChartContent<Mark> {
+        let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
+        return isUpright ? PointPlot(marks, x: place, y: level) : PointPlot(marks, x: level, y: place)
+    }
+
+    private func points<X: Plottable>(on track: Track<X>) -> some ChartContent {
+        let points = Dictionary(grouping: rows.points, by: \.observation.series)
+        return ForEach(data.series, id: \.id) { held in labeled(dots(points[held.id] ?? [], at: value, on: track)).symbol(symbols[held.id]?.shape ?? .circle).symbolSize(symbolSize) }
+    }
+
+    @ChartContentBuilder private func lines<X: Plottable>(interpolation: InterpolationMethod, area: Bool, on track: Track<X>) -> some ChartContent {
+        let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
+        let run: PlottableProjection<Mark, Int> = .value(Text("Run", bundle: .module), \.observation.run)
+        let lines = Dictionary(grouping: rows.lines, by: \.observation.series)
+        AreaPlot(area ? rows.lines : [], x: place, y: value, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation).opacity(chartStyle.areaFillOpacity)
+            .accessibilityHidden(true)
+        LinePlot(rows.bridges, x: place, y: value, series: run).interpolationMethod(.linear).foregroundStyle(theme.colors.secondary).lineStyle(guideStroke).accessibilityHidden(true)
+        ForEach(data.series.enumerated(), id: \.element.id) { index, held in
+            labeled(LinePlot(lines[held.id] ?? [], x: place, y: value, series: run)).lineStyle(strokes[index]).interpolationMethod(interpolation)
         }
     }
 
-    private func marksEverySample(_ points: SeriesPlotStyle.Points, in marks: ChartData<Position>.LineMarks) -> Bool {
-        switch points {
-        case .isolated: false
-        case .all: true
-        case .spaced(let minimum): marks.spacing(over: visible, across: plotSize.width).map { spacing in spacing >= minimum } ?? true
+    // --- [BARS]
+
+    @ChartContentBuilder private func bars<X: Plottable>(grouped: Bool, on track: Track<X>) -> some ChartContent {
+        let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
+        let low: PlottableProjection<Mark, Double> = .value(titles.value, \.low)
+        let high: PlottableProjection<Mark, Double> = .value(titles.value, \.high)
+        let width: CGFloat = !grouped || data.names.count > 1 ? share : 1
+        let bands = isUpright ? BarPlot(rows.bars, x: place, yStart: low, yEnd: high, width: .ratio(width)) : BarPlot(rows.bars, xStart: low, xEnd: high, y: place, height: .ratio(width))
+        if !isBanded {
+            labeled(RectanglePlot(rows.bars, xStart: .value(titles.position, track.start), xEnd: .value(titles.position, track.end), yStart: low, yEnd: high)).cornerRadius(0)
+        } else if grouped {
+            labeled(bands).position(by: series, axis: style.positionAxis, span: .ratio(share)).cornerRadius(0)
+        } else {
+            labeled(bands).cornerRadius(0)
+        }
+        let marked = Dictionary(grouping: rows.bars, by: \.observation.series)
+        ForEach(data.series, id: \.id) { held in symbols[held.id].map { symbol in cue(symbol, on: marked[held.id] ?? [], grouped: grouped, on: track) } }
+    }
+
+    @ChartContentBuilder private func cue<X: Plottable>(_ symbol: ChartSeriesStyle.Symbol, on bars: [Mark], grouped: Bool, on track: Track<X>) -> some ChartContent {
+        let marks = dots(bars, at: .value(titles.value, \.middle), on: track)
+        if grouped, isBanded {
+            marks.position(by: series, axis: style.positionAxis, span: .ratio(share)).foregroundStyle(theme.colors.canvas).symbol(symbol.shape).symbolSize(symbolSize).accessibilityHidden(true)
+        } else {
+            marks.foregroundStyle(theme.colors.canvas).symbol(symbol.shape).symbolSize(symbolSize).accessibilityHidden(true)
         }
     }
 
-    // --- [PAPER]
-
-    private var x: PlottableProjection<ChartData<Position>.Observation, Position.PrimitivePlottable> { .value(titles.position, \.position) }
-    private var y: PlottableProjection<ChartData<Position>.Observation, Double> { .value(titles.value, \.value) }
-    private var series: PlottableProjection<ChartData<Position>.Observation, Int> { .value(titles.series, \.series) }
-    private var run: PlottableProjection<ChartData<Position>.Observation, Int> { .value(Text("Run", bundle: .module), \.run) }
-
-    public var body: some ChartContent { content(isSpoken: false) }
-
-    var spoken: some ChartContent { content(isSpoken: true) }
-
-    @ChartContentBuilder private func content(isSpoken: Bool) -> some ChartContent {
-        switch style {
-        case .bars(_, let stacking):
-            let bars = bars
-            plot(bars, stacking: stacking, isSpoken: isSpoken)
-            ForEach(data.series, id: \.id) { held in symbols[held.id].map { symbol in cue(symbol, on: bars.filter { bar in bar.observation.series == held.id }) } }
-        case .line(let interpolation, let area, _, _, _):
-            let marks = lineMarks
-            lines(marks, interpolation: interpolation.method, area: area)
-            dots(marks.points)
-        }
-        ForEach(guides.enumerated(), id: \.offset) { _, guide in rule(for: guide, isDrawn: true) }
-    }
-
-    @ChartContentBuilder var captions: some ChartContent {
-        let first = data.series.compactMap(\.observations.first)
-        let anchors = style.isVertical ? PointPlot(first, x: y, y: x) : PointPlot(first, x: x, y: y)
-        anchors.foregroundStyle(by: series).opacity(0).accessibilityHidden(true)
-        ForEach(guides.enumerated(), id: \.offset) { _, guide in rule(for: guide, isDrawn: false) }
-    }
-
-    @ChartContentBuilder private func plot(_ bars: [ChartData<Position>.Bar], stacking: MarkStackingMethod?, isSpoken: Bool) -> some ChartContent {
-        let share = chartStyle.barFillRatio
-        let low: PlottableProjection<ChartData<Position>.Bar, Double> = .value(titles.value, \.low)
-        let high: PlottableProjection<ChartData<Position>.Bar, Double> = .value(titles.value, \.high)
-        let held: PlottableProjection<ChartData<Position>.Bar, Int> = .value(titles.series, \.observation.series)
-        switch (isBanded || isSpoken, stacking, ChartData<Position>.isDated) {
-        case (true, nil, _):
-            banded(filling: data.names.count > 1 ? share : 1, stacking: .unstacked).position(by: series, axis: style.isVertical ? .vertical : .horizontal, span: .ratio(share)).foregroundStyle(
-                by: series
-            ).cornerRadius(0)
-        case (true, let stacking?, _): banded(filling: share, stacking: stacking).foregroundStyle(by: series).cornerRadius(0)
-        case (false, _, true):
-            RectanglePlot(bars, xStart: .value(titles.position, \.startDate), xEnd: .value(titles.position, \.endDate), yStart: low, yEnd: high).foregroundStyle(by: held).cornerRadius(0)
-        case (false, _, false): RectanglePlot(bars, xStart: .value(titles.position, \.start), xEnd: .value(titles.position, \.end), yStart: low, yEnd: high).foregroundStyle(by: held).cornerRadius(0)
-        }
-    }
-
-    private func banded(filling share: CGFloat, stacking: MarkStackingMethod) -> some VectorizedChartContent<ChartData<Position>.Observation> {
-        style.isVertical ? BarPlot(data.observations, x: y, y: x, height: .ratio(share), stacking: stacking) : BarPlot(data.observations, x: x, y: y, width: .ratio(share), stacking: stacking)
-    }
-
-    @ChartContentBuilder private func cue(_ symbol: ChartSeriesStyle.Symbol, on bars: [ChartData<Position>.Bar]) -> some ChartContent {
-        let (span, size): (MarkDimension, CGSize) = (.ratio(chartStyle.barFillRatio), CGSize(width: chartStyle.symbolSize, height: chartStyle.symbolSize))
-        let middle: PlottableProjection<ChartData<Position>.Bar, Double> = .value(titles.value, \.middle)
-        let band: PlottableProjection<ChartData<Position>.Bar, Position.PrimitivePlottable> = .value(titles.position, \.observation.position)
-        let slot: PlottableProjection<ChartData<Position>.Bar, Int> = .value(titles.series, \.slot)
-        let canvas = theme.colors.canvas
-        switch (style.isVertical, isBanded) {
-        case (true, _): PointPlot(bars, x: middle, y: band).position(by: slot, axis: .vertical, span: span).foregroundStyle(canvas).symbol(symbol.shape).symbolSize(size).accessibilityHidden(true)
-        case (false, true):
-            PointPlot(bars, x: band, y: middle).position(by: slot, axis: .horizontal, span: span).foregroundStyle(canvas).symbol(symbol.shape).symbolSize(size).accessibilityHidden(true)
-        case (false, false):
-            switch ChartData<Position>.isDated {
-            case true: PointPlot(bars, x: .value(titles.position, \.centerDate), y: middle).foregroundStyle(canvas).symbol(symbol.shape).symbolSize(size).accessibilityHidden(true)
-            case false: PointPlot(bars, x: .value(titles.position, \.center), y: middle).foregroundStyle(canvas).symbol(symbol.shape).symbolSize(size).accessibilityHidden(true)
+    @ChartContentBuilder private func nativeBars<X: Plottable>(_ stacking: MarkStackingMethod, on track: Track<X>) -> some ChartContent {
+        if symbols.isEmpty {
+            let place: PlottableProjection<Mark, X> = .value(titles.position, track.place)
+            let bars = isUpright ? BarPlot(rows.bars, x: place, y: value, width: .ratio(share), stacking: stacking) : BarPlot(rows.bars, x: value, y: place, height: .ratio(share), stacking: stacking)
+            labeled(bars).cornerRadius(0)
+        } else {
+            ForEach(rows.bars, id: \.observation.source) { bar in
+                nativeBar(bar, stacking: stacking, on: track).foregroundStyle(by: .value(titles.series, bar.observation.series)).cornerRadius(0).accessibilityLabel(Text(verbatim: bar[label: text]))
+                    .accessibilityValue(Text(verbatim: bar[reading: text])).accessibilityHidden(bar.isDecoration).annotation(position: .overlay) {
+                        symbols[bar.observation.series].map { symbol in symbol.shape.fill(theme.colors.canvas).frame(width: symbolSize.width, height: symbolSize.height).accessibilityHidden(true) }
+                    }
             }
         }
     }
 
-    @ChartContentBuilder private func lines(_ marks: ChartData<Position>.LineMarks, interpolation: InterpolationMethod, area: Bool) -> some ChartContent {
-        let samples = Dictionary(grouping: marks.lines, by: \.series)
-        AreaPlot(area ? marks.lines : [], x: x, y: y, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation).opacity(chartStyle.areaFillOpacity)
-            .accessibilityHidden(true)
-        LinePlot(marks.bridges, x: x, y: y, series: run).interpolationMethod(.linear).foregroundStyle(theme.colors.secondary).lineStyle(guideStroke).accessibilityHidden(true)
-        ForEach(strokes, id: \.series.id) { held, stroke in LinePlot(samples[held.id] ?? [], x: x, y: y, series: run).foregroundStyle(by: series).lineStyle(stroke).interpolationMethod(interpolation) }
-    }
-
-    private func dots(_ points: [ChartData<Position>.Observation]) -> some ChartContent {
-        let points = Dictionary(grouping: points, by: \.series)
-        let (symbols, size) = (symbols, CGSize(width: chartStyle.symbolSize, height: chartStyle.symbolSize))
-        return ForEach(data.series, id: \.id) { held in
-            PointPlot(points[held.id] ?? [], x: x, y: y).foregroundStyle(by: series).symbol(symbols[held.id]?.shape ?? .circle).symbolSize(size).accessibilityHidden(true)
-        }
+    private func nativeBar<X: Plottable>(_ bar: Mark, stacking: MarkStackingMethod, on track: Track<X>) -> BarMark {
+        let place = PlottableValue.value(titles.position, bar[keyPath: track.place])
+        let level = PlottableValue.value(titles.value, bar.observation.value)
+        return isUpright ? BarMark(x: place, y: level, width: .ratio(share), stacking: stacking) : BarMark(x: level, y: place, height: .ratio(share), stacking: stacking)
     }
 
     // --- [GUIDES]
 
-    private var categoryLength: CGFloat {
-        let scrolled = style.lineOptions?.spacing.flatMap { data.scrollWidth(spacing: $0, limit: chartStyle.maximumScrollWidth) }
-        return (style.isVertical ? plotSize.height : max(plotSize.width, scrolled ?? 0)) / CGFloat(max(1, data.positions.count))
-    }
-
-    private func rule(for guide: ChartGuide<Position>, isDrawn: Bool) -> some ChartContent {
-        let shift: CGFloat =
-            switch (guide.anchor, ChartData<Position>.isCategorical) {
-            case (.after, true): categoryLength / 2
-            case (.after, false), (.at, _), (.value, _): 0
+    @ChartContentBuilder private func rule<X: Plottable>(for guide: ChartGuide<Position>, in part: Part, on track: Track<X>) -> some ChartContent {
+        let ink = part == .captions ? AnyShapeStyle(SwiftUI.Color.clear) : AnyShapeStyle(theme.colors[guide.tone])
+        let caption = (part == .printed ? nil : guide.label).map { label in Text(label).font(theme.typography.caption2).foregroundStyle(theme.colors[guide.tone]) }
+        switch guide.anchor {
+        case .after(let key) where isBanded:
+            let band = data.supplied.contains(key.primitivePlottable) ? PlottableValue.value(titles.position, key.primitivePlottable) : nil
+            band.map { band in
+                (isUpright ? RectangleMark(x: band, width: .ratio(1)) : RectangleMark(y: band, height: .ratio(1))).foregroundStyle(.clear).annotation(
+                    position: .overlay, alignment: isUpright ? .trailing : .bottom, spacing: 0
+                ) { context in
+                    let end = CGPoint(x: isUpright ? 0 : context.targetSize.width, y: isUpright ? context.targetSize.height : 0)
+                    Path { path in path.addLines([.zero, end]) }.stroke(ink, style: guideStroke).frame(width: end.x, height: end.y).overlay(alignment: .topLeading) { caption?.fixedSize() }
+                }.accessibilityHidden(true)
             }
-        let mark: RuleMark? =
-            switch guide.anchor {
-            case .at(let position): rule(at: position.primitivePlottable)
-            case .after(let position): data.boundary(after: position.primitivePlottable).map { position in rule(at: position) }
-            case .value(let value): style.isVertical ? RuleMark(x: .value(titles.value, value)) : RuleMark(y: .value(titles.value, value))
-            }
-        let ink = isDrawn ? AnyShapeStyle(theme.colors[guide.tone]) : AnyShapeStyle(.clear)
-        return mark.map { mark in
-            mark.foregroundStyle(ink).lineStyle(guideStroke).offset(x: style.isVertical ? 0 : shift, y: style.isVertical ? shift : 0).annotation(position: .top, alignment: .leading) {
-                guide.label.map { label in Text(label).font(theme.typography.caption2).foregroundStyle(theme.colors[guide.tone]) }
-            }.accessibilityHidden(guide.label == nil)
+        default:
+            line(at: guide.anchor, on: track).map { line in line.foregroundStyle(ink).lineStyle(guideStroke).annotation(position: .top, alignment: .leading) { caption }.accessibilityHidden(true) }
         }
     }
 
-    private func rule(at position: Position.PrimitivePlottable) -> RuleMark { style.isVertical ? RuleMark(y: .value(titles.position, position)) : RuleMark(x: .value(titles.position, position)) }
+    private func line<X: Plottable>(at anchor: ChartGuide<Position>.Anchor, on track: Track<X>) -> RuleMark? {
+        data.place(of: anchor, on: style.positionAxis).map { place, isLevel in
+            switch (isUpright, isLevel) {
+            case (true, true): RuleMark(y: .value(titles.value, place))
+            case (true, false): RuleMark(x: .value(titles.position, track.plotted(place)))
+            case (false, true): RuleMark(x: .value(titles.value, place))
+            case (false, false): RuleMark(y: .value(titles.position, track.plotted(place)))
+            }
+        }
+    }
 }
 
-// --- [SCREEN]
+// --- [LAYERS]
 
 extension SeriesMarks {
-    func layers(on frame: ChartFrame, over size: CGSize) throws(RenderingError) -> [any ChartLayer] {
-        let device = try Renderer.shared.device
-        let drawn: [any ChartLayer] =
-            switch style {
-            case .bars: try barLayers(on: device)
-            case .line(let interpolation, let area, _, _, _):
-                try lineLayers(
-                    interpolation, area: area, scale: SIMD2(Double(size.width) / (frame.across.highest - frame.across.lowest), Double(size.height) / (frame.up.highest - frame.up.lowest)), on: device)
+    struct Trace: Equatable, Sendable {
+        let stroke: StrokeStyle
+        let ink: EffectColor
+        var places: [SIMD2<Double>] = []
+
+        fileprivate func line(through places: [SIMD2<Double>]? = nil, on device: any MTLDevice) throws(RenderingError) -> SeriesLayer.Line {
+            let places = places ?? self.places
+            let end = vector_end(cap: vector_cap(stroke.lineCap))
+            let style = VectorStrokeStyle(
+                start: end, end: end, join: vector_join(stroke.lineJoin), miterLimit: Float(stroke.miterLimit), dashes: stroke.dash.map { length in Float(length) }, dashPhase: Float(stroke.dashPhase))
+            try RenderingError.checkCancellation()
+            return SeriesLayer.Line(try ChartColumn(places.map(\.y), on: device), across: try ChartColumn(places.map(\.x), on: device), width: Float(stroke.lineWidth), style: style, color: ink)
+        }
+    }
+
+    struct Drawing: Equatable, Sendable {
+        let frame: ChartFrame
+        let scale: SIMD2<Double>
+        let rows: Slice
+        let style: SeriesPlotStyle
+        let settings: ChartStyle
+        let symbols: [Int: ChartSeriesStyle.Symbol]
+        let pens: [Trace]
+        let bridge: Trace
+        let rules: [Trace]
+        let canvas: EffectColor
+
+        @concurrent func prepared() async throws(RenderingError) -> (device: any MTLDevice, layers: [any ChartLayer]) {
+            let device = try Renderer.shared.device
+            let (interpolation, isLevel, inks) = (style.lineOptions?.interpolation ?? .linear, style.positionAxis == .vertical, pens.map(\.ink))
+            func path(through marks: [Mark], _ interpolation: SeriesPlotStyle.Interpolation = .linear) -> [SIMD2<Double>] {
+                let runs = marks.chunked(on: \.observation.run).map { _, run in
+                    interpolation.vertices(through: run.map { mark in SIMD2(mark.observation.offset, mark.observation.value) }, scale: scale)
+                }
+                return Array(runs.joined(separator: [SIMD2(repeating: .nan)]))
             }
-        let ruled = guides.compactMap { guide in ends(of: guide, on: frame).map { ends in (tone: guide.tone, ends: ends) } }
-        let rules = try ruled.map { rule throws(RenderingError) in try line(through: [rule.ends], stroke: guideStroke, color: .stated(theme.colors[rule.tone].swiftUIColor), on: device) }
-        return drawn + [SeriesLayer(rules)]
-    }
-
-    private var colors: [EffectColor] { theme.chartColors(for: data.names.keys.elements, overrides: data.statedColors).map { color in .stated(color.swiftUIColor) } }
-
-    private func barLayers(on device: any MTLDevice) throws(RenderingError) -> [any ChartLayer] {
-        let bars = bars
-        func column(_ value: (ChartData<Position>.Bar) -> Double) throws(RenderingError) -> ChartColumn { try ChartColumn(bars.map(value), on: device) }
-        let (start, end) = (try column { bar in bar.across.lowerBound }, try column { bar in bar.across.upperBound })
-        let (low, high) = (try column(\.low), try column(\.high))
-        let color = try channel(of: bars.map(\.observation.series), on: device)
-        let rows = style.isVertical ? ChartRows(across: low, up: start, acrossEnd: high, upEnd: end, color: color) : ChartRows(across: start, up: low, acrossEnd: end, upEnd: high, color: color)
-        let marked = symbols.isEmpty ? [] : bars
-        let places = marked.map { bar in SIMD2((bar.across.lowerBound + bar.across.upperBound) / 2, bar.middle) }
-        let cues = try dots(
-            at: style.isVertical ? places.map { place in SIMD2(place.y, place.x) } : places, of: marked.map(\.observation.series), color: .color(.stated(theme.colors.canvas.swiftUIColor)), on: device)
-        return [BarLayer(rows)] + cues
-    }
-
-    private func lineLayers(_ interpolation: SeriesPlotStyle.Interpolation, area: Bool, scale: SIMD2<Double>, on device: any MTLDevice) throws(RenderingError) -> [any ChartLayer] {
-        let (marks, names) = (lineMarks, data.names.keys)
-        let (samples, bridges) = (Dictionary(grouping: marks.lines, by: \.series), Dictionary(grouping: marks.bridges, by: \.series))
-        func curves(_ rows: [ChartData<Position>.Observation], _ interpolation: SeriesPlotStyle.Interpolation) -> [[SIMD2<Double>]] {
-            let isFalling = rows.first.flatMap { first in rows.last.map { last in last.offset < first.offset } } ?? false
-            return (isFalling ? Array(rows.reversed()) : rows).chunked(on: \.run).map { _, run in interpolation.curve(through: run.map { row in SIMD2(row.offset, row.value) }, scale: scale) }
+            func column(_ marks: [Mark], _ value: (Mark) -> Double) throws(RenderingError) -> ChartColumn {
+                try RenderingError.checkCancellation()
+                return try ChartColumn(marks.map(value), on: device)
+            }
+            func placed(_ marks: [Mark], _ place: (Mark) -> Double, _ level: (Mark) -> Double) throws(RenderingError) -> (across: ChartColumn, up: ChartColumn) {
+                let (place, level) = (try column(marks, place), try column(marks, level))
+                return isLevel ? (level, place) : (place, level)
+            }
+            func colored(_ marks: [Mark]) throws(RenderingError) -> ChartChannel { .colors(try column(marks) { mark in Double(mark.observation.source.series) }, of: inks) }
+            func bars() throws(RenderingError) -> BarLayer {
+                let (low, high) = (try placed(rows.bars, \.start, \.low), try placed(rows.bars, \.end, \.high))
+                return BarLayer(ChartRows(across: low.across, up: low.up, acrossEnd: high.across, upEnd: high.up, color: try colored(rows.bars)))
+            }
+            func dots(_ marks: [Mark]) throws(RenderingError) -> MarkLayer {
+                let cues = ChartSeriesStyle.Symbol.allCases
+                let (place, kinds) = (try placed(marks, \.center, \.middle), try column(marks) { mark in Double(cues.firstIndex(of: symbols[mark.observation.series] ?? .circle) ?? 0) })
+                let color = try rows.bars.isEmpty ? colored(marks) : .color(canvas)
+                return MarkLayer(
+                    ChartRows(across: place.across, up: place.up, shape: kinds, radius: .number(Double(settings.symbolSize) / 2), color: color),
+                    shapes: cues.map { cue in
+                        switch cue {
+                        case .circle: .disk
+                        case .square: .square
+                        case .diamond: .diamond
+                        case .triangle: .triangle
+                        case .pentagon: .polygon(5)
+                        case .plus: .plus
+                        case .cross: .cross
+                        case .asterisk: .polygon(6, inset: 0.7)
+                        }
+                    })
+            }
+            let series = Dictionary(grouping: rows.lines, by: \.observation.source.series).sorted { one, other in one.key < other.key }
+            let lines = try series.map { index, marks throws(RenderingError) in try pens[index].line(through: path(through: marks, interpolation), on: device) }
+            let bridges = try rows.bridges.isEmpty ? [] : [bridge.line(through: path(through: rows.bridges), on: device)]
+            let bands = (style.lineOptions?.area == true ? series : []).enumerated().map { offset, line in
+                SeriesLayer.Band(upper: offset, colors: ColorScale(0...1, colors: [inks[line.key].opacity(settings.areaFillOpacity)]))
+            }
+            let marks = rows.bars.isEmpty ? rows.points : rows.bars.filter { bar in symbols[bar.observation.series] != nil }
+            let measured: [any ChartLayer] = try (rows.bars.isEmpty ? [] : [bars()]) + (marks.isEmpty ? [] : [dots(marks)])
+            let ruled = try rules.map { rule throws(RenderingError) in try rule.line(on: device) }
+            return (device, [SeriesLayer(bridges), SeriesLayer(lines, bands: bands)] + measured + [SeriesLayer(ruled)])
         }
-        let parting = try data.series.compactMap { held in bridges[held.id] }.map { rows throws(RenderingError) in
-            try line(through: curves(rows, .linear), stroke: guideStroke, color: .stated(theme.colors.secondary.swiftUIColor), on: device)
-        }
-        let shown = zip(names, colors).compactMap { id, color in samples[id].map { rows in (id: id, rows: rows, color: color) } }
-        let pens = Dictionary(uniqueKeysWithValues: strokes.map { held, stroke in (held.id, stroke) })
-        let lines = try shown.map { held throws(RenderingError) in
-            try line(through: curves(held.rows, interpolation), stroke: pens[held.id] ?? StrokeStyle(lineWidth: chartStyle.lineWidth), color: held.color, on: device)
-        }
-        let bands = area ? shown.enumerated().map { index, held in SeriesLayer.Band(upper: index, colors: ColorScale(0...1, colors: [held.color.opacity(chartStyle.areaFillOpacity)])) } : []
-        let points = marks.points
-        let ink: ChartChannel = try points.isEmpty ? .number(0) : channel(of: points.map(\.series), on: device)
-        let dots = try dots(at: points.map { row in SIMD2(row.offset, row.value) }, of: points.map(\.series), color: ink, on: device)
-        return [SeriesLayer(parting), SeriesLayer(lines, bands: bands)] + dots
     }
 
-    private func channel(of series: [Int], on device: any MTLDevice) throws(RenderingError) -> ChartChannel {
-        let names = data.names.keys
-        return .colors(try ChartColumn(series.map { id in Double(names.firstIndex(of: id) ?? 0) }, on: device), of: colors)
-    }
-
-    private func dots(at places: [SIMD2<Double>], of series: [Int], color: ChartChannel, on device: any MTLDevice) throws(RenderingError) -> [any ChartLayer] {
-        let symbols = symbols
-        let kinds = series.map { id in Double(ChartSeriesStyle.Symbol.allCases.firstIndex(of: symbols[id] ?? .circle) ?? 0) }
-        func rows() throws(RenderingError) -> ChartRows {
-            ChartRows(
-                across: try ChartColumn(places.map(\.x), on: device), up: try ChartColumn(places.map(\.y), on: device), shape: try ChartColumn(kinds, on: device),
-                radius: .number(Double(chartStyle.symbolSize) / 2), color: color)
+    func drawing(on plot: ChartFrame, over size: CGSize, widenedBy margin: CGFloat, in environment: EnvironmentValues) -> Drawing {
+        let frame = plot.widened(by: margin, around: size)
+        func light(_ color: AdaptiveColor) -> EffectColor {
+            let sample = PerceptualColor(resolved: color.swiftUIColor.resolvedHDR(in: environment))
+            return .light(sample.linearRGBA(.sRGB), headroom: sample.headroom.map { peak in Float(peak) })
         }
-        return places.isEmpty ? [] : [MarkLayer(try rows(), shapes: [.disk, .square, .diamond, .triangle, .polygon(5), .plus, .cross, .polygon(6, inset: 0.7)])]
-    }
-
-    private func line(through runs: [[SIMD2<Double>]], stroke: StrokeStyle, color: EffectColor, on device: any MTLDevice) throws(RenderingError) -> SeriesLayer.Line {
-        let parted = runs.adjacentPairs().flatMap { former, next -> [SIMD2<Double>] in
-            switch (former.last, next.first) {
-            case (let end?, let start?): [SIMD2<Double>((end.x + start.x) / 2, .nan)] + next
-            default: next
+        let inks = environment.resolvedPalette.chartColors(for: data.series.map(\.id), overrides: data.statedColors).map(light)
+        let rules = guides.compactMap { guide in
+            data.place(of: guide.anchor, on: style.positionAxis).map { place, isLevel in
+                let ends: [SIMD2<Double>] =
+                    isLevel == isUpright ? [SIMD2(frame.across.lowest, place), SIMD2(frame.across.highest, place)] : [SIMD2(place, frame.up.lowest), SIMD2(place, frame.up.highest)]
+                return Trace(stroke: guideStroke, ink: light(theme.colors[guide.tone]), places: ends)
             }
         }
-        let points = (runs.first ?? []) + parted
-        let dashes = (stroke.dash.count.isMultiple(of: 2) ? stroke.dash : stroke.dash + stroke.dash).map { length in Float(length) }
-        return SeriesLayer.Line(
-            try ChartColumn(points.map(\.y), on: device), across: try ChartColumn(points.map(\.x), on: device), width: Float(stroke.lineWidth),
-            style: VectorStrokeStyle(start: .butt, end: .butt, join: .miter, miterLimit: Float(stroke.miterLimit), dashes: dashes), color: color)
-    }
-
-    private func ends(of guide: ChartGuide<Position>, on frame: ChartFrame) -> [SIMD2<Double>]? {
-        func crossing(_ place: Double, isUpright: Bool) -> [SIMD2<Double>] {
-            isUpright ? [SIMD2(place, frame.up.lowest), SIMD2(place, frame.up.highest)] : [SIMD2(frame.across.lowest, place), SIMD2(frame.across.highest, place)]
-        }
-        let place: Double? =
-            switch guide.anchor {
-            case .value(let value): value.isFinite ? value : nil
-            case .at(let position): data.place(of: position.primitivePlottable, inBands: isBanded)
-            case .after(let position) where isBanded: data.place(of: position.primitivePlottable, inBands: true).map { place in place + 0.5 }
-            case .after(let position): data.boundary(after: position.primitivePlottable).flatMap(data.offset(of:))
-            }
-        let isValue =
-            switch guide.anchor {
-            case .value: true
-            case .at, .after: false
-            }
-        return place.map { place in crossing(place, isUpright: isValue == style.isVertical) }
+        let scale = SIMD2<Double>(size.width, size.height) / SIMD2<Double>(plot.across.highest - plot.across.lowest, plot.up.highest - plot.up.lowest)
+        return Drawing(
+            frame: frame, scale: scale, rows: rows, style: style, settings: chartStyle, symbols: symbols, pens: zip(strokes, inks).map { stroke, ink in Trace(stroke: stroke, ink: ink) },
+            bridge: Trace(stroke: guideStroke, ink: light(theme.colors.secondary)), rules: rules, canvas: light(theme.colors.canvas))
     }
 }
 
@@ -356,88 +443,63 @@ extension SeriesPlotStyle.Interpolation {
         }
     }
 
-    fileprivate func curve(through points: [SIMD2<Double>], scale: SIMD2<Double>) -> [SIMD2<Double>] {
+    fileprivate func vertices(through points: [SIMD2<Double>], scale: SIMD2<Double>) -> [SIMD2<Double>] {
         func stepped(_ share: Double) -> [SIMD2<Double>] {
-            Array(points.prefix(1))
-                + points.adjacentPairs().flatMap { from, to in
+            points.prefix(1)
+                + points.adjacentPairs().flatMap { from, to -> [SIMD2<Double>] in
                     let middle = from.x + share * (to.x - from.x)
                     return [SIMD2(middle, from.y), SIMD2(middle, to.y), to]
                 }
         }
-        switch self {
-        case .linear: return points
-        case .stepStart: return stepped(0)
-        case .stepCenter: return stepped(0.5)
-        case .stepEnd: return stepped(1)
-        case .monotone, .cardinal, .catmullRom:
-            let handles = points.indices.map { index in handles(at: index, of: points, scale: scale) }
-            let drawn = points.indices.dropLast().flatMap { index -> [SIMD2<Double>] in
-                let (start, end) = (points[index], points[index + 1])
-                let (one, other) = (start + handles[index].after, end - handles[index + 1].before)
-                let parts = Int(min(max(((end.x - start.x) * scale.x / 2).rounded(.up), 1), 64))
-                return (1...parts).map { part in
-                    let share = Double(part) / Double(parts)
-                    let rest = 1 - share
-                    let weights = SIMD4(rest * rest * rest, 3 * rest * rest * share, 3 * rest * share * share, share * share * share)
-                    return weights.x * start + weights.y * one + (weights.z * other + weights.w * end)
+        func curved() -> [SIMD2<Double>] {
+            let steps = points.adjacentPairs().map { from, to in to - from }
+            let handles = handles(between: steps, scale: scale)
+            return points.prefix(1)
+                + steps.indices.flatMap { index -> [SIMD2<Double>] in
+                    let (start, end, way) = (points[index], points[index + 1], steps[index] * scale)
+                    let (one, other) = (start + handles[index].after, end - handles[index + 1].before)
+                    let length: Double = (way * way).sum().squareRoot()
+                    let parts = Int(min(max((length / 2).rounded(.up), 1), 64))
+                    return (1...parts).map { part -> SIMD2<Double> in
+                        let share = Double(part) / Double(parts)
+                        let rest = 1 - share
+                        let weights = SIMD4(rest * rest * rest, 3 * rest * rest * share, 3 * rest * share * share, share * share * share)
+                        return weights.x * start + weights.y * one + (weights.z * other + weights.w * end)
+                    }
                 }
+        }
+        return switch self {
+        case .linear: points
+        case .stepStart: stepped(0)
+        case .stepCenter: stepped(0.5)
+        case .stepEnd: stepped(1)
+        case .monotone, .cardinal, .catmullRom: curved()
+        }
+    }
+
+    private func handles(between steps: [SIMD2<Double>], scale: SIMD2<Double>) -> [(before: SIMD2<Double>, after: SIMD2<Double>)] {
+        func span(_ way: SIMD2<Double>, alpha: CGFloat) -> Double { pow((way * scale * way * scale).sum(), Double(alpha) / 2) }
+        func rise(_ step: SIMD2<Double>) -> Double { step.x == 0 ? 0 : step.y / step.x }
+        func end(_ step: SIMD2<Double>?, beside handle: SIMD2<Double>?) -> SIMD2<Double> {
+            let sloped = step.map { step in handle.map { handle in SIMD2(handle.x, (step.y - handle.y) / 2) } ?? step / 3 }
+            return self == .monotone ? sloped ?? .zero : .zero
+        }
+        let inner = steps.adjacentPairs().map { behind, ahead -> (before: SIMD2<Double>, after: SIMD2<Double>) in
+            switch self {
+            case .cardinal(let tension):
+                let reach: SIMD2<Double> = (1 - Double(tension)) / 6 * (behind + ahead)
+                return (reach, reach)
+            case .catmullRom(let alpha):
+                let (former, next) = (span(behind, alpha: alpha), span(ahead, alpha: alpha))
+                let turn: SIMD2<Double> = (former * former) * ahead + (next * next) * behind
+                return former > 0 && next > 0 ? (turn / (3 * next * (former + next)), turn / (3 * former * (former + next))) : (.zero, .zero)
+            case .linear, .stepStart, .stepCenter, .stepEnd, .monotone:
+                let (former, next) = (rise(behind), rise(ahead))
+                let mean: Double = (former * ahead.x + next * behind.x) / (behind.x + ahead.x)
+                let slope: Double = former * next <= 0 ? 0 : copysign(2 * min(abs(former), abs(next), abs(mean) / 2), former)
+                return (behind.x / 3 * SIMD2(1, slope), ahead.x / 3 * SIMD2(1, slope))
             }
-            return (Array(points.prefix(1)) + drawn).reductions { former, next in SIMD2(max(former.x, next.x), next.y) }
         }
-    }
-
-    private func handles(at index: Int, of points: [SIMD2<Double>], scale: SIMD2<Double>) -> (before: SIMD2<Double>, after: SIMD2<Double>) {
-        let (from, to) = (points[index] - points[max(index - 1, 0)], points[min(index + 1, points.count - 1)] - points[index])
-        let isInner = index > 0 && index < points.count - 1
-        switch self {
-        case .cardinal(let tension) where isInner:
-            let share = (1 - Double(tension)) / 6
-            let reach: SIMD2<Double> = share * (from + to)
-            return (reach, reach)
-        case .catmullRom(let alpha) where isInner:
-            func span(_ way: SIMD2<Double>) -> Double { pow((way * scale * way * scale).sum(), Double(alpha) / 2) }
-            let (behind, ahead) = (span(from), span(to))
-            let turn: SIMD2<Double> = (behind * behind) * to + (ahead * ahead) * from
-            return behind > 0 && ahead > 0 ? (turn / (3 * ahead * (behind + ahead)), turn / (3 * behind * (behind + ahead))) : (.zero, .zero)
-        case .monotone:
-            let slope = Self.slope(at: index, of: points)
-            return (from.x / 3 * SIMD2(1, slope), to.x / 3 * SIMD2(1, slope))
-        case .linear, .stepStart, .stepCenter, .stepEnd, .cardinal, .catmullRom: return (.zero, .zero)
-        }
-    }
-
-    private static func slope(at index: Int, of points: [SIMD2<Double>]) -> Double {
-        func rise(from first: Int) -> Double {
-            let way = points[first + 1] - points[first]
-            return way.x == 0 ? 0 : way.y / way.x
-        }
-        switch (index, points.count) {
-        case (_, ...1): return 0
-        case (_, 2): return rise(from: 0)
-        case (0, _): return (3 * rise(from: 0) - slope(at: 1, of: points)) / 2
-        case (points.count - 1, _): return (3 * rise(from: index - 1) - slope(at: index - 1, of: points)) / 2
-        default:
-            let (before, after) = (rise(from: index - 1), rise(from: index))
-            let (behind, ahead) = (points[index].x - points[index - 1].x, points[index + 1].x - points[index].x)
-            let mean = behind + ahead == 0 ? 0 : (before * ahead + after * behind) / (behind + ahead)
-            return before * after <= 0 ? 0 : (before < 0 ? -2 : 2) * min(abs(before), abs(after), abs(mean) / 2)
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ChartStyle {
-    func columns(for series: Int, across pixels: CGFloat?) -> Int {
-        let drawn = pixels.flatMap { pixels in Int(exactly: pixels.rounded(.up)) }.flatMap { count in count > 0 ? count : nil }
-        return max(1, maximumVisibleMarks.map { marks in marks / (4 * max(1, series)) } ?? drawn ?? defaultMarkBudget / 4)
-    }
-}
-
-extension ChartData {
-    func boundary(after position: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
-        let next = positions.firstIndex(of: position).flatMap { index in positions[index...].dropFirst().first }
-        let middle = next.flatMap(offset(of:)).flatMap { next in offset(of: position).flatMap { offset in self.position(at: (offset + next) / 2) } }
-        return Self.isCategorical ? position : middle
+        return [(.zero, end(steps.first, beside: inner.first?.before))] + inner + [(end(steps.last, beside: inner.last?.after), .zero)]
     }
 }

@@ -1,19 +1,29 @@
-"""What a bake of an object reads of each UDIM tile, and the size a tile lies at on it."""
+"""What a bake of an object reads of each UDIM tile, the size a tile lies at on it, and what an export leaves where a tile stops it."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import bpy
 import numpy
 import pytest
 
+from rasm.addons.operators.operator import Call
+from rasm.addons.settings.attachments import Attachment
+from rasm.blender_host.addons import Registered
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.positions import UnwrappedObject
 from rasm.materials.baking.surfaces import BakeSettings, install_maps
+from rasm.materials.designs.baking import export_material_textures, SetChoices
+from rasm.materials.designs.definitions import shared_definitions
+from rasm.materials.designs.live import LIVE
+from rasm.materials.designs.materials import MaterialDesign
+from rasm.records.faults import Reason
 from rasm.records.progress import run_steps
-from rasm.testing.outcomes import settled
+from rasm.testing.outcomes import refused, settled
+from rasm.textures.errors import TextureReason
 from rasm.textures.materials.listing import packaged_listing
 from rasm.textures.materials.maps import MaterialFile, MaterialMaps
+from rasm.textures.materials.profiles import TextureProfile
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -61,3 +71,26 @@ def test_a_tile_lies_at_its_real_size(scene: bpy.types.Scene, row: Row, tmp_path
         bake = settled(ObjectBake.of(bpy.context, receiver, settings=BakeSettings(texels=16)))
         maps = settled(run_steps(bake.maps(channels=("specular_roughness",))))
         numpy.testing.assert_allclose(maps["specular_roughness"], numpy.tile(roughness, (2, 2, 1)), atol=5e-3)
+
+
+def test_an_export_stopped_at_a_tile_names_the_files_it_left(registered: Registered, scene: bpy.types.Scene, row: Row, tmp_path: Path) -> None:
+    """Tell first what kept the document of the second tile from its place, then each file written before it, with nothing of the third."""
+    sets, folder = Attachment(key="texture_sets", form=SetChoices, owner=bpy.types.Scene), tmp_path / "sets"
+    addon = registered((shared_definitions(packaged_listing), LIVE, sets))
+    form, materials, layer = settled(sets.read(addon, scene)), tuple(map(bpy.data.materials.new, ("Plaster", "Brick", "Slate"))), bpy.context.view_layer
+    assert layer is not None
+    layer.objects.active = row("Wall", materials)
+    settled(MaterialDesign.of(materials[0])).columns = 16
+    form.profile, form.use_object = "unreal", True
+    blocked = folder / "Wall.1002.mtlx"
+    blocked.mkdir(parents=True)
+
+    steps = export_material_textures.run(Call(addon=addon, context=bpy.context, properties=form, paths=(folder,)))
+    assert isinstance(steps, Generator)
+    stopped, *left = refused(run_steps(steps), TextureReason.PUBLISHED)
+
+    first, second = ([f"Wall.{tile}_{file.suffix}.png" for file in TextureProfile.named()["unreal"].files] for tile in (1001, 1002))
+    written = [*first, "Wall.1001.mtlx", *second]
+    assert (stopped.reason, stopped.subject) == (Reason.UNWRITABLE, str(blocked))
+    assert [(fault.reason, fault.subject) for fault in left] == [(TextureReason.PUBLISHED, str(folder / name)) for name in written]
+    assert {path.name for path in folder.iterdir()} == {blocked.name, *written}

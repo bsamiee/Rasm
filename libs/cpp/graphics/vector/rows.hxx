@@ -77,11 +77,12 @@ inline auto restarting_sums(scheduling::Plan& plan, scheduling::Resource steps, 
     const auto blocks = scheduling::grouped(plan, capacity, chain_length_block, count);
     const auto groups = scheduling::grouped(plan, capacity, chain_length_block * std::uint32_t{scheduling_group_threads}, count);
     const auto carried = [&] {
-        const auto totals = plan.run(groups.over({.function = "vector_length_totals"}), scheduling::counts(blocks.most), scheduling::counting({.resources = {steps}}, capacity, count));
+        const auto totals =
+            plan.run(groups.over({.function = "vector_length_totals", .cut = scheduling_axis_flags_x}), scheduling::counts(blocks.most), scheduling::counting({.resources = {steps}}, capacity, count));
         return restarting_sums(plan, totals, blocks.most, blocks.counted, scheduling::counts(blocks.most));
     };
     const auto carries = blocks.most > 1U ? carried() : plan.scratch(scheduling::buffer<float>(1U, true));
-    return plan.run(groups.over({.function = "vector_length_sums"}), room, scheduling::counting({.resources = {steps, carries}}, capacity, count));
+    return plan.run(groups.over({.function = "vector_length_sums", .cut = scheduling_axis_flags_x}), room, scheduling::counting({.resources = {steps, carries}}, capacity, count));
 }
 
 }

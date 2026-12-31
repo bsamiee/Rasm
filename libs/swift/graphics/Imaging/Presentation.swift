@@ -25,10 +25,11 @@ internal import simd
 
         fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> imaging_present_color {
             let peaks = try highlights?.peaks() ?? (source: 0, destination: 0)
+            let stored = target.pixelFormat.layout
             let levels: Float =
-                switch target.pixelFormat {
-                case .rgba8Unorm, .bgra8Unorm: 255
-                case .rgb10a2Unorm, .bgr10a2Unorm: 1023
+                switch (stored.component, target.pixelFormat) {
+                case (.uchar, _) where stored.sampled == .float && !stored.srgb: 255
+                case (_, .rgb10a2Unorm), (_, .bgr10a2Unorm): 1023
                 default: 0
                 }
             return imaging_present_color(
@@ -49,7 +50,7 @@ internal import simd
     public func passes(_ source: any MTLTexture, into target: any MTLTexture, at placement: CGRect? = nil, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> [Pass] {
         let record = try uniforms(for: source, into: target, color: color)
         let corners = placement.map { area in SIMD4<Float>(Float(2 * area.minX - 1), Float(1 - 2 * area.minY), Float(2 * area.maxX - 1), Float(1 - 2 * area.maxY)) }
-        try RenderingError.require(corners.map { edges in edges.indices.allSatisfy { edges[$0].isFinite } } ?? true, .region)
+        try RenderingError.require(corners?.isFinite ?? true, .region)
         let (vertex, count) = corners == nil ? ("imaging_present_vertex", 3) : ("imaging_present_placed_vertex", 6)
         return draw(source, into: target, load: load, record: record, vertex: vertex, count: count, bindings: corners.map { [.buffer(1): .value($0)] } ?? [:])
     }
@@ -59,6 +60,8 @@ internal import simd
         color: ColorMapping? = nil, load: MTLLoadAction = .clear
     ) throws(RenderingError) -> [Pass] {
         var record = projection
+        let (x, y, z, w) = projection.world_to_clip.rows
+        try RenderingError.require([x, y, z, w].allSatisfy(\.isFinite), .parameters)
         let cuts = try Self.cuts(planes, through: projection.world_to_clip)
         record.presentation = try uniforms(for: source, into: target, color: color, sections: cuts.count)
         switch depth {
@@ -99,7 +102,7 @@ internal import simd
         let (x, y, z, w) = worldToClip.rows
         lazy var fromWorld = simd_double4x4(SIMD4<Double>(x), SIMD4<Double>(y), SIMD4<Double>(z), SIMD4<Double>(w)).transpose.inverse
         let clipped = planes.map { plane in SIMD4<Float>(fromWorld * SIMD4<Double>(plane)) }
-        try RenderingError.require(clipped.allSatisfy { plane in plane.indices.allSatisfy { plane[$0].isFinite } }, .parameters)
+        try RenderingError.require(clipped.allSatisfy(\.isFinite), .parameters)
         return clipped
     }
 
@@ -111,8 +114,7 @@ internal import simd
         try RenderingError.require(blend == .disabled || color == nil || mapping.destination.encoding.transfer == .linear && mapping.destination.alpha == .premultiplied, .parameters)
         let plane = halfPlane ?? imaging_present_half_plane()
         try RenderingError.require(
-            (0...1).contains(opacity) && (0..<4).allSatisfy { clip[$0].isFinite } && clip.x <= clip.z && clip.y <= clip.w
-                && [plane.start.x, plane.start.y, plane.end.x, plane.end.y].allSatisfy(\.isFinite), .parameters)
+            (0...1).contains(opacity) && clip.isFinite && clip.x <= clip.z && clip.y <= clip.w && SIMD4(plane.start.x, plane.start.y, plane.end.x, plane.end.y).isFinite, .parameters)
         return imaging_present_uniforms(
             opacity: opacity, flipped: flipped ? 1 : 0, software_linear: softwareInterpolation || !source.pixelFormat.canFilter(on: source.device) ? 1 : 0, sections: UInt32(sections),
             half_plane: plane, clip: clip, color: mapping)

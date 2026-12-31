@@ -88,8 +88,8 @@ struct SoundEffectTests {
         #expect((198...201).contains(crossings))
     }
 
-    @Test func aPartialAboveTheHighestFrequencyOfTheRateIsLeftOut() throws {
-        let partials = [SoundSynthesis.Partial(ratio: 1, gain: 1), SoundSynthesis.Partial(ratio: 30, gain: 1)]
+    @Test(arguments: [30, -30, 24] as [Double]) func aPartialAtOrAboveTheHighestFrequencyOfTheRateIsLeftOut(ratio: Double) throws {
+        let partials = [SoundSynthesis.Partial(ratio: 1, gain: 1), SoundSynthesis.Partial(ratio: ratio, gain: 1)]
         let tone = SoundSynthesis(start: 1_000, end: 1_000, duration: .milliseconds(20), gain: 0.4, partials: partials)
         let halved = SoundSynthesis(start: 1_000, end: 1_000, duration: .milliseconds(20), gain: 0.2)
         let (heard, expected) = try (#require(tone.samples()), #require(halved.samples()))

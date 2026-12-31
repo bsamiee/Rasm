@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import Dispatch
+internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -7,6 +8,8 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
     case normal
     case warning
     case critical
+
+    private static let queue = DispatchQueue(label: String(reflecting: MemoryPressure.self))
 
     private var event: DispatchSource.MemoryPressureEvent {
         switch self {
@@ -16,29 +19,32 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
         }
     }
 
-    private static func levels(in event: DispatchSource.MemoryPressureEvent) -> [Self] { allCases.filter { level in event.contains(level.event) } }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension MemoryPressure {
     public static var current: Self {
         get throws(HostError) {
             let query = Sysctl("kern.memorystatus_vm_pressure_level")
-            return try HostQuery.sysctl(query.name).require(levels(in: .init(rawValue: UInt(query.value(as: UInt32.self)))).last)
+            let value = try query.value(as: UInt32.self)
+            return try HostError.require(allCases.first { level in level.event.rawValue == UInt(value) }, or: .unrecognized(.sysctl(query.name), String(value)))
         }
     }
 
     public static func levels() -> some AsyncSequence<Self, Never> & Sendable {
-        let (reports, continuation) = AsyncStream<[Self]>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: .all)
-        source.setEventHandler { continuation.yield(levels(in: source.data)) }
-        continuation.onTermination = { _ in source.cancel() }
-        source.activate()
-        return levels(in: reports) { try? current }
+        levels(observing: { report in
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: queue)
+            source.setRegistrationHandler { report([]) }
+            source.setEventHandler { report(source.data) }
+            source.activate()
+            return Registration { source.cancel() }
+        }) { try? current }
     }
 
-    static func levels(in reports: some AsyncSequence<[Self], Never> & Sendable, now: @escaping @Sendable () -> Self?) -> some AsyncSequence<Self, Never> & Sendable {
-        chain([[now()].compactMap(\.self)].async, reports.map { joined in joined + (joined.count > 1 ? [now()].compactMap(\.self) : []) }).flatMap(\.async)
+    static func levels(
+        observing observe: @escaping @Sendable (_ report: @escaping @Sendable (DispatchSource.MemoryPressureEvent) -> Void) -> Registration, _ read: @escaping @Sendable () -> Self?
+    ) -> some AsyncSequence<Self, Never> & Sendable {
+        PerIterator {
+            AsyncStream<[Self]>(
+                bufferingPolicy: .unbounded,
+                observing: { reports in [observe { event in reports.yield(allCases.filter { level in event.contains(level.event) }) }] }
+            ).flatMap { levels in (levels + (levels.count == 1 ? [] : [read()].compactMap(\.self))).async }
+        }
     }
 }

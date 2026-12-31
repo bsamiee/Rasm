@@ -28,13 +28,17 @@ private import Synchronization
 
     public var environmentValues: EnvironmentValues {
         var environment = EnvironmentValues()
+        apply(to: &environment)
+        return environment
+    }
+
+    func apply(to environment: inout EnvironmentValues) {
         environment.colorScheme = colorScheme
         environment._colorSchemeContrast = contrast
         environment._accessibilityReduceTransparency = reduceTransparency
         environment._accessibilityDifferentiateWithoutColor = differentiateWithoutColor
         environment.displayScale = displayScale
         environment.allowedDynamicRange = dynamicRange
-        return environment
     }
 }
 
@@ -65,11 +69,19 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
     public var lightIncreasedContrast: PerceptualColor { color(for: .light, contrast: .increased) }
     public var darkIncreasedContrast: PerceptualColor { color(for: .dark, contrast: .increased) }
 
-    fileprivate var variesBeyondAppearance: Bool {
+    fileprivate var reference: (token: Palette.Token, owner: Palette)? {
+        switch source {
+        case .token(let token, let palette): (token, palette)
+        default: nil
+        }
+    }
+
+    var variesBeyondAppearance: Bool {
         switch source {
         case .variants: false
         case .native: true
         case .layered(_, let fallback): fallback.variesBeyondAppearance
+        case .token(.named(let token), let palette): token.variesBeyondAppearance || palette.variesBeyondAppearance
         case .token(_, let palette): palette.variesBeyondAppearance
         }
     }
@@ -95,6 +107,7 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
         case (.variants(let light, _, _, _), _): light
         case (.native(let color), _): PerceptualColor(resolved: color.resolvedHDR(in: environment))
         case (.layered(let layers, let fallback), _): documentAppearance.layers.reversed().firstNonNil { layer in layers[layer] } ?? fallback.color(in: environment)
+        case (.token(.named(let token), let palette), _): palette.resolved(in: environment).drawn(token, in: environment).color
         case (.token(let token, let palette), _): palette.resolved(in: environment)[token]
         }
     }
@@ -112,20 +125,30 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
 }
 
 public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
+    fileprivate enum Backing: Hashable, Sendable {
+        case standalone(AdaptiveColor?)
+        case palette(Palette, reference: Palette.Token?)
+    }
+
     fileprivate struct Pairing: Hashable {
         let preferred: PerceptualColor
         let backdrop: PerceptualColor
         let requirement: Contrast
+        let viewing: ViewingConditions
     }
 
     fileprivate static let solutions = Mutex(BoundedCache<Pairing, PerceptualColor>(capacity: 512))
 
     public let preferred: AdaptiveColor
-    public let background: AdaptiveColor
+    public let background: AdaptiveColor?
     public let requirement: Contrast
-    private let backing: AdaptiveColor?
+    private let backing: Backing
 
     public init(_ preferred: AdaptiveColor, on background: AdaptiveColor, over backing: AdaptiveColor? = nil, requirement: Contrast = .text) {
+        self.init(preferred, on: background, backing: .standalone(backing), requirement: requirement)
+    }
+
+    fileprivate init(_ preferred: AdaptiveColor, on background: AdaptiveColor?, backing: Backing, requirement: Contrast) {
         self.preferred = preferred
         self.background = background
         self.requirement = requirement
@@ -133,10 +156,29 @@ public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
     }
 
     public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR {
-        let ground = background.color(in: environment)
-        let base = backing?.color(in: environment).withAlpha(1)
-        let backdrop = base.map(ground.composited) ?? ground.withAlpha(1)
-        return preferred.color(in: environment).legible(on: backdrop, requirement: requirement.promoted(for: Contrast.Preference(environment.colorSchemeContrast))).resolved
+        let ink = preferred.color(in: environment)
+        switch backing {
+        case .standalone(let base):
+            return background.map { paint in
+                let ground = paint.color(in: environment)
+                let support = base.map { ground.composited(over: $0.color(in: environment).withAlpha(1)) } ?? ground.withAlpha(1)
+                let minimum = requirement.promoted(for: Contrast.Preference(environment.colorSchemeContrast))
+                return ink.legible(on: support, requirement: minimum, viewing: .sRGB)
+            }?.resolved ?? ink.resolved
+        case .palette(let palette, let reference):
+            let resolved = palette.resolved(in: environment)
+            let surface = environment.surfaceGround
+            let support: SurfaceStyle.Ground =
+                switch reference {
+                case .role(.canvas): .visible(resolved.visibleCanvas)
+                case .named(let token): resolved.support(of: .token(token), on: surface, in: environment)
+                default: background.map { paint in surface.compositing(paint.color(in: environment), in: resolved) } ?? surface
+                }
+            return support.resolved(in: resolved).map { ground in
+                let minimum = requirement.promoted(for: resolved.promotion.preference, through: resolved.promotion.levels)
+                return ink.legible(on: ground, requirement: minimum, viewing: resolved.viewing)
+            }?.resolved ?? ink.resolved
+        }
     }
 }
 
@@ -154,6 +196,8 @@ public struct ResolvedPalette: Hashable, Sendable {
     public let colors: [SolvedColorScheme.Role: PerceptualColor]
     public let chartSeries: [PerceptualColor]
     public let adjustments: [SolvedColorScheme.Role: Adjustment]
+    let visibleCanvas: PerceptualColor
+    let viewing: ViewingConditions
     let requirements: [SolvedColorScheme.Role: Contrast]
     let promotion: (preference: Contrast.Preference, levels: [Contrast])
     let tokenOverrides: [String: PerceptualColor]
@@ -175,6 +219,7 @@ public struct ResolvedPalette: Hashable, Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.revision == rhs.revision
             || (lhs.colors, lhs.chartSeries, lhs.adjustments, lhs.requirements) == (rhs.colors, rhs.chartSeries, rhs.adjustments, rhs.requirements) && lhs.promotion == rhs.promotion
+                && lhs.visibleCanvas == rhs.visibleCanvas && lhs.viewing == rhs.viewing
                 && (lhs.tokenOverrides, lhs.usesNativeColors, lhs.appearance) == (rhs.tokenOverrides, rhs.usesNativeColors, rhs.appearance)
     }
 
@@ -203,13 +248,16 @@ public struct ResolvedPalette: Hashable, Sendable {
 
         fileprivate var readsSystemColors: Bool { usesNativeColors || accentSource == .system || accentSource == .preferred }
 
-        fileprivate var varying: [AdaptiveColor] {
-            let accent: [AdaptiveColor] =
-                switch accentSource {
-                case .fixed(let color): [color]
-                case .system, .preferred, .scheme: []
-                }
-            return chain(chain(accent, overrides.values), chain(chartOverride ?? [], tokenOverrides.values.lazy.flatMap(\.values))).filter(\.variesBeyondAppearance)
+        fileprivate var fixedAccent: AdaptiveColor? {
+            switch accentSource {
+            case .fixed(let color): color
+            case .system, .preferred, .scheme: nil
+            }
+        }
+
+        fileprivate var variesBeyondAppearance: Bool {
+            readsSystemColors || fixedAccent?.variesBeyondAppearance == true || overrides.values.contains(where: \.variesBeyondAppearance)
+                || chartOverride?.contains(where: \.variesBeyondAppearance) == true || tokenOverrides.values.contains { layers in layers.values.contains(where: \.variesBeyondAppearance) }
         }
     }
 
@@ -224,22 +272,25 @@ public struct ResolvedPalette: Hashable, Sendable {
         let appearance: ResolvedAppearance
         let system: SystemColors?
         let accent: PerceptualColor?
-        let authored: [PerceptualColor]
+        let overrides: [SolvedColorScheme.Role: PerceptualColor]
+        let chart: [PerceptualColor]?
+        let named: [String: PerceptualColor]
     }
 
     private struct Grounding: Hashable, Sendable {
         let palette: Palette
         let fill: PerceptualColor
+        let ink: PerceptualColor
     }
 
     private final class Storage: Equatable, Sendable {
         let configuration: Configuration
-        let varying: [AdaptiveColor]
+        let variesBeyondAppearance: Bool
         let solutions = Mutex(BoundedCache<Context, ResolvedPalette>(capacity: 16))
 
         init(_ configuration: Configuration) {
             self.configuration = configuration
-            varying = configuration.varying
+            variesBeyondAppearance = configuration.variesBeyondAppearance
         }
 
         static func == (lhs: Storage, rhs: Storage) -> Bool { lhs === rhs || lhs.configuration == rhs.configuration }
@@ -267,11 +318,11 @@ public struct ResolvedPalette: Hashable, Sendable {
         set {
             var changed = storage.configuration
             changed[keyPath: path] = newValue
-            storage = Storage(changed)
+            storage = changed == storage.configuration ? storage : Storage(changed)
         }
     }
 
-    fileprivate var variesBeyondAppearance: Bool { storage.configuration.readsSystemColors || !storage.varying.isEmpty || scopedAccent?.variesBeyondAppearance == true }
+    fileprivate var variesBeyondAppearance: Bool { storage.variesBeyondAppearance || scopedAccent?.variesBeyondAppearance == true }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(self.accentSource)
@@ -341,15 +392,22 @@ public struct ResolvedPalette: Hashable, Sendable {
 
     public var chartSeries: [AdaptiveColor] { self.chartOverride ?? self.standardScheme.light.chart.keys.indices.map { index in AdaptiveColor(.chart(index), in: self) } }
 
-    public func grounded(on fill: PerceptualColor) -> Self {
-        Self.grounded.value(forKey: Grounding(palette: self, fill: fill)) {
-            var palette = self
-            palette.scopedAccent = nil
-            let accent = AdaptiveColor(uniform: foreground(primary.color(for: ColorScheme(on: fill)), on: fill))
+    public func grounded(on fill: PerceptualColor) -> Self { grounded(on: fill, in: ResolvedAppearance(colorScheme: ColorScheme(on: fill)).environmentValues) }
+
+    func grounded(on fill: PerceptualColor, in environment: EnvironmentValues) -> Self {
+        var inherited = environment
+        inherited.colorScheme = ColorScheme(on: fill)
+        let palette = resolved(in: inherited)
+        let support = fill.composited(over: palette.visibleCanvas)
+        let minimum = Contrast.text.promoted(for: palette.promotion.preference, through: palette.promotion.levels)
+        let ink = palette[.primary].legible(on: support, requirement: minimum, viewing: palette.viewing)
+        return Self.grounded.value(forKey: Grounding(palette: self, fill: fill, ink: ink)) {
+            var child = self
+            child.scopedAccent = nil
             let ground = AdaptiveColor(uniform: fill)
-            let grounds = SolvedColorScheme.Role.grounds.map { ($0, ground) }
-            palette.overrides.merge(grounds + [(.accent, accent)]) { _, replacement in replacement }
-            return palette
+            let grounds = SolvedColorScheme.Role.surfaces.map { ($0, ground) }
+            child.overrides.merge(grounds + [(.accent, AdaptiveColor(uniform: ink))]) { _, replacement in replacement }
+            return child
         }
     }
 
@@ -366,10 +424,20 @@ public struct ResolvedPalette: Hashable, Sendable {
     }
 
     public func resolved(in environment: EnvironmentValues) -> ResolvedPalette {
+        let configuration = storage.configuration
+        let appearance = environment.resolvedAppearance
+        let layers = ThemeDocument.Appearance(scheme: appearance.colorScheme, contrast: appearance.contrast).layers.reversed()
+        let accent = scopedAccent ?? configuration.overrides[.accent] ?? configuration.fixedAccent
+        let requested = configuration.usesNativeColors || (accent == nil && configuration.readsSystemColors)
+        let system = requested ? systemColors ?? SystemColorStore.shared.colors : nil
+        let sample = system?.sample(in: environment)
         let context = Context(
-            appearance: environment.resolvedAppearance, system: storage.configuration.readsSystemColors ? systemColors ?? SystemColorStore.shared.colors : nil,
-            accent: scopedAccent?.color(in: environment), authored: storage.varying.map { color in color.color(in: environment) })
-        return storage.solutions.value(forKey: context) { solved(in: environment, context: context) }
+            appearance: appearance, system: system, accent: accent?.color(in: environment),
+            overrides: configuration.overrides.compactMapKeyedValues { role, choice in role == .accent ? nil : choice.color(in: environment) },
+            chart: configuration.chartOverride?.map { $0.color(in: environment) },
+            named: configuration.tokenOverrides.compactMapValues { choices in layers.firstNonNil { choices[$0] }?.color(in: environment) })
+        func solution() -> ResolvedPalette { solved(in: context, system: sample?.colors ?? [:]) }
+        return sample?.isReusable == false ? solution() : storage.solutions.value(forKey: context, orInsert: solution)
     }
 
     private static func increasing(_ scheme: SolvedColorScheme) -> SolvedColorScheme? {
@@ -384,110 +452,152 @@ public struct ResolvedPalette: Hashable, Sendable {
         }
     }
 
-    private func solved(in environment: EnvironmentValues, context: Context) -> ResolvedPalette {
+    static func chartColors(standard: OrderedDictionary<Int, PerceptualColor>, active: OrderedDictionary<Int, PerceptualColor>) -> [PerceptualColor] {
+        let unused = active.lazy.filter { entry in standard[entry.key] == nil }.map(\.value)
+        var replacements = chain(unused, active.values.cycled()).makeIterator()
+        return active.isEmpty ? [] : standard.keys.compactMap { key in active[key] ?? replacements.next() }
+    }
+
+    private func solved(in context: Context, system: [SolvedColorScheme.Role: PerceptualColor]) -> ResolvedPalette {
         let configuration = storage.configuration
         let standard = configuration.standardScheme
         let (scheme, preference): (SolvedColorScheme, Contrast.Preference) =
-            switch Contrast.Preference(environment.colorSchemeContrast) {
+            switch Contrast.Preference(context.appearance.contrast) {
             case .standard: (standard, standard.configuration.contrast)
             case .increased: (configuration.highContrastScheme ?? Self.increasing(standard) ?? standard, .increased)
             }
-        let roles = environment.colorScheme == .dark ? scheme.dark : scheme.light
+        let roles = context.appearance.colorScheme == .dark ? scheme.dark : scheme.light
         let active = scheme.configuration
         let policy = active.policy
         let requirements = policy.contrast.mapValues { $0.promoted(for: preference, through: policy.promotion) }
-        let appearance = ThemeDocument.Appearance(scheme: context.appearance.colorScheme, contrast: context.appearance.contrast)
-        let system = context.system?.colors(for: appearance) ?? [:]
         let (native, gamut) = configuration.usesNativeColors ? (system, Gamut.displayP3) : ([:], active.gamut)
-        let overrides = configuration.overrides.mapValues { color in color.color(in: environment) }
+        let overrides = context.overrides
         let sourcedAccent: PerceptualColor? =
             switch configuration.accentSource {
             case .system: system[.accent]
             case .preferred: context.system?.choosesAccent == true ? system[.accent] : nil
-            case .scheme: nil
-            case .fixed(let color): color.color(in: environment)
+            case .scheme, .fixed: nil
             }
-        let accent = context.accent ?? overrides[.accent] ?? sourcedAccent
+        let accent = context.accent ?? sourcedAccent
         var authored = native.merging(overrides) { _, override in override }
         authored[.accent] = accent
-        func preferred(_ role: SolvedColorScheme.Role) -> PerceptualColor { authored[role] ?? Self.followed[role].flatMap { followed in authored[followed] } ?? roles[role] }
+        func preferred(_ role: SolvedColorScheme.Role) -> PerceptualColor { authored[role] ?? Self.followed[role].flatMap { authored[$0] } ?? roles[role] }
 
         // --- [GROUNDS]
 
-        let (canvas, foreground) = (preferred(.canvas).withAlpha(1), preferred(.primary).withAlpha(1))
-        func elevated(_ color: PerceptualColor, distance: Double) -> PerceptualColor {
-            let opaque = color.composited(over: canvas)
-            let sharesDirection = foreground.luminance < canvas.luminance ? opaque.luminance <= canvas.luminance : opaque.luminance >= canvas.luminance
-            return sharesDirection && roles.viewing.distance(from: canvas, to: opaque) >= distance ? opaque : roles.viewing.step(from: canvas, toward: foreground, by: distance)
+        let paints = SolvedColorScheme.Role.surfaces
+        let canvas = preferred(.canvas).composited(over: roles[.canvas].withAlpha(1))
+        let foreground = preferred(.primary).withAlpha(1)
+        let viewing = roles.viewing
+        func visible(_ paint: PerceptualColor, for role: SolvedColorScheme.Role) -> PerceptualColor { role == .canvas ? canvas : paint.composited(over: canvas) }
+        func separation(_ first: SolvedColorScheme.Role, _ second: SolvedColorScheme.Role) -> Double {
+            max(active.separation(of: first, from: second) ?? 0, active.separation(of: second, from: first) ?? 0)
         }
-        let grounds = SolvedColorScheme.Role.grounds.enumerated().map { index, role in
-            (role, index > 0 && overrides[role] == nil && native[role] != nil ? elevated(preferred(role), distance: Double(index) * active.distinction) : preferred(role))
+        let movable: [SolvedColorScheme.Role] = paints.filter { role in role != .canvas && overrides[role] == nil && native[role] != nil }
+        let fixed: [SolvedColorScheme.Role] = paints.filter { role in !movable.contains(role) }
+        var grounds: [SolvedColorScheme.Role: PerceptualColor] = Dictionary(uniqueKeysWithValues: fixed.map { role in (role, preferred(role)) })
+        movable.forEach { role in
+            let reserved = grounds.mapKeyedValues { other, paint in visible(paint, for: other) }
+            let stride = reserved.keys.map { separation(role, $0) }.max() ?? active.distinction
+            let steps = (1...paints.count).lazy.map { index in viewing.step(from: canvas, toward: foreground, by: stride * Double(index)).gamutMapped(to: gamut) }
+            grounds[role] =
+                chain([preferred(role), roles[role]], steps).first { paint in
+                    let candidate = paint.composited(over: canvas)
+                    let follows = foreground.luminance < canvas.luminance ? candidate.luminance <= canvas.luminance : candidate.luminance >= canvas.luminance
+                    return follows && reserved.allSatisfy { other, placed in isDistinct(viewing.distance(from: placed, to: candidate), by: separation(role, other)) }
+                } ?? roles[role]
         }
-        let backdrops = grounds.map { _, ground in ground.composited(over: canvas) }
+        let backdrops = paints.map { role in visible(grounds[role] ?? roles[role], for: role) }
+        let unchanged = zip(paints, backdrops).allSatisfy { role, ground in ground == roles[role] }
 
         // --- [WASHES]
 
-        let authorsGround = configuration.usesNativeColors || SolvedColorScheme.Role.grounds.contains { role in overrides[role] != nil }
-        let washes = SolvedColorScheme.Role.washes.map { role in
-            let ink = policy.inks[role] ?? .primary
-            let distance = active.separation(of: role) ?? active.distinction
-            let isSolved = !authorsGround && overrides[ink] == nil && (ink != .accent || accent == nil)
-            return (role, authored[role] ?? (isSolved ? roles[role] : roles.viewing.wash(preferred(ink), over: backdrops, minimumDistance: distance)))
+        func wash(_ role: SolvedColorScheme.Role) -> PerceptualColor {
+            switch authored[role] {
+            case let paint?: return paint
+            case nil:
+                let source = policy.inks[role] ?? (role == .shadow ? nil : .primary)
+                let ink = source.map(preferred) ?? .black
+                let existing = unchanged && ink == (source.map { roles[$0] } ?? .black)
+                return existing ? roles[role] : viewing.overlay(ink, over: backdrops, minimumDistance: active.separation(of: role) ?? 0)
+            }
         }
+        let washes = SolvedColorScheme.Role.overlays.map { role in (role, wash(role)) }
+        let chosen = Dictionary(uniqueKeysWithValues: SolvedColorScheme.Role.allCases.map { role in (role, preferred(role)) })
+        let unadjusted = chosen.merging(grounds) { _, ground in ground }.merging(washes + [(.shadow, wash(.shadow))]) { _, paint in paint }
 
         // --- [INKS]
 
-        let unadjusted = Dictionary(uniqueKeysWithValues: SolvedColorScheme.Role.allCases.map { role in (role, preferred(role)) }).merging(grounds + washes) { _, solved in solved }
-        let washed = backdrops.flatMap { ground in [ground] + washes.map { _, wash in wash.composited(over: ground) } }
-        let direction: Contrast.Direction = PerceptualColor.black.margin(.text, against: washed) > PerceptualColor.white.margin(.text, against: washed) ? .darker : .lighter
+        let labels = SolvedColorScheme.Role.fills.map(\.label)
         let matchesContrast = active.contrast == preference || requirements == policy.contrast
-        let isSolved = authored.isEmpty && matchesContrast
-        func adjusted(_ color: PerceptualColor, for role: SolvedColorScheme.Role, requirement: Contrast) -> Contrast.Solution {
-            let yields = color.alpha < 1 && overrides[role] == nil && native[role] != nil && !color.meets(requirement, against: washed)
-            let solution = (yields ? roles[role] : color).withContrast(requirement, against: washed, in: gamut, toward: direction)
-            return solution.isMet || solution.color.alpha == 1 ? solution : color.composited(over: canvas).withContrast(requirement, against: washed, in: gamut, toward: direction)
+        func corrections() -> [SolvedColorScheme.Role: ResolvedPalette.Adjustment] {
+            let holds = matchesContrast && unchanged && washes.allSatisfy { role, paint in paint == roles[role] }
+            let inks = requirements.filter { role, _ in
+                let isCorrected = role != .accent || preference == .increased
+                let isAuthored = !holds || unadjusted[role] != roles[role]
+                return isCorrected && isAuthored && !labels.contains(role)
+            }
+            lazy var evaluation = Contrast.Evaluation(backdrops: backdrops.flatMap { ground in [ground] + washes.map { _, wash in wash.composited(over: ground) } }, view: viewing.corresponding)
+            lazy var direction: Contrast.Direction = evaluation.margin(of: .black, .text) > evaluation.margin(of: .white, .text) ? .darker : .lighter
+            return inks.mapKeyedValues { role, requirement in
+                let ink = unadjusted[role] ?? roles[role]
+                let fixed = role == .accent ? context.accent != nil : overrides[role] != nil
+                let yields = ink.alpha < 1 && !fixed && native[role] != nil && evaluation.margin(of: ink, requirement) < 1
+                let answer = evaluation.solve(requirement, from: yields ? roles[role] : ink, in: gamut, toward: direction)
+                let solution = answer.isMet || answer.color.alpha == 1 ? answer : evaluation.solve(requirement, from: ink.composited(over: canvas), in: gamut, toward: direction)
+                return ResolvedPalette.Adjustment(authored: ink, solution: solution, requirement: requirement)
+            }
         }
-        let labels = SolvedColorScheme.Role.fills.lazy.map(\.label)
-        let adjustments = requirements.compactMapKeyedValues { role, requirement -> ResolvedPalette.Adjustment? in
-            let color = unadjusted[role] ?? roles[role]
-            return isSolved || labels.contains(role) || (role == .accent && preference != .increased)
-                ? nil : ResolvedPalette.Adjustment(authored: color, solution: adjusted(color, for: role, requirement: requirement), requirement: requirement)
-        }
-        let colors = unadjusted.merging(adjustments.mapValues(\.solution.color)) { _, solved in solved }
-        let farthest = backdrops.max { lhs, rhs in roles.viewing.distance(from: canvas, to: lhs) < roles.viewing.distance(from: canvas, to: rhs) } ?? canvas
-        let borders = policy.borderStrength.compactMap { role, strength in
-            authorsGround && authored[role] == nil ? (role, farthest.mixed(with: colors[.controlBorder] ?? foreground, ratio: strength).gamutMapped(to: gamut)) : nil
-        }
+        var adjustments = corrections()
+        var colors = unadjusted.merging(adjustments.mapValues(\.solution.color)) { _, solved in solved }
+        let border = colors[.controlBorder] ?? foreground
+        let farthest = backdrops.max { lhs, rhs in viewing.distance(from: canvas, to: lhs) < viewing.distance(from: canvas, to: rhs) } ?? canvas
+        let derived = unchanged && border == roles[.controlBorder] ? [:] : policy.borderStrength.filter { role, _ in authored[role] == nil }
+        colors.merge(derived.mapValues { strength in farthest.mixed(with: border, ratio: strength).gamutMapped(to: gamut) }) { _, derived in derived }
 
         // --- [FILLS]
 
-        let fills = SolvedColorScheme.Role.fills.flatMap { fill in
-            let resting = colors[fill.rest] ?? .clear
-            let rest = resting.composited(over: canvas)
-            let solved =
-                matchesContrast && resting == roles[fill.rest]
-                ? (label: roles[fill.label], hover: roles[fill.hover], pressed: roles[fill.pressed])
-                : rest.fillStates(
-                    requirements[fill.label] ?? .text, foreground: foreground, canvas: canvas, in: gamut,
-                    step: { role, target in roles.viewing.step(from: rest, toward: target, by: active.separation(of: role) ?? 0).gamutMapped(to: gamut) })
-            return [(fill.label, solved.label), (fill.hover, solved.hover), (fill.pressed, solved.pressed)].filter { role, _ in authored[role] == nil }
+        let changedGround = canvas != roles[.canvas] || foreground != roles[.primary].withAlpha(1)
+        SolvedColorScheme.Role.fills.filter { fill in
+            let changedState = [fill.hover, fill.pressed].contains { role in authored[role] != nil && authored[role] != roles[role] }
+            return changedGround || colors[fill.rest] != roles[fill.rest] || authored[fill.label] != nil || changedState
+                || (requirements[fill.label] ?? Contrast()) != (active.contrast(of: fill.label) ?? Contrast())
+        }.forEach { fill in
+            let minimum = requirements[fill.label] ?? Contrast()
+            let label = authored[fill.label]
+            let rest = (colors[fill.rest] ?? roles[fill.rest]).composited(over: canvas)
+            let solved = rest.fillStates(minimum, foreground: foreground, canvas: canvas, label: label, in: gamut, view: viewing.corresponding) { step, target in
+                let role = step == .hover ? fill.hover : fill.pressed
+                return authored[role]?.composited(over: canvas) ?? viewing.step(from: rest, toward: target, by: active.separation(of: step) ?? 0).gamutMapped(to: gamut)
+            }
+            colors[fill.label] = solved.label.color
+            colors[fill.hover] = authored[fill.hover] ?? solved.hover
+            colors[fill.pressed] = authored[fill.pressed] ?? solved.pressed
+            adjustments[fill.label] = requirements[fill.label].map { requirement in ResolvedPalette.Adjustment(authored: label ?? roles[fill.label], solution: solved.label, requirement: requirement) }
         }
 
-        let chart = zip(standard.light.chart.keys, roles.chart.values.cycled()).map { index, repeated in roles.chart[index] ?? repeated }
+        let chart = context.chart ?? Self.chartColors(standard: standard.light.chart, active: roles.chart)
         return ResolvedPalette(
-            colors: colors.merging(borders + fills) { _, solved in solved }, chartSeries: configuration.chartOverride?.map { color in color.color(in: environment) } ?? chart,
-            adjustments: adjustments.filter { _, adjustment in adjustment.isVisible }, requirements: requirements, promotion: (preference, policy.promotion),
-            tokenOverrides: configuration.tokenOverrides.compactMapValues { layers in appearance.layers.reversed().firstNonNil { layer in layers[layer] }?.color(in: environment) },
-            usesNativeColors: configuration.usesNativeColors, appearance: context.appearance)
+            colors: colors, chartSeries: chart, adjustments: adjustments.filter { _, adjustment in adjustment.isVisible }, visibleCanvas: canvas, viewing: viewing, requirements: requirements,
+            promotion: (preference, policy.promotion), tokenOverrides: context.named, usesNativeColors: configuration.usesNativeColors, appearance: context.appearance)
     }
 
-    public func foreground(_ preferred: AdaptiveColor, on background: AdaptiveColor, requirement: Contrast = .text) -> SolvedForeground {
-        SolvedForeground(preferred, on: background, over: canvas, requirement: requirement)
+    public func foreground(_ preferred: AdaptiveColor, on background: AdaptiveColor? = nil, requirement: Contrast = .text) -> SolvedForeground {
+        let reference = (background?.reference).flatMap { token, owner -> Token? in
+            let local = owner.storage === storage && owner.scopedAccent == scopedAccent && owner.systemColors == systemColors
+            return switch (local, token) {
+            case (true, .role(.canvas)), (true, .named): token
+            default: nil
+            }
+        }
+        return SolvedForeground(preferred, on: background, backing: .palette(self, reference: reference), requirement: requirement)
     }
 
     public func foreground(_ preferred: PerceptualColor, on background: PerceptualColor, requirement: Contrast = .text, contrast: ColorSchemeContrast = .standard) -> PerceptualColor {
-        let ground = background.alpha == 1 ? background : background.composited(over: canvas.color(for: ColorScheme(on: background), contrast: contrast).withAlpha(1))
-        return preferred.legible(on: ground, requirement: requirement.promoted(for: Contrast.Preference(contrast)))
+        let palette = resolved(for: ColorScheme(on: background), contrast: contrast)
+        let ground = background.composited(over: palette.visibleCanvas)
+        let minimum = requirement.promoted(for: Contrast.Preference(contrast))
+        return preferred.legible(on: ground, requirement: minimum, viewing: palette.viewing)
     }
 
     public func foreground(_ preferred: PerceptualColor, on backdrops: [PerceptualColor], requirement: Contrast = .text, contrast: ColorSchemeContrast = .standard) -> Contrast.Solution {
@@ -500,54 +610,9 @@ public struct ResolvedPalette: Hashable, Sendable {
 extension ColorScheme { init(on fill: PerceptualColor) { self = SolvedColorScheme.Mode(canvas: fill) == .dark ? .dark : .light } }
 
 extension PerceptualColor {
-    fileprivate func legible(on backdrop: Self, requirement: Contrast) -> Self {
-        SolvedForeground.solutions.value(forKey: .init(preferred: self, backdrop: backdrop, requirement: requirement)) {
-            composited(over: backdrop).withContrast(requirement, against: [backdrop]).color
-        }
-    }
-}
-
-extension ColorGradient {
-    public func sampledStops(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> [SwiftUI.Gradient.Stop] {
-        approximated(in: .encoded(.sRGB), maximumDeltaE: maximumDeltaE).stops.map { stop in SwiftUI.Gradient.Stop(color: stop.color.swiftUIColor, location: CGFloat(stop.location)) }
-    }
-}
-
-extension GradientFill {
-    public func shapeStyle(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> AnyShapeStyle {
-        func center(_ point: CGPoint) -> UnitPoint { UnitPoint(x: point.x.isFinite ? point.x : UnitPoint.center.x, y: point.y.isFinite ? point.y : UnitPoint.center.y) }
-        let swiftUIGradient = SwiftUI.Gradient(stops: gradient.sampledStops(maximumDeltaE: maximumDeltaE))
-        switch geometry {
-        case .linear(let angleDegrees):
-            let radians = angleDegrees.isFinite ? Angle.degrees(90 - angleDegrees).radians : 0
-            let direction = SIMD2(cos(radians), sin(radians))
-            let length = (abs(direction.x) + abs(direction.y)) / 2
-            let dx = direction.x * length
-            let dy = direction.y * length
-            return AnyShapeStyle(LinearGradient(gradient: swiftUIGradient, startPoint: UnitPoint(x: 0.5 - dx, y: 0.5 + dy), endPoint: UnitPoint(x: 0.5 + dx, y: 0.5 - dy)))
-        case .radial(let point, let startRatio, let endRatio):
-            let start = startRatio.isFinite ? max(0, startRatio) / 2 : 0
-            let end = endRatio.isFinite ? max(start, endRatio / 2) : max(start, 0.5)
-            return AnyShapeStyle(EllipticalGradient(gradient: swiftUIGradient, center: center(point), startRadiusFraction: start, endRadiusFraction: end))
-        case .angular(let point, let angleDegrees): return AnyShapeStyle(AngularGradient(gradient: swiftUIGradient, center: center(point), angle: .degrees(angleDegrees.isFinite ? angleDegrees : 0)))
-        case .mesh(let grid):
-            let locations: MeshGradient.Locations =
-                switch grid.points.first?.handles {
-                case nil: .points(grid.points.map { point in SIMD2<Float>(point.position) })
-                case .some:
-                    .bezierPoints(
-                        grid.points.compactMap { point in
-                            point.handles.map { handles in
-                                MeshGradient.BezierPoint(
-                                    position: SIMD2(point.position), leadingControlPoint: SIMD2(handles.leading), topControlPoint: SIMD2(handles.top), trailingControlPoint: SIMD2(handles.trailing),
-                                    bottomControlPoint: SIMD2(handles.bottom))
-                            }
-                        })
-                }
-            return AnyShapeStyle(
-                MeshGradient(
-                    width: grid.columns, height: grid.rows, locations: locations, colors: .colors(grid.points.map(\.color.swiftUIColor)), background: grid.background.swiftUIColor,
-                    smoothsColors: grid.smoothsColors, colorSpace: grid.interpolation == .perceptual ? .perceptual : .device))
+    fileprivate func legible(on backdrop: Self, requirement: Contrast, viewing: ViewingConditions) -> Self {
+        SolvedForeground.solutions.value(forKey: .init(preferred: self, backdrop: backdrop, requirement: requirement, viewing: viewing)) {
+            composited(over: backdrop).withContrast(requirement, against: [backdrop], view: viewing.corresponding).color
         }
     }
 }

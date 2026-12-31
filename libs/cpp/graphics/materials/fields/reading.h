@@ -27,7 +27,7 @@ typedef struct ROLE(field, 1.0F) material_reading {
 
 // --- [PIECES]
 
-typedef enum material_identity_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_identity_source : uint32_t {
     material_identity_source_element MEANING("One brick, board, tile or crystal"),
     material_identity_source_part MEANING("Part of the unit within its pattern"),
     material_identity_source_constituent MEANING("Substance in view"),

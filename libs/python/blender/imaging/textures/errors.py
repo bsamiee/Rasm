@@ -7,11 +7,12 @@ from typing import override
 
 
 class TextureReason(StrEnum):
-    """Losses of texture and material work, each value the report template of its fault."""
+    """Losses of texture and material work, and files a failed delivery left in place, each value the report template of its fault."""
 
     APPROXIMATED = "{subject} holds {member} only approximately"
     BAKED = "{subject} keeps {member} as an image, so its settings no longer change it"
     OMITTED = "{subject} leaves out {member}"
+    PUBLISHED = "{subject} was written before the rest failed"
 
 
 class MaterialXError(ValueError):

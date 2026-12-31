@@ -26,16 +26,43 @@ enum ShortcutHintPhase: Equatable, Sendable {
     }
 }
 
+@MainActor @Observable final class ShortcutHintReveal {
+    private(set) var modifiers: EventModifiers = []
+    @ObservationIgnored private var held: EventModifiers = []
+    @ObservationIgnored private var phase = ShortcutHintPhase.idle
+    @ObservationIgnored private var reveal: Task<Void, any Error>?
+
+    func follow(_ held: EventModifiers, isUsed: Bool, under policy: ShortcutHintPolicy) {
+        let previous = phase
+        self.held = held
+        phase = previous.next(holding: held, isUsed: isUsed, under: policy)
+        modifiers = phase == .shown ? held : []
+        switch (previous, phase) {
+        case (.waiting, .waiting): ()
+        case (_, .waiting):
+            reveal = Task { [weak self] in
+                try await Task.sleep(for: policy.delay)
+                try Task.checkCancellation()
+                self?.show()
+            }
+        case (_, .idle), (_, .shown), (_, .spent): reveal.take()?.cancel()
+        }
+    }
+
+    private func show() { (phase, modifiers) = (.shown, held) }
+}
+
 public struct ShortcutBadge: View {
     @Environment(\.theme) private var theme
-    private let shortcut: CommandShortcut
+    private let printed: String
 
-    public init(_ shortcut: CommandShortcut) { self.shortcut = shortcut }
+    public init(_ shortcut: CommandShortcut) { self.init(printed: ShortcutDisplayFormatter.format(shortcut)) }
+
+    init(printed: String) { self.printed = printed }
 
     public var body: some View {
-        Text(ShortcutDisplayFormatter.format(shortcut)).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).padding(
-            .vertical, theme.spacing.xxs
-        ).background(theme.colors[.disabledSurface], in: theme.surfaceShape(.control))
+        Text(verbatim: printed).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs)
+            .background(theme.colors[.disabledSurface], in: theme.surfaceShape(.control))
     }
 }
 
@@ -43,14 +70,13 @@ private struct ShortcutHint: ViewModifier {
     let id: Command.ID
     let alignment: Alignment
     @Environment(\.commandCenter) private var center
-    @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
         let shortcut = center?.hint(for: id)
         content.overlay(alignment: alignment) {
             shortcut.map { shortcut in ShortcutBadge(shortcut).surface(.panel, in: theme.surfaceShape(.control)).fixedSize().allowsHitTesting(false).accessibilityHidden(true).transition(.opacity) }
-        }.animation(theme.motion.animation(.snappy, policy: motionPolicy), value: shortcut)
+        }.motionAnimation(.snappy, value: shortcut)
     }
 }
 

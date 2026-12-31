@@ -3,6 +3,7 @@ public import AppKit
 internal import Concurrency
 @unsafe @preconcurrency public import CoreFoundation
 internal import Dispatch
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 internal import OrderedCollections
@@ -56,10 +57,23 @@ public final class AccessibilityClient: Sendable {
     }
 
     public let policy: Policy
+    package let currentInstant: @Sendable () -> ContinuousClock.Instant
+    let calls: HostCalls
     private let lifetime = Mutex(Lifetime())
-    private let stall: @Sendable (pid_t) throws(AccessibilityError) -> Duration?
+    private let makeWorker: @Sendable (ProcessInstance?) -> ProcessRequests
 
-    public init(policy: Policy = .init(), stall: @escaping @Sendable (pid_t) throws(AccessibilityError) -> Duration? = { _ in nil }) { (self.policy, self.stall) = (policy, stall) }
+    public convenience init(policy: Policy = .init(), stall: @escaping @Sendable (pid_t) throws(AccessibilityError) -> Duration? = { _ in nil }) {
+        self.init(policy: policy, stall: stall, clock: ContinuousClock())
+    }
+
+    init<C: Clock>(policy: Policy = .init(), stall: @escaping @Sendable (pid_t) throws(AccessibilityError) -> Duration? = { _ in nil }, clock: C, calls: HostCalls = .live)
+    where C.Instant == ContinuousClock.Instant {
+        (self.policy, self.calls, currentInstant) = (policy, calls, { clock.now })
+        makeWorker = { process in
+            let pid = process?.pid ?? 0
+            return ProcessRequests(pid: pid, policy: policy, stall: { () throws(AccessibilityError) in try stall(pid) }, clock: clock, identity: process, calls: calls)
+        }
+    }
 
     deinit { close() }
 
@@ -69,7 +83,7 @@ public final class AccessibilityClient: Sendable {
         policy: Policy = .init(), stall: @escaping @Sendable (pid_t) throws(AccessibilityError) -> Duration? = { _ in nil }, isolation _: isolated (any Actor)? = #isolation,
         _ body: (AccessibilityClient) async throws(Failure) -> Value
     ) async throws(Failure) -> Value {
-        let client = Self(policy: policy, stall: stall)
+        let client = AccessibilityClient(policy: policy, stall: stall)
         defer { await client.finish() }
         return try await body(client)
     }
@@ -79,13 +93,13 @@ public final class AccessibilityClient: Sendable {
     public static func permission(for bundleIdentifiers: [String] = []) -> Permission { .accessibility(of: bundleIdentifiers) }
 
     public static func setSystemMessagingTimeout(_ timeout: Duration?, file: StaticString = #fileID, line: UInt = #line) throws(AccessibilityError) {
-        do throws(AccessibilityError) { try ProcessRequests.setTimeout(timeout ?? .zero, on: ProcessRequests.system).check(process: nil) } catch { throw error.located(file: file, line: line) }
+        do throws(AccessibilityError) { try HostCalls.live.setTimeout(ProcessRequests.system, Float((timeout ?? .zero) / .seconds(1))).check() } catch { throw error.located(file: file, line: line) }
     }
 
     // --- [ELEMENTS]
 
     public func application(pid: pid_t, file: StaticString = #fileID, line: UInt = #line) throws(AccessibilityError) -> Element {
-        do throws(AccessibilityError) { return try application(Self.process(pid), file: file, line: line) } catch { throw error.located(file: file, line: line) }
+        do throws(AccessibilityError) { return try application(ProcessInstance(resolving: pid, through: calls), file: file, line: line) } catch { throw error.located(file: file, line: line) }
     }
 
     public func application(_ process: ProcessInstance, file: StaticString = #fileID, line: UInt = #line) throws(AccessibilityError) -> Element {
@@ -95,15 +109,10 @@ public final class AccessibilityClient: Sendable {
     public func application(_ application: NSRunningApplication, file: StaticString = #fileID, line: UInt = #line) throws(AccessibilityError) -> Element {
         do throws(AccessibilityError) {
             let pid = application.processIdentifier
-            switch (pid, application.isTerminated) {
-            case (1..., false):
-                let process = try Self.process(pid)
-                return switch NSRunningApplication(processIdentifier: pid) {
-                case application: try self.application(process, file: file, line: line)
-                default: throw .noSuchProcess
-                }
-            default: throw .noSuchProcess
-            }
+            try AccessibilityError.require(pid > 0 && !application.isTerminated, .noSuchProcess)
+            let process = try ProcessInstance(resolving: pid, through: calls)
+            try AccessibilityError.require(NSRunningApplication(processIdentifier: pid) == application, .noSuchProcess)
+            return try self.application(process, file: file, line: line)
         } catch { throw error.located(file: file, line: line) }
     }
 
@@ -116,41 +125,39 @@ public final class AccessibilityClient: Sendable {
     }
 
     public func element(erased value: CFTypeRef, file: StaticString = #fileID, line: UInt = #line) throws(AccessibilityError) -> Element {
-        switch AXUIElement.decode(value) {
-        case let raw?: try element(raw, file: file, line: line)
-        case nil: throw AccessibilityError.malformed.located(file: file, line: line)
+        try element(AXUIElement.decode(value).required(or: .malformed.located(file: file, line: line)), file: file, line: line)
+    }
+
+    // --- [BINDING]
+
+    func bind(_ raw: AXUIElement) throws(AccessibilityError) -> Element {
+        switch calls.processes(raw) {
+        case _ where raw == ProcessRequests.system: systemWide
+        case (let owner?, let receiver?) where receiver != owner:
+            try Element(element: raw, client: self, process: ProcessInstance(resolving: receiver, through: calls), owner: ProcessInstance(resolving: owner, through: calls))
+        case (_, let pid?), (let pid?, nil): try Element(element: raw, client: self, process: ProcessInstance(resolving: pid, through: calls))
+        case (nil, nil): throw .notOpen
         }
     }
 
-    func bind(_ raw: AXUIElement) throws(AccessibilityError) -> Element {
-        switch raw {
-        case ProcessRequests.system: systemWide
-        default:
-            switch (raw.process, raw.actualProcess) {
-            case (let owner?, let receiver?) where receiver != owner: try Element(element: raw, client: self, process: Self.process(receiver), owner: Self.process(owner))
-            case (_, let pid?), (let pid?, nil): try Element(element: raw, client: self, process: Self.process(pid))
-            case (nil, nil): throw .notOpen
-            }
-        }
+    func bind(_ value: AttributeValue<AXElementHandle>) throws(AccessibilityError) -> AttributeValue<Element> { try value.map { handle throws(AccessibilityError) in try bind(handle.element) } }
+
+    func resolveHandles(in value: AttributeValue<Element>, relativeTo parent: Element? = nil) throws(AccessibilityError) -> AttributeValue<AXElementHandle> {
+        try value.map { target throws(AccessibilityError) in try target.handle(in: self, relativeTo: parent) }
     }
 
     // --- [PROCESSES]
 
-    private static func process(_ pid: pid_t) throws(AccessibilityError) -> ProcessInstance {
-        do throws(Errno) { return try ProcessInstance(of: pid) } catch where error == .noSuchProcess { throw .noSuchProcess } catch { throw .system(error) }
-    }
-
-    package func worker(for pid: pid_t) throws(AccessibilityError) -> ProcessRequests { try worker(for: Self.process(pid)) }
+    package func worker(for pid: pid_t) throws(AccessibilityError) -> ProcessRequests { try worker(for: ProcessInstance(resolving: pid, through: calls)) }
 
     package func worker(for process: ProcessInstance?) throws(AccessibilityError) -> ProcessRequests {
-        try process?.requireLiving()
+        try process?.requireLiving(through: calls)
         return try lifetime.withLock { held throws(AccessibilityError) in
             switch (held.isClosed, held.registrations[process]) {
             case (true, _): throw .cancelled
             case (false, let registered?): return registered.worker
             case (false, nil):
-                let pid = process?.pid ?? 0
-                let worker = ProcessRequests(pid: pid, policy: policy, stall: { [stall] () throws(AccessibilityError) in try stall(pid) }, identity: process)
+                let worker = makeWorker(process)
                 held.registrations[process] = (worker, process.map { watch($0, worker: worker) })
                 return worker
             }
@@ -158,38 +165,24 @@ public final class AccessibilityClient: Sendable {
     }
 
     private func watch(_ process: ProcessInstance, worker: ProcessRequests) -> Task<Void, Never> {
-        Task.detached { [weak self] in
-            let exit = await Result(catching: process.waitForExit)
+        Task.detached { [weak self, calls] in
+            let exit = await Result { () async throws(Errno) in try await calls.exit(process) }
             switch exit {
             case .failure(.canceled) where Task.isCancelled: return
             case .failure(let error): worker.shutdown(.system(error))
             case .success: worker.shutdown(.noSuchProcess)
             }
             await worker.finish()
-            _ = self?.lifetime.withLock { $0.registrations.removeValue(forKey: process) }
+            let finished = self?.lifetime.withLock { held in held.registrations[process]?.worker === worker ? held.registrations.removeValue(forKey: process) : nil }
+            extendLifetime(finished)
         }
     }
 
     package func resetCircuit(for process: ProcessInstance) { lifetime.withLock { $0.registrations[process]?.worker }?.resetCircuit() }
 
-    package func forget(_ elements: some Sequence<AXUIElement>, of process: ProcessInstance) { lifetime.withLock { $0.registrations[process]?.worker }?.forget(elements) }
-
     package func forget(_ elements: some Sequence<AXUIElement>) {
         let removed = Array(elements)
         lifetime.withLock { $0.registrations.values }.forEach { $0.worker.forget(removed) }
-    }
-
-    // --- [REQUESTS]
-
-    package func access<Value: Sendable>(
-        _ element: AXUIElement, receiving process: ProcessInstance? = nil, priority: Priority = .medium, call: AccessibilityCall = .read, timeout: Duration? = nil,
-        _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
-    ) async throws(AccessibilityError) -> Value {
-        let bound = try bind(element)
-        switch process {
-        case let expected? where bound.process != expected: throw .noSuchProcess
-        default: return try await bound.access(priority: priority, call: call, timeout: timeout, operation)
-        }
     }
 
     // --- [BATCHES]
@@ -197,16 +190,9 @@ public final class AccessibilityClient: Sendable {
     package func access<Value: Sendable>(
         _ elements: [AXUIElement], priority: Priority = .medium, maxConcurrent: Int? = nil, timeout: Duration? = nil, _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
     ) async -> [Result<Value, AccessibilityError>] {
-        await Self.ordered(elements, maxConcurrent: maxConcurrent ?? policy.maxConcurrentRequests, key: bind) { element async throws(AccessibilityError) in
-            try await element.access(priority: priority, timeout: timeout, operation)
-        }
-    }
-
-    package func attributes(
-        _ names: [NSAccessibility.Attribute], of elements: [AXUIElement], priority: Priority = .medium, maxConcurrent: Int? = nil, timeout: Duration? = nil
-    ) async -> [Result<AXUIElement.Attributes, AccessibilityError>] {
-        await access(elements, priority: priority, maxConcurrent: maxConcurrent, timeout: timeout) { element throws(AccessibilityError) in
-            try element.attributes(names, until: ProcessRequests.deadline).answered()
+        let start = currentInstant()
+        return await Self.ordered(elements, maxConcurrent: maxConcurrent ?? policy.maxConcurrentRequests, key: bind) { element async throws(AccessibilityError) in
+            try await element.access(priority: priority, timeout: timeout, startingAt: start, operation)
         }
     }
 
@@ -214,29 +200,28 @@ public final class AccessibilityClient: Sendable {
         _ requests: [(element: Element, request: ElementSnapshotRequest)], priority: Priority = .medium, maxConcurrent: Int? = nil, timeout: Duration? = nil, file: StaticString = #fileID,
         line: UInt = #line
     ) async -> [Result<ElementSnapshot<Element>, AccessibilityError>] {
-        let deadline: ContinuousClock.Instant? =
-            switch timeout {
-            case nil, .zero?: nil
-            case let limit?: .now.advanced(by: limit)
-            }
+        await snapshots(
+            binding: requests.map { (.success($0.element), $0.request) }, priority: priority, maxConcurrent: maxConcurrent, timeout: timeout, startingAt: currentInstant(), file: file, line: line)
+    }
+
+    package func snapshots(
+        binding requests: [(element: Result<Element, AccessibilityError>, request: ElementSnapshotRequest)], priority: Priority = .medium, maxConcurrent: Int? = nil, timeout: Duration? = nil,
+        startingAt start: ContinuousClock.Instant, file: StaticString = #fileID, line: UInt = #line
+    ) async -> [Result<ElementSnapshot<Element>, AccessibilityError>] {
         let results = await Self.ordered(
             requests, maxConcurrent: maxConcurrent ?? policy.maxConcurrentRequests,
-            key: { pair in SnapshotKey(element: pair.element, request: pair.request, timeout: pair.element.requestTimeout(limitedTo: timeout)) },
+            key: { [self] request throws(AccessibilityError) in
+                let element = try request.element.get()
+                try AccessibilityError.require(element.client === self, .notOpen)
+                return SnapshotKey(element: element, request: request.request, timeout: element.requestTimeout(limitedTo: timeout))
+            },
             { [self] (key: SnapshotKey) async throws(AccessibilityError) in
-                try requireOpen()
-                let now = ContinuousClock.now
-                let allowance =
-                    switch deadline {
-                    case let end? where end <= now: throw AccessibilityError.system(.timedOut)
-                    case let end?: min(key.timeout, now.duration(to: end))
-                    case nil: key.timeout
-                    }
+                try AccessibilityError.require(key.timeout == .zero || currentInstant() < start.advanced(by: key.timeout), .system(.timedOut))
                 _ = try key.element.handle(in: self)
-                return try await worker(for: key.element.process).read(key.element, requesting: key.request, priority: priority, timeout: allowance, startingAt: now)
+                return try await worker(for: key.element.process).read(key.element, requesting: key.request, priority: priority, timeout: key.timeout, startingAt: start)
             })
-        let snapshots = zip(requests, results).map { request, outcome in outcome.flatMap { deliver in deliver(request.element) } }
         let delivery = Result(catching: requireOpen)
-        return snapshots.map { $0.flatMap { snapshot in delivery.map { snapshot } }.mapError { $0.located(file: file, line: line) } }
+        return zip(requests, results).map { request, outcome in outcome.flatMap { deliver in delivery.flatMap { request.element.flatMap(deliver) } }.mapError { $0.located(file: file, line: line) } }
     }
 
     static func ordered<Source, Key: Hashable & Sendable, Value: Sendable>(
@@ -252,10 +237,7 @@ public final class AccessibilityClient: Sendable {
 
     package func requireOpen() throws(AccessibilityError) {
         try AccessibilityError.checkCancellation()
-        switch lifetime.withLock(\.isClosed) {
-        case true: throw .cancelled
-        case false: break
-        }
+        try AccessibilityError.require(!lifetime.withLock(\.isClosed), .cancelled)
     }
 
     public func close() {
@@ -270,10 +252,10 @@ public final class AccessibilityClient: Sendable {
 
     public func finish() async {
         close()
-        _ = await lifetime.withLock { $0.registrations.values }.concurrentMap { worker, exit in
+        await lifetime.withLock { $0.registrations.values }.concurrentForEach { worker, exit in
             await worker.finish()
             await exit?.value
         }
-        _ = lifetime.withLock { exchange(&$0.registrations, with: [:]) }
+        extendLifetime(lifetime.withLock { exchange(&$0.registrations, with: [:]) })
     }
 }

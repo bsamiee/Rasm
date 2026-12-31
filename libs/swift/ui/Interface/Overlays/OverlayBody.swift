@@ -1,5 +1,6 @@
 internal import AppKit
 internal import Desktop
+internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,83 +31,67 @@ struct OverlayBody: View {
 private struct SwipeModifier: ViewModifier {
     @Environment(\.layoutDirection) private var layoutDirection
     @GestureState(resetTransaction: Transaction(animation: .snappy)) private var pull = CGSize.zero
-    @State private var wheel = WheelSequence<CGFloat>.idle
+    @State private var wheel = (axis: Axis.vertical, sequence: WheelSequence<CGFloat>.idle)
 
     let swipe: Overlay.Swipe
     let isEnabled: Bool
     let dismiss: @MainActor () -> Void
 
     func body(content: Content) -> some View {
-        let scrolled = wheel.pendingPosition ?? 0
-        let scroll = swipe.axis == .vertical ? CGSize(width: 0, height: scrolled) : CGSize(width: scrolled, height: 0)
-        content.offset(swipe.shift(for: pull == .zero ? scroll : pull, layoutDirection: layoutDirection)).gesture(
+        let scrolled = CGSize(along: wheel.axis, by: wheel.sequence.pendingPosition ?? 0)
+        content.offset(swipe.shift(for: pull == .zero ? scrolled : pull, layoutDirection: layoutDirection)).gesture(
             DragGesture(minimumDistance: swipe.minimumDistance).updating($pull) { value, pull, _ in pull = value.translation }.onEnded { value in
                 (swipe.dismisses(at: value.predictedEndTranslation, layoutDirection: layoutDirection) ? dismiss : nil)?()
             }, isEnabled: isEnabled
         ).onRoutedWheel { delivery in
             switch delivery {
-            case .packet(let packet, _, _, let onset) where isEnabled: return receive(WheelSample(packet, axis: swipe.axis, startsSequence: onset != nil))
+            case .packet(let packet, _, _, let onset) where isEnabled:
+                let axis = onset.map { _ in swipe.axis(along: packet.delta) } ?? wheel.axis
+                let sample = WheelSample(packet, axis: axis, startsSequence: onset != nil)
+                let step = swipe.receiving(sample, along: axis, after: wheel.sequence, layoutDirection: layoutDirection)
+                wheel = (step.isConsumed ? axis : wheel.axis, step.wheel)
+                (step.dismisses ? dismiss : nil)?()
+                return step.isConsumed
             case .packet, .interrupted:
-                wheel = .idle
+                wheel.sequence = .idle
                 return false
             }
-        }.onChange(of: isEnabled) { wheel = .idle }
-    }
-
-    private func receive(_ sample: WheelSample) -> Bool {
-        let step = swipe.receiving(sample, after: wheel, layoutDirection: layoutDirection)
-        wheel = step.wheel
-        switch step.dismisses {
-        case true: dismiss()
-        case false: break
-        }
-        return step.isConsumed
+        }.onChange(of: isEnabled) { wheel.sequence = .idle }
     }
 }
 
 public struct InlineOverlay: View {
     private let presentation: Overlay.Presentation
+    private let isVisible: Bool
 
-    public init(_ presentation: Overlay.Presentation) { self.presentation = presentation }
+    public init(_ presentation: Overlay.Presentation) { self.init(presentation, isVisible: true) }
+
+    init(_ presentation: Overlay.Presentation, isVisible: Bool) { (self.presentation, self.isVisible) = (presentation, isVisible) }
 
     public var body: some View {
-        let acceptsInput = presentation.overlay.interaction.acceptsInput
-        let isInteractive = acceptsInput && presentation.phase.isLive
-        OverlayBody(presentation: presentation, isInteractive: isInteractive).disabled(acceptsInput && !presentation.phase.isLive).accessibilityElement(children: .contain).accessibilityAction(.escape)
-        { presentation.controller?.escape(presentation.id) }.onHoverIntent { presentation.controller?.hover($0 && isInteractive, over: presentation.id) }
-    }
-}
-
-struct OverlayPanelContent: View {
-    @Environment(\.windowObserver) private var windowObserver
-    @Environment(\.renderActivity) private var renderActivity
-
-    let presentation: Overlay.Presentation
-    weak var controller: OverlayController?
-
-    var body: some View {
-        let isVisible = windowObserver.map { $0.isVisible && !$0.isOccluded } == true
+        let (id, controller) = (presentation.id, presentation.controller)
         let acceptsInput = presentation.overlay.interaction.acceptsInput
         let isInteractive = isVisible && acceptsInput && presentation.phase.isLive
-        let exposure: OverlaySchedule.Exposure = isVisible ? .visible(acceptsInput: acceptsInput, activity: renderActivity) : .hidden
-        OverlayBody(presentation: presentation, isInteractive: isInteractive).disabled(acceptsInput && !presentation.phase.isLive).accessibilityHidden(!isVisible).accessibilityAction(.escape) {
-            controller?.escape(presentation.id)
-        }.onChange(of: windowObserver?.isKey) { controller?.disarmEscape(presentation.id) }.onChange(of: exposure, initial: true) { _, next in controller?.expose(next, panel: presentation.id) }
-            .onHoverIntent { controller?.hover($0 && isInteractive, over: presentation.id) }.suppressesPointerHover(!isInteractive)
+        OverlayBody(presentation: presentation, isInteractive: isInteractive).disabled(acceptsInput && !presentation.phase.isLive).accessibilityElement(children: .contain).accessibilityAction(.escape)
+        { controller?.escape(id) }.onHoverIntent { controller?.hover($0 && isInteractive, over: id) }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Overlay.Swipe {
-    func receiving(_ sample: WheelSample, after wheel: WheelSequence<CGFloat>, layoutDirection: LayoutDirection) -> (wheel: WheelSequence<CGFloat>, dismisses: Bool, isConsumed: Bool) {
-        let next = wheel.receiving(sample, position: wheel.pendingPosition ?? 0, advance: { (sample.startsSequence ? 0 : $0) + sample.delta }, finalize: { _ in 0 })
-        let travel = next.map { axis == .vertical ? CGSize(width: 0, height: $0.position) : CGSize(width: $0.position, height: 0) } ?? .zero
+    func receiving(
+        _ sample: WheelSample, along axis: Axis, after wheel: WheelSequence<CGFloat>, layoutDirection: LayoutDirection
+    ) -> (wheel: WheelSequence<CGFloat>, dismisses: Bool, isConsumed: Bool) {
+        let next =
+            wheel.declines(sample)
+            ? nil : wheel.receiving(sample, position: wheel.pendingPosition ?? 0, advance: { (sample.startsSequence ? 0 : $0) + sample.delta }, finalize: { _ in 0 })
+        let travel = CGSize(along: axis, by: next?.position ?? 0)
         let isThrown = dismisses(at: travel, layoutDirection: layoutDirection)
         return (isThrown ? .idle : next?.sequence ?? wheel, isThrown, isThrown || next?.consumed == true)
     }
 
-    var axis: Axis { edges.isDisjoint(with: .vertical) ? .horizontal : .vertical }
+    func axis(along delta: CGVector) -> Axis { edges.isDisjoint(with: .vertical) || !edges.isDisjoint(with: .horizontal) && abs(delta.dx) > abs(delta.dy) ? .horizontal : .vertical }
 
     fileprivate func shift(for translation: CGSize, layoutDirection: LayoutDirection) -> CGSize {
         let (left, right): (Edge.Set, Edge.Set) = layoutDirection == .rightToLeft ? (.trailing, .leading) : (.leading, .trailing)
@@ -117,3 +102,5 @@ extension Overlay.Swipe {
         edges.contains(length < 0 ? below : above) ? length : edges.isDisjoint(with: below.union(above)) ? 0 : CGFloat(RubberBand.standard.offset(for: length, dimension: distance))
     }
 }
+
+extension CGSize { fileprivate init(along axis: Axis, by length: CGFloat) { self = axis == .vertical ? CGSize(width: 0, height: length) : CGSize(width: length, height: 0) } }

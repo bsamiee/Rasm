@@ -34,7 +34,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_layer_style_meas
     effect_layer_style_measure_distance MEANING("Distance from the outline. A hairline glows as brightly as a disc")
 } effect_layer_style_measure;
 
-typedef enum effect_layer_style_side : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_layer_style_side : uint32_t {
     effect_layer_style_side_behind MEANING("Under the layer, and seen through it where it is clear"),
     effect_layer_style_side_around MEANING("Under the layer and cut out beneath it"),
     effect_layer_style_side_within MEANING("Inside the shape. A blurred copy then darkens or lights what it leaves open, as a shadow cast into a hole does"),
@@ -47,7 +47,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_layer_style_copi
     effect_layer_style_copies_swept MEANING("All the way from the shape to its copy, as the walls of a solid letter do. Lamps light the wall by the way it faces")
 } effect_layer_style_copies;
 
-typedef enum effect_layer_ink : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_layer_ink : uint32_t {
     effect_layer_ink_even MEANING("The color of the style"),
     effect_layer_ink_regions MEANING("One color for each region, mixed where they run together"),
     effect_layer_ink_content MEANING("The layer itself, carried from the edge of each region into the joint between them")
@@ -208,14 +208,14 @@ struct Styled_shape {
             const Shape_contour copy = contour_at(offset, deviation).grown(spread);
             const float far_side = copy.distance + metal::min(copy.width, 8.0F * deviation);
             const auto blurred = [&] { return normal_survival(copy.distance / deviation) - normal_survival(far_side / deviation); };
-            return copy.width <= 0.0F || copy.distance >= INFINITY ? 0.0F : deviation > 0.0F ? metal::saturate(blurred()) : copy.area(float2(at.site.pixel));
+            return copy.width <= 0.0F || copy.distance >= INFINITY ? 0.0F : deviation > 0.0F ? metal::saturate(blurred()) : copy.area(at.site.pitch);
         };
         const auto grown = [&] {
             constexpr float faintest = 0x1p-10F;
-            const float wide = metal::max3(deviation, 0.5F * metal::abs(spread), 0.5F * at.site.pixel);
+            const float wide = metal::max3(deviation, 0.5F * metal::abs(spread), 0.5F * at.site.pixel());
             const float share = opacity(offset, wide);
             const float distance = -wide * normal_quantile(metal::clamp(share, faintest, 1.0F - faintest)) - spread;
-            const float edge = metal::max(deviation, 0.5F * at.site.pixel);
+            const float edge = metal::max(deviation, 0.5F * at.site.pixel());
             return share > faintest ? normal_survival(distance / edge) : 0.0F;
         };
         return outline.source != effect_layer_outline_source_alpha ? filled() : spread != 0.0F ? grown() : opacity(offset, deviation);
@@ -229,9 +229,9 @@ struct Styled_shape {
 
         const Steps<effect_most_reads> steps(metal::max(at.site.reads, 1U));
         const float depth = metal::max(metal::length(offset), FLT_MIN);
-        const float least = metal::max(at.site.pixel, depth / float(steps.count));
+        const float least = metal::max(at.site.pixel(), depth / float(steps.count));
         const auto away = [&](const float2 carried) {
-            return outline.measured() ? contour_at(carried, 0.0F).grown(spread) : Shape_contour{at.site.pixel * (0.5F - opacity(carried, 0.0F)), float2(0.0F)};
+            return outline.measured() ? contour_at(carried, 0.0F).grown(spread) : Shape_contour{at.site.pixel() * (0.5F - opacity(carried, 0.0F)), float2(0.0F)};
         };
         const Sweep found = fold(
             steps,
@@ -243,7 +243,7 @@ struct Styled_shape {
                 return March{next, edge.distance < held.nearest.distance ? Sweep{edge.distance, edge.slope, way} : held.nearest};
             },
             [&](const March held) {
-                return held.travel <= depth && held.nearest.distance > -0.5F * at.site.pixel;
+                return held.travel <= depth && held.nearest.distance > -0.5F * at.site.pixel();
             }).nearest;
         return {found.distance, safe_normalize(found.facing), found.way};
     }
@@ -256,11 +256,11 @@ struct Styled_shape {
         const auto fill = [&](const uint index, const thread effect_layer_region& region, const Shape_contour contour) {
             const auto carried = [&] {
                 const float4 rectangle = region.rectangle;
-                const float2 inner = contour.distance > 0.0F ? point - contour.slope * (contour.distance + site.pixel) : point;
+                const float2 inner = contour.distance > 0.0F ? point - contour.slope * (contour.distance + site.pixel()) : point;
                 const float2 anchor = metal::clamp(inner, rectangle.xy, rectangle.xy + rectangle.zw);
                 return at.clamped(site.position + metal::clamp(anchor - point, -style.pull, style.pull));
             };
-            return site.linear(content ? carried() : float4(site.colors[style.first_color + index]));
+            return content ? site.linear(carried()) : site.light(style.first_color + index);
         };
         const auto mixed = [&] { return outline.count > 0U ? outline.joined<float4>(site, fill).shape.mixed() : site.linear(at.clamped(at.site.position)); };
         return content || (style.ink == effect_layer_ink_regions && outline.count > 0U) ? color * unpremultiply(mixed()) : color;
@@ -269,7 +269,7 @@ struct Styled_shape {
     auto turned(const float2 offset, const float2 facing, const float radius) const -> float {
         const float2 heading = safe_normalize(facing);
         const auto stepped = [&] {
-            const float2 step = metal::max(radius, at.site.pixel) * heading;
+            const float2 step = metal::max(radius, at.site.pixel()) * heading;
             return opacity(offset + step, 0.0F) - opacity(offset - step, 0.0F);
         };
         return metal::saturate(outline.measured() ? metal::dot(safe_normalize(contour_at(offset, radius).slope), heading) : stepped());
@@ -282,7 +282,7 @@ struct Styled_shape {
         const bool distance = style.measure == effect_layer_style_measure_distance;
         const auto faded = [&] {
             const float edge = contour_at(offset, deviation).distance;
-            const float away = metal::max((inner ? -edge : edge) - style.spread, 0.0F) / metal::max(deviation, 0.5F * at.site.pixel);
+            const float away = metal::max((inner ? -edge : edge) - style.spread, 0.0F) / metal::max(deviation, 0.5F * at.site.pixel());
             return metal::exp(-0.5F * away * away);
         };
         const auto blurred = [&] {
@@ -390,7 +390,7 @@ static inline auto styled(const Layer_rows rows, const uint count, const Shape& 
         const bool cast = lamps.casts(style);
         const auto walled = [&](const float4 color) -> Ink {
             const auto sweep = shape.swept(float2(style.offset), style.spread);
-            const float edge = metal::max(style.radius / effect_layer_style_deviations, 0.5F * shape.at.site.pixel);
+            const float edge = metal::max(style.radius / effect_layer_style_deviations, 0.5F * shape.at.site.pixel());
             const float3 lit = (1.0F - style.foot * sweep.way) * lamps.toned(sweep.facing) * color.rgb;
             return {packed_layer(premultiply(float4(lit, color.a), shape.shaded(style, rows.knots, float2(style.offset), shape_coverage(sweep.distance, 2.0F * edge)))), float3(0.0F)};
         };

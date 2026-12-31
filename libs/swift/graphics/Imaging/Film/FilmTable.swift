@@ -12,13 +12,7 @@ public struct FilmTable: Equatable, Sendable {
 
     public init(table: any MTLTexture) throws(RenderingError) {
         try Self.requireTable(table)
-        try RenderingError.require(table.storageMode == .shared, .parameters)
-        let stride = table.width * MemoryLayout<SIMD4<Float>>.stride
-        var texels = Data(count: stride * table.height)
-        unsafe texels.withUnsafeMutableBytes { bytes in
-            unsafe bytes.baseAddress.map { first in unsafe table.getBytes(first, bytesPerRow: stride, from: MTLRegionMake2D(0, 0, table.width, table.height), mipmapLevel: 0) } ?? ()
-        }
-        self.texels = texels
+        texels = try table.rgba32FloatTexels().withUnsafeBytes { bytes in unsafe Data(bytes) }
     }
 
     public static func developed(_ process: imaging_film_process, into table: any MTLTexture) -> Pass {

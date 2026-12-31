@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -20,22 +21,22 @@ public import VectorLayout
     public var page: vector_page
     public var heights: (any MTLTexture)? = nil
     public var color: SIMD4<Float>
-    public var frame: packed_float3x2 = .unplaced
+    public var frame: packed_float3x2 = .identity
 
     // --- [PASSES]
 
     public func plan(
-        _ stroke: Stroke, over earlier: (any MTLTexture)? = nil, into results: [vector_deposit_role: any MTLTexture], making made: Set<vector_deposit_role> = []
+        _ stroke: Stroke, over earlier: (any MTLTexture)? = nil, into results: [vector_deposit_role: any MTLTexture] = [:], making made: Set<vector_deposit_role> = []
     ) throws(RenderingError) -> Pass.Plan {
         let sources: [vector_deposit_role: (any MTLTexture)?] = [.strokes: try stroke.pressed(), .places: stroke.places, .earlier: earlier, .heights: heights]
-        let deposit = vector_deposit_request(frame: frame, color: color, length: stroke.length, stroke: stroke.number, sample_count: UInt32(stroke.samples.count))
-        return Pass.Plan(reading: sources.mapValues { $0.map { .texture($0) } }, writing: results.mapValues { .texture($0) }, making: made, library: .bundle(VectorScene.shaders)) {
-            [medium, page] request, storage, size, refusal in
-            stroke.samples.withUnsafeBufferPointer { samples in
-                let record = unsafe vector_deposit(medium: medium, page: page, request: deposit, samples: samples.baseAddress)
-                return withUnsafePointer(to: record) { value in unsafe vector_deposit_plan(value, request, storage, size, refusal) }
-            }
-        }
+        let deposit = vector_deposit_request(frame: frame, color: color, length: stroke.length, stroke: stroke.number, sample_count: UInt32(clamping: stroke.samples.count))
+        let wanted = results.isEmpty && made.isEmpty ? [.picture] : made
+        let fresh = Dictionary(uniqueKeysWithValues: wanted.map { role in (role, Pass.Plan.Resource.destination(format: .rgba32Float)) })
+        let sized = [results[.picture], results[.deposits], results[.contacts], stroke.places, earlier].firstNonNil(\.self) ?? stroke.coverage
+        let writing = fresh.merging(results.mapValues { .texture($0) }) { _, supplied in supplied }
+        return unsafe Pass.Plan(
+            vector_deposit_plan, size: SIMD2(sized.width, sized.height), reading: sources.mapValues { $0.map { .texture($0) } }, writing: writing, library: .bundle(VectorScene.shaders)
+        ) { arena in unsafe vector_deposit(medium: medium, page: page, request: deposit, samples: arena.buffer(stroke.samples)) }
     }
 
     public static func heights(of picture: any MTLTexture, into heights: any MTLTexture) throws(RenderingError) -> [Pass] {

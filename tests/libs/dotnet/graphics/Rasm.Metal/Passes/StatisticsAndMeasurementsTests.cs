@@ -318,4 +318,24 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.True(right * measured.Direction.X + up * measured.Direction.Y > 0.7f, measured.Direction.ToString(format: null, CultureInfo.InvariantCulture));
         Assert.InRange(measured.Backlight, float.NegativeInfinity, 1f);
     }
+
+    [Fact]
+    public void ARigFollowsAPhotographWithNoMoreLampsThanAsked() {
+        PixelExtent extent = PixelExtent.Validated(192, 32).ThrowIfFail();
+        PixelFrame photograph = TextureSamples.Frame(PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(0.2f + 0.6f * p.X / extent.Width), 1f)), extent);
+        MeasuredLighting light = Measured(Picture.Of(photograph), new Measurement.Lighting());
+        Palette palette = Palette.Of(new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 1d, 0d, 0d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 1d));
+        LightingSetup setup = LightingSetup.Unlit with { Lamps = [LightRigLamp.Default with { Role = LightRigRole.Key }], Cards = [LightRigCard.Default] };
+
+        LightingSetup whole = setup.Following(light, palette);
+        LightingSetup dark = setup.Following(light, palette, most: -1);
+
+        Assert.Equal([3, 2, 0], Seq(whole, setup.Following(light, palette, most: 2), dark).Map(static held => held.Lamps.Count));
+        Assert.Equal(Placed(whole).Take(2), Placed(setup.Following(light, palette, most: 2)));
+        Assert.True(whole.Cards[0].Azimuth.Radians > 0.5d);
+        Assert.Equal((whole.Cards[0].Azimuth, whole.Sky.Level), (dark.Cards[0].Azimuth, dark.Sky.Level));
+        Assert.NotEmpty(TestHost.Renderer.Measured(setup.Following(photograph, most: 1_000)).Run().Lamps);
+
+        static Seq<(LightRigRole, UnitsNet.Angle, float)> Placed(LightingSetup held) => held.Lamps.Map(static lamp => (lamp.Role, lamp.Azimuth, lamp.Stops));
+    }
 }

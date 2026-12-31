@@ -216,13 +216,13 @@ static inline auto seen_behind(const thread shading_surface_properties& material
 // --- [LEGIBILITY]
 
 template <typename Content>
-static inline auto lettered(const effect_layer_backing backing, const float2 point, const float pixel, const Content& content) -> float {
+static inline auto lettered(const effect_layer_backing backing, const float2 point, const float2 pitch, const Content& content) -> float {
     const auto step = [&](const float2 offset) {
         const float4 first = content(point + offset);
         const float4 last = content(point - offset);
         return metal::length(unpremultiply(first).rgb - unpremultiply(last).rgb) + metal::abs(first.a - last.a);
     };
-    const float edge = metal::max(step(float2(pixel, 0.0F)), step(float2(0.0F, pixel)));
+    const float edge = metal::max(step(float2(pitch.x, 0.0F)), step(float2(0.0F, pitch.y)));
     return backing.contrast.x < backing.contrast.y ? metal::smoothstep(backing.contrast.x, backing.contrast.y, edge) : metal::step(backing.contrast.x, edge);
 }
 
@@ -240,7 +240,7 @@ static inline auto lit_body(const thread effect_layer_body& body,
     const Shape_contour wall,
     const float plain,
     const float2 point,
-    const float pixel,
+    const float2 pitch,
     const float4 own,
     const Content& content) -> Lit_layer {
     constexpr float faint = 0x1p-5F;
@@ -262,13 +262,13 @@ static inline auto lit_body(const thread effect_layer_body& body,
     const metal::float2x2 hidden = form.front.slope_covariance;
     const graphics::shading::Slope_moments moments{form.front.slope, hidden[0].x + hidden[1].y, float2(hidden[0].x - hidden[1].y, 2.0F * hidden[1].x)};
     const auto surface = graphics::shading::Lit_surface::facing(
-        material, {.base = moments, .coat = moments}, plane, toward, graphics::shading::Glints{point, metal::float2x2(pixel), graphics::shading::Flakes::of(body.glints.x, body.glints.y)});
+        material, {.base = moments, .coat = moments}, plane, toward, graphics::shading::Glints{point, Dual<2>::diagonal(pitch), graphics::shading::Flakes::of(body.glints.x, body.glints.y)});
     const auto response = surface.viewed_from(toward, 1.0F);
     const float3 passed = response.lobes.outgoing.passed;
     const float3 diffused = response.lobes.outgoing.downward;
     const bool spreads = material.haze.a > 0.0F || metal::any(diffused > faint);
     const bool clear = body.content == effect_layer_content_beneath && metal::any(passed + diffused > 0.0F);
-    const Layer_passage behind = clear ? seen_behind(material, backing, form, wall, point, pixel, spreads, content) : Layer_passage{};
+    const Layer_passage behind = clear ? seen_behind(material, backing, form, wall, point, metal::max(pitch.x, pitch.y), spreads, content) : Layer_passage{};
     const float3 facing = slope_normal(form.front.slope);
     const float rim = body.light.surroundings.x * metal::saturate(2.0F - 2.0F * facing.z * facing.z);
     const auto bordering = [&]() __attribute__((always_inline)) {
@@ -338,7 +338,7 @@ static inline auto laid_out(const thread effect_layer_body& body, const thread L
     const Layer_edge edge = decorated || (Clipped && present) ? edge_of<Bodied>(outline, source.site) : Layer_edge{};
     const auto placed = [&]() __attribute__((always_inline)) {
         if constexpr (Clipped) {
-            const float share = present ? edge.contour.area(float2(source.site.pixel)) : 0.0F;
+            const float share = present ? edge.contour.area(source.site.pitch) : 0.0F;
             return layered(source.site, with<&Texture_layer::share>(source.layer, share));
         } else {
             return source;
@@ -364,20 +364,20 @@ static inline auto laid_out(const thread effect_layer_body& body, const thread L
         return relief == effect_layer_relief_source_picture ? site.image.sample(place / site.extent()).r : shown();
     };
     const auto laid = [&]() -> Lit_layer {
-        const float cover = own ? under.a : edge.contour.area(float2(metal::max(body.outline.feather, site.pixel)));
+        const float cover = own ? under.a : edge.contour.area(metal::max(float2(body.outline.feather), site.pitch));
         const float share = opacity * cover;
         const float4 below = own ? under : cover * under;
         const float4 beneath = (1.0F - opacity) * below;
         const auto made = [&]() -> Lit_layer {
             const effect_layer_backing backing = body.backing;
-            const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
-            const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, edge.plate, layer_place(point, site.pixel), read, site.payload);
+            const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pitch, sharp) : 1.0F;
+            const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, edge.plate, layer_place(point, site.pitch), read, site.payload);
             const auto varied = [&]() __attribute__((always_inline)) { return tiled(body.material, reinterpret_cast<const device shading_surface_tile*>(site.payload + body.tile - 1U), point); };
             const Tiled_surface worn = body.tile != 0U ? varied() : Tiled_surface{body.material, float2(0.0F)};
             const Dual<2> lean(0.0F, float2(body.lean));
             const Layer_form form{flattened(raised.front + Dual<2>(0.0F, worn.slope), plain) + lean, flattened(raised.back, plain) - lean, raised.shown};
             const auto bodied = [&]() {
-                return lit_body(body, worn.surface, rows.lamps, form, edge.contour, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
+                return lit_body(body, worn.surface, rows.lamps, form, edge.contour, plain, point, site.pitch, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
             };
             const float kept = share * form.shown;
             const Lit_layer seen = Bodied && kept > 0.0F ? bodied() : Lit_layer{};

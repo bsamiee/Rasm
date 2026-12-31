@@ -46,8 +46,17 @@ extension DesignCatalog {
 
     func file(at url: URL) throws(RenderingError) -> (any Sendable)? { try files[url]?.get() }
 
-    func tag(of type: Any.Type) -> (name: String, type: String?) {
-        types.elements.first { _, listed in listed == type }.map { name, _ -> (name: String, type: String?) in (name, nil) } ?? (Self.name(of: type), _mangledTypeName(type))
+    var registrations: Self { Self(Array(types.elements)) }
+
+    mutating func tag(of type: Any.Type) -> String {
+        switch types.elements.first(where: { $0.value == type }) {
+        case let pair?: return pair.key
+        case nil:
+            let stem = Self.name(of: type)
+            let name = DesignParts.unused(stem, among: Set(types.keys))
+            types[name] = type
+            return name
+        }
     }
 
     private static func name(of type: Any.Type) -> String {

@@ -8,7 +8,7 @@ import { InterfaceQuery } from '#/interface/query';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const LongestSide = Schema.Int.check(Schema.isGreaterThan(0));
-const TableCell = Schema.Struct({ text: Schema.String, frame: InterfaceElement.Frame, ...Struct.Record(['rowRange', 'columnRange'], Schema.optionalKey(Schema.Tuple([Schema.Natural, Schema.Natural]))) });
+const TableCell = Schema.Struct({ text: Schema.String, frame: InterfaceElement.Frame, ...Struct.Record(['rowRange', 'columnRange'], Schema.optionalKey(Schema.Tuple([Schema.Natural, Schema.Natural]).check(Schema.makeFilter(([start, end]) => start <= end)))) });
 const Image = Schema.Struct({
     png: Schema.Uint8Array,
     width: Schema.Int,
@@ -31,14 +31,14 @@ class Capture extends Schema.Opaque<Capture>()(
         source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(InterfaceElement.WindowNumber) }, element: { ref: InterfaceQuery.Target }, region: { frame: InterfaceElement.Frame, window: Schema.optionalKey(InterfaceElement.WindowNumber) } }),
         longestSide: Schema.OptionFromOptionalKey(LongestSide),
         mode: Schema.TaggedUnion({
-            still: { annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))), text: Schema.optionalKey(Schema.Boolean), names: Schema.optionalKey(Schema.Boolean) },
+            still: { annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String, window: Schema.optionalKey(InterfaceElement.WindowNumber) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))), text: Schema.optionalKey(Schema.Boolean), names: Schema.optionalKey(Schema.Boolean) },
             recording: { keyFrameLimit: Schema.Int.check(Schema.isGreaterThan(0)), duration: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)), movie: Schema.optionalKey(Schema.URL) },
         }),
     }),
 ) {
     static readonly Image = Image;
     static readonly LongestSide = LongestSide;
-    static readonly Outcome = Schema.Struct({ frames: Schema.Array(AutomationError.Result(Image)), restored: Schema.optionalKey(AutomationError.Json) });
+    static readonly Outcome = Schema.Struct({ frames: Schema.Array(AutomationError.Result(Image)), activation: Schema.optionalKey(Instance.ActivationState), restored: Schema.optionalKey(AutomationError.Json) });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,12 +1,12 @@
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { assertDefined, assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
+import { assertDefined, assertInstanceOf, assertNone, assertSome, assertTrue, assertUndefined } from '@effect/vitest/utils';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
-import { Array, type Cause, DateTime, Deferred, Duration, Effect, Fiber, Logger, Option, PlatformError, Queue, Ref, References, Result, Schema, Sink, Stream, Struct } from 'effect';
+import { Array, type Cause, DateTime, Deferred, Duration, Effect, Equal, Fiber, Function, Logger, Match, Option, PlatformError, Predicate, Queue, Record, Ref, References, Result, Schema, Sink, Stream, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { RpcSchema, RpcSerialization } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
@@ -15,6 +15,7 @@ import messages from '#/server-messages.json' with { type: 'json' };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Request = Schema.TaggedStruct('Request', { id: Schema.Union([Schema.String, Schema.Finite]), tag: Schema.String, payload: Schema.Unknown });
+type Connected = Effect.Success<typeof connectClient>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,14 +27,33 @@ const rewritten = <S extends Schema.Top & { readonly DecodingServices: never; re
     const codec = Schema.toCodecJson(schema);
     return Schema.encodeSync(codec)(Schema.decodeUnknownSync(codec, { onExcessProperty: 'error' })(message));
 };
+const isItems = (value: unknown): value is readonly unknown[] => Array.isArray(value);
+const isFields = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value);
+const withoutDefaults = (message: unknown): unknown =>
+    Match.value(message).pipe(
+        Match.when(isItems, (items) => items.map((item) => withoutDefaults(item))),
+        Match.when(isFields, (fields) => Record.map(Record.filter(fields, (value, key) => !Equal.equals(DEFAULTS.get(key), value)), withoutDefaults)),
+        Match.orElse(Function.identity),
+    );
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const DEFAULTS = new Map<string, unknown>([
+    ['modal', false],
+    ['truncated', false],
+    ['positional', false],
+    ['modifiers', []],
+]);
+const SESSION = '00000000-0000-4000-8000-000000000042';
+const OTHER_SESSION = '00000000-0000-4000-8000-000000000043';
+const UNDECODED = { logLevel: 'Error', text: 'server push decode failed' } as const;
 const INSTANCE_42 = Schema.decodeSync(Instance.fields.instance)('42@100');
 const REPLACEMENT = Schema.decodeSync(Instance.fields.instance)('42@200');
 const APP = { name: 'Canvas', identifier: 'example.canvas', url: 'file:///Applications/Canvas.app/', activationPolicy: 'regular' } as const;
 const RUNNING = { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] } as const;
 const PROCESS = { ...Struct.pick(APP, ['identifier', 'url']), instance: INSTANCE_42, state: RUNNING, listeningPorts: [] } as const;
+const WATCHED = { ...PROCESS, language: 'en', referenceScope: SESSION } as const;
+const ACTIVE = { instance: INSTANCE_42, mode: 'active' } as const;
 const LISTED = { _tag: 'installations', installations: [APP], unreadable: [] } as const;
 const INSTANCES = { _tag: 'instances', read: [PROCESS] } as const;
 const READY = [LISTED, INSTANCES] as const;
@@ -44,6 +64,9 @@ const SECOND_FAILURE = { _tag: 'AutomationError', reason: 'noChangeSeen', values
 const MISSING = PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcessSpawner', method: 'spawn', description: 'automation-server absent' });
 const CAPACITY = { _tag: 'JSONRPCError', reason: 'atCapacity', values: [], message: 'at capacity' } as const;
 const ENDED = { domain: 'AutomationError', reason: 'ended', message: 'automation-server ended' } as const;
+const SIGNALLED = { _tag: 'signal', signal: 11 } as const;
+const changed = (sequence: number, change: Schema.JsonObject, { referenceScope = SESSION, instance = INSTANCE_42 }: { readonly referenceScope?: string | undefined; readonly instance?: Instance['instance'] } = {}) => ({ _tag: 'changed', referenceScope, read: { instance, sequence, at: '2026-01-02T03:04:05.000Z', change } });
+const announced = (sequence: number, from?: Parameters<typeof changed>[2]) => changed(sequence, { _tag: 'announced', text: `change ${sequence}` }, from);
 const fakeServerProcess = Effect.gen(function* () {
     const [requests, output, diagnostics, exit] = yield* Effect.all([Queue.unbounded<typeof Request.Type>(), Queue.unbounded<string, Cause.Done>(), Queue.unbounded<Uint8Array, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
     const parser = RpcSerialization.ndJsonRpc().makeUnsafe();
@@ -122,6 +145,22 @@ const connectClient = Effect.gen(function* () {
     return { ...opened, client };
 });
 
+const watch = Effect.fnUntraced(function* ({ client, peer }: Pick<Connected, 'client' | 'peer'>, reply: Schema.JsonObject = WATCHED, request: Parameters<Connected['client']['watch']>[0] = ACTIVE) {
+    const watching = yield* client.watch(request).pipe(Effect.forkChild({ startImmediately: true }));
+    const { id } = yield* peer.take;
+    yield* peer.respond(id, reply);
+    return yield* Effect.map(Fiber.join(watching), Struct.get('watch'));
+});
+const hear = Effect.fnUntraced(function* ({ client, peer, subscription }: Pick<Connected, 'client' | 'peer' | 'subscription'>, ...pushes: readonly Schema.JsonObject[]) {
+    const elsewhere = yield* client.events.pipe(
+        Stream.filter(({ event }) => event.instance === REPLACEMENT),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+    );
+    yield* peer.push(subscription, ...pushes, announced(1, { instance: REPLACEMENT }));
+    yield* Fiber.join(elsewhere);
+});
+
 const launch = Effect.fnUntraced(function* (events: readonly Schema.Json[], payload?: Parameters<Effect.Success<typeof connectClient>['client']['launch']>[0]) {
     const { client, peer } = yield* connectClient;
     const notified = yield* Ref.make<readonly string[]>([]);
@@ -152,7 +191,7 @@ describe('AutomationRpcs', () => {
     });
 
     it.each(messages.pushes)('reads every field of a pushed $_tag event', (event) => {
-        assert.deepStrictEqual<unknown>(rewritten(AutomationRpcs.Event, event), event);
+        assert.deepStrictEqual<unknown>(rewritten(AutomationRpcs.Event, event), withoutDefaults(event));
     });
 
     it.each(messages.failures)('reads every field of the failure "$message"', (failure) => {
@@ -205,7 +244,7 @@ describe('AutomationClient subscription', () => {
                 { logLevel: 'Warn', text: 'instances read failed' },
                 { logLevel: 'Warn', text: 'session read failed' },
                 { logLevel: 'Warn', text: 'event read failed' },
-                { logLevel: 'Error', text: 'server push decode failed' },
+                UNDECODED,
             ]);
             assert.deepStrictEqual((yield* client.instances.get).entries.map(Struct.get('instance')), ['42@1700000000']);
             assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: false, locked: true, asleep: true, secureInput: { frontmostWhenEnabled: 4242 } }));
@@ -224,7 +263,7 @@ describe('AutomationClient subscription', () => {
             const reading = yield* client.instances.get.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             const listing = yield* client.installed.get.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             yield* peer.push(subscription, { ...LISTED, installations: 'malformed' });
-            assert.deepStrictEqual(yield* log, { logLevel: 'Error', text: 'server push decode failed' });
+            assert.deepStrictEqual(yield* log, UNDECODED);
             assert.deepStrictEqual((yield* Fiber.join(listing)).reason, { _tag: 'invalidReply' });
             assertUndefined(reading.pollUnsafe());
             yield* peer.push(subscription, LISTED, { _tag: 'instances', read: { $error: FIRST_INVENTORY_FAILURE } });
@@ -259,13 +298,42 @@ describe('AutomationClient subscription', () => {
         }),
     );
 
+    it.effect.each([
+        { unread: 'a failure', push: { _tag: 'instances', read: { $error: FIRST_INVENTORY_FAILURE } }, line: { logLevel: 'Warn', text: 'instances read failed' } },
+        { unread: 'a push it cannot read', push: { _tag: 'instances', read: 'malformed' }, line: UNDECODED },
+    ] as const)(
+        'keeps the last inventory and its watches past $unread, but lists no process until the next one arrives',
+        Effect.fnUntraced(function* ({ push, line }) {
+            const connected = yield* connectClient;
+            const { client, log } = connected;
+            const held = yield* watch(connected);
+            assert.isTrue((yield* client.instances.get).isRunning(INSTANCE_42));
+            const listing = yield* client.instances.changes.pipe(
+                Stream.map(({ entries }) => entries.map(Struct.get('instance'))),
+                Stream.take(2),
+                Stream.runCollect,
+                Effect.forkChild({ startImmediately: true }),
+            );
+            assertTrue(Option.isSome(client.listed(INSTANCE_42)));
+            yield* hear(connected, push);
+            assert.deepStrictEqual(yield* log, line);
+            assertNone(client.listed(INSTANCE_42));
+            assert.isTrue((yield* client.instances.get).isRunning(INSTANCE_42));
+            assertSome(client.watchId(INSTANCE_42), held);
+            yield* hear(connected, { ...INSTANCES, read: [PROCESS, { ...PROCESS, instance: REPLACEMENT }] });
+            assert.deepStrictEqual(yield* Fiber.join(listing), [[INSTANCE_42], [INSTANCE_42, REPLACEMENT]]);
+            assertTrue(Option.isSome(client.listed(INSTANCE_42)));
+        }),
+    );
+
     it.effect(
-        'publishes a changed instance',
+        'publishes a change of a process nothing watches, and drops one that names no session',
         Effect.fnUntraced(function* () {
-            const { peer, subscription, client } = yield* connectClient;
+            const { peer, subscription, client, log } = yield* connectClient;
             const waiting = yield* client.events.pipe(Stream.take(1), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
-            yield* peer.push(subscription, { _tag: 'changed', read: { instance: PROCESS.instance, sequence: 17, at: '2026-01-02T03:04:05.000Z', change: { _tag: 'announced', text: 'Circle added' } } });
-            assert.deepStrictEqual(yield* Fiber.join(waiting), [{ instance: INSTANCE_42, sequence: 17, at: DateTime.makeUnsafe('2026-01-02T03:04:05.000Z'), change: { _tag: 'announced', text: 'Circle added' } }]);
+            yield* peer.push(subscription, Struct.omit(announced(15), ['referenceScope']), announced(16, { referenceScope: 'session 42' }), announced(17));
+            assert.deepStrictEqual(yield* Fiber.join(waiting), [{ watch: Option.none(), event: { instance: INSTANCE_42, sequence: 17, at: DateTime.makeUnsafe('2026-01-02T03:04:05.000Z'), change: { _tag: 'announced', text: 'change 17' } } }]);
+            assert.deepStrictEqual(yield* Effect.all([log, log]), [UNDECODED, UNDECODED]);
         }),
     );
 
@@ -332,6 +400,133 @@ describe('AutomationClient subscription', () => {
                 assertInstanceOf(failure, AutomationError);
                 return { domain: failure.domain, reason: failure.reason._tag, message: failure.message };
             }), [expected, expected, expected]);
+        }),
+    );
+});
+
+describe('AutomationClient.watch', () => {
+    it.effect(
+        'holds what arrives before its reply, publishes the changes of its own session in order, and holds up no other process',
+        Effect.fnUntraced(function* () {
+            const connected = yield* connectClient;
+            const { client, peer, subscription } = connected;
+            const heard = yield* client.events.pipe(
+                Stream.filter(({ event }) => event.instance === INSTANCE_42),
+                Stream.take(3),
+                Stream.runCollect,
+                Effect.forkChild({ startImmediately: true }),
+            );
+            const watching = yield* client.watch(ACTIVE).pipe(Effect.forkChild({ startImmediately: true }));
+            const { id } = yield* peer.take;
+            yield* hear(connected, announced(1), announced(90, { referenceScope: OTHER_SESSION }), announced(2));
+            assertNone(client.watchId(INSTANCE_42));
+            yield* peer.respond(id, WATCHED);
+            const { watch: held } = yield* Fiber.join(watching);
+            yield* peer.push(subscription, announced(91, { referenceScope: OTHER_SESSION }), announced(3));
+            assert.deepStrictEqual(
+                (yield* Fiber.join(heard)).map((received) => [received.watch, received.event.sequence]),
+                [1, 2, 3].map((sequence) => [Option.some(held), sequence]),
+            );
+        }),
+    );
+
+    it.effect(
+        'fails where the process exits before its reply, after publishing both reports of that exit and nothing else',
+        Effect.fnUntraced(function* () {
+            const connected = yield* connectClient;
+            const { client, peer } = connected;
+            const heard = yield* client.events.pipe(Stream.take(3), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+            const watching = yield* client.watch(ACTIVE).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+            const { id } = yield* peer.take;
+            yield* hear(
+                connected,
+                changed(7, { _tag: 'closed', container: 1, kind: 'dialog' }),
+                changed(8, { _tag: 'exited', termination: { ...SIGNALLED, reportPending: true } }),
+                { ...INSTANCES, read: [{ ...PROCESS, state: { _tag: 'exited', termination: SIGNALLED } }] },
+                changed(9, { _tag: 'exited', termination: SIGNALLED }),
+            );
+            yield* peer.respond(id, WATCHED);
+            assertTrue(AutomationError.hasReason('ended')(yield* Fiber.join(watching)));
+            assertNone(client.watchId(INSTANCE_42));
+            assert.deepStrictEqual(
+                (yield* Fiber.join(heard)).map(({ event }) => [event.instance, event.sequence]),
+                [[INSTANCE_42, 8], [INSTANCE_42, 9], [REPLACEMENT, 1]],
+            );
+        }),
+    );
+
+    it.effect.each([
+        { name: 'the same watch to another mode of its session', isKept: true, renew: (connected: Connected) => watch(connected, WATCHED, { instance: INSTANCE_42, mode: 'passive' }) },
+        { name: 'a new watch to a session that took over', isKept: false, renew: (connected: Connected) => watch(connected, { ...WATCHED, referenceScope: OTHER_SESSION }, { instance: INSTANCE_42, mode: 'passive' }) },
+        {
+            name: 'a new watch to a process released since, before the release is answered',
+            isKept: false,
+            renew: Effect.fnUntraced(function* (connected: Connected) {
+                const releasing = yield* connected.client.release({ instance: INSTANCE_42 }).pipe(Effect.forkChild({ startImmediately: true }));
+                const { id, tag } = yield* connected.peer.take;
+                assert.strictEqual(tag, 'release');
+                assertNone(connected.client.watchId(INSTANCE_42));
+                yield* connected.peer.respond(id);
+                yield* Fiber.join(releasing);
+                return yield* watch(connected);
+            }),
+        },
+        {
+            name: 'a new watch to a server that started again',
+            isKept: false,
+            renew: Effect.fnUntraced(function* ({ client, peers, restart }: Connected) {
+                yield* restart;
+                const peer = yield* Queue.take(peers);
+                assert.strictEqual((yield* peer.take).tag, 'subscribe');
+                assertNone(client.watchId(INSTANCE_42));
+                return yield* watch({ client, peer });
+            }),
+        },
+    ])(
+        'gives $name',
+        Effect.fnUntraced(function* ({ renew, isKept }) {
+            const connected = yield* connectClient;
+            const first = yield* watch(connected);
+            const second = yield* renew(connected);
+            assert.strictEqual(second === first, isKept);
+            assertSome(connected.client.watchId(INSTANCE_42), second);
+        }),
+    );
+
+    it.effect(
+        'keeps a watch whose change of mode the server refuses',
+        Effect.fnUntraced(function* () {
+            const connected = yield* connectClient;
+            const { client, peer } = connected;
+            const held = yield* watch(connected);
+            const changing = yield* client.watch({ instance: INSTANCE_42, mode: 'passive' }).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+            yield* Effect.flatMap(peer.take, ({ id }) => peer.refuse(id));
+            assert.strictEqual((yield* Fiber.join(changing)).message, CAPACITY.message);
+            assertSome(client.watchId(INSTANCE_42), held);
+        }),
+    );
+
+    it.effect(
+        'asks the server nothing for a mode and a session its inventory already shows',
+        Effect.fnUntraced(function* () {
+            const connected = yield* connectClient;
+            const { client, peer } = connected;
+            const held = yield* watch(connected);
+            yield* hear(connected, { ...INSTANCES, read: [WATCHED] });
+            const again = yield* Effect.raceFirst(client.watch(ACTIVE), Effect.flatMap(peer.take, ({ tag }) => Effect.die(new Error(`unexpected ${tag}`))));
+            assert.deepStrictEqual([again.watch, again.watched.referenceScope], [held, SESSION]);
+        }),
+    );
+});
+
+describe('AutomationClient.act', () => {
+    it.effect(
+        'dies on a reply it cannot read, which tells no caller whether the steps ran',
+        Effect.fnUntraced(function* () {
+            const { client, peer } = yield* connectClient;
+            const acting = yield* client.act({ instance: INSTANCE_42, steps: [{ _tag: 'press', at: 4 }] }).pipe(Effect.catchDefect(Effect.succeed), Effect.forkChild({ startImmediately: true }));
+            yield* Effect.flatMap(peer.take, ({ id }) => peer.respond(id, { outcomes: 0 }));
+            assertTrue(Schema.isSchemaError(yield* Fiber.join(acting)));
         }),
     );
 });

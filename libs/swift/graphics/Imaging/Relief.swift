@@ -25,7 +25,7 @@ extension imaging_relief {
         reading[.continuations] = rows.isEmpty ? nil : .array(rows)
         let writing = try imaging_relief_role.carried.resources(following: carried, beside: measures, limit: Int(imaging_relief_planes))
         var record = self
-        record.continuations = UInt32(rows.count)
+        record.continuations = UInt32(clamping: rows.count)
         return Pass.Plan(unsafe imaging_relief_plan, record, reading: reading, writing: writing, making: making, library: .imaging)
     }
 }
@@ -49,8 +49,8 @@ extension imaging_region_search {
         reading[.values] = .texture(values)
         reading[.continuations] = rows.isEmpty ? nil : .array(rows)
         var record = self
-        record.continuations = UInt32(rows.count)
-        return Pass.Plan(unsafe imaging_regions_plan, record, size: SIMD2(values.width, values.height), reading: reading, writing: results, making: making, stream: stream, library: .imaging)
+        record.continuations = UInt32(clamping: rows.count)
+        return Pass.Plan(unsafe imaging_regions_plan, record, size: values.extent, reading: reading, writing: results, making: making, stream: stream, library: .imaging)
     }
 }
 
@@ -72,7 +72,7 @@ extension imaging_padding {
         pictures[.continuations] = rows.isEmpty ? nil : .array(rows)
         let writing = try imaging_padding_role.padded.resources(following: padded, limit: limit)
         var record = self
-        record.continuations = UInt32(rows.count)
+        record.continuations = UInt32(clamping: rows.count)
         return Pass.Plan(unsafe imaging_padding_plan, record, reading: pictures, writing: writing, library: .imaging)
     }
 }
@@ -88,12 +88,12 @@ extension imaging_erosion {
         of levels: any MTLTexture, reading measures: [imaging_erosion_role: any MTLTexture] = [:], continuing rows: [imaging_continuation] = [],
         into results: [imaging_erosion_role: any MTLTexture] = [:], making: Set<imaging_erosion_role> = []
     ) -> Pass.Plan {
-        var reading = measures.mapValues { Pass.Plan.Resource.texture($0) }
+        var reading = measures.resources
         reading[.levels] = .texture(levels)
         reading[.continuations] = rows.isEmpty ? nil : .array(rows)
         var record = self
-        record.continuations = UInt32(rows.count)
+        record.continuations = UInt32(clamping: rows.count)
         return Pass.Plan(
-            unsafe imaging_erosion_plan, record, size: SIMD2(levels.width, levels.height), reading: reading, writing: results.mapValues { .texture($0) }, making: making, library: .imaging)
+            unsafe imaging_erosion_plan, record, size: levels.extent, reading: reading, writing: results.resources, making: making, library: .imaging)
     }
 }

@@ -4,25 +4,38 @@ include "declarations";
 
 # --- [VALUES]
 
-def rounding: fabs * pow(2; -23);
-
-def number($member; $place): if type != "number" then refused($place; "is \(tojson), no number")
-    elif ($member.scalar // "float32" | startswith("float") | not) and floor != . then refused($place; "is \(tojson), no integer")
-    elif ($member.least != null and . < ($member.least | . - rounding)) or ($member.most != null and . > ($member.most | . + rounding)) then refused($place; "is \(.), outside \($member.least // "any") to \($member.most // "any")")
+def number($member; $place):
+    def value: if $member.scalar | IN("float16", "float32") then stored($member.scalar) else . end;
+    ($member.scalar // "float32" | startswith("float") | not) as $whole
+    | if type != "number" then refused($place; "is \(tojson), no number")
+    elif $whole and floor != . then refused($place; "is \(tojson), no integer")
+    elif ($member.least != null and value < ($member.least | value)) or ($member.most != null and value > ($member.most | value)) then refused($place; "is \(.), outside \($member.least // "any") to \($member.most // "any")")
+    elif $whole then floor
     else . end;
 
 def lanes($member; $place): if type == "array" then . else [.] end | flatten(1) | ($member.lanes * ($member.count // 1)) as $most
     | if length == $most or ($member.count != null and length < $most and length % $member.lanes == 0) then map(number($member; $place)) else refused($place; "needs \($most) numbers, not \(tojson)") end;
 
-def answers($member; $place): to_entries | map("\($place).knots[\(.key)]" as $at | .value | if type == "array" and length == 2 then [.[0], (.[1] | lanes($member; $at))] else refused($at; "is \(tojson), no pair of a place and a value") end);
+def answers($member; $place):
+    def ordinate($at): ($member.lanes * ($member.count // 1)) as $width
+        | if type != "array" and $width == 1 then [number($member; $at)]
+          elif type == "array" and length == $width then to_entries | map(.key as $lane | .value | number($member; "\($at)[\($lane)]"))
+          else refused($at; "needs \($width) numbers, not \(tojson)") end;
+    if has("knots") | not then .
+    elif .knots | type != "array" then refused("\($place).knots"; "is \(.knots | tojson), no list of pairs")
+    else .knots |= (to_entries | map("\($place).knots[\(.key)]" as $at | .value
+        | if type != "array" or length != 2 then refused($at; "is \(tojson), no pair of a place and a value")
+          elif .[0] | type != "number" then refused("\($at)[0]"; "is \(.[0] | tojson), no number")
+          else [.[0], (.[1] | ordinate("\($at)[1]"))] end)) end;
 
-def changed($value; $size; $at; read): reduce ($value | to_entries[]) as $entry (. // []; ((map(objects | .name) | index([$entry.key])) // ($entry.key | capture("^\\[(?<place>\\d+)\\]$").place | tonumber) // null) as $index | "\($at)\($entry.key | if startswith("[") then . else ".\(.)" end)" as $at
+def changed($value; $size; $at; read): reduce ($value | to_entries[]) as $entry (. // []; ((map(.name? // null) | index([$entry.key])) // ($entry.key | capture("^\\[(?<place>\\d+)\\]$").place | tonumber) // null) as $index | "\($at)\($entry.key | if startswith("[") then . else ".\(.)" end)" as $at
     | if $index == null or $index * $size > length then refused($at; "is no entry of \(length / $size)")
       elif $entry.value == null then del(.[$index * $size:($index + 1) * $size])
       else .[$index * $size:($index + 1) * $size] = [{held: .[$index * $size], value: $entry.value, $at} | read] end);
 
 def choice($member; $place): ($member.cases | map(.name)) as $known
-    | if (if $member.flags then arrays else empty end // [.]) - $known == [] then . else refused($place; "is \(tojson), none of \($known | join(", "))") end;
+    | def named($at): if IN($known[]) then . else refused($at; "is \(tojson), none of \($known | join(", "))") end;
+      if $member.flags and type == "array" then to_entries | map(.key as $index | .value | named("\($place)[\($index)]")) else named($place) end;
 
 def bytes: explode[] | if . < 128 then . elif . < 2048 then 192 + (. / 64 | floor), 128 + . % 64
     elif . < 65536 then 224 + (. / 4096 | floor), 128 + (. / 64 | floor) % 64, 128 + . % 64
@@ -56,7 +69,7 @@ def formed($book; $record; $place; $node): . as $before | $book.fields[$record] 
       def followed($member; $at; $value): (objects | .follows // .response) // {} | ($value | keys_unsorted - ["field", "knots", "blend", "measure", "lane", "reach", "value", "follows", "extent"]) as $strange
           | ($value.field | strings | $book.shared[.]) // {node: $value.field, at: "\($at).field"} as {node: $field, at: $from}
           | if $strange != [] then refused($at; "holds \($strange | join(", ")), no part of a control that follows") else . end
-          | . + ($value | del(.field) | (.knots | values) |= answers($member; $at))
+          | . + ($value | del(.field) | answers($member; $at))
           | if $value | has("field") | not then . elif $field == null then del(.field)
             elif $field | type != "object" then refused($at; "follows \($field | tojson), and a look holds the field it follows as an object with its stage")
             elif $field.stage != null then .field = {stage: $field.stage, look: (null | formed($book; $field.stage; $from; ($field | del(.stage))))}
@@ -71,7 +84,7 @@ def formed($book; $record; $place; $node): . as $before | $book.fields[$record] 
             elif $member.kind == "picture" and $type == "string" then {picture: $value}
             elif $member.kind == "picture" and $book.records[$member.type].notes.slot == null then refused($at; "is \($value | tojson), no path of a picture")
             elif $member.kind == "response" or ($member.kind == "guide" and ($type | IN("number", "array"))) then
-                {response: ((.response // {}) + ($value | if $type == "object" then . elif $type == "array" and all(.[]; type == "array") then {knots: .} else {knots: [[0, .]]} end | (.knots | values) |= answers($member; $at)))}
+                {response: ((.response // {}) + ($value | if $type == "object" then . elif $type == "array" and all(.[]; type == "array") then {knots: .} else {knots: [[0, .]]} end | answers($member; $at)))}
             elif $member.kind == "field" and ($type | IN("object", "string")) then followed($member; $at; {field: $value})
             elif $type == "array" and $member.count == null and any($value[]; type == "object") then
                 if $value | length != $member.lanes then refused($at; "needs \($member.lanes) numbers, not \($value | length)") else null | member($name; $at; $value | with_entries(.key |= "[\(.)]")) end
@@ -79,7 +92,7 @@ def formed($book; $record; $place; $node): . as $before | $book.fields[$record] 
                 (if type == "object" then .lanes // refused($at; "changes lanes of \($value | keys_unsorted[0]) it holds, no numbers") else . end)
                 | (if $member.count != null and any($members[]; .counts == $name) then . else (. // []) + [range(length; $member.lanes * ($member.count // 1)) | 0] end)
                 | (if $member.count == null then 1 else $member.lanes end) as $size
-                | changed($value; $size; $at; . as $entry | if $size == 1 and ($entry.value | type == "object") then .held | followed($member | .lanes = 1; $entry.at; $entry.value) else .value | lanes($member | .count = null | .lanes = $size; $entry.at)[] end)
+                | changed($value; $size; $at; . as $entry | if $size == 1 and ($entry.value | type == "object") then .held | followed($member | .lanes = 1 | del(.count); $entry.at; $entry.value) else .value | lanes($member | .count = null | .lanes = $size; $entry.at)[] end)
                 | if any(.[]; type == "object") then {lanes: .} else lanes($member; $at) end
             elif $type == "object" then followed($member; $at; $value)
             elif $member.kind == "choice" then $value | choice($member; $at)
@@ -132,7 +145,10 @@ def written($book; $record; $path; $around): . as $look | ($around + [.held]) as
           elif $member.kind == "rows" then map(told + ([written($book; $member.part; ""; $around)] | pairs)) | group("rows"; $at)
           elif $member.kind == "part" then (if $member.count == null then {key: "", value: .} else to_entries[] | .key |= "[\(.)]" end) as $entry
               | "\($at)\($entry.key)" as $at | $entry.value | (select($member.count != null).name | values | group("names"; $at)), written($book; $member.part; $at; $around)
-          elif $member.kind == "choice" then [([.] | flatten) as $names | [$member.cases[] | select(IN(.name; $names[])) | .value] | add // 0] | group("values"; $at)
+          elif $member.kind == "choice" then ([.] | flatten) as $names | [$member.cases[] | select(IN(.name; $names[]))] as $cases
+              | (if $book.symbolic then {choice: $cases}
+                 elif $member.flags then [{measured: "FLAGS(\($member.type), \($cases | map(.symbol) | join(" | ") | select(. != "") // "0"))"}]
+                 else [$cases[0].value] end) | group("values"; $at)
           elif type == "array" and any($book.fields[$record][]; .counts == $name) then {counted: ., lanes: $member.lanes, count: (length / $member.lanes)} | group("values"; $at)
           elif type == "array" then range(0; length; $member.lanes) as $first | .[$first:$first + $member.lanes] | group("values"; if $member.count == null then $at else "\($at)[\($first / $member.lanes)]" end)
           elif .lanes != null then (.lanes | map(if type == "object" then .follows.value // 0 else . end) | group("values"; $at)),

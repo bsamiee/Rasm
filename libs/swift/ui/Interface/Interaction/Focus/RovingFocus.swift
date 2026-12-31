@@ -45,10 +45,10 @@ private struct RovingMoveModifier: ViewModifier {
     @Environment(\.layoutDirection) private var layoutDirection
 
     func body(content: Content) -> some View {
-        content.onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
+        content.onFieldKey(RovingDelta.keys) { press in
             let allowed = isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option])
             let delta = allowed ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection, pageSize: pageSize) : nil
-            return delta.map(perform) == true ? .handled : .ignored
+            return delta.map(perform) == true
         }
     }
 }
@@ -78,6 +78,18 @@ public enum RovingFocus: Sendable {
         }
     }
 
+    public static func step<ID: Equatable>(in eligible: some RandomAccessCollection<ID>, current: ID?, delta: RovingDelta, along axis: Axis = .vertical, boundary: RovingBoundary = .clamp) -> ID? {
+        switch (delta, axis) {
+        case (.home, _): eligible.first
+        case (.end, _): eligible.last
+        case (.left, .horizontal), (.up, .vertical): step(in: eligible, current: current, offset: -1, boundary: boundary)
+        case (.right, .horizontal), (.down, .vertical): step(in: eligible, current: current, offset: 1, boundary: boundary)
+        case (.pageUp(let count), _): step(in: eligible, current: current, offset: -max(1, count), boundary: boundary)
+        case (.pageDown(let count), _): step(in: eligible, current: current, offset: max(1, count), boundary: boundary)
+        case (.left, .vertical), (.right, .vertical), (.up, .horizontal), (.down, .horizontal): nil
+        }
+    }
+
     public static func reconcile<ID: Hashable>(in eligible: [ID], current: ID?, previousOrder: [ID] = []) -> ID? {
         let membership = Set(eligible)
         return switch current {
@@ -94,13 +106,14 @@ public enum RovingFocus: Sendable {
 
     // --- [TWO_DIMENSIONAL]
 
-    public static func step2D<ID: Equatable>(in rows: [[ID]], current: ID?, delta: RovingDelta, boundary: RovingBoundary = .clamp, layoutDirection: LayoutDirection = .leftToRight) -> ID? {
-        let nonEmptyRows = rows.filter { row in !row.isEmpty }
+    private static func destination(
+        from origin: (row: Int, column: Int)?, delta: RovingDelta, boundary: RovingBoundary, layoutDirection: LayoutDirection, rows: Int, width: (Int) -> Int
+    ) -> (row: Int, column: Int) {
         let horizontalSign = layoutDirection == .leftToRight ? 1 : -1
         let offset: (row: Int, column: Int)
         switch delta {
-        case .home: return nonEmptyRows.first?.first
-        case .end: return nonEmptyRows.last?.last
+        case .home: return (0, 0)
+        case .end: return (rows - 1, width(rows - 1) - 1)
         case .left: offset = (0, -horizontalSign)
         case .right: offset = (0, horizontalSign)
         case .up: offset = (-1, 0)
@@ -108,11 +121,36 @@ public enum RovingFocus: Sendable {
         case .pageUp(let count): offset = (-max(1, count), 0)
         case .pageDown(let count): offset = (max(1, count), 0)
         }
-        let position = current.flatMap { current in nonEmptyRows.enumerated().firstNonNil { rowIndex, row in row.firstIndex(of: current).map { (row: rowIndex, column: $0) } } }
-        return position.map { origin in
-            let row = nonEmptyRows[index(advancing: origin.row, count: nonEmptyRows.count, by: offset.row, boundary: boundary)]
-            return row[index(advancing: min(origin.column, row.count - 1), count: row.count, by: offset.column, boundary: boundary)]
-        } ?? nonEmptyRows.first?.first
+        return origin.map { origin in
+            let row = index(advancing: origin.row, count: rows, by: offset.row, boundary: boundary)
+            let count = width(row)
+            return (row, index(advancing: min(origin.column, count - 1), count: count, by: offset.column, boundary: boundary))
+        } ?? (0, 0)
+    }
+
+    static func step2D(in indices: Range<Int>, columns: Int, current: Int?, delta: RovingDelta) -> Int? {
+        let width = columns > 0 && !indices.isEmpty ? columns : nil
+        return width.map { columns in
+            let origin = current.flatMap { index -> (row: Int, column: Int)? in
+                let offset = indices.contains(index) ? index - indices.lowerBound : nil
+                return offset.map { position in
+                    let (row, column) = position.quotientAndRemainder(dividingBy: columns)
+                    return (row, column)
+                }
+            }
+            let rows = 1 + (indices.count - 1) / columns
+            let result = destination(from: origin, delta: delta, boundary: .clamp, layoutDirection: .leftToRight, rows: rows) { row in min(columns, indices.count - row * columns) }
+            return indices.lowerBound + result.row * columns + result.column
+        }
+    }
+
+    public static func step2D<ID: Equatable>(in rows: [[ID]], current: ID?, delta: RovingDelta, boundary: RovingBoundary = .clamp, layoutDirection: LayoutDirection = .leftToRight) -> ID? {
+        let occupied = rows.filter { !$0.isEmpty }
+        return occupied.first.map { _ in
+            let origin = current.flatMap { current in occupied.enumerated().firstNonNil { rowIndex, row in row.firstIndex(of: current).map { (row: rowIndex, column: $0) } } }
+            let result = destination(from: origin, delta: delta, boundary: boundary, layoutDirection: layoutDirection, rows: occupied.count) { occupied[$0].count }
+            return occupied[result.row][result.column]
+        }
     }
 
     public static func nearest<ID: Equatable>(

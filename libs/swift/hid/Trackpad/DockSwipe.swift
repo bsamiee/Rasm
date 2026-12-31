@@ -12,17 +12,7 @@ public import Pointer
         case pinch = 3
     }
 
-    private enum Field: UInt32 {
-        case hidType = 110
-        case motion = 123
-        case phase = 132
-
-        func value(in event: CGEvent) -> Int64? { CGEventField(rawValue: rawValue).map(event.getIntegerValueField) }
-    }
-
-    public static let eventType = CGEventType(rawValue: 30)
-    private static let hidType: Int64 = 23
-    private static let phases: [CGGesturePhase: GesturePhase] = [.began: .began, .changed: .changed, .ended: .ended, .cancelled: .cancelled]
+    public static let eventType = CGEventType(rawValue: kCGSEventDockControl)
 
     public let senderID: UInt64
     public let motion: Motion
@@ -31,10 +21,11 @@ public import Pointer
     public init?(_ event: CGEvent) { self.init(event, senderID: HIDEventReference.isAvailable() ? copyHIDEvent(of: event)?.senderID : nil) }
 
     init?(_ event: CGEvent, senderID: @autoclosure () -> UInt64?) {
-        let hardware = event.type == Self.eventType && Field.hidType.value(in: event) == Self.hidType && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
-        let motion = hardware ? Field.motion.value(in: event).flatMap(Motion.init(rawValue:)) : nil
-        let phase = motion == nil ? nil : Field.phase.value(in: event).flatMap(UInt32.init(exactly:)).flatMap(CGGesturePhase.init(rawValue:)).flatMap { Self.phases[$0] }
-        switch (motion, phase, phase == nil ? nil : senderID()) {
+        func value(of field: UInt32) -> Int64? { CGEventField(rawValue: field).map(event.getIntegerValueField) }
+        let isHardware = event.type == Self.eventType && value(of: kCGEventGestureHIDType) == kIOHIDEventTypeDockSwipe && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+        let motion = isHardware ? value(of: kCGEventGestureSwipeMotion).flatMap(Motion.init(rawValue:)) : nil
+        let phase = motion.flatMap { _ in value(of: kCGEventGesturePhase) }.flatMap(UInt32.init(exactly:)).flatMap(CGGesturePhase.init(rawValue:)).flatMap(GesturePhase.init(gesture:))
+        switch (motion, phase, phase.flatMap { _ in senderID() }) {
         case (let motion?, let phase?, let sender?) where sender != 0: self.init(senderID: sender, motion: motion, phase: phase)
         default: return nil
         }

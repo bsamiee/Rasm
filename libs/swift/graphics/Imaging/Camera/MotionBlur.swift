@@ -11,9 +11,11 @@ internal import simd
 // --- [SHUTTER]
 
 extension imaging_shutter {
-    public static func rotary(degrees angle: Double = 180, framesPerSecond rate: Double = 24) -> Self {
+    public static func rotary(degrees angle: Double = 180, framesPerSecond rate: Double = 24) throws(RenderingError) -> Self {
+        let seconds = Float(angle / 360 / rate)
+        try RenderingError.require(rate.isFinite && rate > 0 && seconds.isFinite && seconds >= 0, .parameters)
         var shutter = Self.cine
-        shutter.seconds = Float(angle / 360 / rate)
+        shutter.seconds = seconds
         return shutter
     }
 }
@@ -73,12 +75,8 @@ extension imaging_motion_blur {
     ) -> Pass.Plan {
         var record = self
         record.poses = UInt32(clamping: poses.count)
-        return Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { [record] request, storage, size, refusal in
-            poses.withUnsafeBufferPointer { poses in
-                unsafe withUnsafePointer(to: imaging_motion_blur_scene(blur: record, poses: poses.baseAddress, origin: origin, whole: whole)) { scene in
-                    unsafe imaging_motion_blur_plan(scene, request, storage, size, refusal)
-                }
-            }
+        return unsafe Pass.Plan(imaging_motion_blur_plan, size: size, reading: reading, writing: writing, making: making, library: .imaging) { [record] arena in
+            unsafe imaging_motion_blur_scene(blur: record, poses: arena.buffer(poses), origin: origin, whole: whole)
         }
     }
 }

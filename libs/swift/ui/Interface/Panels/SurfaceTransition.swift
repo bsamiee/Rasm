@@ -4,14 +4,14 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum SurfaceTransitionPhase: Equatable, Sendable {
+enum SurfaceTransitionPhase: Equatable, Sendable {
     case opening
     case closing
 }
 
-package struct SurfaceTransitionSample: Equatable, Sendable {
-    public let opacity: Double
-    public let scale: CGFloat
+struct SurfaceTransitionSample: Equatable, Sendable {
+    let opacity: Double
+    let scale: CGFloat
 }
 
 public struct SurfaceTransitionConfiguration: Equatable, Sendable {
@@ -35,7 +35,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
         self.curve = curve
     }
 
-    package static func resolved(for policy: Motion.Policy, scale: Motion = Motion(), configuration: Self? = nil) -> Self {
+    static func resolved(for policy: Motion.Policy, scale: Motion = Motion(), configuration: Self? = nil) -> Self {
         switch policy {
         case .system: configuration ?? Self(openDuration: scale.panelOpenDuration, closeDuration: scale.panelCloseDuration, closedScale: scale.scaleFadeFactor, curve: scale.decelerateCurve)
         case .reduced:
@@ -46,7 +46,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
         }
     }
 
-    package func duration(for phase: SurfaceTransitionPhase) -> TimeInterval {
+    func duration(for phase: SurfaceTransitionPhase) -> TimeInterval {
         switch phase {
         case .opening: openDuration
         case .closing: closeDuration
@@ -130,7 +130,7 @@ extension SurfaceTransitionConfiguration {
                 case (id?, .some):
                     self?.active?.sample = configuration.sample(phase: phase, progress: progress, from: initial)
                     self?.active?.apply()
-                default: break
+                default: ()
                 }
             }
             active = Transition(

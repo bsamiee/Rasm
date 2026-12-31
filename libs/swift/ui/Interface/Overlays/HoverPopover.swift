@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Clocks
 public import CoreGraphics
 public import SwiftUI
 
@@ -19,86 +20,84 @@ enum HoverPresence: Equatable, Sendable {
 }
 
 @MainActor private final class HoverCardPointer {
+    private struct Bridge {
+        let monitors: [EventMonitor]
+        let deliveries: [MouseMoveDelivery]
+        let exit: Task<Void, any Error>
+    }
+
     let label = ScreenAnchor()
     let card = ScreenAnchor()
     private var presence = HoverPresence.awaited
-    private var monitors: [EventMonitor] = []
-    private var deliveries: [MouseMoveDelivery] = []
-    private var exit: Task<Void, Never>?
     private var hold: HoverSession.Hold?
+    private var bridge: Bridge?
 
-    isolated deinit { exit?.cancel() }
+    isolated deinit { bridge?.exit.cancel() }
 
-    func follow(in session: HoverSession, exitDelay: Duration, close: @escaping @MainActor () -> Void) {
-        hold = session.hold()
-        monitors = [
-            EventMonitor.local(matching: .mouseMoved) { [weak self] event in
-                self?.settle(after: exitDelay, close)
-                return event
-            }, EventMonitor.global(matching: .mouseMoved) { [weak self] _ in self?.settle(after: exitDelay, close) }
-        ]
-        settle(after: exitDelay, close)
-    }
+    func open(in session: HoverSession) { hold = session.hold() }
 
-    func settle(after exitDelay: Duration, _ close: @escaping @MainActor () -> Void) {
-        deliveries = [label.window, card.window].compactMap(\.self).map(MouseMoveDelivery.acquire)
+    func settle(after exitDelay: Duration, on clock: any Clock<Duration>, _ close: @escaping @MainActor () -> Void) {
         let region = (label.frame ?? .null).union(card.window?.frame ?? .null)
         presence = presence.next(isInside: region.contains(NSEvent.mouseLocation))
-        switch (presence, exit) {
+        switch (presence, bridge) {
         case (.left, nil):
-            exit = Task { @MainActor in
-                do {
-                    try await Task.sleep(for: exitDelay)
+            let settle = { @MainActor [weak self] in self?.settle(after: exitDelay, on: clock, close) }
+            bridge = Bridge(
+                monitors: EventMonitor.everywhere(matching: .mouseMoved) { _ in settle() }, deliveries: [label.window, card.window].compactMap(\.self).map(MouseMoveDelivery.acquire),
+                exit: Task { @MainActor in
+                    try await clock.sleep(for: exitDelay)
                     try Task.checkCancellation()
-                } catch { return }
-                close()
-            }
-        case (.left, .some): break
-        case (.awaited, _), (.inside, _): exit.take()?.cancel()
+                    close()
+                })
+        case (.left, .some): ()
+        case (.awaited, _), (.inside, _): bridge.take()?.exit.cancel()
         }
     }
 
     func end() {
-        exit.take()?.cancel()
-        (presence, monitors, deliveries, hold) = (.awaited, [], [], nil)
+        bridge.take()?.exit.cancel()
+        (presence, hold) = (.awaited, nil)
     }
 }
 
 private struct HoverPopoverModifier<Card: View>: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.hoverSession) private var shared
+    @Environment(\.continuousClock) private var clock
     @State private var own = HoverSession()
     @State private var pointer = HoverCardPointer()
-    @State private var isPresented = false
+    @State private var isOpen = false
 
     let dwell: HoverDwell
+    let stated: Binding<Bool>?
     let arrowEdge: Edge?
     let maxWidth: CGFloat
     let card: () -> Card
 
     func body(content: Content) -> some View {
         let session = shared ?? own
-        let close = { @MainActor [presentation = $isPresented] in presentation.wrappedValue = false }
-        let settle: @MainActor () -> Void = { pointer.settle(after: dwell.exitDelay, close) }
-        let label = Button {
-            isPresented = true
-        } label: {
-            content
-        }.buttonStyle(.plain).background { ScreenAnchorProbe(anchor: pointer.label) }
-        return label.onHoverIntent(dwell: { HoverDwell(enterDelay: session.dwell(dwell).enterDelay) }, isEnabled: true) { isInside in
-            isPresented = isPresented || isInside
-            (isPresented ? settle : nil)?()
-        }.popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
-            FittedLayout(maxWidth: .points(maxWidth), maxHeight: nil) { VStack(alignment: .leading) { card() }.padding(theme.spacing.md) }.background { ScreenAnchorProbe(anchor: pointer.card) }
-                .onHover { _ in settle() }
-        }.onChange(of: isPresented) { _, isOpen in
-            switch isOpen {
-            case true: pointer.follow(in: session, exitDelay: dwell.exitDelay, close: close)
-            case false: pointer.end()
-            }
-        }.onDisappear {
-            isPresented = false
+        let presentation = stated ?? $isOpen
+        let settle = { @MainActor in pointer.settle(after: dwell.exitDelay, on: clock) { presentation.wrappedValue = false } }
+        source(content, presentation).windowAnchor(pointer.label.follow).onHoverIntent(dwell: { HoverDwell(enterDelay: session.dwell(dwell).enterDelay) }, isEnabled: true) { isInside in
+            presentation.commit(presentation.wrappedValue || isInside)
+            settle()
+        }.popover(isPresented: presentation, arrowEdge: arrowEdge) {
+            FittedLayout(maxWidth: .points(maxWidth), maxHeight: nil) { VStack(alignment: .leading) { card() }.padding(theme.spacing.md) }.windowAnchor(pointer.card.follow).onHover { _ in settle() }
+        }.onChange(of: presentation.wrappedValue) { _, isShown in (isShown ? { pointer.open(in: session) } : pointer.end)() }.onDisappear {
+            isOpen = false
             pointer.end()
+        }
+    }
+
+    @ContentBuilder private func source(_ content: Content, _ presentation: Binding<Bool>) -> some View {
+        switch stated {
+        case .some: content
+        case nil:
+            Button {
+                presentation.wrappedValue = true
+            } label: {
+                content
+            }.buttonStyle(.plain)
         }
     }
 }
@@ -107,6 +106,7 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
 
 extension View {
     public func hoverPopover<Card: View>(
-        dwell: HoverDwell = HoverDwell(enterDelay: .milliseconds(250)), arrowEdge: Edge? = nil, maxWidth: CGFloat = 300, @ContentBuilder content: @escaping () -> Card
-    ) -> some View { modifier(HoverPopoverModifier(dwell: dwell, arrowEdge: arrowEdge, maxWidth: maxWidth, card: content)) }
+        isPresented: Binding<Bool>? = nil, dwell: HoverDwell = HoverDwell(enterDelay: .milliseconds(250)), arrowEdge: Edge? = nil, maxWidth: CGFloat = 300,
+        @ContentBuilder content: @escaping () -> Card
+    ) -> some View { modifier(HoverPopoverModifier(dwell: dwell, stated: isPresented, arrowEdge: arrowEdge, maxWidth: maxWidth, card: content)) }
 }

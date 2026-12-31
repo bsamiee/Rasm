@@ -1,7 +1,11 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Text.Json.Nodes;
+using LanguageExt.UnsafeValueAccess;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
@@ -40,6 +44,50 @@ public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
             MaterialListing.Current.Place(driven.Stage, "film").Map(static place => (place.Offset, place.Parameter.Lanes, ((MaterialParameter.Valued)place.Parameter).Scalar)));
         Assert.Equal<(double, float)>([(0d, 0.25f), (1d, 0.75f)], control.Followed.Bind(static field => field.Response.Knots).Map(static knot => (knot.At, knot.Value)));
     }
+
+    // --- [CHOICES]
+
+    private const string Measured = "ink.measured";
+
+    private MaterialDesign Printed(double measured)
+        => MaterialDesign.Of(MaterialEdit.Add("paper", s_authored) + MaterialEdit.Add("print", MaterialListing.Current.Preset(nameof(material_impression), "offset"), on: "paper"), _library)
+            .Bind(design => design.Edit(MaterialEdit.Set($"print.{Measured}", measured))).ThrowIfFail();
+
+    private static MaterialStep Print(MaterialDesign design) => design.Step("print").IfNone(static () => throw new InvalidOperationException());
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InkMeasurementsSwitchOneAtATimeAndKeepWhatDrivesThem(bool live) {
+        MaterialDesign driven = Printed(33d).Edit(MaterialEdit.Field("wear", new field_value { most = 1f }), MaterialEdit.Stated($"print.{Measured}",
+            ("field", JsonValue.Create("wear")), ("knots", new JsonArray(new JsonArray(0d, 33d), new JsonArray(1d, 32d))), ("follows", JsonValue.Create(live)))).ThrowIfFail();
+
+        MaterialDesign metal = Switched(driven, "reflectance", on: false).ThrowIfFail();
+        MaterialDesign none = Switched(metal, "metal", on: false).ThrowIfFail();
+        Seq<Driven<double>> held = Seq(driven, metal, none).Map(static design =>
+            Assert.IsType<Field<MaterialDesign, Driven<double>>>(MaterialEditor.Field(Print(design), Measured).ValueUnsafe()).Member.Read(design).IfNone(double.NaN)).Strict();
+
+        Assert.Equal([33d, 32d, 0d], held.Map(static value => value.Value));
+        Assert.All(held, value => Assert.Equal((live, held[0].Followed), (value.Follows, value.Followed)));
+        Assert.NotEmpty(held[0].Followed);
+        _ = Expect.FailedReason(driven.Edit(MaterialEdit.Remove("print")).Bind(bare => Switched(bare, "metal", on: true)), MaterialReason.Absent);
+
+        Fin<MaterialDesign> Switched(MaterialDesign design, string name, bool on)
+            => Assert.Single(MaterialEditor.Fields<imaging_ink>(driven, Print(driven), "ink", []).Choose(static row => Optional(row as Field<MaterialDesign, bool>)),
+                row => row.Property.Key == MaterialPath.KeyOf("print", $"{Measured}.{name}")).Member.Written(design, on).Bind(changed => MaterialDesign.Read(changed.To(), _library));
+    }
+
+    [Fact]
+    public void InkMeasurementsReadByNameAndChangeWhole() {
+        MaterialParameter.Choice inks = Assert.IsType<MaterialParameter.Choice>(Print(Printed(33d)).Placed(Measured).ValueUnsafe()?.Parameter);
+        string Title(string name) => Assert.Single(inks.Cases, held => string.Equals(held.Name, name, StringComparison.Ordinal)).Title;
+
+        Assert.Equal([$"{Title("reflectance")}, {Title("metal")}", Title("metal"), Title("none"), "64"], Seq(33L, 32L, 0L, 64L).Map(inks.Named));
+        Assert.Equal([62L, 1L], Seq(63L, 0L).Map(inks.Next));
+        Assert.False(Assert.Single(Printed(1d).Differences(Printed(32d)).ThrowIfFail().Rows).Divides);
+    }
+
+    // --- [STAGES]
 
     [Fact]
     public void ASurfaceUsedTwiceIsFormedOnceAndBeforeWhatReadsIt() {

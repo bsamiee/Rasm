@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CoreGraphics
 internal import Foundation
 internal import Testing
 

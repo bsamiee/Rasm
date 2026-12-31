@@ -43,14 +43,22 @@ extension PerceptualColor {
     private init?(_ text: String, after prefixes: [String], in gamut: Gamut) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = trimmed.dropFirst(prefixes.first { prefix in !prefix.isEmpty && trimmed.hasPrefix(prefix) }?.count ?? 0)
-        let digits = body.count < 5 ? String(body.flatMap { digit in [digit, digit] }) : String(body)
-        switch try? [UInt8](hexEncoded: digits).lazy.map({ byte in Double(byte) / Double(UInt8.max) }) {
-        case let channels? where 3...4 ~= channels.count: self.init(gamut: gamut, encoded: SIMD3(channels.prefix(3)), alpha: channels.dropFirst(3).first ?? 1)
-        default: return nil
+        let digits: String? =
+            switch body.count {
+            case 3, 4: String(body.flatMap { digit in [digit, digit] })
+            case 6, 8: String(body)
+            default: nil
+            }
+        let channels = digits.flatMap { digits in try? [UInt8](hexEncoded: digits) }?.map { byte in Double(byte) / Double(UInt8.max) }
+        switch channels {
+        case let channels?: self.init(gamut: gamut, encoded: SIMD3(channels.prefix(3)), alpha: channels.dropFirst(3).first ?? 1)
+        case nil: return nil
         }
     }
 
     public func formatted<Style: FormatStyle>(_ style: Style) -> Style.FormatOutput where Style.FormatInput == Self { style.format(self) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FormatStyle where Self == PerceptualColor.HexFormatStyle { public static var hex: Self { Self() } }

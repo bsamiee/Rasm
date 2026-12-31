@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Concurrency
 internal import CustomDump
 internal import Encoding
 internal import Foundation
@@ -8,18 +9,31 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private struct ManualKey: CodingKey {
+    let stringValue: String
+    var intValue: Int? { nil }
+
+    init(exact name: String) { stringValue = name }
+    init?(stringValue _: String) { nil }
+    init?(intValue _: Int) { nil }
+}
+
 private enum Request: Decodable, Sendable {
     case echo(Date)
     case fail(limit: Int)
+    case manual(Int)
     case hold
 
     init(from decoder: any Decoder) throws {
+        let manual = try decoder.container(keyedBy: ManualKey.self)
+        let manualKey = ManualKey(exact: "manual")
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self =
-            switch fields.allKeys.first {
-            case .echo: .echo(try fields.decode(Date.self, forKey: .echo))
-            case .fail: .fail(limit: try fields.decode(Int.self, forKey: .fail))
-            case .hold, nil: .hold
+            switch (manual.contains(manualKey), fields.allKeys.first) {
+            case (true, _): .manual(try manual.decode(Int.self, forKey: manualKey))
+            case (false, .echo): .echo(try fields.decode(Date.self, forKey: .echo))
+            case (false, .fail): .fail(limit: try fields.decode(Int.self, forKey: .fail))
+            case (false, .hold), (false, nil): .hold
             }
     }
 
@@ -34,6 +48,7 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
         switch request {
         case .echo(let date): return .value(date)
         case .fail(let limit): throw JSONRPCError.overflow(limit: limit)
+        case .manual(let value): return .value(value * 3)
         case .hold:
             handler.yield()
             defer { handler.finish() }
@@ -68,15 +83,21 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
         expectNoDifference(error, .object(["_tag": .string("JSONRPCError"), "message": .string("overflow 7"), "reason": .string("overflow"), "values": .array([.string("7")])]))
     }
 
-    @Test func aCancelledRequestCancelsItsHandler() async throws {
+    @Test func aKeyBuiltByHandNamesItsMethod() async throws {
+        let tripled = try await exchanging { connection, _ in try await connection.request(RemoteMethod<Int, Int>("manual"), 7) }
+        expectNoDifference(tripled, 21)
+    }
+
+    @Test func aCancelledRequestCancelsItsHandlerWhateverMethodItsReaderFellBackFrom() async throws {
+        let fixed = Date(timeIntervalSince1970: 1_798_000_000.25)
         try await exchanging { connection, holding in
             var handler = holding.makeAsyncIterator()
-            let request = Task { await Result { () async throws(JSONRPCError) in try await connection.request(RemoteMethod<Never, Int>("hold")) } }
+            let request = Task { await Result { () async throws(JSONRPCError) in try await connection.request(RemoteMethod<Never, Int>("fallback")) } }
             try #require(await handler.next() != nil)
-            try await connection.request(RemoteMethod<Date, Date>("echo"), .now)
+            try await connection.request(RemoteMethod<Date, Date>("echo"), fixed)
             request.cancel()
             #expect(await handler.next() == nil)
-            let failure = await request.value[case: \.failure]
+            let failure = await request.value.failure
             #expect(failure?.is(\.cancelled) == true)
         }
     }

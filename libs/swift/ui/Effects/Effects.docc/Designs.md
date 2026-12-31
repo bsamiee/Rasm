@@ -14,7 +14,10 @@ struct Poster: Codable {
     var effects: EffectChain
 }
 
-func look(painted: CGImage, clip: ClipDecoder) -> EffectChain {
+let custom: DesignCatalog = ["halo": Halo.self]
+
+func look(painted: CGImage, clip: ClipDecoder) throws(RenderingError) -> EffectChain {
+    let halo = try Halo()
     let mask = Following.picture(.image(painted, holds: .data))
     let light = Following(ClipSource(clip).reading(.picture), lane: .luminance)
     let lamp = LayerLamp(placement: .near(.sphere(radius: 6), at: .fixed(.top), height: 90), intensity: 4)
@@ -28,12 +31,20 @@ func look(painted: CGImage, clip: ClipDecoder) -> EffectChain {
         EffectChain(LayerBody(outline: .rounded(), surface: glass), id: "title")
         EffectChain(LayerBody(outline: .region(effect_layer_region(CGRect(x: 40, y: 480, width: 120, height: 120), radius: 60)), surface: glass), id: "seal")
         EffectChain(NeonTube(gas: .stated(.pink)), id: "sign")
-        Halo()
+        halo
         LensFlare()
         Sharpen()
         WornFilm()
     }
 }
+```
+
+Colors that follow the appearance need an environment to be written in. Capture it once with the colors of the chain, and write the design inside its scope:
+
+```swift
+let effects = try look(painted: painted, clip: clip)
+let context = EffectContext(environment: environment, colors: effects.authoredColors)
+let design = try context.withEncodingColors { try Design(Poster(title: "Night market", effects: effects), knowing: custom) }
 ```
 
 Text given as `id` names an effect in the document. Shortened, the document reads:
@@ -52,14 +63,24 @@ Text given as `id` names an effect in the document. Shortened, the document read
 }
 ```
 
+Colors of the theme are stated by role, as in `{ "theme": "accent" }`. Limits and followers sit beside the effect they enclose, from the inside out, and `after` counts the limits inside a follower:
+
+```json
+{
+  "effect": "glare", "name": "halation",
+  "limits": [{ "mix": 0.5 }, { "mix": 0.8 }],
+  "following": [{ "number": "effect_glare.glare.threshold", "field": "picture", "after": 1 }]
+}
+```
+
 ### [01.1]-[EDIT]
 
 Places name one value by the keys that lead to it, with an effect by its name or its number (`effects[7]`). `Design` is a value, so an undo stack is a list of designs:
 
 ```swift
-var history = [try Design(Poster(title: "Night market", effects: look(painted: painted, clip: clip)))]
+var history = [design]
 
-func edit(_ place: String, _ value: some Codable) throws { history.append(try history[history.count - 1].setting(place, to: value)) }
+func edit(_ place: String, _ value: some Codable) throws { history.append(try history[history.count - 1].setting(place, to: value, knowing: custom)) }
 
 try edit("effects.sign.gas", EffectColor.stated(.orange))
 try edit("lamps.lamp.intensity", Float(6))
@@ -81,11 +102,13 @@ let saved = try await history[history.count - 1].write(to: folder.appending(comp
 ```swift
 let received = try Design(contentsOf: url)
 let clips = await received.openingClips(using: queue)
-let poster = try received.value(Poster.self, knowing: clips)
+let poster = try received.value(Poster.self, knowing: custom + clips)
 let reasons = poster.effects.refusals(in: EffectFrame(size: size)).map(\.description)
 ```
 
-`refusals` also names a missing clip, and a number outside its range, which draws at its limit and stays in the document as it was stated.
+An entry this build cannot read is an `UnreadEffect`. It keeps the whole entry, its name and wrappers included, writes it back unchanged and leaves the effects beside it drawable. `refusals` also names a missing clip, and a number outside its range, which draws at its limit and stays in the document as it was stated.
+
+Some effects draw from textures alone, such as a glyph page that follows a form or a grade in more than one draw. A view passes them through a surface, and `EffectDraw.inline(in:)` answers `.unsupported` with the reason.
 
 ### [01.3]-[FIND]
 
@@ -100,7 +123,7 @@ let found = try designs.map { url in try Design(contentsOf: url) }.filter { desi
 `ImageEffectChain` reads the same `effects` and draws them over every frame of a clip:
 
 ```swift
-let shown = try received.value(ImageEffectChain.self, at: "effects", knowing: clips)
+let shown = try received.value(ImageEffectChain.self, at: "effects", knowing: custom + clips)
 try await renderer.export([ClipCut(take)], through: shown, to: film, showing: size)
 ```
 
@@ -117,29 +140,67 @@ The pattern returns to its starting point at four seconds. End the clip just bef
 
 ## [02]-[OWN_EFFECTS]
 
-`Effect` refines `Codable`, so Swift can encode and decode an effect whose members are `Codable`. A design names the effect by its type. Give the shader record the same name and layout as `HaloRecord`, with a radius in points and a Display P3 color.
+`Halo` comes from a package of its own that depends on the `Effects` and `Rendering` products and attaches `MetalShaderPlugin`. Its record sits at file scope under the name both Metal macros use, with a radius in points and a Display P3 color. `RecordStorage` measures the record once, as the effect is made or decoded.
 
 ```swift
-private struct HaloRecord {
+public import Effects
+internal import Foundation
+public import Rendering
+
+private struct HaloRecord: BitwiseCopyable, Sendable {
     let radius: Float
     let color: SIMD4<Float>
 }
 
 public struct Halo: DrawnEffect {
+    private enum CodingKeys: String, CodingKey { case radius, color }
+    private static let shaders = ShaderBundle(.module, digest: shaderInterfaceDigest)
+    private let storage: RecordStorage<HaloRecord>
     public var radius: EffectLength
     public var color: EffectColor
 
-    public init(radius: EffectLength = 24, color: EffectColor = .white) { (self.radius, self.color) = (radius, color) }
+    public init(radius: EffectLength = 24, color: EffectColor = .white) throws(RenderingError) {
+        storage = try RecordStorage<HaloRecord>(fields: [.init("radius", \.radius), .init("color", \.color)])
+        (self.radius, self.color) = (radius, color)
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(radius: values.decode(EffectLength.self, forKey: .radius), color: values.decode(EffectColor.self, forKey: .color))
+    }
 
     public var authoredColors: [EffectColor] { [color] }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.radius == rhs.radius && lhs.color == rhs.color }
+
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        EffectDraw(HaloRecord(radius: Float(frame.points(radius)), color: color.displayP3(in: frame.context)), in: ShaderBundle(.module, digest: shaderInterfaceDigest))
+        let record = HaloRecord(radius: Float(frame.points(radius)), color: color.displayP3(in: frame.context))
+        return EffectDraw(record, in: Self.shaders, storage: storage)
     }
 }
 ```
 
-- Use `@DefaultedCodable` from `Encoding` to supply a property’s declared default when a document omits it
-- For a field that controls a number, pass `Varying.members(at:)` to `EffectDraw` as `members:`. For a table of values after the record, pass `RecordRows(rows)` as `payload:`
+The shader file holds the same record and one function. The macros make its entries for a view and for a texture:
+
+```metal
+#include "view.h"
+
+struct HaloRecord {
+    float radius;
+    float4 color;
+};
+
+static inline auto drawn(const thread HaloRecord& halo, const Site at) -> float4 {
+    const float coverage = metal::saturate((halo.radius - metal::length(at.centered())) / at.pixel);
+    const shading_color_encoding p3{shading_color_primaries_display_p3, shading_color_transfer_linear};
+    const float4 light = display_decoded(premultiply(halo.color, coverage), p3);
+    return coverage > 0.0F ? at.shown(source_over(at.linear(at.color), light)) : at.color;
+}
+
+INSTANTIATE_EFFECT(HaloRecord);
+INSTANTIATE_VIEW(HaloRecord);
+```
+
+- For a field that controls a number, pass `Varying.members(at:storage:)` to `EffectDraw` as `members:`. For a table of values after the record, pass `RecordRows(rows)` as `payload:`
 - `DesignCatalog` in `knowing:` gives a type a name of its own (`["halo": Halo.self]`), which stays when the type is renamed or moved
 - `UnkeptEffect` marks an effect made of code or of a prepared texture, and a design that holds one refuses it by name

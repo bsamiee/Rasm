@@ -1,4 +1,4 @@
-"""Materials formed by the native shader library of this workspace."""
+"""Materials formed, folded and compared by the native shader library of this workspace."""
 
 from pathlib import Path
 import shutil
@@ -15,6 +15,7 @@ from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.designs import Design, Varying
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.programs import Tile
+from rasm.textures.materials.search import Appearance, Comparison
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -79,3 +80,57 @@ def test_an_unknown_name_is_answered_with_the_names_held(library: MaterialLibrar
     (fault,) = refused(_texture(library, base="photogrph"), Reason.INVALID, cause=NativeFailure)
     assert fault.member == "formed[0].base"
     assert "photograph" in str(fault.cause)
+
+
+def test_changes_name_every_place_where_two_designs_differ(library: MaterialLibrary) -> None:
+    """List places as the document states them, whatever order they were edited in, and those that leave their presets without another design."""
+    places = ("formed[0].roughness", "formed[1].height")
+    first = settled(Design.read(library, {"formed": [{"stage": "material_texture", "base": "photograph", "roughness": 0.3}, {"stage": "material_displacement", "height": 0.003}]}))
+    second = settled(first.edited({places[1]: 0.002, places[0]: 0.6}))
+    assert [settled(first.changes(other)) for other in (second, first, None)] == [places, (), places]
+
+
+def test_designs_of_two_libraries_are_not_compared(built: Path, library: MaterialLibrary) -> None:
+    """Refuse a design of another library in place of finding it equal."""
+    first, second = (settled(_texture(held)) for held in (library, settled(MaterialLibrary.open(path=built))))
+    refused(first.changes(second), Reason.INVALID, subject="design", cause=NativeFailure)
+
+
+def test_a_fold_counts_a_coat_by_the_light_it_reflects_head_on(library: MaterialLibrary) -> None:
+    """Take a coat that reflects a quarter of that light into metal under it, and leave a bare texel, or a coat with a picture of its own, as it was."""
+    even = {
+        "base_color": (0.4, 0.2, 0.1, 1.0),
+        "conductor": (0.08, 0.06, 0.04, 1.0),
+        "coat_ior": (1.5,),
+        "coat_darkening": (0.0,),
+        "coat_roughness": (0.0,),
+        "specular_roughness": (0.5,),
+        "haze": (1.0, 1.0, 1.0, 0.5),
+        "haze_roughness": (0.6,),
+        "slope": (0.2, -0.4),
+        "coat_slope": (0.4, 0.0),
+        "slope_variance": (0.04,),
+    }
+    planes = {name: numpy.array([[lanes]], numpy.float32) for name, lanes in even.items()} | {"coat_color": numpy.array([[[0.5, 1.0, 1.0, 0.5], [0.5, 1.0, 1.0, 0.0]]], numpy.float32)}
+    bare = {name: even[name] for name in ("base_color", "conductor", "slope", "slope_variance", "specular_roughness", "haze")}
+    coated = {"base_color": (0.3, 0.2, 0.1, 1.0), "conductor": (0.06, 0.06, 0.04, 1.0), "slope": (0.25, -0.3), "slope_variance": (0.03,), "specular_roughness": ((0.75 * 0.5**4) ** 0.25,)}
+    joined = {"specular_roughness": ((0.5 * 0.5**4 + 0.5 * 0.6**4) ** 0.25,), "haze": (1.0, 1.0, 1.0, 0.0)}
+    for taken, expected in ((1.0, ({**bare, **coated}, bare)), (0.0, ({**bare, **joined},) * 2)):
+        folded = library.folded(planes, (taken, 0.0, 0.0, 0.0), bare, joined=taken == 0.0)
+        for name, plane in folded.items():
+            numpy.testing.assert_allclose(plane[0], [texel[name] for texel in expected], atol=1e-6, err_msg=f"{name} with {taken} of the coat taken in")
+
+
+def test_two_colors_pair_with_one_by_their_shares(library: MaterialLibrary) -> None:
+    """Place each pair by its rows in the two palettes, where the second holds fewer colors than a record has room for."""
+    first, second = Appearance((0.6, 0.0, 0.0, 0.75, 0.3, 0.1, 0.0, 0.25)), Appearance((0.5, 0.0, 0.0, 1.0))
+    numpy.testing.assert_allclose(settled(Comparison().difference(library, first, second)).pairs, ((0, 0, 0.75), (1, 0, 0.25)), atol=1e-5)
+
+
+def test_a_comparison_takes_whole_rows_up_to_its_room(library: MaterialLibrary) -> None:
+    """Keep 8 colors and 6 sizes of pattern, and refuse a part of a row or one row more by the numbers given."""
+    whole = settled(Comparison().likeness(library, Appearance((0.5,) * 32, (0.5,) * 60))).picture
+    assert (whole.color_count, whole.octave_count) == (8, 6)
+    for look, count in ((Appearance((0.5,) * 5), 5), (Appearance((0.5,) * 33), 33), (Appearance((0.5,) * 4, (0.5,) * 11), 11), (Appearance((0.5,) * 4, (0.5,) * 61), 61)):
+        (fault,) = refused(Comparison().likeness(library, look), Reason.OUTSIDE, subject="appearance")
+        assert fault.cause == count

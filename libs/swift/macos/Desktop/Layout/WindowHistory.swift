@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,10 +13,21 @@ public struct WindowHistory: Hashable, Codable, Sendable {
 
     public init(from frame: CGRect, in bounds: CGRect, depth: Int = 128) { (initialFrame, initialBounds, self.depth, appliedFrame) = (frame, bounds, max(0, depth), frame) }
 
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(from: fields.decode(forKey: .initialFrame), in: fields.decode(forKey: .initialBounds), depth: Int(clamping: fields.decode(UInt.self, forKey: .depth)))
+        appliedFrame = try fields.decode(forKey: .appliedFrame)
+        (undoStack, redoStack) = try (fields.decode([CGRect].self, forKey: .undoStack).suffix(depth), fields.decode([CGRect].self, forKey: .redoStack).suffix(depth))
+    }
+
     public mutating func record(_ frame: CGRect, after previous: CGRect? = nil) {
-        switch previous ?? appliedFrame {
-        case frame: ()
-        case let departed: (undoStack, redoStack, appliedFrame) = ((undoStack + [departed]).suffix(depth), [], frame)
+        let departed = previous ?? appliedFrame
+        appliedFrame = frame
+        switch frame {
+        case departed: return
+        default:
+            redoStack.removeAll()
+            push(departed, onto: \.undoStack)
         }
     }
 
@@ -27,8 +39,14 @@ public struct WindowHistory: Hashable, Codable, Sendable {
 
     private mutating func step(from source: WritableKeyPath<Self, [CGRect]>, to destination: WritableKeyPath<Self, [CGRect]>) -> CGRect? {
         self[keyPath: source].popLast().map { frame in
-            self[keyPath: destination] = (self[keyPath: destination] + [exchange(&appliedFrame, with: frame)]).suffix(depth)
+            push(appliedFrame, onto: destination)
+            appliedFrame = frame
             return frame
         }
+    }
+
+    private mutating func push(_ frame: CGRect, onto stack: WritableKeyPath<Self, [CGRect]>) {
+        self[keyPath: stack].append(frame)
+        self[keyPath: stack].removeFirst(max(0, self[keyPath: stack].count - depth))
     }
 }

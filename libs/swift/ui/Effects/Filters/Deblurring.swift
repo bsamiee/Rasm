@@ -30,21 +30,21 @@ public import SwiftUI
 
     private func records(over size: CGSize, in frame: EffectFrame) -> (restoring: imaging_deconvolution, lens: imaging_defocus?) {
         var restoring = look
-        let pixel = Double(frame.context.pixelLength)
+        let pitch = frame.pixelSize
         switch blur {
         case .shake(let length, let way, let turn):
-            let pixels = frame.points(length) / pixel
+            let points = frame.points(length)
             (restoring.filter.width, restoring.filter.height) = (1, 1)
-            restoring.shake = .init(x: Float(pixels * cos(way.radians)), y: Float(pixels * sin(way.radians)))
+            restoring.shake = .init(x: Float(points * cos(way.radians) / pitch.width), y: Float(points * sin(way.radians) / pitch.height))
             restoring.turn = Float(turn.radians)
             return (restoring, nil)
         case .corners(let deviation):
-            restoring.corners = Float(frame.points(deviation) / pixel)
+            restoring.corners = Float(frame.pixels(deviation))
             return (restoring, nil)
         case .lens(let radius, let look, let opening):
             var lens = Defocus(.even(radius), look: look, opening: opening).record(over: size, in: frame)
             lens.time = 0
-            let reach = abs(Double(lens.radius)) * Double(size.height) / pixel * Double(imaging_defocus_spread(lens.held.lens.pupil, lens.held.channel_scale))
+            let reach = abs(Double(lens.radius)) * Double(size.height / pitch.height) * Double(imaging_defocus_spread(lens.held.lens.pupil, lens.held.channel_scale))
             let side = UInt32(exactly: 2 * reach.rounded(.up) + 1) ?? .max
             (restoring.filter.width, restoring.filter.height) = (side, side)
             return (restoring, lens)
@@ -63,7 +63,7 @@ public import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let (record, lens) = records(over: frame.context.size(of: source), in: frame)
+        let (record, lens) = records(over: frame.size(of: source), in: frame)
         let restoring = record.held
         let spread: (picture: (any MTLTexture)?, version: UInt64?) =
             switch (blur, lens) {
@@ -73,7 +73,7 @@ public import SwiftUI
             case (.spread(let picture, let version, _), _): (try graph.texture(of: picture.holding(.data), over: textures, in: frame), version)
             case (.shake, _), (.corners, _), (.lens, nil): (nil, nil)
             }
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+        try textures.filter(in: frame, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(restoring.plan(of: input, blurredBy: spread.picture, version: spread.version, into: output))]
         }
     }
@@ -81,15 +81,20 @@ public import SwiftUI
     private func spread(
         of lens: imaging_defocus, through opening: (any MTLTexture)?, across side: Int, over source: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> (picture: (any MTLTexture)?, version: UInt64?) {
-        let version = lens.version
         let radius = lens.radius * Float(source.height)
         let shapes = imaging_defocus_shapes(radii: .init(x: radius, y: radius), first: .init(), last: .init(), columns: 1, rows: 1)
-        let sheet = try session.prepared(of: Self.self, for: .init(version, side, opening.map { opening in ObjectIdentifier(opening) }), into: &graph) { allocator throws(RenderingError) in
-            opening.map { opening in allocator.track(opening) }
-            return try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Deblurring.Spread")
-        } filling: { sheet, _ throws(RenderingError) in
-            [.plan(lens.plan(of: shapes, through: opening, into: sheet))]
+        switch opening {
+        case let opening?:
+            let sheet = try graph.effectTexture(like: source, size: SIMD2(side, side), format: .rgba32Float, label: "Deblurring.Spread")
+            try graph.encode(lens.plan(of: shapes, through: opening, into: sheet))
+            return (sheet, nil)
+        case nil:
+            let sheet = try session.prepared(of: Self.self, for: .init(ComputeEffectSession.RecordKey(lens), side, source.height), into: &graph) { allocator throws(RenderingError) in
+                try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Deblurring.Spread")
+            } filling: { sheet, _ throws(RenderingError) in
+                [.plan(lens.plan(of: shapes, into: sheet))]
+            }
+            return (sheet.held, sheet.revision)
         }
-        return (sheet, opening == nil ? version : nil)
     }
 }

@@ -52,12 +52,17 @@ public struct ColorTable: Equatable, Sendable {
             })
     }
 
+    fileprivate var isWhole: Bool {
+        let stride = MemoryLayout<imaging_step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
+        return stride <= Int(UInt32.max) && (width > 0 ? texels.count.isMultiple(of: width) : width == 0 && texels.isEmpty)
+    }
+
     private var numbers: Data { texels.withUnsafeBytes { bytes in unsafe Data(bytes) } }
 
     package var bytes: Data {
         let stride = MemoryLayout<imaging_step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
         let height = width == 0 ? 0 : texels.count / width
-        let head = imaging_step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(height), reserved: 0)
+        let head = imaging_step_table(stride: UInt32(clamping: stride), width: UInt32(clamping: width), height: UInt32(clamping: height), reserved: 0)
         return withUnsafeBytes(of: head) { bytes in unsafe Data(bytes) } + numbers
     }
 }
@@ -84,8 +89,9 @@ public struct ColorStep: Equatable, Sendable {
     }
 
     package var refusal: RenderingError? {
-        unsafe imaging_color_operation_of(code).runs
-            ? nil : .refused(.init(.unfit, at: code.function, stating: "The step runs in a program over a texture, and one function draws all steps of an effect"))
+        let isDrawn = unsafe imaging_color_operation_of(code).runs
+        let refused = isDrawn ? "A table of this step holds rows of unequal length, or more than a step takes" : "The step runs in a program over a texture, and one function draws all steps of an effect"
+        return isDrawn && tables.allSatisfy(\.isWhole) ? nil : .refused(.init(.unfit, at: code.function, stating: refused))
     }
 
     public func share(_ share: Double) -> Self {
@@ -105,7 +111,7 @@ public struct ColorStep: Equatable, Sendable {
         let body = moves.isEmpty ? base : base.followed(by: RecordRows(moves))
         let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
         let kept = mix.follows.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: 1 - mix.value))] } ?? []
-        return AuthoredRecord(imaging_color_step(stride: UInt32(stride), code: code, space: space, kept: Float(1 - mix.value)), kept).followed(by: body)
+        return AuthoredRecord(imaging_color_step(stride: UInt32(clamping: stride), code: code, space: space, kept: Float(1 - mix.value)), kept).followed(by: body)
     }
 }
 
@@ -263,21 +269,23 @@ extension ColorStep {
         return Self(record, tables: [ColorTable(knots: curves.map { ($0, 0) })], members)
     }
 
-    public static func moves(_ moves: [imaging_color_move], share: Float = 1, _ members: FieldMember<imaging_color_moves>...) -> [Self] {
+    public static func moves(_ moves: [imaging_color_move], share: Float = 1, _ members: FieldMember<imaging_color_moves>...) throws(RenderingError) -> [Self] {
         let (moving, held) = moves.partitioned { move in identical(move.from, move.to) }
-        let room = max(Int(imaging_color_moves_limit.rows.rawValue) - held.count, 1)
-        return moving.chunks(ofCount: room).map { chunk in Self(.color_moves, AuthoredRecord(imaging_color_moves(count: 0, share: share), members), moves: held + chunk) }
+        let most = Int(imaging_color_moves_limit.rows.rawValue)
+        try RenderingError.require(moving.isEmpty || held.count < most, .capacity(held.count + 1, limit: most))
+        return moving.chunks(ofCount: max(most - held.count, 1)).map { chunk in Self(.color_moves, AuthoredRecord(imaging_color_moves(count: 0, share: share), members), moves: held + chunk) }
     }
 
     public static func nightVision(candela: Float = 0.1, share: Float = 1, cast: SIMD2<Float> = SIMD2(repeating: 0.25), _ members: FieldMember<imaging_night_sight>...) -> Self {
         Self(imaging_night_sight.moonlit.with { sight in (sight.candela, sight.share, sight.cast, sight.working) = (candela, share, cast, shading_color_gamut.rec709) }, members)
     }
 
-    public static func fill(_ color: PerceptualColor, mode: shading_blend_mode = .normal, in space: BlendingSpace = .display(), seed: UInt32 = 1, _ members: FieldMember<imaging_color_fill>...) -> Self
-    {
+    public static func fill(
+        _ color: PerceptualColor, mode: shading_blend_mode = .normal, in space: BlendingSpace = .display(), seed: UInt32 = 1, _ members: FieldMember<imaging_color_fill>...
+    ) throws(RenderingError) -> Self {
         let stated = color.linear(.sRGB)
         let light = SIMD3<Float>(space == .signal ? Gamut.sRGB.encode(stated, mirrored: false) : stated)
-        let record = imaging_color_fill(color: SIMD4(light * Float(color.alpha), Float(color.alpha)), blending: space.blending(mode), seed: seed)
+        let record = imaging_color_fill(color: SIMD4(light * Float(color.alpha), Float(color.alpha)), blending: try space.parameters(mode), seed: seed)
         return Self(record, in: space == .signal ? .display : .light, members)
     }
 }
@@ -297,9 +305,8 @@ extension ColorStep {
         let (width, height) = (Int(imaging_aces_table_width), Int(imaging_aces_table_rows))
         let hues = try renderer.device.texture(width: width, height: height, storage: .shared)
         let table = Pass.Plan(unsafe imaging_aces_table_plan, rendering, writing: [imaging_aces_table_role.table: .texture(hues)], library: .imaging)
-        let ticket = try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.encode(table) }
-        _ = try await ticket.completion()
-        let step = Self(imaging_aces(tables: .init(), rendering: rendering, inverted: inverted ? 1 : 0), tables: [ColorTable(width: width, texels: hues.rgba32FloatTexels())])
+        _ = try await table.run(label: "Imaging.ACES", on: renderer.offscreenRing())
+        let step = Self(imaging_aces(tables: .init(), rendering: rendering, inverted: inverted ? 1 : 0), tables: [ColorTable(width: width, texels: try hues.rgba32FloatTexels())])
         return inverted
             ? [Self(imaging_affine(from: shading_color_gamut.rec709, to: limit, scale: white / 100)), step, Self(imaging_affine(from: shading_color_gamut.acescg, to: shading_color_gamut.rec709))]
             : [Self(imaging_affine(from: shading_color_gamut.rec709, to: shading_color_gamut.acescg)), step, Self(imaging_affine(from: limit, to: shading_color_gamut.rec709, scale: 100 / white))]
@@ -349,11 +356,13 @@ extension ColorStep {
     public static func key(
         _ backings: PerceptualColor..., balance: Float = 0.5, subject: Float = 0.1, backing: Float = 0.9, spill: Float = 0.5, light: PerceptualColor = .black,
         members: [FieldMember<imaging_screen_key>] = []
-    ) -> Self {
+    ) throws(RenderingError) -> Self {
+        let most = Int(imaging_screen_key_limit.backings.rawValue)
+        try RenderingError.require(backings.count <= most, .capacity(backings.count, limit: most))
         var record = imaging_screen_key()
-        let lights = backings.map { color in packed_float3(SIMD3<Float>(color.linear(.sRGB))) } + repeatElement(packed_float3(), count: 4)
-        record.backings = (lights[0], lights[1], lights[2], lights[3])
-        record.count = UInt32(min(backings.count, Int(imaging_screen_key_limit.backings.rawValue)))
+        let lights = backings.map { color in packed_float3(SIMD3<Float>(color.linear(.sRGB))) }
+        withUnsafeMutableBytes(of: &record.backings) { held in lights.withUnsafeBytes { bytes in unsafe held.copyMemory(from: bytes) } }
+        record.count = UInt32(backings.count)
         (record.balance, record.subject, record.backing, record.spill, record.light) = (balance, subject, backing, spill, .init(SIMD3<Float>(light.linear(.sRGB))))
         return Self(record, members)
     }
@@ -375,7 +384,10 @@ extension ColorTable: Codable {
         case let rows?: self.init(rows)
         case nil:
             let stated = try decoder.container(keyedBy: CodingKeys.self)
-            self.init(width: try stated.decode(forKey: .width), bytes: try stated.decode(forKey: .texels))
+            let (width, bytes) = (try stated.decode(Int.self, forKey: .width), try stated.decode(Data.self, forKey: .texels))
+            self.init(width: width, bytes: bytes)
+            try RenderingError.require(
+                bytes.count.isMultiple(of: MemoryLayout<SIMD4<Float>>.stride) && isWhole, .malformed, at: "texels", stating: "A table holds 4 numbers a texel, in rows of its width")
         }
     }
 
@@ -408,6 +420,8 @@ extension ColorStep: Codable {
         let own = (stated.entries ?? [:]).filter { key, _ in !["step", "working_space", "mix", "tables", "moves"].contains(key) }
         let tables = try parts.decoded([ColorTable].self, from: stated["tables"] ?? .array([]), at: "\(name).tables")
         let moves = try parts.decoded([imaging_color_move].self, from: stated["moves"] ?? .array([]), at: "\(name).moves")
+        let most = Int(imaging_color_moves_limit.rows.rawValue)
+        try RenderingError.require(moves.count <= most, .outside(0...Double(most)), at: "\(name).moves", stating: "One step moves up to \(most) colors")
         let whole = [Self.gamutCheck, .withoutNegatives].first { step in step.code.function == name }
         let step: (code: imaging_color_step_code, body: AuthoredRecord) =
             switch (Self.records[name], whole) {
@@ -437,7 +451,7 @@ extension ColorStep: Codable {
 
 extension imaging_affine: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
     public static let code = imaging_color_step_code.affine
-    public static var storage: RecordStorage<Self> { .init() }
+    public static let storage = measuredStorage
 }
 extension imaging_range: ColorStepRecord { public static let code = imaging_color_step_code.range }
 extension imaging_exposure_stops: ColorStepRecord { public static let code = imaging_color_step_code.exposure }
@@ -448,7 +462,7 @@ extension imaging_tone: ColorStepRecord { public static let code = imaging_color
 extension imaging_rgb_curve: ColorStepRecord { public static let code = imaging_color_step_code.rgb_curve }
 extension imaging_hue_curve: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
     public static let code = imaging_color_step_code.hue_curve
-    public static var storage: RecordStorage<Self> { .init() }
+    public static let storage = measuredStorage
 }
 extension imaging_selective_grade: ColorStepRecord { public static let code = imaging_color_step_code.selective_grade }
 extension imaging_color_moves: ColorStepRecord { public static let code = imaging_color_step_code.color_moves }
@@ -457,7 +471,7 @@ extension imaging_ramp: ColorStepRecord { public static let code = imaging_color
 extension imaging_cube: ColorStepRecord { public static let code = imaging_color_step_code.cube }
 extension imaging_channel_curve: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
     public static let code = imaging_color_step_code.channel_curve
-    public static var storage: RecordStorage<Self> { .init() }
+    public static let storage = measuredStorage
 }
 extension imaging_night_sight: ColorStepRecord { public static let code = imaging_color_step_code.night_sight }
 extension imaging_gamut_compression: ColorStepRecord { public static let code = imaging_color_step_code.gamut_compression }
@@ -476,7 +490,7 @@ extension imaging_threshold_matte: ColorStepRecord { public static let code = im
 extension imaging_quantized: ColorStepRecord { public static let code = imaging_color_step_code.quantized }
 extension imaging_channels: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
     public static let code = imaging_color_step_code.channels
-    public static var storage: RecordStorage<Self> { .init() }
+    public static let storage = measuredStorage
 }
 extension imaging_film: ColorStepRecord { public static let code = imaging_color_step_code.film }
 extension imaging_vignette: ColorStepRecord { public static let code = imaging_color_step_code.vignette }

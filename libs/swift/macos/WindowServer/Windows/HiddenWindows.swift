@@ -10,7 +10,6 @@ struct HiddenWindows: Sendable {
         case window(CGWindowID, AXElementHandle? = nil)
         case part
         case nothing
-        case silence
     }
 
     enum Lookup: Equatable, Sendable {
@@ -43,13 +42,10 @@ struct HiddenWindows: Sendable {
     }
 
     mutating func record(_ walked: Walk, for id: CGWindowID, retryingAt retry: ContinuousClock.Instant) {
-        switch walked.first {
-        case ...firstUncached: firstUncached = max(firstUncached, walked.next)
-        default: ()
-        }
+        firstUncached = walked.first <= firstUncached ? max(firstUncached, walked.next) : firstUncached
         walked.found.sorted { left, right in left.value < right.value }.forEach { window, number in
             missed[window] = nil
-            numbers.insert(number, forKey: window).filter { numbers.peek($0.key) == nil }.forEach { eviction in
+            numbers.insert(number, forKey: window).absent.forEach { eviction in
                 firstUncached = min(firstUncached, eviction.value)
                 missed[eviction.key] = (nil, eviction.value)
             }
@@ -88,9 +84,6 @@ struct HiddenWindows: Sendable {
                 next = scanned
                 return nil
             case .success(.nothing): return nil
-            case .success(.silence):
-                scanned = number
-                return .failure(.unanswered)
             case .failure(let error): return .failure(error)
             }
         }

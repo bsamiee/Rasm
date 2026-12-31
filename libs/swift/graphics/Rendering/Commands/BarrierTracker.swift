@@ -1,0 +1,166 @@
+internal import HashTreeCollections
+@unsafe @preconcurrency internal import Metal
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct BarrierTracker: Sendable {
+    struct Accesses: Sendable {
+        private(set) var regions: [StorageIdentity.Region: ResourceAccess] = [:]
+
+        init(_ usages: [PassResourceUsage] = []) { add(usages) }
+
+        mutating func replace(with usages: [PassResourceUsage]) {
+            regions.removeAll(keepingCapacity: true)
+            add(usages)
+        }
+
+        private mutating func add(_ usages: [PassResourceUsage]) {
+            usages.forEach { usage in usage.storageRegions.forEach { region in regions[region, default: ResourceAccess()].formUnion(usage.access) } }
+        }
+
+        mutating func include(_ incoming: Self) -> Self {
+            var uncovered = Self()
+            incoming.regions.forEach { region, access in
+                let known = regions[region, default: ResourceAccess()]
+                let new = ResourceAccess(reads: access.reads.subtracting(known.stages), writes: access.writes.subtracting(known.writes))
+                uncovered.regions[region] = new.stages.isEmpty ? nil : new
+                regions[region, default: ResourceAccess()].formUnion(access)
+            }
+            return uncovered
+        }
+    }
+
+    struct Barriers: Sendable {
+        enum Boundary {
+            case encoder
+            case queue
+        }
+
+        struct Wait: Hashable, Sendable {
+            fileprivate let stages: MTLStages.RawValue
+            fileprivate let options: MTL4VisibilityOptions.RawValue
+
+            init(before: MTLStages, visibility: MTL4VisibilityOptions) { (stages, options) = (before.rawValue, visibility.rawValue) }
+        }
+
+        private(set) var waits: [Wait: MTLStages] = [:]
+        private(set) var framework: MTLStages = []
+        private(set) var isBridged = false
+
+        var isEmpty: Bool { waits.isEmpty && framework.isEmpty }
+        var producers: MTLStages { waits.values.reduce(into: []) { stages, after in stages.formUnion(after) } }
+
+        mutating func include(after: MTLStages, before: MTLStages, visibility: MTL4VisibilityOptions) {
+            waits.merge(after.isEmpty || before.isEmpty ? [:] : [Wait(before: before, visibility: visibility): after]) { known, after in known.union(after) }
+        }
+
+        mutating func waitForFramework(before stages: MTLStages, isAlias: Bool = false) {
+            framework.formUnion(stages)
+            isBridged = isBridged || isAlias && !stages.isEmpty
+            include(after: isAlias ? .dispatch : [], before: stages, visibility: [.device, .resourceAlias])
+        }
+
+        func encode(in encoder: any MTL4CommandEncoder, at boundary: Boundary, fence: any MTLFence) {
+            waits.forEach { wait, after in
+                let (before, visibility) = (MTLStages(rawValue: wait.stages), MTL4VisibilityOptions(rawValue: wait.options))
+                switch boundary {
+                case .encoder: encoder.barrier(afterEncoderStages: after, beforeEncoderStages: before, visibilityOptions: visibility)
+                case .queue: encoder.barrier(afterQueueStages: after, beforeStages: before, visibilityOptions: visibility)
+                }
+            }
+            (framework.isEmpty ? nil : encoder)?.waitForFence(fence, beforeEncoderStages: framework)
+        }
+    }
+
+    private struct Mark: Equatable, Sendable {
+        var region: StorageIdentity.Region
+        var access: ResourceAccess
+        let submission: UInt64
+        var isFramework: Bool
+
+        func remaining(after written: [StorageIdentity.Region]) -> [Self] {
+            let parts: [StorageIdentity.Region] = written.reduce([region]) { parts, taken in parts.flatMap { part in part.subtracting(taken) } }
+            return parts.map { part in Self(region: part, access: access, submission: submission, isFramework: isFramework) }
+        }
+    }
+
+    private var history: TreeDictionary<StorageIdentity, [Mark]> = [:]
+    private var submission: UInt64 = 0
+    private var completed: UInt64 = 0
+    private var recorded = 0
+    private var mappings: [ObjectIdentifier: (texture: any MTLTexture, pages: VolumePages)] = [:]
+    private var sweepsPast = 256
+
+    // --- [SUBMISSIONS]
+
+    mutating func beginSubmission(completedThrough: UInt64) {
+        submission += 1
+        completed = max(completed, completedThrough)
+        let isDue = recorded > sweepsPast
+        history =
+            !isDue
+            ? history
+            : history.compactMapValues { marks in
+                let live = marks.filter(isPending)
+                return live.isEmpty ? nil : live
+            }
+        (recorded, sweepsPast) = isDue ? (0, max(256, history.values.reduce(0) { total, marks in total + marks.count })) : (recorded, sweepsPast)
+    }
+
+    mutating func discardHistory(when isStale: Bool = true) { history = isStale ? [:] : history }
+
+    private func isPending(_ mark: Mark) -> Bool { mark.submission == submission || mark.submission > completed }
+
+    // --- [ACCESSES]
+
+    func barriers(for accesses: Accesses) -> Barriers {
+        accesses.regions.reduce(into: Barriers()) { barriers, used in
+            let (region, access) = used
+            history[region.storage]?.lazy.filter { mark in isPending(mark) && mark.region.overlaps(region) }.forEach { mark in
+                let isAlias = mark.region.origin != region.origin || mark.access.writes.contains(.resourceState)
+                let alias: MTL4VisibilityOptions = isAlias ? .resourceAlias : []
+                let earlier = mark.isFramework ? ResourceAccess() : mark.access
+                barriers.include(after: earlier.writes, before: access.stages, visibility: alias.union(.device))
+                barriers.include(after: earlier.reads.subtracting(earlier.writes), before: access.writes, visibility: alias)
+                let followers = mark.access.writes.isEmpty ? access.writes : access.stages
+                barriers.waitForFramework(before: mark.isFramework ? followers : [], isAlias: isAlias)
+            }
+        }
+    }
+
+    mutating func record(_ accesses: Accesses) { record(accesses, isFramework: false) }
+
+    mutating func recordFramework(_ usages: [PassResourceUsage]) { record(Accesses(usages), isFramework: true) }
+
+    mutating func settleFramework() {
+        history = history.mapValues { marks in
+            marks.map { mark in mark.isFramework ? Mark(region: mark.region, access: mark.access.staged(in: .dispatch), submission: mark.submission, isFramework: false) : mark }
+        }
+    }
+
+    var followsFramework: Bool { history.values.contains { marks in marks.contains { mark in mark.isFramework && isPending(mark) } } }
+
+    // --- [MAPPINGS]
+
+    mutating func mapPages(of allocation: any MTLAllocation) {
+        let root = (allocation as? any MTLTexture)?.storageRoot as? any MTLTexture
+        let volume = root.flatMap { root in VolumePages.of(root).map { pages in (texture: root, pages: pages) } }
+        let waiting = volume.flatMap { volume in mappings[ObjectIdentifier(volume.texture)] == nil && volume.pages.needsMapping ? volume : nil }
+        waiting.map { texture, pages -> Void in
+            mappings[ObjectIdentifier(texture)] = (texture, pages)
+            record(Accesses([PassResourceUsage(resource: texture, access: .write(stages: .resourceState))]))
+        }
+    }
+
+    mutating func updateMappings(on queue: any MTL4CommandQueue) { exchange(&mappings, with: [:]).values.forEach { texture, pages in pages.map(texture, on: queue) } }
+
+    private mutating func record(_ accesses: Accesses, isFramework: Bool) {
+        Dictionary(grouping: accesses.regions, by: \.key.storage).forEach { storage, used in
+            let marks = used.map { region, access in Mark(region: region, access: access, submission: submission, isFramework: isFramework) }
+            let written = used.filter { _, access in !access.writes.isEmpty }.map(\.key)
+            let earlier = (history[storage] ?? []).filter { mark in isPending(mark) && !marks.contains(mark) }
+            history[storage] = earlier.flatMap { mark in mark.remaining(after: written) } + marks
+        }
+        recorded += accesses.regions.count
+    }
+}

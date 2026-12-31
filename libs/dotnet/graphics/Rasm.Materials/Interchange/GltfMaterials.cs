@@ -54,6 +54,10 @@ internal sealed class GltfAsset {
     internal sealed record Slot(string Port, string Channel, string Picture, params Seq<int> Lanes) {
         internal bool Color { get; init; }
         internal Option<string> Factor { get; init; }
+        internal Option<Vector4> Neutral { get; init; }
+
+        internal bool Textured(MeasuredPicture picture)
+            => Lanes.Exists(lane => picture.Range.Varies(lane) || Neutral.Exists(neutral => picture.Value[lane] != neutral[lane]));
     }
 
     internal const float NanometersPerMicrometer = 1000f;
@@ -64,9 +68,9 @@ internal sealed class GltfAsset {
     private static readonly SurfacePicture s_color = new("basecolor", [.. SurfacePicture.Substrate, MaterialProperty.GeometryOpacity], static point => new Vector4(Vector3.Lerp(point.body, point.metal, point.metalness), point.opacity)) { Color = true };
     private static readonly SurfacePicture s_relief = SurfacePicture.Relief("height");
     private static readonly SurfacePicture s_surface = new("orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
-        static point => new Vector4(point.visibility, shading_surface_roughness_narrow(point.roughness, point.stretch.Length()), point.metalness, 1f));
+        static point => new Vector4(point.visibility, shading_surface_roughness_narrow(point.roughness, point.stretch.Length()), point.metalness, 1f)) { Whole = Vector4.UnitX };
     private static readonly SurfacePicture s_coat = SurfacePicture.Coat(SurfaceModel.GltfCoatIndex);
-    private static readonly SurfacePicture s_coatNormal = new("clearcoat_normal", [MaterialProperty.CoatSlope], static point => SurfacePicture.Facing(point.coat_slope)) { Whole = true };
+    private static readonly SurfacePicture s_coatNormal = new("clearcoat_normal", [MaterialProperty.CoatSlope], static point => SurfacePicture.Facing(point.coat_slope)) { Whole = Vector4.One };
     private static readonly SurfacePicture s_clear = new("transmission", SurfacePicture.Clear,
         static point => new Vector4(point.transmission, point.thickness, 0f, 1f)) { Second = LaneFit.Peak };
     private static readonly SurfacePicture s_sheen = new("sheen", [MaterialProperty.Fuzz, MaterialProperty.FuzzRoughness], static point => new Vector4(point.sheen, point.sheen_roughness)) { Color = true };
@@ -75,7 +79,7 @@ internal sealed class GltfAsset {
     private static readonly SurfacePicture s_grain = new("anisotropy", SurfacePicture.Highlight, static point => {
         (float sin, float cos) = float.SinCos(-0.5f * float.Atan2(point.stretch.Y, point.stretch.X));
         return new Vector4(0.5f + 0.5f * cos, 0.5f + 0.5f * sin, shading_surface_roughness_elongate(point.roughness, point.stretch.Length()), 1f);
-    }) { Whole = true };
+    }) { Whole = Vector4.One };
     private static readonly SurfacePicture s_through = new("diffuse_transmission", [
         MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy, MaterialProperty.GeometryThinWalled, MaterialProperty.Coat, .. SurfacePicture.Glow,
     ],
@@ -88,10 +92,10 @@ internal sealed class GltfAsset {
         new("base_color", "BaseColor", s_color.Suffix, 0, 1, 2, 3) { Color = true }, new("diffuse", "Diffuse", "", 0, 1, 2, 3) { Color = true },
         new(SurfaceModel.SpecularGlossinessName, SpecularGlossinessChannel, "", 0, 1, 2, 3) { Color = true },
         new("metallic", "MetallicRoughness", s_surface.Suffix, 2) { Factor = "MetallicFactor" }, new("roughness", "MetallicRoughness", s_surface.Suffix, 1) { Factor = "RoughnessFactor" },
-        new("occlusion", "Occlusion", s_surface.Suffix, 0), new("normal", "Normal", SurfacePicture.Normal.Suffix, 0, 1, 2),
+        new("occlusion", "Occlusion", s_surface.Suffix, 0) { Neutral = Vector4.One }, new("normal", "Normal", SurfacePicture.Normal.Suffix, 0, 1, 2) { Neutral = SurfacePicture.Facing(Vector2.Zero) },
         new("specular_color", "SpecularColor", SpecularSuffix, 0, 1, 2) { Color = true }, new("specular", "SpecularFactor", "", 3) { Factor = "SpecularFactor" },
         new("clearcoat", "ClearCoat", s_coat.Suffix, 0) { Factor = "ClearCoatFactor" }, new("clearcoat_roughness", "ClearCoatRoughness", s_coat.Suffix, 1) { Factor = "RoughnessFactor" },
-        new("clearcoat_normal", "ClearCoatNormal", s_coatNormal.Suffix, 0, 1, 2),
+        new("clearcoat_normal", "ClearCoatNormal", s_coatNormal.Suffix, 0, 1, 2) { Neutral = SurfacePicture.Facing(Vector2.Zero) },
         new("transmission", "Transmission", s_clear.Suffix, 0) { Factor = "TransmissionFactor" }, new("thickness", "VolumeThickness", s_clear.Suffix, 1) { Factor = "ThicknessFactor" },
         new("sheen_color", "SheenColor", s_sheen.Suffix, 0, 1, 2) { Color = true }, new("sheen_roughness", "SheenRoughness", s_sheen.Suffix, 3) { Factor = "RoughnessFactor" },
         new("iridescence", "Iridescence", s_film.Suffix, 0) { Factor = "IridescenceFactor" }, new("iridescence_thickness", "IridescenceThickness", s_film.Suffix, 1),
@@ -102,19 +106,21 @@ internal sealed class GltfAsset {
 
     private readonly string _name;
     private readonly MaterialMaps _maps;
-    private readonly Option<MeshBody> _mesh;
+    private readonly Option<(MeshBody Mesh, ReadOnlyMemory<Vector4> Tangents)> _mesh;
     private readonly FrozenDictionary<string, MeasuredPicture> _pictures;
+    private readonly Seq<Slot> _textured;
 
-    private GltfAsset(string name, MaterialMaps maps, Option<MeshBody> mesh)
-        => (_name, _maps, _mesh, _pictures) = (name, maps, mesh,
-            Pictures(maps).ToFrozenDictionary(static picture => picture.Suffix, picture => picture.Measured(maps), StringComparer.Ordinal));
+    private GltfAsset(string name, MaterialMaps maps, Option<(MeshBody Mesh, ReadOnlyMemory<Vector4> Tangents)> mesh, FrozenDictionary<string, MeasuredPicture> pictures, Seq<Slot> textured)
+        => (_name, _maps, _mesh, _pictures, _textured) = (name, maps, mesh, pictures, textured);
 
     // --- [CREATION]
 
     internal static Fin<GltfAsset> Of(MaterialMaps maps, string name, Option<MaterialShape> shape)
         => from stored in maps.Stored
-           from mesh in MaterialShape.Geometry(shape, stored)
-           select new GltfAsset(name, stored, mesh);
+           let pictures = Pictures(stored).ToFrozenDictionary(static picture => picture.Suffix, picture => picture.Measured(stored), StringComparer.Ordinal)
+           let textured = Slots.Filter(slot => pictures.TryGetValue(slot.Picture, out MeasuredPicture? picture) && slot.Textured(picture)).Strict()
+           from mesh in MaterialShape.Geometry(shape, stored, tangents: pictures.ContainsKey(s_grain.Suffix) || textured.Exists(static slot => slot.Port is "normal" or "clearcoat_normal"))
+           select new GltfAsset(name, stored, mesh, pictures, textured);
 
     private static Seq<SurfacePicture> Pictures(MaterialMaps maps) {
         return [
@@ -132,8 +138,10 @@ internal sealed class GltfAsset {
 
     internal IO<Seq<(string Name, ReadOnlyMemory<byte> Data)>> Fitted(string file, bool apart, Option<UnitsNet.Information> limit, Seq<(int Divisor, Option<int> Quality)> codings)
         => from coding in IO.lift(codings.Head.ToFin(Fault.Of(ImagingReason.Oversize, limit)))
-           from images in toSeq(_pictures.Values).Filter(static picture => picture.IsMap).MapM(picture =>
-               PackedPicture.Held(stream => picture.Packed.Write(stream, coding.Divisor, picture.Picture.Wide ? None : coding.Quality)).Map(bytes => (picture.Picture.Suffix, Content: new MemoryImage(bytes))))
+           from images in toSeq(_pictures.Values).Filter(picture => _textured.Exists(slot => string.Equals(slot.Picture, picture.Picture.Suffix, StringComparison.Ordinal))
+               || (picture.IsMap && (picture.Picture == s_relief || picture.Picture == s_returned))).MapM(picture =>
+                   PackedPicture.Held(stream => picture.Packed.Write(stream, coding.Divisor, picture.IsMap && !picture.Picture.Wide ? coding.Quality : None))
+                       .Map(bytes => (picture.Picture.Suffix, Content: new MemoryImage(bytes))))
            from files in IO.lift(() => apart ? Apart(file, Model(images)) : Seq((Name: file, Data: (ReadOnlyMemory<byte>)Model(images).WriteGLB())))
            from fitted in limit.ForAll(most => UnitsNet.Information.FromBytes(files.Sum(static held => held.Data.Length)) <= most) ? IO.pure(files) : Fitted(file, apart, limit, codings.Tail)
            select fitted;
@@ -171,9 +179,7 @@ internal sealed class GltfAsset {
             : _maps.Any(MaterialProperty.GeometryOpacity, [], static (_, opacity) => opacity.X is > 0f and < 1f) ? AlphaMode.BLEND : AlphaMode.MASK;
         material.DoubleSided = !IsSolid;
         material.IndexOfRefraction = _maps.Range(MaterialProperty.SpecularIor).Most.X;
-        _ = Slots.Iter(slot => {
-            if (material.FindChannel(slot.Channel) is { } channel && Found(slot.Picture).Exists(picture => slot.Lanes.Exists(picture.Range.Varies))) channel.SetTexture(0, textures[slot.Picture]);
-        });
+        _ = _textured.Iter(slot => material.FindChannel(slot.Channel)?.SetTexture(0, textures[slot.Picture]));
         _ = Colors.Iter(row => {
             if (material.FindChannel(row.Channel) is { } channel) channel.Color = row.Color;
         });
@@ -184,7 +190,7 @@ internal sealed class GltfAsset {
             extension.Factor = Factor(picture, 0);
             extension.Texture = textures.TryGetValue(s_returned.Suffix, out Texture? texture) ? new Retroreflection.Map(texture) : null;
         });
-        _ = _mesh.Iter(mesh => Placed(root, material, mesh));
+        _ = _mesh.Iter(geometry => Placed(root, material, geometry.Mesh, geometry.Tangents));
         root.MergeBuffers();
         return root;
     }
@@ -229,15 +235,14 @@ internal sealed class GltfAsset {
 
     // --- [GEOMETRY]
 
-    private void Placed(ModelRoot root, Material material, MeshBody mesh) {
+    private void Placed(ModelRoot root, Material material, MeshBody mesh, ReadOnlyMemory<Vector4> tangents) {
         MeshPrimitive primitive = root.CreateMesh(_name).CreatePrimitive();
         primitive.Material = material;
         primitive.DrawPrimitiveType = PrimitiveType.TRIANGLES;
         Seq<(string Semantic, byte[] Data, AttributeFormat Format)> attributes = [
             ("POSITION", Bytes(mesh.Positions), AttributeFormat.Float3), ("NORMAL", Bytes(mesh.Normals.Values), AttributeFormat.Float3),
             ("TEXCOORD_0", Bytes<Vector2>(MemoryMarshal.ToEnumerable(mesh.Coordinates.Values).Select(static at => at with { Y = 1f - at.Y }).ToArray()), AttributeFormat.Float2),
-            .. Seq(SurfacePicture.Normal, s_coatNormal, s_grain).Exists(picture => Found(picture.Suffix).Exists(held => held.IsMap || picture == s_grain))
-                ? Seq(("TANGENT", Bytes(mesh.Tangents()), AttributeFormat.Float4)) : [],
+            .. tangents.IsEmpty ? [] : Seq(("TANGENT", Bytes(tangents), AttributeFormat.Float4)),
         ];
         foreach ((string semantic, byte[] data, AttributeFormat format) in attributes) {
             Accessor accessor = root.CreateAccessor();

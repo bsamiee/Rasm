@@ -20,6 +20,8 @@ public import SwiftUI
         case reduced
         case disabled
 
+        public init(reducesMotion: Bool) { self = reducesMotion ? .reduced : .system }
+
         public var permitsMotion: Bool { self == .system }
 
         public var permitsCrossfade: Bool { self != .disabled }
@@ -74,13 +76,10 @@ public import SwiftUI
     }
 
     public func apply(_ timing: Timing? = nil, to transaction: inout Transaction, policy: Policy, fallback: Fallback = .fade) {
-        switch transaction.disablesAnimations {
-        case true: break
-        case false:
-            let limited = policy.limited(by: fallback)
-            transaction.animation = animation(timing ?? .custom(transaction.animation), policy: limited)
-            transaction.disablesAnimations = limited == .disabled
-        }
+        let limited = policy.limited(by: fallback)
+        let isLocked = transaction.disablesAnimations
+        transaction.animation = isLocked ? transaction.animation : animation(timing ?? .custom(transaction.animation), policy: limited)
+        transaction.disablesAnimations = isLocked || limited == .disabled
     }
 
     public static func relativeVelocity(gestureVelocity: Double, from current: Double, to target: Double) -> Double {
@@ -104,8 +103,8 @@ private struct PolicyAnimation: CustomAnimation {
     }
 
     func shouldMerge<Value: VectorArithmetic>(previous: Animation, value: Value, time: TimeInterval, context: inout AnimationContext<Value>) -> Bool {
-        let running = (previous.base as? Self)?.permitted(in: context.environment) ?? previous
-        return permitted(in: context.environment)?.shouldMerge(previous: running, value: value, time: time, context: &context) ?? false
+        let running = (previous.base as? Self).map { $0.permitted(in: context.environment) } ?? previous
+        return running.flatMap { running in permitted(in: context.environment)?.shouldMerge(previous: running, value: value, time: time, context: &context) } ?? false
     }
 }
 
@@ -123,14 +122,24 @@ private struct MotionReader<Content: View>: View {
 extension EnvironmentValues {
     @Entry package var requestedMotionPolicy = Motion.Policy.system
 
-    public var motionPolicy: Motion.Policy { max(requestedMotionPolicy, accessibilityReduceMotion || accessibilityPrefersCrossFadeTransitions ? .reduced : .system) }
+    public var motionPolicy: Motion.Policy { max(requestedMotionPolicy, Motion.Policy(reducesMotion: accessibilityReduceMotion || accessibilityPrefersCrossFadeTransitions)) }
+
+    var motionLimit: Motion.Policy {
+        get { motionPolicy }
+        set { requestedMotionPolicy = max(requestedMotionPolicy, newValue) }
+    }
 }
 
 extension Animation { public static func motion(_ timing: Motion.Timing, fallback: Motion.Fallback = .cut) -> Self { Self(PolicyAnimation(timing: timing, fallback: fallback)) } }
 
 extension View {
     public func motionPolicy(_ policy: Motion.Policy) -> some View {
-        MotionReader { motion, policy in transaction { motion.apply(to: &$0, policy: policy) } }.transformEnvironment(\.requestedMotionPolicy) { inherited in inherited = max(inherited, policy) }
+        MotionReader { _, policy in
+            transaction { transaction in
+                transaction.animation = policy == .system || transaction.disablesAnimations ? transaction.animation : nil
+                transaction.disablesAnimations = transaction.disablesAnimations || policy == .disabled
+            }
+        }.transformEnvironment(\.motionLimit) { inherited in inherited = policy }
     }
 
     public func motionAnimation(_ timing: Motion.Timing, value: some Equatable, fallback: Motion.Fallback = .cut) -> some View {
@@ -170,10 +179,9 @@ extension View {
         transition: @escaping @Sendable (EmptyVisualEffect, ScrollTransitionPhase) -> some VisualEffect
     ) -> some View {
         MotionReader { _, policy in
-            switch policy.limited(by: fallback) {
-            case .system: scrollTransition(configuration, axis: axis, transition: transition)
-            case .reduced: scrollTransition(.interactive, axis: axis) { effect, phase in effect.opacity(1 - abs(phase.value)) }
-            case .disabled: self
+            let permitted = policy.limited(by: fallback)
+            scrollTransition(permitted == .system ? configuration : .identity, axis: axis, transition: transition).scrollTransition(permitted == .reduced ? .interactive : .identity, axis: axis) {
+                effect, phase in effect.opacity(1 - abs(phase.value))
             }
         }
     }

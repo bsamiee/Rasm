@@ -79,9 +79,8 @@ extension ResolvedPalette { public subscript(role: SyntaxRole) -> PerceptualColo
 
 extension [SyntaxRole: InlinePresentationIntent] {
     func apply(to line: NSMutableAttributedString, at range: NSRange, spans: [CodeSyntaxSpan], font: Font, in context: Font.Context) {
-        let start = spans.partitioningIndex { span in span.range.upperBound > range.location }
-        let shown = isEmpty ? [] : spans[start...].prefix { span in span.range.location < range.upperBound }
+        let shown = isEmpty ? [] : spans.overlapping(range, at: \.range)
         let styled = shown.compactMap { span in self[span.role].map { intent in (range: NSIntersectionRange(range, span.range), font: font.formatted(intent).resolve(in: context).ctFont as NSFont) } }
-        styled.forEach { entry in line.addAttribute(.font, value: entry.font, range: NSRange(location: entry.range.location - range.location, length: entry.range.length)) }
+        styled.forEach { entry in line.addAttribute(.font, value: entry.font, range: entry.range.shifted(by: -range.location)) }
     }
 }

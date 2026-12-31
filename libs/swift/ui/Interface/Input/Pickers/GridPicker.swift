@@ -32,20 +32,18 @@ public struct GridPicker<ID: Hashable, Tiles: View>: View {
     public var body: some View {
         let spacing = theme.gridPicker.spacing ?? theme.spacing.xs
         Group(subviews: tiles) { tiles in
-            let rows = Array(tiles.chunks(ofCount: columns))
-            let ids = rows.map { row in row.compactMap { tile in tile.containerValues.tag(for: ID.self) } }
-            let locked = Set(tiles.compactMap { tile in tile.containerValues.unavailableOption.flatMap { _ in tile.containerValues.tag(for: ID.self) } })
-            Grid(horizontalSpacing: spacing, verticalSpacing: spacing) { ForEach(rows.enumerated(), id: \.offset) { _, row in GridRow { ForEach(row) { tile in cell(tile) } } } }.focusable(
-                !ids.joined().allSatisfy(locked.contains)
-            ).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
-                RovingFocus.step2D(in: ids, current: selection, delta: delta, skipping: locked).map { id in $selection.commit(id) } != nil
+            let slots = GridSlots(tiles.map { tile in (tile.containerValues.tag(for: ID.self), tile.containerValues.unavailableOption != nil) }, columns: columns)
+            let marked = slots.index(of: selection)
+            Grid(horizontalSpacing: spacing, verticalSpacing: spacing) {
+                ForEach(tiles.enumerated().chunks(ofCount: columns), id: \.first?.offset) { row in GridRow { ForEach(row, id: \.offset) { index, tile in cell(tile, isSelected: index == marked) } } }
+            }.focusable(slots.offered.first != nil).focused($isFocused).focusEffectDisabled().onRovingMoveCommand { delta in
+                slots.step(delta, from: selection).map { id in $selection.commit(id) } != nil
             }
         }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
     }
 
-    private func cell(_ tile: Subview) -> some View {
+    private func cell(_ tile: Subview, isSelected: Bool) -> some View {
         let (id, explain) = (tile.containerValues.tag(for: ID.self), tile.containerValues.unavailableOption)
-        let isSelected = id == selection
         return Button {
             switch (explain, id) {
             case (let explain?, _): explain()
@@ -56,6 +54,31 @@ public struct GridPicker<ID: Hashable, Tiles: View>: View {
             tile.opacity(explain == nil ? 1 : theme.controls.disabledOpacity)
         }.buttonStyle(TileButtonStyle(isSelected: isSelected)).focusable(false).focusVisibleRing(isFocused: isFocused && isSelected, tier: theme.gridPicker.corners).disabled(id == nil)
             .accessibilityValue(Text(.unavailable), isEnabled: explain != nil)
+    }
+}
+
+struct GridSlots<ID: Hashable> {
+    private let slots: [(id: ID?, isLocked: Bool)]
+    private let columns: Int
+
+    init(_ slots: [(id: ID?, isLocked: Bool)], columns: Int) { (self.slots, self.columns) = (slots, columns) }
+
+    var offered: some BidirectionalCollection<ID> { slots.lazy.compactMap { slot in slot.isLocked ? nil : slot.id } }
+
+    func index(of id: ID) -> Int? { slots.firstIndex { $0.id == id && !$0.isLocked } ?? slots.firstIndex { $0.id == id } }
+
+    func step(_ delta: RovingDelta, from id: ID) -> ID? {
+        let path = sequence(state: index(of: id)) { place -> Int? in
+            let next = RovingFocus.step2D(in: slots.indices, columns: columns, current: place, delta: delta).flatMap { next in next == place ? nil : next }
+            place = next ?? place
+            return next
+        }
+        return switch delta {
+        case .home: offered.first
+        case .end: offered.last
+        case .up, .down, .left, .right, .pageUp, .pageDown:
+            path.prefix(slots.count).first { place in !slots[place].isLocked && slots[place].id != nil && slots[place].id != id }.flatMap { place in slots[place].id }
+        }
     }
 }
 
@@ -87,17 +110,3 @@ extension ContainerValues {
 }
 
 extension View { public func unavailableOption(_ explain: @escaping @MainActor () -> Void) -> some View { containerValue(\.unavailableOption, explain) } }
-
-extension RovingFocus {
-    static func step2D<ID: Hashable>(in rows: [[ID]], current: ID, delta: RovingDelta, skipping locked: Set<ID>) -> ID? {
-        let offered = rows.joined().lazy.filter { !locked.contains($0) }
-        return switch delta {
-        case .home: offered.first
-        case .end: offered.last
-        case .up, .down, .left, .right, .pageUp, .pageDown:
-            sequence(first: current) { origin in step2D(in: rows, current: origin, delta: delta).flatMap { next in next == origin ? nil : next } }.dropFirst().prefix(locked.count + 1).first { id in
-                !locked.contains(id)
-            }
-        }
-    }
-}

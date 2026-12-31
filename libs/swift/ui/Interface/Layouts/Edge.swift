@@ -1,7 +1,31 @@
 public import CoreGraphics
 public import SwiftUI
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct DirectionalShape: Shape {
+    private var shape: AnyShape
+    let layoutDirectionBehavior: LayoutDirectionBehavior
+
+    init(_ shape: some Shape) { (self.shape, layoutDirectionBehavior) = (AnyShape(shape), shape.layoutDirectionBehavior) }
+
+    var animatableData: AnyShape.AnimatableData {
+        get { shape.animatableData }
+        set { shape.animatableData = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path { shape.path(in: rect) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { shape.sizeThatFits(proposal) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension LayoutDirectionBehavior {
+    package nonisolated func transform(in bounds: CGRect, for direction: LayoutDirection) -> CGAffineTransform {
+        self == .mirrors(in: direction) ? CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: bounds.minX + bounds.maxX, ty: 0) : .identity
+    }
+}
 
 extension Edge {
     public var isHorizontal: Bool { self == .leading || self == .trailing }

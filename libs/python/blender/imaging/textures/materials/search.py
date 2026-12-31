@@ -484,14 +484,16 @@ def _averaged[P: (numpy.uint8, numpy.float32)](plane: NDArray[P], /) -> Outcome[
 
 
 def _recorded(library: MaterialLibrary, look: Appearance, /) -> Outcome[ctypes.Structure]:
-    """Fills the record a comparison reads, or tells that a look holds more than one takes."""
-    held = library.native.records.structure("imaging_appearance_measurement")()
-    colors, octaves = (numpy.frombuffer(rows, numpy.float32).reshape(len(rows), -1) for rows in (held.colors, held.octaves))
-    if len(look.colors) > colors.size or len(look.octaves) > octaves.size:
-        return Error(Fault.of(Reason.OUTSIDE, "appearance", len(look.palette), member=f"at most {len(colors)} colors and {len(octaves)} sizes of pattern"))
-    colors.flat[: len(look.colors)], octaves.flat[: len(look.octaves)] = look.colors, look.octaves
-    held.color_count, held.octave_count = len(look.colors) // colors.shape[1], len(look.octaves) // octaves.shape[1]
-    held.finest, held.width = look.finest, look.width
+    """Fills the record a comparison reads, or tells that a look holds part of a row or more rows than one takes."""
+    held, counts = library.native.records.structure("imaging_appearance_measurement")(), list[int]()
+    for rows, lanes in ((held.colors, look.colors), (held.octaves, look.octaves)):
+        table = numpy.frombuffer(rows, numpy.float32).reshape(len(rows), -1)
+        count, rest = divmod(len(lanes), table.shape[1])
+        if rest or count > len(table):
+            return Error(Fault.of(Reason.OUTSIDE, "appearance", len(lanes), member=f"up to {len(table)} rows of {table.shape[1]} numbers"))
+        table.flat[: len(lanes)] = lanes
+        counts.append(count)
+    (held.color_count, held.octave_count), held.finest, held.width = counts, look.finest, look.width
     return Ok(held)
 
 

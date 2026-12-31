@@ -29,6 +29,7 @@
         "./process-table": "./process-table.ts",
         "./processes": "./processes.ts",
         "./property-list": "./property-list.ts",
+        "./recognized-document": "./recognized-document.ts",
         "./sdk": "./sdk.ts",
         "./telemetry/kernel-statistics": "./telemetry/kernel-statistics.ts",
         "./telemetry/unified-log": "./telemetry/unified-log.ts",

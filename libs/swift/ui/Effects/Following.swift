@@ -1,7 +1,5 @@
-internal import ConcurrencyExtras
 public import CoreGraphics
 internal import EffectsLayout
-@unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
@@ -36,6 +34,7 @@ public struct FieldPreview: Codable, DrawnEffect {
     public init(_ field: Field) { self.init(Following(field, lane: .each)) }
 
     public var drivers: EffectDriver { shown.drivers }
+    public var authoredColors: [EffectColor] { shown.authoredColors }
 
     public func draw(in _: EffectFrame) -> EffectDraw {
         EffectDraw(field_value(value: SIMD4(repeating: Float(shown.value)), least: 0, most: 1, unit: parameter_unit_one), members: shown.members(at: \.value))
@@ -48,6 +47,8 @@ public struct FieldPreview: Codable, DrawnEffect {
 
 extension Following {
     private static let stream = "mask"
+
+    var authoredColors: [EffectColor] { field.authoredColors }
 
     public static let highlights = Self.light(0.8...1, softness: 0.2)
     public static let shadows = Self.light(0...0.2, softness: 0.2)
@@ -110,22 +111,13 @@ extension Following {
     public static func image(_ image: Image, fit: shading_picture_fit = .stretched) -> Self { .picture(.image(image), fit: fit) }
 
     public static func drawing(id: some Hashable & Sendable, _ content: @escaping @Sendable (inout GraphicsContext, CGSize) -> Void) -> Self {
-        .picture(.made(DrawnPicture.drawing(ConcurrencyExtras.AnyHashableSendable(id), content)))
+        .picture(.made(DrawnPicture.drawing(ComputeEffectSession.Identity(id), content)))
     }
 }
 
-extension Varying { var drivers: EffectDriver { value == 0 ? [] : follows?.field.drivers ?? [] } }
-
-extension FieldPicture {
-    fileprivate var covering: field_lane {
-        switch source {
-        case .texture(let texture): texture.pixelFormat.hasAlpha ? .w : .x
-        case .image where holds == .data, .file where holds == .data: .x
-        case .image(let image): [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) ? .luminance : .w
-        case .file: .luminance
-        case .content, .made: .w
-        }
-    }
+extension Varying {
+    var authoredColors: [EffectColor] { follows?.authoredColors ?? [] }
+    var drivers: EffectDriver { value == 0 ? [] : follows?.field.drivers ?? [] }
 }
 
 // --- [KNOTS]
@@ -141,21 +133,3 @@ extension [FieldResponse.Knot] {
 }
 
 extension Float { var eased: Self { simd_smoothstep(0, 1, self) } }
-
-// --- [FORMATS]
-
-extension MTLPixelFormat {
-    var hasAlpha: Bool {
-        switch self {
-        case .r8Unorm, .r8Unorm_srgb, .r8Snorm, .r16Unorm, .r16Snorm, .r16Float, .r32Float, .rg8Unorm, .rg8Unorm_srgb, .rg8Snorm, .rg16Unorm, .rg16Snorm, .rg16Float, .rg32Float: false
-        default: true
-        }
-    }
-
-    var working: Self {
-        switch self {
-        case .r32Float, .rg32Float, .rgba32Float: .rgba32Float
-        default: .rgba16Float
-        }
-    }
-}

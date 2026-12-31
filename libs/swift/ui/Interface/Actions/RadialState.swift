@@ -50,7 +50,7 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
         return cursor.clamped(to: bounds.insetBy(dx: min(x, bounds.width / 2), dy: min(y, bounds.height / 2)))
     }
 
-    package func sector(at index: Int, count: Int) -> (angle: Double, halfWidth: Double) {
+    public func sector(at index: Int, count: Int) -> (angle: Double, halfWidth: Double) {
         let width = 360 / Double(count)
         let stride = count / 4
         let bias = count > 4 && count.isMultiple(of: 4) ? min(cardinalBiasDegrees, width * 0.4) : 0
@@ -105,11 +105,13 @@ public struct RadialState: Hashable, Sendable {
 
     public var virtualPointer: CGPoint { CGPoint(x: origin.x + accumulatedDelta.dx, y: origin.y + accumulatedDelta.dy) }
 
-    public func moving(to pointer: CGPoint, by movement: CGVector? = nil, metrics: RadialMetrics = .standard) -> (state: Self, outcome: RadialOutcome) {
+    public func moving(to pointer: CGPoint, by movement: CGVector? = nil, within limit: Double = .infinity, metrics: RadialMetrics = .standard) -> (state: Self, outcome: RadialOutcome) {
         let previous = self.pointer ?? origin
         let step = movement ?? CGVector(dx: pointer.x - previous.x, dy: pointer.y - previous.y)
-        let displacement = CGVector(dx: accumulatedDelta.dx + step.dx, dy: accumulatedDelta.dy + step.dy)
-        let distance = Double(hypot(displacement.dx, displacement.dy))
+        let travel = CGVector(dx: accumulatedDelta.dx + step.dx, dy: accumulatedDelta.dy + step.dy)
+        let length = Double(hypot(travel.dx, travel.dy))
+        let distance = min(length, max(0, limit))
+        let displacement = distance < length ? CGVector(dx: travel.dx * distance / length, dy: travel.dy * distance / length) : travel
         let angle = Self.degrees(of: displacement)
         let turn = lastAngleDegrees.map { last in (angle - last).remainder(dividingBy: 360) } ?? 0
         let ring = Int(exactly: (max(0, distance - metrics.innerRadius) / metrics.ringStepWidth).rounded(.towardZero)) ?? ringIndex
@@ -138,28 +140,28 @@ public struct RadialState: Hashable, Sendable {
 
     public func steering(by delta: CGVector = .zero, rings: Int = 0, metrics: RadialMetrics = .standard) -> Self {
         var next = self
-        next.ringIndex = ring(offsetBy: rings)
+        next.ringIndex = ring(offsetBy: Int128(rings))
         next.maxVisitedRing = max(maxVisitedRing, next.ringIndex)
-        switch Double(hypot(delta.dx, delta.dy)) {
-        case metrics.swipeStepThreshold...:
-            let angle = Self.degrees(of: delta)
-            (next.lastAngleDegrees, next.currentSlot, next.cancelled, next.accumulatedDelta) = (angle, slotIndex(at: angle, metrics: metrics), false, delta)
-        default: break
-        }
+        let angle = Self.degrees(of: delta)
+        (next.lastAngleDegrees, next.currentSlot, next.cancelled, next.accumulatedDelta) =
+            Double(hypot(delta.dx, delta.dy)) >= metrics.swipeStepThreshold
+            ? (angle, slotIndex(at: angle, metrics: metrics), false, delta) : (lastAngleDegrees, currentSlot, cancelled, accumulatedDelta)
         return next
     }
 
     public func magnifying(to scale: Double, maxRings: Int, metrics: RadialMetrics) -> Self {
-        let limit = Double(max(1, maxRings))
-        let delta = min(limit, max(-limit, (scale - 1) / metrics.magnifyStepThreshold))
-        let step = Int128(exactly: delta.rounded(.towardZero)) ?? magnificationStep
-        var next = steering(rings: Int(clamping: step - magnificationStep), metrics: metrics)
+        let limit = Int128(max(1, maxRings))
+        let quotient = ((scale - 1) / metrics.magnifyStepThreshold).rounded(.towardZero)
+        let step = scale.isFinite ? min(limit, max(-limit, Int128(exactly: quotient) ?? (quotient < 0 ? -limit : limit))) : magnificationStep
+        var next = self
+        next.ringIndex = ring(offsetBy: step - magnificationStep)
+        next.maxVisitedRing = max(maxVisitedRing, next.ringIndex)
         next.magnificationStep = step
         return next
     }
 
     public func stepping(slotOffset: Int = 0, ringDelta: Int = 0, maxRings: Int = 1, eligibleSlots: [Int]? = nil, metrics: RadialMetrics = .standard) -> Self {
-        let nextRing = min(max(1, maxRings) - 1, ring(offsetBy: ringDelta))
+        let nextRing = min(max(1, maxRings) - 1, ring(offsetBy: Int128(ringDelta)))
         let next = RovingFocus.step(in: candidates(in: eligibleSlots), current: currentSlot, offset: slotOffset, boundary: .wrap)
         return selecting(next, ring: nextRing, reach: max(maxVisitedRing, nextRing), metrics: metrics)
     }
@@ -175,7 +177,24 @@ public struct RadialState: Hashable, Sendable {
         return selecting(next, ring: next == nil ? 0 : ringIndex, reach: maxVisitedRing, metrics: metrics)
     }
 
-    private func ring(offsetBy delta: Int) -> Int { Int(clamping: max(0, Int128(ringIndex) + Int128(delta))) }
+    public func nearest<ID: Hashable>(
+        among roots: [(id: ID, center: CGPoint)], children: [(id: ID, center: CGPoint)], of folder: ID?, within reach: CGFloat, rootPreference: CGFloat, metrics: RadialMetrics
+    ) -> ID? {
+        let pointer = virtualPointer
+        let admitted = hypot(accumulatedDelta.dx, accumulatedDelta.dy) >= metrics.deadzoneRadius ? reach : -1
+        func closest(in entries: [(id: ID, center: CGPoint)]) -> (id: ID, center: CGPoint, distance: CGFloat)? {
+            entries.lazy.map { entry in (entry.id, entry.center, hypot(entry.center.x - pointer.x, entry.center.y - pointer.y)) }.filter { $0.2 <= admitted }.min { first, second in first.2 < second.2
+            }
+        }
+        return switch (closest(in: roots), closest(in: children)) {
+        case (let root?, let child?) where root.id != folder && root.distance <= rootPreference * hypot(root.center.x - child.center.x, root.center.y - child.center.y): root.id
+        case (_, let child?): child.id
+        case (let root?, nil): root.id
+        case (nil, nil): nil
+        }
+    }
+
+    private func ring(offsetBy delta: Int128) -> Int { Int(clamping: max(0, Int128(ringIndex) + delta)) }
 
     private func candidates(in slots: [Int]?) -> [Int] {
         let indices = 0..<slotCount

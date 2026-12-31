@@ -229,6 +229,9 @@
         swift = {
           requires = [ "base" ];
           swift = { };
+          links = lib.optionalAttrs isDarwin {
+            ".cache/listing-tools" = "${pkgs.symlinkJoin { name = "listing-tools"; paths = [ pkgs.bash pkgs.jq sysroot ]; }}";
+          };
           variables = {
             SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
           }

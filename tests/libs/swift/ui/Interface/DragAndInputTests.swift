@@ -77,6 +77,27 @@ struct DragAndInputTests {
         expectNoDifference(drag.velocity, .zero)
     }
 
+    @Test(arguments: [(0.1, 600), (0.2, 0)] as [(TimeInterval, CGFloat)]) func aLiftCountsItsLastTravelOnceAndForgetsItAfterAPause(time: TimeInterval, speed: CGFloat) {
+        var drag = Drag(configuration: .init(minimumDistance: 0))
+        _ = drag.receive(.began(location: .zero, timestamp: 0))
+        _ = drag.receive(.changed(location: CGPoint(x: 10, y: 0), timestamp: 0.05))
+        let lifted = drag.receive(.ended(location: CGPoint(x: 40, y: 0), timestamp: time))
+        #expect(abs((lifted?.sample?.velocity.dx ?? .nan) - speed) < 1e-6)
+    }
+
+    @Test(arguments: [(11, true, nil, nil), (15, false, .active, .ended), (nil, false, nil, .cancelled)] as [(CGFloat?, Bool, Drag.Phase?, Drag.Phase?)]) func aReleaseIsAClickUntilThePressHasTravelled(
+        x: CGFloat?, isClick: Bool, change: Drag.Phase?, end: Drag.Phase?
+    ) {
+        func contact(at x: CGFloat, _ timestamp: TimeInterval) -> Contact {
+            Contact(start: CGPoint(x: 10, y: 10), location: CGPoint(x: x, y: 10), localLocation: .zero, velocity: .zero, timestamp: timestamp, duration: timestamp - 1, modifiers: [])
+        }
+        var drag = Drag(configuration: .init(minimumDistance: 2))
+        expectNoDifference(drag.receive(contact(at: 10, 1), ending: false).change?.phase, .pending)
+        let released = drag.receive(x.map { x in contact(at: x, 1.05) }, ending: true)
+        expectNoDifference(released.click, isClick)
+        expectNoDifference([released.change?.phase, released.end?.phase], [change, end])
+    }
+
     @MainActor
     @Test(
         arguments: [
@@ -100,7 +121,7 @@ struct DragAndInputTests {
             as [(Int, [Int], [NSGestureRecognizer.State])]) func aFirmPressBeginsAtItsStageAndEndsOnceAtItsRelease(minimum: Int, stages: [Int], states: [NSGestureRecognizer.State])
     {
         let reached = stages.reductions(NSGestureRecognizer.State.possible) { state, stage in
-            ContactPress.held.next(from: state, on: stage > 0 ? .dragged : .up, isOwn: true, isMet: stage >= minimum) ?? state
+            state.following(stage > 0 ? .dragged : .up, isMet: stage >= minimum) ?? state
         }
         #expect(Array(reached.dropFirst()) == states)
     }

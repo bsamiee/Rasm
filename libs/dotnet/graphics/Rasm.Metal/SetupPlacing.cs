@@ -53,7 +53,8 @@ public static class SetupPlacing {
         public Reading<LightingSetup> Following(PixelFrame photograph, int most = 3) {
             Picture picture = Picture.Of(photograph, ColorEncoding.LinearSrgb);
             Picture small = new Picture.Filtered(picture, new ImageFilter.Scale(photograph.Size.Fitted(PixelExtent.Validated(256, 256).ThrowIfFail()), Resampling.Linear));
-            return (picture.Read(new Measurement.Lighting()), small.Read(new Measurement.Palette(new PaletteClustering(most)))).Apply((light, palette) => setup.Following(light, palette, most)).As();
+            PaletteClustering colors = new(int.Clamp(most, 1, InternalMetalTypes.imaging_palette_limit));
+            return (picture.Read(new Measurement.Lighting()), small.Read(new Measurement.Palette(colors))).Apply((light, palette) => setup.Following(light, palette, most)).As();
         }
 
         public unsafe LightingSetup Following(MeasuredLighting reading, Palette palette, int most = 3) {
@@ -65,10 +66,10 @@ public static class SetupPlacing {
             imaging_light_accent[] accents = [.. palette.Colors.Skip(1).Map(static entry => new imaging_light_accent {
                 place = entry.Place.IfNone(new Vector2(0.5f)), color = Gamut.StandardRgb.Linear(entry.Color).AsVector3(),
             })];
-            shading_light_rig_lamp[] lamps = new shading_light_rig_lamp[most];
+            shading_light_rig_lamp[] lamps = new shading_light_rig_lamp[int.Clamp(most, 0, setup.Lamps.Count + accents.Length + 1)];
             shading_light_rig_card[] cards = new shading_light_rig_card[setup.Cards.Count];
             shading_light_rig followed = NativeMethods.imaging_rig_follow(pins.Of<shading_light_rig>(setup.Parameters(Gamut.StandardRgb, pins)), pins.Of<shading_light_daylight>(s_daylight), &light,
-                pins.Of<imaging_light_accent>(accents), (nuint)accents.Length, (uint)most, pins.Of<shading_light_rig_lamp>(lamps), pins.Of<shading_light_rig_card>(cards));
+                pins.Of<imaging_light_accent>(accents), (nuint)accents.Length, (uint)lamps.Length, pins.Of<shading_light_rig_lamp>(lamps), pins.Of<shading_light_rig_card>(cards));
             return Standing(setup, followed.illuminance, followed.sky, lamps.AsSpan(0, (int)followed.lamps.count).ToArray(),
                 setup.Cards.Map((card, index) => card with { Azimuth = Angle.FromRadians(cards[index].azimuth) }));
         }

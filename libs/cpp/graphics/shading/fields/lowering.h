@@ -25,7 +25,7 @@ extern "C" {
 typedef enum __attribute__((enum_extensibility(closed))) field_member_kind : uint32_t {
     field_member_kind_field MEANING("Number of an earlier field, a uint32_t counted from 1"),
     field_member_kind_picture MEANING("A field_picture_slot"),
-    field_member_kind_rows MEANING("A list as ROWS declares it, copied beside the record"),
+    field_member_kind_rows MEANING("A list as ROWS declares it, of field_rows_limit rows at most, copied beside the record"),
     field_member_kind_authored MEANING("A list the making of its type reads and no shader does, left out of the chain"),
     field_member_kind_made MEANING("A list as ROWS declares it, which the making of its type fills from what the author wrote"),
     field_member_kind_basis MEANING("A field_basis, the frame its point is taken in"),
@@ -100,19 +100,19 @@ typedef struct field_list {
 } field_list;
 
 typedef struct field_storage {
-    void* _Nullable record MEANING("The caller's record, which takes every answer that is the same everywhere. Null to leave them out");
-    const field_list* _Nullable lists MEANING("The lists of that record, whose rows take the answers of the controls inside them");
+    void* _Nullable record MEANING("The caller's record, with room for every addressed scalar. Takes the constant answers. Null to omit them");
+    const field_list* _Nullable lists MEANING("The lists of that record, whose rows take the constant answers of the controls inside them. A control needs its list and row here. Null to omit them");
     size_t list_count;
-    void* _Nullable bytes MEANING("Room for the chain. Null to learn its length");
+    void* _Nullable bytes MEANING("Room for the chain. Null to omit it and learn its length");
     size_t capacity;
-    field_picture_slot* _Nullable pictures MEANING("Takes the pictures and volumes to bind, in the order of their numbers");
+    field_picture_slot* _Nullable pictures MEANING("Takes the pictures and volumes to bind, in the order of their numbers. Null to omit them and learn their number");
     size_t picture_capacity;
 } field_storage;
 
 typedef enum __attribute__((enum_extensibility(closed))) field_refusal : uint32_t {
     field_refusal_none,
     field_refusal_type MEANING("The type of a field is in no list"),
-    field_refusal_order MEANING("A field reads itself, one after it or one that is not there, or a control names a row that is not there"),
+    field_refusal_order MEANING("A field reads itself, a later one or one that is not there, or a control names a row that is not there or runs past its record"),
     field_refusal_steps MEANING("More steps than one chain holds. The field named is best prepared as a picture"),
     field_refusal_places MEANING("More results held at once than a chain has places for. The field named is best prepared as a picture"),
     field_refusal_record MEANING("Rows cannot be made from the record of the field named, for the reason beside it"),
@@ -121,7 +121,7 @@ typedef enum __attribute__((enum_extensibility(closed))) field_refusal : uint32_
     field_refusal_picture MEANING("The shape named reads a figure from a picture, and none is given or it is a volume"),
     field_refusal_visits MEANING("The scatter named asks a point to visit more places than shading_scatter_visits, and past that its elements would go missing. "
                                  "A wider spacing, smaller elements or fewer layers pass"),
-    field_refusal_capacity MEANING("The bytes or the pictures do not fit the room given"),
+    field_refusal_capacity MEANING("A field exceeds a device limit, its layout cannot be represented, or the bytes or pictures do not fit the room given"),
     field_refusal_memory
 } field_refusal;
 
@@ -150,7 +150,8 @@ field_response_at(field_response response, packed_float4 level);
 
 [[gnu::nothrow]] const field_type* field_kind_type(field_kind kind);
 
-[[gnu::nothrow]] MEANING("Lays a graph out as one chain. A null storage asks whether it fits one and in how many steps, 0 where nothing varies, and makes no rows and lays out no bytes") field_lowered
+[[gnu::nothrow]] MEANING("Lays a graph out as one chain and settles the controls that are the same everywhere. A null storage asks whether it fits one and in how many steps, 0 where nothing varies, "
+                         "and makes no rows and lays out no bytes. Writes every destination given or, on any refusal, none") field_lowered
 field_graph_lower(const field_graph* graph, const field_storage* _Nullable storage);
 
 #pragma clang assume_nonnull end

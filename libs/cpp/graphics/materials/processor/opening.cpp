@@ -24,7 +24,6 @@
 #include "graphics/emulation/formats.hxx"
 #include "graphics/emulation/image.hxx"
 #include "graphics/emulation/kernel.hxx"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/materials/catalog.hxx"
 #include "graphics/materials/library.h"
 #include "graphics/materials/library.hxx"
@@ -32,6 +31,7 @@
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
+#include "graphics/shading/pixel_format.h"
 #include "layouts.hxx"
 
 #pragma clang assume_nonnull begin
@@ -131,7 +131,7 @@ auto Library::layouts_of(const scheduling::Queue&) -> material_layouts {
 
 // --- [TEXTURES]
 
-auto Library::longest_side() -> std::uint32_t { return imaging_pixel_maximum_texture_side; }
+auto longest_side(const Library&) -> std::uint32_t { return imaging_pixel_maximum_texture_side; }
 
 auto pixel_type(MTLPixelFormat format) -> MTLDataType {
     const auto read = [](const emulation::Texel_layout& layout) static {
@@ -148,7 +148,7 @@ auto texel_bytes(MTLPixelFormat format) -> std::size_t {
         .value_or(0U);
 }
 
-auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage, MTLDataType value, MTLTextureType type) -> bool {
+auto accepts(const Library&, id<MTLTexture> _Nullable texture, MTLTextureUsage, MTLDataType value, MTLTextureType type) -> bool {
     const auto placed = [&] {
         const auto& memory = texture.object()->memory();
         const auto width = texture.object()->occupied().width;

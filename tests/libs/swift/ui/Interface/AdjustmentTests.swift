@@ -2,9 +2,24 @@ internal import Color
 internal import Foundation
 internal import PropertyBased
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct EditedProbe<Value: Equatable>: View {
+    @Edited private var value: Value
+    private let report: (EditSession<Value>) -> Void
+
+    init(_ value: Edited<Value>, report: @escaping (EditSession<Value>) -> Void) { (_value, self.report) = (value, report) }
+
+    var body: some View {
+        report($value)
+        return Color.clear
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -36,8 +51,16 @@ struct NumericScaleTests {
     @Test(.timeLimit(.minutes(1))) func ticksFarFromZeroEnd() {
         let far = NumericScale(in: 0...1e300, step: 1).restricted(to: 1e299...1e299)
         #expect(far.ticks(fitting: 10) == [1e299])
-        #expect(Set(NumericScale().marks(around: 1e300, along: 40, every: 10).map(\.value)) == [1e300])
+        let marks = NumericScale().marks(around: 1e300, along: 40, every: 10)
+        #expect(marks.map(\.index) == [1e300])
+        #expect(marks.map(\.value) == [1e300])
         #expect(NumericScale(in: 0...10, step: 1).marks(around: 5, along: 10, every: 10).map(\.value) == [4, 5, 6])
+    }
+
+    @Test func aPartialStepMarksTheEndOnceAtTheNextIndex() {
+        let marks = NumericScale(in: 0...10, step: 3).marks(around: 10, along: 40, every: 10)
+        #expect(marks.map(\.index) == [0, 1, 2, 3, 4])
+        #expect(marks.map(\.value) == [0, 3, 6, 9, 10])
     }
 
     // --- [STOPS]
@@ -73,10 +96,60 @@ struct NumericScaleTests {
     @Test func aNarrowedScaleKeepsTheStopsOfTheWholeOne() {
         let scale = NumericScale(in: 0...10, step: 3).restricted(to: 2...8)
         #expect(scale.ticks(fitting: 10) == [3, 6])
-        #expect(scale.snap(10) == 6)
-        #expect(scale.advance(6, by: 1) == 6)
-        #expect(scale.advance(3, by: -1) == 3)
+        #expect([scale.snap(10), scale.advance(6, by: 1), scale.advance(3, by: -1)] == [6, 6, 3])
         #expect(NumericScale(in: 0...10).restricted(to: 12...20).range == 10...10)
+    }
+
+    @Test(arguments: [(0...10, [0, 3, 6, 9, 10], true), (2...8, [3, 6], true), (3...3, [3], false), (4...5, [], false)] as [(ClosedRange<Double>, [Double], Bool)])
+    func aGridThatMustBeKeptOffersNothingBetweenItsStops(limits: ClosedRange<Double>, stops: [Double], canMove: Bool) throws {
+        let scale = try #require(NumericScale(in: 0...10, position: .linear, stops: .grid(3))).restricted(to: limits)
+        #expect(scale.ticks(fitting: 10) == stops)
+        #expect(scale.isEmpty == stops.isEmpty)
+        #expect(scale.canMove == canMove)
+    }
+
+    @Test(arguments: [(.preferred(3), false, 4.5), (.preferred(3), true, 4.4), (.grid(3), false, 6), (.grid(3), true, 3)] as [(NumericScale.Stops, Bool, Double)])
+    func aFineMoveIsDrawnToNoValueAndStillEndsOnARequiredStop(stops: NumericScale.Stops, isFine: Bool, expected: Double) throws {
+        let scale = try #require(NumericScale(in: 0...10, position: .linear, stops: stops)).attracting([4.5], within: 0.1)
+        #expect(scale.snap(4.4, bypassingAttraction: isFine) == expected)
+    }
+
+    @Test(
+        arguments: [
+            (0...10, .logarithmic, .continuous), (-1...10, .logarithmic, .continuous), (1...10, .linear, .values([])), (2...3, .linear, .subsets(of: 5)),
+            (2_049...2_049, .linear, .subsets(of: 4_095, significantBits: 11)), (16_777_217...16_777_217, .linear, .subsets(of: .max, significantBits: 24))
+        ] as [(ClosedRange<Double>, NumericScale.Position, NumericScale.Stops)]) func aScaleWithNothingToChooseIsNone(range: ClosedRange<Double>, position: NumericScale.Position, stops: NumericScale.Stops)
+    { #expect(NumericScale(in: range, position: position, stops: stops) == nil) }
+
+    // --- [LOGARITHMS]
+
+    @Test(arguments: [(1...100, 10), (.leastNonzeroMagnitude...(.greatestFiniteMagnitude), 1), (1e300...1e300.nextUp.nextUp, 1e300.nextUp)] as [(ClosedRange<Double>, Double)])
+    func aLogarithmicTrackReachesItsEndsAndFindsTheMiddleAgain(range: ClosedRange<Double>, middle: Double) throws {
+        let scale = try #require(NumericScale(in: range, position: .logarithmic))
+        #expect([range.lowerBound, range.upperBound].map(scale.fraction) == [0, 1])
+        #expect((0.25...0.75).contains(scale.fraction(of: middle)))
+        #expect(abs(scale.value(at: scale.fraction(of: middle)) - middle) <= max(1e-11, middle.ulp / 2))
+    }
+
+    @Test(arguments: [(.logarithmic, 10), (.linear, 1)] as [(NumericScale.Position, Double)]) func theNearestStopIsTheNearestOnTheTrack(position: NumericScale.Position, stop: Double) throws {
+        #expect(try #require(NumericScale(in: 1...100, position: position, stops: .values([1, 10, 100]))).nearestStop(to: 4) == stop)
+    }
+
+    // --- [SUBSETS]
+
+    @Test(
+        arguments: [
+            (33_554_432...33_554_436, .max - 1, 32, [33_554_432, 33_554_434, 33_554_436]), (33_554_432...33_554_436, .max - 1, 24, [33_554_432, 33_554_436]), (2_049...2_051, 4_095, 11, [2_050]),
+            (2_047...4_095, 0x17ff, 11, [2_047]), (2_047...4_096, 0x17ff, 11, [2_047, 4_096]), (1_073_741_823...2_147_483_648, 0xbfff_ffff, 32, [1_073_741_823, 2_147_483_648]),
+            (1...4, 5, 32, [1, 4]), (3...3, 3, 32, [3]), (16_777_217...16_777_217, .max, 32, [16_777_217])
+        ] as [(ClosedRange<Double>, UInt32, Int, [Double])]) func aMaskOffersTheNumbersItsBitsMakeAndAStepVisitsEach(range: ClosedRange<Double>, mask: UInt32, bits: Int, numbers: [Double]) throws
+    {
+        let scale = try #require(NumericScale(in: range, position: .linear, stops: .subsets(of: mask, significantBits: bits)))
+        #expect(scale.ticks(fitting: 10) == numbers)
+        let (earlier, later): ([Double], [Double]) = (Array(numbers.dropLast()), Array(numbers.dropFirst()))
+        let (up, down): ([Double], [Double]) = (earlier.map { number in scale.advance(number, by: 1) }, later.map { number in scale.advance(number, by: -1) })
+        #expect(up == later)
+        #expect(down == earlier)
     }
 
     // --- [STEPS]
@@ -168,7 +241,7 @@ struct AdjustmentTests {
     private let steps = AdjustableAxis(Text(verbatim: "Value"), on: NumericScale(in: 0...100, step: 1)) { _, _ in Text(verbatim: "") }
 
     private func adjustment(_ parts: [AdjustableAxis], _ pointer: AdjustmentPointer, layoutDirection: LayoutDirection = .leftToRight) -> Adjustment {
-        Adjustment(parts, pointer: pointer, theme: Theme(), size: CGSize(width: 100, height: 100), layoutDirection: layoutDirection, thumbRadius: 5)
+        Adjustment(parts: parts, pointer: pointer, metrics: AdjustmentMetrics(), distance: 10, size: CGSize(width: 100, height: 100), layoutDirection: layoutDirection, thumbRadius: 5)
     }
 
     private func drag(_ adjustment: Adjustment, _ values: SIMD2<Double>, from start: CGFloat, to end: CGFloat, modifiers: EventModifiers = []) -> SIMD2<Double> {
@@ -176,7 +249,7 @@ struct AdjustmentTests {
         let (first, last) = (CGPoint(x: start, y: 50), CGPoint(x: end, y: 50))
         let events: [Drag.Event] = [.began(location: first, timestamp: 0, modifiers: modifiers), .changed(location: last, timestamp: 1, modifiers: modifiers)]
         let samples = events.compactMap { event in drag.receive(event)?.sample }
-        return samples.reduce((hold: adjustment.hold(at: first, values: values), values: values)) { held, sample in adjustment.move(held.hold, with: sample, values: held.values) }.values
+        return samples.reduce((hold: adjustment.hold(at: first, values: values), values: values)) { held, sample in adjustment.move(held.hold, by: sample.delta, modifiers: sample.modifiers, values: held.values) }.values
     }
 
     // --- [TRACK]
@@ -208,9 +281,13 @@ struct AdjustmentTests {
         )
     { #expect(drag(adjustment([steps, steps], .position()), values, from: start, to: end) == expected) }
 
+    @Test(arguments: [(52, 52, 50), (52, 62, 60), (30, 30, 30), (30, 45, 45)] as [(CGFloat, CGFloat, Double)]) func aPressOnTheThumbMovesItFromWhereItIsAndOneBesideItBringsItAlong(
+        start: CGFloat, end: CGFloat, value: Double
+    ) { #expect(drag(adjustment([steps], .position()), SIMD2(50, 0), from: start, to: end).x == value) }
+
     @Test func aRangeKeepsItsLeastSpan() {
-        #expect(SIMD2(20.0, 80.0).limits(on: NumericScale(in: 0...100, step: 1), leastSpan: 10) == [0...70, 30...100])
-        #expect(SIMD2(20.0, 80.0).limits(on: NumericScale(in: 0...100, step: 1), leastSpan: .nan) == [0...80, 20...100])
+        #expect(SIMD2(20.0, 80.0).limits(on: NumericScale(in: 0...100, step: 1), leastSpan: 10).map(\.range) == [0...70, 30...100])
+        #expect(SIMD2(20.0, 80.0).limits(on: NumericScale(in: 0...100, step: 1), leastSpan: .nan).map(\.range) == [0...80, 20...100])
     }
 
     // --- [KEYS]
@@ -221,6 +298,11 @@ struct AdjustmentTests {
         #expect(line.press(.end, factor: 1, only: nil, values: SIMD2(50, 0)) == SIMD2(100, 0))
         #expect(plane.press(.up, factor: 1, only: nil, values: SIMD2(50, 50)) == SIMD2(50, 51))
         #expect(plane.press(.left, factor: 10, only: nil, values: SIMD2(50, 50)) == SIMD2(40, 50))
+        #expect(plane.press(.right, factor: 1, only: nil, values: SIMD2(50, 50), reversedAxes: .horizontal) == SIMD2(49, 50))
+        #expect(plane.press(.up, factor: 1, only: nil, values: SIMD2(50, 50), reversedAxes: .horizontal) == SIMD2(50, 51))
+        #expect(plane.press(.up, factor: 1, only: nil, values: SIMD2(50, 50), reversedAxes: .vertical) == SIMD2(50, 49))
+        #expect(plane.press(.pageUp(), factor: 1, only: nil, values: SIMD2(50, 50), reversedAxes: .vertical) == SIMD2(50, 40))
+        #expect(plane.press(.end, factor: 1, only: nil, values: SIMD2(50, 50), reversedAxes: [.horizontal, .vertical]) == SIMD2(100, 100))
     }
 }
 
@@ -273,27 +355,99 @@ struct AdjustmentTests {
         #expect(value == 1)
     }
 
-    @Test func aValueSetDuringAnEditLeavesTheEditToTheHandThatHoldsIt() {
-        var edit: Edit<Double>?
-        let session = EditSession<Double>(
-            read: { (edit?.value ?? value, edit?.origin) }, begin: { edit = Edit(of: $value, commit: .continuously) }, write: { edit?.write($0) },
-            finish: { reverting in edit.take()?.end(reverting: reverting) })
-        session.begin()
-        session.set(7)
-        session.write(8)
-        #expect(value == 8)
-        session.end(reverting: true)
-        #expect(value == 1)
-        session.set(3)
-        #expect(value == 3)
-        #expect(!session.isActive)
-    }
-
     @Test func anEditThatChangesNothingLeavesNoStep() {
         var edit = Edit(of: $value, commit: .continuously)
         edit.write(5)
         edit.write(1)
         #expect(edit.end(reverting: false) == nil)
+    }
+}
+
+@MainActor struct EditedTests {
+    private func session<Value: Equatable>(of value: Edited<Value>, commit: EditCommit = .continuously) throws -> EditSession<Value> {
+        var session: EditSession<Value>?
+        _ = Offscreen().host(EditedProbe(value) { found in session = found }.editCommit(commit), size: CGSize(width: 10, height: 10))
+        return try #require(session)
+    }
+
+    @Test func aHandReplacedByAnotherChangesNothingWhenItLetsGoLate() throws {
+        @Binding(storing: 1.0) var value: Double
+        var changes: [Bool] = []
+        let field = try session(of: Edited($value) { isEditing in changes.append(isEditing) })
+        let (first, second) = (field.begin(), field.begin())
+        first.set(99)
+        first.end(reverting: true)
+        second.set(12)
+        #expect(value == 12)
+        first.set(99)
+        second.end(reverting: true)
+        #expect(value == 1)
+        #expect(!field.isActive)
+        #expect(changes == [true, false, true, false])
+    }
+
+    @Test func aFieldWritesNothingWhileAnotherHandHoldsItsValue() throws {
+        @Binding(storing: 1.0) var value: Double
+        let field = try session(of: Edited($value))
+        let hand = field.begin()
+        hand.set(7)
+        field.set(3)
+        #expect(value == 7)
+        hand.end()
+        field.set(3)
+        #expect(value == 3)
+    }
+
+    @Test func aValueAlreadyHeldIsNotTakenBySomeOtherGesture() throws {
+        @Binding(storing: 1.0) var value: Double
+        let field = try session(of: Edited($value))
+        let hand = try #require(field.claim())
+        hand.set(7)
+        #expect(field.claim()?.value == nil)
+        #expect(value == 7)
+        hand.end()
+        #expect(field.claim()?.value == 7)
+    }
+
+    @Test(arguments: [(false, 5, true), (true, 3, false)] as [(Bool, Double, Bool)]) func aPanelInsideAnEditKeepsOrTakesBackItsOwnChangeAlone(reverting: Bool, written: Double, animated: Bool) throws {
+        var writes: [(value: Double, animated: Bool)] = []
+        let source = Binding(get: { writes.last?.value ?? 1 }, set: { next, transaction in writes.append((next, transaction.animation != nil)) })
+        let hand = try session(of: Edited(source), commit: .atEnd).begin()
+        hand.set(3)
+        let panel = try session(of: Edited(nestedIn: hand), commit: .atEnd).begin()
+        [5, 3, 5].forEach { next in panel.binding.transaction(Transaction(animation: .default)).wrappedValue = next }
+        #expect(hand.value == 5)
+        panel.end(reverting: reverting)
+        #expect(writes.isEmpty)
+        hand.end()
+        #expect(writes.map(\.value) == [written])
+        #expect(writes.map(\.animated) == [animated])
+    }
+
+    @Test func aPanelTakenBackWhereItBeganStillLeavesTheEarlierTransaction() throws {
+        var animations: [Bool] = []
+        let source = Binding(get: { 1.0 }, set: { _, transaction in animations.append(transaction.animation != nil) })
+        let hand = try session(of: Edited(source), commit: .atEnd).begin()
+        hand.set(3)
+        let panel = try session(of: Edited(nestedIn: hand)).begin()
+        [5, 3].forEach { next in panel.binding.transaction(Transaction(animation: .default)).wrappedValue = next }
+        panel.end(reverting: true)
+        hand.end()
+        #expect(animations == [false])
+    }
+
+    @Test func aPartOfAnInheritedPairIsWrittenWholeAtTheEndAlone() throws {
+        var writes: [SIMD2<Double>?] = []
+        let source = Binding<SIMD2<Double>?>(get: { writes.last ?? nil }, set: { pair in writes.append(pair) })
+        let pair = try session(of: Edited(source), commit: .atEnd).map({ own in own ?? SIMD2(1, 2) }, { next, _ in next })
+        pair.part(\.x).begin().end()
+        #expect(writes.isEmpty)
+        let hand = pair.part(\.x).begin()
+        hand.set(5)
+        #expect(pair.value == SIMD2(5, 2))
+        #expect(writes.isEmpty)
+        hand.end()
+        #expect(writes == [SIMD2(5, 2)])
     }
 }
 

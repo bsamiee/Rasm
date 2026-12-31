@@ -29,34 +29,52 @@ internal import MemberwiseInit
 
     public static var errorDomain: String { "SearchError" }
 
+    public static func single<Match>(_ matches: some Collection<Match>, subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
+        switch matches.first {
+        case nil: .failure(Self(subject: subject, query: query, candidates: candidates()))
+        case let match? where matches.dropFirst().isEmpty: .success(match)
+        case .some: .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named)))
+        }
+    }
+
     public var errorDescription: String? {
         let locale = Locale(identifier: "en")
         let refusal = "\(reason == .missing ? "No" : "More than one") \(subject)"
-        func listed(_ names: [String], limit: Int) -> String {
-            let shown = names.prefix(max(0, limit))
-            return (shown + (names.count > shown.count ? ["\(names.count - shown.count) more"] : [])).formatted(.list(type: .and).locale(locale))
+        let text = query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let message = text.isEmpty ? refusal : "\(refusal) matching \(text)"
+        func listed(_ names: [String], of total: Int) -> String {
+            let remaining = total - names.count
+            return (remaining > 0 ? names + ["\(remaining) more"] : names).formatted(.list(type: .and).locale(locale))
         }
-        switch query?.trimmingCharacters(in: .whitespacesAndNewlines) {
-        case nil, "": return candidates.isEmpty ? refusal : "\(refusal), candidates: \(listed(candidates, limit: candidateLimit))"
-        case let text?:
-            let message = "\(refusal) matching \(text)"
-            let matcher = SearchMatcher(text, locale: locale)
-            let spelled = matcher.ranked(candidates) { SearchableCandidate(title: $0) }
-            let nearest = spelled.isEmpty ? misspellings(of: text.lowercased()) : spelled
-            return switch (nearest.count, candidates.count) {
-            case (_, 0): message
-            case (1..., _): "\(message), nearest: \(listed(nearest, limit: nearestLimit))"
-            case (_, let count) where count <= nearestLimit: "\(message), candidates: \(listed(candidates, limit: candidateLimit))"
-            case (_, let count): "\(message), none of \(count) candidates is near"
+        var alternatives: String { "\(message), candidates: \(listed(Array(candidates.prefix(max(0, candidateLimit))), of: candidates.count))" }
+        switch candidates.count {
+        case 0: return message
+        case _ where text.isEmpty: return alternatives
+        default:
+            let nearest = suggestions(for: text, locale: locale)
+            return switch nearest.count {
+            case 1...: "\(message), nearest: \(listed(nearest.entries, of: nearest.count))"
+            case _ where candidates.count <= nearestLimit: alternatives
+            default: "\(message), none of \(candidates.count) candidates is near"
             }
         }
     }
 
-    private func misspellings(of text: String) -> [String] {
+    private func suggestions(for text: String, locale: Locale) -> (entries: [String], count: Int) {
+        let matcher = SearchMatcher(text, locale: locale)
+        let breaker = WordBreaker(locale: matcher.folding.locale)
+        let spelled = SearchMatcher.select(candidates, limit: nearestLimit) { matcher.isEmpty ? 0 : matcher.hit(in: SearchableCandidate(title: $0), breaker: breaker)?.distance }
+        return spelled.count == 0 ? misspellings(of: text.lowercased()) : spelled
+    }
+
+    private func misspellings(of text: String) -> (entries: [String], count: Int) {
         let count = text.count
-        let limit = count / 2
-        let near = candidates.lazy.filter { abs($0.count - count) <= limit }.map { (name: $0, edits: text.difference(from: $0.lowercased()).count) }
-        return near.filter { $0.edits <= limit }.sorted { left, right in left.edits < right.edits }.map(\.name)
+        let budget = count / 2
+        return SearchMatcher.select(candidates, limit: nearestLimit) { name in
+            let candidate = name.lowercased()
+            let edits = abs(candidate.count - count) <= budget ? text.difference(from: candidate).count : .max
+            return edits <= budget ? Double(edits) : nil
+        }
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -67,13 +85,5 @@ internal import MemberwiseInit
         try fields.encodeIfPresent(query, forKey: .query)
         try fields.encode(candidates, forKey: .candidates)
         try fields.encode(errorDescription, forKey: .message)
-    }
-
-    public static func single<Match>(_ matches: [Match], subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
-        switch (matches.first, matches.count) {
-        case (.some(let match), 1): .success(match)
-        case (.none, _): .failure(Self(subject: subject, query: query, candidates: candidates()))
-        case (.some, _): .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named)))
-        }
     }
 }

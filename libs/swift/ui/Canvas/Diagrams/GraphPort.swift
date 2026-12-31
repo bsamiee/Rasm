@@ -88,7 +88,15 @@ public struct GraphPortGeometry: Equatable, Hashable, Sendable {
         self.tangent = tangent?.unit ?? edge.outwardNormal
     }
 
+    func matches(_ other: Self, within tolerance: CGFloat) -> Bool {
+        edge == other.edge && tangent == other.tangent && abs(center.x - other.center.x) <= tolerance && abs(center.y - other.center.y) <= tolerance
+    }
+
+    func lead(_ distance: CGFloat) -> CGPoint { CGPoint(x: center.x + tangent.dx * distance, y: center.y + tangent.dy * distance) }
+
     func offset(by delta: CGVector) -> Self { Self(center: CGPoint(x: center.x + delta.dx, y: center.y + delta.dy), edge: edge, tangent: tangent) }
+
+    func carried(from old: CGRect, to new: CGRect) -> Self { offset(by: CGVector(dx: new.minX - old.minX, dy: new.minY - old.minY)) }
 }
 
 private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
@@ -146,67 +154,71 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
         self.onDetach = onDetach
     }
 
+    private var pending: Binding<GraphPort<ID, Kind>?>? { activation?.pending }
+
+    private var isPending: Bool { pending?.wrappedValue?.id == port.id }
+
+    private func activate() {
+        switch (activation, pending?.wrappedValue) {
+        case (.action(let action)?, _): action()
+        case (.connection(let pending, _)?, nil): pending.wrappedValue = port
+        case (.connection(let pending, _)?, let first?) where first.id == port.id: pending.wrappedValue = nil
+        case (.connection(let pending, let connect)?, let first?):
+            switch first.connection(to: port) {
+            case let ends?:
+                pending.wrappedValue = nil
+                connect(ends.source, ends.destination)
+            case nil: ()
+            }
+        case (nil, _): ()
+        }
+    }
+
+    private func drag(_ transition: Drag.Transition) {
+        isDragging = transition.phase == .active
+        onDrag?(transition)
+    }
+
     public var body: some View {
         let portStyle = graphStyle.port
-        let diameter = max(portStyle.minimumDiameter, requestedDiameter ?? portStyle.diameter)
-        let pending = activation?.pending
-        let selected = pending?.wrappedValue?.id == port.id
-        let active = selected || isConnected || isHighlighted || isHovered || isDragging
-        let fillColor = active ? theme.colors.accent : theme.colors.surface
-        let borderColor = active ? theme.colors.accent : theme.colors.border
-        let pointerStyle = PointerStyle.interactive(isEnabled: isEnabled && !suppressesPointerHover, canActivate: activation != nil, canDrag: onDrag != nil, isDragging: isDragging)
-        let glyph = Circle().fill(fillColor).frame(width: diameter, height: diameter).hairlineBorder(
-            borderColor, in: Circle(), widthMultiplier: active ? portStyle.activeBorderWidthMultiplier : portStyle.borderWidthMultiplier
-        ).scaleEffect((isHovered || isDragging) && isEnabled ? portStyle.hoverScaleFactor : 1.0).contentShape(Circle().inset(by: -portStyle.hitTargetOutset)).onHoverIntent { admitted in
-            isHovered = admitted
-        }.pointerDrag(
-            Drag.Configuration(minimumDistance: portStyle.dragMinimumDistance, cancelsOnEscape: true), coordinateSpace: coordinateSpace, isEnabled: isEnabled && onDrag != nil,
-            onTransition: { transition in
-                isDragging = transition.phase == .active
-                onDrag?(transition)
-            }
-        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection), port.tangent)]
-        }.onKeyPress(.escape) {
-            switch pending {
-            case let pending? where pending.wrappedValue != nil:
-                pending.wrappedValue = nil
-                return .handled
-            default: return .ignored
-            }
-        }.onDeleteCommand(perform: isConnected ? onDetach.map { detach in { detach() } } : nil).accessibilityElement(children: .ignore).accessibilityLabel(
+        let diameter = portStyle.visibleDiameter(requestedDiameter)
+        let active = isPending || isConnected || isHighlighted || isHovered || isDragging
+        let color = active ? theme.colors.accent : theme.colors.border
+        let glyph = Circle().fill(active ? theme.colors.accent : theme.colors.surface).frame(width: diameter, height: diameter).hairlineBorder(
+            color, in: Circle(), widthMultiplier: active ? portStyle.activeBorderWidthMultiplier : portStyle.borderWidthMultiplier
+        ).scaleEffect((isHovered || isDragging) && isEnabled ? portStyle.hoverScaleFactor : 1.0).contentShape(Circle().inset(by: -portStyle.hitTargetOutset)).anchorPreference(
+            key: GraphPortAnchorKey<ID>.self, value: .center
+        ) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection), port.tangent)] }.accessibilityElement(children: .ignore).accessibilityLabel(
             port.title.map(Text.init) ?? Text("Port", bundle: .module)
-        ).accessibilityValue(isConnected ? Text("\(Text(port.direction.label)), connected", bundle: .module) : Text(port.direction.label)).accessibilityAddTraits(selected ? .isSelected : [])
+        ).accessibilityValue(isConnected ? Text("\(Text(port.direction.label)), connected", bundle: .module) : Text(port.direction.label)).accessibilityAddTraits(isPending ? .isSelected : [])
             .accessibilityActions {
-                switch (isConnected, onDetach) {
-                case (true, let detach?): Button(LocalizedStringResource("Detach Connections", bundle: .module), action: detach)
-                default: EmptyView()
-                }
-                switch (pending?.wrappedValue != nil, pending) {
-                case (true, let pending?): Button(LocalizedStringResource("Cancel Connection", bundle: .module)) { pending.wrappedValue = nil }
-                default: EmptyView()
-                }
+                (isConnected ? onDetach : nil).map { detach in Button(LocalizedStringResource("Detach Connections", bundle: .module), action: detach) }
+                pending.flatMap { $0.wrappedValue == nil ? nil : $0 }.map { pending in Button(LocalizedStringResource("Cancel Connection", bundle: .module)) { pending.wrappedValue = nil } }
             }
 
-        switch activation {
-        case .connection(let pending, let connect)?:
-            Button {
-                switch pending.wrappedValue {
-                case let first? where first.id == port.id: pending.wrappedValue = nil
-                case let first?:
-                    switch first.connection(to: port) {
-                    case let endpoints?:
-                        pending.wrappedValue = nil
-                        connect(endpoints.source, endpoints.destination)
-                    case nil: break
-                    }
-                case nil: pending.wrappedValue = port
-                }
-            } label: {
-                glyph
-            }.buttonStyle(.plain)
-        case .action(let action)?: Button(action: action) { glyph }.buttonStyle(.plain)
-        case nil: glyph
+        target(glyph).onHoverIntent { admitted in isHovered = admitted }.pointerStyle(
+            .interactive(isEnabled: isEnabled && !suppressesPointerHover, canActivate: activation != nil, canDrag: onDrag != nil, isDragging: isDragging)
+        ).onKeyPress(.escape) {
+            let cancelled = pending.flatMap { $0.wrappedValue == nil ? nil : $0 }
+            cancelled?.wrappedValue = nil
+            return cancelled == nil ? .ignored : .handled
+        }.onDeleteCommand(perform: isConnected ? onDetach.map { detach in { detach() } } : nil)
+    }
+
+    @ContentBuilder private func target(_ glyph: some View) -> some View {
+        switch (activation, onDrag) {
+        case (.some, .some): Button(action: activate) { glyph }.buttonStyle(.plain).overlay { contactSurface }
+        case (.some, nil): Button(action: activate) { glyph }.buttonStyle(.plain)
+        case (nil, _): glyph.pointerDrag(dragConfiguration, coordinateSpace: coordinateSpace, isEnabled: isEnabled && onDrag != nil, onTransition: drag)
         }
+    }
+
+    private var dragConfiguration: Drag.Configuration { Drag.Configuration(minimumDistance: graphStyle.port.dragMinimumDistance) }
+
+    private var contactSurface: some View {
+        let pressed = Color.clear.contentShape(Circle()).pointerDrag(dragConfiguration, coordinateSpace: coordinateSpace, onClick: { _ in activate() }, onTransition: drag)
+        let touched = pressed.onTapGesture(count: 1, coordinateSpace: .local, inputKinds: .directTouch) { _ in activate() }
+        return touched.padding(-graphStyle.port.hitTargetOutset).accessibilityHidden(true)
     }
 }
 
@@ -227,15 +239,11 @@ extension GraphPortGeometry {
         let entries: [(ID, Self)] = byEdge.flatMap { physicalEdge, group in
             let anchor = physicalEdge.unitPoint
             return group.enumerated().map { index, port in
-                switch overrides[port.id] {
-                case let measured?: return (port.id, port.tangent.map { Self(center: measured.center, edge: measured.edge, tangent: $0) } ?? measured)
-                case nil:
-                    let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(group.count + 1))
-                    let x = physicalEdge.isHorizontal ? anchor.x : fraction
-                    let y = physicalEdge.isHorizontal ? fraction : anchor.y
-                    let point = CGPoint(x: nodeBounds.minX + nodeBounds.width * x, y: nodeBounds.minY + nodeBounds.height * y)
-                    return (port.id, Self(center: point, edge: physicalEdge, tangent: port.tangent))
-                }
+                let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(group.count + 1))
+                let (x, y) = physicalEdge.isHorizontal ? (anchor.x, fraction) : (fraction, anchor.y)
+                let declared = CGPoint(x: nodeBounds.minX + nodeBounds.width * x, y: nodeBounds.minY + nodeBounds.height * y)
+                let measured = overrides[port.id].map { held in port.tangent.map { Self(center: held.center, edge: held.edge, tangent: $0) } ?? held }
+                return (port.id, measured ?? Self(center: declared, edge: physicalEdge, tangent: port.tangent))
             }
         }
         return Dictionary(uniqueKeysWithValues: entries)

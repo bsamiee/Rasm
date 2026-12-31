@@ -53,6 +53,8 @@ public import System
 extension WindowServerError {
     public init(_ code: CGError) { self = .windowServer(GraphicsStatus(code)) }
 
+    init(inquiry error: Errno) { self = error == .noSuchProcess ? .noSuchProcess : .system(error) }
+
     public init(_ error: AccessibilityError) {
         self =
             switch error {
@@ -73,11 +75,11 @@ extension WindowServerError {
             }
     }
 
-    package static func check(_ code: CGError) throws(Self) {
-        switch code {
-        case .success: ()
-        case let failure: throw Self(failure)
-        }
+    package static func check(_ code: CGError) throws(Self) { try require(code == .success, Self(code)) }
+
+    static func checkSubmission(_ code: CGError, awaitingObservation: Bool = false) throws(Self) {
+        try require(code != .cannotComplete || awaitingObservation, .unansweredMayHaveRun)
+        try check(code == .cannotComplete ? .success : code)
     }
 }
 

@@ -1,6 +1,10 @@
 internal import AppKit
 internal import AsyncAlgorithms
+internal import CasePaths
+internal import Concurrency
 internal import CoreGraphics
+public import Darwin
+internal import Encoding
 public import Foundation
 internal import Host
 internal import IOKit
@@ -9,7 +13,7 @@ internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LoginSession: Codable, Equatable, Sendable {
+public struct LoginSession: Codable, Equatable, Sendable {
     public enum Availability: Equatable, Sendable {
         case available
         case notOnConsole
@@ -19,12 +23,23 @@ internal import MemberwiseInit
 
     @MemberwiseInit(.public) public struct SecureInput: Codable, Equatable, Sendable { @Init(default: nil) public let frontmostWhenEnabled: pid_t? }
 
-    private static let screenSaverStarted = Notification.Name("com.apple.screensaver.didstart")
+    private enum CodingKeys: String, CodingKey {
+        case onConsole
+        case lockIndication = "locked"
+        case asleep
+        case secureInput
+    }
 
     public let onConsole: Bool
-    public let locked: Bool
+    public let lockIndication: Bool?
     public let asleep: Bool
-    @Init(default: nil) public let secureInput: SecureInput?
+    public let secureInput: SecureInput?
+
+    public init(onConsole: Bool, locked: Bool?, asleep: Bool, secureInput: SecureInput? = nil) {
+        (self.onConsole, lockIndication, self.asleep, self.secureInput) = (onConsole, locked, asleep, secureInput)
+    }
+
+    public var locked: Bool { lockIndication == true }
 
     public var availability: Availability {
         switch (onConsole, locked, asleep) {
@@ -35,35 +50,105 @@ internal import MemberwiseInit
         }
     }
 
-    public static func current() -> Self {
+    // --- [READINGS]
+
+    package static var isOnConsole: Bool? { console.isOnConsole }
+
+    private static var console: (isOnConsole: Bool?, lockIndication: Bool?) {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        let displays = (try? Display.ids(.online)) ?? [.main]
-        return Self(
-            onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true, asleep: !displays.isEmpty && displays.allSatisfy(\.isAsleep),
-            secureInput: CGEventSource.isSecureInputEnabled ? .current() : nil)
+        return (session?[kCGSessionOnConsoleKey] as? Bool, session?["CGSSessionScreenIsLocked"] as? Bool)
     }
 
-    public static func changes(read: @escaping @Sendable () -> Self = current) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable { changes(on: try systemEvents(), read: read) }
-
-    public static func changes(on triggers: some AsyncSequence<Void, Never> & Sendable, read: @escaping @Sendable () -> Self = current) -> some AsyncSequence<Self, Never> & Sendable {
-        chain([()].async, triggers).map { _ in read() }.removeDuplicates()
+    private static func reading(asleep: Bool, secureInput: SecureInput? = nil) -> Self {
+        let console = console
+        return Self(onConsole: console.isOnConsole == true, locked: console.lockIndication, asleep: asleep, secureInput: secureInput)
     }
 
-    public static func screenSaverChanges() -> some AsyncSequence<Bool, Never> & Sendable {
-        let names: Set<Notification.Name> = [screenSaverStarted, .init("com.apple.screensaver.didstop"), .init("com.apple.screenIsUnlocked")]
-        return screenSaverChanges(on: DistributedNotificationCenter.notifications(named: names, bufferingPolicy: .unbounded, \.name))
+    private static func everyDisplaySleeps() throws(DesktopError) -> Bool {
+        let displays = try Display.ids(.online)
+        return !displays.isEmpty && displays.allSatisfy(\.isAsleep)
     }
 
-    public static func screenSaverChanges(on names: some AsyncSequence<Notification.Name, Never> & Sendable) -> some AsyncSequence<Bool, Never> & Sendable {
-        names.map { name in name == screenSaverStarted }.removeDuplicates()
+    public static func currentAvailability() throws(DesktopError) -> Availability {
+        switch reading(asleep: false).availability {
+        case .available: try everyDisplaySleeps() ? .displayAsleep : .available
+        case let decided: decided
+        }
     }
+
+    @concurrent public static func current() async throws(DesktopError) -> Self {
+        let asleep = try everyDisplaySleeps()
+        let isSecured = await CGEventSource.isSecureInputEnabled
+        return reading(asleep: asleep, secureInput: isSecured ? .current() : nil)
+    }
+
+    // --- [OBSERVATION]
 
     public static func systemEvents() throws(DesktopError) -> some AsyncSequence<Void, Never> & Sendable {
+        let hardware = try DisplayObservation.system.hardwareChanges()
         let workspace = NSWorkspace.shared.notificationCenter
         let console = merge(workspace.signals(of: NSWorkspace.self, for: .sessionDidBecomeActive), workspace.signals(of: NSWorkspace.self, for: .sessionDidResignActive))
         let screens = merge(workspace.signals(of: NSWorkspace.self, for: .screensDidSleep), workspace.signals(of: NSWorkspace.self, for: .screensDidWake))
         let locks = DistributedNotificationCenter.notifications(named: [.init("com.apple.screenIsLocked"), .init("com.apple.screenIsUnlocked")]) { _ in () }
-        return merge(console, screens, merge(try Display.reconfigurations(), locks))
+        return merge(console, screens, merge(hardware, locks))
+    }
+
+    public static func changes(
+        read: @escaping @Sendable () async throws(DesktopError) -> Self = current
+    ) throws(DesktopError) -> some AsyncSequence<Result<Self, DesktopError>, Never> & Sendable { changes(on: try systemEvents(), read: read) }
+
+    public static func changes(
+        on triggers: some AsyncSequence<Void, Never> & Sendable, read: @escaping @Sendable () async throws(DesktopError) -> Self = current
+    ) -> some AsyncSequence<Result<Self, DesktopError>, Never> & Sendable {
+        triggers.compactReadings({ await Result(catching: read) }, removingDuplicates: { previous, next in previous == next && previous[case: \.failure] == nil })
+    }
+
+    private static let screenSaverStates: [Notification.Name: Bool] = [
+        .init("com.apple.screensaver.didstart"): true, .init("com.apple.screensaver.didstop"): false, .init("com.apple.screenIsUnlocked"): false
+    ]
+
+    public static func screenSaverChanges() -> some AsyncSequence<Bool, Never> & Sendable {
+        screenSaverChanges(on: DistributedNotificationCenter.notifications(named: Set(screenSaverStates.keys), bufferingPolicy: .unbounded, \.name))
+    }
+
+    public static func screenSaverChanges(on names: some AsyncSequence<Notification.Name, Never> & Sendable) -> some AsyncSequence<Bool, Never> & Sendable {
+        names.compactMap { name in screenSaverStates[name] }.removeDuplicates()
+    }
+
+    // --- [WAKE]
+
+    @discardableResult public static func require(waking limit: Duration = .seconds(5), clock: some Clock<Duration> = SuspendingClock()) async throws(DesktopError) -> Self {
+        try await require(
+            waking: limit, clock: clock, read: current, observe: { () throws(DesktopError) in try systemEvents() },
+            activate: { () throws(DesktopError) in try DesktopError.catching(UserActivity(reason: String(reflecting: Self.self)), as: DesktopError.host) })
+    }
+
+    static func require<Events: AsyncSequence<Void, Never> & Sendable, Activity: ~Copyable & Sendable>(
+        waking limit: Duration, clock: some Clock<Duration>, read: @escaping @Sendable () async throws(DesktopError) -> Self, observe: @escaping @Sendable () throws(DesktopError) -> Events,
+        activate: @escaping @Sendable () throws(DesktopError) -> Activity
+    ) async throws(DesktopError) -> Self {
+        let session = try await read()
+        let outcome = await Result { () async throws(DesktopError) -> Self? in
+            try await Task.withDeadline(in: session.availability == .displayAsleep ? limit : .zero, clock: clock) { () async throws(DesktopError) -> Self in
+                let (events, opening) = (try observe(), try await read())
+                switch opening.availability {
+                case .available, .notOnConsole, .screenLocked: return opening
+                case .displayAsleep:
+                    try DesktopError.checkCancellation()
+                    let activity = try activate()
+                    defer { extendLifetime(activity) }
+                    return try await changes(on: events, read: read).first { reading in reading[case: \.success]?.availability != .displayAsleep }?.get() ?? opening
+                }
+            }
+        }
+        try DesktopError.checkCancellation()
+        let settled = try outcome.get() ?? session
+        return switch settled.availability {
+        case .available: settled
+        case .notOnConsole: throw .notOnConsole
+        case .screenLocked: throw .screenLocked
+        case .displayAsleep: throw .displayAsleep
+        }
     }
 }
 
@@ -71,8 +156,8 @@ internal import MemberwiseInit
 
 extension LoginSession.SecureInput {
     package init(consoleUsers: [[String: Any]], userID: uid_t) {
-        let session = consoleUsers.first { user in (user[kCGSessionUserIDKey] as? NSNumber)?.uint32Value == userID }
-        self.init(frontmostWhenEnabled: (session?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value)
+        let session = consoleUsers.first { user in user[kCGSessionUserIDKey] as? uid_t == userID }
+        self.init(frontmostWhenEnabled: (session?["kCGSSessionSecureInputPID"] as? pid_t).flatMap { process in process > 0 ? process : nil })
     }
 
     fileprivate static func current() -> Self {

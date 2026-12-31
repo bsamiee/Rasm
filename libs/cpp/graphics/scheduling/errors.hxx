@@ -29,6 +29,8 @@
 
 #include "data/outcomes/borrowed.hxx"
 #ifdef __OBJC__
+#include <array>
+
 #include "data/outcomes/overloaded.hxx"
 #endif
 #include "plan.h"
@@ -53,7 +55,7 @@ enum class Cause : std::uint8_t {
 };
 
 #ifdef __OBJC__
-enum class Fault : std::uint8_t { unknown, discarded, out_of_memory, timeout, submissions_refused };
+enum class Fault : std::uint8_t { discarded, out_of_memory, unknown, timeout, invalid_access, submissions_refused };
 #endif
 
 struct Detail {
@@ -65,7 +67,7 @@ struct Failure {
     Cause cause;
     std::string message{};
     std::string place{};
-    std::shared_ptr<const void> underlying{};
+    std::vector<std::shared_ptr<const void>> underlying{};
     std::vector<Detail> details{};
 };
 
@@ -105,9 +107,10 @@ inline auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failur
         const std::string place{&first};
         const auto numbered = row != 0U ? std::optional{row - 1U} : std::nullopt;
         const auto location = numbered.transform([](std::uint32_t index) static { return std::format(" of row {}", index); }).value_or(std::string{});
+        const auto limits = least <= most ? std::format("outside {} to {}", least, most) : std::string{"which is invalid"};
         Failure reason{
             .cause = Cause::invalid,
-            .message = std::format("{}{} is {}, outside {} to {}", place, location, value, least, most),
+            .message = std::format("{}{} is {}, {}", place, location, value, limits),
             .place = place,
             .details = {
                 {.key = SCHEDULING_ERROR_CONTROL_KEY, .value = place},
@@ -132,7 +135,11 @@ inline auto drained(const std::expected<void, Failure>& submitted, const std::ex
     const auto both = [&] {
         const auto& first = submitted.error();
         const auto& last = completed.error();
-        return failure(first.cause == Cause::timed_out ? first.cause : last.cause, std::format("{}. While completing the work, {}", first.message, last.message));
+        auto selected = first.cause == Cause::timed_out ? first : last;
+        selected.message = std::format("{}. While completing the work, {}", first.message, last.message);
+        selected.underlying = first.underlying;
+        selected.underlying.append_range(last.underlying);
+        return std::unexpected{std::move(selected)};
     };
     const auto& outcome = submitted ? completed : submitted;
     return !submitted && !completed ? both() : outcome;
@@ -177,43 +184,56 @@ inline auto text(NSString* _Nullable held) -> std::string_view {
     return found != nullptr ? std::string_view{found} : std::string_view{};
 }
 
-inline auto fault_of(NSError* _Nullable error) -> Fault {
-    const auto code = error.code;
-    const bool queue = [error.domain isEqualToString:MTL4CommandQueueErrorDomain];
-    const bool commands = [error.domain isEqualToString:MTLCommandBufferErrorDomain];
-    const bool driver = [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"];
-    const bool discarded = driver && code == 5;
-    const bool revoked = (queue && code == MTL4CommandQueueErrorAccessRevoked) || (commands && code == MTLCommandBufferErrorAccessRevoked) || (driver && code == 4);
-    const bool stalled = (queue && code == MTL4CommandQueueErrorTimeout) || (commands && code == MTLCommandBufferErrorTimeout) || (driver && (code == 2 || code == 3 || code == 14));
-    const bool exhausted = (queue && code == MTL4CommandQueueErrorOutOfMemory) || (commands && code == MTLCommandBufferErrorOutOfMemory) || (driver && code == 8);
-    auto found = std::max(
-        {revoked ? Fault::submissions_refused : Fault::unknown,
-            stalled ? Fault::timeout : Fault::unknown,
-            exhausted ? Fault::out_of_memory : Fault::unknown,
-            discarded ? Fault::discarded : Fault::unknown});
-    [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found = std::max(found, fault_of(inner)); }];
-    return found;
+inline auto reported_fault(NSError* error) -> std::optional<Fault> {
+    NSArray<NSErrorDomain>* const domains = @[ MTL4CommandQueueErrorDomain, MTLCommandBufferErrorDomain, @"IOGPUCommandQueueErrorDomain" ];
+    const auto domain = [domains indexOfObject:error.domain];
+    const auto among = [&](std::initializer_list<NSInteger> queue, std::initializer_list<NSInteger> commands, std::initializer_list<NSInteger> driver) {
+        return std::ranges::contains(std::array{queue, commands, driver}[domain], error.code);
+    };
+    const auto reason = [&] {
+        return among({MTL4CommandQueueErrorNotPermitted, MTL4CommandQueueErrorAccessRevoked}, {MTLCommandBufferErrorNotPermitted, MTLCommandBufferErrorAccessRevoked}, {4}) ? Fault::submissions_refused
+               : among({}, {MTLCommandBufferErrorPageFault, MTLCommandBufferErrorInvalidResource}, {9, 10, 11, 16, 17})                                                     ? Fault::invalid_access
+               : among({MTL4CommandQueueErrorTimeout}, {MTLCommandBufferErrorTimeout}, {2, 3, 14})                                                                          ? Fault::timeout
+               : among({MTL4CommandQueueErrorOutOfMemory}, {MTLCommandBufferErrorOutOfMemory}, {8})                                                                         ? Fault::out_of_memory
+               : among({}, {}, {5, 0x10A})                                                                                                                                  ? Fault::discarded
+                                                                                                                                                                            : Fault::unknown;
+    };
+    return domain != NSNotFound ? std::optional{reason()} : std::nullopt;
+}
+
+inline auto fault_of(NSError* _Nullable error, const std::vector<NSError*>& above = {}) -> std::optional<Fault> {
+    return filled(error).and_then([&](NSError* held) {
+        const auto path = std::views::concat(above, std::views::single(held)) | std::ranges::to<std::vector<NSError*>>();
+        NSArray<NSError*>* const inner = held.underlyingErrors;
+        auto causes = std::views::indices(inner.count)
+                      | std::views::transform([&](NSUInteger index) -> NSError* { return inner[index]; })
+                      | std::views::filter([&](NSError* cause) { return !std::ranges::contains(path, cause); });
+        const auto worst = [&](std::optional<Fault> most, NSError* cause) { return std::max(most, fault_of(cause, path)); };
+        return causes.empty() ? reported_fault(held) : std::ranges::fold_left(causes, std::optional<Fault>{}, worst);
+    });
 }
 
 inline auto failure(NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> std::unexpected<Failure> {
     const auto reason = [&] {
-        switch (fault_of(error)) {
-        case Fault::unknown:
-            return cause;
+        switch (fault_of(error).value_or(Fault::unknown)) {
         case Fault::discarded:
             return Cause::interrupted;
         case Fault::out_of_memory:
             return Cause::out_of_memory;
+        case Fault::unknown:
+            return cause;
+        case Fault::invalid_access:
+            return Cause::failed;
         case Fault::timeout:
         case Fault::submissions_refused:
             return Cause::timed_out;
         }
     };
-    constexpr auto release = [](const void* held) static { CFRelease(held); };
+    const auto retained = [](NSError* report) static { return std::shared_ptr<const void>{(__bridge_retained const void*)report, [](const void* held) static { CFRelease(held); }}; };
     return std::unexpected{Failure{
         .cause = reason(),
         .message = error != nil ? std::format("{}: {} ({} {})", subject, text(error.localizedDescription), text(error.domain), error.code) : std::string{subject},
-        .underlying = error != nil ? std::shared_ptr<const void>{(__bridge_retained const void*)error, release} : nullptr
+        .underlying = {std::from_range, filled(error) | std::views::transform(retained)}
     }};
 }
 
@@ -246,7 +266,10 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 inline auto error_of(const Failure& refusal, NSMutableDictionary<NSErrorUserInfoKey, id>* const details = [NSMutableDictionary new]) -> NSError* {
     details[NSLocalizedDescriptionKey] = @(refusal.message.c_str());
     details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
-    details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();
+    NSMutableArray<NSError*>* const others = [NSMutableArray new];
+    std::ranges::for_each(refusal.underlying | std::views::drop(1), [&](const std::shared_ptr<const void>& report) { [others addObject:(__bridge NSError*)report.get()]; });
+    details[NSUnderlyingErrorKey] = refusal.underlying.empty() ? nil : (__bridge NSError*)refusal.underlying.front().get();
+    details[NSMultipleUnderlyingErrorsKey] = others.count != 0U ? others : nil;
     std::ranges::for_each(refusal.details, [&](const Detail& detail) {
         NSString* const key = @(detail.key.c_str());
         details[key] = detail.value.visit<id>(data::outcomes::Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});

@@ -26,18 +26,16 @@ extension LayerMaterial {
         _ substance: shading_dielectric = shading_dielectric.n_bk7, roughness: Float = 0, passing color: SIMD3<Float> = .one, over depth: CGFloat = 8, dispersion: Float = 1,
         cloudiness: SIMD3<Float> = .zero
     ) -> Self {
-        let (index, inverseAbbe) = substance.index.indexAndInverseAbbe
-        return dielectric(index: index, roughness: roughness) { surface in
+        dielectric(index: shading_optical_index_at(substance.index, shading_fraunhofer_wavelengths.y), roughness: roughness) { surface in
             surface.transmission = SIMD4(color, 1)
             surface.transmission_depth = Float(depth)
-            surface.dispersion = inverseAbbe * dispersion
+            surface.dispersion = shading_optical_index_inverse_abbe(substance.index) * dispersion
             surface.scattering = SIMD4(simd_clamp(cloudiness, .zero, .one), 0)
         }
     }
 
     public static func metal(_ conductor: shading_conductor, roughness: Float = 0.2) -> Self {
-        let (head, edge) = (conductor.reflectance, conductor.edge)
-        return metal(SIMD3(head.x, head.y, head.z), edge: SIMD3(edge.x, edge.y, edge.z), roughness: roughness)
+        metal(SIMD3(conductor.reflectance), edge: SIMD3(conductor.edge), roughness: roughness)
     }
 
     public static func metal(_ reflectance: SIMD3<Float>, edge: SIMD3<Float> = .one, roughness: Float = 0.2) -> Self {
@@ -86,16 +84,15 @@ extension LayerMaterial {
     }
 
     private func stating<Value>(_ member: WritableKeyPath<shading_surface_properties, Value>, _ value: Value) -> Self {
-        let first = MemoryLayout<shading_surface_properties>.place(of: member)
         var stated = self
         stated.surface[keyPath: member] = value
-        stated.tile.leave(first..<(first + MemoryLayout<Value>.size))
+        stated.tile = MemoryLayout<shading_surface_properties>.place(of: member).map { first in tile.leaving(first..<(first + MemoryLayout<Value>.size)) } ?? tile
         return stated
     }
 
-    var refusal: RenderingError? { tile.isEmpty || tile.grid != nil ? nil : .refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")) }
-
-    var cells: Data { tile.grid == nil ? Data() : tile }
+    var cells: Result<Data, RenderingError> {
+        tile.isEmpty || tile.grid != nil ? .success(tile) : .failure(.refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")))
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,34 +102,18 @@ extension Data {
         let size = MemoryLayout<shading_surface_tile>.size
         let held: shading_surface_tile? = unsafe count < size ? nil : withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_surface_tile.self) }
         return held.flatMap { held in
-            let lane = Double(MemoryLayout<UInt32>.size) + Double(MemoryLayout<Float16>.size) * Double(held.columns) * Double(held.rows)
-            let isWhole = Swift.min(held.columns, held.rows, held.lanes) > 0 && held.lanes <= shading_surface_tile_lanes && Swift.min(held.extent.x, held.extent.y) > 0
-            return isWhole && Double(size) + Double(held.lanes) * lane == Double(count) ? held : nil
+            let (cells, lanes, most) = (UInt64(held.columns) * UInt64(held.rows), UInt64(held.lanes), UInt64(UInt32.max))
+            let isPlaced: Bool = held.extent.x > 0 && held.extent.y > 0 && held.extent.x.isFinite && held.extent.y.isFinite
+            let isIndexed: Bool = cells > 0 && cells <= most && lanes > 0 && lanes <= UInt64(shading_surface_tile_lanes) && cells * lanes <= most
+            let length = isIndexed ? UInt64(size) + lanes * (UInt64(MemoryLayout<UInt32>.size) + cells * UInt64(MemoryLayout<Float16>.size)) : 0
+            return isPlaced && isIndexed && length == UInt64(count) ? held : nil
         }
     }
 
-    fileprivate mutating func leave(_ member: Range<Int>) {
+    fileprivate func leaving(_ member: Range<Int>) -> Self {
         let (size, stride) = (MemoryLayout<shading_surface_tile>.size, MemoryLayout<UInt32>.stride)
-        let unread = UInt32(shading_surface_tile_lanes)
         let numbers = Swift.stride(from: size, to: size + Int(grid?.lanes ?? 0) * stride, by: stride)
-        unsafe withUnsafeMutableBytes { bytes in
-            numbers.filter { place in unsafe member.contains(Int(bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) * stride) }.forEach { place in
-                unsafe bytes.storeBytes(of: unread, toByteOffset: place, as: UInt32.self)
-            }
-        }
-    }
-}
-
-extension shading_optical_index {
-    func index(at wavelength: Float) -> Float {
-        let squared = wavelength * wavelength
-        let strengths = SIMD4(strengths.x, strengths.y, strengths.z, strengths.w)
-        let resonances = SIMD4(resonances.x, resonances.y, resonances.z, resonances.w)
-        return (1 + (strengths * squared / (squared - resonances)).sum()).squareRoot() + (cauchy.x + cauchy.y / squared) / squared
-    }
-
-    fileprivate var indexAndInverseAbbe: (index: Float, inverseAbbe: Float) {
-        let (red, yellow, blue) = (index(at: 0.6563), index(at: 0.5876), index(at: 0.4861))
-        return (yellow, yellow > 1 ? (blue - red) / (yellow - 1) : 0)
+        let own = unsafe withUnsafeBytes { bytes in numbers.filter { place in unsafe member.contains(Int(bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) * stride) } }
+        return own.reduce(into: self) { left, place in left.store(UInt32(shading_surface_tile_lanes), at: place) }
     }
 }

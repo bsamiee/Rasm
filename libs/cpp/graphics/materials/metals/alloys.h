@@ -24,7 +24,7 @@ typedef struct SUBJECT(age) material_film_growth {
     float period PARAMETER(parameter_unit_second, 0.0F, 10000000.0F, "Time in which it reaches that thickness, 0 for the stated hold");
     float reference PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature at which it does, 0 for the local temperature");
     float order PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power of the time the thickness follows, a half where a film slows its own growth and less where it seals the metal") USUAL(0.1F, 0.5F);
-    float activation PARAMETER(parameter_unit_kelvin, 0.0F, 40000.0F, "Fall of the logarithm of the thickness per rise of the inverse temperature") USUAL(2000.0F, 12000.0F);
+    float activation PARAMETER(parameter_unit_kelvin_difference, 0.0F, 40000.0F, "Fall of the logarithm of the thickness per rise of the inverse temperature") USUAL(2000.0F, 12000.0F);
 #ifdef __METAL_VERSION__
     auto grown() const -> float {
         const float heating = reference > 0.0F ? activation / reference - activation / metal::max(heat.kelvin(), 1.0F) : 0.0F;
@@ -65,7 +65,7 @@ typedef struct ROLE(substance, 0.2F) material_alloy {
 
 typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
     material_heat heat;
-    float chill PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "How much cooler a crust of scale, slag or enamel stands than the metal under it") USUAL(0.0F, 250.0F);
+    float chill PARAMETER(parameter_unit_kelvin_difference, 0.0F, 2000.0F, "How much cooler a crust of scale, slag or enamel stands than the metal under it") USUAL(0.0F, 250.0F);
     STAGE
 } material_glow;
 

@@ -1,6 +1,7 @@
 #include "graphics/effects/imaging/camera.h"
 #include "graphics/effects/imaging/film.h"
 #include "graphics/effects/imaging/pictures.h"
+#include "graphics/effects/imaging/scaled_colors.h"
 #include "graphics/effects/imaging/warping.h"
 #include "view.h"
 
@@ -11,6 +12,7 @@
 INSTANTIATE_VIEW(effect_image);
 INSTANTIATE_VIEW(effect_alpha_outline);
 INSTANTIATE_VIEW(effect_grade);
+INSTANTIATE_VIEW(effect_scaled);
 INSTANTIATE_VIEW(effect_display);
 INSTANTIATE_VIEW(imaging_mosaic);
 INSTANTIATE_VIEW(imaging_glyph_page);

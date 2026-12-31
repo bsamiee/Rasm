@@ -1,6 +1,8 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
+import { Target } from '@rasm/automation-tools/target';
+import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationError } from '@rasm/macos-automation/errors';
@@ -8,6 +10,10 @@ import { Array, Effect, Fiber, Number, Option, Queue, Ref, Result, Schema, Struc
 import { McpSchema } from 'effect/ai';
 import { TestClock } from 'effect/testing';
 import { FakeApplication } from '#/fake-application';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Viewing = Effect.Success<ReturnType<typeof viewing>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,7 +56,7 @@ it.effect('places a pixel of a shown window on the screen, its far corner only w
         const { run, target: choose, view } = yield* viewing();
         yield* choose;
         yield* view();
-        const { value } = yield* run(target.screenPointOf({ state: instance.state, container: undefined }));
+        const { value } = yield* run(target((selected) => selected.screenPointOf({ state: instance.state, container: undefined })));
         assert.deepStrictEqual(value([25, 60]), Result.succeed({ point: [150, 320], windows: [7], window: Option.some(7) }));
         assert.deepStrictEqual(value([120, 80], Number.isLessThanOrEqualTo), Result.succeed({ point: [340, 360], windows: [7], window: Option.some(7) }));
         const beyond = yield* Effect.forEach([[120, 0] as const, [0, 80] as const, [-1, 10] as const], (pixel) => value(pixel).pipe(Effect.fromResult, Effect.flip));
@@ -76,11 +82,11 @@ it.effect.each([
         yield* choose;
         yield* view({ of: 7 });
         yield* view(second);
-        const unnamed = yield* run(target.screenPointOf({ state: watched.state, container: undefined }));
+        const unnamed = yield* run(target((selected) => selected.screenPointOf({ state: watched.state, container: undefined })));
         const refusal = yield* unnamed.value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(refusal, McpSchema.InvalidParams);
         assert.strictEqual(refusal.message, 'in required among images of windows 7 and 8');
-        const secondWindow = yield* run(target.screenPointOf({ state: watched.state, container: 8 }));
+        const secondWindow = yield* run(target((selected) => selected.screenPointOf({ state: watched.state, container: 8 })));
         assert.deepStrictEqual(secondWindow.value([25, 30]), Result.succeed({ point: [...point], windows: [8], window: Option.some(8) }));
     }),
 );
@@ -99,9 +105,9 @@ it.effect('counts a pixel in the last whole window after a rectangle of it was s
                 [120, 80],
             ],
         });
-        const whole = yield* run(target.screenPointOf({ state: instance.state, container: undefined }));
+        const whole = yield* run(target((selected) => selected.screenPointOf({ state: instance.state, container: undefined })));
         assert.deepStrictEqual(Result.getOrThrow(whole.value([25, 60])).point, [150, 320]);
-        const rectangle = yield* run(target.screenPointOf({ state: instance.state, container: undefined, space: frames[0].image }));
+        const rectangle = yield* run(target((selected) => selected.screenPointOf({ state: instance.state, container: undefined, space: frames[0].image })));
         assert.deepStrictEqual(Result.getOrThrow(rectangle.value([25, 10])).point, [270, 300]);
     }),
 );
@@ -112,7 +118,7 @@ it.effect('counts a pixel in the newest of the rectangles shown of a window no i
         yield* choose;
         yield* view({ of: [100, 200, 60, 40], space: 'screen' });
         yield* view({ of: [220, 280, 120, 80], space: 'screen' });
-        const { value } = yield* run(target.screenPointOf({ state: instance.state, container: undefined }));
+        const { value } = yield* run(target((selected) => selected.screenPointOf({ state: instance.state, container: undefined })));
         assert.deepStrictEqual(Result.getOrThrow(value([25, 10])).point, [270, 300]);
     }),
 );
@@ -125,10 +131,33 @@ it.effect.each([
         const { run, target: choose, view } = yield* viewing();
         yield* choose;
         yield* view();
-        const { value } = yield* run(target.screenPointOf({ state, container: undefined }));
+        const { value } = yield* run(target((selected) => selected.screenPointOf({ state, container: undefined })));
         const error = yield* value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(error, AutomationToolsError);
         assert.deepStrictEqual(error.reason, { _tag: 'StaleImage', windows: [7] });
+    }),
+);
+
+it.effect.each([
+    { change: 'its process left the list', happen: ({ list }: Viewing) => list([]) },
+    { change: 'the list could not be read', happen: ({ refuse }: Viewing) => refuse(AutomationError.of({ _tag: 'notOnConsole' }, 'instances')) },
+    { change: 'its window moved', happen: ({ list }: Viewing) => list([showing({ ...window, frame: [[101, 200], window.frame[1]] })]) },
+])('shows a picture but takes no pixel of it where, during its capture, $change', ({ happen }) =>
+    Effect.gen(function* () {
+        const during = yield* Ref.make(Effect.void);
+        const application = yield* viewing({ client: { capture: () => Effect.as(Effect.flatten(Ref.get(during)), { frames: [Result.succeed(frame)] }) } });
+        const { call, list, target: choose } = application;
+        yield* choose;
+        const shown = Effect.gen(function* () {
+            const { value, content } = yield* call('view');
+            const [{ frames }] = (yield* decodeCaptures(value)).captures;
+            return [content.filter(({ type }) => type === 'image').length, frames[0].image !== undefined];
+        });
+        yield* Ref.set(during, happen(application));
+        assert.deepStrictEqual(yield* shown, [1, false]);
+        yield* Ref.set(during, Effect.void);
+        yield* list([instance]);
+        assert.deepStrictEqual(yield* Effect.andThen(choose, shown), [1, true]);
     }),
 );
 
@@ -137,11 +166,25 @@ it.effect.each([
 it.effect.each([
     { parameters: {}, annotations: [], text: false },
     { parameters: { text: true }, annotations: [], text: true },
-    { parameters: { annotations: true }, annotations: [{ frame: window.frame, label: '2' }], text: false },
-])('captures annotations and text only where $parameters asks for them', ({ parameters, annotations, text }) =>
+    {
+        parameters: { annotations: true },
+        annotations: [
+            { frame: window.frame, label: '2', window: 7 },
+            { frame: window.frame, label: '6', window: 12 },
+            { frame: window.frame, label: '4', window: 8 },
+            { frame: window.frame, label: '9' },
+        ],
+        text: false,
+    },
+])('captures annotations, each with the window that shows it, and text only where $parameters asks for them', ({ parameters, annotations, text }) =>
     Effect.gen(function* () {
-        const brush = control(2, 'brush', { text: 'Brush', frame: window.frame });
-        const { target: choose, view, modes } = yield* viewing({ read: (scope) => Effect.succeed({ sequence: 11, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [brush], window: 7 })] : [] }) });
+        const { frame: area } = window;
+        const elements = [
+            container(1, 'main', { title: 'Canvas', window: 7, children: [control(2, 'brush', { text: 'Brush', frame: area }), container(5, 'menu', { title: 'File', kind: 'menu', window: 12, children: [control(6, 'new', { text: 'New', frame: area })] })] }),
+            container(3, 'copy', { title: 'Canvas copy', window: 8, children: [control(4, 'pen', { text: 'Pen', frame: area })] }),
+            container(8, 'status', { title: 'Status', kind: 'statusItem', children: [control(9, 'item', { text: 'Item', frame: area })] }),
+        ];
+        const { target: choose, view, modes } = yield* viewing({ read: (scope) => Effect.succeed({ sequence: 11, elements: scope._tag === 'application' ? elements : [] }) });
         yield* choose;
         const { captures } = yield* view(parameters);
         assert.deepStrictEqual(yield* modes, [{ _tag: 'still', annotations, text }]);
@@ -149,6 +192,33 @@ it.effect.each([
             captures.map(({ instance: id, frames }) => [id, frames.map(({ width, height }) => [width, height])]),
             [[instance.instance, [[120, 80]]]],
         );
+    }),
+);
+
+it.effect('shows the windows it could capture beside the failure of another, and takes pixels of those alone', () =>
+    Effect.gen(function* () {
+        const copy: typeof window = { ...window, number: 9, container: 2, frame: [[400, 200], window.frame[1]] };
+        const watched = showing(window, copy);
+        const frames = [Result.fail(AutomationError.of({ _tag: 'noBackingStore' }, 'window 7')), Result.succeed({ ...frame, frame: copy.frame, windows: [copy.number] })];
+        const { call, list, run, target: choose } = yield* viewing({ client: { watch: () => Effect.succeed(watched), capture: () => Effect.succeed({ frames }) } });
+        yield* list([watched]);
+        yield* choose;
+        const { value, content } = yield* call('view', { of: 'all' });
+        const [capture] = yield* Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.Struct({ frames: Schema.Array(Schema.JsonObject) })))(value['captures']);
+        assert.deepStrictEqual([capture.frames.map((each) => '$error' in each), content.filter(({ type }) => type === 'image').length], [[true, false], 1]);
+        const { value: toScreen } = yield* run(target((selected) => selected.screenPointOf({ state: watched.state, container: undefined })));
+        assert.deepStrictEqual(toScreen([25, 60]), Result.succeed({ point: [450, 320], windows: [9], window: Option.some(9) }));
+    }),
+);
+
+it.effect('keeps the picture of an opener whose menu gives no answer, and names that failure beside it', () =>
+    Effect.gen(function* () {
+        const main = container(1, 'main', { title: 'Canvas', window: window.number, children: [control(2, 'file', { text: 'File', opens: 5 })] });
+        const { call, target: choose } = yield* viewing({ read: (scope) => (scope._tag === 'menu' ? AutomationError.of({ _tag: 'unanswered' }, 'menu') : Effect.succeed({ sequence: 1, elements: [main] })) });
+        yield* choose;
+        const { value, content } = yield* call('view', { of: 2 });
+        assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
+        assert.deepStrictEqual<unknown>(value['unreadable'], [{ _tag: 'AutomationError', reason: 'unanswered', values: [], message: 'menu unanswered' }]);
     }),
 );
 
@@ -188,11 +258,11 @@ it.effect('reports the seconds recorded to a client that asks for progress, unti
     }),
 );
 
-it.effect.each([{ duration: 200 }, { text: true }])('refuses %j of the whole screen, which no target is held for', (parameters) =>
+it.effect.each([{ duration: 200 }, { text: true }, { annotations: true }])('refuses %j of the whole screen, which no target is held for', (parameters) =>
     Effect.gen(function* () {
         const { call } = yield* open();
         const { message } = yield* Effect.flip(call('view', { of: 'all', ...parameters }));
-        assert.strictEqual(message, 'of:"all" without a target takes no duration or text');
+        assert.strictEqual(message, 'of:"all" without a target takes no annotations, duration or text');
     }),
 );
 
@@ -254,6 +324,61 @@ it.effect('keeps the windows of a document when another process fails to capture
         );
         assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
         assert.strictEqual((yield* Effect.flip(call('view', { of: 'document', id: 'file:///synthetic/none.sketch' }))).message, 'file:///synthetic/none.sketch not open');
+    }),
+);
+
+it.effect('labels each window of a document with the controls of its own process, though no target is held', () =>
+    Effect.gen(function* () {
+        const id = 'file:///synthetic/board.sketch';
+        const first = showing({ ...window, document: id });
+        const second = Instance.Watched.make({ ...showing({ ...window, number: 9, document: id }), instance: Instance.fields.instance.make('321@654') });
+        const trees = new Map([
+            [first.instance, container(1, 'left', { title: 'Board', window: 7, children: [control(2, 'brush', { text: 'Brush', frame: [[110, 210], [40, 20]] })] })],
+            [second.instance, container(1, 'right', { title: 'Board', window: 9, children: [control(3, 'pen', { text: 'Pen', frame: [[290, 210], [40, 20]] })] })],
+        ]);
+        const requested = yield* Ref.make<readonly (readonly [string, unknown])[]>([]);
+        const { call } = yield* open({
+            running: [first, second],
+            client: {
+                watch: ({ instance: owner }) => Effect.succeed(owner === second.instance ? second : first),
+                interface: ({ instance: owner }) => Effect.succeed({ sequence: 1, elements: Array.fromNullishOr(trees.get(owner)) }),
+                capture: ({ instance: owner, mode }) => Ref.update(requested, Array.append([owner, mode._tag === 'still' && mode.annotations] as const)).pipe(Effect.as({ frames: [Result.succeed({ ...frame, windows: [owner === second.instance ? 9 : 7] })] })),
+            },
+        });
+        yield* call('view', { of: 'document', id, annotations: true });
+        assert.deepStrictEqual(
+            new Map(yield* Ref.get(requested)),
+            new Map<string, unknown>([
+                [first.instance, [{ frame: [[110, 210], [40, 20]], label: '2', window: 7 }]],
+                [second.instance, [{ frame: [[290, 210], [40, 20]], label: '3', window: 9 }]],
+            ]),
+        );
+    }),
+);
+
+it.effect('counts a pixel in a picture of a document while one watch of its process lasts and its window shows that document, and in no picture taken before the last watch ended', () =>
+    withSupervisor(function* (settle) {
+        const id = 'file:///synthetic/board.sketch';
+        const attached = showing({ ...window, document: id });
+        const other = Installation.make({ url: new URL('file:///Applications/Gallery.app/'), identifier: 'test.gallery', name: 'Gallery', activationPolicy: 'regular' });
+        const borrowed = Instance.Watched.make(Struct.assign(attached, { instance: Instance.fields.instance.make('321@654'), identifier: other.identifier, name: other.name, url: other.url, state: shows({ ...window, number: 9, document: id }) }));
+        const { call, run } = yield* viewing({
+            running: [attached, borrowed],
+            installed: [FakeApplication.installation, other],
+            client: { watch: ({ instance: owner }) => Effect.succeed(owner === borrowed.instance ? borrowed : attached), capture: ({ source }) => Effect.as(settle, { frames: [Result.succeed({ ...frame, windows: source._tag === 'windows' ? source.numbers : [] })] }) },
+        });
+        yield* run(Target.use(({ find }) => find(FakeApplication.installation.name)));
+        yield* settle;
+        const { captures } = yield* Effect.flatMap(call('view', { of: 'document', id }), ({ value }) => decodeCaptures(value));
+        yield* settle;
+        const images = new Map(captures.map(({ instance: owner, frames: [{ image }] }) => [owner, image] as const));
+        const reasonOf = Effect.fnUntraced(function* (owner: typeof attached, state: Instance['state'] = owner.state) {
+            yield* call('applications', { action: 'open', application: owner.instance });
+            const { value } = yield* run(Effect.scoped(Effect.flatMap(Target.use(Struct.get('current')), (selected) => selected.screenPointOf({ state, space: images.get(owner.instance) }))));
+            return Result.match(value([25, 60]), { onSuccess: ({ point }) => point, onFailure: (failure) => ('reason' in failure ? failure.reason._tag : failure._tag) });
+        });
+        const switched = shows({ ...window, document: 'file:///synthetic/other.sketch' });
+        assert.deepStrictEqual<unknown>([yield* reasonOf(attached), yield* reasonOf(attached, switched), yield* reasonOf(borrowed)], [[150, 320], 'StaleImage', 'StaleImage']);
     }),
 );
 

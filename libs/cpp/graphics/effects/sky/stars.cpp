@@ -3,12 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <limits>
 #include <numbers>
 
-#include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/effect.hxx"
 #include "graphics/effects/particles/populations.h"
@@ -23,10 +22,9 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto drawable(const effect_star_field& field, std::uint32_t width, std::uint32_t height, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
-    const auto side = static_cast<float>(std::min(width, height));
-    const auto pixel = 1.0F / side;
-    const auto farthest = 0.5F * std::hypot(static_cast<float>(width), static_cast<float>(height)) / side;
+auto drawable(const effect_star_field& field, packed_float2 extent, packed_float2 texel, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
+    const auto pixel = pixel_share(extent, texel);
+    const auto farthest = 0.5F * std::hypot(extent.x, extent.y) * pixel_share(extent);
     const auto& stars = field.stars;
     const auto& spread = field.spread;
     const auto flown = stars.flying != 0U ? 1.0F : 0.0F;
@@ -60,7 +58,7 @@ auto planned(const effect_star_field_scene& scene, const scheduling_request& req
             {.role = effect_star_field_role_instrument, .offset = offsetof(effect_star_field, spread.instrument)},
             {.role = effect_star_field_role_reach, .offset = offsetof(effect_star_field, spread.reach)}});
     asked.crowding = canvas.follows(offsetof(effect_star_field, stars.density)) ? 0.0F : scene.field.crowding;
-    return canvas.fits(std::size_t{scene.field.colors} + scene.field.gas_colors).and_then([&] { return drawable(asked, canvas.whole.x, canvas.whole.y, controls); }).transform([&] {
+    return canvas.fits(std::size_t{scene.field.colors} + scene.field.gas_colors).and_then([&] { return drawable(asked, canvas.extent(), packed_float2{1.0F, 1.0F}, controls); }).transform([&] {
         return canvas.drawn(effect_backing_black, "effect_star_field", "effect_star_field_varied", scheduling::Record{scene.field}, static_cast<float>(std::max(scene.field.stars.levels, 1U)));
     });
 }
@@ -69,11 +67,8 @@ auto planned(const effect_star_field_scene& scene, const scheduling_request& req
 
 // --- [INTERFACE]
 
-extern "C" auto effect_star_field_fits(const effect_star_field* field, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
-    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] {
-        return drawable(*field, width, height, {.elements = "stars.spacing", .clusters = "clusters.spacing", .members = "clusters.gain"});
-    }),
-        data::outcomes::borrowed(refusal));
+extern "C" auto effect_star_field_fits(const effect_star_field* field, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {
+    return scheduling::answered(extent, texel, refusal, [&] { return drawable(*field, extent, texel, {.elements = "stars.spacing", .clusters = "clusters.spacing", .members = "clusters.gain"}); });
 }
 
 SCHEDULING_PLAN(effect_star_field, effect_star_field_scene, scene)

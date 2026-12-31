@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import Darwin
 internal import Dispatch
+internal import Encoding
 internal import Files
 public import Subprocess
 public import System
@@ -44,11 +45,8 @@ public enum ProcessExit: Equatable, Sendable {
 
 extension ProcessInstance {
     public func waitForExit() async throws(Errno) -> ProcessExit {
-        switch (Task.isCancelled, pid) {
-        case (true, _): throw .canceled
-        case (_, ...0): throw .noSuchProcess
-        default: break
-        }
+        try Errno.require(!Task.isCancelled, .canceled)
+        try Errno.require(pid > 0, .noSuchProcess)
         do throws(Errno) {
             let watch = try ProcessExit.openWatch(of: pid)
             switch try presence() {
@@ -61,7 +59,7 @@ extension ProcessInstance {
             case .living:
                 let queue = watch.relinquish()
                 let exit = Deferred<ProcessExit, Errno>()
-                let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global())
+                let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global(qos: .utility))
                 source.setEventHandler { exit.resolve(with: Result { () throws(Errno) in try ProcessExit.readEvent(from: queue) ?? .unobserved(nil) }) }
                 let end = monitor(source) { _ = Darwin.close(queue.rawValue) }
                 defer { await end() }
@@ -94,6 +92,7 @@ extension ProcessExit {
         let reaped = try? fileCall(retryingInterrupts: true) { unsafe waitpid(pid, &status, 0) }
         let seen = watch.flatMap { queue -> Self? in
             let owner = OwnedFileDescriptor(queue)
+            defer { extendLifetime(owner) }
             return try? Self.readEvent(from: owner.descriptor)
         }
         self =
@@ -134,7 +133,7 @@ extension ProcessExit {
 extension TerminationStatus {
     init(waitStatus status: Int32) { self = status & _WSTOPPED == 0 ? .exited(status >> 8 & 0xff) : .signaled(status & _WSTOPPED) }
 
-    fileprivate static func unreaped(_ pid: pid_t, options: Int32 = 0) throws(Errno) -> Self? {
+    static func unreaped(_ pid: pid_t, options: Int32 = 0) throws(Errno) -> Self? {
         var info = unsafe siginfo_t()
         _ = try fileCall(retryingInterrupts: true) { unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT | options) }
         return switch (unsafe info.si_pid, unsafe info.si_code) {
@@ -146,26 +145,13 @@ extension TerminationStatus {
 
     static func pending(for child: ProcessIdentifier) throws(Errno) -> Self? { try unreaped(child.value, options: WNOHANG) }
 
-    static func observe(_ child: ProcessIdentifier, group: Bool, finishing pipes: [ChunkReader]) -> (group: Deferred<Self, Errno>?, end: @Sendable () async -> Void)? {
-        let exit: Deferred<Self, Errno>?
-        switch (group, pipes.isEmpty) {
-        case (false, true): return nil
-        case (false, false): exit = nil
-        case (true, _): exit = Deferred()
-        }
+    static func observe(_ child: ProcessIdentifier, finishing pipes: [ChunkReader]) -> (exit: Deferred<Self, Errno>, end: @Sendable () async -> Void) {
+        let exit = Deferred<Self, Errno>()
         let source = DispatchSource.makeProcessSource(identifier: child.value, eventMask: .exit, queue: .global(qos: .utility))
         source.setEventHandler {
-            let status = Result { () throws(Errno) -> Self in
-                switch try unreaped(child.value) {
-                case let status?: status
-                case nil: throw .noChildProcess
-                }
-            }
-            switch status {
-            case .success: pipes.forEach { pipe in pipe.finish() }
-            case .failure(let failure): pipes.forEach { pipe in pipe.finish(throwing: failure) }
-            }
-            exit?.resolve(with: status)
+            let status = Result { () throws(Errno) in try Errno.require(unreaped(child.value), or: .noChildProcess) }
+            pipes.forEach { pipe in pipe.finish(throwing: status.failure) }
+            exit.resolve(with: status)
         }
         return (exit, monitor(source))
     }

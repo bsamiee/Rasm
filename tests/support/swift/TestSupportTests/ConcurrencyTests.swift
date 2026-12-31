@@ -1,153 +1,211 @@
+internal import Concurrency
 internal import CustomDump
+internal import Foundation
 internal import Synchronization
-internal import TestSupport
 internal import Testing
+
+@testable internal import TestSupport
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ConcurrencyTests {
-    private enum Refusal: Error { case bind, body, close, pause, socket }
+    private enum Interruption: CaseIterable, Codable { case cancelled, dropped, refused }
 
-    // --- [EXECUTOR]
+    // --- [SCOPE_AND_EXECUTOR]
 
-    @Test func jobsRunOnlyWhileTheTestRunsThem() async {
-        let executor = ManualExecutor()
-        let log = Mutex<[String]>([])
-        let (replies, reply) = AsyncStream<String>.makeStream()
-        let work = Task(executorPreference: executor) {
-            log.withLock { $0.append("started") }
-            let answer = await replies.first { _ in true }
-            log.withLock { $0.append(answer ?? "ended") }
+    @Test(.temporaryFolder) func aChildLosesItsBorrowWhenTheCaseReleasesTheResource() async throws {
+        let outer = try TemporaryFolder.current.url
+        let release = Deferred<Void, Never>()
+        let child = Mutex<Task<Bool, Never>?>(nil)
+        let test = try #require(Test.current)
+        let result = await Result {
+            try await Scoped<TemporaryFolder>(outer).provideScope(for: test, testCase: Test.Case.current) {
+                let inner = try TemporaryFolder.current.url
+                let borrow = Task.immediate {
+                    #expect(TemporaryFolder.held?.url == inner)
+                    _ = await release.wait()
+                    return TemporaryFolder.held == nil
+                }
+                child.withLock { $0 = borrow }
+            }
         }
-        #expect(executor.pending == 1)
-        let untouched = log.withLock(\.self)
+        release.resolve()
+        let revoked = await child.withLock(\.self)?.value
+        try result.get()
+        #expect(revoked == true)
+        #expect(try TemporaryFolder.current.url == outer)
+    }
+
+    @Test(arguments: [true, false]) func releaseForwardsPendingAndFutureJobs(answerBeforeRelease: Bool) async {
+        let executor = ManualExecutor()
+        let log = Recorded<String>()
+        let reply = Deferred<Void, Never>()
+        let work = Task(executorPreference: executor) {
+            log.append("started")
+            _ = await reply.wait()
+            log.append("answered")
+        }
+        let untouched = log.elements
         executor.runUntilIdle()
-        let suspended = log.withLock(\.self)
-        reply.yield("answered")
-        executor.release()
+        let suspended = log.elements
+        let steps: [@Sendable () -> Void] = [{ reply.resolve() }, executor.release]
+        (answerBeforeRelease ? steps : steps.reversed()).forEach { step in step() }
         await work.value
         #expect(executor.pending == nil)
-        let finished = log.withLock(\.self)
-        expectNoDifference([untouched, suspended, finished], [[], ["started"], ["started", "answered"]])
+        expectNoDifference([untouched, suspended, log.elements], [[], ["started"], ["started", "answered"]])
     }
 
-    // --- [CLOCK]
+    // --- [CLOCK_AND_CALLS]
 
-    @Test func aHeldClockReachesTheDeadlineOnceAnswered() async throws {
-        let (pauses, pause) = Call<Duration, Void>.held()
-        let clock = HeldClock(pause: pause)
-        let start = clock.now
-        async let sleep: Void = clock.sleep(for: .seconds(5))
-        let call = try #require(await pauses.first { _ in true })
-        clock.advance(by: .seconds(2))
-        let held = start.duration(to: clock.now)
-        call.answer()
-        try await sleep
-        #expect(call.input == .seconds(5))
-        let slept = start.duration(to: clock.now)
-        #expect(held == .seconds(2))
-        #expect(slept == .seconds(5))
-    }
-
-    @Test func aClockCancelledInItsPauseStaysWhereItWas() async throws {
+    @Test func aHeldClockMovesForwardAndOnlyWhenItsPauseReturns() async throws {
         let (pauses, pause) = Call<Duration, Void>.held()
         var pending = pauses.makeAsyncIterator()
-        let clock = HeldClock { duration in do { try await pause(duration) } catch where Task.isCancelled { throw Refusal.pause } }
+        let clock = HeldClock(pause: pause)
         let start = clock.now
-        try await withThrowingTaskGroup { sleepers in
-            sleepers.addTask { try await clock.sleep(for: .seconds(5)) }
-            let first = try #require(await pending.next())
-            async let survivor: Void = clock.sleep(for: .seconds(2))
-            let second = try #require(await pending.next())
-            sleepers.cancelAll()
-            first.answer()
-            let cancelled = await sleepers.nextResult()
-            #expect(throws: CancellationError.self) { try cancelled?.get() }
-            #expect(start.duration(to: clock.now) == .zero)
-            second.answer()
-            try await survivor
+        try await clock.sleep(until: start, tolerance: nil)
+        try await clock.sleep(until: start - .seconds(1), tolerance: nil)
+        #expect(clock.now == start)
+
+        async let overtaken: Void = clock.sleep(for: .seconds(5))
+        let first = try #require(await pending.next())
+        #expect(first.input == .seconds(5))
+        clock.advance(by: .seconds(7))
+        first.answer()
+        try await overtaken
+        #expect(start.duration(to: clock.now) == .seconds(7))
+
+        async let refused = Result { try await clock.sleep(for: .seconds(1)) }
+        try #require(await pending.next()).refuse(Refusal("pause"))
+        let failed = await refused
+        #expect(throws: Refusal("pause")) { try failed.get() }
+
+        let cancelled = Task { try await clock.sleep(for: .seconds(5)) }
+        let unanswered = try #require(await pending.next())
+        cancelled.cancel()
+        unanswered.answer()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        #expect(start.duration(to: clock.now) == .seconds(7))
+    }
+
+    @Test(arguments: Interruption.allCases) private func anInterruptedRequestEndsBeforeALateAnswer(_ interruption: Interruption) async throws {
+        let (requests, read) = Call<Int, String>.held()
+        let reply = Deferred<String, any Error>()
+        let executor = ManualExecutor()
+        let waiter = Task<Void, Never>(executorPreference: executor) { reply.resolve(with: await Result { try await read(7) }) }
+        defer {
+            waiter.cancel()
+            executor.release()
+            await waiter.value
         }
-        #expect(start.duration(to: clock.now) == .seconds(2))
-        await #expect(throws: CancellationError.self) {
-            async let dropped: Void = clock.sleep(for: .seconds(1))
-            _ = try #require(await pending.next())
-            try await dropped
+        executor.runUntilIdle()
+        var request = await requests.first { _ in true }
+        #expect(request?.input == 7)
+        switch interruption {
+        case .cancelled: waiter.cancel()
+        case .dropped: request = nil
+        case .refused: request?.refuse(Refusal("socket"))
         }
-        #expect(start.duration(to: clock.now) == .seconds(2))
+        executor.runUntilIdle()
+        let result = reply.result
+        request?.answer("late")
+        let response = try #require(result)
+        switch interruption {
+        case .cancelled, .dropped: #expect(throws: CancellationError.self) { try response.get() }
+        case .refused: #expect(throws: Refusal("socket")) { try response.get() }
+        }
     }
 
     // --- [SERVICE]
 
-    @Test(arguments: [true, false]) func aServiceClosesBeforeReturningTheBodyResult(refused: Bool) async throws {
-        let stopped = Mutex(false)
-        let result = await Result {
-            try await withService { ready in
+    @Test(arguments: [Result<Int, Refusal>.success(8_080), .failure(Refusal("body"))]) func aServiceClosesBeforeItsBodyReturns(answer: Result<Int, Refusal>) async throws {
+        let closing = Deferred<Void, Never>()
+        let release = Deferred<Void, Never>()
+        let returned = Atomic(false)
+        async let response: Result<Int, any Error> = Result {
+            defer { returned.store(true, ordering: .releasing) }
+            return try await withService { ready in
                 ready(8_080)
+                ready(8_081)
                 _ = await Result(catching: Task.waitForCancellation)
-                stopped.withLock { $0 = true }
-                try Task.checkCancellation()
+                closing.resolve()
+                _ = await release.wait()
             } _: { port in
-                switch refused {
-                case true: throw Refusal.body
-                case false: return port
-                }
+                #expect(port == 8_080)
+                return try answer.get()
             }
         }
-        #expect(stopped.withLock(\.self) == true)
-        switch result {
-        case .success(let port):
-            #expect(!refused)
-            #expect(port == 8_080)
-        case .failure(let failure):
-            #expect(refused)
-            #expect(failure as? Refusal == .body)
+        defer { release.resolve() }
+        try await closing.value()
+        #expect(returned.load(ordering: .acquiring) == false)
+        release.resolve()
+        let outcome = await response
+        switch answer {
+        case .success(let port): #expect(try outcome.get() == port)
+        case .failure(let refusal): #expect(throws: refusal) { try outcome.get() }
         }
     }
 
-    @Test func theBodyFailsWithItsOwnErrorWhenTheServiceFailsToo() async {
-        await withKnownIssue {
-            await #expect(throws: Refusal.body) {
-                try await withService { ready in
-                    ready(())
-                    _ = await Result(catching: Task.waitForCancellation)
-                    throw Refusal.close
-                } _: { () in
-                    throw Refusal.body
-                }
-            }
-        } matching: { issue in
-            issue.error as? Refusal == .close
-        }
-    }
-
-    @Test func aServiceThatDiesEndsTheBodyWaitingForIt() async {
-        let (deaths, death) = AsyncStream<Void>.makeStream()
-        await #expect(throws: Refusal.socket) {
+    @Test func aFailedCloseReachesTheCallerAndNeverHidesTheFailureOfItsBody() async throws {
+        func serve(_ answer: Result<Int, Refusal>) async throws -> Int {
             try await withService { ready in
                 ready(())
-                _ = await deaths.first { _ in true }
-                throw Refusal.socket
-            } _: { () in
-                death.yield()
                 _ = await Result(catching: Task.waitForCancellation)
-                try Task.checkCancellation()
+                throw Refusal("close")
+            } _: { () in
+                try answer.get()
             }
+        }
+        await #expect(throws: Refusal("close")) { try await serve(.success(1)) }
+        await withKnownIssue {
+            await #expect(throws: Refusal("body")) { try await serve(.failure(Refusal("body"))) }
+        } matching: { issue in
+            issue.error as? Refusal == Refusal("close") && issue.comments == ["Case cleanup failed"]
         }
     }
 
-    @Test func aServiceThatNeverGetsReadyThrowsItsOwnError() async {
-        await #expect(throws: Refusal.bind) {
+    @Test func aServiceThatEndsFirstEndsItsBody() async throws {
+        await #expect(throws: Refusal("socket")) {
+            let request = Deferred<Void, Never>()
+            try await withService { ready in
+                ready(())
+                _ = await request.outcome()
+                throw Refusal("socket")
+            } _: { () in
+                request.resolve()
+                try await Task.waitForCancellation()
+            }
+        }
+        await #expect(throws: Refusal("bind")) {
             try await withService { (_: @Sendable (Int) -> Void) in
-                throw Refusal.bind
+                throw Refusal("bind")
             } _: { _ in
-                Issue.record("The body ran without a bound socket")
+                Issue.record("Body ran")
             }
         }
         await #expect(throws: ServiceEndedEarly.self) {
             try await withService { (_: @Sendable (Int) -> Void) in
             } _: { _ in
-                Issue.record("The body ran before readiness")
+                Issue.record("Body ran")
             }
         }
+    }
+
+    @Test func cancellingTheCallerClosesTheService() async throws {
+        let entered = Deferred<Void, Never>()
+        let closed = Atomic(false)
+        let caller = Task<Void, any Error> {
+            try await withService { ready in
+                ready(())
+                defer { closed.store(true, ordering: .releasing) }
+                try await Task.waitForCancellation()
+            } _: { () in
+                entered.resolve()
+                try await Task.waitForCancellation()
+            }
+        }
+        try await entered.value()
+        caller.cancel()
+        await #expect(throws: CancellationError.self) { try await caller.value }
+        #expect(closed.load(ordering: .acquiring) == true)
     }
 }

@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
@@ -87,9 +88,13 @@ private struct ParticleDesign: Sendable {
         @safe func stating<Value>(_ read: (UnsafePointer<simulation_particle_drawing>, FieldNodes) -> Value) -> Value {
             design.lists.withNodes { nodes in
                 let (fields, looks) = unsafe (nodes.fields, nodes.lists[2])
-                let drawing = unsafe simulation_particle_drawing(
-                    fields: fields.first, field_count: fields.count, looks: looks.first.unsafelyUnwrapped, look_count: looks.count, capacity: UInt32(design.capacity), sight: sight, time: time)
-                return withUnsafePointer(to: drawing) { drawing in unsafe read(drawing, nodes) }
+                switch unsafe looks.first {
+                case let first?:
+                    let drawing = unsafe simulation_particle_drawing(
+                        fields: fields.first, field_count: fields.count, looks: first, look_count: looks.count, capacity: UInt32(design.capacity), sight: sight, time: time)
+                    return withUnsafePointer(to: drawing) { drawing in unsafe read(drawing, nodes) }
+                case nil: preconditionFailure("A system is admitted with a look")
+                }
             }
         }
     }
@@ -117,46 +122,67 @@ private struct ParticleDesign: Sendable {
 // --- [SYSTEM]
 
 extension ParticleSystem {
-    private func broods(over bounds: SIMD2<Float> = .one, in context: EffectContext = .idle) -> [(count: Double, reach: Double, lifetime: Double)] {
-        Array(capacity: sources.count) { held in
-            sources.forEach { source in
-                switch simulation_particle_origin(rawValue: source.type) {
-                case .shape:
-                    let shape = source.record.stated(as: simulation_particle_shape_source.self)
-                    let lifetime = shape.birth.longest
-                    let count = shape.emission.begun(after: 0, in: context).births(within: lifetime + 1 / clock.stepsPerSecond)
-                    held.append((count, lifetime, lifetime))
-                case .grid:
-                    let grid = source.laid(over: bounds).record.stated(as: simulation_particle_grid_source.self)
-                    func cells(across half: Float) -> Double { max(1, Double(2 * half / grid.width).rounded()) }
-                    let count = cells(across: grid.shape.extent.x) * cells(across: grid.shape.extent.y)
-                    let lifetime = grid.birth.longest
-                    held.append((count, lifetime, lifetime))
-                case .child:
-                    let child = source.record.stated(as: simulation_particle_child_source.self)
-                    let (count, start) = held.indices.lazy.filter { parent in child.parents >> UInt32(parent) & 1 == 1 }.reduce((0.0, 0.0)) { sum, parent in
-                        let brood = held[parent]
-                        let times = child.occasion == .flight && child.every > 0 ? brood.lifetime / Double(child.every) : 1
-                        return (sum.0 + brood.count * Double(child.count) * times, max(sum.1, brood.reach))
-                    }
-                    let lifetime = child.birth.longest
-                    held.append((count, start + lifetime, lifetime))
-                case .some(.none), nil: held.append((0, 0, 0))
-                }
-            }
-        }
+    private struct Brood {
+        let count: Double
+        let reach: Double
     }
 
-    private var longest: Double { broods().lazy.map(\.reach).max() ?? 0 }
+    private func excess() -> [RenderingError.Refusal] {
+        let counts: [(count: Int, limits: ClosedRange<Int>, name: String)] = [
+            (sources.count, 0...Int(simulation_particle_source_limit), "sources"), (looks.count, 1...Int(simulation_particle_source_limit), "looks"),
+            (forces.count + (pointer == nil ? 0 : 1), 0...Int(simulation_particle_row_limit), "forces"), (pictures.count, 0...Self.mostPictures, "pictures")
+        ]
+        let crowded = counts.compactMap { stated in RenderingError.Refusal.count(stated.count, within: stated.limits, at: stated.name) }
+        let numbers: [(value: Double, name: String)] = [(lead ?? 0, "lead"), (shutter, "shutter"), (Double(capacity ?? 0), "capacity")]
+        let astray = numbers.filter { number in !(number.value >= 0 && number.value.isFinite) }.map { number in
+            RenderingError.Refusal(number.value, outside: 0...Double.greatestFiniteMagnitude, at: number.name, titled: "The \(number.name) of a system")
+        }
+        let unfit = sources.enumerated().compactMap { index, source in source.fault(among: sources.count)?.within("sources[\(index)]") }
+        return crowded + astray + unfit
+    }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { excess() }
+
+    // --- [POPULATION]
+
+    private func births(over bounds: SIMD2<Float> = .one, in context: EffectContext = .idle) -> [Int: Double] {
+        let roots = sources.enumerated().compactMap { index, source -> (Int, Double)? in
+            source.births(over: bounds, stepping: 1 / clock.stepsPerSecond, in: context).flatMap { count in count > 0 ? (index, count) : nil }
+        }
+        return Dictionary(uniqueKeysWithValues: roots)
+    }
+
+    private func descent(of roots: [Int: Double], living lives: [Double]) -> [Brood] {
+        let most = Double(Self.mostParticles)
+        let children = sources.enumerated().compactMap { index, source in source.child.map { child in (index: index, child: child) } }
+        let first: [Int: Brood] = Dictionary(uniqueKeysWithValues: roots.map { index, count in (index, Brood(count: min(count, most), reach: lives[index])) })
+        let generations = children.indices.reductions(first) { parents, _ -> [Int: Brood] in
+            let born = children.compactMap { index, child -> (Int, Brood)? in
+                let held = parents.filter { parent, _ in child.parents >> UInt32(parent) & 1 == 1 }
+                let count: Double = held.reduce(0) { sum, entry in sum + entry.value.count * child.births(over: lives[entry.key], most: most) }
+                let reach = held.values.map(\.reach).max()
+                return reach.flatMap { reach in count > 0 ? (index, Brood(count: min(count, most), reach: reach + lives[index])) : nil }
+            }
+            return Dictionary(uniqueKeysWithValues: born)
+        }
+        return generations.flatMap(\.values)
+    }
+
+    private var longest: Double {
+        let reach = descent(of: births(), living: sources.map { source in source.birth?.longest ?? 0 }).map(\.reach).max() ?? 0
+        return reach.isFinite ? reach : 0
+    }
+
     private var hasGrid: Bool { sources.contains { source in source.type == simulation_particle_grid_source.number } }
 
     func most(over bounds: SIMD2<Float> = .one, in context: EffectContext = .idle) -> Int {
-        let born = broods(over: bounds, in: context).reduce(Double(sources.count)) { sum, brood in sum + brood.count }
+        let broods = descent(of: births(over: bounds, in: context), living: sources.map { source in source.birth?.longest ?? 0 })
+        let born = broods.reduce(Double(sources.count)) { sum, brood in sum + brood.count }
         return Int(min(max(1, born.rounded(.up)), Double(Self.mostParticles)))
     }
 
     public var drivers: EffectDriver {
-        let parts: [[EffectDriver]] = [sources.map(\.record.drivers), forces.map(\.record.drivers), looks.map(\.drivers)]
+        let parts: [[EffectDriver]] = [sources.map(\.drivers), forces.map(\.drivers), looks.map(\.drivers), [pictures.drivers, pointer?.drivers ?? []]]
         let asked = EffectDriver(parts.joined())
         let touched: EffectDriver = pointer == nil ? [] : [.hover, .drag]
         return animation?.isEmpty == true ? [] : asked.union(touched).union(.clock)
@@ -165,17 +191,24 @@ extension ParticleSystem {
     public var authoredColors: [EffectColor] { Array(looks.compactMap(\.colors).joined().joined()) }
 
     private var animation: [Range<Double>]? {
-        let emissions = sources.compactMap(\.emission).filter { emission in emission.births(within: 1) > 0 }
-        let times = emissions.compactMap { emission in emission.end.map { end in (start: Double(emission.start), end: end) } }
-        return !hasGrid && times.count == emissions.count ? times.map { [duration = longest] time in time.start..<max(time.start, time.end) + duration } : nil
+        let lives = sources.map { source in source.followsLife ? .infinity : source.birth?.expiry ?? 0 }
+        let isCrowded = overflow == .wait && capacity.map { room in room < most() } == true
+        let spans = births().keys.sorted().map { index -> Range<Double>? in
+            let reach = descent(of: [index: 1], living: lives).map(\.reach).max() ?? 0
+            return sources[index].emission.flatMap { emission -> Range<Double>? in
+                let start = Double(emission.start)
+                return emission.end.flatMap { end in reach.isFinite ? start..<(reach > 0 ? max(start, end) + reach : start) : nil }
+            }
+        }
+        return isCrowded || spans.contains(nil) ? nil : spans.compactMap(\.self).filter { span in !span.isEmpty }
     }
 
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { animation.map { windows in frame.budget.prefersTransitionCrossfade ? [] : windows } }
 
-    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-        let time = context.looped(context.time)
-        let windows = animationWindows(in: EffectFrame(size: .zero, budget: budget))
-        let next = time + (context.loop ?? 0)
+    public func passes(in frame: EffectFrame) -> [EffectPass] {
+        let time = frame.context.looped(frame.context.time)
+        let windows = animationWindows(in: frame)
+        let next = time + (frame.context.loop ?? 0)
         let isShown = windows.map { windows in windows.contains { window in window.contains(time) || window.contains(next) } } ?? true
         return isShown ? [.drawn(by: self)] : []
     }
@@ -186,7 +219,7 @@ extension ParticleSystem {
         let (context, target, device) = (frame.context, textures.destination, graph.commandQueue.device)
         try RenderingError.require(target.device === device && textures.session.device === device, .sameDevice)
         try RenderingError.require(target.textureType == .type2D, .textureType(target.textureType))
-        try RenderingError.require(!looks.isEmpty && (lead ?? 0) >= 0 && (lead ?? 0).isFinite && shutter >= 0, .parameters)
+        try RenderingError.require(none: excess())
         let space = context.working(for: target)
         let bounds = SIMD2(Float(target.width), Float(target.height)) / Float(min(target.width, target.height))
         let run = lead ?? (hasGrid ? 0 : longest)
@@ -204,8 +237,9 @@ extension ParticleSystem {
             return design
         }
         try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Particles", into: &graph) { light, picture, graph throws(RenderingError) in
+            let born = rows[0].map(\.record)
             let moved = try textures.session.evolve(
-                Self.self, for: .init(steady.capacity, seed), clock: clock, to: context.time, into: &graph,
+                Self.self, for: .init(steady.capacity, seed, run, bounds, margin, across, down, sources.map(\.type), born.map(\.bytes), born.map(\.reads)), clock: clock, to: context.time, into: &graph,
                 make: { allocator throws(RenderingError) in
                     try (0..<2).map { _ throws(RenderingError) in
                         try ParticleState(of: steady.capacity) { bytes, label throws(RenderingError) in try allocator.buffer(of: UInt8.self, count: bytes, label: label) }
@@ -235,6 +269,7 @@ extension ParticleSystem {
     }
 
     func drawn(after seconds: Double, across bounds: SIMD2<Float>, over light: any MTLTexture, in context: EffectContext, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        try RenderingError.require(none: excess())
         let design = try design(of: rows(over: bounds, after: 0, in: context, as: .extendedLinearSRGB), over: bounds, after: seconds, from: seconds, in: context)
         let state = try ParticleState(of: design.capacity) { bytes, label throws(RenderingError) in try graph.buffer(of: UInt8.self, count: bytes, label: label) }
         try graph.encode(design.plan(from: nil, into: state, at: .first, on: light.device))
@@ -277,7 +312,6 @@ extension ParticleSystem {
     // --- [PICTURES]
 
     private func sheet(as space: PixelColorSpace, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
-        try RenderingError.require(pictures.count <= Self.mostPictures, .capacity(pictures.count, limit: Self.mostPictures))
         let pixels = shading_color_pixel(space: space)
         let stills = try pictures.map { picture throws(RenderingError) in try picture.opened() }.compactMap(\.self)
         func opened(on graph: inout PassGraph) throws(RenderingError) -> [any MTLTexture] {
@@ -290,7 +324,7 @@ extension ParticleSystem {
                 try self.sheet(for: stills.map { still in max(still.width, still.height) }, by: allocator)
             } filling: { sheet, graph throws(RenderingError) in
                 try Self.fitted(opened(on: &graph), holding: pixels, into: sheet)
-            }
+            }.held
         case (false, false):
             let held = try opened(on: &graph)
             let sides = held.map { picture in max(picture.width, picture.height) }
@@ -395,7 +429,7 @@ extension SimulationRow where Row == simulation_particle_origin {
     }
 
     public static func children(_ count: UInt32, of parent: Int, each occasion: simulation_particle_occasion = .death, every period: Float = 0, birth: simulation_particle_birth) -> Self {
-        Self(simulation_particle_child_source(parents: 1 << UInt32(parent), occasion: occasion, count: count, every: period, inherited: 1, seed: 0, birth: birth))
+        Self(simulation_particle_child_source(parents: 0..<Int(simulation_particle_source_limit) ~= parent ? 1 << UInt32(parent) : 0, occasion: occasion, count: count, every: period, inherited: 1, seed: 0, birth: birth))
     }
 }
 

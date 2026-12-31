@@ -103,7 +103,7 @@ typedef struct SUBJECT(form) chart_cells {
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_bins_role : uint32_t {
     chart_bins_role_bins MEANING("A chart_bin for each cell, row after row, then the counts by category. Marks read it to thin out where many meet"),
-    chart_bins_role_tints MEANING("Straight linear color of each cell, the colors of its categories mixed by their counts"),
+    chart_bins_role_tints MEANING("Straight linear color of each cell. Category counts weight opacity, and counts times opacity weight color. A cell with no visible category is clear"),
     chart_bins_role_picture MEANING("Number of each cell in x, the share it stands in for its marks in y, its rows in z"),
     chart_bins_role_knots MEANING("The field_knot rows of the colors of the categories, read where the tints are asked for")
 } chart_bins_role;
@@ -151,6 +151,12 @@ static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
 
 // --- [CELLS]
 
+#ifdef __METAL_VERSION__
+#define CHART_BINS const device chart_bin* const
+#else
+#define CHART_BINS const chart_bin* _Nonnull const
+#endif
+
 MEANING("Column and row of the cell nearest a place, where a cell is 1 across and 1 up") static inline packed_float2 chart_lattice_cell(
     const chart_lattice lattice, const float across, const float up) {
     const float squeezed = 0.75F;
@@ -171,13 +177,46 @@ MEANING("Column and row of the cell nearest a place, where a cell is 1 across an
 
 MEANING("Number of the cell a pair of values falls into, counted row after row. 0xFFFFFFFF beside all cells") MEMBER(chart_lattice, index(self:across:up:)) static inline uint32_t chart_lattice_index(
     const chart_lattice lattice, const float across, const float up) {
+#ifdef __METAL_VERSION__
+#pragma METAL fp math_mode(safe)
+#endif
     const float columns = STATIC_CAST(float, lattice.columns);
     const float rows = STATIC_CAST(float, lattice.rows);
-    const packed_float2 cell = chart_lattice_cell(lattice, columns * shading_value_scale_share(lattice.across, across), rows * shading_value_scale_share(lattice.up, up));
-    const bool inside = cell.x >= 0.0F && cell.x < columns && cell.y >= 0.0F && cell.y < rows;
+    const packed_float2 cell = chart_lattice_cell(lattice, columns * chart_value_share(lattice.across, across), rows * chart_value_share(lattice.up, up));
+    const bool inside = lattice.columns <= 0xFFFFU && lattice.rows <= 0xFFFFU && cell.x >= 0.0F && cell.x < columns && cell.y >= 0.0F && cell.y < rows;
     const uint32_t column = inside ? STATIC_CAST(uint32_t, cell.x) : 0U;
     const uint32_t row = inside ? STATIC_CAST(uint32_t, cell.y) : 0U;
     return inside ? row * lattice.columns + column : 0xFFFFFFFFU;
+}
+
+#ifndef __METAL_VERSION__
+#pragma clang unsafe_buffer_usage begin
+#endif
+
+MEANING("Rows in a cell of the size asked for around one cell, mixed with those of the cells it is still one with") static inline float chart_lattice_counted(
+    const chart_lattice lattice, CHART_BINS bins, const uint32_t cell) {
+    const uint32_t column = cell % lattice.columns;
+    const uint32_t row = cell / lattice.columns;
+    const uint32_t beside = (column ^ 1U) < lattice.columns ? column ^ 1U : column;
+    const uint32_t above = (row ^ 1U) < lattice.rows ? row ^ 1U : row;
+    const float own = STATIC_CAST(float, bins[row * lattice.columns + column].count);
+    const float across = STATIC_CAST(float, bins[row * lattice.columns + beside].count);
+    const float up = STATIC_CAST(float, bins[above * lattice.columns + column].count);
+    const float both = STATIC_CAST(float, bins[above * lattice.columns + beside].count);
+    const float held = own + 0.5F * lattice.merged.x * (across - own);
+    const float next = up + 0.5F * lattice.merged.x * (both - up);
+    const float rows = held + 0.5F * lattice.merged.y * (next - held);
+    return lattice.area > 0.0F ? rows / lattice.area : rows;
+}
+
+#ifndef __METAL_VERSION__
+#pragma clang unsafe_buffer_usage end
+#endif
+
+MEANING("Rows in a cell of the size asked for around a pair of values, 0 beside all cells")
+MEMBER(chart_lattice, rows(self:in:across:up:)) static inline float chart_lattice_rows(const chart_lattice lattice, CHART_BINS bins, const float across, const float up) {
+    const uint32_t cell = chart_lattice_index(lattice, across, up);
+    return cell != 0xFFFFFFFFU ? chart_lattice_counted(lattice, bins, cell) : 0.0F;
 }
 
 MEANING("Share by which a cell of so many rows stands in for its marks") MEMBER(chart_crowding, share(self:ofRows:)) static inline float chart_handover_share(
@@ -188,13 +227,73 @@ MEANING("Share by which a cell of so many rows stands in for its marks") MEMBER(
     return crowding.handover.y > 0.0F ? share * share * (3.0F - 2.0F * share) : 0.0F;
 }
 
+// --- [CONTOURS]
+
+static inline packed_float2 chart_lattice_shares(const chart_lattice lattice, const chart_frame frame, const float across, const float up) {
+    const packed_float2 shares = {
+        shading_value_scale_share_from(frame.across, lattice.across, across / STATIC_CAST(float, lattice.columns)),
+        shading_value_scale_share_from(frame.up, lattice.up, up / STATIC_CAST(float, lattice.rows))
+    };
+    return shares;
+}
+
+static inline packed_float2 chart_lattice_point(const chart_lattice lattice, const chart_frame frame, const float across, const float up) {
+    const packed_float2 shares = chart_lattice_shares(lattice, frame, across, up);
+    return chart_frame_point(frame, shares.x, shares.y);
+}
+
+MEANING("Edge of a hexagonal cell about a place among the cells, from a point of the page") static inline chart_contour chart_hexagon_edge(
+    const chart_lattice lattice, const chart_frame frame, const float right, const float down, const float across, const float up, const float shown, const float gap) {
+    const float inner = 0.8660254F;
+    const packed_float2 middle = chart_lattice_point(lattice, frame, across, up);
+    const packed_float2 start = chart_lattice_point(lattice, frame, across - 0.5F, up);
+    const packed_float2 end = chart_lattice_point(lattice, frame, across + 0.5F, up);
+    const packed_float2 low = chart_lattice_point(lattice, frame, across, up - 0.5F);
+    const packed_float2 high = chart_lattice_point(lattice, frame, across, up + 0.5F);
+    const packed_float2 way = {end.x - start.x, end.y - start.y};
+    const packed_float2 rise = {high.x - low.x, high.y - low.y};
+    const float turn = 1.0F / (way.x * rise.y - way.y * rise.x);
+    const packed_float2 along = {2.0F * inner * rise.y * turn, -2.0F * inner * rise.x * turn};
+    const packed_float2 upward = {-1.5F * way.y * turn, 1.5F * way.x * turn};
+    const float x = along.x * (right - middle.x) + along.y * (down - middle.y);
+    const float y = upward.x * (right - middle.x) + upward.y * (down - middle.y);
+    const float reach = inner * (shown - gap / SCALAR(sqrt)(way.x * way.x + way.y * way.y));
+    const float side = SCALAR(fabs)(x);
+    const float slanted = 0.5F * side + inner * SCALAR(fabs)(y);
+    const float beside = (x < 0.0F ? -1.0F : 1.0F) * (side > slanted ? 1.0F : 0.5F);
+    const float above = (y < 0.0F ? -1.0F : 1.0F) * (side > slanted ? 0.0F : inner);
+    const packed_float2 slope = {beside * along.x + above * upward.x, beside * along.y + above * upward.y};
+    const float unit = 1.0F / SCALAR(sqrt)(slope.x * slope.x + slope.y * slope.y);
+    const chart_contour contour = {unit * (SCALAR(fmax)(side, slanted) - reach), {unit * slope.x, unit * slope.y}, 2.0F * unit * reach};
+    return contour;
+}
+
+MEANING("Edge of a cell drawn with a share of its side, from a point of the page") static inline chart_contour chart_lattice_edge(
+    const chart_lattice lattice, const chart_frame frame, const float right, const float down, const float column, const float row, const float shown, const chart_edge edge) {
+    const bool hexagonal = lattice.cell == chart_cell_hexagonal;
+    const float shifted = hexagonal ? 0.5F * (row - 2.0F * SCALAR(floor)(0.5F * row)) : 0.0F;
+    const float across = column + 0.5F + shifted;
+    const float up = row + 0.5F;
+    const float reach = 0.5F * shown;
+    const chart_interval interval = {chart_lattice_shares(lattice, frame, across - reach, up - reach), chart_lattice_shares(lattice, frame, across + reach, up + reach)};
+    return hexagonal ? chart_hexagon_edge(lattice, frame, right, down, across, up, shown, edge.gap.x) : chart_sector_edge(chart_sector_over(frame, interval, edge), right, down);
+}
+
+MEANING("Page from a point to the edge of a cell, below 0 inside. Shown is the side it is drawn with, 1 for all of it")
+MEMBER(chart_lattice, distance(self:on:right:down:column:row:shown:edge:)) static inline float
+chart_lattice_distance(const chart_lattice lattice, const chart_frame frame, const float right, const float down, const uint32_t column, const uint32_t row, const float shown, const chart_edge edge) {
+    return chart_lattice_edge(lattice, frame, right, down, STATIC_CAST(float, column), STATIC_CAST(float, row), shown, edge).distance;
+}
+
+#undef CHART_BINS
+
 #ifndef __METAL_VERSION__
 
 // --- [LATTICES]
 
-MEANING("Bytes the bins of all cells take, with their categories") PROPERTY(chart_binning, size) static inline size_t chart_bins_size(const chart_binning binning) {
-    const size_t cells = binning.lattice.columns * STATIC_CAST(size_t, binning.lattice.rows);
-    return cells * (sizeof(chart_bin) + binning.category.knots * sizeof(uint32_t));
+MEANING("Bytes of the bins and their categories, 0 for a lattice too large to plan") PROPERTY(chart_binning, size) static inline size_t chart_bins_size(const chart_binning binning) {
+    const bool valid = binning.lattice.columns <= UINT16_MAX && binning.lattice.rows <= UINT16_MAX && binning.category.knots <= chart_most_categories;
+    return valid ? STATIC_CAST(size_t, binning.lattice.columns) * STATIC_CAST(size_t, binning.lattice.rows) * (sizeof(chart_bin) + STATIC_CAST(size_t, binning.category.knots) * sizeof(uint32_t)) : 0U;
 }
 
 typedef struct chart_run {
@@ -221,15 +320,15 @@ chart_scaled_over(const shading_value_scale scale, const uint32_t columns, const
 
 MEANING("Cells along one scale, from half a wanted size to all of it. Their edges lie at whole numbers of a power of 2, so they keep their values while a chart pans and zooms, and when its origin "
         "moves by such a power. Where a zoom doubles them, square cells have become one with their pair before, and hexagons change at once. A scale of one value lies inside a cell as wide as that "
-        "value asks") static inline chart_run
+        "value asks. The count is 0 where nothing can be laid, and UINT32_MAX for more cells than a number counts") static inline chart_run
 chart_run_over(const shading_value_scale scale, const float length, const float size, const chart_cell cell) {
     const bool square = cell == chart_cell_rectangular;
     const float low = shading_value_scale_coordinate(scale, scale.lowest);
     const float high = shading_value_scale_coordinate(scale, scale.highest);
-    const bool spread = low < high || low > high;
     const float held = __builtin_fabsf(low);
-    const float alone = held >= __FLT_MIN__ && held <= __FLT_MAX__ ? held : 1.0F;
-    const float level = __builtin_log2f((spread ? __builtin_fabsf(high - low) : alone) * size / length);
+    const bool spread = low < high || low > high;
+    const float span = spread ? __builtin_fabsf(high - low) : held >= __FLT_MIN__ ? held : 1.0F;
+    const float level = __builtin_log2f(span) + __builtin_log2f(size) - __builtin_log2f(length);
     const float whole = __builtin_floorf(level + 0x1p-10F);
     const float risen = shading_value_scale_clipped(level - whole);
     const float joined = shading_value_scale_clipped(2.0F * risen - 0.5F);
@@ -239,9 +338,13 @@ chart_run_over(const shading_value_scale scale, const float length, const float 
     const float last = __builtin_ceilf(__builtin_fmaxf(low, high) / pair) + beyond;
     const float start = shading_value_scale_at_coordinate(scale, (low < high ? first : last) * pair);
     const float end = shading_value_scale_at_coordinate(scale, (low < high ? last : first) * pair);
+    const bool drawn =
+        size > 0.0F && length > 0.0F && __builtin_isfinite(span) && pair > 0.0F && __builtin_isfinite(pair) && __builtin_isfinite(start) && __builtin_isfinite(end) && (start < end || start > end);
     const chart_run run = {
         .scale = {start, end, start, 0.0F, scale.strength, start, 0.0F, 0.0F, scale.transfer},
-        .count = 2U * STATIC_CAST(uint32_t, last - first),
+        .count = !drawn                   ? 0U
+                 : last - first < 0x1p31F ? 2U * STATIC_CAST(uint32_t, last - first)
+                                          : UINT32_MAX,
         .merged = square ? joined * joined * (3.0F - 2.0F * joined) : 0.0F,
         .share = __builtin_exp2f(-risen)
     };
@@ -277,12 +380,12 @@ chart_lattice_seen(const chart_lattice lattice) {
 typedef struct chart_scaled_drawing {
     chart_scaled scaled;
     uint32_t ranks MEANING("Values in the table of a ranked scale, which the plan makes from the picture. Read for no other scale") USUAL(64.0F, 1024.0F);
-    uint32_t reserved;
+    uint32_t width MEANING("Columns in the underlying picture, including any outside the selection");
     const field_knot* _Nullable knots MEANING("Knots its colors read rows of");
     size_t knot_count;
 } chart_scaled_drawing;
 
-static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alignof(chart_scaled_drawing) == 8U);
+static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alignof(chart_scaled_drawing) == 8U && __builtin_offsetof(chart_scaled_drawing, width) == sizeof(chart_scaled) + 4U);
 
 [[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t chart_scaled_plan(
     const chart_scaled_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -306,58 +409,31 @@ struct Lattice {
         : held(lattice), counts(float2(uint2(lattice.columns, lattice.rows))) {}
 
     auto place(const chart_frame frame, const float2 shares) const thread -> float2 {
-        return counts * float2(shading_value_scale_share_from(held.across, frame.across, shares.x), shading_value_scale_share_from(held.up, frame.up, shares.y));
+#pragma METAL fp math_mode(safe)
+        return present(shares) ? counts * float2(shading_value_scale_share_from(held.across, frame.across, shares.x), shading_value_scale_share_from(held.up, frame.up, shares.y)) : float2(NAN);
     }
 
-    auto shares(const chart_frame frame, const float2 place) const thread -> float2 {
-        const float2 share = place / counts;
-        return float2(shading_value_scale_share_from(frame.across, held.across, share.x), shading_value_scale_share_from(frame.up, held.up, share.y));
+    auto cell(const float2 place) const thread -> int2 {
+#pragma METAL fp math_mode(safe)
+        const float2 near = metal::clamp(place, -2.0F, counts + 2.0F);
+        return present(place) ? int2(float2(chart_lattice_cell(held, near.x, near.y))) : int2(-1);
     }
-
-    auto cell(const float2 place) const thread -> int2 { return int2(float2(chart_lattice_cell(held, place.x, place.y))); }
-
-    auto center(const int2 cell) const thread -> float2 { return float2(cell) + 0.5F + float2(held.cell == chart_cell_hexagonal ? 0.5F * float(cell.y & 1) : 0.0F, 0.0F); }
 
     auto contains(const int2 cell) const thread -> bool { return metal::all(cell >= 0 && cell < int2(int(held.columns), int(held.rows))); }
 
     auto index(const float2 place) const thread -> uint {
-        const float2 near = metal::clamp(place, -2.0F, counts + 2.0F);
-        const int2 at = cell(near);
-        return present(place) && contains(at) ? uint(at.y) * held.columns + uint(at.x) : ~0U;
+        const int2 at = cell(place);
+        return contains(at) ? uint(at.y) * held.columns + uint(at.x) : ~0U;
     }
 
-    auto texel(const uint2 cell) const thread -> uint2 { return uint2((cell.x + held.first) % held.columns, cell.y); }
+    auto texel(const uint2 cell, const uint width) const thread -> uint2 {
+        const uint remaining = width - held.first;
+        return uint2(cell.x < remaining ? held.first + cell.x : cell.x - remaining, cell.y);
+    }
 
-    auto contour(const chart_frame& frame, const int2 at, const chart_edge edge, const float shown, const float2 point) const thread -> Shape_contour {
-        const auto page = [&](const float2 place) {
-            const float2 share = shares(frame, place);
-            return float2(chart_frame_point(frame, share.x, share.y));
-        };
-        const auto rectangle = [&] {
-            const float2 half_cell(0.5F * shown);
-            const chart_interval interval{packed_float2(shares(frame, center(at) - half_cell)), packed_float2(shares(frame, center(at) + half_cell))};
-            const Interval drawn = Interval::of(frame, interval, edge);
-            const float2 local = drawn.local(point);
-            const Shape_contour contour = drawn.contour(local);
-            const metal::float2x2 step(drawn.local(point + float2(1.0F, 0.0F)) - local, drawn.local(point + float2(0.0F, 1.0F)) - local);
-            return contour.turned(metal::transpose(step));
-        };
-        const auto hexagon = [&] {
-            constexpr float inradius = 0.8660254F;
-            const float2 middle = center(at);
-            const float2 across = page(middle + float2(0.5F, 0.0F)) - page(middle - float2(0.5F, 0.0F));
-            const float2 up = page(middle + float2(0.0F, 0.5F)) - page(middle - float2(0.0F, 0.5F));
-            const float turn = wedge(across, up);
-            const metal::float2x2 step = metal::float2x2(float2(2.0F * inradius * up.y, -1.5F * across.y), float2(-2.0F * inradius * up.x, 1.5F * across.x)) * (1.0F / turn);
-            const float2 offset = step * (point - page(middle));
-            const float reach = inradius * (shown - safe_div(float(edge.gap.x), metal::length(across)));
-            const auto drawn = [=](const auto x, const auto y) {
-                const auto beside = abs(x);
-                return Shape_sample{max(beside, beside * 0.5F + abs(y) * inradius) - reach, 2.0F * reach};
-            };
-            return Shape_contour::of(drawn, offset).turned(metal::transpose(step));
-        };
-        return held.cell == chart_cell_hexagonal ? hexagon() : rectangle();
+    auto coverage(const chart_frame frame, const float2 point, const int2 at, const float shown, const chart_edge edge) const thread -> float {
+        const chart_contour contour = chart_lattice_edge(held, frame, point.x, point.y, float(at.x), float(at.y), shown, edge);
+        return Shape_contour{contour.distance, float2(contour.slope), contour.width}.area();
     }
 };
 
@@ -395,21 +471,13 @@ static inline auto isoline_ink(const chart_isolines lines, const shading_value_s
 template <typename Read, typename Join>
 static inline auto merged(const chart_lattice lattice, const uint2 cell, const Read read, const Join join) {
     const float2 share(lattice.merged);
+    const uint2 partner = cell ^ 1U;
     const auto across = [&](const uint row) {
         const auto own = read(uint2(cell.x, row));
-        return share.x > 0.0F ? join(own, read(uint2(cell.x ^ 1U, row)), share.x) : own;
+        return share.x > 0.0F && partner.x < lattice.columns ? join(own, read(uint2(partner.x, row)), share.x) : own;
     };
     const auto own = across(cell.y);
-    return share.y > 0.0F ? join(own, across(cell.y ^ 1U), share.y) : own;
-}
-
-static inline auto counted_rows(const chart_lattice lattice, const uint2 cell, const device chart_bin* const bins) -> float {
-    const float rows = merged(
-        lattice,
-        cell,
-        [&](const uint2 at) { return float(bins[size_t(at.y) * lattice.columns + at.x].count); },
-        [](const float own, const float beside, const float share) { return metal::mix(own, beside, 0.5F * share); });
-    return lattice.area > 0.0F ? rows / lattice.area : rows;
+    return share.y > 0.0F && partner.y < lattice.rows ? join(own, across(partner.y), share.y) : own;
 }
 
 }

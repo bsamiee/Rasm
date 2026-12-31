@@ -15,17 +15,20 @@ private struct Place: Identifiable, Equatable {
     init(_ id: String, name: String? = nil, districts: [Self]? = nil) { (self.id, self.name, self.districts) = (id, name ?? id, districts) }
 }
 
-private let english = Locale(identifier: "en")
+private let cities = [Place("Aachen"), Place("Berlin"), Place("Cologne")]
+private let states = [Place("Aachen"), Place("Berlin", districts: [Place("Mitte"), Place("Pankow")])]
+
+private func list(_ places: [Place], matching ids: [String]? = nil, expanded: Set<String> = [], isOffered: (String) -> Bool = { _ in true }) -> OptionList<Place> {
+    OptionList(Outline(places, children: \.districts), matching: ids, expanded: expanded, isOffered: isOffered)
+}
+
+private func entries(_ places: [Place]) -> [OptionSearch<String>.Entry] {
+    Outline(places, children: \.districts).rows.map { row in .init(id: row.id, parent: row.parent, isBranch: row.isBranch, text: SearchableCandidate(title: row.item.name)) }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct OptionListTests {
-    private func list(_ places: [Place], revealing selected: Set<String> = []) -> OptionList<Place> {
-        var list = OptionList<Place>()
-        list.fill(places, children: \.districts, revealing: selected)
-        return list
-    }
-
     // --- [KEYS]
 
     @Test(arguments: [EventModifiers(), .numericPad, [.numericPad, .capsLock]]) func upAndDownMoveThroughAListAsAKeyboardSendsThem(modifiers: EventModifiers) {
@@ -38,58 +41,51 @@ private let english = Locale(identifier: "en")
         #expect(KeyEquivalent.downArrow.listOffset(with: [modifiers, .numericPad]) == nil)
     }
 
-    @Test func theArrowsPassALockedOptionThatSaysWhy() {
-        var reasons = 0
+    @Test func theArrowsPassALockedOptionWhoseClickSaysWhy() {
+        var (reasons, choices) = (0, 0)
         let options = ["Aachen": PickerOption("Aachen"), "Berlin": PickerOption("Berlin").unavailableOption { reasons += 1 }, "Cologne": PickerOption("Cologne")]
-        var cities = list([Place("Aachen"), Place("Berlin"), Place("Cologne")])
-        cities.highlighted = "Aachen"
-        let next = cities.step(by: 1) { options[$0.id]?.isOffered == true }
-        #expect(next?.id == "Cologne")
-        #expect(next?.index == 1)
-        options["Berlin"]?.explain?()
+        let selectable = list(cities) { id in options[id]?.isOffered == true }.selectable
+        #expect(RovingFocus.step(in: selectable, current: "Aachen", offset: 1) == "Cologne")
+        options["Berlin"]?.activate { choices += 1 }
         #expect(reasons == 1)
+        #expect(choices == 0)
     }
 
     // --- [OPENING]
 
-    @Test(arguments: [(["Berlin"], "Berlin"), (["Cologne", "Berlin"], "Berlin"), (["Dresden"], "Aachen"), ([], "Aachen")] as [(Set<String>, String)]) func aListOpensAtTheFirstSelectedOption(
-        selected: Set<String>, start: String
-    ) {
-        let cities = list([Place("Aachen"), Place("Berlin"), Place("Cologne")], revealing: selected)
-        #expect(cities.start(from: selected) { _ in true } == start)
-        #expect(cities.start(from: selected) { _ in false } == nil)
+    @Test(arguments: [(["Berlin"], nil, "Berlin"), (["Cologne", "Berlin"], nil, "Berlin"), (["Dresden"], nil, "Aachen"), ([], nil, "Aachen"), (["Berlin"], "Cologne", "Cologne")] as [(Set<String>, String?, String)])
+    func aListOpensAtItsHighlightThenAtTheFirstSelectedOption(selected: Set<String>, highlight: String?, start: String) {
+        #expect(list(cities).start(from: selected, preferring: highlight) == start)
+        #expect(list(cities) { _ in false }.start(from: selected, preferring: highlight) == nil)
     }
 
-    @Test func aTreeOpensAtASelectedOptionInsideItsBranch() {
-        let cities = list([Place("Aachen"), Place("Berlin", districts: [Place("Mitte"), Place("Pankow")])], revealing: ["Pankow"])
-        #expect(cities.start(from: ["Pankow"]) { _ in true } == "Pankow")
+    @Test(arguments: [(["Berlin"], "Pankow"), ([], "Aachen")] as [(Set<String>, String)]) func aSelectedOptionIsReachedOnceItsBranchIsOpen(expanded: Set<String>, start: String) {
+        #expect(list(states, expanded: expanded).start(from: ["Pankow"]) == start)
     }
 
     // --- [SEARCH]
 
-    @Test func typingReadsEachOptionOnceAndARenamedOneAgain() {
-        var reads = 0
-        let describe = { (place: Place) -> SearchableCandidate in
-            reads += 1
-            return SearchableCandidate(title: place.name)
-        }
-        var cities = list([Place("Aachen"), Place("Berlin"), Place("Bonn")])
-        cities.search("b", locale: english, text: describe)
-        cities.search("bo", locale: english, text: describe)
-        #expect(cities.shown.rows.map(\.id) == ["Bonn"])
-        #expect(reads == 3)
-
-        cities.fill([Place("Aachen"), Place("Berlin"), Place("Bonn", name: "Dresden")])
-        cities.search("dres", locale: english, text: describe)
-        #expect(cities.shown.rows.map(\.id) == ["Bonn"])
+    @Test func aSearchFollowsItsOptionsAndItsLanguage() {
+        let search = OptionSearch<String>()
+        let (english, turkish) = (Locale(identifier: "en"), Locale(identifier: "tr"))
+        let places = [Place("Aachen"), Place("Berlin"), Place("Bonn")]
+        #expect(search.ids(matching: "bo", in: entries(places), locale: english) == ["Bonn"])
+        let renamed = entries([Place("Aachen"), Place("Berlin"), Place("Bonn", name: "Ihringen")])
+        #expect(search.ids(matching: "bo", in: renamed, locale: english) == [])
+        #expect(search.ids(matching: "ih", in: renamed, locale: english) == ["Bonn"])
+        #expect(search.ids(matching: "ih", in: renamed, locale: turkish) == [])
     }
 
-    @Test func anOptionIsFoundByTheNameOfItsBranch() {
-        var cities = list([Place("Aachen"), Place("Berlin", districts: [Place("Mitte"), Place("Pankow")])])
-        cities.search("berlin", locale: english) { SearchableCandidate(title: $0.name) }
-        #expect(cities.shown.rows.map(\.id) == ["Mitte", "Pankow"])
-        cities.search("", locale: english) { SearchableCandidate(title: $0.name) }
-        #expect(cities.shown.rows.count == 4)
+    @Test(arguments: [("berlin", ["Mitte", "Pankow"]), ("", nil), (nil, nil)] as [(String?, [String]?)]) func anOptionIsFoundByTheNameOfItsBranch(query: String?, found: [String]?) {
+        let ids = OptionSearch<String>().ids(matching: query, in: entries(states), locale: Locale(identifier: "en"))
+        #expect(ids == found)
+        #expect(list(states, matching: ids).isMatched == (found != nil))
+    }
+
+    @Test func returnTakesTheBestMatchOverASelectionItAlsoFinds() {
+        let found = list(cities, matching: ["Cologne", "Aachen"])
+        #expect(found.shown.rows.map(\.id) == ["Cologne", "Aachen"])
+        #expect(found.start(from: ["Aachen"]) == "Cologne")
     }
 
     // --- [SELECTION]
@@ -152,11 +148,14 @@ private let english = Locale(identifier: "en")
     // --- [TABS]
 
     @Test(
-        arguments: [(-1, CGRect(x: 0, y: 2, width: 40, height: 20)), (0.5, CGRect(x: 25, y: 2, width: 60, height: 20)), (7, CGRect(x: 50, y: 2, width: 80, height: 20)), (.nan, nil)]
-            as [(Double, CGRect?)]) func theMarkOfATabStandsWhereThePageDoes(page: Double, expected: CGRect?)
+        arguments: [
+            (-1, 2, CGRect(x: 0, y: 2, width: 40, height: 20)), (0.5, 2, CGRect(x: 25, y: 2, width: 60, height: 20)), (7, 2, CGRect(x: 50, y: 2, width: 80, height: 20)), (.nan, 2, nil),
+            (0, 1, CGRect(x: 0, y: 2, width: 40, height: 20)), (0.5, 1, nil)
+        ] as [(Double, Int, CGRect?)]) func theMarkOfATabStandsWhereThePageDoesOnceItsFramesAreKnown(page: Double, known: Int, expected: CGRect?)
     {
         let position = PagePosition()
         position.value = page
-        #expect(position.frame(among: [CGRect(x: 0, y: 2, width: 40, height: 20), CGRect(x: 50, y: 2, width: 80, height: 20)]) == expected)
+        let frames = [CGRect(x: 0, y: 2, width: 40, height: 20), CGRect(x: 50, y: 2, width: 80, height: 20)]
+        #expect(position.frame(among: frames.enumerated().map { index, frame in index < known ? frame : nil }) == expected)
     }
 }

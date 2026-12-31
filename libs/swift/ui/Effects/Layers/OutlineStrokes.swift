@@ -1,14 +1,16 @@
+public import Color
 internal import Containers
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
 internal import Imaging
 internal import ImagingLayout
-public import Interface
+internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,7 +49,8 @@ public import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (context, edge) = (frame.context, outline.edge(in: frame))
-        let gaps = breaks.prefix(Int(effect_layer_most_tube_breaks)).map { gap in
+        let excess = RenderingError.Refusal.count(breaks.count, within: 0...Int(effect_layer_most_tube_breaks), at: "breaks").map(RenderingError.refused)
+        let gaps = (excess == nil ? breaks : []).map { gap in
             let center = gap.center.point(in: frame.bounds.size, following: context.interaction)
             return effect_layer_tube_break(center: SIMD2(Float(center.x), Float(center.y)), radius: Float(frame.points(gap.radius)))
         }
@@ -62,7 +65,9 @@ public import SwiftUI
             tube.flickers = Float((context.time * flickersPerSecond).truncatingRemainder(dividingBy: Double(UInt16.max) + 1))
             (tube.shape, tube.breaks) = (edge.shape, UInt32(gaps.count))
         }
-        return EffectDraw(drawn, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(drawn.held), 0)))
+        return EffectDraw(
+            drawn, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(drawn.held), 0)),
+            refusal: edge.refusal ?? excess)
     }
 }
 
@@ -84,7 +89,7 @@ public import SwiftUI
             (ink.color, ink.heading, ink.shape) = (color.sRGB(in: frame.context), fibers.direction, edge.shape)
             (ink.fiber, ink.spread, ink.stroke) = (Float(frame.points(fiber)), Float(frame.points(spread)), Float(frame.points(stroke)))
         }
-        return EffectDraw(drawn, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(effect_layer_bleed_reach(drawn.held)))
+        return EffectDraw(drawn, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(effect_layer_bleed_reach(drawn.held)), refusal: edge.refusal)
     }
 }
 
@@ -99,8 +104,8 @@ public import SwiftUI
 
         func draw(in frame: EffectFrame) -> EffectDraw {
             let record = outline.record(range: range, margin: frame.margin)
-            let reach = (range > 0 ? min(record.held.reach, range) : record.held.reach) + Float(frame.context.pixelLength)
-            return EffectDraw(record, members: outline.width.members(at: \.width, reach: .element), colors: [outline.color.displayP3(in: frame.context)], picture: distance, reach: .square(reach))
+            let reach = SIMD2(repeating: range > 0 ? min(record.held.reach, range) : record.held.reach) + frame.pixelSize.extent
+            return EffectDraw(record, members: outline.width.members(at: \.width, reach: .element), palette: [outline.color.resolved(in: frame.context)], picture: distance, reach: CGSize(reach))
         }
     }
 
@@ -108,7 +113,7 @@ public import SwiftUI
     public var maxDistance: CGFloat = 8
     public var side: Float = 1
     public var alphaThreshold: Float = 0.5
-    public var color: EffectColor = .theme(\.accent)
+    public var color: EffectColor = .theme(.accent)
 
     public var drivers: EffectDriver { width.drivers }
     public var authoredColors: [EffectColor] { [color] }
@@ -126,8 +131,8 @@ public import SwiftUI
         let source = try textures.content()
         let field = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.AlphaOutline")
         let level = min(max(alphaThreshold, .leastNormalMagnitude), 1)
-        let points = imaging_relief_domain(texelSize: SIMD2(repeating: Float(frame.context.pixelLength)))
-        let shape = imaging_distance_transform.edge(of: source.pixelFormat.hasAlpha ? 3 : 0, above: level, over: points)
+        let points = imaging_relief_domain(texelSize: frame.pixelSize.extent)
+        let shape = imaging_distance_transform.edge(of: FieldPicture.texture(source).covering.rawValue, above: level, over: points)
         try graph.encode(shape.plan(of: source, field: field))
         try Drawn(outline: self, distance: .texture(field), range: 0).encode(textures, in: frame, into: &graph)
     }

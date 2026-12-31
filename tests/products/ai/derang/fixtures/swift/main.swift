@@ -22,10 +22,7 @@ func run() {
         fflush(stdout)
     }
     let paced = CommandLine.arguments.contains("--paced")
-    switch paced {
-    case true: report(Int(ProcessInfo.processInfo.processIdentifier))
-    case false: break
-    }
+    (paced ? [Int(ProcessInfo.processInfo.processIdentifier)] : []).forEach(report)
     (0...).lazy.prefix { _ in !paced || nextLine() != nil }.forEach { value in
         let following = value + names.count  // @breakpoint
         report(following)

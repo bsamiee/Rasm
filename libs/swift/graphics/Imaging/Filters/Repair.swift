@@ -26,22 +26,35 @@ extension imaging_repair_grain {
 
 extension imaging_picture_repair {
     public init(
-        donors: [imaging_repair_donor], matching patches: imaging_patch_search? = nil, widest: Float? = nil, rounds: UInt32 = 3, stage: imaging_repair_stage = .density, black: Float = 0.002,
-        sampling: shading_texture_filter = .nearest, grain: imaging_repair_grain = .init(amount: 0), origin: shading_kernel_origin = .init()
+        matching patches: imaging_patch_search?, widest: Float? = nil, rounds: UInt32 = 3, stage: imaging_repair_stage = .density, black: Float = 0.002, sampling: shading_texture_filter = .nearest,
+        grain: imaging_repair_grain = .init(amount: 0), origin: shading_kernel_origin = .init()
     ) {
-        let repair = imaging_repair(stage: stage, black: black, sampling: sampling, donors: UInt32(clamping: donors.count), donor: (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
+        let repair = imaging_repair(stage: stage, black: black, sampling: sampling, donors: 0, donor: (.init(), .init()))
         self.init(repair: repair, search: patches ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: widest ?? 0, rounds: rounds, origin: origin, grain: grain)
+    }
+
+    public func taking(_ donors: [imaging_repair_donor]) throws(RenderingError) -> Self {
+        let most = Int(imaging_repair_most_donors) - Int(searches)
+        try RenderingError.require(searches <= 1 && donors.count <= most, .capacity(donors.count, limit: max(most, 0)))
+        var record = self
+        (record.repair.donors, record.repair.donor) = (UInt32(donors.count), (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
+        return record
     }
 
     public func plan(
         of picture: any MTLTexture, marked holes: any MTLTexture, from donors: [(picture: any MTLTexture, motion: (any MTLTexture)?)] = [], within allowed: (any MTLTexture)? = nil,
         reading held: [imaging_repair_role: any MTLTexture] = [:], into repaired: any MTLTexture, keeping findings: [imaging_repair_role: any MTLTexture] = [:]
-    ) -> Pass.Plan {
+    ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(searches <= 1 && repair.donors + searches <= imaging_repair_most_donors, .capacity(Int(repair.donors + searches), limit: Int(imaging_repair_most_donors)))
+        let given = max(donors.count, [imaging_repair_role.first, .second].count { role in held[role] != nil })
+        try RenderingError.require(given == Int(repair.donors), .requiredInput)
         let (first, second) = (donors.first, donors.dropFirst().first)
         let reading: [imaging_repair_role: (any MTLTexture)?] = [
             .picture: picture, .holes: holes, .first: first?.picture, .second: second?.picture, .first_motion: first?.motion, .second_motion: second?.motion, .allowed: allowed
         ]
-        return Pass.Plan(unsafe imaging_repair_plan, self, sampling: reading.merging(held) { given, _ in given }, writing: findings.merging([.repaired: repaired]) { _, repaired in repaired })
+        return Pass.Plan(
+            unsafe imaging_repair_plan, self, sampling: reading.compactMapValues(\.self).merging(held) { given, _ in given },
+            writing: findings.merging([.repaired: repaired]) { _, repaired in repaired })
     }
 }
 

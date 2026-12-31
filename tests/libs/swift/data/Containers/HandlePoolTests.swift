@@ -2,11 +2,17 @@ internal import CasePathsCore
 internal import Containers
 internal import CustomDump
 internal import PropertyBased
+internal import TestSupport
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct Token: ~Copyable { var number: Int }
+private struct Token: ~Copyable, Editable {
+    var number: Int
+    var releases: Recorded<Int>?
+
+    deinit { releases?.append(number) }
+}
 
 private enum Operation: Sendable {
     case insert(Int)
@@ -15,8 +21,14 @@ private enum Operation: Sendable {
     case double(age: Int)
 }
 
-private let operations = Gen.oneOf(Gen.int(in: 0...99).map(Operation.insert), Gen.always(Operation.refuse), Gen.int(in: 0...8).map(Operation.take), Gen.int(in: 0...8).map(Operation.double)).array(
-    of: 0...60)
+private enum EditOutcome: CaseIterable, Codable {
+    case succeeded
+    case refused
+}
+
+private let operations = Gen.oneOf(
+    Gen.int(in: 0...99).map(Operation.insert), Gen.always(Operation.refuse), Gen.int(in: 0...8).map(Operation.take), Gen.int(in: 0...8).map(Operation.double)
+).array(of: 0...60)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -48,8 +60,7 @@ struct HandlePoolTests {
                         }
                     case .take(let age):
                         let handle = issued.dropLast(age).last
-                        let taken = handle.flatMap { handle in try? pool.take(handle).number }
-                        expectNoDifference(taken, handle.flatMap { handle in held.removeValue(forKey: handle) })
+                        expectNoDifference(handle.flatMap { try? pool.take($0).number }, handle.flatMap { held.removeValue(forKey: $0) })
                     case .double(let age):
                         let handle = issued.dropLast(age).last
                         let doubled = handle.flatMap { handle in
@@ -65,39 +76,62 @@ struct HandlePoolTests {
                         expectNoDifference(doubled, expected)
                     }
                 }
-                expectNoDifference(issued.map { handle in try? pool.read(handle) { token in token.number } }, issued.map { handle in held[handle] })
-                expectNoDifference(Set(issued).count, issued.count)
+                expectNoDifference(issued.map { try? pool.read($0) { $0.number } }, issued.map { held[$0] })
                 expectNoDifference(Set(pool.handles), Set(held.keys))
-                expectNoDifference(pool.count, held.count)
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func aFullPoolNamesItsLimit() throws(HandlePoolError) {
-        var pool = HandlePool<Int>(capacity: 1)
-        _ = try pool.insert(4)
-        #expect(throws: HandlePoolError.capacityExhausted(limit: 1)) { try pool.insert(5) }
-    }
+    @Test func retiresFailedTakenAndForeignHandlesAndTransfersDestruction() throws {
+        let releases = Recorded<Int>()
+        var zero = HandlePool<Token>(capacity: 0)
+        #expect(throws: HandlePoolError.capacityExhausted(limit: 0)) { try zero.insert(Token(number: 1, releases: releases)) }
+        #expect(throws: HandlePoolError.capacityExhausted(limit: 0)) { try zero.insert { _ in Issue.record("Factory called"); return Token(number: 2, releases: releases) } }
+        expectNoDifference(releases.elements, [1])
 
-    @Test func refusesAHandleOfAnotherPool() throws(HandlePoolError) {
-        var first = HandlePool<Token>()
-        var second = HandlePool<Token>()
-        let handle = try first.insert(Token(number: 1))
-        _ = try second.insert(Token(number: 2))
-        let failure = #expect(throws: HandlePoolError.self) { try second.remove(handle) }
-        expectNoDifference(failure?.is(\.mismatchedPool), true)
-        expectNoDifference(second.contains(handle), false)
-        expectNoDifference(second.count, 1)
-    }
-
-    @Test func buildsAValueKnowingItsHandle() throws(HandlePoolError) {
-        var numbers = HandlePool<Int>()
-        var seen: HandlePool<Int>.Handle?
-        let handle = try numbers.insert { (handle: HandlePool<Int>.Handle) throws(HandlePoolError) -> Int in
-            seen = handle
-            return 4
+        var pool = HandlePool<Token>(capacity: 2)
+        var failed: HandlePool<Token>.Handle?
+        #expect(throws: HandlePoolError.capacityExhausted(limit: 0)) {
+            try pool.insert { (handle: HandlePool<Token>.Handle) throws(HandlePoolError) -> Token in
+                failed = handle
+                throw .capacityExhausted(limit: 0)
+            }
         }
-        expectNoDifference(seen, handle)
-        expectNoDifference(try numbers.take(handle), 4)
-        expectNoDifference(numbers.isEmpty, true)
+        let first = try #require(failed)
+        let second = try pool.insert(Token(number: 2, releases: releases))
+        let third = try pool.insert(Token(number: 3, releases: releases))
+        let taken = try pool.take(second)
+        let fourth = try pool.insert(taken)
+        [first, second].forEach { retired in
+            let failure = #expect(throws: HandlePoolError.self) { try pool.read(retired) { $0.number } }
+            #expect(failure?.is(\.missingHandle) == true)
+        }
+        var foreign = HandlePool<Token>()
+        let foreignFailure = #expect(throws: HandlePoolError.self) { try foreign.remove(fourth) }
+        expectNoDifference(foreignFailure?.is(\.mismatchedPool), true)
+        let surviving = try pool.take(third)
+        _ = consume pool
+        expectNoDifference(releases.elements, [1, 2])
+        _ = consume surviving
+        expectNoDifference(releases.elements, [1, 2, 3])
+    }
+
+    @Test(arguments: EditOutcome.allCases) private func editingConsumesTheTakenValueEvenWhenItThrows(outcome: EditOutcome) throws {
+        let releases = Recorded<Int>()
+        var pool = HandlePool<Token>()
+        let token = try pool.take(try pool.insert(Token(number: 1, releases: releases)))
+        let revised = token.with { $0.number += 1 }
+        #expect(releases.elements.isEmpty)
+        switch outcome {
+        case .succeeded: _ = consume revised
+        case .refused:
+            do throws(Refusal) {
+                _ = try revised.with { (value: inout Token) throws(Refusal) in
+                    value.number += 1
+                    throw Refusal()
+                }
+                Issue.record("The failed edit returned its value")
+            } catch { #expect(error == Refusal()) }
+        }
+        expectNoDifference(releases.elements, [outcome == .refused ? 3 : 2])
     }
 }

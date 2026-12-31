@@ -15,6 +15,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/effect.hxx"
 #include "graphics/scheduling/ordering.hxx"
@@ -128,8 +129,7 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
 
 // --- [LAYERS]
 
-auto drawable(const effect_population_layer& layer, std::uint32_t width, std::uint32_t height, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
-    const auto pixel = 1.0F / static_cast<float>(std::min(width, height));
+auto drawable(const effect_population_layer& layer, float pixel, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
     const auto& sprite = layer.sprite;
     const auto crowd = sprite.crowding > 0.0F && sprite.style.inverted == 0U ? 2.0F * sprite.crowding / (pixel * pixel) : std::numeric_limits<float>::infinity();
     const auto ends = graphics::shading::largest_elements(layer.population.elements);
@@ -159,7 +159,7 @@ auto planned(const effect_population_layer_scene& scene, const scheduling_reques
             {.role = effect_population_layer_role_cluster_stream, .offset = offsetof(effect_population_layer, population.clusters.stream)}});
     asked.sprite.crowding = canvas.follows(offsetof(effect_population_layer, population.elements.density)) ? 0.0F : sprite.crowding;
     return every(canvas.fits(sprite.colors + 1UZ), within("layer.sprite.program.count", sprite.program.count, 0.0, scene.outline == nullptr ? 0.0 : double{field_limit_instructions}))
-        .and_then([&] { return drawable(asked, canvas.whole.x, canvas.whole.y, controls); })
+        .and_then([&] { return drawable(asked, pixel_share(canvas.extent()), controls); })
         .transform([&] {
             return canvas.drawn(effect_backing_clear,
                 "effect_population_layer",
@@ -190,11 +190,10 @@ auto planned(const effect_population_relaxation& relaxation, const scheduling_re
 
 SCHEDULING_PLAN(effect_population, effect_population, population)
 
-extern "C" auto effect_population_layer_fits(const effect_population_layer* layer, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
-    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] {
-        return drawable(*layer, width, height, {.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"});
-    }),
-        data::outcomes::borrowed(refusal));
+extern "C" auto effect_population_layer_fits(const effect_population_layer* layer, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {
+    return scheduling::answered(extent, texel, refusal, [&] {
+        return drawable(*layer, pixel_share(extent, texel), {.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"});
+    });
 }
 
 extern "C" auto effect_population_layer_reach(const effect_population_layer* layer, std::uint32_t width, std::uint32_t height) noexcept -> float {

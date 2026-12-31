@@ -1,5 +1,6 @@
 #pragma once
 
+// IWYU pragma: begin_exports
 #include <algorithm>
 #include <compare>
 #include <cstddef>
@@ -13,16 +14,21 @@
 #include <vector>
 
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/relief/domain.h"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/bake.h"
+#include "graphics/materials/texel.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/textures.h"
 #include "region.h"
+// IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin
 

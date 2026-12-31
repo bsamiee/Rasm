@@ -95,13 +95,13 @@ public enum ColorDeficiency: Hashable, Codable, Sendable {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension PerceptualColor {
     public func isConfusable(with other: Self, under deficiencies: [ColorDeficiency] = ColorDeficiency.dichromacies, minimumDistance: Double = PerceptualColor.jnd) -> Bool {
         deficiencies.contains { deficiency in deficiency.simulate(self).deltaE(to: deficiency.simulate(other)) < minimumDistance }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func severityMatrices(_ elements: [Double]) -> [simd_double3x3] {
     [matrix_identity_double3x3] + elements.chunks(ofCount: 9).map { rows in simd_double3x3(rows: rows.chunks(ofCount: 3).map { row in SIMD3(row) }) }

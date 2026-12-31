@@ -1,0 +1,195 @@
+internal import Concurrency
+internal import Dispatch
+internal import Encoding
+internal import IOKit
+internal import MacOSSPI
+internal import Synchronization
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+extension MultitouchDevice {
+    final class Delivery: Sendable {
+        fileprivate let id: UInt64
+        fileprivate let callbacks = DispatchGroup()
+        private let intake: Mutex<(makeReceiver: @Sendable () -> @Sendable (Frame?) -> Void, receipts: SerialQueue<@Sendable () -> Void>)?>
+
+        fileprivate init(id: UInt64, makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void) {
+            self.id = id
+            intake = Mutex((makeReceiver, SerialQueue(suspended: true)))
+        }
+
+        func receive(_ copy: (UInt64) -> Frame?) {
+            callbacks.enter()
+            defer { callbacks.leave() }
+            let receiver = intake.withLock { $0?.makeReceiver }?()
+            intake.withLock { $0?.receipts.append { [frame = copy(id)] in receiver?(frame) } }
+            drain(owning: false)
+        }
+
+        fileprivate func drain(owning: Bool) {
+            sequence(state: owning) { [self] owns in intake.withLock { $0?.receipts.next(&owns) } }.forEach { receipt in receipt() }
+        }
+
+        fileprivate func close() {
+            let withdrawn = intake.withLock { $0.take() }
+            extendLifetime(withdrawn)
+        }
+    }
+
+    struct Stream: Sendable {
+        enum Step: CaseIterable {
+            case stop
+            case unregister
+        }
+
+        let delivery: Delivery
+        let senderID: UInt64?
+        let start: @Sendable () -> Int32
+        let perform: @Sendable (Step) -> Bool
+        var queue = DispatchQueue.global()
+        fileprivate var remaining = Step.allCases[...]
+
+        fileprivate func closed() -> Self? {
+            var stream = self
+            stream.remaining = remaining.drop(while: perform)
+            return stream.remaining.isEmpty ? nil : stream
+        }
+
+        fileprivate func retire() {
+            delivery.close()
+            MultitouchDevice.claims.withLock { $0[delivery.id] = .closing }
+            queue.async {
+                let unfinished = closed()
+                delivery.callbacks.notify(queue: queue) { MultitouchDevice.claims.withLock { $0[delivery.id] = unfinished.map(Claim.failed) } }
+            }
+        }
+    }
+
+    private enum Claim: Sendable {
+        case streaming
+        case closing
+        case failed(Stream)
+    }
+
+    public final class Subscription: Sendable {
+        package let senderID: UInt64?
+        private let stream: Mutex<Stream?>
+
+        fileprivate init(_ stream: Stream) {
+            senderID = stream.senderID
+            self.stream = Mutex(stream)
+        }
+
+        deinit { cancel() }
+
+        fileprivate var isActive: Bool { stream.withLock { $0 != nil } }
+
+        public func cancel() { stream.withLock { $0.take() }?.retire() }
+    }
+
+    private static let claims = Mutex<[UInt64: Claim]>([:])
+    private static let subscribers = CallbackRegistry<(device: MTDevice, delivery: Delivery)>()
+    private static let callback: @convention(c) (MTDevice, UnsafePointer<mt_touch>?, Int32, Double, UInt64, UnsafeMutableRawPointer?) -> Int32 = { device, touches, count, timestamp, number, context in
+        let entry = unsafe subscribers[context]
+        entry?.delivery.receive { id in unsafe entry?.device === device ? Frame(of: id, touches: touches, count: count, timestamp: timestamp, number: number) : nil }
+        return 0
+    }
+
+    // --- [SUBSCRIPTIONS]
+
+    public func subscribe(onGap: @escaping @Sendable () -> Void = {}, _ deliver: @escaping @Sendable (Frame) -> Void) throws(TrackpadError) -> Subscription {
+        let receive: @Sendable (Frame?) -> Void = { frame in
+            switch frame {
+            case let frame?: deliver(frame)
+            case nil: onGap()
+            }
+        }
+        return try subscribe(makeReceiver: { receive })
+    }
+
+    package func subscribe(makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void) throws(TrackpadError) -> Subscription {
+        try subscribe(makeReceiver: makeReceiver) { delivery throws(TrackpadError) in
+            try TrackpadError.require(MTDevice.canStream(), .unavailable)
+            let (device, senderID) = try opened()
+            try TrackpadError.require(!device.isRunning, .alreadyStreaming)
+            let registration = Self.subscribers.register((device, delivery))
+            try TrackpadError.require(unsafe device.register(Self.callback, context: registration.context), .registrationFailed)
+            return Stream(delivery: delivery, senderID: senderID, start: { device.start(mode: 0) }, perform: { step in
+                defer { extendLifetime(registration) }
+                switch step {
+                case .stop:
+                    let status = device.stop()
+                    return status == KERN_SUCCESS || status == kIOReturnNotOpen && !device.isRunning
+                case .unregister: return unsafe device.unregister(Self.callback)
+                }
+            })
+        }
+    }
+
+    func subscribe(
+        makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void, opening: (Delivery) throws(TrackpadError) -> Stream
+    ) throws(TrackpadError) -> Subscription {
+        try claim()
+        let delivery = Delivery(id: id, makeReceiver: makeReceiver)
+        switch Result(catching: { () throws(TrackpadError) in try opening(delivery) }) {
+        case .failure(let refusal):
+            delivery.close()
+            delivery.callbacks.wait()
+            Self.claims.withLock { $0[id] = nil }
+            throw refusal
+        case .success(let stream):
+            let subscription = Subscription(stream)
+            switch stream.start() {
+            case KERN_SUCCESS:
+                delivery.drain(owning: true)
+                return subscription
+            case let status:
+                subscription.cancel()
+                throw .startFailed(status)
+            }
+        }
+    }
+
+    private func claim() throws(TrackpadError) {
+        let unfinished = try Self.claims.withLock { claims throws(TrackpadError) -> Stream? in
+            switch claims[id] {
+            case .streaming?: throw .alreadyStreaming
+            case .closing?: throw .closePending
+            case .failed(let stream)?:
+                claims[id] = .closing
+                return stream
+            case nil:
+                claims[id] = .streaming
+                return nil
+            }
+        }?.closed()
+        Self.claims.withLock { $0[id] = unfinished.map(Claim.failed) ?? .streaming }
+        try TrackpadError.require(unfinished == nil, .closePending)
+    }
+
+    // --- [PREVIEWS]
+
+    public func frames(bufferingPolicy: AsyncStream<Frame>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(TrackpadError) -> some AsyncSequence<Frame, Never> & Sendable {
+        try Self.frames(bufferingPolicy: bufferingPolicy, from: { deliver throws(TrackpadError) in try subscribe(deliver) })
+    }
+
+    static func frames(
+        bufferingPolicy: AsyncStream<Frame>.Continuation.BufferingPolicy, from subscribe: (@escaping @Sendable (Frame) -> Void) throws(TrackpadError) -> Subscription
+    ) throws(TrackpadError) -> some AsyncSequence<Frame, Never> & Sendable {
+        let (stream, continuation) = AsyncStream.makeStream(of: Frame.self, bufferingPolicy: bufferingPolicy)
+        let subscription = try subscribe { frame in continuation.yield(frame) }
+        continuation.onTermination = { [weak subscription] _ in subscription?.cancel() }
+        return stream.prefix { _ in subscription.isActive && !Task.isCancelled }.singleReader()
+    }
+}
+
+extension MultitouchDevice.Frame {
+    init?(of deviceID: UInt64, touches: UnsafePointer<mt_touch>?, count: Int32, timestamp: Double, number: UInt64) {
+        switch (timestamp, count, unsafe touches) {
+        case (0..<Double(Int64.max), 0, _), (0..<Double(Int64.max), 1..., .some):
+            let contacts = unsafe UnsafeBufferPointer(start: touches, count: Int(count)).map(MultitouchContact.init)
+            self.init(deviceID: deviceID, contacts: contacts, timestamp: .seconds(timestamp), number: number)
+        default: return nil
+        }
+    }
+}

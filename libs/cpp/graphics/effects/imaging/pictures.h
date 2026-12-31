@@ -84,8 +84,8 @@ static inline auto drawn(const effect_image record, const Site& at) -> float4 {
     const float4 margin(record.margin);
     const float2 whole = at.extent() + margin.xy + margin.zw;
     const float2 place = at.local() + margin.xy;
-    const bool matched = metal::all(at.image.size() == metal::rint(whole / at.pixel)) && metal::all(place >= 0.0F && place < whole);
-    const float4 color = matched ? at.image.read(uint2(place / at.pixel)) : at.image.sample(place / whole);
+    const bool matched = metal::all(at.image.size() == metal::rint(whole / at.pitch)) && metal::all(place >= 0.0F && place < whole);
+    const float4 color = matched ? at.image.read(uint2(place / at.pitch)) : at.image.sample(place / whole);
     return at.image.held() ? convert_display_encoding(color, record.encoding, at.encoding) : at.color;
 }
 
@@ -99,7 +99,7 @@ template <typename Layer, typename Element>
     };
     const float d = distance(site.position);
     const auto edge = [&]() __attribute__((always_inline)) {
-        const float2 rise = central_difference(distance, site.position, site.pixel) / (2.0F * site.pixel);
+        const float2 rise = central_difference(distance, site.position, site.pitch) / (2.0F * site.pitch);
         const float2 shift = d * rise / metal::max(metal::length_squared(rise), 1e-4F);
         return site.position - metal::clamp(shift, -metal::abs(d), metal::abs(d));
     };
@@ -107,17 +107,17 @@ template <typename Layer, typename Element>
         const float radius = 0.5F * metal::max(elements(edge()).width, 0.0F);
         const float inner = metal::min(record.reach, radius * (1.0F - record.alignment));
         const float outer = metal::min(record.reach, radius * (1.0F + record.alignment));
-        return outline_coverage(d - 0.5F * (outer - inner), inner + outer, site.pixel);
+        return outline_coverage(d - 0.5F * (outer - inner), inner + outer, site.pixel());
     };
-    const float amount = metal::abs(d) < record.reach + site.pixel ? covered() : 0.0F;
-    return amount > 0.0F ? site.shown(source_over(site.linear(site.color), amount * site.linear(site.colors[0]))) : site.color;
+    const float amount = metal::abs(d) < record.reach + site.pixel() ? covered() : 0.0F;
+    return amount > 0.0F ? site.shown(source_over(site.linear(site.color), amount * site.light(0U))) : site.color;
 }
 
 // --- [COLOR]
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_grade& record, const Site at, const Read elements) -> float4 {
-    return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel, uint2(at.texel())}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
+    return imaging_color_run(at.color, {at.texel(), at.extent() / at.pitch, uint2(at.texel())}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
 }
 
 static inline auto drawn(const imaging_gain_map record, const Site& at) -> float4 {
@@ -158,13 +158,13 @@ template <typename Layer, typename Read>
     const Site site = at;
     const float side = site.side();
     const imaging_kuwahara brush = record.scaled(side, mask.amount);
-    return filtered(at, brush.radius > 0.0F, [&](const float4, const auto around) __attribute__((always_inline)) { return kuwahara(brush, site.pixel, around); });
+    return filtered(at, brush.radius > 0.0F, [&](const float4, const auto around) __attribute__((always_inline)) { return kuwahara(brush, site.pixel(), around); });
 }
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread imaging_edge_matte& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const auto read = [&](const float2 texel) { return site.linear(at.clamped(metal::fma(texel, float2(site.pixel), site.bounds.xy))); };
+    const auto read = [&](const float2 texel) { return site.linear(at.clamped(metal::fma(texel, site.pitch, site.bounds.xy))); };
     return site.shown(edge_matted(read, site.texel(), record));
 }
 
@@ -184,7 +184,7 @@ template <typename Layer>
     const auto color = [&](const float2 point) __attribute__((always_inline)) { return at.clamped(point); };
     const auto signal = [&](const float2 point) { return edge_signal(color(point), settings); };
     const auto kept = [&](const float2 point) { return site.image.sample(with<&Site::position>(site, point).uv()).r; };
-    return antialiased(signal, color, kept, site.position, site.pixel, settings);
+    return antialiased(signal, color, kept, site.position, site.pixel(), settings);
 }
 
 // --- [BLURS]
@@ -222,13 +222,13 @@ static inline auto drawn(const thread imaging_hatching& record, const Site& at) 
     const float2 point = at.local();
     const float4 light = at.linear(at.color);
     const auto relief = [&](const float2 place) { return at.image.sample(with<&Site::position>(at, place).uv()); };
-    const float2 shift = at.image.held() ? relief_shift(at.position, record, relief) / at.pixel : float2(0.0F);
+    const float2 shift = at.image.held() ? relief_shift(at.position, record, relief) / at.pitch : float2(0.0F);
     const float ink = hatched(
         record,
         [&](const uint index) { return imaging_hatch_layer(at.items<imaging_hatch_layer>()[index]); },
         [&](const uint index, const imaging_hatch_layer layer) {
-            const Dual<2> stray = row_stray(layer, point, at.pixel, branch(record.seed, 3U * uint(imaging_hatch_most_layers) + index));
-            Hatched_rows<> found = straight_hatching(record, layer, point, at.pixel, shift, stray.value);
+            const Dual<2> stray = row_stray(layer, point, at.pitch, branch(record.seed, 3U * uint(imaging_hatch_most_layers) + index));
+            Hatched_rows<> found = straight_hatching(record, layer, point, at.pitch, shift, stray.value);
             found.rows.place = wandered(found.rows.place, stray);
             return found;
         },
@@ -242,7 +242,8 @@ static inline auto drawn(const thread imaging_hatching& record, const Site& at) 
 template <uint Most, typename Layer, typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_area(
     const Layer_site<Layer> at, const float2 center, const float2 extent, const State start, const Step step, const metal::float2x2 axes = rotation(0.0F)) -> State {
-    const uint2 taps = uint2(metal::clamp(metal::ceil(0.5F * extent / at.site.pixel), 1.0F, float(Most)));
+    const float2 texels(metal::length(axes[0] * extent.x / at.site.pitch), metal::length(axes[1] * extent.y / at.site.pitch));
+    const uint2 taps = uint2(metal::clamp(metal::ceil(0.5F * texels), 1.0F, float(Most)));
     const float weight = 1.0F / float(taps.x * taps.y);
     return fold(Steps<Most * Most>(taps.x * taps.y), start, [&](const uint index, const State held) {
         const float2 share = (float2(index % taps.x, index / taps.x) + 0.5F) / float2(taps) - 0.5F;
@@ -259,7 +260,7 @@ template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread imaging_mosaic& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const Mosaic_cell cell = Mosaic_cell::of(site, record.size, record.proportion);
-    const float2 size = cell.pitch / site.pixel;
+    const float2 size = cell.pitch / site.pitch;
     const float2 edge = (0.5F - metal::abs(cell.local)) * size;
     const float2 inward = -metal::copysign(float2(1.0F), cell.local);
     const auto tiled = [&] {
@@ -269,7 +270,7 @@ template <typename Layer>
         const float4 grout = site.ink(0U);
         const imaging_mosaic_setting setting = with<&imaging_mosaic_setting::grout, &imaging_mosaic_setting::covering>(record.setting, packed_float3(grout.rgb), grout.a);
         const float4 mean = unpremultiply(area_mean<6U>(at, cell.center, cell.pitch));
-        return site.shown(associated(float4(Set_piece::of(piece, setting, float4(mean.rgb, setting.metal), site.side() / site.pixel, site.centered() / site.side()).light(), site.color.a)));
+        return site.shown(associated(float4(Set_piece::of(piece, setting, float4(mean.rgb, setting.metal), site.side() / site.pixel(), site.centered() / site.side()).light(), site.color.a)));
     };
     return site.color.a > 0.0F ? tiled() : site.color;
 }
@@ -292,11 +293,11 @@ template <typename Layer>
         const float tone = metal::saturate(luminance(mean));
         const float share = dark ? 1.0F - tone : tone;
         const auto letter = [&] {
-            const device uint* const text = site.items<uint>();
+            const auto text = site.items<uint>();
             const uint characters = record.count / metal::max(record.weights, 1U);
             const uint first = text[cell.index % record.letters];
-            const device uint* const inks = text + record.letters;
-            const device uint* const levels = inks + record.count;
+            const auto inks = site.items<uint>(record.letters);
+            const auto levels = site.items<uint>(record.letters + record.count);
             const float wanted = metal::mix(metal::mix(float(levels[0]), float(levels[record.count - 1U]), share), float(levels[metal::min(uint(share * count), record.count - 1U)]), record.evenness);
             const auto closest = [&] {
                 return fold(Steps<shading_grid_longest_side>(record.weights), first, [&](const uint weight, const uint best) {
@@ -332,7 +333,7 @@ template <typename Layer>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_display& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const device imaging_display* const machine = site.items<imaging_display>();
+    const device imaging_display* const machine = site.items<imaging_display>().first;
     const imaging_display_face face = machine->screen.face;
     const imaging_display_backlight backlight = machine->cells.backlight;
     const float2 size = face.size;
@@ -382,7 +383,7 @@ template <typename Layer>
         return float4(graphics::imaging::cell_light(machine, record.view, sight, shown, mask, read, zones), 1.0F);
     };
     const auto light = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) { return scanned ? beamed(sight, shown) : held(sight, shown); };
-    return site.shown(graphics::imaging::seen(machine, record.view, site.texel(), site.extent() / site.pixel, light, glow, [](const float2) { return float3(1.0F); }));
+    return site.shown(graphics::imaging::seen(machine, record.view, site.texel(), site.extent() / site.pitch, light, glow, [](const float2) { return float3(1.0F); }));
 }
 
 // --- [FAULTS]
@@ -392,9 +393,9 @@ template <typename Layer, typename Element>
     const Site site = at;
     const shading_color_encoding codes{site.encoding.primaries, shading_color_transfer_srgb};
     const imaging_glitch_settings glitch = with<&imaging_glitch_settings::light>(record, imaging_light_weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))});
-    const float2 extent = site.extent() / site.pixel;
-    const float2 point = site.centered() / site.pixel;
-    const auto read = elements.scatter(__builtin_offsetof(imaging_glitch_settings, blocks), site.middle(), site.pixel * glitch.scale(extent));
+    const float2 extent = site.extent() / site.pitch;
+    const float2 point = site.centered() / site.pitch;
+    const auto read = elements.scatter(__builtin_offsetof(imaging_glitch_settings, blocks), site.middle(), site.pitch * glitch.scale(extent));
     const bool numbered = site.image.numbers();
     const auto field = numbered ? graphics::shading::Motion_reader::over(site.image.texture, glitch.motion, extent, site.image.size())
                                 : graphics::shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
@@ -404,7 +405,7 @@ template <typename Layer, typename Element>
     };
     const auto tap = [&](const float2 place) {
         const float3 wrapped = wrapped_point(glitch.wrap, glitch.wrap, place, extent, 0.5F * extent);
-        return convert_display_encoding(at.clamped(site.bounds.xy + site.pixel * wrapped.xy) * wrapped.z, site.encoding, codes);
+        return convert_display_encoding(at.clamped(site.bounds.xy + site.pitch * wrapped.xy) * wrapped.z, site.encoding, codes);
     };
     return convert_display_encoding(glitch.shown(point, extent, glitch.place(point, extent, read, drag), tap), codes, site.encoding);
 }

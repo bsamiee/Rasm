@@ -22,12 +22,8 @@ extension imaging_spans {
         _ reading: [imaging_sort_role: (any MTLTexture)?], writing: [imaging_sort_role: (any MTLTexture)?], along field: shading_motion_field? = nil, hold: Float = 0, interval: Float = 0,
         from origin: shading_kernel_origin = .init(), stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
-        Pass.Plan(reading: reading.resources, writing: writing.resources, stream: stream, library: .imaging) { request, storage, size, refusal in
-            withUnsafePointer(to: field ?? shading_motion_field()) { path in
-                unsafe withUnsafePointer(to: imaging_sort(spans: self, motion: field == nil ? nil : path, hold: hold, interval: interval, origin: origin)) { sort in
-                    unsafe imaging_sort_plan(sort, request, storage, size, refusal)
-                }
-            }
+        unsafe Pass.Plan(imaging_sort_plan, sampling: reading, writing: writing, stream: stream) { arena in
+            unsafe imaging_sort(spans: self, motion: arena.stored(field), hold: hold, interval: interval, origin: origin)
         }
     }
 }

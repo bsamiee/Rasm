@@ -106,7 +106,7 @@ internal import UniformTypeIdentifiers
             theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
             switch document.metrics {
             case let metrics?: theme.apply(metrics)
-            case nil: break
+            case nil: ()
             }
             return theme
         }
@@ -151,7 +151,7 @@ internal import UniformTypeIdentifiers
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let version = try fields.decode(Int.self, forKey: .schemaVersion)
         switch version {
-        case Self.currentVersion: break
+        case Self.currentVersion: ()
         default:
             throw DecodingError.dataCorrupted(
                 .init(
@@ -165,7 +165,7 @@ internal import UniformTypeIdentifiers
         let linearTokens = try fields.decodeIfPresent([Appearance: [String: SIMD4<Float>]].self, forKey: .tokens) ?? [:]
         switch Self.invalidField(name: name, colors: chain(linearColors.values.lazy.flatMap(\.values), linearTokens.values.lazy.flatMap(\.values))) {
         case let invalid?: throw DecodingError.dataCorruptedError(forKey: invalid.key, in: fields, debugDescription: invalid.description)
-        case nil: break
+        case nil: ()
         }
         self = Self(
             name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: linearColors.mapValues { layer in layer.mapValues(Self.color) },
@@ -179,7 +179,7 @@ internal import UniformTypeIdentifiers
         let linearTokens = tokens.mapValues { layer in layer.mapValues { $0.linearRGBA(.sRGB) } }
         switch Self.invalidField(name: name, colors: chain(linearColors.values.lazy.flatMap(\.values), linearTokens.values.lazy.flatMap(\.values))) {
         case let invalid?: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath + [invalid.key], debugDescription: invalid.description))
-        case nil: break
+        case nil: ()
         }
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(Self.currentVersion, forKey: .schemaVersion)
@@ -204,26 +204,52 @@ internal import UniformTypeIdentifiers
 
     // --- [FILES]
 
+    private enum Contents: Decodable {
+        case document(ThemeDocument)
+        case tokens(DesignTokens)
+
+        init(from decoder: any Decoder) throws(any Error) {
+            let hasVersion = try decoder.container(keyedBy: CodingKeys.self).contains(.schemaVersion)
+            self = try hasVersion ? .document(ThemeDocument(from: decoder)) : .tokens(DesignTokens(from: decoder))
+        }
+    }
+
     public init(contentsOf file: URL, identifier: String = DesignTokens.identifier) throws(InterfaceError) {
-        let data = try Self.data(at: file)
-        switch try InterfaceError.decoded(JSONValue.self, from: data, at: file)[CodingKeys.schemaVersion.rawValue] {
-        case .some: self = try Self(data, from: file)
-        case nil:
-            let tokens = try InterfaceError.decoded(DesignTokens.self, from: data, at: file)
-            let name = file.lastPathComponent.split(separator: ".").first.map { name in String(name) }
-            self = try InterfaceError.catching(Self(tokens, name: name ?? file.lastPathComponent, identifier: identifier)) { failure in .decoding(file, failure) }
+        switch try InterfaceError.decoded(Contents.self, from: try Self.data(at: file), at: file) {
+        case .document(let document): self = document
+        case .tokens(let tokens):
+            let formats = [UTType.json.preferredFilenameExtension, DesignTokens.contentType.preferredFilenameExtension, "tokens"].compacted().uniqued()
+            let name = formats.reduce(file) { file, format in file.pathExtension == format ? file.deletingPathExtension() : file }.lastPathComponent
+            self = try InterfaceError.catching(Self(tokens, name: name, identifier: identifier)) { failure in .decoding(file, failure) }
         }
     }
 
     init(_ data: Data, from file: URL) throws(InterfaceError) { self = try InterfaceError.decoded(Self.self, from: data, at: file) }
 
     static func data(at file: URL) throws(InterfaceError) -> Data {
-        let status = try InterfaceError.filing(file) { try file.filePath.stat() }
-        return switch (status.type, status.size) {
-        case (.regular, ...Int64(maximumDocumentBytes)): try InterfaceError.filing(file) { try Data(contentsOf: file) }
-        case (.regular, let bytes): throw .oversizedFile(file, bytes: bytes)
-        default: throw .notRegularFile(file)
+        let (status, data) = try InterfaceError.filing(file) {
+            let path = try file.localPath
+            let owner = OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: [.nonBlocking, .closeOnExec]))
+            defer { extendLifetime(owner) }
+            let status = try owner.descriptor.stat()
+            return (status, status.type == .regular ? try contents(of: owner.descriptor) : Data())
         }
+        return switch (status.type, data.count) {
+        case (.regular, ...maximumDocumentBytes): data
+        case (.regular, let bytes): throw .oversizedFile(file, bytes: max(status.size, Int64(bytes)))
+        case (_, _): throw .notRegularFile(file)
+        }
+    }
+
+    private static func contents(of descriptor: FileDescriptor) throws(Errno) -> Data {
+        var data = Data()
+        while let chunk = try chunk(of: descriptor, after: data) { data.append(chunk) }
+        return data
+    }
+
+    private static func chunk(of descriptor: FileDescriptor, after read: Data) throws(Errno) -> Data? {
+        let chunk = try descriptor.readData(fromAbsoluteOffset: Int64(read.count), length: max(0, maximumDocumentBytes + 1 - read.count))
+        return chunk.isEmpty ? nil : chunk
     }
 
     // --- [RESOLUTION]
@@ -233,11 +259,11 @@ internal import UniformTypeIdentifiers
         return try resolve(lookingUp: lookup, memo: &memo).get()
     }
 
-    package func resolve(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, InterfaceError>]) -> Result<Resolved, InterfaceError> {
-        switch memo[id] {
-        case let resolved?: return resolved
-        case nil: break
-        }
+    func resolve(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, InterfaceError>]) -> Result<Resolved, InterfaceError> {
+        memo[id] ?? resolveAncestors(lookingUp: lookup, memo: &memo)
+    }
+
+    private func resolveAncestors(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, InterfaceError>]) -> Result<Resolved, InterfaceError> {
         let ancestors = withoutActuallyEscaping(lookup) { lookup in
             let known = memo
             return Array(
@@ -255,11 +281,9 @@ internal import UniformTypeIdentifiers
             case let parent?: memo[parent]?.map(Optional.some) ?? .failure(.missingParent(document: root.id, parent: parent))
             }
         let inherited = ancestors.reversed().reduce(base) { resolved, document in
-            resolved.flatMap { parent in
-                let result = document.resolving(over: parent)
-                memo[document.id] = result
-                return result.map(Optional.some)
-            }
+            let result = resolved.flatMap { parent in document.resolving(over: parent) }
+            memo[document.id] = result
+            return result.map(Optional.some)
         }
         let result = inherited.flatMap { resolving(over: $0) }
         memo[id] = result

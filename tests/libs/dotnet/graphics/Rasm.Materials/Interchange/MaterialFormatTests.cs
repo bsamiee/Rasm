@@ -6,6 +6,7 @@ using System.Xml.Linq;
 using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Testing;
@@ -46,6 +47,30 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         }
 
         return folder;
+    }
+
+    private static MaterialMaps Pair(Seq<MaterialProperty> properties, Func<int, material_texel> texel)
+        => MaterialMaps.Of(PixelExtent.Validated(2, 1).ThrowIfFail(), new(0, 0, 2, 1), properties, texel).ThrowIfFail();
+
+    private static TextureFile Laid(string suffix, params ReadOnlySpan<TextureLane> lanes) => new(suffix, toSeq(lanes.ToArray())) { Depth = OutputDepth.UInt16 };
+
+    private async Task<Seq<TextureMatch>> MatchedAsync(TextureSet set, MaterialMaps maps) {
+        Seq<string> files = await set.Write(maps, await fixtures.PathAsync("oak")).RunAsync(TestContext.Current.CancellationToken);
+        return await TextureSet.Match(files).RunAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static async Task<material_texel[]> ReadBothWaysAsync(Seq<TextureMatch> matches) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        MaterialMaps[] orders = [Assert.Single(await new TextureSet().Read(matches).RunAsync(token)).Maps, Assert.Single(await new TextureSet().Read(matches.Rev()).RunAsync(token)).Maps];
+        return [.. orders.SelectMany(static maps => new[] { Sampled(maps, 0), Sampled(maps, 1) })];
+    }
+
+    private async Task<TextureMatch> TaggedAsync(string name, string layout) {
+        string path = await fixtures.PathAsync($"{name}.png");
+        await using (FileStream stream = File.Create(path))
+            await new PictureFile.Raster(Row(new Vector4(0.5f, 0.5f, 0.5f, 0.25f)), ImageFormat.Png, OutputDepth.UInt8) { Alpha = true }
+                .Write(FileMetadata.Empty with { Fields = Map(("material:texture", layout)) }, stream).RunAsync(TestContext.Current.CancellationToken);
+        return Assert.Single(await TextureSet.Match([path]).RunAsync(TestContext.Current.CancellationToken));
     }
 
     private static float Turn(int at) => float.Tau * at / s_size.Width;
@@ -143,6 +168,122 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         }
     }
 
+    // --- [LANES]
+
+    [Fact]
+    public async Task ADirectRedAndASharedRedEachReachTheirOwnSurface() {
+        MaterialMaps maps = Pair([MaterialProperty.Base, MaterialProperty.Conductor], static x => material_texel.Unformed
+            .With(MaterialProperty.Base, [0.2f + 0.1f * x, 0.4f + 0.1f * x, 0.6f + 0.1f * x, 1f]).With(MaterialProperty.Conductor, [0.8f - 0.2f * x, 0.4f + 0.1f * x, 0.6f + 0.1f * x, 1f]));
+        TextureSet split = new("split", [
+            Laid("own", new TextureLane(MaterialProperty.Base)), Laid("red", new TextureLane(MaterialProperty.Color)),
+            Laid("cool", new TextureLane(MaterialProperty.Color, 1), new TextureLane(MaterialProperty.Color, 2)),
+        ]);
+
+        Assert.All(await ReadBothWaysAsync(await MatchedAsync(split, maps)), static (texel, at) => {
+            float step = 0.1f * (at % 2);
+            Expect.Close(new(0.2f + step, 0.4f + step, 0.6f + step, 1f), texel.Values(MaterialProperty.Base), 2e-3f);
+            Expect.Close(new(0.8f - 2f * step, 0.4f + step, 0.6f + step, 1f), texel.Values(MaterialProperty.Conductor), 2e-3f);
+        });
+    }
+
+    [Fact]
+    public async Task AColorPictureOfFewLanesRepeatsItsLastWithoutClaimingIt() {
+        MaterialMaps maps = Pair([MaterialProperty.Base, MaterialProperty.Coat], static x => material_texel.Unformed
+            .With(MaterialProperty.Base, [0.2f + 0.1f * x, 0.4f + 0.2f * x, 0.6f + 0.1f * x, 1f]).With(MaterialProperty.Coat, [0.3f + 0.4f * x, 1f, 1f, 0.5f]));
+        foreach (OutputDepth depth in new[] { OutputDepth.UInt8, OutputDepth.UInt16 }) {
+            Seq<TextureMatch> matches = await MatchedAsync(new TextureSet("few", [
+                Laid("one", new TextureLane(MaterialProperty.Coat)) with { Color = true, Depth = depth },
+                Laid("two", new TextureLane(MaterialProperty.Base), new TextureLane(MaterialProperty.Base, 1)) with { Color = true, Depth = depth },
+                Laid("blue", new TextureLane(MaterialProperty.Base, 2)),
+            ]), maps);
+            Vector4[] shown = await Task.WhenAll(new[] { "one", "two" }.Select(async suffix =>
+                (await Assert.Single(matches, match => match.Format.Exists(file => string.Equals(file.Suffix, suffix, StringComparison.Ordinal))).Opened
+                    .RunAsync(TestContext.Current.CancellationToken)).Values[0]));
+
+            Assert.Equal([1, 1, 2], matches.Map(static match => match.Lanes.Count).Order());
+            Expect.Close([0.3f, 0.3f, 0.3f, 0.2f, 0.4f, 0.4f], [shown[0].X, shown[0].Y, shown[0].Z, shown[1].X, shown[1].Y, shown[1].Z], 5e-3f);
+            Assert.All(await ReadBothWaysAsync(matches), static (texel, at) => {
+                int x = at % 2;
+                Expect.Close(new(0.2f + 0.1f * x, 0.4f + 0.2f * x, 0.6f + 0.1f * x, 1f), texel.Values(MaterialProperty.Base), 5e-3f);
+                Expect.Close(new(0.3f + 0.4f * x, 1f, 1f, 0.5f), texel.Values(MaterialProperty.Coat), 5e-3f);
+            });
+        }
+    }
+
+    [Fact]
+    public void ASetWithoutRoomForItsLanesDepthOrNamesIsRefused() {
+        TextureLane lane = new(MaterialProperty.Height);
+
+        _ = Expect.FailedReason(new TextureSet("none", [Laid("a")]).Validated, ImagingReason.Unsupported);
+        _ = Expect.FailedReason(new TextureSet("five", [Laid("a", lane, lane, lane, lane, lane)]).Validated, ImagingReason.Unsupported);
+        _ = Expect.FailedReason(new TextureSet("floats", [Laid("a", lane) with { Depth = OutputDepth.Float32 }]).Validated, ImagingReason.Unsupported);
+        _ = Expect.FailedReason(new TextureSet("twice", [Laid("a", lane), Laid("A", lane)]).Validated, ImagingReason.Repeated);
+    }
+
+    [Fact]
+    public async Task OneLaneOfAPropertyJoinsWhatTheConstantsAndTheNormalSayOfTheRest() {
+        Seq<MaterialProperty> stated = [MaterialProperty.Coat, MaterialProperty.Slope, MaterialProperty.Visibility, MaterialProperty.Coverage, MaterialProperty.GeometryOpacity];
+        MaterialMaps maps = Pair(stated, static x => material_texel.Unformed
+            .With(MaterialProperty.Coat, [0.2f, 0.3f + 0.2f * x, 0.6f, 0.4f]).With(MaterialProperty.Slope, [0.3f + 0.1f * x, 0.5f - 0.2f * x])
+            .With(MaterialProperty.Visibility, [0f]).With(MaterialProperty.Coverage, [0.375f]).With(MaterialProperty.GeometryOpacity, [0.25f]));
+        TextureSet parts = new("parts", [
+            Laid("green", new TextureLane(MaterialProperty.Coat, 1)), Laid("shade", new TextureLane(MaterialProperty.Visibility)), Laid("lean", new TextureLane(MaterialProperty.Slope)),
+            Laid("normal", new TextureLane(MaterialProperty.GeometryNormal), new TextureLane(MaterialProperty.GeometryNormal, 1, Inverted: true),
+                new TextureLane(MaterialProperty.GeometryNormal, 2)),
+        ]);
+
+        Assert.All(await ReadBothWaysAsync(await MatchedAsync(parts, maps)), static (texel, at) => {
+            int x = at % 2;
+            Expect.Close(new(0.2f, 0.3f + 0.2f * x, 0.6f, 0.4f), texel.Values(MaterialProperty.Coat), 1e-3f);
+            Expect.Close([0.3f + 0.1f * x, 0.5f - 0.2f * x, 0f, 0.375f, 0.25f], [texel.slope.X, texel.slope.Y, texel.visibility, texel.coverage, texel.surface.opacity], 1e-3f);
+        });
+    }
+
+    [Fact]
+    public async Task TheFinerOfTwoHeightsIsReadInItsOwnRange() {
+        MaterialMaps maps = Pair([MaterialProperty.Base, MaterialProperty.Height], static x => material_texel.Unformed
+            .With(MaterialProperty.Base, [0.5f, 0.25f + 0.5f * x, 0.5f, 1f]).With(MaterialProperty.Height, [0.0123f + 0.0122f * x]));
+        TextureSet twice = new("twice", [
+            Laid("mixed", new TextureLane(MaterialProperty.Base, 1), new TextureLane(MaterialProperty.Height) { Range = new LevelRange(-1f, 1f) }) with { Depth = OutputDepth.UInt8 },
+            Laid("fine", new TextureLane(MaterialProperty.Height)),
+        ]);
+
+        Assert.All(await ReadBothWaysAsync(await MatchedAsync(twice, maps)), static (texel, at) => {
+            Assert.Equal(0.0123f + 0.0122f * (at % 2), texel.height, 1e-6f);
+            Assert.Equal(0.25f + 0.5f * (at % 2), texel.surface.@base[1], 5e-3f);
+        });
+    }
+
+    [Fact]
+    public async Task ALayoutStatesItsLanesAndABrokenOneLeavesThemToTheName() {
+        TextureMatch broken = await TaggedAsync("Wall_BaseColor", "{ broken");
+        TextureMatch declared = await TaggedAsync("Wall_BaseColor", JsonSerializer.Serialize(Laid("gloss", new TextureLane(MaterialProperty.SpecularRoughness)), FormatListing.Json));
+        MaterialMaps metal = Pair([MaterialProperty.Base, MaterialProperty.BaseMetalness], static x => material_texel.Unformed
+            .With(MaterialProperty.Base, [0.2f + 0.1f * x, 0.4f, 0.6f, 1f]).With(MaterialProperty.BaseMetalness, [0.25f + 0.5f * x]));
+
+        Assert.Equal((false, true), (broken.IsStated, declared.IsStated));
+        Assert.Equal(Some("{ broken"), broken.Metadata.Fields.Find("material:texture"));
+        Expect.Close([0.25f, 1f, 0.5f], [(await ReadAsync(broken)).opacity, (await ReadAsync(declared)).opacity, (await ReadAsync(declared)).roughness], 5e-3f);
+        Assert.All(await ReadBothWaysAsync(await MatchedAsync(new TextureSet("packed", [
+            Laid("packed", [.. Enumerable.Range(0, 3).Select(static lane => new TextureLane(MaterialProperty.Base, lane)), new TextureLane(MaterialProperty.BaseMetalness)]) with { Color = true },
+        ]), metal)), static (texel, at) => Expect.Close([0.25f + 0.5f * (at % 2), 1f], [texel.surface.conductor[3], texel.surface.opacity], 1e-3f));
+
+        static async Task<shading_surface_properties> ReadAsync(TextureMatch match)
+            => Sampled(Assert.Single(await new TextureSet().Read([match]).RunAsync(TestContext.Current.CancellationToken)).Maps, 0).surface;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APictureOfOnePartOfACoatKeepsItWhereTheRestIsEven(bool even) {
+        MaterialMaps maps = Pair([MaterialProperty.Coat], x => material_texel.Unformed.With(MaterialProperty.Coat, [1f, even ? 1f : 0.5f + 0.5f * x, 1f, 0.25f + 0.5f * x]));
+        TextureFile tint = Laid("tint", [.. Enumerable.Range(0, 3).Select(static lane => new TextureLane(MaterialProperty.Coat, lane))]);
+        TextureFile weight = Laid("weight", new TextureLane(MaterialProperty.Coat, 3));
+
+        Assert.Equal([even ? Fidelity.Kept : Fidelity.Approximated, Fidelity.Approximated, Fidelity.Kept], Seq<Seq<TextureFile>>([weight], [tint], [tint, weight]).Map(files =>
+            Assert.Single(new TextureSet("coat", files).Fidelity(maps).ThrowIfFail(), static row => row.Property is MaterialProperty.Coat).Fidelity));
+    }
+
     // --- [MATERIALX]
 
     [Fact]
@@ -151,6 +292,92 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         XElement input = Assert.Single(new MaterialX().Document(maps, "film").ThrowIfFail().Graph.Descendants("input"), static input => (string?)input.Attribute("name") is "thin_film_thickness");
 
         Assert.Equal(("0.4", null), ((string?)input.Attribute("value"), (string?)input.Attribute("unit")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AColorPictureOfTwoLanesGivesItsOwnAndTheThirdComesFromElsewhere(bool tiled) {
+        MaterialMaps maps = Pair([MaterialProperty.Base], static x => material_texel.Unformed.With(MaterialProperty.Base, [0.2f + 0.1f * x, 0.4f + 0.2f * x, 0.6f - 0.3f * x, 1f]));
+        MaterialMaps placed = tiled ? maps with { Placement = new MapPlacement.Tile(UnitsNet.Length.FromMeters(1d)) } : maps;
+        MaterialX format = new() {
+            Textures = new TextureSet("pair", [
+                Laid("pair", new TextureLane(MaterialProperty.Base), new TextureLane(MaterialProperty.Base, 1)) with { Color = true }, Laid("blue", new TextureLane(MaterialProperty.Base, 2)),
+            ]),
+        };
+
+        XElement graph = Assert.IsType<XElement>(format.Document(placed, "pair").ThrowIfFail().Graph.Root);
+        MaterialMaps read = (await ReturnedAsync(format, placed, "pair.mtlx")).Maps;
+
+        Assert.Equal(["color3", "float"], graph.Elements(tiled ? "tiledimage" : "image").Select(static image => (string?)image.Attribute("type")));
+        Assert.Equal(["0", "1"], graph.Elements("extract").Elements("input").Where(static input => (string?)input.Attribute("name") is "index")
+            .Select(static input => (string?)input.Attribute("value")));
+        _ = Assert.Single(graph.Elements("combine3"));
+        Assert.All([0, 1], x => Expect.Close(new(0.2f + 0.1f * x, 0.4f + 0.2f * x, 0.6f - 0.3f * x, 1f), Sampled(read, x).Values(MaterialProperty.Base), 1e-3f));
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(0.5f)]
+    public async Task AnEvenShadeAndHeightReturnWithoutAPicture(float visibility) {
+        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Height, [-0.02f]).With(MaterialProperty.Visibility, [visibility])).ThrowIfFail();
+        XElement graph = Assert.IsType<XElement>(new MaterialX().Document(maps, "sunk").ThrowIfFail().Graph.Root);
+        string? named = (string?)Assert.Single(graph.Elements("output"), static output => (string?)output.Attribute("name") is "occlusion").Attribute("nodename");
+
+        _ = Assert.Single(graph.Elements("constant"), node => string.Equals((string?)node.Attribute("name"), named, StringComparison.Ordinal));
+        foreach ((MaterialFormat format, string file) in new (MaterialFormat, string)[] {
+            (new MaterialX(), "sunk.mtlx"), (new UsdMaterials(), "sunk.usda"), (new UsdMaterials { OpenPbr = false }, "plain.usda"),
+        }) {
+            string path = await fixtures.PathAsync(file);
+            Seq<string> written = await format.Write(maps, path).RunAsync(TestContext.Current.CancellationToken);
+            material_texel texel = Sampled((await OpenedAsync(format, path)).Maps, 0);
+
+            _ = Assert.Single(written);
+            Expect.Close([-0.02f, visibility], [texel.height, texel.visibility], 1e-6f);
+        }
+    }
+
+    [Fact]
+    public void AnUprightLitFaceStatesNeitherShadeNorHeight() {
+        XElement graph = Assert.IsType<XElement>(new MaterialX().Document(MaterialMaps.Of(MaterialValues.Empty).ThrowIfFail(), "plain").ThrowIfFail().Graph.Root);
+
+        Assert.Empty(graph.Elements("output"));
+        Assert.Empty(graph.Elements("displacement"));
+    }
+
+    [Fact]
+    public async Task AShadeThatVariesTakesOnePictureInEveryFormat() {
+        MaterialMaps maps = Pair([MaterialProperty.Visibility], static x => material_texel.Unformed.With(MaterialProperty.Visibility, [x]));
+        foreach ((MaterialFormat format, string file) in new (MaterialFormat, string)[] { (new MaterialX(), "worn.mtlx"), (new UsdMaterials(), "worn.usda") }) {
+            string path = await fixtures.PathAsync(file);
+            Seq<string> written = await format.Write(maps, path).RunAsync(TestContext.Current.CancellationToken);
+            MaterialMaps read = (await OpenedAsync(format, path)).Maps;
+
+            Assert.Equal(2, written.Count);
+            Expect.Close([0f, 1f], [Sampled(read, 0).visibility, Sampled(read, 1).visibility], 1e-6f);
+        }
+    }
+
+    [Theory]
+    [InlineData("", 1, 0.5f)]
+    [InlineData("""<input name="occlusion" type="float" value="0.25" />""", 1, 0.25f)]
+    [InlineData("", 2, 1f)]
+    public async Task AShadeBesideOneMaterialIsItsOwnUnlessItStatesAnother(string stated, int materials, float expected) {
+        XDocument document = XDocument.Parse($"""
+            <materialx version="1.39">
+              <constant name="half" type="float"><input name="value" type="float" value="0.5" /></constant>
+              <constant name="other" type="float"><input name="value" type="float" value="0.75" /></constant>
+              <open_pbr_surface name="surface" type="surfaceshader" />
+              <output name="wear" type="float" nodename="other" />
+              <output name="occlusion" type="float" nodename="half" />
+              {string.Concat(Enumerable.Range(0, materials).Select(at =>
+                  $"""<surfacematerial name="M{at}" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface" />{stated}</surfacematerial>"""))}
+            </materialx>
+            """);
+
+        Seq<MaterialImport> read = await MaterialX.Read(document, static file => IO.fail<PixelFrame>(Errors.ParseError(file))).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(Enumerable.Repeat(expected, materials), read.Map(static import => Sampled(import.Maps, 0).visibility));
     }
 
     [Fact]

@@ -8,6 +8,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/shading/primitives.h"
 #include "model.h"
 #include "view.h"
 
@@ -69,17 +70,10 @@ typedef struct viewport_edge {
 } viewport_edge;
 
 typedef struct viewport_topology {
-#ifdef __METAL_VERSION__
-    const device viewport_edge* edges;
-    const device metal::packed_uint3* sides;
-    const device uint* marks;
-    const device float* attributes;
-#else
-    uint64_t edges MEANING("GPU address of the edges of the body");
-    uint64_t sides MEANING("GPU address of the three edges of each triangle, from each corner to the next");
-    uint64_t marks MEANING("GPU address of a number for each edge, above 0 where an author marked it. 0 for a body without marks");
-    uint64_t attributes MEANING("GPU address of the number each vertex carries for lines of equal value. 0 for a body without them");
-#endif
+    DEVICE_POINTER(viewport_edge) edges MEANING("GPU address of the edges of the body");
+    DEVICE_POINTER(metal::packed_uint3) sides MEANING("GPU address of the three edges of each triangle, from each corner to the next");
+    DEVICE_POINTER(uint) marks MEANING("GPU address of a number for each edge, above 0 where an author marked it. 0 for a body without marks");
+    DEVICE_POINTER(float) attributes MEANING("GPU address of the number each vertex carries for lines of equal value. 0 for a body without them");
     uint32_t first_edge MEANING("Edges that can draw a line, of all bodies before it");
     uint32_t first_triangle MEANING("Triangles of all bodies before it");
     uint32_t first_vertex MEANING("Vertices of all bodies before it");

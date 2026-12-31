@@ -10,13 +10,14 @@ internal import ServiceLifecycle
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct MetricKitReports: Service {
-    private let manager = MetricManager()
     private let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
     private let logger: Logging.Logger
 
     init(to logger: Logging.Logger) { self.logger = logger }
 
     func run() async throws(HostingError) {
+        let manager = MetricManager()
+        defer { withExtendedLifetime(manager) {} }
         await cancelWhenGracefulShutdown {
             async let diagnostics: Void = log(manager.diagnosticReports)
             await log(manager.metricReports)
@@ -93,7 +94,7 @@ extension DiagnosticResult {
         case .diskWriteException(let exception):
             (
                 .error, "Disk write exception reported by MetricKit",
-                ["disk.written_bytes": .shown(exception.totalBytesWritten.converted(to: .bytes).value), OTelAttribute.code.stacktrace: .shown(exception.callStackTree.heaviest)]
+                ["disk.written_bytes": .stringConvertible(exception.totalBytesWritten.converted(to: .bytes).value), OTelAttribute.code.stacktrace: .shown(exception.callStackTree.heaviest)]
             )
         case .appLaunch(let launch):
             (.notice, "Launch reported by MetricKit", ["launch.duration_ms": .milliseconds(launch.launchDuration), OTelAttribute.code.stacktrace: .shown(launch.callStackTree.heaviest)])
@@ -156,7 +157,7 @@ extension MetricReport {
     private static func hitch(_ time: Measurement<UnitDuration>?, _ animation: Measurement<UnitDuration>?, _ ratio: Measurement<HitchTimeRatio>?) -> [String: Logging.Logger.MetadataValue?] {
         [
             "hitch.total_ms": .milliseconds(time), "hitch.animation_ms": .milliseconds(animation),
-            "hitch.max_ratio_ms_per_s": ratio.map { ratio in .stringConvertible(ratio.converted(to: .baseUnit()).value) }
+            "hitch.ratio_ms_per_s": ratio.map { ratio in .stringConvertible(ratio.converted(to: .baseUnit()).value) }
         ]
     }
 }

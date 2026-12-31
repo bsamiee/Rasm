@@ -1,7 +1,9 @@
 internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
 internal import Processes
@@ -10,41 +12,45 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class WindowProcesses: Sendable {
-    private struct Registration: Sendable {
-        let windows: ProcessWindows
-        let cancel: @Sendable () -> Void
+    private struct State {
+        var active: [ObjectIdentifier: (windows: ProcessWindows, unsubscribe: @Sendable () -> Void)]? = [:]
+        var retiring: [ProcessWindows] = []
 
-        func release() {
-            cancel()
-            windows.invalidate()
+        mutating func retire(_ key: ObjectIdentifier) -> ProcessWindows? {
+            let windows = active?.removeValue(forKey: key)?.windows
+            retiring = retiring.filter { !$0.retired.isResolved } + [windows].compactMap(\.self)
+            return windows
         }
     }
 
     let policy: ServerConnection.WindowPolicy
-    private let processes = Mutex<[ObjectIdentifier: Registration]?>([:])
+    private let state = Mutex(State())
 
     init(policy: ServerConnection.WindowPolicy) { self.policy = policy }
 
-    deinit { invalidate() }
-
-    func invalidate() { processes.withLock { $0.take() }?.values.forEach { $0.release() } }
-
-    func invalidate(_ id: CGWindowID) { processes.withLock { $0?.values.map(\.windows) }?.forEach { $0.invalidate(id) } }
+    func invalidate(_ id: CGWindowID) { state.withLock { $0.active?.values.map(\.windows) }?.forEach { $0.invalidate(id) } }
 
     func windows(through worker: ProcessRequests) throws(AccessibilityError) -> ProcessWindows {
         let key = ObjectIdentifier(worker)
-        return try processes.withLock { held throws(AccessibilityError) in
-            switch (held, held?[key], worker.identity) {
-            case (nil, _, _): throw .cancelled
-            case (_, let registered?, _): return registered.windows
-            case (_, nil, let identity?):
-                let windows = ProcessWindows(process: identity, worker: worker, policy: policy)
-                let cancel = try worker.onClose { [weak self] reason in self?.processes.withLock { $0?.removeValue(forKey: key) }?.windows.invalidate(throwing: reason) }
-                held?[key] = Registration(windows: windows, cancel: cancel)
+        return try state.withLock { held throws(AccessibilityError) in
+            switch try held.active.required(or: .cancelled)[key] {
+            case let registered?: return registered.windows
+            case nil:
+                let windows = ProcessWindows(process: try worker.identity.required(or: .noSuchProcess), worker: worker, policy: policy)
+                let join: @Sendable () async -> Void = { [retired = windows.retired] in _ = await retired.wait() }
+                held.active?[key] = (windows, try worker.onClose(joining: join) { [weak self] _ in self?.state.withLock { $0.retire(key) }?.retire() })
                 return windows
-            case (_, nil, nil): throw .noSuchProcess
             }
         }
+    }
+
+    func finish() async {
+        let (active, retiring) = state.withLock { held in (held.active.take() ?? [:], exchange(&held.retiring, with: [])) }
+        active.values.forEach { windows, unsubscribe in
+            unsubscribe()
+            windows.retire()
+        }
+        await (active.values.map(\.windows) + retiring).async.forEach { _ = await $0.retired.wait() }
     }
 }
 
@@ -61,37 +67,35 @@ struct WindowAccess: Sendable {
     let send: @Sendable (Action, CGWindowID, pid_t) throws(WindowServerError) -> Void
     let enhancedUserInterface: @Sendable (pid_t) throws(WindowServerError) -> Bool
     let setEnhancedUserInterface: @Sendable (Bool, pid_t) throws(WindowServerError) -> Void
+    var currentInstant: @Sendable () -> ContinuousClock.Instant = { .now }
     var workers: (@Sendable (pid_t) throws(WindowServerError) -> ProcessRequests)?
     var processes: WindowProcesses?
     var target: Element?
     var control: Element?
+    var canResize: Bool?
 
     static func live(in client: AccessibilityClient, policy: ServerConnection.WindowPolicy = .init()) -> Self {
-        hosted(by: { pid throws(WindowServerError) in try WindowServerError.catching { try client.worker(for: pid) } }, processes: WindowProcesses(policy: policy))
+        hosted(
+            by: { pid throws(WindowServerError) in try WindowServerError.catching { try client.worker(for: pid) } }, currentInstant: client.currentInstant, processes: WindowProcesses(policy: policy))
     }
 
     static func targeted(_ element: Element, windowID: CGWindowID, through worker: ProcessRequests, role: NSAccessibility.Role?) -> Self {
-        var access = hosted(by: bound(to: worker), target: (element, windowID))
-        access.control =
-            switch role {
-            case .window?: nil
-            default: element
-            }
+        var access = hosted(by: bound(to: worker), currentInstant: worker.currentInstant, target: (element, windowID))
+        access.control = role == .window ? nil : element
         return access
     }
 
     private static func bound(to worker: ProcessRequests) -> @Sendable (pid_t) throws(WindowServerError) -> ProcessRequests {
         { requested throws(WindowServerError) in
-            switch requested {
-            case worker.pid where worker.identity?.hasExited != true: worker
-            default: throw .noSuchProcess
-            }
+            try WindowServerError.require(requested == worker.pid, .noSuchProcess)
+            try worker.identity?.requireLiving()
+            return worker
         }
     }
 
     func incumbent(for pid: pid_t) throws(WindowServerError) -> Self {
         switch (try workers?(pid), processes) {
-        case (let worker?, let processes?): return .hosted(by: Self.bound(to: worker), processes: processes)
+        case (let worker?, let processes?): return .hosted(by: Self.bound(to: worker), currentInstant: currentInstant, processes: processes)
         case (let worker?, nil):
             var access = self
             access.workers = Self.bound(to: worker)
@@ -101,7 +105,8 @@ struct WindowAccess: Sendable {
     }
 
     private static func hosted(
-        by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessRequests, processes: WindowProcesses? = nil, target: (element: Element, id: CGWindowID)? = nil
+        by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessRequests, currentInstant: @escaping @Sendable () -> ContinuousClock.Instant,
+        processes: WindowProcesses? = nil, target: (element: Element, id: CGWindowID)? = nil
     ) -> Self {
         @Sendable func access<Value: Sendable>(
             _ id: CGWindowID?, _ pid: pid_t, call: AccessibilityCall = .read, _ body: @escaping @Sendable (AXUIElement, ProcessRequests) throws(AccessibilityError) -> Value
@@ -126,13 +131,11 @@ struct WindowAccess: Sendable {
                     let (position, size) = try (read.value(.position)?.point, read.value(.size)?.size)
                     return position.flatMap { position in size.map { CGRect(origin: position, size: $0) } }
                 }.flatMap(\.self)
-            }, isSettable: { attribute, id, pid throws(WindowServerError) in try access(id, pid) { window, _ throws(AccessibilityError) in try window.isSettable(attribute) } ?? false },
+            }, isSettable: { attribute, id, pid throws(WindowServerError) in
+                try WindowServerError.require(access(id, pid) { window, _ throws(AccessibilityError) in try window.isSettable(attribute) }, or: .absent)
+            },
             send: { action, id, pid throws(WindowServerError) in
-                let windowID: CGWindowID? =
-                    switch action {
-                    case .system(.minimizeAll): nil
-                    default: id
-                    }
+                let windowID = action == .system(.minimizeAll) ? nil : id
                 let sent: Void? = try access(windowID, pid, call: .action) { element, worker throws(AccessibilityError) in
                     switch action {
                     case .position(let origin): try element.set(.position, to: .point(value: origin))
@@ -141,57 +144,38 @@ struct WindowAccess: Sendable {
                     case .system(let command): try command.perform(on: element, windowID: windowID, through: worker, menuDepth: processes?.policy.menuSearchDepth ?? 0)
                     }
                 }
-                switch sent {
-                case .some: ()
-                case nil: throw .absent
-                }
+                try WindowServerError.require(sent, or: .absent)
             },
             enhancedUserInterface: { pid throws(WindowServerError) in
-                try access(nil, pid) { application, _ throws(AccessibilityError) in try application.value(.enhancedUserInterface)?.requiredFlag() }.flatMap(\.self) ?? false
+                let flag = try access(nil, pid) { application, _ throws(AccessibilityError) in try application.observation(of: .enhancedUserInterface).requiredValue().flag.required() }
+                return try WindowServerError.require(flag, or: .unanswered)
             },
             setEnhancedUserInterface: { enabled, pid throws(WindowServerError) in
                 _ = try access(nil, pid, call: .action) { application, _ throws(AccessibilityError) in try application.set(.enhancedUserInterface, to: .bool(value: enabled)) }
-            }, workers: workers, processes: processes, target: target?.element)
+            }, currentInstant: currentInstant, workers: workers, processes: processes, target: target?.element)
     }
 
     func perform<Value: Sendable>(
         pid: pid_t, priority: AccessibilityClient.Priority = .high, ignoringCircuit: Bool = false, call: AccessibilityCall = .read, timeout: Duration? = nil,
         operation: @escaping @Sendable () throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
-        switch (target, ignoringCircuit, try workers?(pid)) {
-        case (let target?, false, _):
-            return try await target.access(priority: priority, call: call, timeout: timeout, mapping: WindowServerError.init, observing: Self.accessibilityFailure) { _ throws(WindowServerError) in
-                try operation()
+        let start = currentInstant()
+        let worker = try target == nil ? workers?(pid) : nil
+        let outcome: Result<Value, WindowServerError>
+        switch (target, worker) {
+        case (let target?, _):
+            outcome = try await WindowServerError.catching {
+                try await target.access(priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout, startingAt: start) { _ in Result(catching: operation) }
             }
-        case (_, _, let worker?):
+        case (nil, let worker?):
             let limit = worker.policy.messagingTimeout
-            let allowance = timeout.map { time in
-                switch limit {
-                case .zero: time
-                default: min(time, limit)
-                }
+            outcome = try await WindowServerError.catching {
+                try await worker.perform(
+                    priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: timeout.map { time -> Duration in limit == .zero ? time : min(time, limit) }, startingAt: start
+                ) { Result(catching: operation) }
             }
-            return try await worker.perform(
-                priority: priority, ignoringCircuit: ignoringCircuit, call: call, timeout: allowance, startingAt: worker.currentInstant(), mapping: WindowServerError.init,
-                observing: Self.accessibilityFailure, operation: operation)
-        case (_, _, nil): return try operation()
+        case (nil, nil): outcome = Result(catching: operation)
         }
-    }
-
-    private static func accessibilityFailure(_ error: WindowServerError) -> AccessibilityError? {
-        switch error {
-        case .accessibilityResponse(let response): response
-        case .privacy(let error): .privacy(error)
-        case .accessibility(let status): .accessibility(status)
-        case .unanswered: .unanswered
-        case .unansweredMayHaveRun: .unansweredMayHaveRun
-        case .noSuchProcess: .noSuchProcess
-        case .notOpen: .notOpen
-        case .unresponsive(let stall): .unresponsive(stall: stall)
-        case .circuitOpen(let retryAfter): .circuitOpen(retryAfter: retryAfter)
-        case .cancelled: .cancelled
-        case .recoveryPending(let causes), .aggregate(let causes): causes.lazy.compactMap { accessibilityFailure($0) }.first(where: \.isUnanswered)
-        default: nil
-        }
+        return try outcome.get()
     }
 }

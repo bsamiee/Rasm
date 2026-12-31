@@ -1,0 +1,89 @@
+@unsafe @preconcurrency internal import CoreImage
+internal import Encoding
+internal import Files
+public import Foundation
+internal import Imaging
+@unsafe @preconcurrency internal import Metal
+public import Rendering
+internal import ShadingLayout
+internal import Synchronization
+internal import System
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct FileObservation: Hashable, Sendable {
+    let version: Stat?
+    let identity: UInt64
+}
+
+struct MaterialPicture: Hashable, Sendable {
+    let picture: FieldPicture
+    let layer: String?
+    let isMipmapped: Bool
+    private let file: FileObservation?
+
+    init(_ picture: FieldPicture, layer: String? = nil, isMipmapped: Bool = true, observing file: FileObservation? = nil) {
+        (self.picture, self.layer, self.isMipmapped) = (picture, layer, isMipmapped)
+        self.file = file ?? picture.fileURL.map { url in FileObservation(version: ImageSource.file(url).fileVersion, identity: 0) }
+    }
+
+    var isReusable: Bool { file.map { file in file.version != nil } ?? true }
+    var isCurrent: Bool { !isReusable || picture.fileURL.map { url in ImageSource.file(url).fileVersion == file?.version } ?? true }
+}
+
+final class PictureCache: Sendable {
+    private struct Used: Sendable { weak var texture: (any MTLTexture)? }
+
+    let imaging: ImagingQueue
+    private let kept = RasterCache<MaterialPicture, any MTLTexture>(.init(bytes: PixelBudget.memory.bytes / 4, unreadFrames: nil, idle: nil))
+    private let used = Mutex<[MaterialPicture: Used]>([:])
+
+    init(on device: any MTLDevice) throws(RenderingError) { imaging = try Renderer.shared(for: device).imageContext(color: PixelContract(prefersDisplayP3: false, isDeep: true)) }
+
+    func binding(of key: MaterialPicture) async throws(RenderingError) -> MaterialProgram.ImageBinding {
+        switch key.picture.source {
+        case .texture(let texture): return MaterialProgram.ImageBinding(texture)
+        case .file, .image, .content, .made:
+            try RenderingError.require(key.layer == nil, .unsupported, stating: "Only a caller that resolves its pictures opens the layer \(key.layer ?? "") of one")
+            let texture = try await key.isReusable ? shared(key) : read(key)
+            try RenderingError.require(key.isCurrent, .cancelled)
+            return MaterialProgram.ImageBinding(texture)
+        }
+    }
+
+    private func shared(_ key: MaterialPicture) async throws(RenderingError) -> any MTLTexture {
+        @Sendable func made() async throws(RenderingError) -> any MTLTexture {
+            switch used.withLock({ held in held[key]?.texture }) {
+            case let texture?: texture
+            case nil: try await read(key)
+            }
+        }
+        let texture = try await kept.prepare(key, made)
+        used.withLock { held in held = held.filter { _, other in other.texture != nil }.merging([key: Used(texture: texture)]) { live, _ in live } }
+        return texture
+    }
+
+    private func read(_ key: MaterialPicture) async throws(RenderingError) -> any MTLTexture {
+        try await [key.picture.fileURL].compactMap(\.self).withSecurityScope { () async throws(RenderingError) in try await imaging.texture(of: key.picture, isMipmapped: key.isMipmapped) }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialLibrary {
+    var ciContext: CIContext { imaging?.ciContext ?? CIContext(options: [.useSoftwareRenderer: true]) }
+
+    var requiredPictures: PictureCache { get throws(RenderingError) { try RenderingError.require(pictures, or: .unavailable(.commandQueue)) } }
+
+    @concurrent public func picture(at url: URL, isColor: Bool, isMipmapped: Bool = true) async throws(RenderingError) -> MaterialProgram.ImageBinding {
+        try await requiredPictures.binding(of: MaterialPicture(.file(url, holds: isColor ? .color : .data), isMipmapped: isMipmapped))
+    }
+}
+
+extension RenderingError {
+    static func placed<Value>(at place: String, _ body: () async throws(Self) -> Value) async throws(Self) -> Value {
+        do throws(Self) { return try await body() } catch .refused(let refusal) where refusal.place == nil {
+            throw .refused(Refusal(refusal.reason, at: place, row: refusal.row, value: refusal.value, stating: "\(place): \(refusal.description)"))
+        }
+    }
+}

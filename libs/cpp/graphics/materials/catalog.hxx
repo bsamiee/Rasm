@@ -8,12 +8,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -28,6 +30,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "data/parameters/parameter.h"
 #include "design.h"
 #include "graphics/scheduling/errors.hxx"
@@ -83,8 +86,14 @@ struct Record_bytes {
     std::vector<Picture_slot> pictures{};
     std::vector<field_control> controls{};
     std::vector<std::size_t> control_lists{};
+    std::vector<std::size_t> fixed MEANING("Places in controls of the choices with one value a field can answer, which the record holds already"){};
+    std::vector<field_control> varying MEANING("The other controls where fixed names any, with knots of the same lists"){};
     std::vector<field_control> held{};
     std::vector<std::size_t> held_lists{};
+
+    MEANING("Controls a field answers. The rest stand in the graph alone") auto executing() const [[clang::lifetimebound]] -> std::span<const field_control> {
+        return fixed.empty() ? controls : varying;
+    }
 
     auto linked() -> void;
 
@@ -92,7 +101,7 @@ struct Record_bytes {
 
     auto list_at(const Address& place) const -> std::size_t;
 
-    auto at(this auto& self [[clang::lifetimebound]], const Address& place) { return std::span{place.list == 0U ? self.record : self.lists[place.list - 1U]}.subspan(place.offset); }
+    auto at(this auto& self [[clang::lifetimebound]], Address place) { return std::span{place.list == 0U ? self.record : self.lists[place.list - 1U]}.subspan(place.offset); }
 };
 
 struct Entry {
@@ -101,6 +110,8 @@ struct Entry {
     std::string base{};
     std::string source{};
 };
+
+struct Control;
 
 struct Definition;
 
@@ -111,6 +122,7 @@ struct Node {
     std::optional<Record_bytes> standard{};
     std::vector<Entry> entries{};
     std::vector<std::string> stated{};
+    std::shared_ptr<const std::map<std::string, Control>> nested MEANING("Controls of lists inside a list by their place, which hold the answer and lose its field in the record"){};
     std::uint32_t before{};
     std::uint32_t second{};
 
@@ -305,6 +317,42 @@ inline auto stored(parameter_scalar scalar, double value) -> double {
     return with_scalar(scalar, [&]<typename Number> { return std::integral<Number> ? value : static_cast<double>(static_cast<Number>(value)); });
 }
 
+// --- [COMBINED_CHOICES]
+
+inline auto is_combined(const material_parameter& parameter) -> bool { return (parameter.flags & material_parameter_flags_combined) != 0U; }
+
+inline auto finite_range(parameter_scalar scalar) -> std::array<double, 2U> {
+    return with_scalar(scalar,
+        data::outcomes::Overloaded{
+            []<typename Number> static { return std::array{static_cast<double>(std::numeric_limits<Number>::lowest()), static_cast<double>(std::numeric_limits<Number>::max())}; },
+            []<std::same_as<PARAMETER_HALF> Number> static { return std::array{-static_cast<double>(__FLT16_MAX__), static_cast<double>(__FLT16_MAX__)}; }
+        });
+}
+
+inline auto combined_mask(const material_parameter& parameter) -> std::uint32_t {
+    return std::ranges::fold_left(
+        data::outcomes::borrowed(parameter.cases, parameter.case_count), 0U, [](std::uint32_t held, const material_case& choice) static { return held | static_cast<std::uint32_t>(choice.value); });
+}
+
+MEANING("First and last combination within the limits that its scalar, and a number of so many bits, holds exactly") inline auto combined_limits(
+    const material_parameter& parameter, std::uint32_t precision = std::numeric_limits<std::uint32_t>::digits) -> std::optional<std::array<std::uint32_t, 2U>> {
+    const auto mask = combined_mask(parameter);
+    const auto least = std::ceil(std::max(parameter.least, 0.0));
+    const auto most = std::floor(std::min(parameter.most, static_cast<double>(mask)));
+    const auto held = with_scalar(parameter.scalar, [precision]<typename Number> {
+        return std::integral<Number> ? precision : std::min(precision, sizeof(Number) == sizeof(PARAMETER_HALF) ? std::uint32_t{__FLT16_MANT_DIG__} : std::uint32_t{__FLT_MANT_DIG__});
+    });
+    const auto ends = [&] {
+        const auto low = static_cast<std::uint32_t>(least);
+        const auto first = submask_above(mask, low, held);
+        const auto last = submask_below(mask, static_cast<std::uint32_t>(most), held);
+        return first >= low && first <= last ? std::optional{std::array{first, last}} : std::nullopt;
+    };
+    return least <= most ? ends() : std::nullopt;
+}
+
+// --- [BYTES]
+
 template <typename Value>
 auto put(std::span<std::byte> into, const Value& value) -> void {
     std::ranges::copy(std::as_bytes(std::span{&value, 1UZ}), into.begin());
@@ -315,6 +363,10 @@ auto got(std::span<const std::byte> from) -> Value {
     std::array<std::byte, sizeof(Value)> held{};
     std::ranges::copy(from.first(sizeof(Value)), held.begin());
     return std::bit_cast<Value>(held);
+}
+
+inline auto number_at(std::span<const std::byte> from, parameter_scalar scalar) -> double {
+    return with_scalar(scalar, [from]<typename Number> { return static_cast<double>(got<Number>(from)); });
 }
 
 // --- [PLACES]

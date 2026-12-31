@@ -6,6 +6,7 @@ import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Glob, Number, Option, Predicate, Record, RegExp, Result, Schema, Struct, UndefinedOr } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
+import { XcodeTestPlan } from '#/test-plan';
 import { Xcconfig } from '#/xcconfig';
 import { XcodeProject } from '#/xcode-project';
 
@@ -37,7 +38,10 @@ interface ProjectPart {
     readonly dependencies?: readonly string[];
 }
 
-const Options = Schema.Struct(Struct.Record(['outputPath', 'exportOptions', 'swiftlint'], Schema.optionalKey(Schema.NonEmptyString)));
+const Options = Schema.Struct({
+    ...Struct.Record(['outputPath', 'exportOptions', 'swiftlint'], Schema.optionalKey(Schema.NonEmptyString)),
+    suiteArtifacts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ project: Schema.NonEmptyString, ...XcodeTestPlan.Artifact.fields })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+});
 const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: Schema.NonEmptyArray(Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -212,7 +216,7 @@ const plugin = Plugin({
                     (cacheable && !hasBenchmarks && !hasTests
                         ? { verb: 'check', technology, target: { executor: 'nx:noop', dependsOn: [targetName('build')], inputs: buildInputs, metadata: { description: checks } } }
                         : runTarget(technology, 'check', { ...compilation, inputs: hasTests ? testInputs : buildInputs, options: { commands: hasTests ? [[...debugBuild, '--build-tests']] : builds[defaultConfiguration].commands }, metadata: { description: checks } })),
-                standalone &&
+                !hasScheme &&
                     portableTestTarget !== undefined &&
                     runTarget(technology, 'test', {
                         ...compilation,
@@ -310,7 +314,7 @@ const plugin = Plugin({
                     const { plist } = target;
                     const delivery = Array.fromNullishOr(target.product).flatMap((product): readonly Plugin['TargetRow'][] => {
                         const signedProduct = { command: [...releaseBuild, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...target.entitlements.flatMap((entitlements) => ['--entitlements', entitlements])], executable: posix.join(releaseProducts, product) };
-                        const inputs = packageInputs(productTargets(local, [product]).filter(({ type }) => type !== 'test'));
+                        const inputs = [...packageInputs(productTargets(local, [product]).filter(({ type }) => type !== 'test')), ...target.entitlements.map((path) => NxWorkspace.fileset(path))];
                         const productDir = options.outputPath === undefined ? releaseProducts : posix.join(resolveOutput(options.outputPath, project.root, project.name), 'products', product);
                         const outputs = [NxWorkspace.fileset(posix.join(productDir, `${product}.zip`))];
                         return enabledTargets(
@@ -483,7 +487,7 @@ const plugin = Plugin({
                     return {
                         commands: [],
                         checks: rows.map((row): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', 'test-without-building', ...testArguments(row, variant), ...row.selection, ...allowance]),
-                        ...(allowance.length === 0 && { timeLimit: RUN_LIMIT }),
+                        timeLimit: allowance.length === 0 ? RUN_LIMIT : null,
                         ...(output !== undefined && { results: rows.map(({ bundle }) => posix.join(output, 'results', joinDefined(bundle, variant?.name))), stage: posix.join(containerCache, 'Results') }),
                     };
                 };
@@ -492,7 +496,7 @@ const plugin = Plugin({
                     const sanitizer = variant?.sanitized === true ? variant.name : undefined;
                     return {
                         commands: distinctRows.map((row) => invokeIn(joinDefined(derivedData, sanitizer, row.codeCoverage ? 'coverage' : undefined), 'build-for-testing', row.scheme, 'DISABLE_STALE_FILE_REMOVAL=YES', ...testArguments(row, variant), ...(variant?.flags ?? []))),
-                        ...(sanitizer === undefined && distinctRows.every(({ codeCoverage }) => !codeCoverage) && logOptions(variant?.name ?? configurationOf('test'))),
+                        ...(sanitizer === undefined && distinctRows.every(({ codeCoverage }) => !codeCoverage) ? logOptions(variant?.name ?? configurationOf('test')) : { compilerLog: null }),
                     };
                 };
                 const testOptions = (rows: readonly Row[], variant?: Variant) => ({ ...runTests(rows, variant), ...buildTests(rows, variant) });
@@ -663,7 +667,11 @@ const plugin = Plugin({
                         const hosting = Record.values(Array.groupBy(eligible, Struct.get('scheme'))).map((rows) => rows.find(Struct.get('primary')) ?? rows.find(({ hosted }) => hosted.some((use) => use.member === member && use.whole)) ?? rows[0]);
                         const variants = byPlan(Array.difference(eligible, hosting));
                         const reachableNodes = reachable([member]);
-                        const memberTests = (rows: readonly Row[]) => runTests(rows.map((row) => ({ ...row, bundle: joinDefined(row.bundle, member.name), selection: [`-only-testing:${member.name}`] })));
+                        const suite = Option.match(Record.get(options.suiteArtifacts, member.name), {
+                            onNone: () => ({ inputs: [], dependsOn: [], options: {} }),
+                            onSome: ({ project, ...artifact }) => ({ inputs: [{ dependentTasksOutputFiles: posix.join('**', escapeGlob(project), '*') }], dependsOn: [{ projects: [project], target: targetName('build') }], options: { artifact } }),
+                        });
+                        const memberTests = (rows: readonly Row[]) => ({ ...runTests(rows.map((row) => ({ ...row, bundle: joinDefined(row.bundle, member.name), selection: [`-only-testing:${member.name}`] }))), ...suite.options });
                         return {
                             file,
                             root: member.path,
@@ -676,8 +684,8 @@ const plugin = Plugin({
                                     ...run,
                                     cache: false,
                                     parallelism: false,
-                                    inputs: [...filesets([...sharedFiles, ...eligible.flatMap(({ planFile }) => Array.fromNullishOr(planFile)), ...testSchemes.map(Struct.get('file'))]), ...inputsOf(reachableNodes), XCODE_VERSION],
-                                    dependsOn: [{ projects: [name], target: targetName('build-for-testing') }],
+                                    inputs: [...filesets([...sharedFiles, ...eligible.flatMap(({ planFile }) => Array.fromNullishOr(planFile)), ...testSchemes.map(Struct.get('file'))]), ...inputsOf(reachableNodes), XCODE_VERSION, ...suite.inputs],
+                                    dependsOn: [{ projects: [name], target: targetName('build-for-testing') }, ...suite.dependsOn],
                                     options: memberTests(hosting),
                                     ...(!Record.isEmptyReadonlyRecord(variants) && { configurations: Record.map(variants, memberTests) }),
                                     ...resultsOf(hosting, variants),

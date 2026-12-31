@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -107,7 +108,7 @@ TEST_CASE("A missing value shows its own color and leaves its neighbors as they 
         scaled.missing = {0, 0, 1, 1};
         scaled.colors = {.knots = {.count = gray.size()}, .blend = field_blend_linear};
         const auto pixels = stage.picture(chart_scaled_plan,
-            chart_scaled_drawing{.scaled = scaled, .knots = gray.data(), .knot_count = gray.size()},
+            chart_scaled_drawing{.scaled = scaled, .width = cells.size(), .knots = gray.data(), .knot_count = gray.size()},
             chart_scaled_role_picture,
             {{.role = chart_scaled_role_values, .object = stage.row(cells)}});
         constexpr std::array opaque_white{1.0F, 1.0F, 1.0F, 1.0F};
@@ -116,6 +117,86 @@ TEST_CASE("A missing value shows its own color and leaves its neighbors as they 
         CHECK(pixels[13] == std::array{0.0F, 0.0F, 1.0F, 1.0F});
         CHECK_THAT(pixels[16], white);
     });
+}
+
+TEST_CASE("A line that steps upright covers 11/32 of its pixel over zero, whether its rows are known to run one way or searched", "[gpu][charts]") {
+    const auto monotone = GENERATE(0U, 1U);
+    CAPTURE(monotone);
+    test::metal::with_stage(1U, 1U, [monotone](const Operation_stage& stage) {
+        constexpr auto points = std::to_array<std::array<float, 2>>({{0.0F, 0.0F}, {0.125F, 0.25F}, {0.125F, 0.75F}, {0.5F, 1.0F}});
+        const id<MTLBuffer> numbers = stage.buffer(points);
+        const chart_frame frame{.across = shading_value_scale_between(0, 1), .up = shading_value_scale_between(0, 1), .origin = {0, 1}, .extent = {1, -1}, .sweep = 1};
+        auto plan = chart_buckets_over(frame, 1.0F, chart_most_buckets, 0.0);
+        plan.samples = static_cast<std::uint32_t>(points.size());
+        const std::array series{chart_rows{.across = column(numbers, points, 0U), .up = column(numbers, points, 1U), .count = static_cast<std::uint32_t>(points.size())}};
+        const std::array templates{vector_ribbon{}};
+        const std::array offsets{0U, plan.samples};
+        const id<MTLBuffer> paths = stage.buffer<vector_ribbon_path>(1UZ);
+        const id<MTLBuffer> joints = stage.buffer<vector_joint>(plan.samples);
+        const std::array results{test::metal::Supplied{.role = chart_series_role_paths, .object = paths}, test::metal::Supplied{.role = chart_series_role_joints, .object = joints}};
+        const std::array inputs{
+            test::metal::Supplied{.role = chart_series_role_rows, .object = stage.buffer(series)},
+            test::metal::Supplied{.role = chart_series_role_lines, .object = stage.buffer(templates)},
+            test::metal::Supplied{.role = chart_series_role_offsets, .object = stage.buffer(offsets)}
+        };
+        stage.run(chart_series_plan, chart_series_drawing{.frame = frame, .buckets = plan, .count = 1U}, results, inputs, std::array<id<MTLResource>, 1>{numbers});
+        REQUIRE(test::metal::buffer_span<const vector_ribbon_path>(paths).front().joint_count == 4U);
+
+        constexpr std::array white{field_knot{.at = 0, .value = {1, 1, 1, 1}}, field_knot{.at = 1, .value = {1, 1, 1, 1}}};
+        const chart_channel color{.column = {.number = 0.5F, .scalar = chart_scalar_constant}, .scale = shading_value_scale_between(0, 1), .first = 0U, .knots = 2U, .blend = field_blend_linear};
+        const chart_band band{
+            .frame = frame,
+            .page = chart_page_flat(1.0F, 1.0F, shading_color_encoding_linear),
+            .buckets = plan,
+            .monotone = monotone,
+            .color = color,
+            .upper = 0U,
+            .lower = chart_series_none,
+            .level = 0.0F,
+            .opacity = 1.0F
+        };
+        const auto pixels = stage.picture(chart_band_plan,
+            band,
+            chart_ink_role_picture,
+            {{.role = chart_ink_role_knots, .object = stage.buffer(white)}, {.role = chart_ink_role_paths, .object = paths}, {.role = chart_ink_role_joints, .object = joints}});
+        CHECK_THAT(pixels[0][3], Catch::Matchers::WithinAbs(11.0 / 32.0, 1e-3));
+    });
+}
+
+TEST_CASE("A waveform far from zero keeps the fractions of its mean and of its loudness", "[gpu][charts]") {
+    const auto [rows, mean, loudness] = GENERATE(table<std::array<float, 4>, double, double>(
+        {{{4096.25F, 4096.25F, 4096.25F, 4096.25F}, 0.25, 0.25},
+            {{4096.25F, 4096.75F, 4096.25F, 4096.75F}, 0.5, 0.50000763},
+            {{4095.75F, 4095.75F, 4095.75F, 4095.75F}, -0.25, -0.25},
+            {{4096.25F, -4096.25F, 4096.25F, -4096.25F}, -4096.0, 0.25}}));
+    CAPTURE(rows);
+    test::metal::with_stage(1U, 1U, [&](const Operation_stage& stage) {
+        const id<MTLBuffer> numbers = stage.buffer(rows);
+        auto local = column(numbers, rows);
+        local.origin = {4096.0F, 0.0F};
+        const chart_frame frame{.across = shading_value_scale_between(0, 4), .up = shading_value_scale_between(0, 1), .origin = {0, 1}, .extent = {1, -1}, .sweep = 1};
+        const auto plan = chart_buckets_over(frame, 1.0F, chart_most_buckets, 0.0);
+        const std::array series{chart_rows{.across = {.scalar = chart_scalar_row}, .up = local, .up_end = column(numbers, rows), .count = static_cast<std::uint32_t>(rows.size())}};
+        const auto buckets = stage.items<chart_bucket>(chart_series_plan,
+            chart_series_drawing{.frame = frame, .buckets = plan, .count = 1U},
+            chart_series_role_waveform,
+            plan.count,
+            {{.role = chart_series_role_rows, .object = stage.buffer(series)}},
+            {numbers});
+        const auto held = std::ranges::find(buckets, static_cast<std::uint32_t>(rows.size()), &chart_bucket::present);
+        REQUIRE(held != buckets.end());
+        CHECK_THAT(held->mean, Catch::Matchers::WithinAbs(mean, 1e-6));
+        CHECK_THAT(held->root_mean_square, Catch::Matchers::WithinAbs(loudness, 1e-6));
+    });
+}
+
+TEST_CASE("A bar is cut where its frame ends, and one outside the frame or without a value stands nowhere", "[charts]") {
+    const chart_frame frame{.across = shading_value_scale_between(0, 1), .up = shading_value_scale_between(10, 20), .extent = {100, 100}, .sweep = 1};
+    const auto cut = chart_frame_heights(frame, 0.0F, 15.0F);
+    CHECK_THAT(cut.x, Catch::Matchers::WithinAbs(0.0, 1e-6));
+    CHECK_THAT(cut.y, Catch::Matchers::WithinAbs(0.5, 1e-6));
+    CHECK(std::isinf(chart_frame_heights(frame, 0.0F, 5.0F).x));
+    CHECK(std::isinf(chart_frame_heights(frame, missing, 15.0F).x));
 }
 
 }

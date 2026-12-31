@@ -14,6 +14,16 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
     }
 }
 
+private final class EntryClock: Clock {
+    let minimumResolution = Duration.zero
+    let deadline = ContinuousClock().systemEpoch.advanced(by: .seconds(10))
+    private let isAdmitting = Atomic(true)
+
+    var now: ContinuousClock.Instant { isAdmitting.exchange(false, ordering: .relaxed) ? deadline.advanced(by: .seconds(-1)) : deadline }
+
+    func sleep(until _: ContinuousClock.Instant, tolerance _: Duration?) async throws { try await Task.waitForCancellation() }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct TaskTests {
@@ -29,7 +39,7 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
 
     @Test func takesTheRivalAndCancelsTheWork() async {
         let ended = Deferred<Int, Never>()
-        await #expect(throws: Refusal(field: "rival")) { try await Task.race(endless(1, ended: ended), against: { .failure(Refusal(field: "rival")) }) }
+        await #expect(throws: Refusal("rival")) { try await Task.race(endless(1, ended: ended), against: { .failure(Refusal("rival")) }) }
         #expect(ended.isResolved)
     }
 
@@ -70,20 +80,88 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
         #expect(ended.isResolved)
     }
 
-    private static let boundaries: [(Duration, Result<Int, Refusal>, Result<Int?, Refusal>)] = [
-        (.seconds(4), .success(1), .success(1)), (.seconds(4), .failure(Refusal(field: "work")), .failure(Refusal(field: "work"))), (.seconds(5), .success(1), .success(nil)),
-        (.seconds(5), .failure(Refusal(field: "work")), .success(nil))
-    ]
-
-    @Test(arguments: boundaries) func expiresAtEqualityEvenWhenTheTimerHasNotReturned(spent: Duration, work: Result<Int, Refusal>, expected: Result<Int?, Refusal>) async {
-        let clock = HeldClock { _ in try await Task.waitForCancellation() }
-        let outcome = await Result { () async throws(Refusal) in
-            try await Task.withDeadline(in: .seconds(5), clock: clock) { () async throws(Refusal) -> Int in
-                clock.advance(by: spent)
-                return try work.get()
+    @Test(arguments: [2, 3, 4], [false, true])
+    func comparesBothDeadlinesBeforeReturningAnOptionalOrThrowing(ticks: Int, fails: Bool) async {
+        let failure = Refusal("work")
+        let result: Result<Int?, Refusal> = fails ? .failure(failure) : .success(nil)
+        let expected = result.map(Optional.some)
+        func outcome(in limit: Duration?) async -> Result<Int??, Refusal> {
+            let clock = HeldClock.stopped
+            let original = clock.now.advanced(by: .seconds(10))
+            clock.advance(by: .seconds(7))
+            let work = { @Sendable () async throws(Refusal) -> Int? in
+                clock.advance(by: .seconds(ticks))
+                return try result.get()
+            }
+            return await Result { () async throws(Refusal) in
+                switch limit {
+                case let limit?: try await Task.withDeadline(in: limit, clock: clock, work)
+                case nil: try await Task.withDeadline(at: original, clock: clock, work)
+                }
             }
         }
-        #expect(outcome == expected)
+        let absolute = await outcome(in: nil)
+        let remaining = await outcome(in: .seconds(3))
+        let fresh = await outcome(in: .seconds(10))
+        #expect(absolute == (ticks == 2 ? expected : .success(nil)))
+        #expect(remaining == (ticks == 2 ? expected : .success(nil)))
+        #expect(fresh == expected)
+    }
+
+    @Test func startsNoWorkWhoseTimePassedWhileItWasScheduled() async {
+        let clock = EntryClock()
+        let starts = Atomic(0)
+        let value: Void? = await Task.withDeadline(at: clock.deadline, clock: clock) { starts.add(1, ordering: .relaxed) }
+        #expect(value == nil)
+        #expect(starts.load(ordering: .relaxed) == 0)
+    }
+
+    @Test func aFailedSleepWithdrawsFromTheRace() async {
+        let entered = Deferred<Void, Never>()
+        let clock = HeldClock { _ in
+            entered.resolve()
+            throw Refusal("timer")
+        }
+        let value = await Task.withDeadline(in: .seconds(1), clock: clock) {
+            _ = await entered.outcome()
+            return 7
+        }
+        #expect(value == 7)
+    }
+
+    @Test func joiningACancelledTimerDoesNotChangeATimelyResult() async {
+        let scheduled = Deferred<Void, Never>()
+        let cleaning = Deferred<Bool, Never>()
+        let release = Deferred<Void, Never>()
+        let returned = Deferred<Int?, Never>()
+        let clock = HeldClock { _ in
+            scheduled.resolve()
+            _ = await Result(catching: Task.waitForCancellation)
+            cleaning.resolve(Task.isCancelled)
+            _ = await release.wait()
+        }
+        async let operation: Bool = returned.resolve(
+            await Task.withDeadline(in: .seconds(10), clock: clock) {
+                _ = await scheduled.outcome()
+                return 7
+            })
+        #expect(await cleaning.outcome() == .success(true))
+        clock.advance(by: .seconds(11))
+        #expect(!returned.isResolved)
+        release.resolve()
+        let published = await operation
+        #expect(published)
+        #expect(returned.result == .success(7))
+    }
+
+    @Test(arguments: [true, false]) func waitingForCancellationThrowsBeforeEntryOrWhileParked(parked: Bool) async {
+        let executor = ManualExecutor()
+        defer { executor.release() }
+        let waiter = Task(executorPreference: executor) { await Result(catching: Task.waitForCancellation) }
+        (parked ? [executor.runUntilIdle] : []).forEach { $0() }
+        waiter.cancel()
+        executor.runUntilIdle()
+        await #expect(throws: CancellationError.self) { try await waiter.value.get() }
     }
 
     @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkWithoutTimeForIt(remaining: Duration) async {

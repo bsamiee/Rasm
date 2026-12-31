@@ -18,7 +18,7 @@ public struct MarkAtlas: Equatable, Sendable {
     public static func build(_ paths: [Path], tile: SIMD2<UInt16>, columns: UInt16, distanceRange: Float, on device: any MTLDevice) throws(RenderingError) -> (atlas: Self, pass: Pass) {
         let drawings = paths.map { path in VectorSegment.contours(of: path.cgPath.normalized(using: .winding), transform: CGAffineTransform(scaleX: 1, y: -1), closingOpenSubpaths: true) }
         let (atlas, pass) = try GlyphAtlas.build(drawings.map { GlyphOutline(contours: $0) }, tile: tile, columns: columns, distanceRange: distanceRange, on: device)
-        let shapes = try drawings.enumerated().map { index, drawing throws(RenderingError) in
+        let shapes = try drawings.enumerated().map { index, drawing throws(RenderingError) -> chart_shape in
             let frame = atlas.frames[index]
             let scale = Double(tile.x) / frame.width
             let area = VectorSegment.area(of: drawing) * scale * scale
@@ -34,7 +34,7 @@ public struct MarkAtlas: Equatable, Sendable {
         return (Self(shapes: shapes, texture: atlas.texture, paths: centered), pass)
     }
 
-    func distance(to shape: chart_shape, at offset: CGPoint, radius: Double, turn: Double, outline: Double, reach: Double) -> Double? {
+    func distance(to shape: chart_shape, at offset: CGPoint, radius: Double, turn: Double, outline: Double, reach: Double, isFilled: Bool) -> Double? {
         let tile = shape.tile
         let columns = Double(texture.width) / Double(tile.z)
         let index = Int(exactly: (Double(tile.y / tile.w) * columns + Double(tile.x / tile.z)).rounded()) ?? -1
@@ -54,7 +54,7 @@ public struct MarkAtlas: Equatable, Sendable {
                 let step = (1..<steps).partitioningIndex { step in meets(reach * (Double(step) / Double(steps))) }
                 return reach * (Double(step) / Double(steps))
             }
-            return path.contains(at) || (outline > 0 && meets(0)) ? 0 : reach > 0 && meets(reach) ? nearest() : nil
+            return (isFilled && path.contains(at)) || (outline > 0 && meets(0)) ? 0 : reach > 0 && meets(reach) ? nearest() : nil
         }
         return near ? measured() : nil
     }

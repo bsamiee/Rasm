@@ -107,10 +107,13 @@ struct SplitTreeTests {
         expectNoDifference([opened, back].map { layout in layout.groups[2]?.selected }, [preview, notes])
     }
 
-    @Test(arguments: [(false, ["Plan", "Draft"]), (true, ["Draft"])]) func closingManyTabsLeavesTheOneThatWasAskedAndEveryPinnedOne(following: Bool, closes: [String]) {
+    @Test(arguments: [(nil, ["Plan", "Draft"]), (.forward, ["Draft"]), (.back, ["Plan"])] as [(NavigationDirection?, [String])])
+    func closingManyTabsLeavesTheOneThatWasAskedAndEveryPinnedOne(direction: NavigationDirection?, closes: [String]) {
         let asked = WorkbenchTab("Notes")
-        let group = WorkbenchTabGroup([WorkbenchTab("Plan"), asked, WorkbenchTab("Log", kind: .pinned), WorkbenchTab("Draft")])
-        expectNoDifference(group.closable(besides: asked.id, following: following).map(\.document), closes)
+        let help = WorkbenchTab("Help")
+        let group = WorkbenchTabGroup([WorkbenchTab("Plan"), asked, WorkbenchTab("Log", kind: .pinned), help, WorkbenchTab("Draft")])
+        let panels = [help.id: WorkbenchPaneDescriptor(title: "Help", isPinned: true)]
+        expectNoDifference(group.closable(besides: asked.id, toward: direction, panels: panels).map(\.document), closes)
     }
 
     @Test func undoingASplitBringsItsTabBackAndKeepsWhatWasOpenedOrClosedSince() throws {

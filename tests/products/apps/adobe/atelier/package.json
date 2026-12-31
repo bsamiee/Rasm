@@ -8,7 +8,6 @@
         "@effect/vitest": "catalog:",
         "@rasm/adobe-installation": "workspace:*",
         "@rasm/atelier": "workspace:*",
-        "@rasm/automation-tools": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
         "@rasm/object-model": "workspace:*",

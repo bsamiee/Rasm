@@ -7,15 +7,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum TypographyCodingKey: String, CodingKey {
-    case styles
-    case scale
-    case stackingScale
-    case largeControlScale
-    case minimumPointSize
-}
+public struct Typography: Codable, Hashable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case styles
+        case scale
+        case ownStackingScale = "stackingScale"
+        case ownLargeControlScale = "largeControlScale"
+        case ownMinimumPointSize = "minimumPointSize"
+    }
 
-@MemberwiseInit(.public, optionalsDefaultNil: true) public struct Typography: Codable, Hashable, Sendable {
     public enum Role: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case largeTitle
         case title
@@ -146,40 +146,55 @@ private enum TypographyCodingKey: String, CodingKey {
         }
     }
 
-    public var styles: [Role: Style] = [:]
+    public var styles: [Role: Style]
     public var scale: Scale?
-    public var stackingScale: Double = 1.4
-    public var largeControlScale: Double = 1.2
-    public var minimumPointSize: CGFloat = 10
+    var ownStackingScale: Double?
+    var ownLargeControlScale: Double?
+    var ownMinimumPointSize: CGFloat?
+
+    public init(styles: [Role: Style] = [:], scale: Scale? = nil, stackingScale: Double? = nil, largeControlScale: Double? = nil, minimumPointSize: CGFloat? = nil) {
+        (self.styles, self.scale) = (styles, scale)
+        (ownStackingScale, ownLargeControlScale, ownMinimumPointSize) = (stackingScale, largeControlScale, minimumPointSize)
+    }
+
+    public var stackingScale: Double {
+        get { ownStackingScale ?? 1.4 }
+        set { ownStackingScale = newValue }
+    }
+
+    public var largeControlScale: Double {
+        get { ownLargeControlScale ?? 1.2 }
+        set { ownLargeControlScale = newValue }
+    }
+
+    public var minimumPointSize: CGFloat {
+        get { ownMinimumPointSize ?? 10 }
+        set { ownMinimumPointSize = newValue }
+    }
 
     public init(from decoder: any Decoder) throws(any Error) {
-        try decoder.rejectUnknownKeys(TypographyCodingKey.self)
-        let fields = try decoder.container(keyedBy: TypographyCodingKey.self)
-        self = Self(styles: try fields.decodeIfPresent([Role: Style].self, forKey: .styles) ?? [:], scale: try fields.decodeIfPresent(Scale.self, forKey: .scale))
-        stackingScale = try fields.decodeIfPresent(Double.self, forKey: .stackingScale) ?? stackingScale
-        largeControlScale = try fields.decodeIfPresent(Double.self, forKey: .largeControlScale) ?? largeControlScale
-        minimumPointSize = try fields.decodeIfPresent(CGFloat.self, forKey: .minimumPointSize) ?? minimumPointSize
+        try decoder.rejectUnknownKeys(CodingKeys.self)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            styles: fields.decodeIfPresent([Role: Style].self, forKey: .styles) ?? [:], scale: fields.decodeIfPresent(Scale.self, forKey: .scale),
+            stackingScale: fields.decodeIfPresent(Double.self, forKey: .ownStackingScale), largeControlScale: fields.decodeIfPresent(Double.self, forKey: .ownLargeControlScale),
+            minimumPointSize: fields.decodeIfPresent(CGFloat.self, forKey: .ownMinimumPointSize))
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: TypographyCodingKey.self)
-        let standard = Self()
+        var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encodeIfPresent(styles.isEmpty ? nil : styles, forKey: .styles)
         try fields.encodeIfPresent(scale, forKey: .scale)
-        try fields.encodeIfPresent(stackingScale == standard.stackingScale ? nil : stackingScale, forKey: .stackingScale)
-        try fields.encodeIfPresent(largeControlScale == standard.largeControlScale ? nil : largeControlScale, forKey: .largeControlScale)
-        try fields.encodeIfPresent(minimumPointSize == standard.minimumPointSize ? nil : minimumPointSize, forKey: .minimumPointSize)
+        try fields.encodeIfPresent(ownStackingScale, forKey: .ownStackingScale)
+        try fields.encodeIfPresent(ownLargeControlScale, forKey: .ownLargeControlScale)
+        try fields.encodeIfPresent(ownMinimumPointSize, forKey: .ownMinimumPointSize)
     }
 
     public func merging(over inherited: Self?) -> Self {
-        let standard = Self()
-        var merged = inherited ?? self
-        merged.styles.merge(styles) { inherited, own in own.merging(over: inherited) }
-        merged.scale = scale ?? merged.scale
-        merged.stackingScale = stackingScale == standard.stackingScale ? merged.stackingScale : stackingScale
-        merged.largeControlScale = largeControlScale == standard.largeControlScale ? merged.largeControlScale : largeControlScale
-        merged.minimumPointSize = minimumPointSize == standard.minimumPointSize ? merged.minimumPointSize : minimumPointSize
-        return merged
+        Self(
+            styles: (inherited?.styles ?? [:]).merging(styles) { inherited, own in own.merging(over: inherited) }, scale: scale ?? inherited?.scale,
+            stackingScale: ownStackingScale ?? inherited?.ownStackingScale, largeControlScale: ownLargeControlScale ?? inherited?.ownLargeControlScale,
+            minimumPointSize: ownMinimumPointSize ?? inherited?.ownMinimumPointSize)
     }
 
     // --- [FONTS]
@@ -239,16 +254,6 @@ private struct TextRoleModifier: ViewModifier {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Decoder {
-    func rejectUnknownKeys<Key: CodingKey>(_ keys: Key.Type) throws(any Error) {
-        let fields = try container(keyedBy: StringCodingKey.self)
-        switch fields.allKeys.first(where: { key in keys.init(stringValue: key.stringValue) == nil }) {
-        case let unknown?: throw DecodingError.dataCorruptedError(forKey: unknown, in: fields, debugDescription: "Unsupported theme field")
-        case nil: ()
-        }
-    }
-}
 
 extension EnvironmentValues {
     public var prefersStackedText: Bool { dynamicTypeSize.isAccessibilitySize || (configuredTheme.typography.scale?.rawValue ?? 1) >= configuredTheme.typography.stackingScale }

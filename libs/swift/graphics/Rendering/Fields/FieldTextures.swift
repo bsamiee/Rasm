@@ -1,58 +1,114 @@
 internal import Containers
 package import CoreGraphics
+internal import Encoding
+internal import Files
 package import Foundation
 internal import ImageIO
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 internal import Synchronization
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct UploadKey: Hashable {
-    let device: UInt64
-    let picture: FieldPicture.Source
-    let holds: field_picture_content
+final class FieldImages: Sendable {
+    enum Version: Hashable, Sendable {
+        case file(Stat)
+        case image
+        case operation(UUID)
+    }
+
+    private enum ImageKey: Hashable, Sendable {
+        case page(URL, Stat, Int)
+        case crop(FieldPicture.Source, CGRect)
+    }
+
+    private struct Sample: Hashable, Sendable {
+        let source: FieldPicture.Source
+        let most: Int
+    }
+
+    @TaskLocal static var retained: [FieldPicture: CGImage] = [:]
+    static var current: FieldImages { SubmissionWaits.current?.pictures ?? FieldImages() }
+
+    let operation = UUID()
+    private let images = Mutex(
+        BoundedCache<ImageKey, CGImage>(capacity: 64, costLimit: 256 << 20) { key, image in
+            switch key {
+            case .crop(let parent, _): parent.charge(beside: image.cost)
+            case .page: (image.cost, false)
+            }
+        })
+    private let samples = Mutex(
+        BoundedCache<Sample, (texels: Data, width: Int, height: Int)?>(capacity: 16, costLimit: 64 << 20) { key, sample in key.source.charge(beside: sample?.texels.count ?? 0) })
+
+    func resolved(_ picture: FieldPicture) throws(RenderingError) -> (image: CGImage?, version: Version) {
+        let version: Version
+        let image: CGImage?
+        switch picture.source {
+        case .content, .texture, .made: return (nil, .operation(operation))
+        case .image(let held): (image, version) = (held, .image)
+        case .file(let url):
+            (image, version) = try [url].withSecurityScope { () throws(RenderingError) -> (CGImage, Version) in
+                let before = try? url.status()?.contentVersion
+                func load() throws(RenderingError) -> CGImage {
+                    let source = try RenderingError.require(CGImageSourceCreateWithURL(url as CFURL, nil), or: .unreadable(url))
+                    try RenderingError.require((0..<CGImageSourceGetCount(source)).contains(picture.page), .unreadable(url))
+                    let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+                    let page = try RenderingError.require(CGImageSourceCreateImageAtIndex(source, picture.page, options), or: .unreadable(url))
+                    try RenderingError.require(before == (try? url.status()?.contentVersion), .unreadable(url))
+                    return page
+                }
+                return switch before {
+                case let stamp?: (try images.value(forKey: .page(url, stamp, picture.page), orInsert: load), .file(stamp))
+                case nil: (try load(), .operation(operation))
+                }
+            }
+        }
+        switch (image, picture.region) {
+        case (let whole?, let region?): return (try images.value(forKey: .crop(.image(whole), region)) { () throws(RenderingError) in try whole.part(region) }, version)
+        default: return (image, version)
+        }
+    }
+
+    func numbers(in image: CGImage, within most: Int) -> (texels: Data, width: Int, height: Int)? { samples.value(forKey: Sample(source: .image(image), most: most)) { image.numbers(within: most) } }
 }
 
-private struct ImageKey: Hashable {
-    let source: FieldPicture.Source
-    let region: CGRect?
-    var page = 0
-    var changed: Date? = nil
+final class FieldUploads: Sendable {
+    private struct Key: Hashable, Sendable {
+        let picture: FieldPicture.Source
+        let holds: field_picture_content
+    }
+
+    private struct Upload: Sendable { let texture: any MTLTexture }
+
+    private let uploads = Mutex(BoundedCache<Key, Upload>(capacity: 64, costLimit: 256 << 20) { key, upload in key.picture.charge(beside: upload.texture.allocatedSize) })
+
+    func removeAll() { extendLifetime(uploads.withLock { uploads in uploads.removeAll { _, _ in true } }) }
+
+    func texture(_ image: CGImage, on device: any MTLDevice, holding content: field_picture_content) throws(RenderingError) -> any MTLTexture {
+        try uploads.value(forKey: Key(picture: .image(image), holds: content)) { () throws(RenderingError) in Upload(texture: try image.uploaded(to: device, holding: content)) }.texture
+    }
 }
-
-private struct NumbersKey: Hashable {
-    let source: FieldPicture.Source
-    let most: Int
-}
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let images = Mutex(BoundedCache<ImageKey, CGImage>(capacity: 64, costLimit: 256 << 20) { _, image in (cost: image.bytesPerRow * image.height, pinned: false) })
-
-private let uploads = Mutex(BoundedCache<UploadKey, any MTLTexture>(capacity: 64, costLimit: 256 << 20) { _, texture in (cost: texture.allocatedSize, pinned: false) })
-
-private let decoded = Mutex(BoundedCache<NumbersKey, (texels: Data, width: Int, height: Int)?>(capacity: 16, costLimit: 64 << 20) { _, held in (cost: held?.texels.count ?? 0, pinned: false) })
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FieldPicture {
     package func texture(on device: any MTLDevice, made: (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> any MTLTexture {
+        let bound: any MTLTexture
         switch source {
         case .content: throw .unmet(.requiredInput)
-        case .texture(let texture):
-            try RenderingError.require(texture.device === device, .sameDevice)
-            return texture
-        case .made(let source): return try made(source)
+        case .texture(let texture): bound = texture
+        case .made(let source): bound = try made(source)
         case .image, .file:
-            switch try opened() {
-            case let image?:
-                return try uploads.value(forKey: UploadKey(device: device.registryID, picture: .image(image), holds: holds)) { () throws(RenderingError) in
-                    try image.uploaded(to: device, holding: holds)
-                }
-            case nil: throw .unmet(.requiredInput)
-            }
+            let image = try RenderingError.require(opened(), or: .unmet(.requiredInput))
+            let renderer = try Renderer.current(for: device)
+            try RenderingError.require(renderer.device === device, .sameDevice)
+            bound = try renderer.fieldUploads.texture(image, on: device, holding: holds)
         }
+        try RenderingError.require(bound.device === device, .sameDevice)
+        try RenderingError.require(bound.textureType == form.textureType, .textureType(form.textureType))
+        return bound
     }
 
     public func texture(on device: (any MTLDevice)?) throws(RenderingError) -> any MTLTexture {
@@ -60,28 +116,13 @@ extension FieldPicture {
         switch (source, device) {
         case (.texture(let texture), nil): return texture
         case (_, let device?): return try texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
-        case (.content, nil), (.file, nil), (.image, nil), (.made, nil): throw .unmet(.requiredInput)
+        default: throw .unmet(.requiredInput)
         }
     }
 
     package func opened() throws(RenderingError) -> CGImage? {
-        let whole: CGImage? =
-            switch source {
-            case .content, .texture, .made: nil
-            case .image(let image): image
-            case .file(let url):
-                try images.value(forKey: ImageKey(source: source, region: nil, page: page, changed: url.changed)) { () throws(RenderingError) in
-                    let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-                    switch CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ source in CGImageSourceCreateImageAtIndex(source, page, options) }) {
-                    case let image?: return image
-                    case nil: throw .unreadable(url)
-                    }
-                }
-            }
-        switch (whole, region) {
-        case (let whole?, let region?): return try images.value(forKey: ImageKey(source: .image(whole), region: region)) { () throws(RenderingError) in try whole.part(region) }
-        case (_, nil), (nil, _): return whole
-        }
+        let retained = FieldImages.retained[self]
+        return try retained == nil ? FieldImages.current.resolved(self).image : retained
     }
 
     package var part: CGRect? {
@@ -92,34 +133,71 @@ extension FieldPicture {
     }
 
     package func numbers(within most: Int = .max) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
-        try opened().flatMap { image in decoded.value(forKey: NumbersKey(source: .image(image), most: most)) { image.numbers(within: most) } }
+        try RenderingError.require(most > 0, .capacity(1, limit: most))
+        return try opened().flatMap { image in FieldImages.current.numbers(in: image, within: most) }
     }
 }
 
-extension URL { package var changed: Date? { (try? FileManager.default.attributesOfItem(atPath: path(percentEncoded: false)))?[.modificationDate] as? Date } }
+extension FieldPicture.Source {
+    fileprivate func charge(beside bytes: Int) -> (cost: Int, pinned: Bool) {
+        let held =
+            switch self {
+            case .image(let image): image.cost
+            case .content, .texture, .file, .made: 0
+            }
+        return (Int(clamping: Int128(held) + Int128(bytes)), false)
+    }
+}
+
+extension field_picture_form {
+    var textureType: MTLTextureType {
+        switch self {
+        case .single: .type2D
+        case .layers: .type2DArray
+        case .volume: .type3D
+        }
+    }
+}
+
+extension CGRect {
+    package func region(in size: SIMD2<Int>) throws(RenderingError) -> MTLRegion {
+        let x = try RenderingError.require(Int(exactly: origin.x), or: .unmet(.region))
+        let y = try RenderingError.require(Int(exactly: origin.y), or: .unmet(.region))
+        let width = try RenderingError.require(Int(exactly: self.size.width), or: .unmet(.region))
+        let height = try RenderingError.require(Int(exactly: self.size.height), or: .unmet(.region))
+        try RenderingError.require(x >= 0 && y >= 0 && width > 0 && height > 0 && x < size.x && y < size.y && width <= size.x - x && height <= size.y - y, .region)
+        return MTLRegionMake2D(x, y, width, height)
+    }
+}
 
 extension CGImage {
+    fileprivate var cost: Int { Int(clamping: Int128(bytesPerRow) * Int128(height)) }
+
     fileprivate func part(_ region: CGRect) throws(RenderingError) -> CGImage {
-        switch cropping(to: region) {
-        case let part?: return part
-        case nil: throw .unmet(.region)
-        }
+        _ = try region.region(in: SIMD2(width, height))
+        return try RenderingError.require(cropping(to: region), or: .unmet(.region))
     }
 
     private func drawn(_ width: Int, _ height: Int, bits: Int, in space: CGColorSpace?) -> (bytes: Data, row: Int)? {
         let stated = space?.model == .rgb ? space : CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
         let form = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: bits == 32 ? .order32Little : .order16Little)
-        let row = width * bits / 2
-        let context = stated.flatMap { space in unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bits, bytesPerRow: row, space: space, bitmapInfo: form) }
-        context?.setBlendMode(.copy)
-        context?.interpolationQuality = .high
-        context?.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return unsafe context?.data.map { bytes in unsafe (Data(bytes: bytes, count: row * height), row) }
+        let row = Int(exactly: Int128(width) * Int128(bits / 2))
+        return row.flatMap { row in
+            let context =
+                row > 0 && height > 0 && height <= Int.max / row
+                ? stated.flatMap { space in unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bits, bytesPerRow: row, space: space, bitmapInfo: form) } : nil
+            context?.setBlendMode(.copy)
+            context?.interpolationQuality = .high
+            context?.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return unsafe context?.data.map { bytes in unsafe (Data(bytes: bytes, count: row * height), row) }
+        }
     }
 
     fileprivate func numbers(within most: Int) -> (texels: Data, width: Int, height: Int)? {
-        let share = min((Double(most) / Double(width * height)).squareRoot(), 1)
-        let (across, down) = (max(Int(Double(width) * share), 1), max(Int(Double(height) * share), 1))
+        let share = min((Double(most) / Double(width) / Double(height)).squareRoot(), 1)
+        let scaled = SIMD2(max(Int(Double(width) * share), 1), max(Int(Double(height) * share), 1))
+        let across = min(scaled.x, most / min(scaled.y, most))
+        let down = min(scaled.y, most / across)
         return drawn(across, down, bits: 32, in: colorSpace).map { drawn in (drawn.bytes, across, down) }
     }
 

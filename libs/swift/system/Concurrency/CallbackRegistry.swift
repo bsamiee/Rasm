@@ -1,33 +1,26 @@
-internal import MemberwiseInit
 private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package final class CallbackRegistry<Handler: Sendable>: Sendable {
-    @MemberwiseInit(.fileprivate) package final class Registration: Sendable {
-        fileprivate let registry: CallbackRegistry
-        fileprivate let token: UInt
+    package final class Registration: Sendable {
+        private let registry: CallbackRegistry
+        private let token: UInt
+
+        fileprivate init(_ registry: CallbackRegistry, token: UInt) { (self.registry, self.token) = (registry, token) }
 
         deinit { cancel() }
 
         package var context: UnsafeMutableRawPointer? { unsafe UnsafeMutableRawPointer(bitPattern: token) }
 
-        package func cancel() { _ = registry.entries.withLock { entries in entries.live.removeValue(forKey: token) } }
+        package func cancel() { _ = registry.handlers.withLock { handlers in handlers.entries.removeValue(forKey: token) } }
     }
 
-    private let entries = Mutex<(next: UInt, live: [UInt: Handler])>((1, [:]))
+    private let handlers = Mutex(Registrations<Handler>())
 
     package init() {}
 
-    package subscript(context: UnsafeRawPointer?) -> Handler? { entries.withLock { entries in entries.live[UInt(bitPattern: context)] } }
+    package subscript(context: UnsafeRawPointer?) -> Handler? { handlers.withLock { handlers in handlers.entries[UInt(bitPattern: context)] } }
 
-    package func register(_ handler: Handler) -> Registration {
-        Registration(
-            registry: self,
-            token: entries.withLock { entries in
-                let token = entries.next
-                (entries.next, entries.live[token]) = (token + 1, handler)
-                return token
-            })
-    }
+    package func register(_ handler: Handler) -> Registration { Registration(self, token: handlers.withLock { handlers in handlers.add(handler) }) }
 }

@@ -24,7 +24,6 @@ namespace {
 constexpr constant float relative_depth_gap = 0.1F;
 constexpr constant uint shadow_steps = 8U;
 constexpr constant float darkest_share = 0.04F;
-constexpr constant uint most_glows = 1U << 13U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -192,7 +191,7 @@ inline auto dappled(const float2 point, const shading_light_dapples dapples) -> 
     const float squared = metal::length_squared(point);
     const float slope = 0.5F * metal::max(metal::dot(point + 1.0F, float2(rig.gradient)), 0.0F);
     const float even = rig.sky.level * metal::mix(rig.sky.ground, 1.0F, 0.5F * point.y + 0.5F) + slope + dappled(point, rig.dapples);
-    const float3 light = fold(Steps<most_glows>(rig.lamps.count), even * float3(rig.sky.gel.color), [&](const uint index, const float3 held) {
+    const float3 light = fold(Steps<uint(imaging_rig_most_glows)>(rig.lamps.count), even * float3(rig.sky.gel.color), [&](const uint index, const float3 held) {
         const imaging_rig_glow lamp = glows[index];
         return held + glow(point, float2(lamp.center), lamp.sharpness) * float3(lamp.light);
     });

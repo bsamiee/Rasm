@@ -29,6 +29,7 @@ struct Streak {
 namespace graphics::charts {
 
 static inline auto stored_direction(const float2 vector, const chart_flow flow) -> float4 {
+#pragma METAL fp math_mode(safe)
     const float length = metal::length(vector);
     const float2 unit = safe_normalize(vector * float2(flow.axes));
     const float2 heading = flow.direction == chart_direction_axis ? float2(unit.x * unit.x - unit.y * unit.y, 2.0F * unit.x * unit.y) : unit;
@@ -45,14 +46,15 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void chart_flow_noise(const metal::texture2d<float, metal::access::write> tile [[texture(0)]], const constant uint& seed [[buffer(0)]], const uint2 texel [[thread_position_in_grid]]) {
+[[kernel]] void chart_flow_noise(const metal::texture2d<float, metal::access::write> tile [[texture(0)]], const constant uint& seed [[buffer(0)]]) {
+    const uint2 texel = grid_position();
     tile.write(float4(unit_draws(pcg(uint3(texel, seed))).x), texel);
 }
 
 [[kernel]] void chart_flow_field(const metal::texture2d<float, metal::access::write> field [[texture(0)]],
     const metal::texture2d<float, metal::access::read> vectors [[texture(1)]],
-    const constant chart_flow& flow [[buffer(0)]],
-    const uint2 texel [[thread_position_in_grid]]) {
+    const constant chart_flow& flow [[buffer(0)]]) {
+    const uint2 texel = grid_position();
     field.write(graphics::charts::stored_direction(vectors.read(texel).xy, flow), texel);
 }
 
@@ -67,7 +69,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const auto read = [&](const float2 at) { return field.sample(unit_linear, texel(at) / size); };
     const float2 at = graphics::shading::sample_position(pixel);
     const float4 center = read(at);
-    const float scale = metal::log2(flow.grain * metal::sqrt(metal::abs(flow.step[0] * flow.step[1])));
+    const float scale = metal::log2(flow.grain) + 0.5F * (metal::log2(metal::abs(flow.step.x)) + metal::log2(metal::abs(flow.step.y)));
     const float share = metal::smoothstep(0.0F, 1.0F, metal::fract(scale));
     const float pitch = metal::exp2(metal::floor(scale)) * float(chart_flow_tile);
     const auto noise = [&](const float2 place) {
@@ -101,10 +103,9 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     output.write(covered ? drawn() : float4(0.0F), pixel);
 }
 
-[[kernel]] void chart_flow_arrows(const metal::texture2d<float, metal::access::read> vectors [[texture(0)]],
-    device chart_arrow* const arrows [[buffer(0)]],
-    const constant chart_flow& settings [[buffer(1)]],
-    const uint2 place [[thread_position_in_grid]]) {
+[[kernel]] void chart_flow_arrows(
+    const metal::texture2d<float, metal::access::read> vectors [[texture(0)]], device chart_arrow* const arrows [[buffer(0)]], const constant chart_flow& settings [[buffer(1)]]) {
+    const uint2 place = grid_position();
     const chart_flow flow = settings;
     const float2 step(flow.step);
     const float2 pitch(chart_flow_pitch(flow.spacing, step.x), chart_flow_pitch(flow.spacing, step.y));
@@ -114,7 +115,9 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     });
     const float2 heading = graphics::charts::drawn_direction(mean.xy, flow);
     const bool held = mean.w > 0.0F && metal::any(heading != 0.0F);
-    arrows[place.y * flow.columns + place.x] = {packed_float2((texel - float2(flow.corner)) / step), held ? metal::precise::atan2(heading.x, -heading.y) : NAN, flow.reference * mean.z / mean.w};
+    arrows[place.y * flow.columns + place.x] = {
+        packed_float2((texel - float2(flow.corner)) / step), held ? metal::precise::atan2(heading.x, -heading.y) : NAN, present(flow.reference * mean.z / mean.w, mean.w > 0.0F)
+    };
 }
 
 [[kernel]] void chart_flow_trails(device vector_joint* const joints [[buffer(0)]],
@@ -128,21 +131,25 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const metal::texture2d<float> strengths [[texture(3)]],
     const device field_knot* const knots [[buffer(5)]],
     const constant chart_flow& settings [[buffer(6)]],
-    const constant chart_trails& trails [[buffer(7)]],
-    const uint2 place [[thread_position_in_grid]]) {
+    const constant chart_trails& trails [[buffer(7)]]) {
+#pragma METAL fp math_mode(safe)
+    const uint2 place = grid_position();
     constexpr uint leading = 32U;
     constexpr float appearing = 0.15F;
     const chart_flow flow = settings;
     const float2 size = float2(texture_extent(field));
     const float2 step(flow.step);
     const float2 pitch(chart_flow_pitch(flow.spacing, step.x), chart_flow_pitch(flow.spacing, step.y));
-    const float2 cell = metal::floor(float2(flow.corner) / pitch) + metal::sign(step) * float2(place);
-    const uint own = pcg(uint3(as_type<uint2>(int2(cell)), flow.seed)).x;
+    const float2 first = metal::floor(float2(flow.corner) / pitch);
+    const uint2 offset = metal::select(uint2(0U) - place, place, step > 0.0F);
+    const uint2 cell = as_type<uint2>(int2(first)) + offset;
+    const uint own = pcg(uint3(cell, flow.seed)).x;
     const float4 lasting = unit_draws(own);
-    const float life = metal::mix(trails.life[0], trails.life[1], lasting.x);
-    const float turns = trails.time / life + lasting.y;
+    const float life = metal::mix(trails.life.x, trails.life.y, lasting.x);
+    const float turns = coordinate_remainder(trails.time, life * 0x1p32F) / life + lasting.y;
+    const uint cycle = uint(long(metal::floor(turns)));
     const float age = life * metal::fract(turns);
-    const float4 started = unit_draws(pcg(uint3(own, as_type<uint>(int(metal::floor(turns))), flow.seed)).x);
+    const float4 started = unit_draws(pcg(uint3(own, cycle, flow.seed)).x);
     const auto flown = [&](const float2 texel) {
         const float4 held = field.sample(unit_linear, texel / size);
         const bool covered = held.w > 0.0F && metal::all(texel >= 0.0F && texel <= size);
@@ -156,7 +163,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
         return texel + seconds * midway(texel, seconds, way);
     };
     const float shown = metal::min(age, trails.tail);
-    const float2 seed = (cell + started.xy) * pitch;
+    const float2 seed = (float2(as_type<int2>(cell)) + started.xy) * pitch;
     const auto varied = [&](const float number, const metal::texture2d<float> factors) { return metal::is_null_texture(factors) ? number : number * factors.sample(unit_linear, seed / size).r; };
     const float2 tail = fold(Steps<leading>(leading), seed, [&](const uint, const float2 held) { return moved(held, (age - shown) / float(leading)); });
     const float opened = varied(trails.thickness, widths) * metal::saturate(metal::min(age, life - age) / (appearing * life));

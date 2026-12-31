@@ -13,7 +13,10 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_light_leak_limit : uint32_t { imaging_light_leak_limit_leaks = 16U, imaging_light_leak_limit_openings = 255U } imaging_light_leak_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_light_leak_limit : uint32_t {
+    imaging_light_leak_limit_leaks = 16U,
+    imaging_light_leak_limit_openings = 255U
+} imaging_light_leak_limit;
 
 typedef struct SUBJECT(light) imaging_light_leak {
     imaging_film_frame frame SUPPLIED("Film the light falls on, and where the frame lies on it");

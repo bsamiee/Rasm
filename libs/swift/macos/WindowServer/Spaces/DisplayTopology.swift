@@ -33,46 +33,105 @@ public struct DisplayTopology: Equatable, Sendable {
     public internal(set) var managedSpaces: [UUID: [SpaceRecord.ID]] = [:]
     public internal(set) var fullScreenDisplays: Set<UUID> = []
     public internal(set) var dock: ProcessInstance? = nil
+    package internal(set) var observation: Display.Observation? = nil
 
-    public static func current(on connection: ServerConnection) async -> Self { await current(on: connection, extents: Mutex([:])) }
-
-    public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
-        let (quartz, session) = (try Display.reconfigurations(), try LoginSession.changes())
-        let workspace = NSWorkspace.shared
-        let screens = NotificationCenter.default.signals(of: NSApplication.self, for: .didChangeScreenParameters)
-        let focus = workspace.notificationCenter.signals(of: NSWorkspace.self, for: .didActivateApplication)
-        let extents = Mutex<[Display.ID: Double]>([:])
-        let activity = merge(session.map { _ in () }, connection.transport.spaceChanges(), Dock.changes().map { _ in () })
-        return changes(on: merge(merge(quartz, screens, focus), activity)) { await current(on: connection, extents: extents) }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.displays == rhs.displays && lhs.spacesByDisplay == rhs.spacesByDisplay && lhs.activeDisplayID == rhs.activeDisplayID && lhs.managedSpaces == rhs.managedSpaces
+            && lhs.fullScreenDisplays == rhs.fullScreenDisplays && lhs.dock == rhs.dock
     }
 
-    private static func current(on connection: ServerConnection, extents: borrowing Mutex<[Display.ID: Double]>) async -> Self {
-        let (screens, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
-        let strips = screens.first { $0.stageManagerEdge != nil }.map { _ in connection.stageManagerWindows } ?? []
-        let areas = extents.withLock { known in
-            let measured = screens.map { screen in screen.measuring(stageManagerWindows: strips, last: known[screen.id]) }
-            known = measured.keyed(by: \.id).compactMapValues(\.stageManagerExtent)
-            return measured
+    // --- [READINGS]
+
+    @concurrent public static func current(on connection: ServerConnection) async -> Self {
+        let (displays, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
+        return Self(displays, focus: focus, layout: layout, on: connection)
+    }
+
+    @concurrent private static func observed(on connection: ServerConnection, reusing accepted: @Sendable () -> [Display]) async -> Self? {
+        let sampled = await MainActor.run { Display.observedScreens().map { (screens: $0, focus: NSScreen.main?.displayID, layout: connection.spaceLayout) } }
+        switch sampled {
+        case let (screens, focus, layout)?:
+            var topology = Self(screens.displays, focus: focus, layout: layout, reusing: accepted(), on: connection)
+            topology.observation = screens.observation
+            return topology
+        case nil: return nil
         }
-        let selected = focus.flatMap { id in areas.first { $0.id == id }?.id } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
-        let observed = connection.managedDisplays().keyed(by: \.displayUUID) { _, first, _ in first }
-        let visible = areas.keyed(by: \.uuid)
+    }
+
+    private init(_ screens: [Display], focus: Display.ID?, layout: SpaceLayout, reusing accepted: [Display] = [], on connection: ServerConnection) {
+        let strips = screens.contains { $0.stageManagerEdge != nil } ? connection.stageManagerWindows : []
+        displays = screens.map { screen in
+            let prior = accepted.first { display in
+                display.configuration == screen.configuration && display.stageManagerEdge == screen.stageManagerEdge && display.configuration.isCurrentAttachment
+            }
+            return screen.measuring(stageManagerWindows: strips, last: prior?.stageManagerExtent)
+        }
+        let focused = displays.first { display in display.id == focus }?.id
+        let location = focused == nil ? CGEvent(source: nil)?.location : nil
+        activeDisplayID = focused ?? location.flatMap { [displays] point in displays.display(at: point)?.id }
+        let (records, visible) = (connection.managedDisplays(), Set(displays.map(\.configuration.uuid)))
+        let registered = Dictionary(grouping: records, by: \.displayUUID).compactMapValues { matches in matches.count == 1 ? matches[0] : nil }
         let surfaces: [UUID: ManagedDisplayRecord] =
             switch layout {
-            case .separate: observed.filter { uuid, _ in visible[uuid] != nil }
-            case .shared(let primary):
-                switch (primary.flatMap { observed[$0] }, observed.count) {
-                case (let display?, _): visible.mapValues { _ in display }
-                case (nil, 1): observed.values.first.map { display in visible.mapValues { _ in display } } ?? [:]
-                default: [:]
-                }
+            case .separate: registered.filter { uuid, _ in visible.contains(uuid) }
+            case .shared(let primary?) where records.contains(where: { $0.displayUUID == primary }): visible.keyed(by: \.self).compactMapValues { _ in registered[primary] }
+            case .shared: visible.keyed(by: \.self).compactMapValues { _ in records.count == 1 ? records[0] : nil }
             }
-        return Self(
-            displays: areas, spacesByDisplay: surfaces.compactMapValues(\.activation.current), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs),
-            fullScreenDisplays: Set(surfaces.filter { _, record in record.showsFullScreenSpace }.keys), dock: Dock.process)
+        spacesByDisplay = surfaces.compactMapValues(\.activation.current)
+        managedSpaces = surfaces.mapValues(\.managedSpaceIDs)
+        fullScreenDisplays = Set(surfaces.filter { _, record in record.showsFullScreenSpace }.keys)
+        dock = Dock.process
     }
 
-    static func changes(on triggers: some AsyncSequence<Void, Never> & Sendable, read: @escaping @Sendable () async -> Self) -> some AsyncSequence<Self, Never> & Sendable {
-        chain([()].async, triggers).map { _ in await read() }.removeDuplicates()
+    init(displays: [Display], spacesByDisplay: [UUID: SpaceRecord.ID], activeDisplayID: Display.ID?) {
+        (self.displays, self.spacesByDisplay, self.activeDisplayID) = (displays, spacesByDisplay, activeDisplayID)
     }
+
+    // --- [CHANGES]
+
+    public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
+        try changes(on: connection, including: AsyncStream<Void> { $0.finish() })
+    }
+
+    package static func changes(on connection: ServerConnection, including activations: some AsyncSequence<Void, Never> & Sendable) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
+        let system = try LoginSession.systemEvents()
+        let screens = NotificationCenter.default.signals(of: NSApplication.self, for: .didChangeScreenParameters)
+        let focus = NSWorkspace.shared.notificationCenter.signals(of: NSWorkspace.self, for: .didActivateApplication)
+        let surfaces = merge(connection.transport.spaceChanges(), Dock.changes().map { _ in () }, Display.settingChanges())
+        let accepted = Mutex<[Display]>([])
+        return changes(on: merge(system, merge(screens, focus), surfaces), including: activations, isCurrent: { $0.isCurrentAttachment }) {
+            let topology = await observed(on: connection) { accepted.withLock(\.self) }
+            return topology.flatMap { topology in
+                accepted.withLock { held in
+                    let isAccepted = !Task.isCancelled && topology.isCurrent { $0.isCurrentAttachment }
+                    held = isAccepted ? topology.displays : held
+                    return isAccepted ? topology : nil
+                }
+            }
+        }
+    }
+
+    static func changes(
+        on triggers: some AsyncSequence<Void, Never> & Sendable, including activations: some AsyncSequence<Void, Never> & Sendable = AsyncStream<Void> { $0.finish() },
+        isCurrent: @escaping @Sendable (Display.Configuration) -> Bool = { _ in true }, read: @escaping @Sendable () async -> Self?
+    ) -> some AsyncSequence<Self, Never> & Sendable {
+        let events = chain([false].async, merge(triggers.map { _ in false }, activations.map { _ in true }))
+        let opening = Reading(topology: nil, isNative: false)
+        let readings = events.reductions(opening) { previous, isNative -> Reading in
+            let next = await read()
+            let isUsable = !Task.isCancelled && next?.isCurrent(isCurrent) == true
+            return Reading(topology: isUsable ? next : nil, isNative: isNative || (previous.isNative && previous.topology == nil))
+        }
+        let settled = readings.filter { reading in reading.topology != nil }.removeDuplicates { previous, next in
+            !next.isNative && previous.topology == next.topology && previous.topology?.observation == next.topology?.observation && previous.topology?.isCurrent(isCurrent) == true
+        }
+        return settled.compactMap(\.topology)
+    }
+
+    private struct Reading: Sendable {
+        let topology: DisplayTopology?
+        let isNative: Bool
+    }
+
+    private func isCurrent(_ isCurrent: (Display.Configuration) -> Bool) -> Bool { observation?.isCurrent != false && displays.allSatisfy { isCurrent($0.configuration) } }
 }

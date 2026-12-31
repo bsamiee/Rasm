@@ -45,7 +45,8 @@ One store owns every trigger and account state change, views call it and provide
 - Low Power Mode, Low Data Mode, expensive networks and a hot Mac (`thermalState` serious or critical) keep hidden menu checks at 30 minutes
 - One loop waits for the next read or the next sign-in to end, and each turn listens on a wake of its own, so no request is lost between turns
 - `flatMapLatest` of `AsyncAlgorithms` 1.1.7 stays out, as it traps, hangs and ignores a sooner wait asked for behind a busy reader
-- Quitting waits five seconds at most for account work, then saves the accounts
+- Quitting cancels every account operation and provider read, waits five seconds at most for them and then for each provider to close, and saves the accounts
+- Requests canceled by their caller return at once, and the provider read they started ends before the next one takes its turn
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
 - `accounts.json` loads at launch, so the menu shows saved readings before the login shell answers
 - Failed `accounts.json` loads start no trigger and leave the file unwritten
@@ -190,6 +191,8 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Sign-ins that end while the menu is closed post a notification, which leaves once the menu opens
 - Exhausted windows schedule a notification for their reset, delivered by macOS whether Relay runs or not
 - Readings that lift a block take its scheduled notification away, and a delivered one stays until the menu opens
+- Refused deliveries are tried again at the next refresh check, menu opening or changed notice
+- Notices of a sign-in leave once another starts, and never return after the menu opened
 - Silent notifications name the provider and window, never an address. Inactive accounts offer Switch to This Account
 - Clicks on a notification open the menu at its provider
 - Usage widget and Control Center control read `usage.json` in Relay's app group, and their extension reads no provider and no login
@@ -197,7 +200,7 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Widgets name services and plans, never an address, and keep their last reading while Relay is closed
 - Control shows the highest use of the active accounts, and a click opens the menu through App Intent Show Usage
 - App intents Switch Account and Check Usage act on the same store, and Spotlight and Siri offer both by account name
-- Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
+- Account removal asks in a confirmation from `OverlayCanvas`, which asks again when the account becomes active or inactive meanwhile and closes when the account cannot be removed
 - Connected cards offer Sign In Again alongside the active account or switch command. Disconnected cards offer Sign In
 - Renewing the same account and organization clears the previous login's failures and expiry and starts a fresh usage read
 - Card menus also offer Check Usage Now, Move Up, Move Down, Remove Account, then status item commands
@@ -222,7 +225,7 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - Crash reports of `app.rasm.relay` written since the last launch log one `FATAL` record each at launch
 - `codex app-server` standard error logs at `debug` under `Relay.CodexClient`, drained after the connection ends to keep a failing server's last lines
 - Account state sits in `Application Support/app.rasm.relay`, named by the bundle identifier
-- Defaults keys `log.level`, `log.filter`, `log.target`, `output.dir`, `log.size`, `log.age`, `log.backups`, and `state.dir` set each value
+- Defaults keys `log.level`, `log.filter`, `log.target`, `output.dir`, `log.size`, `log.age`, `log.backups`, `state.dir`, `login.open` and `usage.alert` set each value
 - `defaults write app.rasm.relay <key> <value>` sets a key, or environment variable `RELAY_<KEY>` (`RELAY_LOG_LEVEL`) sets it
 - `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs

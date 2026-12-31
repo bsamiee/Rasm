@@ -1,38 +1,14 @@
-internal import Algorithms
 public import AppKit
-internal import AsyncAlgorithms
-internal import Concurrency
+public import CasePaths
+internal import ColorSync
+internal import CoreFoundation
 public import CoreGraphics
 internal import Encoding
 public import Foundation
-internal import Host
 internal import MemberwiseInit
-internal import Synchronization
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public struct MenuBarClearance: Hashable, Sendable {
-    public let displayID: Display.ID
-    public let menuBarHeight: Double
-    public let leftOccupiedMaxX: Double
-    public let rightOccupiedMinX: Double
-    public let notch: Range<Double>?
-
-    public init(displayID: Display.ID, menuBarHeight: Double, leftOccupiedMaxX: Double, rightOccupiedMinX: Double, notch: Range<Double>? = nil) {
-        self.displayID = displayID
-        self.menuBarHeight = max(0, menuBarHeight)
-        self.leftOccupiedMaxX = leftOccupiedMaxX
-        self.rightOccupiedMinX = max(leftOccupiedMaxX, rightOccupiedMinX)
-        self.notch = notch
-    }
-
-    public var clearSpans: [Range<Double>] { Array(RangeSet(leftOccupiedMaxX..<rightOccupiedMinX).subtracting(notch.map(RangeSet.init) ?? RangeSet()).ranges) }
-
-    public var clearSpan: Range<Double>? { clearSpans.max { first, second in first.upperBound - first.lowerBound < second.upperBound - second.lowerBound } }
-
-    public var unobstructedWidth: Double { clearSpan.map { span in span.upperBound - span.lowerBound } ?? 0 }
-}
 
 @DefaultedCodable @MemberwiseInit(.public) public struct BezelRadii: Hashable, Sendable {
     public static let zero = Self()
@@ -59,6 +35,8 @@ public struct MenuBarClearance: Hashable, Sendable {
         public let pixelSize: CGSize
         @Init(default: nil) public let refreshInterval: Duration?
         @Init(default: true) public let isUsableForDesktop: Bool
+
+        public var scale: Double { pixelSize.scale(across: size.width) }
     }
 
     @MemberwiseInit(.public) public struct Model: Codable, Hashable, Sendable {
@@ -76,15 +54,20 @@ public struct MenuBarClearance: Hashable, Sendable {
         public let rawValue: Int
     }
 
-    public enum Change: Sendable {
+    @CasePathable public enum Change: Sendable {
         case mode(Mode, on: ID)
         case origin(CGPoint, of: ID)
         case mirror(ID, of: ID?)
     }
 
     public struct Configuration: Codable, Hashable, Identifiable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case id, registeredUUID, bounds, scale, pixelSize, refreshInterval, diagonalInches, rotation, isMain, isBuiltIn, isAsleep, isOnline, isActive, mirroredID, model, mode
+            case reportedSizeMillimeters
+        }
+
         public let id: Tagged<Display, CGDirectDisplayID>
-        public let uuid: UUID
+        public let registeredUUID: UUID?
         public let bounds: CGRect
         public let scale: Double
         public let pixelSize: CGSize
@@ -97,37 +80,68 @@ public struct MenuBarClearance: Hashable, Sendable {
         public let isOnline: Bool
         public let mirroredID: ID?
         public let model: Model?
+        public let mode: Mode?
+        public let reportedSizeMillimeters: CGSize?
+        public let isActive: Bool
+        private var attachment: UUID? = nil
 
         public init(
-            id: ID, bounds: CGRect, uuid: UUID? = nil, scale: Double = 1, pixelSize: CGSize? = nil, refreshInterval: Duration? = nil, diagonalInches: Double = 0, rotation: Double = 0,
-            isMain: Bool = false, isBuiltIn: Bool = false, isAsleep: Bool = false, isOnline: Bool = true, mirroredID: ID? = nil, model: Model? = nil
+            id: ID, bounds: CGRect, uuid: UUID? = nil, scale: Double = 1, pixelSize: CGSize? = nil, refreshInterval: Duration? = nil, diagonalInches: Double? = nil, rotation: Double = 0,
+            isMain: Bool = false, isBuiltIn: Bool = false, isAsleep: Bool = false, isOnline: Bool = true, mirroredID: ID? = nil, model: Model? = nil, mode: Mode? = nil,
+            reportedSizeMillimeters: CGSize? = nil, isActive: Bool = true
         ) {
-            (self.id, self.uuid, self.bounds, self.scale) = (id, uuid ?? id.unregisteredUUID, bounds, scale)
-            self.pixelSize = pixelSize ?? CGSize(width: bounds.width * scale, height: bounds.height * scale)
-            (self.refreshInterval, self.diagonalInches, self.rotation, self.mirroredID, self.model) = (refreshInterval, diagonalInches, rotation, mirroredID, model)
-            (self.isMain, self.isBuiltIn, self.isAsleep, self.isOnline) = (isMain, isBuiltIn, isAsleep, isOnline)
+            let reported = reportedSizeMillimeters.flatMap { size in size.isPositiveFinite ? size : nil }
+            let measured = reported.map { size in Measurement(value: hypot(size.width, size.height), unit: UnitLength.millimeters).converted(to: .inches).value }
+            (self.id, registeredUUID, self.bounds, self.rotation, self.mirroredID, self.model, self.mode) = (id, uuid, bounds, rotation, mirroredID, model, mode)
+            self.scale = mode?.scale ?? scale
+            self.pixelSize = mode?.pixelSize ?? pixelSize ?? CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            self.refreshInterval = mode.map(\.refreshInterval) ?? refreshInterval
+            (self.reportedSizeMillimeters, self.diagonalInches) = (reported, diagonalInches ?? measured ?? 0)
+            (self.isMain, self.isBuiltIn, self.isAsleep, self.isOnline, self.isActive) = (isMain, isBuiltIn, isAsleep, isOnline, isActive)
         }
 
-        public init(reading id: ID, refreshInterval: Duration? = nil) {
-            let (raw, bounds, mode) = (id.rawValue, id.bounds, id.mode)
-            let (millimeters, vendor, serial, mirrored) = (CGDisplayScreenSize(raw), CGDisplayVendorNumber(raw), CGDisplaySerialNumber(raw), CGDisplayMirrorsDisplay(raw))
-            let pixels = mode?.pixelSize ?? CGSize(width: CGDisplayPixelsWide(raw), height: CGDisplayPixelsHigh(raw))
-            let points = mode?.size.width ?? bounds.width
+        public init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let (uuid, mirroredID, model, mode): (UUID?, ID?, Model?, Mode?) = try (
+                fields.decode(forKey: .registeredUUID), fields.decode(forKey: .mirroredID), fields.decode(forKey: .model), fields.decode(forKey: .mode)
+            )
+            let (pixelSize, refreshInterval, diagonalInches, reported): (CGSize, Duration?, Double, CGSize?) = try (
+                fields.decode(forKey: .pixelSize), fields.decode(forKey: .refreshInterval), fields.decode(forKey: .diagonalInches), fields.decode(forKey: .reportedSizeMillimeters)
+            )
+            let (isMain, isBuiltIn, isAsleep, isOnline, isActive): (Bool, Bool, Bool, Bool, Bool) = try (
+                fields.decode(forKey: .isMain), fields.decode(forKey: .isBuiltIn), fields.decode(forKey: .isAsleep), fields.decode(forKey: .isOnline), fields.decode(forKey: .isActive)
+            )
+            try self.init(
+                id: fields.decode(forKey: .id), bounds: fields.decode(forKey: .bounds), uuid: uuid, scale: fields.decode(forKey: .scale), pixelSize: pixelSize, refreshInterval: refreshInterval,
+                diagonalInches: diagonalInches, rotation: fields.decode(forKey: .rotation), isMain: isMain, isBuiltIn: isBuiltIn, isAsleep: isAsleep, isOnline: isOnline, mirroredID: mirroredID,
+                model: model, mode: mode, reportedSizeMillimeters: reported, isActive: isActive)
+        }
+
+        public init(reading id: ID) {
+            self = DisplayObservation.system.sampling(id) { attachment in Self(measuring: id, attachment: attachment) } ?? Self(id: id, bounds: .zero, isOnline: false, isActive: false)
+        }
+
+        fileprivate init(measuring id: ID, attachment: UUID?) {
+            let (raw, bounds, pixels) = (id.rawValue, id.bounds, id.pixelSize)
+            let (vendor, serial, source) = (CGDisplayVendorNumber(raw), CGDisplaySerialNumber(raw), CGDisplayMirrorsDisplay(raw))
             self.init(
-                id: id, bounds: bounds, uuid: id.uuid, scale: points > 0 ? pixels.width / points : 1, pixelSize: pixels, refreshInterval: refreshInterval ?? mode?.refreshInterval,
-                diagonalInches: millimeters.isPositiveFinite ? Measurement(value: hypot(millimeters.width, millimeters.height), unit: UnitLength.millimeters).converted(to: .inches).value : 0,
-                rotation: CGDisplayRotation(raw), isMain: CGDisplayIsMain(raw) != 0, isBuiltIn: CGDisplayIsBuiltin(raw) != 0, isAsleep: id.isAsleep, isOnline: CGDisplayIsOnline(raw) != 0,
-                mirroredID: mirrored == kCGNullDirectDisplay ? nil : ID(rawValue: mirrored),
-                model: vendor == .max ? nil : Model(vendor: vendor, product: CGDisplayModelNumber(raw), serialNumber: [0, .max].contains(serial) ? nil : serial))
+                id: id, bounds: bounds, uuid: id.registration, scale: pixels.scale(across: bounds.width), pixelSize: pixels, rotation: CGDisplayRotation(raw), isMain: CGDisplayIsMain(raw) != 0,
+                isBuiltIn: CGDisplayIsBuiltin(raw) != 0, isAsleep: id.isAsleep, isOnline: CGDisplayIsOnline(raw) != 0, mirroredID: source == kCGNullDirectDisplay ? nil : ID(rawValue: source),
+                model: vendor == .max ? nil : Model(vendor: vendor, product: CGDisplayModelNumber(raw), serialNumber: [0, .max].contains(serial) ? nil : serial), mode: id.mode,
+                reportedSizeMillimeters: CGDisplayScreenSize(raw), isActive: CGDisplayIsActive(raw) != 0)
+            self.attachment = attachment
         }
 
-        public var isUsable: Bool { !isAsleep && isOnline && bounds.isFiniteNonEmpty }
+        public var uuid: UUID { registeredUUID ?? attachment ?? id.unregisteredUUID }
+
+        public var isUsable: Bool { isActive && isOnline && !isAsleep && bounds.isFiniteNonEmpty }
 
         public var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
-    }
 
-    fileprivate static let systemDefaults = Mutex((windowManager: UserDefaults(suiteName: "com.apple.WindowManager"), dock: UserDefaults(suiteName: "com.apple.dock")))
-    private static let reconfiguration = Broadcast<Void>()
+        package var hasAttachment: Bool { attachment != nil }
+
+        package var isCurrentAttachment: Bool { attachment.map { attachment in DisplayObservation.system.isAttached(attachment, to: id) } ?? false }
+    }
 
     public let configuration: Configuration
     public let usableBounds: CGRect
@@ -138,10 +152,23 @@ public struct MenuBarClearance: Hashable, Sendable {
     @Init(default: nil) public let stageManagerEdge: Direction?
     @Init(.public) public package(set) var stageManagerExtent: Double? = nil
     @Init(default: SystemTiling()) public let systemTiling: SystemTiling
+    @Init(default: nil) public let appKitFrame: CGRect?
+    @Init(default: nil) public let backingScaleFactor: CGFloat?
+    @Init(default: nil) public let minimumRefreshInterval: Duration?
 
     public init(unobstructed configuration: Configuration) { self.init(configuration: configuration, usableBounds: configuration.bounds) }
 
     public var id: Configuration.ID { configuration.id }
+
+    public var refreshInterval: Duration? { minimumRefreshInterval ?? configuration.refreshInterval }
+
+    public var quartzToAppKit: CGAffineTransform? {
+        appKitFrame.flatMap { frame in
+            let bounds = configuration.bounds
+            return frame.isFiniteNonEmpty && bounds.isFiniteNonEmpty && frame.size == bounds.size
+                ? CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: frame.minX - bounds.minX, ty: frame.maxY + bounds.minY) : nil
+        }
+    }
 
     public subscript<Value>(dynamicMember path: KeyPath<Configuration, Value>) -> Value { configuration[keyPath: path] }
 
@@ -156,7 +183,7 @@ public struct MenuBarClearance: Hashable, Sendable {
         }
     }
 
-    private static func listed(
+    static func listed(
         _ call: DesktopError.Call, retries: Int, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
     ) throws(DesktopError) -> [ID] {
         var count: UInt32 = 0
@@ -173,54 +200,37 @@ public struct MenuBarClearance: Hashable, Sendable {
     }
 
     @MainActor public static func screens(bezelRadii: @MainActor (ID) -> BezelRadii = { _ in .zero }) -> [Self] {
-        NSScreen.screens.compactMap { screen in screen.display(bezelRadii: screen.displayID.map(bezelRadii) ?? .zero) }
+        let preferences = DisplayObservation.system.preferences
+        return NSScreen.screens.compactMap { screen in screen.display(under: preferences, bezelRadii: bezelRadii) }
     }
 
-    // --- [CHANGES]
+    // --- [CONFIGURATION]
 
     public static func apply(_ changes: [Change], lasting scope: CGConfigureOption = .forAppOnly) throws(DesktopError) {
-        var opened: CGDisplayConfigRef?
-        let transaction = try unsafe CGBeginDisplayConfiguration(&opened).checked(.beginConfiguration) { unsafe opened }
-        let failure = changes.firstNonNil { change -> DesktopError? in
-            do throws(DesktopError) {
-                try unsafe change.configure(in: transaction)
-                return nil
-            } catch { return error }
-        }
-        switch failure {
-        case let error?:
-            _ = unsafe CGCancelDisplayConfiguration(transaction)
-            throw error
-        case nil: try unsafe CGCompleteDisplayConfiguration(transaction, scope).checked(.completeConfiguration) {}
-        }
+        let modes = Dictionary(uniqueKeysWithValues: Set(changes.compactMap { change in change[case: \.mode]?.on }).map { id in (id, id.supportedModes) })
+        try unsafe apply(
+            changes,
+            begin: { () throws(DesktopError) in
+                var opened: CGDisplayConfigRef?
+                return try unsafe CGBeginDisplayConfiguration(&opened).checked(.beginConfiguration) { unsafe opened }
+            }, stage: { change, transaction throws(DesktopError) in try unsafe change.configure(in: transaction, modes: modes) },
+            cancel: { transaction in unsafe CGCancelDisplayConfiguration(transaction) }, complete: { transaction in unsafe CGCompleteDisplayConfiguration(transaction, scope) })
     }
 
-    public static func reconfigurations() throws(DesktopError) -> AsyncStream<Void> {
-        try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
-            try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked(.reconfigurationCallback) {
-                let settings = systemDefaults.withLock { domains in
-                    [\UserDefaults.stageManagerIsOn, \.stageManagerHidesStrip, \.tilesAtEdges, \.tilesAtTop, \.tilesWithOptionKey].compactMap { key in
-                        domains.windowManager?.observe(key) { _, _ in reconfiguration.yield(()) }
-                    } + [domains.dock?.observe(\.opensMissionControlAtTop) { _, _ in reconfiguration.yield(()) }].compactMap(\.self)
-                }
-                return { @Sendable in
-                    settings.forEach { observation in observation.invalidate() }
-                    _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil)
-                }
+    static func apply<Transaction>(
+        _ changes: [Change], begin: () throws(DesktopError) -> Transaction, stage: (Change, Transaction) throws(DesktopError) -> Void, cancel: (Transaction) -> CGError,
+        complete: (Transaction) -> CGError
+    ) throws(DesktopError) {
+        switch changes.count {
+        case 0: return
+        default:
+            let transaction = try begin()
+            do throws(DesktopError) { try changes.forEach { change throws(DesktopError) in try stage(change, transaction) } } catch {
+                let status = cancel(transaction)
+                throw status == .success ? error : .cancellationFailed(error, GraphicsStatus(status))
             }
+            try complete(transaction).checked(.completeConfiguration) {}
         }
-    }
-
-    private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in
-        switch flags.intersection(.beginConfigurationFlag) {
-        case []: reconfiguration.yield(())
-        default: ()
-        }
-    }
-
-    @MainActor public static func changes(bezelRadii: @escaping @MainActor @Sendable (ID) -> BezelRadii = { _ in .zero }) throws(DesktopError) -> some AsyncSequence<[Self], Never> & Sendable {
-        let screens = NotificationCenter.default.signals(of: NSApplication.self, for: .didChangeScreenParameters)
-        return chain([()].async, merge(try reconfigurations(), screens)).map { _ in await Self.screens(bezelRadii: bezelRadii) }.removeDuplicates()
     }
 }
 
@@ -229,7 +239,7 @@ public struct MenuBarClearance: Hashable, Sendable {
 extension Display.Configuration {
     package func display(
         named name: String? = nil, frame: CGRect, visibleFrame: CGRect, safeAreaInsets safe: PaddingInsets = .zero, besideNotch areas: (left: CGRect, right: CGRect)? = nil,
-        bezelRadii: BezelRadii = .zero, stageManagerEdge: Direction? = nil, systemTiling: Display.SystemTiling = []
+        bezelRadii: BezelRadii = .zero, stageManagerEdge: Direction? = nil, systemTiling: Display.SystemTiling = [], backingScaleFactor: CGFloat? = nil, minimumRefreshInterval: Duration? = nil
     ) -> Display? {
         let usable = PaddingInsets(
             top: max(safe.top, frame.maxY - visibleFrame.maxY), bottom: max(safe.bottom, visibleFrame.minY - frame.minY), left: max(safe.left, visibleFrame.minX - frame.minX),
@@ -239,8 +249,9 @@ extension Display.Configuration {
             safe.top > 0 && right.minX > left.maxX ? CGRect(x: bounds.minX + left.maxX - frame.minX, y: bounds.minY, width: right.minX - left.maxX, height: safe.top) : nil
         }
         return bounds.isFiniteNonEmpty && usable.isFiniteNonEmpty
-            ? Display(configuration: self, usableBounds: usable, name: name, safeAreaInsets: safe, notch: notch, bezelRadii: bezelRadii, stageManagerEdge: stageManagerEdge, systemTiling: systemTiling)
-            : nil
+            ? Display(
+                configuration: self, usableBounds: usable, name: name, safeAreaInsets: safe, notch: notch, bezelRadii: bezelRadii, stageManagerEdge: stageManagerEdge, systemTiling: systemTiling,
+                appKitFrame: frame, backingScaleFactor: backingScaleFactor, minimumRefreshInterval: minimumRefreshInterval) : nil
     }
 }
 
@@ -248,9 +259,9 @@ extension Tagged<Display, CGDirectDisplayID> {
     public static var main: Self { Self(rawValue: CGMainDisplayID()) }
 
     public init?(uuid: UUID) {
-        switch CFUUIDCreateFromString(nil, uuid.uuidString as CFString).map({ identifier in CGDisplayGetDisplayIDFromUUID(identifier) }) {
-        case kCGNullDirectDisplay, nil: return nil
-        case let id?: self.init(rawValue: id)
+        switch CFUUIDCreateFromString(nil, uuid.uuidString as CFString).map({ identifier in Self(rawValue: CGDisplayGetDisplayIDFromUUID(identifier)) }) {
+        case let candidate? where candidate.rawValue != kCGNullDirectDisplay && candidate.registeredUUID == uuid: self = candidate
+        case .some, nil: return nil
         }
     }
 
@@ -258,10 +269,11 @@ extension Tagged<Display, CGDirectDisplayID> {
 
     public var isAsleep: Bool { CGDisplayIsAsleep(rawValue) != 0 }
 
-    public var uuid: UUID {
-        let identifier = unsafe CGDisplayCreateUUIDFromDisplayID(rawValue)?.takeRetainedValue()
-        return identifier.flatMap { identifier in CFUUIDCreateString(nil, identifier) }.flatMap { spelling in UUID(uuidString: spelling as String) } ?? unregisteredUUID
-    }
+    public var registeredUUID: UUID? { DisplayObservation.system.sampling(self) { _ in registration } }
+
+    public var uuid: UUID { DisplayObservation.system.sampling(self) { attachment in registration ?? attachment } ?? unregisteredUUID }
+
+    fileprivate var registration: UUID? { unsafe CGDisplayCreateUUIDFromDisplayID(rawValue).map { registered in UUID(unsafe registered.takeRetainedValue()) } }
 
     fileprivate var unregisteredUUID: UUID {
         UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(rawValue >> 24), UInt8(rawValue >> 16 & 0xFF), UInt8(rawValue >> 8 & 0xFF), UInt8(rawValue & 0xFF)))
@@ -273,30 +285,40 @@ extension Tagged<Display, CGDirectDisplayID> {
 
     fileprivate var supportedModes: [CGDisplayMode] { CGDisplayCopyAllDisplayModes(rawValue, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? [] }
 
+    package var scale: Double { mode?.scale ?? pixelSize.scale(across: bounds.width) }
+
+    fileprivate var pixelSize: CGSize { CGSize(width: CGDisplayPixelsWide(rawValue), height: CGDisplayPixelsHigh(rawValue)) }
+
     @MainActor public var screen: NSScreen? { NSScreen.screens.first { screen in screen.displayID == self } }
+}
+
+extension CGSize {
+    fileprivate func scale(across points: CGFloat) -> Double {
+        let ratio = width / points
+        return ratio.isFinite && ratio > 0 ? ratio : 1
+    }
 }
 
 extension Display.Mode {
     fileprivate init(_ mode: CGDisplayMode) {
         self.init(
             id: mode.ioDisplayModeID, size: CGSize(width: mode.width, height: mode.height), pixelSize: CGSize(width: mode.pixelWidth, height: mode.pixelHeight),
-            refreshInterval: mode.refreshRate > 0 ? .seconds(1 / mode.refreshRate) : nil, isUsableForDesktop: mode.isUsableForDesktopGUI())
+            refreshInterval: mode.refreshRate.isFinite && mode.refreshRate > 0 ? .seconds(1 / mode.refreshRate) : nil, isUsableForDesktop: mode.isUsableForDesktopGUI())
     }
 }
 
 extension Display.Change {
-    fileprivate func configure(in transaction: CGDisplayConfigRef?) throws(DesktopError) {
+    fileprivate func configure(in transaction: CGDisplayConfigRef?, modes: [Display.ID: [CGDisplayMode]]) throws(DesktopError) {
         switch self {
         case .mode(let mode, let id):
-            switch id.supportedModes.first(where: { supported in supported.ioDisplayModeID == mode.id }) {
-            case let supported?: try unsafe CGConfigureDisplayWithDisplayMode(transaction, id.rawValue, supported, nil).checked(.configureMode) {}
-            case nil: throw .unsupported(mode, on: id)
-            }
+            let supported = try DesktopError.require(modes[id]?.first { supported in Display.Mode(supported) == mode }, or: .unsupported(mode, on: id))
+            try unsafe CGConfigureDisplayWithDisplayMode(transaction, id.rawValue, supported, nil).checked(.configureMode) {}
         case .origin(let point, let id):
-            switch (Int32(exactly: point.x.rounded()), Int32(exactly: point.y.rounded())) {
-            case (let x?, let y?): try unsafe CGConfigureDisplayOrigin(transaction, id.rawValue, x, y).checked(.configureOrigin) {}
-            case (nil, _), (_, nil): throw .graphics(.configureOrigin, GraphicsStatus(.rangeCheck))
-            }
+            let (x, y) = try (
+                DesktopError.require(Int32(exactly: point.x.rounded()), or: .graphics(.configureOrigin, GraphicsStatus(.rangeCheck))),
+                DesktopError.require(Int32(exactly: point.y.rounded()), or: .graphics(.configureOrigin, GraphicsStatus(.rangeCheck)))
+            )
+            try unsafe CGConfigureDisplayOrigin(transaction, id.rawValue, x, y).checked(.configureOrigin) {}
         case .mirror(let id, let source): try unsafe CGConfigureDisplayMirrorOfDisplay(transaction, id.rawValue, source?.rawValue ?? kCGNullDirectDisplay).checked(.configureMirror) {}
         }
     }
@@ -305,53 +327,26 @@ extension Display.Change {
 extension NSScreen {
     public var displayID: Display.ID? { cgDirectDisplayID.map(Display.ID.init(rawValue:)) }
 
-    public func display(bezelRadii: BezelRadii = .zero) -> Display? {
+    @MainActor public func display(bezelRadii: BezelRadii = .zero) -> Display? { display(under: DisplayObservation.system.preferences) { _ in bezelRadii } }
+
+    @MainActor fileprivate func display(
+        under preferences: (stageManagerEdge: Direction?, systemTiling: Display.SystemTiling), bezelRadii: @MainActor (Display.ID) -> BezelRadii
+    ) -> Display? {
         displayID.flatMap { id in
-            let safe = safeAreaInsets
-            let (stageManagerEdge, systemTiling) = Display.systemDefaults.withLock { domains in
-                (
-                    domains.windowManager?.stageManagerEdge(besideDock: domains.dock),
-                    Display.SystemTiling(windowManager: domains.windowManager, dock: domains.dock, separateSpaces: NSScreen.screensHaveSeparateSpaces)
-                )
+            DisplayObservation.system.sampling(id) { attachment in
+                let safe = safeAreaInsets
+                return Display.Configuration(measuring: id, attachment: attachment).display(
+                    named: localizedName, frame: frame, visibleFrame: visibleFrame, safeAreaInsets: PaddingInsets(top: safe.top, bottom: safe.bottom, left: safe.left, right: safe.right),
+                    besideNotch: auxiliaryTopLeftArea.flatMap { left in auxiliaryTopRightArea.map { right in (left, right) } }, bezelRadii: bezelRadii(id),
+                    stageManagerEdge: preferences.stageManagerEdge, systemTiling: preferences.systemTiling, backingScaleFactor: backingScaleFactor > 0 ? backingScaleFactor : nil,
+                    minimumRefreshInterval: minimumRefreshInterval > 0 ? .seconds(minimumRefreshInterval) : nil)
             }
-            return Display.Configuration(reading: id, refreshInterval: minimumRefreshInterval > 0 ? .seconds(minimumRefreshInterval) : nil).display(
-                named: localizedName, frame: frame, visibleFrame: visibleFrame, safeAreaInsets: PaddingInsets(top: safe.top, bottom: safe.bottom, left: safe.left, right: safe.right),
-                besideNotch: auxiliaryTopLeftArea.flatMap { left in auxiliaryTopRightArea.map { right in (left, right) } }, bezelRadii: bezelRadii, stageManagerEdge: stageManagerEdge,
-                systemTiling: systemTiling)
-        }
-    }
-}
-
-extension Display.SystemTiling {
-    package init(windowManager: UserDefaults?, dock: UserDefaults?, separateSpaces: Bool) {
-        let answers: [(option: Self, isOn: Bool?)] = [
-            (.edges, windowManager?.tilesAtEdges), (.top, windowManager?.tilesAtTop), (.optionKey, windowManager?.tilesWithOptionKey), (.missionControlAtTop, dock?.opensMissionControlAtTop)
-        ]
-        let active = Self(answers.compactMap { answer in answer.isOn == false ? nil : answer.option })
-        self = separateSpaces ? active : active.intersection(.missionControlAtTop)
-    }
-}
-
-extension UserDefaults {
-    @objc(GloballyEnabled) fileprivate dynamic var stageManagerIsOn: Bool { bool(forKey: #keyPath(UserDefaults.stageManagerIsOn)) }
-    @objc(AutoHide) fileprivate dynamic var stageManagerHidesStrip: Bool { bool(forKey: #keyPath(UserDefaults.stageManagerHidesStrip)) }
-    @objc(EnableTilingByEdgeDrag) fileprivate dynamic var tilesAtEdges: Bool { object(forKey: #keyPath(UserDefaults.tilesAtEdges)) as? Bool ?? true }
-    @objc(EnableTopTilingByEdgeDrag) fileprivate dynamic var tilesAtTop: Bool { object(forKey: #keyPath(UserDefaults.tilesAtTop)) as? Bool ?? true }
-    @objc(EnableTilingOptionAccelerator) fileprivate dynamic var tilesWithOptionKey: Bool { object(forKey: #keyPath(UserDefaults.tilesWithOptionKey)) as? Bool ?? true }
-    @objc(enterMissionControlByTopWindowDrag) fileprivate dynamic var opensMissionControlAtTop: Bool { object(forKey: #keyPath(UserDefaults.opensMissionControlAtTop)) as? Bool ?? true }
-
-    fileprivate func stageManagerEdge(besideDock dock: UserDefaults?) -> Direction? {
-        let edge = dock?.string(forKey: "orientation").flatMap(Direction.init(rawValue:))
-        return switch (stageManagerIsOn && !stageManagerHidesStrip, edge) {
-        case (false, _): nil
-        case (true, let edge?) where edge.axis == .horizontal: edge.opposite
-        case (true, _): Locale.preferredLocales.first?.language.characterDirection == .rightToLeft ? .right : .left
         }
     }
 }
 
 extension CGError {
-    fileprivate func checked<Value>(_ call: DesktopError.Call, _ value: () -> Value) throws(DesktopError) -> Value {
+    func checked<Value>(_ call: DesktopError.Call, _ value: () -> Value) throws(DesktopError) -> Value {
         switch self {
         case .success: value()
         case let failure: throw .graphics(call, GraphicsStatus(failure))

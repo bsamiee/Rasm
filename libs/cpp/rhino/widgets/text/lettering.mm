@@ -28,7 +28,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "graphics/imaging/pixel_format.h"
+#include "graphics/shading/pixel_format.h"
 #include "rhino/document/annotation.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"

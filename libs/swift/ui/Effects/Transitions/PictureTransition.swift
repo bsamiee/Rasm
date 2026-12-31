@@ -20,12 +20,16 @@ public protocol PictureGeometry: Sendable {
 
     init(of transition: effect_transition)
 
+    func matches(_ other: Self) -> Bool
+
     func place(in transition: inout effect_transition)
 }
 
+extension PictureGeometry { public func matches(_ other: Self) -> Bool { bytes == other.bytes } }
+
 public protocol LayerGeometry: PictureGeometry { static var view: String { get } }
 
-protocol SheetGeometry: PictureGeometry, ListedRecord { static var member: any WritableKeyPath<effect_transition, Self> & Sendable { get } }
+protocol SheetGeometry: PictureGeometry, NativeRecord { static var member: any WritableKeyPath<effect_transition, Self> & Sendable { get } }
 
 public struct FlatGeometry: LayerGeometry {
     public static let code = effect_transition_geometry.flat
@@ -43,7 +47,7 @@ public struct FlatGeometry: LayerGeometry {
 
 // --- [FIELDS]
 
-public struct TransitionFieldGrid: Equatable, Sendable {
+public struct TransitionFieldGrid: Hashable, Sendable {
     public let columns: Int
     public let rows: Int
     let samples: [SIMD4<Float>]
@@ -158,7 +162,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
 
 extension PictureTransition: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        identical(lhs.scene, rhs.scene) && lhs.geometry.bytes == rhs.geometry.bytes
+        lhs.scene == rhs.scene && lhs.geometry.matches(rhs.geometry)
             && (lhs.guide, lhs.motion, lhs.density, lhs.light, lhs.paints) == (rhs.guide, rhs.motion, rhs.density, rhs.light, rhs.paints)
             && (lhs.measuresPoints, lhs.followsLayoutDirection) == (rhs.measuresPoints, rhs.followsLayoutDirection)
     }
@@ -185,7 +189,7 @@ extension TransitionFieldGrid {
         samples.withUnsafeBytes { bytes in
             switch bytes.baseAddress {
             case let address?: unsafe texture.replace(region: MTLRegionMake2D(0, 0, columns, rows), mipmapLevel: 0, withBytes: address, bytesPerRow: columns * MemoryLayout<SIMD4<Float>>.stride)
-            case nil: ()
+            case nil: break
             }
         }
         return texture
@@ -198,6 +202,8 @@ extension SheetGeometry {
     public var bytes: Data { withUnsafeBytes(of: held) { bytes in unsafe Data(bytes) } }
 
     public init(of transition: effect_transition) { self = transition[keyPath: Self.member] }
+
+    public func matches(_ other: Self) -> Bool { held == other.held }
 
     public func place(in transition: inout effect_transition) { transition[keyPath: Self.member] = held }
 }

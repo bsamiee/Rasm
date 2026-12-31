@@ -12,7 +12,6 @@ public struct CollectionRow<Leading: View, Trailing: View>: View {
     private let trailing: Trailing
 
     @Environment(\.theme) private var theme
-    @Environment(\.appearsActive) private var appearsActive
     @Environment(\.isEnabled) private var isEnabled
 
     public init(
@@ -28,9 +27,7 @@ public struct CollectionRow<Leading: View, Trailing: View>: View {
     }
 
     public var body: some View {
-        let shape = theme.surfaceShape(.control)
         let ink: (title: SolvedColorScheme.Role, subtitle: SolvedColorScheme.Role) = isEnabled ? (.primary, .secondary) : (.disabled, .disabled)
-        let wash: SolvedColorScheme.Role? = isSelected ? .selected : isHighlighted && isEnabled ? .hover : nil
         HStack(spacing: theme.spacing.item) {
             leading
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
@@ -38,8 +35,27 @@ public struct CollectionRow<Leading: View, Trailing: View>: View {
                 subtitle.map { subtitle in subtitle.font(theme.typography.caption).foregroundStyle(ink.subtitle).lineLimit(1).helpWhenTruncated(subtitle) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             trailing
-        }.padding(.vertical, theme.spacing.xs).padding(.horizontal, theme.spacing.sm).background {
+        }.rowSurface(isSelected: isSelected, isHighlighted: isHighlighted)
+    }
+}
+
+private struct RowSurface: ViewModifier {
+    let isSelected: Bool
+    let isHighlighted: Bool
+
+    @Environment(\.theme) private var theme
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        let shape = theme.surfaceShape(.control)
+        let wash: SolvedColorScheme.Role? = isSelected ? .selected : isHighlighted && isEnabled ? .hover : nil
+        content.padding(.vertical, theme.spacing.xs).padding(.horizontal, theme.spacing.sm).background {
             wash.map { wash in shape.fill(theme.colors[wash]).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity) }
         }.selectionCue(isSelected, in: shape).accessibilityElement(children: .contain)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View { func rowSurface(isSelected: Bool, isHighlighted: Bool) -> some View { modifier(RowSurface(isSelected: isSelected, isHighlighted: isHighlighted)) } }

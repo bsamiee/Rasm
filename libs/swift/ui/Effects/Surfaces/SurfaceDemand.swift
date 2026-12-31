@@ -23,15 +23,16 @@ struct FrameFaults: Sendable {
     let recoveries: Int
     private(set) var refusal: RenderingError?
     private(set) var content: UInt64 = 0
-    private var refused: (count: Int, latest: UInt64)?
+    private var refused: Set<UInt64> = []
+    private var firstContent: UInt64 = 0
     private var recovered = 0
 
     init(refusedContents: Int = 2, recoveries: Int = 3) { (self.refusedContents, self.recoveries) = (refusedContents, recoveries) }
 
     mutating func fail(_ error: RenderingError, of content: UInt64) {
-        let counts = error.refusesResubmission && refused?.latest != content
-        refused = counts ? ((refused?.count ?? 0) + 1, content) : refused
-        refusal = counts && (content == self.content || (refused?.count ?? 0) >= refusedContents) ? error : refusal
+        let accepts = error.refusesResubmission && content >= firstContent && content <= self.content && refused.count < refusedContents
+        let new = accepts && refused.insert(content).inserted
+        refusal = new && (content == self.content || refused.count == refusedContents) ? error : refusal
     }
 
     mutating func recover(from error: RenderingError) {
@@ -41,17 +42,17 @@ struct FrameFaults: Sendable {
 
     mutating func refuse(_ error: RenderingError) { refusal = refusal ?? error }
 
-    mutating func complete() { recovered = 0 }
+    mutating func complete(isCurrent: Bool = true) { recovered = isCurrent ? 0 : recovered }
 
     fileprivate mutating func changeValue() {
-        content += 1
-        refusal = (refused?.count ?? 0) < refusedContents ? nil : refusal
+        content &+= 1
+        refusal = refused.count < refusedContents && recovered <= recoveries ? nil : refusal
     }
 
     fileprivate mutating func replaceProgram() {
-        let next = content + 1
+        let next = content &+ 1
         self = Self(refusedContents: refusedContents, recoveries: recoveries)
-        content = next
+        (content, firstContent) = (next, next)
     }
 }
 
@@ -110,7 +111,7 @@ struct SurfaceDemand: Sendable {
 
     mutating func take(_ change: Change) {
         switch change {
-        case .unchanged: ()
+        case .unchanged: break
         case .look: invalidate()
         case .value:
             faults.changeValue()
@@ -128,7 +129,7 @@ struct SurfaceDemand: Sendable {
     private mutating func invalidate() {
         revision &+= 1
         switch (cadence, answered?.isShown) {
-        case (.request, true?): ()
+        case (.request, true?) where drops == 0: break
         case (.display, _), (.demand, _), (.request, _): (answered, drops) = (nil, 0)
         }
     }
@@ -136,11 +137,12 @@ struct SurfaceDemand: Sendable {
     private mutating func replaceTarget() {
         generation &+= 1
         (encoding, isFull, lastShown, previewOverrun) = (nil, false, nil, 1)
-        invalidate()
+        (answered, drops) = (nil, 0)
+        revision &+= 1
     }
 
     mutating func reset() {
-        (answered, drops, isRecovering) = (nil, 0, false)
+        isRecovering = false
         replaceTarget()
     }
 
@@ -157,7 +159,7 @@ struct SurfaceDemand: Sendable {
         return attempt
     }
 
-    mutating func answer(_ attempt: SurfaceAttempt, isShown: Bool, isFinished: Bool = true) -> Bool {
+    @discardableResult mutating func answer(_ attempt: SurfaceAttempt, isShown: Bool, isFinished: Bool = true) -> Bool {
         let isAnswer = encoding === attempt && (faults.refusal == nil || !isShown)
         let settles = isAnswer && attempt.revision == revision && (isFinished || cadence != .demand)
         answered = settles ? (attempt, isShown) : answered
@@ -166,8 +168,10 @@ struct SurfaceDemand: Sendable {
     }
 
     mutating func complete(_ attempt: SurfaceAttempt, overrun: Double) {
-        faults.complete()
-        previewOverrun = isCurrent(attempt) && cadence == .demand && lastShown != revision && attempt.revision != revision ? overrun : 1
+        let active = isCurrent(attempt)
+        faults.complete(isCurrent: active)
+        let needsPreview = cadence == .demand && lastShown != revision && attempt.revision != revision
+        previewOverrun = active ? needsPreview ? overrun : 1 : previewOverrun
     }
 
     mutating func end(_ attempt: SurfaceAttempt) -> Bool {
@@ -176,10 +180,10 @@ struct SurfaceDemand: Sendable {
         return ends
     }
 
-    mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
-        let isHeld = answered?.attempt === attempt
-        drops += isHeld ? 1 : 0
-        let retries = isHeld && drops == 1
+    @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
+        let dropped = cadence != .display && answered?.attempt === attempt && drops < 2
+        let retries = dropped && drops == 0
+        drops += dropped ? 1 : 0
         answered = retries ? nil : answered
         return retries
     }

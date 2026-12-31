@@ -3,6 +3,7 @@ public import CasePaths
 public import Concurrency
 public import Desktop
 public import Encoding
+internal import Files
 public import Foundation
 public import JSONRPC
 public import Keyboard
@@ -39,6 +40,7 @@ public import WindowServer
     case alreadyRunning
     case statePersistenceFailed(path: FilePath, cause: NSError)
     case windowNotFound
+    case stalePreview
     case aggregate([Self])
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
@@ -59,22 +61,16 @@ public import WindowServer
             default: .foundation(error as NSError)
             }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Error {
-    static func failure(of body: () throws(Self) -> Void) -> Self? {
-        do throws(Self) {
-            try body()
+    static func replacing(_ path: FilePath, _ operation: () throws(FileError) -> Void) throws(Self) -> Self? {
+        do throws(FileError) {
+            try operation()
             return nil
-        } catch { return error }
-    }
-
-    static func failure(of body: () async throws(Self) -> Void) async -> Self? {
-        do throws(Self) {
-            try await body()
-            return nil
-        } catch { return error }
+        } catch {
+            switch error {
+            case .replacementCommitted(let destination, _): return .statePersistenceFailed(path: destination, cause: error as NSError)
+            default: throw .statePersistenceFailed(path: path, cause: error as NSError)
+            }
+        }
     }
 }

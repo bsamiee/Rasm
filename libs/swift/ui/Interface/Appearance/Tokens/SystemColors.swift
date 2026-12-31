@@ -9,34 +9,54 @@ private import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class SystemColors: Hashable, Sendable {
+    struct Sample: Sendable {
+        let colors: [SolvedColorScheme.Role: PerceptualColor]
+        let isReusable: Bool
+    }
+
+    private let supplied: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]]
     private let samples: Mutex<[ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]]>
     let choosesAccent = UserDefaults.standard.object(forKey: "AppleAccentColor") != nil
 
-    init(_ samples: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:]) { self.samples = Mutex(samples) }
+    init(_ supplied: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:]) {
+        self.supplied = supplied
+        samples = Mutex([:])
+    }
 
-    func colors(for appearance: ThemeDocument.Appearance) -> [SolvedColorScheme.Role: PerceptualColor] {
-        samples.withLock { samples in samples[appearance] }
-            ?? {
-                let sample = Self.sample(appearance)
-                samples.withLock { samples in samples[appearance] = sample }
-                return sample
-            }()
+    func sample(in environment: EnvironmentValues) -> Sample {
+        let (scheme, contrast) = (environment.colorScheme, environment.colorSchemeContrast)
+        let key = ThemeDocument.Appearance(scheme: scheme, contrast: contrast)
+        let appearance = NSAppearance.resolved(for: scheme, contrast: contrast)
+        let isCanonical = appearance?.isCanonical(for: scheme, contrast: contrast) == true
+        return supplied[key].map { Sample(colors: $0, isReusable: false) } ?? (isCanonical ? samples.withLock { $0[key] } : nil).map { Sample(colors: $0, isReusable: true) }
+            ?? read(key, from: appearance, isCanonical: isCanonical, in: environment)
+    }
+
+    private func read(_ key: ThemeDocument.Appearance, from appearance: NSAppearance?, isCanonical: Bool, in environment: EnvironmentValues) -> Sample {
+        let readings = SolvedColorScheme.Role.system.map { color, roles in
+            let native = appearance.flatMap(color.resolvedPerceptualColor)
+            let sample = native ?? PerceptualColor(resolved: SwiftUI.Color(nsColor: color).resolveHDR(in: environment))
+            return (colors: roles.map { ($0, sample) }, matched: native != nil)
+        }
+        let colors = Dictionary(uniqueKeysWithValues: readings.flatMap(\.colors))
+        let isReusable = isCanonical && readings.allSatisfy(\.matched)
+        let kept =
+            isReusable
+            ? samples.withLock { held in
+                held.merge([key: colors]) { first, _ in first }
+                return held[key]
+            } : nil
+        return Sample(colors: kept ?? colors, isReusable: isReusable)
     }
 
     func refreshed() -> SystemColors {
         let held = samples.withLock(\.self)
-        let current = Dictionary(uniqueKeysWithValues: held.keys.map { appearance in (appearance, Self.sample(appearance)) })
-        let next = SystemColors(current)
-        return current == held && next.choosesAccent == choosesAccent ? self : next
-    }
-
-    private static func sample(_ appearance: ThemeDocument.Appearance) -> [SolvedColorScheme.Role: PerceptualColor] {
-        appearance.traits.flatMap { scheme, contrast in
-            NSAppearance.resolved(for: scheme, contrast: contrast).map { effective in
-                Dictionary(
-                    uniqueKeysWithValues: SolvedColorScheme.Role.allCases.compactMap { role in role.system.flatMap { color in color.resolvedPerceptualColor(in: effective).map { (role, $0) } } })
-            }
-        } ?? [:]
+        let next = SystemColors(supplied)
+        let fresh: [ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]] = held.keys.reduce(into: [:]) { fresh, key in
+            let sample = key.traits.map { scheme, contrast in next.sample(in: ResolvedAppearance(colorScheme: scheme, contrast: contrast).environmentValues) }
+            fresh[key] = sample.flatMap { $0.isReusable ? $0.colors : nil }
+        }
+        return fresh == held && next.choosesAccent == choosesAccent ? self : next
     }
 
     static func == (lhs: SystemColors, rhs: SystemColors) -> Bool { lhs === rhs }
@@ -63,12 +83,11 @@ final class SystemColorStore: Observable, Sendable {
         return state.withLock(\.self)
     }
 
-    private func refresh() {
+    @MainActor private func refresh() {
         let held = state.withLock(\.self)
-        let current = held.refreshed()
-        switch current {
-        case held: break
-        default: registrar.withMutation(of: self, keyPath: \.colors) { state.withLock { state in state = current } }
+        switch held.refreshed() {
+        case held: ()
+        case let current: registrar.withMutation(of: self, keyPath: \.colors) { state.withLock { latest in latest = latest === held ? current : latest } }
         }
     }
 }
@@ -78,28 +97,13 @@ private struct SystemColorHost: ViewModifier { func body(content: Content) -> so
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SolvedColorScheme.Role {
-    fileprivate var system: NSColor? {
-        switch self {
-        case .canvas: .textBackgroundColor
-        case .surface: .controlBackgroundColor
-        case .panel, .raisedSurface: .windowBackgroundColor
-        case .overlay: .underPageBackgroundColor
-        case .primary: .labelColor
-        case .secondary: .secondaryLabelColor
-        case .muted: .tertiaryLabelColor
-        case .disabled: .disabledControlTextColor
-        case .border, .borderSubtle: .separatorColor
-        case .accent: .controlAccentColor
-        case .hover: .quaternarySystemFill
-        case .pressed: .tertiarySystemFill
-        case .disabledSurface: .quinarySystemFill
-        case .borderFocused: .keyboardFocusIndicatorColor
-        case .success: .systemGreen
-        case .warning: .systemOrange
-        case .destructive: .systemRed
-        case .info: .systemTeal
-        default: nil
-        }
+    fileprivate static var system: [(NSColor, [Self])] {
+        [
+            (.textBackgroundColor, [.canvas]), (.controlBackgroundColor, [.surface]), (.windowBackgroundColor, [.panel, .raisedSurface]), (.underPageBackgroundColor, [.overlay]),
+            (.labelColor, [.primary]), (.secondaryLabelColor, [.secondary]), (.tertiaryLabelColor, [.muted]), (.disabledControlTextColor, [.disabled]), (.separatorColor, [.border, .borderSubtle]),
+            (.controlAccentColor, [.accent]), (.quaternarySystemFill, [.hover]), (.tertiarySystemFill, [.pressed]), (.quinarySystemFill, [.disabledSurface]),
+            (.keyboardFocusIndicatorColor, [.borderFocused]), (.systemGreen, [.success]), (.systemOrange, [.warning]), (.systemRed, [.destructive]), (.systemTeal, [.info])
+        ]
     }
 }
 

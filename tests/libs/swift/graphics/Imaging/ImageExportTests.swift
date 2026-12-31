@@ -13,6 +13,23 @@ internal import Testing
 
 private let picture = Raster<SIMD4<UInt8>>(width: 3, height: 7) { x, y in x == 0 ? SIMD4<UInt8>(100, UInt8(15 * y), 20, 128) : SIMD4<UInt8>(UInt8(120 * x), UInt8(35 * y), 200, 255) }
 
+enum Storage: CaseIterable {
+    case inABitmap
+    case awayFromTheOrigin
+    case inTiles
+
+    private var tile: Data { Raster(width: 256, height: picture.height) { x, y in x < picture.width ? picture[x, y] : .zero }.values.withUnsafeBytes { bytes in unsafe Data(bytes) } }
+
+    fileprivate func revision() throws -> RasterRevision {
+        switch self {
+        case .inABitmap: RasterRevision(try picture.image())
+        case .awayFromTheOrigin: try RasterRevision(CIImage(cgImage: picture.image()).transformed(by: CGAffineTransform(translationX: 40, y: -25)))
+        case .inTiles:
+            try RasterSnapshot(pixelWidth: picture.width, pixelHeight: picture.height, colorSpace: CGColorSpace(name: CGColorSpace.sRGB), tiles: [TileCoordinate(x: 0, y: 0): tile]).revision()
+        }
+    }
+}
+
 private func written(_ source: CGImageSource?, in space: CFString = CGColorSpace.sRGB) throws -> Raster<SIMD4<UInt8>> {
     let image = try #require(source.flatMap { source in CGImageSourceCreateImageAtIndex(source, 0, nil) })
     return try Raster(image, in: space)
@@ -31,10 +48,18 @@ private func written(_ source: CGImageSource?, in space: CFString = CGColorSpace
         try written(CGImageSourceCreateWithURL(url as CFURL, nil)).expect(matches: picture, within: 2)
     }
 
-    @Test func aRegionIsMeasuredFromTheBottomLeftAndCutAtTheEdges() async throws {
+    @Test(arguments: Storage.allCases) func aRegionIsMeasuredFromTheTopLeftAndCutAtTheEdges(storage: Storage) async throws {
         let url = try TemporaryFolder.current.url.appending(path: "region.png")
-        try await RasterRevision(picture.image()).export(to: url, region: CGRect(x: 1, y: -2, width: 9, height: 5), context: context)
-        try written(CGImageSourceCreateWithURL(url as CFURL, nil)).expect(matches: Raster(width: 2, height: 3) { x, y in picture[x + 1, y + 4] }, within: 2)
+        let (revision, region) = (try storage.revision(), CGRect(x: 1, y: -2, width: 9, height: 5))
+        let expected = Raster(width: 2, height: 3) { x, y in picture[x + 1, y] }
+        try await revision.export(to: url, region: region, context: context)
+        try written(CGImageSourceCreateWithURL(url as CFURL, nil)).expect(matches: expected, within: 2, "Exported")
+        try await Raster(revision.preview(longestSide: 9, in: region, context: context)).expect(matches: expected, within: 2, "Previewed")
+    }
+
+    @Test func aRegionBesideThePictureIsRefused() async throws {
+        let revision = try RasterRevision(picture.image())
+        await #expect(throws: RenderingError.unmet(.region)) { try await revision.preview(longestSide: 9, in: CGRect(x: 3, y: 0, width: 2, height: 2), context: context) }
     }
 
     @Test func aColorOutsideSRGBStaysWhereNobodyAsksForAConversion() async throws {

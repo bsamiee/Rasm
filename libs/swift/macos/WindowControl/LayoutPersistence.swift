@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CasePathsCore
 internal import Encoding
 internal import Files
@@ -14,9 +15,8 @@ private struct StoredLayout: Codable {
     private let bookmarks: [String: Data]
 
     init(_ layout: WorkspaceLayoutSnapshot) {
-        self.layout = layout
-        let documents = Set(layout.apps.flatMap(\.files))
-        bookmarks = Dictionary(uniqueKeysWithValues: documents.compactMap { url in Result { try url.bookmarkData() }[case: \.success].map { bookmark in (url.absoluteString, bookmark) } })
+        self.layout = layout.persistable
+        bookmarks = layout.files.compactMapValues { url in try? url.bookmarkData() }
     }
 
     init(from decoder: any Decoder) throws(any Error) {
@@ -27,18 +27,19 @@ private struct StoredLayout: Codable {
     func encode(to encoder: any Encoder) throws(any Error) {
         try layout.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(bookmarks, forKey: .bookmarks)
+        try fields.encodeIfPresent(bookmarks.isEmpty ? nil : bookmarks, forKey: .bookmarks)
     }
 
-    var located: WorkspaceLayoutSnapshot { WorkspaceLayoutSnapshot(id: layout.id, name: layout.name, displays: layout.displays, apps: layout.apps.map { app in app.replacingFiles(with: current) }) }
-
-    private func current(_ url: URL) -> URL {
-        switch (FileManager.default.fileExists(atPath: url.path(percentEncoded: false)), bookmarks[url.absoluteString]) {
-        case (false, let bookmark?):
-            var isStale = false
-            return Result { try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) }[case: \.success] ?? url
-        case (true, _), (false, nil): return url
+    func located(_ request: WorkspaceLayoutSnapshot) -> WorkspaceLayoutSnapshot {
+        let files = (request.id == layout.id ? request.files : [:]).compactMapValues { url in
+            bookmarks[url.absoluteString].flatMap { bookmark in
+                var isStale = false
+                return try? url.status() == nil ? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale) : nil
+            }
         }
+        return files.isEmpty ? request : WorkspaceLayoutSnapshot(
+            id: request.id, name: request.name, displays: request.displays,
+            apps: request.apps.map { app in app.replacingFiles { url in files[url.absoluteString] ?? url } })
     }
 }
 
@@ -50,27 +51,32 @@ struct LayoutPersistence: Sendable {
 
     static func file(directory: FilePath, onFailure: @escaping @Sendable (WindowControlError) -> Void = { _ in }) -> Self {
         let path: @Sendable (WorkspaceLayoutSnapshot.ID) -> FilePath = { id in directory.appending("\(id.rawValue.uuidString).json") }
-        let stored: @Sendable (FilePath) throws(WindowControlError) -> StoredLayout = { file throws(WindowControlError) in
-            try persisting(file) { url in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(StoredLayout.self, from: Data(contentsOf: url)) }
+        let stored: @Sendable (FilePath) -> StoredLayout? = { file in
+            do throws(WindowControlError) {
+                return try persisting(file) { url in
+                    try url.contents().map { data in try JSONDecoder(dateDecodingStrategy: .iso8601).decode(StoredLayout.self, from: data) }
+                }
+            } catch {
+                onFailure(error)
+                return nil
+            }
         }
         return Self(
             loadAll: { () throws(WindowControlError) in
                 let files = try persisting(directory) { url in
-                    try url.ifPresent { try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) } ?? []
+                    try FileError.ifPresent { try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) } ?? []
                 }
                 return files.filter { file in file.pathExtension == "json" }.sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }.compactMap { file in
-                    switch Result(catching: { () throws(WindowControlError) in try stored(file.filePath) }) {
-                    case .success(let layout): return layout.located
-                    case .failure(let failure):
-                        onFailure(failure)
-                        return nil
-                    }
+                    stored(directory.appending(file.lastPathComponent)).map { $0.located($0.layout) }
                 }
             },
             save: { layout throws(WindowControlError) in
-                try persisting(path(layout.id)) { url in try url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(StoredLayout(layout))) }
-            }, delete: { id throws(WindowControlError) in _ = try persisting(path(id)) { url in try url.ifPresent { try FileManager.default.removeItem(at: url) } } },
-            located: { layout in Result { () throws(WindowControlError) in try stored(path(layout.id)) }[case: \.success]?.located ?? layout })
+                let file = path(layout.id)
+                let bytes = try persisting(file) { _ in try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(StoredLayout(layout)) }
+                let diagnostic = try WindowControlError.replacing(file) { () throws(FileError) in try file.url.writeAtomically(bytes) }
+                [diagnostic].compactMap(\.self).forEach(onFailure)
+            }, delete: { id throws(WindowControlError) in _ = try persisting(path(id)) { url in try url.remove() } },
+            located: { layout in stored(path(layout.id))?.located(layout) ?? layout })
     }
 
     private static func persisting<Value>(_ path: FilePath, _ body: (URL) throws(any Error) -> Value) throws(WindowControlError) -> Value {
@@ -80,9 +86,13 @@ struct LayoutPersistence: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension WorkspaceAppSnapshot {
-    fileprivate var files: [URL] { [documentURL, launchTarget?.file].compactMap(\.self).filter(\.isFileURL) }
+extension WorkspaceLayoutSnapshot {
+    fileprivate var files: [String: URL] {
+        apps.lazy.flatMap { app in [app.documentURL, app.launchTarget?.file] }.compactMap(\.self).filter(\.isFileURL).keyed(by: \.absoluteString)
+    }
+}
 
+extension WorkspaceAppSnapshot {
     fileprivate func replacingFiles(with current: (URL) -> URL) -> Self {
         var app = self
         app.documentURL =

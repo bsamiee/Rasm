@@ -109,14 +109,15 @@ struct DrawerTests {
             ([(20, .began, false), (35, .changed, false), (0, .ended, false)], 1, [.update(outwardOffset: 20), .update(outwardOffset: 55), .finish(outwardOffset: 55)]),
             ([(-20, .began, false), (-35, .changed, false), (0, .ended, false)], -1, [.update(outwardOffset: 20), .update(outwardOffset: 55), .finish(outwardOffset: 55)]),
             ([(20, .began, false), (0, .ended, false), (30, .began, true)], 1, [.update(outwardOffset: 20), .finish(outwardOffset: 20), nil]),
-            ([(15, .began, false), (0, .cancelled, false)], 1, [.update(outwardOffset: 15), .cancel]), ([(40, [], false)], 1, [.finish(outwardOffset: 40)])
+            ([(15, .began, false), (0, .cancelled, false)], 1, [.update(outwardOffset: 15), .cancel]), ([(40, [], false)], 1, [.finish(outwardOffset: 40)]),
+            ([(20, .began, false), (40, [], false), (35, .changed, false), (0, .ended, false)], 1, [.update(outwardOffset: 20), nil, .update(outwardOffset: 55), .finish(outwardOffset: 55)])
         ] as [([(CGFloat, NSEvent.Phase, Bool)], CGFloat, [DrawerScrollHandoff.WheelStep?])]) func aScrollMovesTheDrawerUntilTheFingersLift(
             scrolls: [(CGFloat, NSEvent.Phase, Bool)], sign: CGFloat, steps: [DrawerScrollHandoff.WheelStep?]
         )
     {
         var sequence = WheelSequence<CGFloat>.idle
         let taken = scrolls.enumerated().map { index, scroll in
-            let sample = WheelSample(delta: scroll.0, isPrecise: true, phase: scroll.1, isMomentum: scroll.2, timestamp: Double(index) / 60)
+            let sample = WheelSample(delta: scroll.0, isPrecise: true, phase: scroll.1, isMomentum: scroll.2, timestamp: .seconds(Double(index) / 60))
             let next = DrawerScrollHandoff().evaluateWheel(sample: sample, sequence: sequence, outwardOffset: sequence.pendingPosition ?? 0, sign: sign)
             sequence = next?.sequence ?? sequence
             return next?.step

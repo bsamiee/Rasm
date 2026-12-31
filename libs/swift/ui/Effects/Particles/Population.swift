@@ -1,9 +1,9 @@
+public import Color
 internal import Containers
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
 internal import ImagingLayout
-public import Interface
 internal import MemberwiseInit
 internal import ParametersLayout
 public import Rendering
@@ -21,18 +21,18 @@ public import SwiftUI
     public var speed: Double = 0
     public var direction: Angle = .zero
     public var turn: Angle = .zero
-    public var colors: [EffectColor] = [.theme(\.accent), .theme(\.selection)]
+    public var colors: [EffectColor] = [.theme(.accent), .theme(.selected)]
     public var rim: EffectColor? = nil
 
     public var drivers: EffectDriver { elements.drivers.union(speed == 0 ? [] : .clock) }
-    public var authoredColors: [EffectColor] { colors + [rim].compactMap(\.self) }
+    public var authoredColors: [EffectColor] { colors + [rim ?? colors.first ?? .clear] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let time = frame.context.time
         var drawn = sprite
         (drawn.colors, drawn.wind.evolution) = (UInt32(colors.count), sprite.wind.eddy > 0 ? Float(time * speed) / sprite.wind.eddy : 0)
         drawn.wind.strength = min(sprite.wind.strength, Float(elements.spacing))
-        drawn.style.band = Float(frame.context.pixelLength) / max(1, frame.bounds.size.extent.min())
+        drawn.style.band = Float(max(frame.pixelSize.width, frame.pixelSize.height)) / max(1, frame.bounds.size.extent.min())
         (drawn.program, drawn.radius) = outline.map { outline in (field_program(count: 1, depth: 1), hypot(outline.shape.first.x, outline.shape.first.y)) } ?? (sprite.program, 1)
         let moving = elements.record(at: time, travel: direction.direction * Float(time * speed), stream: Self.stream)
         let population = effect_population_scatter(elements: moving, clusters: .init(), cluster: .init())
@@ -41,7 +41,7 @@ public import SwiftUI
         let stride = MemoryLayout<parameter_step>.stride + RecordArena.aligned(MemoryLayout<field_instruction>.size)
         let program = outline.map { outline in RecordRows([parameter_step(stride: UInt32(stride), reserved: (0, 0, 0))]) + RecordRows([outline.shape]) } ?? RecordRows()
         return EffectDraw(
-            layer, members: elements.members(at: \.population.elements), payload: program, colors: (colors + [rim ?? colors.first ?? .clear]).map { ink in ink.displayP3(in: frame.context) },
+            layer, members: elements.members(at: \.population.elements), payload: program, palette: authoredColors.map { ink in ink.resolved(in: frame.context) },
             reach: .zero, refusal: frame.refusal(of: layer, by: unsafe effect_population_layer_fits))
     }
 }
@@ -75,8 +75,6 @@ extension Population {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension packed_float3x2 { static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }
 
 extension effect_population_sprite {
     public static let disc = Self(program: .init(), style: .init(), lens: .init(), wind: .init(), radius: 1, softness: 0, thinness: 0.04, additivity: 0, crowding: 0, colors: 0, whole: 0)

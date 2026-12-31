@@ -1,4 +1,3 @@
-internal import Color
 internal import CoreGraphics
 internal import Desktop
 internal import MemberwiseInit
@@ -33,54 +32,66 @@ struct NotchIsland<Content: View>: View {
 
     var body: some View {
         let (scene, stage, message) = (behavior.scene, behavior.stage, self.message)
-        let (origin, shape) = (scene.origin, scene.shape(in: stage))
+        let (datum, shape) = (scene.datum, scene.shape(in: stage))
         let frame = scene.frame(in: stage)
-        let region = frame.below(origin)
-        let outline = NotchOutline(region: region, shape: shape)
-        let ground = AdaptiveColor(scene.style.compactFill)
+        let region = frame.flippedTopLeft(in: datum)
         let radii = RectangleCornerRadii(bottomLeading: scene.style.bottomCornerRadius, bottomTrailing: scene.style.bottomCornerRadius)
-        let isHidden = !behavior.envelope.isFiniteNonEmpty || (stage == .closed && behavior.hidesStrip)
-        Group(subviews: content.environment(\.layoutDirection, direction).grounded(on: ground).containerCornerRadii(radii)) { parts in
+        let isUsable = behavior.envelope.isFiniteNonEmpty
+        let isDrawn = isUsable && (stage != .closed || !behavior.hidesStrip)
+        let drawn = Group(subviews: content.environment(\.layoutDirection, direction).containerCornerRadii(radii)) { parts in
             ZStack(alignment: .topLeading) {
                 NotchShadow(scene: scene, shape: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY).opacity(stage == .closed ? 0 : 1)
-                ForEach(NotchSlot.companions, id: \.self) { slot in companion(slot, parts, scene.frame(of: slot, in: stage, around: frame)?.below(origin)) }
-                Color.clear.surface(.notch(isExpanded: stage == .open), in: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY)
-                ZStack(alignment: .topLeading) {
-                    ForEach([NotchSlot.leading, .trailing], id: \.self) { slot in part(slot, parts, scene, stage, top: region.minY, from: origin.x) }
-                    openBody(parts, scene, stage, scene.frame(in: .open).below(origin))
-                    message.map { message in peek(message, scene, stage, scene.frame(in: .peeking).below(origin)) }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipShape(outline).contentShape(outline).gesture(
-                    TapGesture().onEnded { behavior.click() }, isEnabled: stage != .open)
+                ForEach(NotchSlot.companions, id: \.self) { slot in companion(slot, parts, scene.frame(of: slot, in: stage, around: frame)?.flippedTopLeft(in: datum)) }
+                island(parts, scene, stage, message, frame).frame(width: region.width, height: region.height, alignment: .topLeading).clipShape(shape).contentShape(shape).gesture(
+                    TapGesture().onEnded { behavior.click() }, isEnabled: stage != .open
+                ).surface(.notch(isExpanded: stage == .open), in: shape).offset(x: region.minX, y: region.minY)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }.opacity(isHidden ? 0 : 1).animation(animation, value: stage).animation(animation, value: region).offset(x: origin.x - behavior.envelope.minX, y: behavior.envelope.maxY - origin.y)
-            .environment(\.layoutDirection, .leftToRight).onChange(of: message == nil) { _, isOver in (isOver ? behavior : nil)?.peek(nil) }
+        }
+        let animated = drawn.opacity(isDrawn ? 1 : 0).allowsHitTesting(isUsable).accessibilityHidden(!isDrawn).animation(animation, value: stage).animation(animation, value: region)
+        let settling = animated.transaction(value: scene) { transaction in transaction.addAnimationCompletion(criteria: .removed) { behavior.settle(scene) } }
+        settling.offset(x: datum.minX - behavior.envelope.minX, y: behavior.envelope.maxY - datum.maxY).environment(\.layoutDirection, .leftToRight).onChange(of: message?.id) {
+            switch message {
+            case .some: ()
+            case nil: behavior.peek(nil)
+            }
+        }
+    }
+
+    private func island(_ parts: SubviewsCollection, _ scene: NotchScene, _ stage: NotchStage, _ message: Overlay.Presentation?, _ frame: CGRect) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach([NotchSlot.leading, .trailing], id: \.self) { slot in part(slot, parts, scene, stage, from: frame) }
+            openBody(parts, scene, stage, scene.frame(in: .open).flippedTopLeft(in: frame))
+            message.map { message in peek(message, scene, stage, scene.frame(in: .peeking).flippedTopLeft(in: frame)) }
+        }
     }
 
     private func views(_ slot: NotchSlot, _ parts: SubviewsCollection) -> some View { ForEach(parts.filter { $0.containerValues.notchSlot == slot }) { $0 } }
 
-    private func part(_ slot: NotchSlot, _ parts: SubviewsCollection, _ scene: NotchScene, _ stage: NotchStage, top: CGFloat, from minX: CGFloat) -> some View {
+    private func part(_ slot: NotchSlot, _ parts: SubviewsCollection, _ scene: NotchScene, _ stage: NotchStage, from frame: CGRect) -> some View {
         let span = scene.span(of: slot)
         let limit = stage == .open && scene.isFolded ? span.width : nil
-        return HStack(spacing: 0) { views(slot, parts) }.fixedSize(horizontal: limit == nil, vertical: true).onGeometryChange(for: CGSize.self, of: \.size) { size in
-            (limit == nil ? behavior : nil)?.measure(size, of: slot)
-        }.frame(width: limit, height: scene.barHeight).offset(x: span.minX - minX, y: top).opacity(stage == .open || !scene.isFolded ? 1 : 0)
+        return HStack(spacing: 0) { views(slot, parts) }.fixedSize(horizontal: limit == nil, vertical: true).onGeometryChange(for: CGSize?.self) { proxy in
+            limit == nil ? proxy.size : nil
+        } action: { size in
+            behavior.measure(size, of: slot)
+        }.frame(width: limit, height: scene.barHeight).offset(x: span.minX - frame.minX).reachable(stage == .open || !scene.isFolded)
     }
 
     private func openBody(_ parts: SubviewsCollection, _ scene: NotchScene, _ stage: NotchStage, _ frame: CGRect) -> some View {
         let inset = scene.flare
         let room = scene.openSize.map { _ in CGSize(width: max(0, frame.width - 2 * inset), height: max(0, frame.height - scene.barHeight - scene.spacing)) }
-        return VStack(spacing: 0) { views(.body, parts) }.frame(width: room?.width, height: room?.height, alignment: .top).fixedSize().onGeometryChange(for: CGSize.self, of: \.size) { size in
-            (room == nil ? behavior : nil)?.measure(size, of: .body)
-        }.frame(width: max(0, frame.width - 2 * inset), alignment: .top).offset(x: frame.minX + inset, y: frame.minY + scene.barHeight + scene.spacing).opacity(stage == .open ? 1 : 0).disabled(
-            stage != .open
-        ).allowsHitTesting(stage == .open).accessibilityHidden(stage != .open)
+        return VStack(spacing: 0) { views(.body, parts) }.frame(width: room?.width, height: room?.height, alignment: .top).fixedSize().onGeometryChange(for: CGSize?.self) { proxy in
+            room == nil ? proxy.size : nil
+        } action: { size in
+            behavior.measure(size, of: .body)
+        }.frame(width: max(0, frame.width - 2 * inset), alignment: .top).offset(x: frame.minX + inset, y: frame.minY + scene.barHeight + scene.spacing).reachable(stage == .open)
     }
 
     private func peek(_ message: Overlay.Presentation, _ scene: NotchScene, _ stage: NotchStage, _ frame: CGRect) -> some View {
         InlineOverlay(message).environment(\.layoutDirection, direction).frame(maxWidth: scene.geometry.expandedSize.width).frame(maxHeight: scene.style.peekHeight, alignment: .top).fixedSize()
-            .onGeometryChange(for: CGSize.self, of: \.size) { behavior.peek($0) }.id(message.id).frame(width: frame.width).offset(x: frame.minX, y: frame.minY + scene.barHeight).opacity(
-                stage == .peeking ? 1 : 0
-            ).allowsHitTesting(stage == .peeking).transition(.opacity)
+            .onGeometryChange(for: CGSize.self, of: \.size) { behavior.peek($0) }.id(message.id).frame(width: frame.width).offset(x: frame.minX, y: frame.minY + scene.barHeight).reachable(
+                stage == .peeking
+            ).transition(.opacity)
     }
 
     private func companion(_ slot: NotchSlot, _ parts: SubviewsCollection, _ frame: CGRect?) -> some View {
@@ -92,34 +103,19 @@ struct NotchIsland<Content: View>: View {
 }
 
 private struct NotchShadow: View {
-    @Environment(\.theme) private var theme
-
     let scene: NotchScene
     let shape: NotchIslandShape
 
     var body: some View {
         let shadow = scene.style.exteriorShadow
-        let reach = shadow.radius * 3 + abs(shadow.yOffset)
         let isAttached = scene.geometry.hasHardwareNotch
-        shape.fill(.black).shadow(color: theme.colors[shadow.role].swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, x: shadow.xOffset, y: shadow.yOffset).mask {
+        ExteriorShadow(outline: shape, shadows: [shadow]).mask {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: isAttached ? scene.barHeight : 0)
                 Color.black
-            }.padding([.horizontal, .bottom], -reach).padding(.top, isAttached ? 0 : -reach).overlay { shape.fill(.black).blendMode(.destinationOut) }.compositingGroup()
-        }.allowsHitTesting(false).accessibilityHidden(true)
+            }.padding(.horizontal, -shadow.reach.width).padding(.bottom, -shadow.reach.height).padding(.top, isAttached ? 0 : -shadow.reach.height)
+        }
     }
-}
-
-private struct NotchOutline: Shape {
-    var region: CGRect
-    var shape: NotchIslandShape
-
-    var animatableData: AnimatablePair<CGRect.AnimatableData, NotchIslandShape.AnimatableData> {
-        get { AnimatablePair(region.animatableData, shape.animatableData) }
-        set { (region.animatableData, shape.animatableData) = (newValue.first, newValue.second) }
-    }
-
-    func path(in _: CGRect) -> Path { shape.path(in: region) }
 }
 
 @Animatable @MemberwiseInit(.public) public struct NotchIslandShape: Shape, Equatable, Sendable {
@@ -183,4 +179,8 @@ public struct NotchFadeMask: View {
 
 extension NotchIslandShape { public var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed } }
 
-extension View { public func notchFadeMask() -> some View { mask { NotchFadeMask() } } }
+extension View {
+    public func notchFadeMask() -> some View { mask { NotchFadeMask() } }
+
+    fileprivate func reachable(_ isReachable: Bool) -> some View { opacity(isReachable ? 1 : 0).disabled(!isReachable).allowsHitTesting(isReachable).accessibilityHidden(!isReachable) }
+}

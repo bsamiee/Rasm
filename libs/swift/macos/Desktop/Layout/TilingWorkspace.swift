@@ -1,4 +1,3 @@
-internal import Algorithms
 public import CoreGraphics
 internal import Encoding
 internal import OrderedCollections
@@ -64,16 +63,10 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     public func inserting(_ id: WindowID, beside target: WindowID? = nil, axis: LayoutAxis = .horizontal, ratio: Double = 0.5) -> Self {
         let single = TilingNode.stack(TileStack([id]))
         let divide = { (stack: TileStack<WindowID>) in TilingNode.split(axis: axis, ratio: ratio, first: .stack(stack), second: single, activeIndex: 1) }
-        return switch (root, target.flatMap { target in root?.editing(target, divide) }) {
-        case (let root?, _) where root.contains(id): self
+        let edited = root?.contains(id) == true ? root : target.flatMap { target in root?.editing(target, divide) }
+        return switch (root, edited) {
         case (_, let edited?): with(root: edited)
-        case (.container(let container)?, nil) where container.arrangement.style != nil:
-            with(
-                root: .container(
-                    .init(
-                        container.arrangement,
-                        children: container.children + [.init(single, weight: container.children.reduce(0) { total, child in total + child.weight } / Double(container.children.count))],
-                        activeIndex: container.children.count)))
+        case (.container(let container)?, nil) where container.arrangement.style != nil: with(root: .container(container.appending(single)))
         case (let root, nil): with(root: root?.activeWindow.flatMap { active in root?.editing(active, divide) } ?? single)
         }
     }
@@ -112,10 +105,12 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func resizing(_ divider: TilingNode<WindowID>.Divider, to ratio: Double) -> Self { with(root: root?.resizing(divider, to: TilingNode<WindowID>.splitRatio(ratio))) }
 
-    public func resizing(_ divider: TilingNode<WindowID>.Divider, to point: CGPoint, from origin: CGPoint) -> Self { resizing(divider, to: divider.ratio(movingTo: point, from: origin)) }
+    public func resizing(_ divider: TilingNode<WindowID>.Divider, to point: CGPoint, from origin: CGPoint) -> Self {
+        divider.ratio(movingTo: point, from: origin).map { ratio in with(root: root?.resizing(divider, to: point == origin ? ratio : TilingNode<WindowID>.splitRatio(ratio))) } ?? self
+    }
 
     public func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self {
-        original.root?.ratio(of: divider).map { ratio in with(root: root?.resizing(divider, to: ratio)) } ?? self
+        with(root: root.flatMap { root in original.root.map { original in root.restoring(divider, from: original) } } ?? root)
     }
 
     // --- [STACKS]
@@ -159,7 +154,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
             case (_, _, .split(let edge)):
                 moving(id, beside: target) { stack in
                     let (single, held) = (TilingNode.stack(TileStack([id])), TilingNode.stack(stack))
-                    return edge == edge.axis.lanes.edges.near ? .split(axis: edge.axis, first: single, second: held) : .split(axis: edge.axis, first: held, second: single, activeIndex: 1)
+                    return edge.sign < 0 ? .split(axis: edge.axis, first: single, second: held) : .split(axis: edge.axis, first: held, second: single, activeIndex: 1)
                 }
             }
         return next == self ? self : next.focusing(id)
@@ -175,17 +170,5 @@ extension TilingWorkspace: Codable where WindowID: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(root: fields.decode(forKey: .root), states: fields.decode(forKey: .states), stackLimit: fields.decode(forKey: .stackLimit))
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LayoutAxis {
-    public init(splitting rect: CGRect, at cursor: CGPoint? = nil) {
-        let spread: (horizontal: CGFloat, vertical: CGFloat) =
-            cursor.flatMap { point in rect.contains(point) ? point : nil }.map { point in
-                (horizontal: abs(point.x - rect.midX) / max(1, rect.width), vertical: abs(point.y - rect.midY) / max(1, rect.height))
-            } ?? (horizontal: rect.width, vertical: rect.height)
-        self = spread.horizontal >= spread.vertical ? .horizontal : .vertical
     }
 }

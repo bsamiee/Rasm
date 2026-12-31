@@ -1,12 +1,14 @@
-import CasePathsCore
-import CoreServices.AE
-import CustomDump
+internal import CasePathsCore
+internal import CoreServices.AE
+internal import CustomDump
 internal import Encoding
-import Foundation
-import TestSupport
-import Testing
+internal import Foundation
+internal import Processes
+internal import Search
+internal import TestSupport
+internal import Testing
 
-@testable import Applications
+@testable internal import Applications
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -26,12 +28,16 @@ private func emptyApplication(in directory: URL, stating extra: [String: String]
     let bundle = directory.appending(component: "Missing.app", directoryHint: .isDirectory)
     let contents = bundle.appending(component: "Contents", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-    let info = ["CFBundleIdentifier": "com.rasm.missing", "CFBundleVersion": "100", "CFBundlePackageType": "APPL"]
+    let info = ["CFBundleIdentifier": "com.example.missing", "CFBundleVersion": "100", "CFBundlePackageType": "APPL"]
     try PropertyListEncoder().encode(info.merging(extra) { _, stated in stated }).write(to: contents.appending(component: "Info.plist"))
     return try Installation(at: bundle)
 }
 
-private let commandDiscovery: [(String, Bool, [Bool], String?)] = [("alpha", true, [false], "alpha"), ("beta", true, [false, true], "beta"), ("beta", false, [false], nil)]
+private let growing: [(name: String, isDynamic: Bool, reads: [String], selected: String?)] = [
+    ("alpha", true, ["alpha"], "alpha"), ("beta", true, ["alpha", "beta"], "beta"), ("beta", false, ["alpha"], nil)
+]
+
+private let needsConsent = ApplicationError.notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -65,37 +71,62 @@ private let commandDiscovery: [(String, Bool, [Bool], String?)] = [("alpha", tru
         expectNoDifference(refreshed.commands.map(\.name), ["revised"])
     }
 
-    @Test func readsAGrowingDictionaryAgainWhereverItWasFound() async throws {
-        let directory = try TemporaryFolder.current.url
-        let installation = try emptyApplication(in: directory, stating: ["OSAScriptingDefinitionIsDynamic": "YES"])
-        let file = directory.appending(component: "app.sdef")
-        let store = ScriptingDictionaries(.init(cacheDirectory: nil, fallbackDefinition: { _ in [file] }))
-        let stamped = Date(timeIntervalSince1970: 1_700_000_000)
-        let found = try await ScriptingDictionaries.command(.name("beta"), taking: []) { refreshing throws(ApplicationError) in
-            try ApplicationError.catching {
-                try sdef(command: refreshing ? "beta" : "alpha", code: refreshing ? "FixtBeta" : "FixtAlpa").write(to: file)
-                try FileManager.default.setAttributes([.modificationDate: stamped], ofItemAtPath: file.path(percentEncoded: false))
-            }
-            return try await store.dictionary(of: installation)
-        }
-        expectNoDifference(found.command.name, "beta")
-    }
-}
-
-struct ScriptingCommandTests {
-    @Test(arguments: commandDiscovery) func retriesOnlyAMissingCommandInADynamicDictionary(name: String, isDynamic: Bool, reads: [Bool], selected: String?) async throws {
-        var asked: [Bool] = []
+    @Test(arguments: growing) func asksARunningApplicationAgainOnlyForACommandItCanStillAdd(name: String, isDynamic: Bool, reads: [String], selected: String?) async throws {
+        let installation = try emptyApplication(in: TemporaryFolder.current.url, stating: isDynamic ? ["OSAScriptingDefinitionIsDynamic": "YES"] : [:])
+        let store = ScriptingDictionaries(.init(cacheDirectory: nil))
+        let read = Recorded<String>()
+        let sources = DefinitionSources(
+            installation: installation, cache: nil,
+            running: {
+                [
+                    (
+                        ProcessInstance(pid: 10, started: 1),
+                        { _ in
+                            let command = read.elements.isEmpty ? "alpha" : "beta"
+                            read.append(command)
+                            return sdef(command: command, code: "Fixt\(command.prefix(4))")
+                        }
+                    )
+                ]
+            }, terminology: { nil })
         let found = await Result { () async throws(ApplicationError) in
-            try await ScriptingDictionaries.command(.name(name), taking: []) { refreshing throws(ApplicationError) in
-                asked.append(refreshing)
-                var dictionary = try ScriptingDictionary(definition: sdef(command: refreshing ? "beta" : "alpha", code: refreshing ? "FixtBeta" : "FixtAlpa"))
-                dictionary.isDynamic = isDynamic
-                return dictionary
-            }.command.name
+            try await ScriptingDictionaries.command(.name(name), taking: []) { refreshing async throws(ApplicationError) in try await store.dictionary(for: sources, refreshing: refreshing, by: nil) }
+                .command.name
         }
-        expectNoDifference(asked, reads)
+        expectNoDifference(read.elements, reads)
         expectNoDifference(found[case: \.success], selected)
-        #expect((found[case: \.failure]?.is(\.unmatched) ?? false) == (selected == nil))
+        expectNoDifference(found[case: \.failure]?.is(\.unmatched), selected == nil ? true : nil)
+    }
+
+    @Test func asksForConsentOnceAReadingNeedsItAndRefusesToChooseBetweenProcesses() async throws {
+        let installation = try emptyApplication(in: TemporaryFolder.current.url)
+        let store = ScriptingDictionaries(.init(cacheDirectory: nil))
+        let prompts = Recorded<Bool>()
+        let consenting = DefinitionSources(
+            installation: installation, cache: nil,
+            running: {
+                [
+                    (
+                        ProcessInstance(pid: 10, started: 1),
+                        { prompting throws(ApplicationError) in
+                            prompts.append(prompting)
+                            try ApplicationError.require(prompting, needsConsent)
+                            return sdef(command: "prompted", code: "FixtPrmp")
+                        }
+                    )
+                ]
+            }, terminology: { nil })
+        await #expect(throws: needsConsent) { try await store.dictionary(for: consenting, by: nil) }
+        let prompted = try await store.dictionary(for: consenting, prompting: true, by: nil)
+        expectNoDifference(prompted.commands.map(\.name), ["prompted"])
+        expectNoDifference(prompts.elements, [false, false, true])
+
+        let running: [(process: ProcessInstance, definition: @Sendable (Bool) async throws(ApplicationError) -> Data)] = [11, 10].map { pid in
+            (ProcessInstance(pid: pid, started: 1), { _ in sdef(command: "any", code: "FixtAnyy") })
+        }
+        let ambiguous = DefinitionSources(installation: installation, cache: nil, running: { running }, terminology: { nil })
+        let refusal = try await #require(throws: ApplicationError.self) { try await store.dictionary(for: ambiguous, by: nil) }
+        expectNoDifference(refusal[case: \.unmatched]?.candidates, ["10@1", "11@1"])
     }
 
     @Test func sendsTheEventsEveryApplicationTakesWithoutADictionary() async throws {

@@ -1,11 +1,12 @@
 internal import Algorithms
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
+internal import Encoding
 public import Foundation
-internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +35,7 @@ public struct RasterSnapshot: Equatable, Sendable {
     private let tiles: [TileCoordinate: Data]
 
     public init(pixelWidth: Int, pixelHeight: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, colorSpace: CGColorSpace? = nil, tiles: [TileCoordinate: Data] = [:]) throws(RenderingError) {
-        let block = imaging_pixel_layout(format: pixelFormat, options: []).block
+        let block = pixelFormat.layout.block
         try RenderingError.require(pixelWidth >= 0 && pixelHeight >= 0 && block.width == 1 && block.height == 1, .parameters)
         let space = colorSpace ?? CGColorSpace(name: pixelFormat == .rgba16Float || pixelFormat == .rgba32Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)
         self = try Self(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: block.bytes, colorSpace: space, tiles: [:]).applying(tiles.mapValues(Patch.replace))
@@ -54,6 +55,8 @@ public struct RasterSnapshot: Equatable, Sendable {
 
     private func extent(at level: UInt16) -> (width: Int, height: Int) { (min(pixelWidth, max(1, pixelWidth >> level)), min(pixelHeight, max(1, pixelHeight >> level))) }
 
+    private func holds(_ level: UInt16) -> Bool { Int(level) < MipPyramid.levelCount(width: pixelWidth, height: pixelHeight) }
+
     public static func == (left: Self, right: Self) -> Bool {
         left.revisionID == right.revisionID
             || (left.pixelWidth == right.pixelWidth && left.pixelHeight == right.pixelHeight && left.pixelFormat == right.pixelFormat && left.colorSpace == right.colorSpace
@@ -63,24 +66,31 @@ public struct RasterSnapshot: Equatable, Sendable {
     // --- [RENDERING]
 
     public func revision(at level: UInt16 = 0) throws(RenderingError) -> RasterRevision {
-        let (format, depth) =
-            switch pixelFormat.bitmap {
-            case let bitmap?: bitmap
-            case nil: throw RenderingError.unmet(.pixelFormat(pixelFormat))
-            }
+        let (format, depth) = try RenderingError.require(pixelFormat.bitmap, or: .unmet(.pixelFormat(pixelFormat)))
+        try RenderingError.require(holds(level), .region)
         let size = extent(at: level)
         let bounds = try CGRect(x: 0, y: 0, width: size.width, height: size.height).finitePixelExtent().integral
         let side = CGFloat(Self.tileDimension)
         return RasterRevision(id: .init(value: revisionID, level: level), bounds: bounds, colorSpace: colorSpace, layout: BitmapLayout(depth)) { region in
-            let shown = tiles.compactMap { coordinate, tile -> CIImage? in
+            let (columns, rows) = (region.minX..<region.maxX, (bounds.maxY - region.maxY)..<(bounds.maxY - region.minY))
+            let shown = held(at: level, columns: columns, rows: rows).map { coordinate, tile in
                 let place = CGRect(x: CGFloat(coordinate.left), y: bounds.maxY - CGFloat(coordinate.top) - side, width: side, height: side)
-                return coordinate.level == level && place.intersects(region)
-                    ? CIImage(bitmapData: tile, bytesPerRow: Self.tileDimension * bytesPerPixel, size: place.size, format: format, colorSpace: colorSpace).transformed(
-                        by: CGAffineTransform(translationX: place.minX, y: place.minY)
-                    ).cropped(to: region) : nil
+                return CIImage(bitmapData: tile, bytesPerRow: Self.tileDimension * bytesPerPixel, size: place.size, format: format, colorSpace: colorSpace)
+                    .transformed(by: CGAffineTransform(translationX: place.minX, y: place.minY)).cropped(to: region)
             }
             return Self.composite(shown[...]).composited(over: CIImage(color: .clear).cropped(to: region))
         }
+    }
+
+    private func held(at level: UInt16, columns: Range<CGFloat>, rows: Range<CGFloat>) -> [(key: TileCoordinate, value: Data)] {
+        func cells(_ span: Range<CGFloat>) -> Range<Int32> { Int32(span.lowerBound) / Int32(Self.tileDimension)..<(Int32(span.upperBound) - 1) / Int32(Self.tileDimension) + 1 }
+        let (across, down) = (cells(columns), cells(rows))
+        return across.count * down.count < tiles.count
+            ? product(down, across).compactMap { y, x in
+                let coordinate = TileCoordinate(x: x, y: y, level: level)
+                return tiles[coordinate].map { tile in (key: coordinate, value: tile) }
+            }
+            : tiles.filter { coordinate, _ in coordinate.level == level && across.contains(coordinate.x) && down.contains(coordinate.y) }.map { coordinate, tile in (key: coordinate, value: tile) }
     }
 
     private static func composite(_ images: ArraySlice<CIImage>) -> CIImage {
@@ -99,7 +109,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         let whole = Self.tileDimension * Self.tileDimension * bytesPerPixel
         let changes = try patches.map { coordinate, patch throws(RenderingError) -> (TileCoordinate, Data?) in
             let size = extent(at: coordinate.level)
-            try RenderingError.require((0..<size.width).contains(coordinate.left) && (0..<size.height).contains(coordinate.top), .region)
+            try RenderingError.require(holds(coordinate.level) && (0..<size.width).contains(coordinate.left) && (0..<size.height).contains(coordinate.top), .region)
             switch patch {
             case .clear: return (coordinate, nil)
             case .replace(let texels):

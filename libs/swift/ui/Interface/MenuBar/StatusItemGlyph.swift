@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 internal import Desktop
 internal import MemberwiseInit
@@ -44,13 +45,14 @@ public struct StatusItemGlyph<Artwork: View>: View {
     }
 
     public var body: some View {
-        let size = metrics.size
+        let size = metrics.size.isPositiveFinite ? metrics.size : StatusItemMetrics().size
         GeometryReader { geometry in
             let proportion = geometry.size.height / size.height
             ZStack {
                 artwork.padding(metrics.artworkInset * proportion)
                 StatusItemSparkline(values: sparkline, metrics: metrics, scale: displayScale).padding(.horizontal, metrics.sparklineInset.width * proportion).padding(
-                    .vertical, metrics.sparklineInset.height * proportion)
+                    .vertical, metrics.sparklineInset.height * proportion
+                ).accessibilityElement().accessibilityValue(reading).accessibilityHidden(sparkline.isEmpty)
                 VStack(spacing: 0) {
                     ForEach(lines.enumerated(), id: \.offset) { _, line in
                         Text(verbatim: line).font(.system(size: metrics.lineFontSize * proportion, weight: .semibold).monospacedDigit()).lineLimit(1).frame(maxHeight: .infinity)
@@ -68,6 +70,8 @@ public struct StatusItemGlyph<Artwork: View>: View {
         }.frame(minWidth: 0, idealWidth: size.width, maxWidth: size.width, minHeight: 0, idealHeight: size.height, maxHeight: size.height).aspectRatio(size.width / size.height, contentMode: .fit)
     }
 
+    private var reading: Text { sparkline.last.flatMap { $0.isFinite ? Text($0, format: .percent.precision(.fractionLength(0))) : nil } ?? Text(.unavailable) }
+
     private func mark(_ text: String? = nil, size: CGSize, proportion: CGFloat) -> some View {
         let halo = metrics.haloWidth * proportion
         return ZStack {
@@ -84,14 +88,17 @@ struct StatusItemSparkline: Shape {
     let scale: CGFloat
 
     func columns(in rect: CGRect) -> [CGRect] {
+        let scale = scale.positiveFinite ?? 1
+        let frame = rect.isFiniteNonEmpty ? rect.pixelAligned(scale: scale) : .zero
         let pixel = 1 / scale
-        let minimumWidth = max(metrics.sparklineMinimumColumnWidth, 2 * pixel)
-        let shown = values.suffix(max(1, Int(rect.width / minimumWidth)))
-        let slot = rect.width / CGFloat(max(1, shown.count))
-        let width = max(pixel, (slot * metrics.sparklineColumnFraction).pixelAligned(scale: scale))
-        return shown.enumerated().map { index, value in
-            let height = max(pixel, (rect.height * (value.isFinite ? min(max(value, 0), 1) : 0)).pixelAligned(scale: scale))
-            return CGRect(x: (rect.minX + CGFloat(index) * slot + (slot - width) / 2).pixelAligned(scale: scale), y: rect.maxY - height, width: width, height: height)
+        let capacity = (frame.width / max(metrics.sparklineMinimumColumnWidth.positiveFinite ?? 0, 2 * pixel)).rounded(.down)
+        let shown = frame.isEmpty ? [] : values.suffix(Int(min(max(1, capacity), CGFloat(values.count))))
+        let edges = (0...shown.count).map { index in (frame.minX + frame.width * CGFloat(index) / CGFloat(max(1, shown.count))).pixelAligned(scale: scale) }
+        return zip(shown, edges.adjacentPairs()).map { value, slot in
+            let room = slot.1 - slot.0
+            let width = min(room, max(pixel, (room * metrics.sparklineColumnFraction).pixelAligned(scale: scale)))
+            let height = min(frame.height, max(pixel, (frame.height * (value.isFinite ? min(max(value, 0), 1) : 0)).pixelAligned(scale: scale)))
+            return CGRect(x: min((slot.0 + (room - width) / 2).pixelAligned(scale: scale), slot.1 - width), y: frame.maxY - height, width: width, height: height)
         }
     }
 

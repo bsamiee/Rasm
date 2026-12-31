@@ -79,13 +79,15 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     public init?(cgColor: CGColor) {
         let converted = extendedLinearDisplayP3.flatMap { space in cgColor.converted(to: space, intent: .relativeColorimetric, options: nil) }
         switch converted?.components {
-        case let components? where components.count == 4:
+        case let components? where components.count == 4 && components.allSatisfy(\.isFinite):
             self.init(gamut: .displayP3, linear: SIMD3(components.prefix(3).lazy.map(Double.init)), alpha: Double(components[3]), headroom: Double(cgColor.contentHeadroom))
         default: return nil
         }
     }
 
     // --- [CONVERSIONS]
+
+    public var luminance: Double { max(xyz.y, 0) }
 
     public var oklab: SIMD3<Double> { rootsToOklab * cbrt(xyzToOklabLMS * xyz) }
 
@@ -114,10 +116,17 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         return "oklch(\(channels.prefix(3).joined(separator: " ")) / \(channels[3]))"
     }
 
-    public var cgColor: CGColor {
-        let (wide, narrow) = (linear(.displayP3), encoded(.sRGB))
+    var wideCGColor: CGColor? {
+        let wide = linear(.displayP3)
         return extendedLinearDisplayP3.flatMap { space in CGColor(headroom: Float(headroom ?? 0), colorSpace: space, red: wide.x, green: wide.y, blue: wide.z, alpha: alpha) }
-            ?? CGColor(srgbRed: narrow.x, green: narrow.y, blue: narrow.z, alpha: alpha)
+    }
+
+    public var cgColor: CGColor {
+        func narrowed() -> CGColor {
+            let narrow = encoded(.sRGB)
+            return CGColor(srgbRed: narrow.x, green: narrow.y, blue: narrow.z, alpha: alpha)
+        }
+        return wideCGColor ?? narrowed()
     }
 
     // --- [GAMUT]
@@ -150,9 +159,16 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         return Self(gamut: gamut, linear: simd_clamp(fitted.linear(gamut), .zero, .one), alpha: target.alpha, headroom: headroom)
     }
 
+    // --- [ADAPTATION]
+
     public func adaptation(to destination: Self = .white) -> simd_double3x3 {
-        let matrix = chromaticAdaptation(from: xyz / xyz.y, to: destination.xyz / destination.xyz.y)
-        return (bradford * xyz).min() > 0 && (matrix * SIMD3<Double>.one).sum().isFinite ? matrix : matrix_identity_double3x3
+        let whites = [xyz, destination.xyz]
+        let areStimuli = whites.allSatisfy { white in
+            let response = ChromaticAdaptation.bradford.toCones * white
+            return white.y > 0 && response.min() > 0 && response.max().isFinite
+        }
+        let matrix = ChromaticAdaptation.bradford.matrix(from: xyz / xyz.y, to: destination.xyz / destination.xyz.y)
+        return areStimuli && (matrix * SIMD3<Double>.one).sum().isFinite ? matrix : matrix_identity_double3x3
     }
 
     public func adapted(from source: Self, to destination: Self = .white) -> Self { Self(xyz: source.adaptation(to: destination) * xyz, alpha: alpha, headroom: headroom) }
@@ -160,16 +176,23 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     // --- [MIXING]
 
     public func composited(over backdrop: Self) -> Self {
-        let transmitted = backdrop.alpha * (1 - alpha)
+        let transmitted = (1 - alpha) * backdrop.alpha
         let coverage = backdrop.alpha == 1 ? 1 : alpha + transmitted
-        return coverage > 0 ? Self(xyz: (xyz * alpha + backdrop.xyz * transmitted) / coverage, alpha: coverage, headroom: Self.headroom([(self, alpha), (backdrop, transmitted)])) : .clear
+        return switch (alpha > 0, transmitted > 0) {
+        case (false, false): .clear
+        case (true, false): self
+        case (false, true): backdrop
+        case (true, true): Self(xyz: (xyz * alpha + backdrop.xyz * transmitted) / coverage, alpha: coverage, headroom: Self.peak(headroom, backdrop.headroom))
+        }
     }
 
     public func mixed(with other: Self, ratio: Double = 0.5, in space: Interpolation = .oklab, premultiplied: Bool = true) -> Self {
         let t = ratio.isNaN ? 0 : min(max(ratio, 0), 1)
-        let alpha = alpha + (other.alpha - alpha) * t
-        let weights = premultiplied && alpha > 0 ? ((1 - t) * self.alpha / alpha, t * other.alpha / alpha) : (1 - t, t)
-        let headroom = Self.headroom([(self, weights.0), (other, weights.1)])
+        let coverage = (left: (1 - t) * self.alpha, right: t * other.alpha)
+        let alpha = self.alpha == other.alpha ? self.alpha : coverage.left + coverage.right
+        let weighsCoverage = premultiplied && self.alpha != other.alpha && alpha > 0
+        let weights = weighsCoverage ? (coverage.left / alpha, coverage.right / alpha) : (1 - t, t)
+        let headroom = Self.peak(weights.0 > 0 ? self.headroom : nil, weights.1 > 0 ? other.headroom : nil)
         func blend(_ coordinates: (Self) -> SIMD3<Double>) -> SIMD3<Double> { coordinates(self) * weights.0 + coordinates(other) * weights.1 }
         switch (t, space) {
         case (0, _): return self
@@ -184,11 +207,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         }
     }
 
-    private static func headroom(_ layers: [(color: Self, weight: Double)]) -> Double? { layers.lazy.filter { layer in layer.weight > 0 }.compactMap(\.color.headroom).max() }
-
-    // --- [MEASUREMENTS]
-
-    public var luminance: Double { max(xyz.y, 0) }
+    private static func peak(_ first: Double?, _ second: Double?) -> Double? { first.map { peak in max(peak, second ?? peak) } ?? second }
 }
 
 extension PerceptualColor.Interpolation.Hue {

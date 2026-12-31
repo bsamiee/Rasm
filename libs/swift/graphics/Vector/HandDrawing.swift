@@ -11,15 +11,6 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct VectorContours: Sendable {
-    public var levels: [Float]
-    public var period: Float = 0
-    public var smoothness: Float = 1
-    public var leastLoop: Float = 0
-    public var channels: SIMD4<Float> = SIMD4(1, 0, 0, 0)
-    public var frame: packed_float3x2 = .unplaced
-}
-
 @MemberwiseInit(.public) public struct HandDrawing: Sendable {
     @MemberwiseInit(.public) public struct Layer: Sendable {
         public var rows: imaging_stripes
@@ -33,43 +24,8 @@ internal import simd
     public var paper: shading_paper_tooth = .copy
     public var width: Float
     public var color: SIMD4<Float>
-    public var light: SIMD3<Float> = SIMD3(0.2126, 0.7152, 0.0722)
+    public var light: SIMD3<Float> = SIMD3(shading_color_gamut.rec709.to_xyz.c0.y, shading_color_gamut.rec709.to_xyz.c1.y, shading_color_gamut.rec709.to_xyz.c2.y)
 }
-
-// --- [LEVEL_LINES]
-
-extension VectorContours {
-    public func traced(in field: any MTLTexture, along slopes: (any MTLTexture)? = nil, on ring: FrameRing) async throws(RenderingError) -> [(level: Int, path: VectorPath)] {
-        try RenderingError.require(!levels.isEmpty, .parameters)
-        return try await traced(in: field, along: slopes, room: (curves: 1 << 16, paths: 1 << 12), on: ring)
-    }
-
-    private func traced(
-        in field: any MTLTexture, along slopes: (any MTLTexture)?, room: (curves: UInt32, paths: UInt32), on ring: FrameRing
-    ) async throws(RenderingError) -> [(level: Int, path: VectorPath)] {
-        let results = try await plan(in: field, along: slopes, room: room).run(label: "VectorContours", on: ring)
-        func rows<Row: BitwiseCopyable>(_ role: vector_contours_role, _ count: UInt32) -> [Row] { Array(results?[role]?.buffer?.rows(of: Row.self).prefix(Int(count)) ?? []) }
-        let counts = rows(.counts, 1).first ?? vector_contour_counts()
-        let wanted = (curves: max(room.curves, counts.curve_count), paths: max(room.paths, counts.path_count))
-        let paths = VectorPath.paths(rows(.paths, counts.path_count), verbs: rows(.verbs, counts.verb_count), points: rows(.points, counts.point_count))
-        let lines = zip(rows(.levels, counts.path_count) as [UInt32], paths).map { level, path in (level: Int(level), path: path) }
-        return try await wanted == room ? lines : traced(in: field, along: slopes, room: wanted, on: ring)
-    }
-
-    private func plan(in field: any MTLTexture, along slopes: (any MTLTexture)?, room: (curves: UInt32, paths: UInt32)) -> Pass.Plan {
-        let reading: [vector_contours_role: Pass.Plan.Resource?] = [.field: .texture(field), .slopes: slopes.map { slopes in .texture(slopes) }]
-        return Pass.Plan(reading: reading, making: [.paths, .verbs, .points, .levels, .counts], library: .bundle(VectorScene.shaders)) { request, storage, size, refusal in
-            levels.withUnsafeBufferPointer { levels in
-                var contours = unsafe vector_contours(
-                    frame: frame, channels: channels, levels: levels.baseAddress.unsafelyUnwrapped, level_count: UInt32(levels.count), period: period, smoothness: smoothness,
-                    curve_capacity: room.curves, path_capacity: room.paths, least_loop: leastLoop)
-                return unsafe vector_contours_plan(&contours, request, storage, size, refusal)
-            }
-        }
-    }
-}
-
-// --- [HATCHED_DRAWINGS]
 
 private struct Shade: Sendable {
     let texels: [SIMD4<Float>]
@@ -100,22 +56,25 @@ extension HandDrawing {
     }
 
     public func lines(of photograph: any MTLTexture, on ring: FrameRing) async throws(RenderingError) -> [VectorLine] {
-        let (device, size) = (photograph.device, SIMD2(photograph.width, photograph.height))
+        let (device, size) = (photograph.device, photograph.extent)
         func surface(_ extent: SIMD2<Int>, _ format: MTLPixelFormat, storage: MTLStorageMode = .private) throws(RenderingError) -> any MTLTexture {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: extent.x, height: extent.y, mipmapped: false)
-            (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], storage)
+            let descriptor = MTLTextureDescriptor.plane(format, over: extent)
+            descriptor.storageMode = storage
             return try device.texture(descriptor, label: "HandDrawing")
         }
         let small = SIMD2<Int>(max(size.x / 4, 1), max(size.y / 4, 1))
-        let (form, shade) = (try surface(size, .rgba16Float), try surface(small, .rgba32Float, storage: .shared))
-        let smoothing = (layers.first?.rows.course.smoothing ?? 0) * Float(min(size.x, size.y))
-        let solved = try layers.map { layer throws(RenderingError) in try layer.rows.solved(over: size, led: [.form: form]) { extent throws(RenderingError) in try surface(extent, .rgba32Float) } }
+        let shade = try surface(small, .rgba32Float, storage: .shared)
+        let forms = try Dictionary(uniqueKeysWithValues: Set(layers.map(\.rows.course.smoothing)).map { smoothing throws(RenderingError) in (smoothing, try surface(size, .rgba16Float)) })
+        let solved = try layers.map { layer throws(RenderingError) in
+            let led: [imaging_guide: any MTLTexture] = forms[layer.rows.course.smoothing].map { form in [.form: form] } ?? [:]
+            return try layer.rows.solved(over: size, led: led) { extent throws(RenderingError) in try surface(extent, .rgba32Float) }
+        }
         _ = try await ring.submit(label: "HandDrawing") { graph throws(RenderingError) in
-            try graph.encode(imaging_structure(deviation: smoothing).plan(of: [.picture: photograph], into: form))
+            try graph.encode(forms.map { smoothing, form in .plan(imaging_structure(deviation: smoothing * Float(size.min())).plan(of: [.picture: photograph], into: form)) })
             try graph.encode(solved.map(\.pass))
             try graph.encode(MipPyramid.passes(of: photograph, into: [nil, nil, shade]))
         }.completion()
-        let photographed = Shade(texels: shade.rgba32FloatTexels(), extent: small, scale: SIMD2<Float>(size) / SIMD2<Float>(small), light: light)
+        let photographed = Shade(texels: try shade.rgba32FloatTexels(), extent: small, scale: SIMD2<Float>(size) / SIMD2<Float>(small), light: light)
         return try await layers.indices.concurrentMap { [self] index async throws(RenderingError) in
             let (layer, rows) = (layers[index], solved[index])
             let scale = SIMD2<Float>(size) / SIMD2(Float(rows.stripes.width), Float(rows.stripes.height))

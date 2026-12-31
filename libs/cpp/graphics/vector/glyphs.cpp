@@ -6,12 +6,14 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "drawings.hxx"
 #include "graphics/scheduling/limits.hxx"
@@ -100,24 +102,24 @@ auto tiled(const Outlined_paths& paths, const vector_distance_atlas& atlas, floa
     const simd_double2 origin = 0.5 * (tile - scale * extent) - scale * box.low;
     const auto place = [&](simd_double2 at) -> simd_double2 { return origin + scale * at; };
     Outline_tree made{.seam = 0x1p-7F};
-    std::ranges::for_each(drawn, [&](const std::vector<Quadratic>& contour) {
+    return data::outcomes::each(drawn, [&](const std::vector<Quadratic>& contour) {
         const auto turns = [&](std::size_t at) {
             const auto arriving = contour[at].arriving();
             const auto leaving = contour[(at + 1UZ) % contour.size()].leaving();
             return std::abs(std::atan2(arriving.x * leaving.y - arriving.y * leaving.x, simd_dot(arriving, leaving))) > double{corner};
         };
-        std::ranges::for_each(std::views::zip(contour, channels_of(contour.size(), turns)), [&](const auto& row) {
+        return data::outcomes::each(std::views::zip(contour, channels_of(contour.size(), turns)), [&](const auto& row) {
             const auto& [piece, channels] = row;
             const auto placed = snapped({.start = place(piece.start), .control = place(piece.control), .end = place(piece.end)});
-            const auto count = 2 * std::max(static_cast<int>(std::ceil(simd_reduce_max(placed.high() - placed.low()) / leaf_side)), 1);
-            made.leaves.append_range(std::views::indices(count) | std::views::transform([&, count](int at) {
-                const auto share = [count](int step) { return static_cast<double>(step) / count; };
-                return placed.part(share(at), share(at + 1)).leaf(channels);
-            }));
+            const auto count = 2 * std::max(std::ceil(simd_reduce_max(placed.high() - placed.low()) / leaf_side), 1.0);
+            return scheduling::within("paths.points", static_cast<double>(made.leaves.size()) + count, 0, std::uint32_t{field_tree_leaf_limit}).transform([&] {
+                made.leaves.append_range(std::views::indices(static_cast<int>(count)) | std::views::transform([&](int at) { return placed.part(at / count, (at + 1) / count).leaf(channels); }));
+            });
         });
+    }).transform([&] {
+        std::ranges::fill(frame, packed_float4(simd_make_float4(simd_float(-origin / scale), simd_float(tile / scale))));
+        return std::move(made);
     });
-    std::ranges::fill(frame, packed_float4(simd_make_float4(simd_float(-origin / scale), simd_float(tile / scale))));
-    return scheduling::within("paths.points", made.leaves.size(), 0, std::uint32_t{field_tree_leaf_limit}).transform([&] { return std::move(made); });
 }
 
 }
@@ -128,10 +130,13 @@ extern "C" auto vector_glyph_set_write(const vector_paths* _Nonnull outlines, fl
     -> std::size_t {
     const auto lettered = [&](const Outlined_paths& paths) {
         Glyph_set set{};
-        std::ranges::for_each(std::views::indices(outlines->path_count), [&](std::size_t index) { set.add(paths.closed(paths.path(index), double{flatness}) | std::ranges::to<std::vector>()); });
-        return set;
+        return data::outcomes::each(std::views::indices(outlines->path_count), [&](std::size_t index) {
+            set.add(paths.closed(paths.path(index), double{flatness}) | std::ranges::to<std::vector>());
+            return scheduling::every(scheduling::within("paths.verbs", set.curves.size(), 0U, vector_glyph_entry_continued - 1U),
+                scheduling::within("paths.verbs", set.entries.size(), 0U, std::numeric_limits<std::uint32_t>::max()));
+        }).transform([&] { return std::move(set); });
     };
-    return scheduling::stated([&] { return Outlined_paths::trace(*outlines, flatness).transform(lettered); }, storage, size, refusal);
+    return scheduling::stated([&] { return Outlined_paths::trace(*outlines, flatness).and_then(lettered); }, storage, size, refusal);
 }
 
 extern "C" auto vector_outline_tree_write(const vector_paths* _Nonnull letter,
@@ -146,9 +151,9 @@ extern "C" auto vector_outline_tree_write(const vector_paths* _Nonnull letter,
         [&] {
             const auto margin = 2 * (std::ceil(static_cast<double>(atlas->reach)) + 1);
             return Outlined_paths::trace(*letter, flatness).and_then([&](const Outlined_paths& paths) {
-                return scheduling::within("atlas.tile", simd_reduce_min(atlas->tile), margin + 1, scheduling::greatest_finite).and_then([&] {
-                    return tiled(paths, *atlas, flatness, corner, data::outcomes::borrowed(frame, 1UZ));
-                });
+                return scheduling::every(scheduling::within("atlas.reach", atlas->reach, scheduling::least_normal, scheduling::greatest_finite),
+                    scheduling::within("atlas.tile", simd_reduce_min(atlas->tile), margin + 1, scheduling::greatest_finite))
+                    .and_then([&] { return tiled(paths, *atlas, flatness, corner, data::outcomes::borrowed(frame, 1UZ)); });
             });
         },
         storage,

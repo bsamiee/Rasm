@@ -154,4 +154,19 @@ TEST_CASE("A dimmed lamp leaves no old light behind, though one sample a pixel h
     });
 }
 
+TEST_CASE("A pixel that gathered as many samples as a half can count stays opaque and holds its light", "[gpu][reconstruction]") {
+    test::metal::with_stage(1U, 1U, [](const Operation_stage& stage) static {
+        constexpr auto most = 65535.0F;
+        const reconstruction_refinement refinement{.part = {.width = 1U, .height = 1U}, .samples = most, .settled = most};
+        const auto [gathered, picture] = std::pair{stage.target(MTLPixelFormatRGBA32Uint), stage.target()};
+        const std::array results{Supplied{.role = reconstruction_refinement_role_gathered, .object = gathered}, Supplied{.role = reconstruction_refinement_role_picture, .object = picture}};
+        const std::array inputs{
+            Supplied{.role = reconstruction_refinement_role_light, .object = stage.solid(level(0.5F))}, Supplied{.role = reconstruction_refinement_role_moving, .object = stage.solid(level(0.25F))}
+        };
+        stage.run(reconstruction_refinement_plan, refinement, results, inputs);
+        CHECK(test::metal::texels<std::array<std::uint32_t, 4>>(gathered).front()[3] == 0xFFFF'FFFFU);
+        CHECK_THAT(test::metal::texels(picture).front()[0], Catch::Matchers::WithinAbs(0.5, 1.0e-4));
+    });
+}
+
 }

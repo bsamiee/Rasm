@@ -1,9 +1,7 @@
-internal import Containers
+public import Color
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
-internal import Imaging
-public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
@@ -20,8 +18,8 @@ public import SimulationLayout
     public var walls: Field? = nil
     public var space: SimulationSpace = SimulationSpace()
     public var opacity: CGFloat = 0.75
-    public var primaryColor: EffectColor = .theme(\.accent)
-    public var secondaryColor: EffectColor = .theme(\.canvas)
+    public var primaryColor: EffectColor = .theme(.accent)
+    public var secondaryColor: EffectColor = .theme(.canvas)
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
@@ -30,8 +28,10 @@ public import SimulationLayout
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(.clock) }
     public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
 
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { parameters.refusals }
+
     public func hash(into hasher: inout Hasher) {
-        withUnsafeBytes(of: parameters) { bytes in unsafe hasher.combine(bytes: bytes) }
+        parameters.hash(into: &hasher)
         hasher.combine(id)
         hasher.combine(raised)
         hasher.combine(space)
@@ -45,14 +45,11 @@ public import SimulationLayout
 
     // --- [DRAWING]
 
-    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.drawn(by: self)] }
+    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let space = frame.context.working(for: textures.destination)
-        try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Crystals", into: &graph) { light, picture, graph throws(RenderingError) in
-            let inks = authoredColors.map { ink in frame.context.light(ink.opacity(opacity), in: space) }
-            let ink = pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
-            try graph.write([FieldTarget(ink.covering(light), into: picture)], over: FieldBox(SIMD2(1, 1)), of: textures, in: frame)
+        try textures.inked(by: authoredColors, opacity: opacity, in: frame, label: "Effects.Crystals", into: &graph) { inks, graph throws(RenderingError) in
+            pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
         }
     }
 
@@ -70,17 +67,17 @@ public import SimulationLayout
 
     private func grown(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Reaction.Grown {
         let grid = try space.grid(in: frame)
-        let solver = with { solver in (solver.opacity, solver.primaryColor, solver.secondaryColor) = (1, .theme(\.accent), .theme(\.accent)) }
+        let solver = ComputeEffectSession.Identity(ComputeEffectSession.RecordKey(parameters), raised, vapor, walls, space, clock)
         let run = try grid.evolve(
-            solver, as: id, of: textures, in: frame, into: &graph, raising: (simulation_crystal_role_raised, raised, .r16Float),
-            reading: [(simulation_crystal_role_vapor, vapor, .r16Float), (simulation_crystal_role_openness, walls?.inverted, .rgba8Unorm)]
+            Self.self, as: id, of: solver, by: clock, over: textures, in: frame, into: &graph, raising: (simulation_crystal_role.raised, raised, .r16Float),
+            reading: [(simulation_crystal_role.vapor, vapor, .r16Float), (simulation_crystal_role.openness, walls?.inverted, .rgba8Unorm)]
         ) { step, stream, supplied, _ in
             let record = simulation_crystal_step(domain: grid.domain, cells: grid.counts, parameters: parameters, time: Float(step.time), interval: Float(step.seconds))
             return Pass.Plan(unsafe simulation_crystal_plan, record, reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
         }
         let stream = run.state.recorded(in: graph)
         return Reaction.Grown(
-            grid: grid, states: try stream.textures(of: simulation_crystal_role_state, at: run.last), heights: try stream.textures(of: simulation_crystal_role_height, at: run.last), share: run.share,
+            grid: grid, states: try stream.textures(of: simulation_crystal_role.state, at: run.last), heights: try stream.textures(of: simulation_crystal_role.height, at: run.last), share: run.share,
             time: run.last.time - (1 - run.share) * run.last.seconds)
     }
 }

@@ -17,7 +17,7 @@ enum { material_loss_reading_second = 1U << 0U, material_loss_reading_fresh = 1U
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_loss : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_loss : uint32_t {
     material_loss_none,
     material_loss_worn MEANING("Takes matter off where it stands"),
     material_loss_broken MEANING("Takes matter off and moves what is left")
@@ -66,7 +66,7 @@ typedef struct material_history {
 #ifdef __METAL_VERSION__
     device Differential* kept;
 #else
-    uint64_t kept MEANING("GPU address this step keeps the height it leaves at, 0 where nobody asks");
+    uint64_t kept SLOT(gpu) MEANING("GPU address this step keeps the height it leaves at, 0 where nobody asks");
 #endif
     DEVICE_POINTER(Differential) top MEANING("Of the height the stage left before, 0 in the first forming");
     DEVICE_POINTER(Differential) base MEANING("Of the height the surface before it left there, 0 for the start");
@@ -77,7 +77,7 @@ typedef struct material_history {
 #ifdef __METAL_VERSION__
     device float* risen;
 #else
-    uint64_t risen MEANING("Of how far its height at that depth strays from the one before, 0 where nobody asks");
+    uint64_t risen SLOT(gpu) MEANING("Of how far its height at that depth strays from the one before, 0 where nobody asks");
 #endif
     DEVICE_POINTER(Surface_state) level MEANING("Of the surface under it, formed at a footprint that evens it out, 0 where nothing asks for that");
     DEVICE_POINTER(Surface_state) second_level MEANING("Of the second surface of a join, formed at the same footprint");

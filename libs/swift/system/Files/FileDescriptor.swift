@@ -1,6 +1,7 @@
 public import Concurrency
 internal import Darwin
 public import Dispatch
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 internal import Synchronization
@@ -23,75 +24,174 @@ public import System
         let relinquished = relinquish()
         _ = try fileCall { Darwin.close(relinquished.rawValue) }
     }
+
+    package consuming func watch(_ watched: FileDescriptor.Changes) -> (changes: AsyncStream<FileDescriptor.Changes>, end: @Sendable () async -> Void) {
+        let closed = Deferred<Void, Never>()
+        let (changes, continuation) = AsyncStream<FileDescriptor.Changes>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let deliver = { @Sendable (seen: FileDescriptor.Changes) in
+            switch continuation.yield(seen) {
+            case .dropped(let unread): continuation.yield(seen.union(unread))
+            default: ()
+            }
+        }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor.rawValue, eventMask: DispatchSource.FileSystemEvent(rawValue: watched.rawValue))
+        source.setRegistrationHandler { deliver([]) }
+        source.setEventHandler { deliver(FileDescriptor.Changes(rawValue: source.data.rawValue)) }
+        closeOnCancellation(of: source, notifying: closed)
+        continuation.onTermination = { _ in source.cancel() }
+        source.activate()
+        return (
+            changes,
+            {
+                continuation.finish()
+                _ = await closed.wait()
+            }
+        )
+    }
+
+    fileprivate consuming func closeOnCancellation(of source: some DispatchSourceProtocol, notifying closed: Deferred<Void, Never>?) {
+        let number = relinquish().rawValue
+        source.setCancelHandler {
+            _ = Darwin.close(number)
+            closed?.resolve()
+        }
+    }
 }
 
 package final class ChunkReader: Sendable {
-    private enum State {
+    private enum State: Sendable {
         case suspended
-        case reading(CheckedContinuation<Result<Data?, Errno>, Never>)
-        case ended(Result<Data?, Errno>?)
+        case reading(Deferred<Data?, Errno>)
+        case ended(tail: Data?, failure: Errno?)
+        case closed(isExhausted: Bool)
+
+        var isLive: Bool {
+            switch self {
+            case .suspended, .reading: true
+            case .ended, .closed: false
+            }
+        }
+
+        mutating func claim() -> Result<Data?, Errno> {
+            switch self {
+            case .ended(let tail?, let failure):
+                self = .ended(tail: nil, failure: failure)
+                return .success(tail)
+            case .ended(nil, let failure?):
+                self = .closed(isExhausted: false)
+                return .failure(failure)
+            case .ended(nil, nil):
+                self = .closed(isExhausted: true)
+                return .success(nil)
+            case .suspended, .reading, .closed: return .success(nil)
+            }
+        }
     }
 
-    private let descriptor: Int32
+    private let descriptor: FileDescriptor
     private let source: any DispatchSourceRead
     private let chunkSize: Int
     private let queue: DispatchQueue
-    private let closed: Deferred<Void, Never>?
+    let closed: Deferred<Void, Never>?
     private let state = Mutex<State>(.suspended)
 
-    fileprivate init(descriptor: Int32, chunkSize: Int, queue: DispatchQueue, closed: Deferred<Void, Never>? = nil) {
-        self.descriptor = descriptor
-        self.chunkSize = chunkSize
+    fileprivate init(_ file: consuming OwnedFileDescriptor, chunkSize: Int, queue: DispatchQueue, closed: Deferred<Void, Never>? = nil) {
+        descriptor = file.descriptor
+        self.chunkSize = max(1, chunkSize)
         self.queue = queue
         self.closed = closed
-        source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+        source = DispatchSource.makeReadSource(fileDescriptor: descriptor.rawValue, queue: queue)
         source.setEventHandler { [weak self] in self?.readAvailable() }
-        source.setCancelHandler {
-            _ = Darwin.close(descriptor)
-            closed?.resolve()
-        }
+        file.closeOnCancellation(of: source, notifying: closed)
         source.suspend()
         source.activate()
     }
 
+    package convenience init(input: consuming OwnedFileDescriptor) throws(Errno) {
+        let size = try input.descriptor.stat().preferredIOBlockSize
+        self.init(input, chunkSize: size, queue: DispatchQueue(label: String(reflecting: ChunkReader.self)), closed: Deferred())
+    }
+
     package convenience init(pipe: consuming OwnedFileDescriptor) throws(Errno) {
-        let descriptor = pipe.descriptor
-        let flags = try fileCall { fcntl(descriptor.rawValue, F_GETFL) }
-        _ = try fileCall { fcntl(descriptor.rawValue, F_SETFL, flags | O_NONBLOCK) }
-        let size = try descriptor.stat().preferredIOBlockSize
-        self.init(descriptor: pipe.relinquish().rawValue, chunkSize: max(1, size), queue: DispatchQueue(label: String(reflecting: ChunkReader.self)), closed: Deferred())
+        let number = pipe.descriptor.rawValue
+        let flags = try fileCall { fcntl(number, F_GETFL) }
+        _ = try fileCall { fcntl(number, F_SETFL, flags | O_NONBLOCK) }
+        try self.init(input: pipe)
     }
 
     deinit { stop() }
 
-    package var chunks: ThrowingStream<Data, Errno> { ThrowingStream(unfolding: next, onCancel: stop) }
+    package var exhausted: Bool { state.withLock { state in if case .closed(isExhausted: true) = state { true } else { false } } }
 
-    private func next() async throws(Errno) -> Data? {
-        try await withCheckedContinuation { (reply: CheckedContinuation<Result<Data?, Errno>, Never>) in
-            let ended = state.withLock { state -> (@Sendable () -> Void)? in
+    package var chunks: ThrowingStream<Data, Errno> { ThrowingStream(pulling: next) }
+
+    // --- [DEMAND]
+
+    private func next() async -> Result<Data?, Errno> {
+        let reply = Deferred<Data?, Errno>()
+        return await withTaskCancellationHandler {
+            let answer = state.withLock { state -> Result<Data?, Errno>? in
                 switch state {
+                case _ where Task.isCancelled: return .success(nil)
+                case .reading: return .failure(.invalidArgument)
                 case .suspended:
                     state = .reading(reply)
                     source.resume()
                     return nil
-                case .ended(let last):
-                    state = .ended(nil)
-                    return { reply.resume(returning: last ?? .success(nil)) }
-                case .reading: preconditionFailure("A descriptor stream has one reader")
+                case .ended, .closed: return state.claim()
                 }
             }
-            ended?()
-        }.get()
+            return switch answer {
+            case let answer?: answer
+            case nil: await reply.wait()
+            }
+        } onCancel: {
+            end(as: .closed(isExhausted: false), for: reply)
+        }
     }
 
-    package func finish(throwing failure: Errno? = nil) {
-        queue.async { [self] in
-            end { () throws(Errno) in
-                switch failure {
-                case let failure?: throw failure
-                case nil: try read(Int(FileDescriptor(rawValue: descriptor).stat().size))
+    private func read(_ length: Int) throws(Errno) -> Data? {
+        var chunk = Data(count: length)
+        chunk.count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor.rawValue, buffer.baseAddress, buffer.count) } }
+        return chunk.isEmpty ? nil : chunk
+    }
+
+    private func readAvailable() {
+        switch Result(catching: { () throws(Errno) in try read(max(1, min(Int(clamping: source.data), chunkSize))) }) {
+        case .success(let chunk?):
+            state.withLock { state -> Deferred<Data?, Errno>? in
+                switch state {
+                case .reading(let reply):
+                    state = .suspended
+                    source.suspend()
+                    return reply
+                case .suspended, .ended, .closed: return nil
                 }
+            }?.resolve(with: .success(chunk))
+        case .failure(.wouldBlock): ()
+        case .success(nil): end(as: .ended(tail: nil, failure: nil))
+        case .failure(let failure): end(as: .ended(tail: nil, failure: failure))
+        }
+    }
+
+    // --- [ENDING]
+
+    package func finish(throwing failure: Errno? = nil) {
+        finish { [self] file in
+            var tail = Data()
+            let refused = Errno.failure { () throws(Errno) in
+                try failure?.raise()
+                let queued = try Int(file.stat().size)
+                while tail.count < queued, let chunk = try read(queued - tail.count) { tail.append(chunk) }
             }
+            return (tail: tail.isEmpty ? nil : tail, failure: refused == .wouldBlock ? nil : refused)
+        }
+    }
+
+    func finish(_ ending: @escaping @Sendable (FileDescriptor) -> (tail: Data?, failure: Errno?)) {
+        queue.async { [self] in
+            let last = state.withLock(\.isLive) ? ending(descriptor) : nil
+            end(as: .ended(tail: last?.tail, failure: last?.failure))
         }
     }
 
@@ -100,58 +200,27 @@ package final class ChunkReader: Sendable {
         _ = await closed?.wait()
     }
 
-    private func read(_ length: Int) throws(Errno) -> Data? {
-        switch length {
-        case 0: return nil
-        default:
-            var chunk = Data(count: length)
-            chunk.count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor, buffer.baseAddress, buffer.count) }
-            }
-            return chunk.isEmpty ? nil : chunk
-        }
-    }
+    func stop() { end(as: .closed(isExhausted: false)) }
 
-    private func readAvailable() {
-        switch state.withLock(\.self) {
-        case .reading: break
-        case .suspended, .ended: return
-        }
-        let result = Result { () throws(Errno) in try read(max(1, min(Int(clamping: source.data), chunkSize))) }
-        let reply = state.withLock { state -> CheckedContinuation<Result<Data?, Errno>, Never>? in
-            switch (state, result) {
-            case (.reading, .failure(.wouldBlock)), (.suspended, _), (.ended, _): return nil
-            case (.reading(let reply), .success(.some)):
-                state = .suspended
-                source.suspend()
-                return reply
-            case (.reading(let reply), .success(nil)), (.reading(let reply), .failure):
-                state = .ended(nil)
-                source.cancel()
-                return reply
-            }
-        }
-        reply?.resume(returning: result)
-    }
-
-    private func stop() { end { nil } }
-
-    private func end(_ last: () throws(Errno) -> Data?) {
-        let pending = state.withLock { state -> (@Sendable () -> Void)? in
-            switch state {
-            case .suspended:
-                state = .ended(Result(catching: last))
+    private func end(as next: State, for demand: Deferred<Data?, Errno>? = nil) {
+        state.withLock { state -> (@Sendable () -> Void)? in
+            switch (state, next) {
+            case (.suspended, _) where demand == nil:
+                state = next
                 source.cancel()
                 source.resume()
                 return nil
-            case .reading(let reply):
-                state = .ended(nil)
-                let result = Result(catching: last)
+            case (.reading(let reply), _) where demand == nil || demand === reply:
+                state = next
                 source.cancel()
-                return { reply.resume(returning: result) }
-            case .ended: return nil
+                let answer = state.claim()
+                return { reply.resolve(with: answer) }
+            case (.ended(_, nil), .closed) where demand == nil:
+                state = next
+                return nil
+            case (.suspended, _), (.reading, _), (.ended, _), (.closed, _): return nil
             }
-        }
-        pending?()
+        }?()
     }
 }
 
@@ -234,6 +303,8 @@ extension FileDescriptor {
 
     // --- [CONTENT]
 
+    package func suppressBrokenPipeSignal() throws(Errno) { _ = try fileCall { fcntl(rawValue, F_SETNOSIGPIPE, 1) } }
+
     public func readData(fromAbsoluteOffset offset: Int64, length: Int) throws(Errno) -> Data {
         switch length {
         case ..<0: throw .invalidArgument
@@ -257,7 +328,7 @@ extension FileDescriptor {
                 case let requested?: requested
                 case nil: try stat().preferredIOBlockSize
                 }
-            return ChunkReader(descriptor: try duplicate(minimum: 0).relinquish().rawValue, chunkSize: max(1, size), queue: queue).chunks
+            return ChunkReader(try duplicate(minimum: 0), chunkSize: size, queue: queue).chunks
         } catch { return ThrowingStream(unfolding: { () throws(Errno) in throw error }) }
     }
 
@@ -268,25 +339,43 @@ extension FileDescriptor {
     public static func synchronize(_ descriptors: some Collection<FileDescriptor>, _ flush: Flush) throws(Errno) {
         let devices = try descriptors.map { descriptor throws(Errno) in (try descriptor.stat().deviceID, descriptor) }
         let last = Set(Dictionary(devices) { _, last in last }.values)
-        _ = try descriptors.filter { descriptor in !last.contains(descriptor) }.map { descriptor throws(Errno) in try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
-        _ = try last.map { descriptor throws(Errno) in
-            do throws(Errno) { return try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, flush.command) } } catch
-                where [.notSupported, .invalidArgument, .inappropriateIOCTLForDevice].contains(error)
-            { return try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
+        try descriptors.filter { descriptor in !last.contains(descriptor) }.forEach { descriptor throws(Errno) in _ = try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
+        try last.forEach { descriptor throws(Errno) in
+            do throws(Errno) { _ = try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, flush.command) } } catch
+                where [.notSupported, .invalidArgument, .inappropriateIOCTLForDevice, .operationNotSupportedByDevice].contains(error)
+            { _ = try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
         }
     }
+
+    // --- [CHANGES]
+
+    @MemberwiseInit(.public) public struct Changes: OptionSet, Hashable, Sendable {
+        public let rawValue: DispatchSource.FileSystemEvent.RawValue
+
+        public static let deleted = Self(rawValue: DispatchSource.FileSystemEvent.delete.rawValue)
+        public static let written = Self(rawValue: DispatchSource.FileSystemEvent.write.rawValue)
+        public static let extended = Self(rawValue: DispatchSource.FileSystemEvent.extend.rawValue)
+        public static let attributes = Self(rawValue: DispatchSource.FileSystemEvent.attrib.rawValue)
+        public static let linked = Self(rawValue: DispatchSource.FileSystemEvent.link.rawValue)
+        public static let renamed = Self(rawValue: DispatchSource.FileSystemEvent.rename.rawValue)
+        public static let revoked = Self(rawValue: DispatchSource.FileSystemEvent.revoke.rawValue)
+        public static let unlocked = Self(rawValue: DispatchSource.FileSystemEvent.funlock.rawValue)
+    }
+
+    public func changes(_ watched: Changes) throws(Errno) -> AsyncStream<Changes> { try duplicate(minimum: 0).watch(watched).changes }
 
     // --- [LOCKING]
 
     public func lock(_ kind: LockKind) async throws(Errno) {
-        switch try tryLock(kind) {
-        case true: ()
-        case false:
-            let unlocked = try duplicate(minimum: 0).watch(.unlocked)
-            let attempt = await unlocked.changes.map { _ in Result { () throws(Errno) in try tryLock(kind) } }.first { attempt in attempt != .success(false) }
-            await unlocked.end()
-            _ = try (attempt ?? .failure(.canceled)).get()
-        }
+        let (changes, end) = try duplicate(minimum: 0).watch(.unlocked)
+        defer { await end() }
+        let grant = await changes.map { _ in
+            Result { () throws(Errno) in
+                try Errno.require(!Task.isCancelled, .canceled)
+                return try tryLock(kind)
+            }
+        }.first { attempt in attempt != .success(false) }
+        _ = try (grant ?? .failure(.canceled)).get()
     }
 
     public func tryLock(_ kind: LockKind) throws(Errno) -> Bool {
@@ -327,5 +416,20 @@ extension FileDescriptor {
             bytes.count = bytes.isEmpty ? 0 : try unsafe bytes.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall { unsafe read(buffer) } }
             return bytes
         } catch where error == .outOfRange && attempts > 1 { return try unsafe sized(attempts: attempts - 1, read) }
+    }
+}
+
+extension OwnedFileDescriptor {
+    public static func openLocked(at path: FilePath, kind: FileDescriptor.LockKind = .exclusive, permissions: FilePermissions = .ownerReadWrite) async throws(Errno) -> OwnedFileDescriptor {
+        let owner = OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: [.create, .closeOnExec], permissions: permissions))
+        try await owner.descriptor.lock(kind)
+        return owner
+    }
+
+    public static func tryOpenLocked(at path: FilePath, kind: FileDescriptor.LockKind = .exclusive, permissions: FilePermissions = .ownerReadWrite) throws(Errno) -> OwnedFileDescriptor? {
+        let options: FileDescriptor.OpenOptions = [.create, .closeOnExec, .nonBlocking, kind == .shared ? .sharedLock : .exclusiveLock]
+        do throws(Errno) {
+            return OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: options, permissions: permissions))
+        } catch .wouldBlock { return nil }
     }
 }

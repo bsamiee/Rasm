@@ -404,7 +404,7 @@ auto Surveys::begin(std::size_t index, const Window& over) -> void {
         survey.forget();
         survey.mapped = over;
         made = {.planes = planes_of(requests_of(survey), survey)};
-        const auto levels = static_cast<std::size_t>(std::bit_width(static_cast<std::size_t>(over.size.longest())));
+        const auto levels = full_levels(static_cast<std::size_t>(over.size.longest()));
         made.heights = made.planes.contains(Formed_map::relief) ? recorder.storing().image({.format = MTLPixelFormatR32Float, .extent = over.size.grid(), .levels = levels}) : nil;
         std::ranges::for_each(made.planes, [&](auto& entry) {
             auto& [map, plane] = entry;

@@ -1,5 +1,4 @@
 internal import BenchmarkSupport
-internal import Containers
 internal import Darwin
 internal import Effects
 internal import Fixtures

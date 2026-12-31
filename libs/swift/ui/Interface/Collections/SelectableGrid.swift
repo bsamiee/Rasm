@@ -1,6 +1,7 @@
-internal import Algorithms
 internal import AppKit
+internal import IdentifiedCollections
 internal import MemberwiseInit
+internal import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,29 +16,37 @@ struct GridArrangement: Equatable {
     let columns: Int
     let cell: CGSize
     let spacing: CGFloat
-    let width: CGFloat
+    let aspectRatio: CGFloat
+    private let width: CGFloat
+    private let direction: LayoutDirection
 
-    init(width: CGFloat, metrics: GridMetrics) {
-        let spacing = max(0, metrics.spacing)
+    init(width: CGFloat, metrics: GridMetrics, layoutDirection direction: LayoutDirection = .leftToRight) {
+        spacing = metrics.spacing.nonnegativeFinite ?? 0
+        aspectRatio = metrics.aspectRatio.positiveFinite ?? 1
         let count = ((width + spacing) / max(1, metrics.minimumCellWidth + spacing)).rounded(.down)
         columns = max(1, Int(exactly: count) ?? 1)
         let length = max(0, (width - spacing * CGFloat(columns - 1)) / CGFloat(columns))
-        cell = CGSize(width: length, height: length / (metrics.aspectRatio > 0 ? metrics.aspectRatio : 1))
-        self.spacing = spacing
-        self.width = width
+        cell = CGSize(width: length, height: length / aspectRatio)
+        (self.width, self.direction) = (width, direction)
     }
 
-    func frame(at index: Int, layoutDirection: LayoutDirection) -> CGRect {
+    func frame(at index: Int) -> CGRect {
         let (row, column) = index.quotientAndRemainder(dividingBy: columns)
         let leading = CGFloat(column) * (cell.width + spacing)
-        return CGRect(origin: CGPoint(x: layoutDirection == .leftToRight ? leading : width - leading - cell.width, y: CGFloat(row) * (cell.height + spacing)), size: cell)
+        return CGRect(origin: CGPoint(x: direction == .leftToRight ? leading : width - leading - cell.width, y: CGFloat(row) * (cell.height + spacing)), size: cell)
+    }
+
+    func indices(meeting bounds: CGRect, in items: Range<Int>) -> [Int] {
+        let row = { (edge: CGFloat) in Int(exactly: (edge / (cell.height + spacing)).rounded(.down)) ?? 0 }
+        let candidates = (row(bounds.minY) * columns..<(row(bounds.maxY) + 1) * columns).clamped(to: items)
+        return candidates.filter { index in frame(at: index).intersects(bounds) }
     }
 }
 
 public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID: Sendable {
-    private let items: [Item]
+    private let items: IdentifiedArrayOf<Item>
     private let count: ClosedRange<Int>
-    private let open: ((Set<Item.ID>) -> Void)?
+    private let onOpen: ((Set<Item.ID>) -> Void)?
     private let cell: (Item, Bool) -> Cell
     @Binding private var selection: Set<Item.ID>
 
@@ -55,9 +64,9 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
         _ items: some RandomAccessCollection<Item>, selection: Binding<Set<Item.ID>>, count: ClosedRange<Int> = 0...Int.max, open: ((Set<Item.ID>) -> Void)? = nil,
         @ContentBuilder cell: @escaping (Item, _ isSelected: Bool) -> Cell
     ) {
-        self.items = items.uniqued(on: \.id)
+        self.items = IdentifiedArray(items, uniquingIDsWith: { first, _ in first })
         self.count = count
-        self.open = open
+        onOpen = open
         self.cell = cell
         _selection = selection
     }
@@ -69,84 +78,64 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
     }
 
     public var body: some View {
-        let grid = theme.grid
-        let columns = GridArrangement(width: width, metrics: grid).columns
-        let ids = items.map(\.id)
-        let current = model(for: selection)
-        let reconcile = { commit(model(for: selection)) }
+        let arrangement = GridArrangement(width: width, metrics: theme.grid, layoutDirection: layoutDirection)
+        let (ids, chosen) = (items.ids, model.wrappedValue)
         ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: grid.spacing), count: columns), spacing: grid.spacing) {
-                ForEach(items) { item in tile(item, isSelected: current.ids.contains(item.id)) }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: arrangement.spacing), count: arrangement.columns), spacing: arrangement.spacing) {
+                ForEach(items) { item in tile(item, among: chosen, aspectRatio: arrangement.aspectRatio) }
             }.scrollTargetLayout().onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }.contentShape(.rect).marqueeSelection(
-                selection: Binding(get: { model(for: selection).ids }, set: { chosen in commit(model(for: chosen)) }), itemFrames: frames, isEnabled: count.upperBound > 1,
-                shouldBegin: { point in !frames().contains { $0.frame.contains(point) } })
-        }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollTargetVisibilityChange(idType: Item.ID.self) { ids in
-            visibleRows = max(1, ids.count / columns)
-        }.focusable(isEnabled && !items.isEmpty).focused($isFocused).focusEffectDisabled().onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in navigate(press, columns: columns) }
-            .onKeyPress(keys: [.return], phases: .down) { press in press.heldModifiers.isEmpty ? openSelection() : .ignored }.onCommand(
-                #selector(NSResponder.selectAll(_:)), perform: isEnabled && count.upperBound > 1 ? { change { $0.selectAll(in: ids) } } : nil
-            ).onChange(of: ids, initial: true, reconcile).onChange(of: count, reconcile).onChange(of: selection, reconcile).onAppear {
-                firstSelection.map { position.scrollTo(id: $0, anchor: .center) }
-            }.offersReload().accessibilityElement(children: .contain)
+                selection: Binding(get: { model.wrappedValue.ids }, set: { marked in model.wrappedValue.replace(with: ids.filter(marked.contains)) }),
+                intersections: { bounds in Set(arrangement.indices(meeting: bounds, in: ids.indices).map { ids[$0] }) }, isEnabled: count.upperBound > 1,
+                shouldBegin: { contact in arrangement.indices(meeting: CGRect(origin: contact.start, size: .zero), in: ids.indices).isEmpty })
+        }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollTargetVisibilityChange(idType: Item.ID.self) { visible in
+            visibleRows = max(1, Set(visible.compactMap { id in ids.firstIndex(of: id).map { $0 / arrangement.columns } }).count)
+        }.focusable(isEnabled && !ids.isEmpty).focused($isFocused).focusEffectDisabled().onFieldKey(RovingDelta.keys) { press in navigate(press, columns: arrangement.columns) }.onFieldKey(
+            [.return], phases: .down
+        ) { press in press.heldModifiers.isEmpty && open(chosen.ids) }.onCommand(
+            #selector(NSResponder.selectAll(_:)), perform: isEnabled && count.upperBound > 1 ? { model.wrappedValue.selectAll(in: ids) } : nil
+        ).onChange(of: [selection, chosen.ids], initial: true) { $selection.commit(chosen.ids) }.onAppear {
+            position = ids.first(where: chosen.ids.contains).map { id in ScrollPosition(id: id, anchor: .center) } ?? position
+        }.offersReload().accessibilityElement(children: .contain)
     }
 
-    private func tile(_ item: Item, isSelected: Bool) -> some View {
-        cell(item, isSelected).frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(theme.grid.aspectRatio, contentMode: .fit).contentShape(.rect).selectionCue(
+    private func tile(_ item: Item, among chosen: SelectionModel<Item.ID>, aspectRatio: CGFloat) -> some View {
+        let isSelected = chosen.ids.contains(item.id)
+        return cell(item, isSelected).frame(maxWidth: .infinity, maxHeight: .infinity).aspectRatio(aspectRatio, contentMode: .fit).contentShape(.rect).selectionCue(
             isSelected, in: theme.surfaceShape(.control)
-        ).focusVisibleRing(isFocused: isFocused && highlighted == item.id).onTapGesture { choose(item.id, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags)) }.simultaneousGesture(
-            TapGesture(count: 2).onEnded { openSelection() }
-        ).allowsWindowActivationEvents().accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction {
+        ).focusVisibleRing(isFocused: isFocused && chosen.focus == item.id).onPrimaryClick(of: item.id) { modifiers, clicks in
+            switch clicks {
+            case 1: choose(item.id, modifiers: modifiers)
+            case 2: open(model.wrappedValue.ids)
+            default: ()
+            }
+        }.allowsWindowActivationEvents().accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction {
             choose(item.id, modifiers: count.upperBound > 1 ? .command : [])
         }.id(item.id)
     }
 
     // --- [SELECTION]
 
-    private func frames() -> [(id: Item.ID, frame: CGRect)] {
-        let arrangement = GridArrangement(width: width, metrics: theme.grid)
-        return items.enumerated().map { index, item in (item.id, arrangement.frame(at: index, layoutDirection: layoutDirection)) }
+    private var model: Binding<SelectionModel<Item.ID>> { $selection.model(in: items.ids, anchor: $anchor, focus: $highlighted, count: count) }
+
+    @discardableResult private func open(_ chosen: Set<Item.ID>) -> Bool {
+        let opening = isEnabled && !chosen.isEmpty ? onOpen : nil
+        opening?(chosen)
+        return opening != nil
     }
 
-    private func model(for ids: Set<Item.ID>) -> SelectionModel<Item.ID> { SelectionModel(ids, in: items.lazy.map(\.id), anchor: anchor, focus: highlighted, count: count) }
-
-    private func change(_ edit: (inout SelectionModel<Item.ID>) -> Void) {
-        var model = model(for: selection)
-        edit(&model)
-        commit(model)
-    }
-
-    private func commit(_ model: SelectionModel<Item.ID>) {
-        (anchor, highlighted) = (model.anchor, model.focus)
-        $selection.commit(model.ids)
-    }
-
-    @discardableResult private func openSelection() -> KeyPress.Result {
-        let chosen = model(for: selection).ids
-        switch open {
-        case let open? where isEnabled && !chosen.isEmpty:
-            open(chosen)
-            return .handled
-        default: return .ignored
-        }
-    }
-
-    private var firstSelection: Item.ID? { items.lazy.map(\.id).first(where: model(for: selection).ids.contains) }
-
-    private func choose(_ id: Item.ID, modifiers: EventModifiers) {
+    @discardableResult private func choose(_ id: Item.ID, modifiers: EventModifiers) -> Bool {
         isFocused = true
-        change { $0.select(id, in: items.map(\.id), modifiers: modifiers) }
+        model.wrappedValue.select(id, in: items.ids, modifiers: modifiers)
+        return true
     }
 
-    private func navigate(_ press: KeyPress, columns: Int) -> KeyPress.Result {
-        let held = press.heldModifiers
+    private func navigate(_ press: KeyPress, columns: Int) -> Bool {
+        let (ids, held, chosen) = (items.ids, press.heldModifiers, model.wrappedValue)
         let delta = isEnabled && held.isSubset(of: .shift) ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection, pageSize: visibleRows) : nil
-        let next = delta.flatMap { delta in RovingFocus.step2D(in: items.map(\.id).chunks(ofCount: columns).map(Array.init), current: highlighted ?? firstSelection, delta: delta) }
-        switch next {
-        case let id?:
-            choose(id, modifiers: held)
-            position.scrollTo(id: id)
-            return .handled
-        case nil: return .ignored
-        }
+        let current = (chosen.focus ?? ids.first(where: chosen.ids.contains)).flatMap(ids.firstIndex(of:))
+        return delta.flatMap { delta in RovingFocus.step2D(in: ids.indices, columns: columns, current: current, delta: delta) }.map { index in
+            position.scrollTo(id: ids[index])
+            return choose(ids[index], modifiers: held)
+        } ?? false
     }
 }

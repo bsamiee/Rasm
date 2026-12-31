@@ -2,15 +2,12 @@
 
 #include "chains.hxx"
 #include "graphics/scheduling/ordering.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "paths.h"
 #include "ribbons.h"
 
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant uint restart = 1U << 31U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,17 +19,6 @@ struct Chain_end {
     static auto of(const uint stored) -> Chain_end { return {stored >> 2U, (stored & 2U) != 0U, stored & 1U}; }
 
     auto stored() const -> uint { return pieces << 2U | uint(closed) << 1U | turned; }
-};
-
-struct Path_length {
-    float length;
-    bool restarted;
-
-    static auto of(const uint stored) -> Path_length { return {as_type<float>(stored & ~restart), (stored & restart) != 0U}; }
-
-    auto stored() const -> uint { return as_type<uint>(length) | (restarted ? restart : 0U); }
-
-    auto then(const Path_length next) const -> Path_length { return {next.restarted ? next.length : length + next.length, restarted || next.restarted}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -143,40 +129,40 @@ auto each_way(const uint piece, const uint undirected, const Step step) -> void 
 // --- [LENGTHS]
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_steps(
-    device uint* const steps [[buffer(0)]], const device vector_joint* const joints [[buffer(1)]], constant uint& count [[buffer(2)]], const uint joint [[thread_position_in_grid]]) {
+    device uint* const steps [[buffer(0)]], const device vector_joint* const joints [[buffer(1)]], constant uint& count [[buffer(2)]]) {
+    const uint joint = grid_index().x;
     const auto stepped = [&] {
-        const float length = joint > 0U ? metal::distance(float3(joints[joint - 1U].position), float3(joints[joint].position)) : 0.0F;
+        const float length = joint > 0U ? Path_length::distance(float3(joints[joint - 1U].position), float3(joints[joint].position)) : 0.0F;
         steps[joint] = Path_length{length, false}.stored();
     };
     joint < count ? stepped() : void();
 }
 
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_starts(device uint* const steps [[buffer(0)]],
-    const device vector_ribbon_path* const paths [[buffer(1)]],
-    constant uint& joints [[buffer(2)]],
-    constant uint& count [[buffer(3)]],
-    const uint path [[thread_position_in_grid]]) {
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_starts(
+    device uint* const steps [[buffer(0)]], const device vector_ribbon_path* const paths [[buffer(1)]], constant uint& joints [[buffer(2)]], constant uint& count [[buffer(3)]]) {
+    const uint path = grid_index().x;
     path < count&& paths[path].joint_count > 0U && paths[path].first_joint < joints ? void(steps[paths[path].first_joint] = Path_length{0.0F, true}.stored()) : void();
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_totals(
-    device uint* const totals [[buffer(0)]], const device uint* const steps [[buffer(1)]], constant uint& count [[buffer(2)]], const uint block [[thread_position_in_grid]]) {
-    const uint first = block * chain_length_block;
+    device uint* const totals [[buffer(0)]], const device uint* const steps [[buffer(1)]], constant uint& count [[buffer(2)]]) {
+    const uint block = grid_index().x;
+    const size_t first = size_t(block) * chain_length_block;
     const auto summed = [&] {
+        const uint remaining = metal::min(count - uint(first), chain_length_block);
         totals[block] =
-            fold(Steps<chain_length_block>(count - first), Path_length{0.0F, false}, [&](const uint at, const Path_length held) { return held.then(Path_length::of(steps[first + at])); }).stored();
+            fold(Steps<chain_length_block>(remaining), Path_length{0.0F, false}, [&](const uint at, const Path_length held) { return held.then(Path_length::of(steps[first + at])); }).stored();
     };
     first <= count ? summed() : void();
 }
 
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_sums(device float* const sums [[buffer(0)]],
-    const device uint* const steps [[buffer(1)]],
-    const device float* const carries [[buffer(2)]],
-    constant uint& count [[buffer(3)]],
-    const uint block [[thread_position_in_grid]]) {
-    const uint first = block * chain_length_block;
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_length_sums(
+    device float* const sums [[buffer(0)]], const device uint* const steps [[buffer(1)]], const device float* const carries [[buffer(2)]], constant uint& count [[buffer(3)]]) {
+    const uint block = grid_index().x;
+    const size_t first = size_t(block) * chain_length_block;
     const auto summed = [&] {
-        fold(Steps<chain_length_block>(count - first), Path_length{block > 0U ? carries[block - 1U] : 0.0F, false}, [&](const uint at, const Path_length held) {
+        const uint remaining = metal::min(count - uint(first), chain_length_block);
+        fold(Steps<chain_length_block>(remaining), Path_length{block > 0U ? carries[block - 1U] : 0.0F, false}, [&](const uint at, const Path_length held) {
             const Path_length next = held.then(Path_length::of(steps[first + at]));
             sums[first + at] = next.length;
             return next;

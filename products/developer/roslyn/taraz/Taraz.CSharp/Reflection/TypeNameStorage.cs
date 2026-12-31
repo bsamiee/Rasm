@@ -117,7 +117,8 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
             }, SymbolEqualityComparer.Default).Any(IsStoredData);
 
         private bool IsStoredData(ITypeSymbol candidate)
-            => IsInSource(candidate) && !package.IsFailure(candidate) && FindAttribute(candidate, _dataContract) is null
+            => candidate.Locations.Any(location => location.SourceTree is { } tree && host.Compilation.ContainsSyntaxTree(tree))
+            && !package.IsFailure(candidate) && FindAttribute(candidate, _dataContract) is null
             && !candidate.GetMembers(WellKnownMemberNames.ImplicitConversionName).OfType<IMethodSymbol>().Any(static conversion
                 => conversion.Parameters is [{ Type.SpecialType: SpecialType.System_String }]);
 

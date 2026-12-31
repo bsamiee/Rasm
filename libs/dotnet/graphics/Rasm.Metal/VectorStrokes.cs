@@ -240,7 +240,9 @@ public static class VectorStrokes {
         nuint size = write(storage: null, 0, &refusal);
         void* storage = NativeMemory.AlignedAlloc(size, alignment: 16);
         try {
-            return size is not 0 && write(storage, size, &refusal) is not 0 ? read(*(vector_paths*)storage) : refusal.Refused(nameof(vector_paths));
+            nuint written = size < (nuint)sizeof(vector_paths) ? size : write(storage, size, &refusal);
+            return written is 0 ? refusal.Refused(nameof(vector_paths))
+                : written == size && size >= (nuint)sizeof(vector_paths) ? read(*(vector_paths*)storage) : Fault.Of(MetalReason.Invalid, nameof(vector_paths));
         } finally {
             NativeMemory.AlignedFree(storage);
         }

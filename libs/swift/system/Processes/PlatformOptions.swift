@@ -5,6 +5,13 @@ public import System
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PlatformOptions {
+    enum Group {
+        case own
+        case shared
+    }
+
+    var group: Group { (processGroupID.map { id in id == 0 } ?? createSession) ? .own : .shared }
+
     public static func session(shutDownWithin grace: Duration) -> Self {
         var options = Self()
         options.createSession = true
@@ -13,15 +20,16 @@ extension PlatformOptions {
     }
 
     public func spawning(startSuspended: Bool = false, inheriting descriptors: [FileDescriptor] = []) -> Self {
+        let suspension = startSuspended ? Int16(POSIX_SPAWN_START_SUSPENDED) : 0
         var options = self
         let configured = unsafe preSpawnProcessConfigurator
         unsafe options.preSpawnProcessConfigurator = { attributes, actions in
             try unsafe configured?(&attributes, &actions)
             var flags: Int16 = 0
             try checkPOSIX(unsafe posix_spawnattr_getflags(&attributes, &flags))
-            try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, startSuspended ? flags | Int16(POSIX_SPAWN_START_SUSPENDED) : flags))
+            try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, flags | suspension))
             try descriptors.forEach { descriptor in try checkPOSIX(unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor.rawValue)) }
         }
-        return options
+        return startSuspended || !descriptors.isEmpty ? options : self
     }
 }

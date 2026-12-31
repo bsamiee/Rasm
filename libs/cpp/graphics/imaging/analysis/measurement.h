@@ -3,9 +3,9 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/color/measures.h"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/pixel_format.h"
 #include "graphics/shading/primitives.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>

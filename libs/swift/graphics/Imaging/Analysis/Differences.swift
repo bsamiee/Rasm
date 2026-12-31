@@ -9,7 +9,7 @@ public import ShadingLayout
 extension imaging_difference {
     public init(
         within reach: UInt32, pixelsPerDegree: Float = 0, over region: shading_sample_region = .init(), encoding: shading_color_encoding = .init(),
-        alignment: packed_float3x2 = .init(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero))
+        alignment: packed_float3x2 = .identity
     ) { self.init(alignment: alignment, encoding: encoding, reach: reach, region: region, pixels_per_degree: pixelsPerDegree) }
 
     public func plan(from first: any MTLTexture, to second: any MTLTexture, in selection: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil, into picture: any MTLTexture) -> Pass.Plan {

@@ -3,7 +3,6 @@ internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 public import Darwin
@@ -26,6 +25,7 @@ public struct Permission: CustomStringConvertible, Identifiable, Sendable {
         case denied
         case notDetermined
         case restricted
+        case unavailable
     }
 
     public let id: String
@@ -33,6 +33,7 @@ public struct Permission: CustomStringConvertible, Identifiable, Sendable {
     public let settingsURL: URL
 
     private let service: String?
+    private var isNamed = false
     private let read: @Sendable () -> Status
     private let ask: (@Sendable () async -> Void)?
 
@@ -42,8 +43,13 @@ public struct Permission: CustomStringConvertible, Identifiable, Sendable {
     }
 
     private init(
-        _ id: String, _ service: tcc_service_identifier, title: LocalizedStringResource, pane: String, status: @escaping @Sendable () -> Status? = { nil }, request: (@Sendable () async -> Void)? = nil
-    ) { self.init(id, title: title, pane: pane, service: service.name as String?, status: { status() ?? Status(preflighting: service.name) }, request: request) }
+        _ id: String, _ service: tcc_service_identifier, title: LocalizedStringResource, pane: String, isNamed: Bool = false, status: @escaping @Sendable (String?) -> Status? = { _ in nil },
+        request: (@Sendable () async -> Void)? = nil
+    ) {
+        let name = service.name as String?
+        self.init(id, title: title, pane: pane, service: name, status: { status(name) ?? Status(preflighting: name) }, request: request)
+        self.isNamed = isNamed
+    }
 
     public var description: String { id }
 
@@ -57,63 +63,82 @@ extension Permission: Hashable {
 }
 
 extension Permission.Status {
-    fileprivate init(_ access: tcc_access_preflight_result) {
+    init(preflight access: tcc_access_preflight_result?) {
         self =
             switch access {
-            case .granted: .granted
-            case .denied: .denied
-            case .unknown: .notDetermined
-            @unknown default: .notDetermined
+            case .granted?: .granted
+            case .denied?: .denied
+            case .unknown?: .notDetermined
+            case nil: .unavailable
+            @unknown default: .unavailable
             }
     }
 
-    fileprivate init(preflighting service: CFString?) {
-        self = if #_hasSymbol(TCCAccessPreflight) { service.map { service in Self(TCCAccessPreflight(service, nil)) } ?? .notDetermined } else { .notDetermined }
+    init(preflighting service: String?, for process: audit_token_t? = nil) {
+        let access: tcc_access_preflight_result? =
+            switch (service, process) {
+            case (let service?, nil): if #_hasSymbol(TCCAccessPreflight) { TCCAccessPreflight(service as CFString, nil) } else { nil }
+            case (let service?, let token?): if #_hasSymbol(TCCAccessPreflightWithAuditToken) { TCCAccessPreflightWithAuditToken(service as CFString, token, nil) } else { nil }
+            case (nil, _): nil
+            }
+        self.init(preflight: access)
     }
 
-    fileprivate init(_ access: AVAuthorizationStatus) {
+    init(screenCapture isGranted: Bool, stored: @autoclosure () -> Self) { self = isGranted ? .granted : stored().contradicted(as: .unavailable) }
+
+    init(_ access: AVAuthorizationStatus) {
         self =
             switch access {
             case .authorized: .granted
             case .denied: .denied
             case .restricted: .restricted
             case .notDetermined: .notDetermined
-            @unknown default: .notDetermined
+            @unknown default: .unavailable
             }
     }
 
-    fileprivate init(_ access: EPDeveloperToolStatus) {
+    init(_ access: EPDeveloperToolStatus) {
         self =
             switch access {
             case .authorized: .granted
             case .denied: .denied
             case .restricted: .restricted
             case .notDetermined: .notDetermined
-            @unknown default: .notDetermined
+            @unknown default: .unavailable
             }
     }
 
-    fileprivate init?(_ access: IOHIDAccessType) {
+    init?(_ access: IOHIDAccessType) {
         switch access {
         case kIOHIDAccessTypeGranted: self = .granted
         case kIOHIDAccessTypeDenied: self = .denied
-        default: return nil
+        case kIOHIDAccessTypeUnknown: return nil
+        default: self = .unavailable
         }
     }
 
-    fileprivate init(_ access: NSPasteboard.AccessBehavior) {
+    init(_ access: NSPasteboard.AccessBehavior) {
         self =
             switch access {
             case .alwaysAllow: .granted
             case .alwaysDeny: .denied
             case .default, .ask: .notDetermined
-            @unknown default: .notDetermined
+            @unknown default: .unavailable
             }
     }
+
+    func contradicted(as answer: Self) -> Self { self == .granted ? answer : self }
+
+    func restricting(if isRestricted: @autoclosure () -> Bool) -> Self { (self == .denied || self == .notDetermined) && isRestricted() ? .restricted : self }
 }
 
 extension Permission {
-    private static let responsible = Result { () throws(Errno) -> pid_t in try ProcessInstance.responsible(for: getpid()) }
+    public static let all: [Self] = [
+        .accessibility, .screenCapture, .postEvent, .listenEvent, .appleEvents, .camera, .microphone, .pasteboard, .developerTool, .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder,
+        .networkVolumes, .removableVolumes
+    ]
+
+    private static let responsibleProcess = try? ProcessInstance(of: ProcessInstance.responsible(for: getpid()))
 
     private static let prompting = AsyncLock()
 
@@ -125,49 +150,49 @@ extension Permission {
 
     public static func accessibility(of applications: [String]) -> Self {
         let targets = Set(applications).sorted()
+        let isNamed = !targets.isEmpty
+        let isMalformed = targets.contains { target in
+            target.isEmpty || target == allApplications || target.contains { character in character == "," || character == "\0" || character.isWhitespace }
+        }
         return Self(
-            targets.isEmpty ? "accessibility" : "accessibility of \(targets.joined(separator: ", "))", .accessibility, title: LocalizedStringResource("Accessibility", bundle: .module),
-            pane: "Privacy_Accessibility",
-            status: { accessibilityStatus(isTrusted: isTrusted(for: targets), isNamed: !targets.isEmpty, stored: Status(preflighting: tcc_service_identifier.accessibility.name)) },
-            request: { _ = isTrusted(for: targets, prompting: true) })
+            isNamed ? "accessibility of \(isMalformed ? targets.description : targets.joined(separator: ", "))" : "accessibility", .accessibility,
+            title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility", isNamed: isNamed,
+            status: { service in isMalformed ? .unavailable : accessibilityStatus(isTrusted: isTrusted(for: targets), isNamed: isNamed, stored: Status(preflighting: service)) },
+            request: isMalformed ? nil : { @Sendable () async -> Void in _ = isTrusted(for: targets, prompting: true) })
     }
 
     static func accessibilityStatus(isTrusted: Bool, isNamed: Bool, stored: @autoclosure () -> Status) -> Status {
-        switch (isTrusted, isNamed) {
-        case (true, _): return .granted
-        case (false, true): return .notDetermined
-        case (false, false):
-            let everyApplication = stored()
-            return everyApplication == .granted ? .notDetermined : everyApplication
-        }
+        isTrusted ? .granted : isNamed ? .notDetermined : stored().contradicted(as: .notDetermined)
     }
 
-    private static func isTrusted(for applications: [String], prompting: Bool = false) -> Bool {
+    static func isTrusted(for targets: [String], prompting: Bool = false, check: (CFDictionary?) -> Bool = AXIsProcessTrustedWithOptions) -> Bool {
         var options: [CFString: Any] = unsafe [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): prompting]
-        if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = applications.isEmpty ? [kAXTrustedCheckTargetAllApplications as String] : applications }
-        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+        if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = targets.isEmpty ? [kAXTrustedCheckTargetAllApplications as String] : targets }
+        return check(options as CFDictionary)
     }
+
+    private static var allApplications: String? { if #available(macOS 27.3, *) { kAXTrustedCheckTargetAllApplications as String } else { nil } }
 
     public static let postEvent = Self(
-        "postEvent", .post_event, title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility", status: { Status(IOHIDCheckAccess(kIOHIDRequestTypePostEvent)) },
-        request: { _ = IOHIDRequestAccess(kIOHIDRequestTypePostEvent) })
+        "postEvent", .post_event, title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility",
+        status: { _ in Status(IOHIDCheckAccess(kIOHIDRequestTypePostEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypePostEvent) })
 
     public static let listenEvent = Self(
         "listenEvent", .listen_event, title: LocalizedStringResource("Input Monitoring", bundle: .module), pane: "Privacy_ListenEvent",
-        status: { Status(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
+        status: { _ in Status(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) }, request: { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
 
     // --- [CAPTURE]
 
     public static let screenCapture = Self(
         "screenCapture", .screen_capture, title: LocalizedStringResource("Screen & System Audio Recording", bundle: .module), pane: "Privacy_ScreenCapture",
-        status: { CGPreflightScreenCaptureAccess() ? .granted : nil }, request: { _ = CGRequestScreenCaptureAccess() })
+        status: { service in Status(screenCapture: CGPreflightScreenCaptureAccess(), stored: Status(preflighting: service)) }, request: { _ = CGRequestScreenCaptureAccess() })
 
     public static let camera = Self(
-        "camera", .camera, title: LocalizedStringResource("Camera", bundle: .module), pane: "Privacy_Camera", status: { Status(AVCaptureDevice.authorizationStatus(for: .video)) },
+        "camera", .camera, title: LocalizedStringResource("Camera", bundle: .module), pane: "Privacy_Camera", status: { _ in Status(AVCaptureDevice.authorizationStatus(for: .video)) },
         request: { _ = await AVCaptureDevice.requestAccess(for: .video) })
 
     public static let microphone = Self(
-        "microphone", .microphone, title: LocalizedStringResource("Microphone", bundle: .module), pane: "Privacy_Microphone", status: { Status(AVCaptureDevice.authorizationStatus(for: .audio)) },
+        "microphone", .microphone, title: LocalizedStringResource("Microphone", bundle: .module), pane: "Privacy_Microphone", status: { _ in Status(AVCaptureDevice.authorizationStatus(for: .audio)) },
         request: { _ = await AVCaptureDevice.requestAccess(for: .audio) })
 
     // --- [APPLICATIONS]
@@ -175,22 +200,24 @@ extension Permission {
     public static let appleEvents = Self("appleEvents", .apple_events, title: LocalizedStringResource("Automation", bundle: .module), pane: "Privacy_Automation")
 
     public static let pasteboard = Self(
-        "pasteboard", .pasteboard, title: LocalizedStringResource("Paste from Other Apps", bundle: .module), pane: "Privacy_Pasteboard", status: { Status(NSPasteboard.general.accessBehavior) },
+        "pasteboard", .pasteboard, title: LocalizedStringResource("Paste from Other Apps", bundle: .module), pane: "Privacy_Pasteboard",
+        status: { _ in Status(NSPasteboard.general.accessBehavior) },
         request: {
             let pasteboard = NSPasteboard.general
-            switch pasteboard.accessBehavior {
-            case .default: _ = pasteboard.types?.first.flatMap(pasteboard.data(forType:))
-            case .ask, .alwaysAllow, .alwaysDeny: ()
-            @unknown default: ()
-            }
+            requestPaste(pasteboard.accessBehavior, firstType: pasteboard.types?.first, read: pasteboard.data(forType:))
         })
 
+    @discardableResult static func requestPaste(
+        _ behavior: NSPasteboard.AccessBehavior, firstType: @autoclosure () -> NSPasteboard.PasteboardType?, read: (NSPasteboard.PasteboardType) -> Data?
+    ) -> Data? { behavior == .default ? firstType().flatMap(read) : nil }
+
     public static let developerTool = Self(
-        "developerTool", .developer_tool, title: LocalizedStringResource("Developer Tools", bundle: .module), pane: "Privacy_DevTools", status: { Status(EPDeveloperTool().authorizationStatus) },
+        "developerTool", .developer_tool, title: LocalizedStringResource("Developer Tools", bundle: .module), pane: "Privacy_DevTools",
+        status: { _ in Status(EPDeveloperTool().authorizationStatus) },
         request: {
             let tool = EPDeveloperTool()
             _ = await tool.requestAccess()
-            withExtendedLifetime(tool) {}
+            extendLifetime(tool)
         })
 
     // --- [FILES]
@@ -205,87 +232,107 @@ extension Permission {
     private static func folder(_ id: String, _ service: tcc_service_identifier, _ folder: URL? = nil) -> Self {
         Self(
             id, service, title: LocalizedStringResource("Files & Folders", bundle: .module), pane: "Privacy_FilesAndFolders",
-            request: folder.map { folder in { @Sendable () async -> Void in _ = Result { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) } } })
+            request: folder.map { folder in
+                { @Sendable () async -> Void in
+                    _ = FileManager.default.enumerator(at: folder.resolvingSymlinksInPath(), includingPropertiesForKeys: [], options: .skipsSubdirectoryDescendants)?.nextObject()
+                }
+            })
     }
-
-    public static let all: [Self] = [
-        .accessibility, .screenCapture, .postEvent, .listenEvent, .appleEvents, .camera, .microphone, .pasteboard, .developerTool, .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder,
-        .networkVolumes, .removableVolumes
-    ]
 
     // --- [STATUS]
 
     public var isRestricted: Bool { service.map { service in if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(service as CFString) } else { false } } ?? false }
 
-    public func status(for process: audit_token_t? = nil) -> Status {
-        let access: Status =
-            switch (process, service) {
-            case (nil, _): read()
-            case (let token?, let service?): if #_hasSymbol(TCCAccessPreflightWithAuditToken) { Status(TCCAccessPreflightWithAuditToken(service as CFString, token, nil)) } else { .notDetermined }
-            case (_?, nil): .notDetermined
-            }
-        return restricting(access)
-    }
+    public func status(for process: audit_token_t? = nil) -> Status { restricting(process == nil ? read() : Status(preflighting: isNamed ? nil : service, for: process)) }
 
-    package func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
+    package func restricting(_ status: Status) -> Status { status.restricting(if: isRestricted) }
 
-    private var changeNotification: String? {
-        switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name, service) {
-        case (let lookup?, let read?, let service?):
-            unsafe lookup(service as CFString).flatMap { service -> String? in
-                var name = [CChar](repeating: 0, count: max(0, Int(unsafe read(service, nil, 0))) + 1)
-                return unsafe Int(read(service, &name, name.count)) == name.count - 1 && name.count > 1 ? String(validating: name.dropLast(), as: UTF8.self) : nil
-            }
-        case (_, _, _): nil
+    public var missing: PrivacyError? { missing(to: Self.responsible()?.name) }
+
+    func missing(to name: @autoclosure () -> String?) -> PrivacyError? {
+        switch status() {
+        case .granted: nil
+        case .denied: .denied(self, to: name())
+        case .notDetermined: .notDetermined(self, to: name())
+        case .restricted: .restricted(self)
+        case .unavailable: .unavailable(self)
         }
     }
 
-    public static func changes(of permissions: Set<Self>) throws(PrivacyError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
-        let names = try permissions.map { permission throws(PrivacyError) in
-            switch permission.changeNotification {
-            case let name?: name
-            case nil: throw .notificationUnavailable(permission)
+    private static func responsible() -> (pid: pid_t, name: String?)? {
+        responsibleProcess.map { process in (process.pid, try? process.read { ProcessInstance.name(of: process.pid) }) }
+    }
+
+    // --- [OBSERVATION]
+
+    public static func observe(
+        _ permissions: Set<Self>, requiringAll: Bool = false
+    ) throws(PrivacyError) -> (changes: some AsyncSequence<[Self: Status], Never> & Sendable, unobserved: Set<Self>) {
+        try observe(permissions, requiringAll: requiringAll, name: notificationName(for:), readings: DarwinNotification.readings(after:_:))
+    }
+
+    static func observe<Changes: AsyncSequence<[Self: Status], Never> & Sendable>(
+        _ permissions: Set<Self>, requiringAll: Bool, name: (String) -> String?, readings: (Set<String>, @escaping @Sendable () -> [Self: Status]) throws(HostError) -> Changes
+    ) throws(PrivacyError) -> (changes: Changes, unobserved: Set<Self>) {
+        let names = Dictionary(uniqueKeysWithValues: Set(permissions.lazy.compactMap(\.service)).compactMap { service in name(service).map { name in (service, name) } })
+        let unobserved = permissions.filter { permission in permission.service.flatMap { service in names[service] } == nil }
+        let refused = requiringAll ? unobserved.first : nil
+        try refused.map(PrivacyError.notificationUnavailable)?.raise()
+        let changes = try PrivacyError.catching(
+            readings(Set(names.values)) { Dictionary(uniqueKeysWithValues: permissions.lazy.map { permission in (permission, permission.status()) }) },
+            as: PrivacyError.host)
+        return (changes, unobserved)
+    }
+
+    private static func notificationName(for service: String) -> String? {
+        switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name) {
+        case (let lookup?, let read?):
+            unsafe lookup(service as CFString).flatMap { singleton in
+                notificationName(length: unsafe read(singleton, nil, 0)) { bytes, capacity in unsafe read(singleton, &bytes, capacity) }
             }
-        }
-        return try PrivacyError.catching(
-            DarwinNotification.readings(after: Set(names)) { Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, permission.status()) }) }, as: PrivacyError.host)
-    }
-
-    // --- [RESETTING]
-
-    func resetArguments(for application: String) throws(ProcessError) -> [String] {
-        switch (service, application.isEmpty) {
-        case (nil, _): throw .system(.notSupported)
-        case (_?, true): throw .system(.invalidArgument)
-        case (let service?, false): ["reset", String(service.trimmingPrefix("kTCCService")), application]
+        default: nil
         }
     }
 
-    public func reset(for application: String, within limit: Duration = .seconds(5)) async throws(ProcessError) {
-        try await Configuration(executable: .path("/usr/bin/tccutil"), arguments: Arguments(resetArguments(for: application))).output(within: limit)
+    static func notificationName(length count: Int32, fill: (inout [CChar], Int) -> Int32) -> String? {
+        let length = Int(count)
+        var bytes = [CChar](repeating: 0, count: (1..<512).contains(length) ? length + 1 : 0)
+        let capacity = bytes.count
+        let isWhole = capacity > 0 && fill(&bytes, capacity) == count && bytes.firstIndex(of: 0) == length
+        return isWhole ? String(validating: bytes.prefix(length), as: UTF8.self) : nil
     }
 
     // --- [REQUESTS]
 
     @concurrent @discardableResult public static func request(_ permissions: [Self], forResponsibleProcess: Bool = false) async -> [PrivacyError] {
-        let named = Array(permissions.uniqued())
-        let mayPrompt = forResponsibleProcess || responsible == .success(getpid())
-        _ = try? await prompting.withLock { () async throws(CancellationError) in
-            await withTaskExecutorPreference(promptQueue) {
-                await named.async.filter { permission in mayPrompt && !Task.isCancelled && permission.status() == .notDetermined }.forEach { permission in await permission.ask?() }
+        await request(permissions, forResponsibleProcess: forResponsibleProcess, responsible: responsible)
+    }
+
+    static func request(_ permissions: [Self], forResponsibleProcess: Bool, responsible: () -> (pid: pid_t, name: String?)?) async -> [PrivacyError] {
+        lazy var process = responsible()
+        let ordered = permissions.uniqued(on: \.id)
+        let questions = forResponsibleProcess || process?.pid == getpid() ? ordered.filter(\.isRequestable) : []
+        _ = try? await questions.async.forEach { permission async throws(CancellationError) in
+            try await prompting.withLock {
+                await withTaskExecutorPreference(promptQueue) {
+                    let ask = permission.status() == .notDetermined && !Task.isCancelled ? permission.ask : nil
+                    await ask?()
+                }
             }
         }
-        return named.compactMap(\.missing)
+        return ordered.compactMap { permission in permission.missing(to: process?.name) }
     }
 
-    public var missing: PrivacyError? {
-        switch status() {
-        case .granted: nil
-        case .denied: .denied(self, to: Self.responsibleName)
-        case .notDetermined: .notDetermined(self, to: Self.responsibleName)
-        case .restricted: .restricted(self)
-        }
+    // --- [RESETTING]
+
+    public func reset(for application: String, within limit: Duration = .seconds(5)) async throws(ProcessError) {
+        try await Configuration(executable: .path("/usr/bin/tccutil"), arguments: Arguments(resetArguments(for: application))).output(within: limit)
     }
 
-    private static var responsibleName: String? { responsible[case: \.success].flatMap(ProcessInstance.name(of:)) }
+    func resetArguments(for application: String) throws(ProcessError) -> [String] {
+        let raw = try ProcessError.require(service, or: .system(.notSupported))
+        let name = String(raw.trimmingPrefix("kTCCService"))
+        try ProcessError.require(name != "All" && [name, application].allSatisfy { operand in !operand.isEmpty && !operand.utf8.contains(0) }, .system(.invalidArgument))
+        return ["reset", name, application]
+    }
 }

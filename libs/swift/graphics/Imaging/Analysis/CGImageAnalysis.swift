@@ -75,7 +75,7 @@ extension CGImage {
         case (width, height, width, height, false) where width > 0 && height > 0:
             switch drewInProvider(after: first, second) {
             case let result?: return result
-            case nil: return try await drewWithCoreImage(after: first, second, context: context ?? ImagingContextCache.displayP3)
+            case nil: return try await drewWithCoreImage(after: first, second, context: context ?? ImageResources.bitmapContext())
             }
         case (width, height, width, height, _): return false
         default: return true
@@ -146,7 +146,7 @@ extension CGImage {
         case _?:
             switch RGBByteLayout(image: self).flatMap({ layout in withPixelBytes { pixels in contrasts(in: clipped, pixels: pixels, weights: layout.weights) } }) {
             case let contrasts?: return contrasts
-            case nil: return try await contrastsWithCoreImage(in: clipped, context: context ?? ImagingContextCache.displayP3)
+            case nil: return try await contrastsWithCoreImage(in: clipped, context: context ?? ImageResources.bitmapContext())
             }
         }
     }

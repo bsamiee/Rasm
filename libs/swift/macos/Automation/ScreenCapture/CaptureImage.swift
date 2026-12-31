@@ -1,6 +1,8 @@
+internal import Algorithms
 @unsafe @preconcurrency public import CoreGraphics
 internal import CoreText
 internal import Desktop
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 internal import WindowServer
@@ -24,13 +26,15 @@ extension CGImage {
         region.capturePixels(in: frame, size: CGSize(width: width, height: height), aligning: .alignAllEdgesOutward).flatMap { crop in cropping(to: crop.pixels).map { image in (image, crop.frame) } }
     }
 
-    func annotated(with annotations: [Capture.Annotation], in area: CGRect, style: Capture.AnnotationStyle = .standard) throws(AutomationError) -> CGImage {
-        let meeting = area.isFiniteNonEmpty ? annotations.filter { annotation in annotation.frame.intersects(area) } : []
+    func annotated(
+        with annotations: [Capture.Annotation], in area: CGRect, windows: [CGWindowID] = [], style: Capture.AnnotationStyle = .standard
+    ) throws(AutomationError) -> CGImage {
+        let shown = annotations.isEmpty ? [] : Set(windows)
+        let meeting = area.isFiniteNonEmpty ? annotations.filter { annotation in annotation.window.map(shown.contains) != false && annotation.frame.intersects(area) } : []
         return try meeting.isEmpty ? self : marked(with: meeting, in: area, style: style)
     }
 
     private func marked(with annotations: [Capture.Annotation], in area: CGRect, style: Capture.AnnotationStyle) throws(AutomationError) -> CGImage {
-        let absent = AutomationError.absent
         let scale = (x: CGFloat(width) / area.width, y: CGFloat(height) / area.height)
         let point = max(1, 1 / min(scale.x, scale.y))
         let font = CTFont(.smallSystem, size: style.fontSize * point)
@@ -44,24 +48,25 @@ extension CGImage {
             let size = CGSize(width: bounds.width + bounds.maxY / 2, height: bounds.height)
             let frame = annotation.frame
             let corner = CGPoint(x: min(max(frame.minX, area.minX), area.maxX - size.width), y: min(max(frame.minY, area.minY), area.maxY - size.height))
-            let box =
-                [CGPoint(x: frame.minX, y: frame.minY - size.height), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX - size.width, y: frame.minY)]
-                .map { origin in CGRect(origin: origin, size: size) }.first { spot in
-                    area.contains(spot) && placed.allSatisfy { held in !spot.intersects(held.box) } && frames.allSatisfy { other in other.contains(frame) || !spot.intersects(other) }
-                } ?? CGRect(origin: corner, size: size)
+            let taken = placed.map(\.box)
+            let isFree = { (spot: CGRect) in area.contains(spot) && taken.allSatisfy { box in !spot.intersects(box) } }
+            let beside = [
+                CGPoint(x: frame.minX, y: frame.minY - size.height), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX - size.width, y: frame.minY)
+            ]
+            let edges = chain([area.minY], taken.map(\.maxY)).sorted().flatMap { y in chain([area.minX], taken.map(\.maxX)).sorted().map { x in CGPoint(x: x, y: y) } }
+            let adjoining = beside.lazy.map { origin in CGRect(origin: origin, size: size) }.first { spot in
+                isFree(spot) && frames.allSatisfy { other in other.contains(frame) || !spot.intersects(other) }
+            }
+            let fallback = chain([corner], edges).lazy.map { origin in CGRect(origin: origin, size: size) }.first(where: isFree)
+            let box = adjoining ?? fallback ?? CGRect(origin: corner, size: size)
             placed.append((box: box, line: line, baseline: bounds.maxY))
         }
         let space = (colorSpace?.model == .rgb ? colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
-        let context: CGContext =
-            switch space.flatMap({ space in
-                unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
-            }) {
-            case let context?: context
-            case nil: throw absent
-            }
+        let context = try AutomationError.require(
+            space.flatMap { space in unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)) },
+            or: .absent)
         context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.concatenate(CGAffineTransform(translationX: 0, y: CGFloat(height)).scaledBy(x: scale.x, y: -scale.y).translatedBy(x: -area.minX, y: -area.minY))
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.setLineWidth(point)
         context.setStrokeColor(style.fillColor)
         context.addRects(frames)
@@ -70,12 +75,12 @@ extension CGImage {
         context.fill(labels.map(\.box))
         context.setFillColor(style.textColor)
         labels.forEach { label in
+            context.saveGState()
+            context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
             context.textPosition = CGPoint(x: label.box.minX + label.baseline / 4, y: label.box.minY + label.baseline)
             CTLineDraw(label.line, context)
+            context.restoreGState()
         }
-        return switch context.makeImage() {
-        case let marked?: marked
-        case nil: throw absent
-        }
+        return try AutomationError.require(context.makeImage(), or: .absent)
     }
 }

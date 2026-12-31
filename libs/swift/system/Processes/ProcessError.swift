@@ -45,5 +45,3 @@ public import System
             }
     }
 }
-
-extension ProcessError { package var cause: any Error { self.is(\.cancelled) ? CancellationError() : underlyingErrors.first ?? self } }

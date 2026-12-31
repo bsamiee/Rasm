@@ -49,6 +49,60 @@ private enum Moded: Codable, Equatable {
     }
 }
 
+private struct KeyedProbe: Codable, Equatable {
+    enum CodingKeys: String, CodingKey { case flag, missing }
+
+    let sawFlag: Bool
+    let sawMissing: Bool
+
+    init(sawFlag: Bool = false, sawMissing: Bool = false) { (self.sawFlag, self.sawMissing) = (sawFlag, sawMissing) }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        _ = fields.allKeys
+        sawFlag = fields.contains(.flag)
+        sawMissing = fields.contains(.missing)
+    }
+
+    func encode(to encoder: any Encoder) throws { _ = encoder.container(keyedBy: CodingKeys.self) }
+}
+
+private struct ConfiguredModel: Codable, Equatable {
+    static let markerKey = CodingUserInfoKey(rawValue: "ConfiguredModel.marker")
+
+    private enum CodingKeys: CodingKey { case fieldName }
+
+    var fieldName: Double
+
+    init(fieldName: Double) { self.fieldName = fieldName }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let seen = Self.markerKey.flatMap { decoder.userInfo[$0] as? String }
+        try DecodingError.require(seen == "decode-marker", .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Missing decode marker")))
+        fieldName = try fields.decode(Double.self, forKey: .fieldName)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        let seen = Self.markerKey.flatMap { encoder.userInfo[$0] as? String }
+        try EncodingError.require(seen == "encode-marker", .invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "Missing encode marker")))
+        try fields.encode(fieldName, forKey: .fieldName)
+    }
+}
+
+private struct FailingModel: Encodable {
+    let failure: any Error
+
+    func encode(to _: any Encoder) throws { throw failure }
+}
+
+private struct EnvelopeDocument: Codable, Equatable {
+    var inner: JSONDocument<Token>
+    var login: Login
+    var dropped: Int?
+}
+
 private struct Extensions: Codable, Equatable {
     var values: [String: Int]
 
@@ -109,6 +163,25 @@ struct JSONDocumentTests {
         expectNoDifference(try json(document), #"{"theme":"dark","x_a":1}"#)
     }
 
+    @Test func checkingMembershipClaimsAKeyWithoutDecodingIt() throws {
+        let document = try decoded(JSONDocument<KeyedProbe>.self, #"{"flag":null,"other":7}"#)
+        #expect(document.known.sawFlag)
+        #expect(!document.known.sawMissing)
+        expectNoDifference(document.unknown, ["other": .integer(7)])
+        expectNoDifference(try json(document), #"{"other":7}"#)
+    }
+
+    @Test func keepingCopiesOuterExtrasWhileRetainingIncomingNestedExtras() throws {
+        let previous = try decoded(
+            JSONDocument<EnvelopeDocument>.self,
+            #"{"dropped":9,"inner":{"accessToken":"old","oldInner":1},"login":{"_tag":"key","value":"secret"},"oldOuter":"kept"}"#)
+        let incomingInner = try decoded(JSONDocument<Token>.self, #"{"accessToken":"new","newInner":2}"#)
+        let updated = JSONDocument(EnvelopeDocument(inner: incomingInner, login: .account(id: 5), dropped: nil), keeping: previous)
+        expectNoDifference(
+            try json(updated),
+            #"{"inner":{"accessToken":"new","newInner":2},"login":{"_tag":"account","id":5},"oldOuter":"kept"}"#)
+    }
+
     @Test(arguments: [#"{"accessToken":"a","refresh_token":1}"#, #"{"access_token":"a","accessToken":"b"}"#, #"{"access_token":"a"}"#]) func refusesAStrategyThatRenamesAField(text: String) throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -153,9 +226,39 @@ struct JSONValueTests {
         expectNoDifference(try json(value), text)
     }
 
-    @Test(arguments: [0, 5, -7, Int128(Int64.max), Int128(UInt64.max)]) func keepsAnIntegerOfAPropertyList(value: Int128) throws {
-        let written = try PropertyListEncoder().encode(["value": JSONValue.integer(value)])
-        expectNoDifference(try PropertyListDecoder().decode([String: JSONValue].self, from: written), ["value": .integer(value)])
+    @Test func writesSignedAndUnsignedIntegersIntoPropertyLists() throws {
+        try [0, 5, -7, Int128(Int64.max), Int128(UInt64.max)].forEach { value in
+            let written = try PropertyListEncoder().encode(["value": JSONValue.integer(value)])
+            expectNoDifference(try PropertyListDecoder().decode([String: JSONValue].self, from: written), ["value": .integer(value)])
+        }
+        let unsigned = try PropertyListEncoder().encode([JSONValue.unsignedInteger(5)])
+        expectNoDifference(try PropertyListDecoder().decode([UInt64].self, from: unsigned), [5])
+    }
+
+    @Test func convertsThroughConfiguredCodersOnceAndPreservesOriginalFailure() throws {
+        let markerKey = try #require(ConfiguredModel.markerKey)
+        let encoder = JSONEncoder(nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.userInfo[markerKey] = "encode-marker"
+        let tree = try JSONValue(encoding: ConfiguredModel(fieldName: .infinity), using: encoder)
+        expectNoDifference(tree, .object(["field_name": .string("inf")]))
+
+        let decoder = JSONDecoder(keyDecodingStrategy: .convertFromSnakeCase)
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        decoder.userInfo[markerKey] = "decode-marker"
+        expectNoDifference(try tree.decoded(as: ConfiguredModel.self, using: decoder), ConfiguredModel(fieldName: .infinity))
+
+        let badTree = JSONValue.object(["field_name": .string("bad")])
+        let failure = #expect(throws: CodingError.self) { try badTree.decoded(as: ConfiguredModel.self, using: decoder) }
+        switch failure?.originalError as? DecodingError {
+        case .typeMismatch(_, let context), .dataCorrupted(let context): expectNoDifference(context.codingPath.map(\.stringValue), ["field_name"])
+        default: Issue.record("Expected a coding path failure, found \(String(describing: failure))")
+        }
+
+        let sourceFailure = #expect(throws: CodingError.self) { try JSONValue(encoding: FailingModel(failure: CodingError.prettyPrinted)) }
+        #expect(sourceFailure?.source != nil)
+        #expect((sourceFailure?.originalError as? CodingError)?.prettyPrinted != nil)
+        #expect((CodingError.prettyPrinted.originalError as? CodingError)?.prettyPrinted != nil)
     }
 
     @Test(arguments: [("[", "]"), (#"{"entry":"#, "}")]) func refusesTheLevelPastOneHundredTwentyEight(open: String, close: String) throws {
@@ -180,25 +283,19 @@ struct JSONValueTests {
 }
 
 struct JSONLineTests {
-    @Test func writesOneLine() throws {
+    @Test func encodesLinesFractionalDatesAndConfiguredStrategies() throws {
         let line = try JSONEncoder(outputFormatting: .withoutEscapingSlashes).encodeLine(["a/b\n"])
         expectNoDifference(String(decoding: line, as: UTF8.self), "[\"a/b\\n\"]\n")
         expectNoDifference(try JSONDecoder().decode([String].self, from: line), ["a/b\n"])
-    }
 
-    @Test func writesFractionsOfASecond() throws {
-        let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
-        expectNoDifference(try json([Date(timeIntervalSince1970: 0.25)], using: encoder), #"["1970-01-01T00:00:00.250Z"]"#)
-    }
+        let dateEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
+        expectNoDifference(try json([Date(timeIntervalSince1970: 0.25)], using: dateEncoder), #"["1970-01-01T00:00:00.250Z"]"#)
 
-    @Test func takesEveryStrategyItIsGiven() throws {
         let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
         expectNoDifference(try decoded(Token.self, #"{"access_token":"a"}"#, using: decoder), Token(accessToken: "a"))
-        let encoder = JSONEncoder(outputFormatting: [], nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
-        expectNoDifference(try json([Double.infinity], using: encoder), #"["inf"]"#)
-    }
+        let floatEncoder = JSONEncoder(outputFormatting: [], nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
+        expectNoDifference(try json([Double.infinity], using: floatEncoder), #"["inf"]"#)
 
-    @Test func refusesAnEncoderThatSplitsLines() {
         let failure = #expect(throws: CodingError.self) { try JSONEncoder(outputFormatting: .prettyPrinted).encodeLine([1]) }
         #expect(failure?.prettyPrinted != nil)
     }

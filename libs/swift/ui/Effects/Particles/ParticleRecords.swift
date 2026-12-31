@@ -1,15 +1,23 @@
+internal import Color
 internal import Darwin
 internal import Encoding
 internal import Imaging
-internal import Interface
 internal import ParametersLayout
 public import Rendering
 public import SimulationLayout
 public import SwiftUI
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let lives: [UInt32: [Int?]] = [
+    simulation_particle_shape_source.number: [MemoryLayout<simulation_particle_shape_source>.place(of: \.birth.life), MemoryLayout<simulation_particle_shape_source>.place(of: \.birth.life_spread)],
+    simulation_particle_grid_source.number: [MemoryLayout<simulation_particle_grid_source>.place(of: \.birth.life), MemoryLayout<simulation_particle_grid_source>.place(of: \.birth.life_spread)],
+    simulation_particle_child_source.number: [MemoryLayout<simulation_particle_child_source>.place(of: \.birth.life), MemoryLayout<simulation_particle_child_source>.place(of: \.birth.life_spread)]
+]
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ParticleLook: Codable, Equatable, Sendable {
+@DefaultedCodable public struct ParticleLook: Codable, Equatable, Sendable {
     private enum CodingKeys: CodingKey { case colors, covers, fadeStart, record }
 
     public var colors: [[EffectColor]]?
@@ -30,14 +38,6 @@ public struct ParticleLook: Codable, Equatable, Sendable {
         record = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .record), as: simulation_particle_look.self)
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(colors, forKey: .colors)
-        try fields.encode(covers, forKey: .covers)
-        try fields.encode(fadeStart, forKey: .fadeStart)
-        try fields.encode(record, forKey: .record)
-    }
-
     var drivers: EffectDriver { record.drivers }
 
     func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
@@ -45,7 +45,7 @@ public struct ParticleLook: Codable, Equatable, Sendable {
             let strength = record.stated(as: simulation_particle_look.self).opacity
             let stated: [[EffectColor]] = ramps.isEmpty ? [[]] : ramps
             let inks = stated.map { ramp -> [SIMD4<Float>] in
-                let drawn: [EffectColor] = ramp.isEmpty ? [.theme(\.primaryInk)] : ramp
+                let drawn: [EffectColor] = ramp.isEmpty ? [.theme(.primary)] : ramp
                 return drawn.map { color in context.light(color, in: space) * strength }
             }
             let paint = Self.fade(Self.families(of: inks.map(Self.ramp)), from: Float(fadeStart))
@@ -76,7 +76,33 @@ public struct ParticleLook: Codable, Equatable, Sendable {
 // --- [ROWS]
 
 extension SimulationRow where Row == simulation_particle_origin {
-    var emission: simulation_particle_emission? { type == simulation_particle_shape_source.number ? record.stated(as: simulation_particle_shape_source.self).emission : nil }
+    private func stated<Record: RowRecord & BitwiseCopyable>(as kind: Record.Type) -> Record? where Record.Row == Row { type == kind.number ? record.stated(as: kind) : nil }
+
+    private var shape: simulation_particle_shape_source? { stated(as: simulation_particle_shape_source.self) }
+    private var grid: simulation_particle_grid_source? { stated(as: simulation_particle_grid_source.self) }
+
+    var child: simulation_particle_child_source? { stated(as: simulation_particle_child_source.self) }
+    var emission: simulation_particle_emission? { shape?.emission }
+    var birth: simulation_particle_birth? { shape?.birth ?? grid?.birth ?? child?.birth }
+    var followsLife: Bool { record.members.contains { member in lives[type]?.contains(member.offset) == true } }
+
+    func fault(among count: Int) -> RenderingError.Refusal? {
+        switch (shape, grid, child) {
+        case (let shape?, _, _) where !(shape.emission.rate >= 0 && shape.emission.rate.isFinite):
+            .init(Double(shape.emission.rate), outside: 0...Double(Float.greatestFiniteMagnitude), at: "emission.rate", titled: "The rate of births")
+        case (_, let grid?, _) where !(grid.width > 0 && grid.width.isFinite): .init(.unfit, at: "width", value: Double(grid.width), stating: "Cells of a grid are wider than 0")
+        case (_, _, let child?) where child.parents == 0 || child.parents >> UInt32(count) != 0:
+            .init(.unfit, at: "parents", stating: "Children name one or more of the \(count) sources as their parents")
+        case (_, _, _): nil
+        }
+    }
+
+    func births(over bounds: SIMD2<Float>, stepping seconds: Double, in context: EffectContext) -> Double? {
+        func cells(across half: Float, by width: Float) -> Double { max(1, (2 * Double(half) / Double(width)).rounded()) }
+        let laid = grid == nil ? nil : self.laid(over: bounds).grid
+        return shape.map { shape in shape.emission.begun(after: 0, in: context).births(within: shape.birth.longest + seconds) }
+            ?? laid.map { grid in cells(across: grid.shape.extent.x, by: grid.width) * cells(across: grid.shape.extent.y, by: grid.width) }
+    }
 
     func laid(over bounds: SIMD2<Float>) -> Self { laid(over: SIMD3(bounds, 2e-3), from: SIMD3(-bounds / 2, -1e-3)) }
 
@@ -142,19 +168,29 @@ extension simulation_particle_emission {
     }
 
     private var isPulsed: Bool { on > 0 && off > 0 }
+    private var period: Double { Double(on) + Double(off) }
+    private var each: Double { Double(burst) + (rate > 0 ? max(0, (Double(rate) * Double(isPulsed ? on : length) - 0.5).rounded(.up)) : 0) }
 
     var isUnderway: Bool { start == 0 && length == .infinity && burst == 0 && most == 0 }
 
     var end: Double? {
-        let given = Double(start) + Double(length)
-        let counted = most > 0 && rate > 0 && !isPulsed ? Double(start) + Double(max(0, Int(most) - Int(burst))) / Double(rate) : .infinity
-        let end = rate > 0 || isPulsed ? min(given, counted) : Double(start)
+        let opens = Double(start)
+        let last: Double =
+            switch (isPulsed, most > 0) {
+            case (true, true): opens + period * ((Double(most) / max(each, 1)).rounded(.up) - 1) + (rate > 0 ? Double(on) : 0)
+            case (true, false): .infinity
+            case (false, _) where rate <= 0: opens
+            case (false, true): opens + Double(max(0, Int(most) - Int(burst))) / Double(rate)
+            case (false, false): .infinity
+            }
+        let end = min(opens + Double(length), last)
         return end.isFinite ? end : nil
     }
 
     func births(within span: Double) -> Double {
-        let pulses = isPulsed ? (span / Double(on + off)).rounded(.up) + 1 : 1
-        let given = Double(burst) * pulses + Double(rate) * min(span, Double(length), isPulsed ? Double(on) * pulses : .infinity)
+        let pulses = min((span / period).rounded(.up) + 1, (Double(length) / period).rounded(.up))
+        let streamed = rate > 0 ? (Double(rate) * min(span, Double(length))).rounded(.up) : 0
+        let given = isPulsed ? each > 0 ? each * pulses : 0 : Double(burst) + streamed
         return most > 0 ? min(given, Double(most)) : given
     }
 
@@ -167,7 +203,6 @@ extension simulation_particle_emission {
             let shortest = 1e-3
             switch (isPulsed, Double(start) < seconds) {
             case (true, true) where start == 0 && length == .infinity:
-                let period = Double(on) + Double(off)
                 let fitted = seconds / max(1, (seconds / period).rounded())
                 (again.on, again.off) = (on * Float(fitted / period), off * Float(fitted / period))
                 again.start = Float(first + seconds - fitted * ((overlap + seconds) / fitted).rounded(.down))
@@ -201,5 +236,13 @@ extension simulation_particle_birth {
         return range.upperBound > 0 ? ((least * range.upperBound).squareRoot(), log2(range.upperBound / least) / 4) : (0, 0)
     }
 
-    var longest: Double { life.isFinite ? Double(life) * exp2(2 * Double(life_spread)) : 0 }
+    var longest: Double { Double(life) * exp2(2 * Double(life_spread)) }
+    var expiry: Double { life_spread == 0 ? Double(life) : (Double(life) * exp2(6 * Double(life_spread))).nextUp }
+}
+
+extension simulation_particle_child_source {
+    func births(over life: Double, most: Double) -> Double {
+        let times: Double = occasion == .death ? 1 : every > 0 ? min((life / Double(every)).rounded(.up), most) : 0
+        return Double(count) * times
+    }
 }

@@ -8,13 +8,9 @@ internal import Testing
 
 extension CommandCosts {
     fileprivate mutating func run(_ works: ArraySlice<Work>, costing cost: (Work) -> TimeInterval) -> [Range<Int>] {
-        switch works.isEmpty {
-        case true: return []
-        case false:
-            let command = works.prefix(count(of: works, within: 0.008))
-            record(command, in: command.reduce(0) { total, work in total + cost(work) })
-            return [command.indices] + run(works[command.endIndex...], costing: cost)
-        }
+        let command = works.prefix(count(of: works, within: 0.008))
+        _ = record(command, in: command.reduce(0) { total, work in total + cost(work) })
+        return command.isEmpty ? [] : [command.indices] + run(works[command.endIndex...], costing: cost)
     }
 }
 
@@ -51,7 +47,7 @@ struct CommandCostsTests {
                     let groups = max((1...left).prefix { groups in state.costs.permits(part(of: groups), within: pace) }.count, 1)
                     let work = part(of: groups)
                     let seconds = work.amount * nanoseconds * 1e-9
-                    state.costs.record([work], in: seconds)
+                    _ = state.costs.record([work], in: seconds)
                     state.groups -= groups
                     return seconds
                 }
@@ -79,8 +75,8 @@ struct CommandCostsTests {
 
     @Test(arguments: [TimeInterval.nan, .infinity, 0, -1]) func aDurationTheGPUDidNotMeasureKeepsTheLengthOfACommand(_ seconds: TimeInterval) {
         var costs = CommandCosts()
-        costs.record(Self.blurs.prefix(4), in: 0.006)
-        costs.record(Self.blurs.prefix(4), in: seconds)
+        _ = costs.record(Self.blurs.prefix(4), in: 0.006)
+        _ = costs.record(Self.blurs.prefix(4), in: seconds)
         #expect(costs.count(of: Self.blurs, within: 0.008) == 5)
     }
 }

@@ -119,7 +119,7 @@
                 ],
                 "coat_height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
                 "displacement": [{ "fidelity": "dropped", "reason": "The surface moves straight out here, so an overhang or a curled edge is lost" }],
-                "visibility": [{ "as": "visibility", "fidelity": "kept", "reason": "A separate image holds sky visibility. OpenPBR has no input for occlusion" }],
+                "visibility": [{ "as": "occlusion", "fidelity": "kept", "reason": "The occlusion output carries sky visibility as a constant or a texture" }],
                 "metamerism": [{ "fidelity": "dropped", "reason": "A color looks the same under every light here, so one that shifts between daylight and a warm lamp stays as it is by day" }],
                 "glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
@@ -357,10 +357,7 @@
                     { "as": "extras.displacement", "unit": "m", "fidelity": "approximated", "reason": "The height map has a scale and offset in meters. Standard glTF viewers leave the mesh flat" }
                 ],
                 "displacement": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here. The normal map still lights the relief" }],
-                "visibility": [
-                    { "when": "even", "fidelity": "dropped", "reason": "Shade in the relief needs a map here, and this material has one value" },
-                    { "as": "occlusionTexture", "fidelity": "kept" }
-                ],
+                "visibility": [{ "as": "occlusionTexture", "fidelity": "kept" }],
                 "metamerism": [{ "fidelity": "dropped", "reason": "A color looks the same under every light here, so one that shifts between daylight and a warm lamp stays as it is by day" }],
                 "glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],

@@ -5,6 +5,8 @@ internal import CustomDump
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Observation
+internal import SwiftUI
 internal import TestSupport
 internal import Testing
 
@@ -13,6 +15,24 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let surface = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.1, 0.12, 0.15))
+
+@MainActor @Observable private final class Previews {
+    var count = 0
+    var mounted = 0
+}
+
+private struct PreviewStack: View {
+    let previews: Previews
+    let session: ThemeEditorSession
+
+    var body: some View {
+        VStack {
+            ForEach(0..<previews.count, id: \.self) { _ in
+                Color.clear.themeDocument(session).onAppear { previews.mounted += 1 }.onDisappear { previews.mounted -= 1 }
+            }
+        }
+    }
+}
 
 private func id(_ number: UInt8) -> UUID { UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, number)) }
 
@@ -98,6 +118,25 @@ struct ThemeDocumentTests {
         store = ThemeStore(directory: folder) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }
     }
 
+    // --- [SESSION]
+
+    @MainActor @Test(.timeLimit(.minutes(1))) func aSessionFollowsItsDraftWhileAnyPreviewOfItStands() async {
+        let (previews, session) = (Previews(), ThemeEditorSession(.document(ThemeDocument(name: "Paper")), in: store))
+        await Offscreen().withWindow(PreviewStack(previews: previews, session: session), size: CGSize(width: 200, height: 100)) { window in
+            @MainActor func mount(_ count: Int) async -> Bool {
+                previews.count = count
+                window.layoutIfNeeded()
+                return await Observations { previews.mounted == count }.contains(true)
+            }
+            @MainActor func follows(_ name: String) async -> Bool {
+                session.edit { theme in theme.name = name }
+                return await Observations { session.checkedPreview?.source.name == name }.contains(true)
+            }
+            let followed = [await mount(2), await follows("Two"), await mount(1), await follows("One"), await mount(0), await mount(1), await follows("Again")]
+            expectNoDifference(followed, Array(repeating: true, count: 7))
+        }
+    }
+
     // --- [STORE]
 
     @Test func importingTheSameThemeTwicePreservesBothCopies() async throws {
@@ -126,6 +165,14 @@ struct ThemeDocumentTests {
         expectNoDifference(kept.document.name, "First")
         let mismatched = await #expect(throws: InterfaceError.self) { try await store.save(ThemeDocument(name: "Other", id: id(2)), replacing: kept) }
         expectNoDifference(mismatched?[case: \.mismatchedReplacement].map { pair in [pair.original, pair.replacement] }, [id(1), id(2)])
+    }
+
+    @Test func aThemeFollowsAChangeOfItsParentAlone() async throws {
+        let parent = try await store.save(ThemeDocument(name: "Parent", id: id(1), metrics: MetricsOverride(itemSpacing: 4)))
+        try await store.save(ThemeDocument(name: "Child", id: id(2), parent: id(1)))
+        try await store.save(ThemeDocument(name: "Parent", id: id(1), metrics: MetricsOverride(itemSpacing: 9)), replacing: parent)
+        let themes = try await store.read().themes
+        expectNoDifference(themes[id(2)]?.document.metrics?.itemSpacing, 9)
     }
 
     @Test func twoFilesOfOneThemeAreAnIssueOnBoth() async throws {

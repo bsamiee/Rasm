@@ -32,4 +32,6 @@ struct RippleTests {
         #expect(window.upperBound < 60)
         #expect(record.frequency.isFinite && record.amplitude.isFinite)
     }
+
+    @Test func aRippleWithoutATrailDiesAwayAsFastAsItsRecordHolds() { expectNoDifference(Ripple.Wave(style: .init(trail: 0)).record(at: 0.1, over: SIMD2(320, 200)).decay, 100_000) }
 }

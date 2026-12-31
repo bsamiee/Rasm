@@ -1,3 +1,5 @@
+public import CasePaths
+public import Encoding
 internal import Synchronization
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -6,34 +8,42 @@ private let nextPoolSerial = Atomic<UInt64>(1)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@CasePathable @DomainError public enum HandlePoolError: Hashable {
+    case mismatchedPool(expected: UInt64, actual: UInt64)
+    case missingHandle(index: UInt32, generation: UInt32)
+    case capacityExhausted(limit: Int)
+}
+
 public struct HandlePool<Value: ~Copyable>: ~Copyable {
     public struct Handle: Hashable, Sendable {
         fileprivate let index: UInt32
         fileprivate let generation: UInt32
         fileprivate let pool: UInt64
+
+        fileprivate var missing: HandlePoolError { .missingHandle(index: index, generation: generation) }
     }
 
     private let serial = nextPoolSerial.wrappingAdd(1, ordering: .relaxed).oldValue
     public let capacity: Int
     public private(set) var count = 0
     private var values = UniqueArray<Value?>()
-    private var generations: [UInt32] = []
-    private var vacancies: [UInt32] = []
+    private var generations = UniqueArray<UInt32>()
+    private var vacancies = UniqueArray<UInt32>()
 
     public init(capacity: Int = .max) { self.capacity = min(max(0, capacity), Int(UInt32.max) + 1) }
 
     public var isEmpty: Bool { count == 0 }
-    public var handles: [Handle] { values.indices.compactMap { index in values[index] != nil ? Handle(index: UInt32(index), generation: generations[index], pool: serial) : nil } }
+    public var handles: [Handle] { values.indices.compactMap { index in values[index] != nil ? handle(at: index) : nil } }
 
     // --- [LOOKUPS]
 
-    public borrowing func contains(_ handle: Handle) -> Bool { handle.pool == serial && generations[Int(handle.index)] == handle.generation }
+    public borrowing func contains(_ handle: Handle) -> Bool { (try? slotIndex(for: handle)) != nil }
 
     public borrowing func read<Result: ~Copyable>(_ handle: Handle, _ body: (borrowing Value) -> Result) throws(HandlePoolError) -> Result {
         let index = try slotIndex(for: handle)
         return switch values[index] {
-        case .some(let value): body(value)
-        case .none: throw missing(handle)
+        case let value?: body(value)
+        case nil: throw handle.missing
         }
     }
 
@@ -51,67 +61,63 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
             values[Int(handle.index)] = try make(handle)
             return handle
         } catch {
-            vacate(index: handle.index)
+            vacate(handle)
             throw error
         }
     }
 
     public mutating func mutate<Result: ~Copyable>(_ handle: Handle, _ body: (inout Value) -> Result) throws(HandlePoolError) -> Result {
-        let index = try slotIndex(for: handle)
-        switch values[index].take() {
-        case .some(var value):
-            let output = body(&value)
-            values[index] = consume value
-            return output
-        case .none: throw missing(handle)
-        }
+        var value = try extract(handle)
+        let output = body(&value)
+        values[Int(handle.index)] = consume value
+        return output
     }
 
     public mutating func take(_ handle: Handle) throws(HandlePoolError) -> Value {
-        let index = try slotIndex(for: handle)
-        switch values[index].take() {
-        case .some(let value):
-            vacate(index: handle.index)
-            return value
-        case .none: throw missing(handle)
-        }
+        let value = try extract(handle)
+        vacate(handle)
+        return value
     }
 
     public mutating func remove(_ handle: Handle) throws(HandlePoolError) { _ = try take(handle) }
 
     // --- [SLOTS]
 
+    private borrowing func handle(at index: Int) -> Handle { Handle(index: UInt32(index), generation: generations[index], pool: serial) }
+
     private borrowing func slotIndex(for handle: Handle) throws(HandlePoolError) -> Int {
-        switch contains(handle) {
-        case true: Int(handle.index)
-        case false where handle.pool == serial: throw missing(handle)
-        case false: throw HandlePoolError.mismatchedPool(expected: serial, actual: handle.pool)
-        }
+        try HandlePoolError.require(handle.pool == serial, .mismatchedPool(expected: serial, actual: handle.pool))
+        let index = Int(handle.index)
+        try HandlePoolError.require(generations[index] == handle.generation, handle.missing)
+        return index
     }
 
-    private borrowing func missing(_ handle: Handle) -> HandlePoolError { HandlePoolError.missingHandle(index: handle.index, generation: handle.generation) }
+    private mutating func extract(_ handle: Handle) throws(HandlePoolError) -> Value {
+        let index = try slotIndex(for: handle)
+        return try HandlePoolError.require(values[index].take(), or: handle.missing)
+    }
 
     private mutating func reserve() throws(HandlePoolError) -> Handle {
-        let index: UInt32
+        let index: Int
         switch vacancies.popLast() {
-        case let vacated?: index = vacated
-        case nil where values.count < capacity:
-            index = UInt32(values.count)
+        case let vacated?: index = Int(vacated)
+        case nil:
+            try HandlePoolError.require(values.count < capacity, .capacityExhausted(limit: capacity))
+            index = values.count
             values.append(nil)
             generations.append(1)
-        case nil: throw HandlePoolError.capacityExhausted(limit: capacity)
         }
         count += 1
-        return Handle(index: index, generation: generations[Int(index)], pool: serial)
+        return handle(at: index)
     }
 
-    private mutating func vacate(index: UInt32) {
+    private mutating func vacate(_ handle: Handle) {
         count -= 1
-        switch generations[Int(index)].addingReportingOverflow(1) {
-        case (let generation, false):
-            generations[Int(index)] = generation
-            vacancies.append(index)
-        case (let retired, true): generations[Int(index)] = retired
+        let generation = handle.generation &+ 1
+        generations[Int(handle.index)] = generation
+        switch generation {
+        case 0: return
+        default: vacancies.append(handle.index)
         }
     }
 }

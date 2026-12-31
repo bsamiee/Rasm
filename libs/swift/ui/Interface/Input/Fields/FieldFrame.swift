@@ -76,21 +76,21 @@ private struct FieldFill: ViewModifier {
     let shape: ConcentricRectangle
 
     @Environment(\.theme) private var theme
-    @Environment(\.focusRingWidth) private var focusRingWidth
 
-    func body(content: Content) -> some View {
-        let shadow = theme.field.insetShadow
+    func body(content: Content) -> some View { filled(content).focusVisibleRing(isFocused: isFocused && chrome != .glass, in: shape, alwaysVisible: true) }
+
+    @ContentBuilder private func filled(_ content: Content) -> some View {
         switch chrome {
         case .glass: content.surface(.field(isFocused: isFocused), in: shape)
-        case .outlined: content.background(.theme(.surface), in: shape).overlay { ring }
+        case .outlined: content.background(.theme(.surface), in: shape)
         case .inset:
-            content.background(theme.colors.canvas.swiftUIColor.shadow(.inner(color: theme.colors.shadow.swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, y: shadow.yOffset)), in: shape)
-                .overlay { ring }
-        case .plain: content.contentShape(.interaction, shape).overlay { ring }
+            let shadow = theme.field.insetShadow
+            content.background(
+                theme.colors.canvas.swiftUIColor.shadow(.inner(color: theme.colors[shadow.role].swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, x: shadow.xOffset, y: shadow.yOffset)),
+                in: shape)
+        case .plain: content.contentShape(.interaction, shape)
         }
     }
-
-    private var ring: some View { shape.stroke(.theme(.accent), lineWidth: isFocused ? focusRingWidth : 0).allowsHitTesting(false).accessibilityHidden(true) }
 }
 
 public struct SearchField<Suggestions: View>: View {
@@ -108,39 +108,33 @@ public struct SearchField<Suggestions: View>: View {
     }
 
     public var body: some View {
-        HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
-            switch recents.flatMap({ recents in recents.wrappedValue.searches.isEmpty ? nil : recents }) {
-            case let recents?:
-                RecentSearchMenu(recents: recents) { search in
-                    text = search
-                    isFocused = true
-                    record()
+        SearchLocaleReader { locale in
+            let limit = theme.field.recentSearchLimit
+            let record: () -> Void = { recents?.wrappedValue.record(text, limit: limit, locale: locale) }
+            let clear = {
+                record()
+                text = ""
+            }
+            let history = RecentSearches.distinct(recents?.wrappedValue.searches ?? [], limit: limit, locale: locale)
+            HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
+                if history.isEmpty {
+                    Image(systemName: "magnifyingglass").imageScale(.small).foregroundStyle(.theme(.secondary)).accessibilityHidden(true)
+                } else {
+                    RecentSearchMenu(searches: history, clear: { recents?.wrappedValue.clear() }) { search in
+                        (text, isFocused) = (search, true)
+                        record()
+                    }
                 }
-            case nil: Image(systemName: "magnifyingglass").imageScale(.small).foregroundStyle(.theme(.secondary)).accessibilityHidden(true)
-            }
-            switch suggestions {
-            case let suggestions?: field.textInputSuggestions { suggestions }
-            case nil: field
-            }
-            FieldClearButton(LocalizedStringResource.clearSearch, isVisible: !text.isEmpty) {
-                clear()
-                isFocused = true
-            }
-        }.motionAnimation(.micro, value: text.isEmpty).fieldFrame()
-    }
-
-    private var field: some View {
-        let onExit: (() -> Void)? = clearsOnEscape && !text.isEmpty ? { clear() } : nil
-        return TextField(text: $text, prompt: Text(prompt)) { Text(prompt) }.textFieldStyle(.plain).focused($isFocused).accessibilityAddTraits(.isSearchField).onSubmit { record() }.onChange(
-            of: isFocused
-        ) { record() }.onExitCommand(perform: onExit)
-    }
-
-    private func record() { recents?.wrappedValue.record(text, limit: theme.field.recentSearchLimit) }
-
-    private func clear() {
-        record()
-        text = ""
+                let field = TextField(text: $text, prompt: Text(prompt)) { Text(prompt) }.textFieldStyle(.plain).focused($isFocused).accessibilityAddTraits(.isSearchField).onSubmit(record).onChange(
+                    of: isFocused, record
+                ).onExitCommand(perform: clearsOnEscape && !text.isEmpty ? clear : nil)
+                if let suggestions { field.textInputSuggestions { suggestions } } else { field }
+                FieldClearButton(LocalizedStringResource.clearSearch, isVisible: !text.isEmpty) {
+                    clear()
+                    isFocused = true
+                }
+            }.motionAnimation(.micro, value: text.isEmpty).fieldFrame()
+        }
     }
 }
 
@@ -185,8 +179,8 @@ extension View {
         modifier(FieldFrame(chrome: chrome, isActive: isActive, pointerStyle: pointerStyle))
     }
 
-    func onFieldKey(_ keys: Set<KeyEquivalent>, perform: @escaping (KeyPress) -> Bool) -> some View {
-        onKeyPress(keys: keys, phases: [.down, .repeat]) { press in NSTextInputContext.current?.client.hasMarkedText() != true && perform(press) ? .handled : .ignored }
+    package func onFieldKey(_ keys: Set<KeyEquivalent>, phases: KeyPress.Phases = [.down, .repeat], perform: @escaping (KeyPress) -> Bool) -> some View {
+        onKeyPress(keys: keys, phases: phases) { press in !NSTextInputContext.isComposing && perform(press) ? .handled : .ignored }
     }
 
     func onListStep(_ step: @escaping (Int) -> Bool) -> some View { onFieldKey([.upArrow, .downArrow]) { press in press.key.listOffset(with: press.modifiers).map(step) == true } }

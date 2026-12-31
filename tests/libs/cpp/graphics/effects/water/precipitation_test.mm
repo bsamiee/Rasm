@@ -14,6 +14,7 @@
 #include "graphics/shading/weather.h"
 #include "metal/bindings.hxx"
 #include "metal/operation.hxx"
+#include "metal/refusals.hxx"
 
 namespace effects {
 
@@ -83,6 +84,12 @@ TEST_CASE("The drops Marshall and Palmer counted in a shower of 8 mm an hour lea
         const auto hill = stage.solid({500, 0, 0, 1});
         CHECK_THAT(1.0 - mean_cover(scene, stage, {{.role = effect_precipitation_role_depth, .object = hill}}), WithinRel(0.51, 0.03));
     });
+}
+
+TEST_CASE("Lamps that were not handed over are refused by their count", "[native][precipitation]") {
+    auto scene = rain_seen(0, 0);
+    scene.lamp_count = 1U;
+    test::metal::refuses(effect_precipitation_plan, scene, "lamp_count");
 }
 
 }

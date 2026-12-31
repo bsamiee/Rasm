@@ -48,7 +48,8 @@ it.effect('transforms only screen points and preserves native inspection capabil
         const node = { reference, depth: 0, source: 'element', attributes: [], edges: [], limits: [] } as const;
         const writability = { AXValue: Result.succeed(false) };
         const nodes = [{ ...node, attributeNames: Result.succeed(['AXValue']), writability }];
-        const matches = [{ reference, attributes: [], writability, actions: Result.succeed([{ identifier: 'AXPress' }]) }];
+        const rows = { name: 'AXRows', observation: { _tag: 'value', value: { _tag: 'list', values: [{ _tag: 'element', id: reference }, { _tag: 'unresolved' }] } }, offset: 9, truncated: true } as const;
+        const matches = [{ reference, attributes: [{ ...rows, referenceErrors: { 1: AutomationError.of({ _tag: 'notOpen' }, 'row') } }], writability, actions: Result.succeed([{ identifier: 'AXPress' }]) }];
         const graph = { root: reference, unbound: 0, nodes, xml };
         const answer = { matches: [], visited: 1, limits: [] };
         const range = { _tag: 'value', value: { _tag: 'range', location: 5, length: 2 } } as const;
@@ -72,7 +73,7 @@ it.effect('transforms only screen points and preserves native inspection capabil
         const { value, content } = yield* call('inspect', { ...point, inspection });
         const query = { matching: { identifier: 'snapToGrid' }, attributes: [], details: ['actions'], checkingSettable: ['AXValue'] } as const;
         const selection = yield* call('inspect', { query });
-        assert.deepStrictEqual(selection.value['query'], { ...answer, matches: [{ reference, attributes: [], writability: { AXValue: false }, actions: [{ identifier: 'AXPress' }] }] });
+        assert.deepStrictEqual(selection.value['query'], { ...answer, matches: [{ reference, attributes: [{ ...rows, referenceErrors: { 1: { _tag: 'AutomationError', reason: 'notOpen', values: [], message: 'row not open' } } }], writability: { AXValue: false }, actions: [{ identifier: 'AXPress' }] }] });
         const text = yield* call('inspect', { in: { _tag: 'window', id: window.number }, at: [25, 22.5], parameterized: { _tag: 'rangeForPosition', at: [11.5, 62] } });
         const bound = yield* call('inspect', { in: reference, space: 'screen', parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } });
         const converted = yield* call('inspect', { in: reference, parameterized: { _tag: 'layoutPointForScreenPoint', at: [11.5, 62] } });

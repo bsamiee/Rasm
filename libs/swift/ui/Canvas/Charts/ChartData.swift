@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Charts
+internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 internal import SwiftUI
@@ -40,67 +41,89 @@ extension ChartSeries.Sample: Equatable where Position: Equatable {}
 extension ChartSeries: Equatable where Position: Equatable {}
 
 public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiteral, Sendable where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+    struct Reading: Comparable, Hashable, Sendable {
+        let series: Int
+        let ordinal: Int
+
+        static func < (lhs: Self, rhs: Self) -> Bool { (lhs.series, lhs.ordinal) < (rhs.series, rhs.ordinal) }
+    }
+
+    struct Occurrence: Equatable, Sendable {
+        let position: Position.PrimitivePlottable?
+        let value: Double?
+        let run: Int
+    }
+
     struct Observation: Hashable, Sendable {
+        let source: Reading
         let position: Position.PrimitivePlottable
         let offset: Double
         let value: Double
         let series: Int
         var run: Int
+
+        var ordinal: Int { source.ordinal }
+
+        func drawn(in group: Int) -> Self {
+            var row = self
+            row.run = group
+            return row
+        }
     }
 
     struct Series: Equatable, Sendable {
         let id: Int
         let name: String
         let style: ChartSeriesStyle
-        fileprivate(set) var observations: [Observation] = []
-        fileprivate(set) var gaps: [Int?: [Position.PrimitivePlottable]] = [:]
+        fileprivate(set) var occurrences: [Occurrence] = []
+        fileprivate(set) var drawable: [Int] = []
+        fileprivate(set) var positioned = 0
         fileprivate var rises = true
         fileprivate var falls = true
-        fileprivate var currentRun: Int?
+        fileprivate var isMonotone: Bool { rises || falls }
+
+        fileprivate func bridge(from earlier: [Observation], to later: [Observation]) -> [Observation]? {
+            switch (earlier.last, later.first) {
+            case (let start?, let end?) where start.run != end.run && drawable[drawable.partitioningIndex { $0 > start.ordinal }...].first == end.ordinal: [start, end]
+            default: nil
+            }
+        }
+
+        fileprivate mutating func record(_ samples: some Sequence<ChartSeries<Position>.Sample>) -> Range<Int> {
+            let first = occurrences.count
+            let recorded = samples.enumerated().reductions(occurrences.last) { prior, entry -> Occurrence? in
+                Occurrence(position: entry.element.position?.primitivePlottable, value: entry.element.value, run: prior.flatMap { $0.value == nil ? nil : $0.run } ?? first + entry.offset)
+            }
+            occurrences.append(contentsOf: recorded.dropFirst().compacted())
+            let added = first..<occurrences.count
+            drawable.append(contentsOf: added.filter { occurrences[$0].value != nil })
+            positioned += added.count(where: { occurrences[$0].position != nil })
+            return added
+        }
     }
 
-    struct Bar: Equatable, Sendable {
-        let observation: Observation
-        let across: ClosedRange<Double>
-        let along: ClosedRange<Double>
-        let slot: Int
-        fileprivate let origin: Double
-
-        var start: Double { origin + across.lowerBound }
-        var end: Double { origin + across.upperBound }
-        var startDate: Date { Date(timeIntervalSinceReferenceDate: start) }
-        var endDate: Date { Date(timeIntervalSinceReferenceDate: end) }
-        var center: Double { (start + end) / 2 }
-        var centerDate: Date { Date(timeIntervalSinceReferenceDate: center) }
-        var low: Double { along.lowerBound }
-        var high: Double { along.upperBound }
-        var middle: Double { (low + high) / 2 }
-    }
-
-    struct LineMarks: Equatable {
+    struct LineMarks: Equatable, Sendable {
         let lines: [Observation]
         let bridges: [Observation]
         let points: [Observation]
 
         func spacing(over visible: ClosedRange<Double>?, across width: CGFloat) -> CGFloat? {
-            let bounds: (min: Double, max: Double)? = visible.map { (min: $0.lowerBound, max: $0.upperBound) } ?? lines.lazy.map(\.offset).minAndMax()
-            let extent: Double? = bounds.map { $0.max - $0.min }
-            return switch extent {
-            case let span? where span > 0:
-                lines.adjacentPairs().lazy.filter { earlier, later in earlier.run == later.run }.map { earlier, later in abs(later.offset - earlier.offset) }.min().map { CGFloat($0 / span) * width }
-            default: nil
-            }
+            let half: Double = (visible ?? lines.lazy.map(\.offset).extent)?.halfSpan ?? 0
+            let steps = lines.adjacentPairs().lazy.filter { former, next in former.run == next.run }.map { former, next -> Double in abs(next.offset / 2 - former.offset / 2) }
+            return half > 0 ? steps.min().map { step in CGFloat(step / half) * width } : nil
         }
     }
+
+    private final class Revision: Sendable {}
 
     private(set) var series: [Series] = []
     private(set) var supplied: OrderedSet<Position.PrimitivePlottable> = []
     private(set) var positions: OrderedSet<Position.PrimitivePlottable> = []
-    private(set) var readings: [Position.PrimitivePlottable: [Observation]] = [:]
-    private(set) var missingSeries: [Position.PrimitivePlottable: [Int]] = [:]
-    private(set) var extremes: (min: Observation, max: Observation)?
+    private(set) var readings: [Position.PrimitivePlottable: [Reading]] = [:]
     private(set) var smallestStep: Double?
-    private var lastRun = 0
+    private var bounds: (min: Reading, max: Reading)?
+    private var anchor: Position.PrimitivePlottable?
+    private var revision = Revision()
 
     public init(_ series: [ChartSeries<Position>] = []) {
         let reserved = Dictionary(series.enumerated().compactMap { index, item in item.id.map { id in (id, index) } }) { first, _ in first }
@@ -116,137 +139,194 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
 
     static var isCategorical: Bool { Position.PrimitivePlottable.self == String.self }
     static var isDated: Bool { Position.PrimitivePlottable.self == Date.self }
+    static var isNumeric: Bool { !isCategorical && !isDated }
 
-    var isOrdered: Bool { series.allSatisfy { series in series.rises || series.falls } }
+    func isBanded(on axis: Axis) -> Bool { axis == .vertical || Self.isCategorical }
+    var isOrdered: Bool { series.allSatisfy(\.isMonotone) }
 
-    private var origin: Double {
-        switch supplied.first {
-        case let date as Date: date.timeIntervalSinceReferenceDate
-        case let number as any BinaryFloatingPoint: Double(number)
-        case let number as any BinaryInteger: Double(number)
-        default: 0
-        }
+    var origin: Position.PrimitivePlottable? {
+        let ends = [positions.first, positions.last].compactMap { $0 as? any BinaryInteger }
+        return ends.allSatisfy { abs(Double($0)) < 0x1p53 } ? nil : anchor ?? positions.first
     }
 
-    var observations: [Observation] { series.flatMap(\.observations) }
+    func relative(to key: Position.PrimitivePlottable?) -> Self {
+        var data = self
+        data.anchor = key
+        return data
+    }
 
-    var extent: ClosedRange<Position.PrimitivePlottable>? {
-        switch (Self.isCategorical, positions.first, positions.last) {
-        case (false, let first?, let last?) where first < last: first...last
+    var extremes: (min: Observation, max: Observation)? {
+        switch (bounds.flatMap { observation($0.min) }, bounds.flatMap { observation($0.max) }) {
+        case (let low?, let high?): (low, high)
         default: nil
         }
     }
 
     var offsetRange: ClosedRange<Double>? {
         switch (positions.first.flatMap(offset(of:)), positions.last.flatMap(offset(of:))) {
-        case (let first?, let last?) where first.isFinite && last.isFinite: first...last
+        case (let first?, let last?) where first <= last: first...last
         default: nil
-        }
-    }
-
-    func offset(of position: Position.PrimitivePlottable) -> Double? {
-        switch Self.isCategorical {
-        case true: supplied.firstIndex(of: position).map(Double.init)
-        case false: supplied.first.flatMap { origin in Self.distance(from: origin, to: position) }
         }
     }
 
     // --- [UPDATES]
 
-    public mutating func append(_ samples: some Sequence<ChartSeries<Position>.Sample>, to id: Int) {
+    @discardableResult public mutating func append(_ samples: some Sequence<ChartSeries<Position>.Sample>, to id: Int) -> Bool {
         switch series.firstIndex(where: { $0.id == id }) {
         case let index?:
-            let known = positions.count
+            let (known, count) = (supplied.count, series[index].occurrences.count)
             record(samples, at: index)
             arrange(after: known)
-        case nil: return
+            revision = series[index].occurrences.count == count ? revision : Revision()
+            return true
+        case nil: return false
         }
     }
 
     private mutating func record(_ samples: some Sequence<ChartSeries<Position>.Sample>, at index: Int) {
-        samples.forEach { sample in
-            let position = sample.position?.primitivePlottable
-            let offset = position.flatMap { position in
-                supplied.append(position)
-                return offset(of: position)
-            }
-            switch (position, offset, sample.value) {
-            case (let position?, let offset?, let value?):
-                let run = series[index].currentRun ?? (lastRun + 1)
-                lastRun = max(lastRun, run)
-                let observation = Observation(position: position, offset: offset, value: value, series: series[index].id, run: run)
-                let last = series[index].observations.last?.offset
-                series[index].rises = series[index].rises && last.map { last in last <= offset } != false
-                series[index].falls = series[index].falls && last.map { last in last >= offset } != false
-                series[index].currentRun = run
-                series[index].observations.append(observation)
-                readings[position, default: []].append(observation)
-                extremes = extremes.map { held in (value < held.min.value ? observation : held.min, value > held.max.value ? observation : held.max) } ?? (observation, observation)
-            case (let position?, .some, nil):
-                let previous = series[index].observations.last?.run
-                series[index].gaps[previous, default: []].append(position)
-                missingSeries[position, default: []].append(index)
-                series[index].currentRun = nil
-            default: series[index].currentRun = nil
-            }
+        let former = series[index].drawable.count
+        let added = series[index].record(samples)
+        let item = series[index]
+        let keyed = added.compactMap { ordinal in item.occurrences[ordinal].position.map { (position: $0, source: Reading(series: index, ordinal: ordinal)) } }
+        supplied.append(contentsOf: keyed.lazy.map(\.position))
+        Dictionary(grouping: keyed, by: \.position).forEach { position, entries in
+            let place = readings[position]?.partitioningIndex { $0.series > index } ?? 0
+            readings[position, default: []].insert(contentsOf: entries.map(\.source), at: place)
         }
+        let steps = item.drawable[max(0, former - 1)...].compactMap { item.occurrences[$0].position }.adjacentPairs()
+        series[index].rises = item.rises && steps.allSatisfy { former, next in ascends(from: former, to: next) }
+        series[index].falls = item.falls && steps.allSatisfy { former, next in ascends(from: next, to: former) }
+        let sources = [bounds?.min, bounds?.max].compacted() + item.drawable[former...].map { Reading(series: index, ordinal: $0) }
+        func value(_ source: Reading) -> Double { series[source.series].occurrences[source.ordinal].value ?? 0 }
+        let low = sources.min { one, other in (value(one), one) < (value(other), other) }
+        let high = sources.min { one, other in (-value(one), one) < (-value(other), other) }
+        bounds = low.flatMap { low in high.map { (min: low, max: $0) } }
+    }
+
+    private func ascends(from first: Position.PrimitivePlottable, to second: Position.PrimitivePlottable) -> Bool {
+        Self.isCategorical ? (supplied.firstIndex(of: first) ?? 0) <= (supplied.firstIndex(of: second) ?? 0) : first <= second
     }
 
     private mutating func arrange(after known: Int = 0) {
         let added = supplied[known...]
-        switch added.first {
-        case nil: return
-        case .some where Self.isCategorical: positions.append(contentsOf: added)
-        case .some where chain(positions.suffix(1), added).adjacentPairs().allSatisfy({ earlier, later in earlier < later }):
-            positions.append(contentsOf: added)
-            let step = positions[max(0, known - 1)...].adjacentPairs().lazy.compactMap(Self.distance(from:to:)).min()
-            smallestStep = [smallestStep, step].compacted().min()
-        case .some:
-            positions = OrderedSet(supplied.sorted())
-            smallestStep = positions.adjacentPairs().lazy.compactMap(Self.distance(from:to:)).min()
-        }
+        let start = Self.isCategorical ? positions.count : added.min().map { first in positions.partitioningIndex { $0 > first } } ?? positions.count
+        let later = Array(positions[start...])
+        positions.removeLast(later.count)
+        positions.append(contentsOf: Self.isCategorical ? Array(added) : (later + added).sorted())
+        let step = positions[max(0, start - 1)...].adjacentPairs().lazy.compactMap { former, next in Self.distance(from: former, to: next) }.min()
+        smallestStep = [smallestStep, step].compacted().min()
     }
 
-    // --- [DISTANCE]
+    // --- [PROJECTION]
 
     static func distance(from start: Position.PrimitivePlottable, to end: Position.PrimitivePlottable) -> Double? {
         switch (start, end) {
-        case (let start as Date, let end as Date): end.timeIntervalSince(start)
-        case (let start as any BinaryFloatingPoint, let end as any BinaryFloatingPoint): Double(end) - Double(start)
-        case (let start as any BinaryInteger, let end as any BinaryInteger): integerDistance(from: start, to: end)
+        case (let start as Date, let end as Date): return end.timeIntervalSince(start)
+        case (let start as any BinaryFloatingPoint, let end as any BinaryFloatingPoint): return Double(end) - Double(start)
+        case (let start as any BinaryInteger, let end as any BinaryInteger):
+            return Int128(exactly: start).flatMap { first in
+                Int128(exactly: end).map { last in
+                    let (difference, overflow) = last.subtractingReportingOverflow(first)
+                    return overflow ? Double(last) - Double(first) : Double(difference)
+                }
+            }
+        default: return nil
+        }
+    }
+
+    func offset(of position: Position.PrimitivePlottable) -> Double? {
+        switch position {
+        case let date as Date: date.timeIntervalSinceReferenceDate
+        case let number as any BinaryFloatingPoint: Double(number)
+        case _ where Self.isCategorical: supplied.firstIndex(of: position).map(Double.init)
+        case let number as any BinaryInteger: origin.map { Self.distance(from: $0, to: position) } ?? Double(number)
         default: nil
         }
     }
 
-    private static func integerDistance(from start: any BinaryInteger, to end: any BinaryInteger) -> Double {
-        switch (Int128(exactly: start), Int128(exactly: end)) {
-        case (let start?, let end?):
-            let (difference, overflows) = end.subtractingReportingOverflow(start)
-            return overflows ? Double(end) - Double(start) : Double(difference)
-        default: return Double(end) - Double(start)
+    func offset(of position: Position.PrimitivePlottable, on axis: Axis) -> Double? { axis == .vertical ? supplied.firstIndex(of: position).map(Double.init) : offset(of: position) }
+
+    func position(at place: Double) -> Position.PrimitivePlottable? {
+        func integer<Number: BinaryInteger>(_: Number) -> Number? {
+            let base = origin.flatMap { $0 as? Number }.flatMap { Int128(exactly: $0) } ?? 0
+            return Int128(exactly: place.rounded()).flatMap { Number(exactly: base &+ $0) }
+        }
+        func real<Number: BinaryFloatingPoint>(_: Number) -> Number? { place.isFinite ? Number(place) : nil }
+        return switch positions.first {
+        case let first? where Self.isCategorical: Int(exactly: place.rounded()).map { supplied[min(max(0, $0), supplied.count - 1)] } ?? first
+        case is Date: Date(timeIntervalSinceReferenceDate: place) as? Position.PrimitivePlottable
+        case let number as any BinaryInteger: integer(number) as? Position.PrimitivePlottable
+        case let number as any BinaryFloatingPoint: real(number) as? Position.PrimitivePlottable
+        default: nil
         }
     }
 
-    private static func moved<Number: BinaryInteger>(integer: Number, by offset: Double) -> Number? { Number(exactly: (Double(integer) + offset).rounded()) }
-
-    private static func moved<Number: BinaryFloatingPoint>(number: Number, by offset: Double) -> Number { Number(Double(number) + offset) }
-
-    func position(at offset: Double) -> Position.PrimitivePlottable? {
-        switch supplied.first {
-        case let date as Date: date.addingTimeInterval(offset) as? Position.PrimitivePlottable
-        case let integer as any BinaryInteger: Self.moved(integer: integer, by: offset) as? Position.PrimitivePlottable
-        case let number as any BinaryFloatingPoint: Self.moved(number: number, by: offset) as? Position.PrimitivePlottable
-        default: nil
+    func boundary(after position: Position.PrimitivePlottable, on axis: Axis = .horizontal) -> Double? {
+        offset(of: position, on: axis).flatMap { start in
+            switch (isBanded(on: axis), positions.firstIndex(of: position)) {
+            case (true, _): start + 0.5
+            case (false, let index?) where index + 1 < positions.count: offset(of: positions[index + 1]).map { next in (start...next).midpoint }
+            case (false, _): nil
+            }
         }
+    }
+
+    func place(of anchor: ChartGuide<Position>.Anchor, on axis: Axis) -> (place: Double, isLevel: Bool)? {
+        let place: Double? =
+            switch anchor {
+            case .value(let value): value
+            case .at(let key): offset(of: key.primitivePlottable, on: axis)
+            case .after(let key): boundary(after: key.primitivePlottable, on: axis)
+            }
+        return place.flatMap { place in place.isFinite ? (place, anchor.isLevel) : nil }
+    }
+
+    func nearest(to place: Double, measuring distance: ((Position.PrimitivePlottable) -> Double?)? = nil) -> Position.PrimitivePlottable? {
+        let index = positions.partitioningIndex { key in (offset(of: key) ?? -.infinity) >= place }
+        let near = positions[max(0, index - 1)..<min(positions.count, index + 1)].compactMap { key -> (key: Position.PrimitivePlottable, away: Double)? in
+            let away: Double? = distance == nil ? offset(of: key).map { start in abs(start - place) } : distance?(key)
+            return away.map { away in (key, away) }
+        }
+        return near.min { one, other in one.away < other.away }?.key
+    }
+
+    func scrollWidth(spacing: CGFloat, limit: CGFloat) -> CGFloat? {
+        let steps =
+            switch (Self.isCategorical, offsetRange, smallestStep) {
+            case (true, _, _): positions.count > 1 ? Double(positions.count) : 0
+            case (false, let range?, let step?): step.isFinite ? (range.upperBound - range.lowerBound) / step : 1
+            default: 0.0
+            }
+        let width = CGFloat(steps) * spacing
+        return width > 0 && spacing.isFinite && limit > 0 && limit.isFinite ? min(limit, width) : nil
     }
 }
 
-extension ChartData: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { lhs.series == rhs.series && lhs.supplied == rhs.supplied } }
+extension ChartData: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision === rhs.revision || lhs.series == rhs.series && lhs.supplied == rhs.supplied } }
+
+extension Sequence where Element: Comparable { var extent: ClosedRange<Element>? { minAndMax().map { ends in ends.min...ends.max } } }
+
+extension ClosedRange<Double> {
+    static var finite: Self { -Double.greatestFiniteMagnitude...Double.greatestFiniteMagnitude }
+
+    var halfSpan: Double { upperBound / 2 - lowerBound / 2 }
+
+    var midpoint: Double {
+        let span = upperBound - lowerBound
+        return span.isFinite ? lowerBound + span / 2 : lowerBound / 2 + upperBound / 2
+    }
+
+    var widened: Self {
+        let held = clamped(to: .finite)
+        let step = Swift.max(1, held.lowerBound.ulp)
+        return held.lowerBound < held.upperBound ? held : (held.lowerBound - step...held.upperBound + step).clamped(to: .finite)
+    }
+}
 
 // --- [SERIES]
 
 extension ChartData {
-    var names: OrderedDictionary<Int, String> { OrderedDictionary(uniqueKeysWithValues: series.lazy.filter { series in !series.observations.isEmpty }.map { series in (series.id, series.name) }) }
+    var names: OrderedDictionary<Int, String> { OrderedDictionary(uniqueKeysWithValues: series.lazy.filter { !$0.drawable.isEmpty }.map { ($0.id, $0.name) }) }
 
     var statedColors: [Int: Color] { Dictionary(uniqueKeysWithValues: series.compactMap { series in series.style.color.map { color in (series.id, color) } }) }
 
@@ -257,139 +337,143 @@ extension ChartData {
             })
     }
 
-    func table(positions: String, series: String, values: String) -> [[String]] {
-        func text(_ position: Position.PrimitivePlottable) -> String {
-            switch position {
-            case let date as Date: date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-            default: String(describing: position)
+    func table(positions: String, series: String, values: String, includingGaps: Bool = false, locale: Locale = .current) -> [[String]] {
+        let elapsed = Self.isDated ? [String(localized: "Seconds since 2001-01-01 00:00 UTC", bundle: .module, locale: locale)] : []
+        let rows = self.series.flatMap { item in
+            item.occurrences.filter { includingGaps || $0.value != nil }.compactMap { occurrence in
+                occurrence.position.map { position in
+                    let date = position as? Date
+                    let stated = date?.formatted(.fractionalISO8601) ?? String(describing: position)
+                    return [stated, item.name, occurrence.value.map { String($0) } ?? ""] + [date.map { String($0.timeIntervalSinceReferenceDate) }].compacted()
+                }
             }
         }
-        let rows = self.series.lazy.flatMap { series in series.observations.lazy.map { observation in [text(observation.position), series.name, String(describing: observation.value)] } }
-        return [[positions, series, values]] + rows
+        return [[positions, series, values] + elapsed] + rows
     }
 
-    func nearest(to offset: Double) -> Position.PrimitivePlottable? {
-        let index = positions.partitioningIndex { held in self.offset(of: held).map { held in held >= offset } ?? false }
-        return positions[max(0, index - 1)..<min(positions.count, index + 1)].min { lhs, rhs in abs((self.offset(of: lhs) ?? 0) - offset) < abs((self.offset(of: rhs) ?? 0) - offset) }
+    func observation(_ source: Reading, inBands: Bool = false) -> Observation? {
+        let item = series[source.series]
+        let occurrence = item.occurrences[source.ordinal]
+        switch (occurrence.position, occurrence.value) {
+        case (let position?, let value?):
+            let place = inBands ? supplied.firstIndex(of: position).map(Double.init) : offset(of: position)
+            return place.map { Observation(source: source, position: position, offset: $0, value: value, series: item.id, run: occurrence.run) }
+        default: return nil
+        }
     }
 
-    func scrollWidth(spacing: CGFloat, limit: CGFloat) -> CGFloat? {
-        let steps: Double? =
-            switch (Self.isCategorical, positions.first, positions.last) {
-            case (true, _, _): positions.count > 1 ? Double(positions.count) : nil
-            case (false, let first?, let last?): Self.distance(from: first, to: last).flatMap { span in smallestStep.map { step in span / step } }
-            default: nil
-            }
-        return steps.flatMap { steps in steps > 0 && spacing > 0 ? min(limit, CGFloat(steps) * spacing) : nil }
+    func samples(in visible: ClosedRange<Double>?) -> [Observation] { series.indices.flatMap { rows(of: $0, in: visible, neighbors: 0) } }
+
+    func mark(_ row: Observation, isDecoration: Bool) -> SeriesMarks<Position>.Mark {
+        SeriesMarks.Mark(observation: row, name: series[row.source.series].name, across: row.offset...row.offset, along: row.value...row.value, isDecoration: isDecoration)
     }
 
     func lineMarks(in visible: ClosedRange<Double>?, columns: Int, neighbors: Int = 1, marksExtremes: Bool = false) -> LineMarks {
-        let notable = (marksExtremes ? [extremes?.min, extremes?.max] : []).compactMap(\.self).filter { mark in visible?.contains(mark.offset) != false }
-        let domain = visible ?? offsetRange
-        let marks = series.map { series in
-            let candidates = visible.map { series.indices(in: $0, neighbors: neighbors) } ?? Array(series.observations.indices)
-            let kept = series.thinned(candidates, over: domain, columns: max(1, columns), preservingRuns: false)
-            let runs = kept.chunked { earlier, later in series.observations[earlier].run == series.observations[later].run }
-            let (isolated, connected) = runs.partitioned { run in run.count > 1 }
-            let lines = connected.joined().map { series.observations[$0] }
-            let points = OrderedSet(chain(isolated.joined().lazy.map { series.observations[$0] }, notable.filter { $0.series == series.id }))
-            let bridges = runs.adjacentPairs().flatMap { earlier, later -> [Observation] in
-                switch (earlier.last, later.first) {
-                case (let left?, let right?) where left + 1 == right:
-                    var start = series.observations[left]
-                    let end = series.observations[right]
-                    start.run = end.run
-                    return [start, end]
-                default: return []
-                }
-            }
-            return LineMarks(lines: lines, bridges: bridges, points: points.elements)
+        let parts = series.indices.map { index in segments(of: index, in: visible, columns: columns, neighbors: neighbors) }
+        let runs: [[Observation]] = parts.joined().enumerated().map { group, run in run.map { row in row.drawn(in: group) } }
+        let gaps: [[Observation]] = zip(series, parts).flatMap { item, parts in parts.adjacentPairs().compactMap { earlier, later in item.bridge(from: earlier, to: later) } }
+        let bridges: [Observation] = gaps.enumerated().flatMap { index, ends in ends.map { row in row.drawn(in: runs.count + index) } }
+        let notable: [Observation] = (marksExtremes ? [extremes?.min, extremes?.max] : []).compactMap(\.self).filter { row in visible?.contains(row.offset) != false }
+        let isolated: [Observation] = runs.filter { run in run.count == 1 }.flatMap(\.self)
+        return LineMarks(lines: runs.filter { run in run.count > 1 }.flatMap(\.self), bridges: bridges, points: (isolated + notable).uniqued(on: \.source))
+    }
+
+    private func segments(of index: Int, in visible: ClosedRange<Double>?, columns: Int, neighbors: Int) -> [[Observation]] {
+        let (held, ordered) = (rows(of: index, in: visible, neighbors: neighbors), series[index].isMonotone)
+        let kept = Self.thinned(held, over: visible ?? offsetRange, columns: columns, ordered: ordered)
+        let parts = kept.chunked { first, second in
+            let follows = held[first].run == held[second].run && held[second].ordinal - held[first].ordinal == second - first
+            return follows && (ordered || Self.isMonotone(held[first...second]))
         }
-        return LineMarks(lines: marks.flatMap(\.lines), bridges: marks.flatMap(\.bridges), points: marks.flatMap(\.points))
+        return parts.map { part in part.map { index in held[index] } }
+    }
+
+    func overview(of index: Int, columns: Int) -> [Int] {
+        let item = series[index]
+        let rows = rows(of: index, in: nil, neighbors: 0)
+        let drawn = Self.thinned(rows, over: offsetRange, columns: columns, ordered: item.isMonotone).map { rows[$0].ordinal }
+        let blanks = item.occurrences.indices.filter { item.occurrences[$0].position != nil && item.occurrences[$0].value == nil }
+        return (drawn + blanks.striding(by: 1 + blanks.count / (4 * max(1, columns) + 1))).sorted()
+    }
+
+    private static func isMonotone(_ rows: ArraySlice<Observation>) -> Bool {
+        rows.adjacentPairs().allSatisfy { former, next in former.offset <= next.offset } || rows.adjacentPairs().allSatisfy { former, next in former.offset >= next.offset }
+    }
+
+    private static func thinned(_ rows: [Observation], over domain: ClosedRange<Double>?, columns: Int, ordered: Bool) -> [Int] {
+        let count = min(max(1, columns), max(1, rows.count))
+        let limit = 4 * (count + 1)
+        switch domain {
+        case let domain? where rows.count > limit:
+            func column(_ index: Int) -> Int {
+                let share: Double = domain.halfSpan > 0 ? (rows[index].offset / 2 - domain.lowerBound / 2) / domain.halfSpan : 0
+                return Int((max(0, min(1, share)) * Double(count)).rounded(.down))
+            }
+            func representatives(_ bucket: some BidirectionalCollection<Int>) -> [Int] {
+                let low = bucket.min { one, other in rows[one].value < rows[other].value }
+                let high = bucket.max { one, other in rows[one].value < rows[other].value }
+                return [bucket.first, low, high, bucket.last].compacted().uniqued().sorted()
+            }
+            let visits = rows.indices.lazy.chunked { a, b in rows[a].ordinal + 1 == rows[b].ordinal && column(a) == column(b) }
+            let separate = Array(visits.flatMap { representatives($0) }.prefix(limit + 1))
+            return switch (separate.count <= limit, ordered) {
+            case (true, _): separate
+            case (false, true): rows.indices.chunked(on: column).flatMap { representatives($0.1) }
+            case (false, false): Dictionary(grouping: rows.indices, by: column).values.flatMap { representatives($0) }.sorted()
+            }
+        default: return Array(rows.indices)
+        }
+    }
+
+    private func rows(of index: Int, in visible: ClosedRange<Double>?, neighbors: Int) -> [Observation] {
+        let item = series[index]
+        let drawable = item.drawable.indices
+        func place(_ index: Int) -> Double { item.occurrences[item.drawable[index]].position.flatMap(offset(of:)) ?? .nan }
+        func nearby(_ range: Range<Int>) -> Range<Int> { max(0, range.lowerBound - neighbors)..<min(drawable.count, range.upperBound + neighbors) }
+        func shown(in visible: ClosedRange<Double>) -> [Int] {
+            let first = drawable.partitioningIndex { item.rises ? place($0) >= visible.lowerBound : place($0) <= visible.upperBound }
+            let end = drawable.partitioningIndex { item.rises ? place($0) > visible.upperBound : place($0) < visible.lowerBound }
+            func crosses(_ index: Int) -> Bool { nearby(index..<index + 1).map(place).extent?.overlaps(visible) == true }
+            return item.isMonotone ? Array(nearby(first..<max(first, end))) : drawable.filter(crosses)
+        }
+        return (visible.map(shown) ?? Array(drawable)).compactMap { observation(Reading(series: index, ordinal: item.drawable[$0])) }
     }
 }
 
 // --- [BARS]
 
 extension ChartData {
-    func place(of position: Position.PrimitivePlottable, inBands isBanded: Bool) -> Double? { isBanded ? supplied.firstIndex(of: position).map(Double.init) : offset(of: position) }
-
-    func bars(inBands isBanded: Bool, stacking: MarkStackingMethod?, filling share: Double) -> [Bar] {
+    func bars(inBands isBanded: Bool, stacking: MarkStackingMethod?, filling share: Double) -> [SeriesMarks<Position>.Mark] {
         let slots = names.keys
-        let width = (isBanded ? 1 : smallestStep ?? 1) * share
-        let slot = stacking == nil ? width / Double(max(1, slots.count)) : width
-        let part = stacking == nil && slots.count > 1 ? slot * share : slot
-        let spans = Dictionary(readings.values.flatMap { held in zip(held, Self.stacked(held.map(\.value), by: stacking)) }) { _, latest in latest }
-        return observations.compactMap { observation in
-            let index = stacking == nil ? slots.firstIndex(of: observation.series) ?? 0 : 0
-            return place(of: observation.position, inBands: isBanded).flatMap { place in
-                let center = place - width / 2 + (Double(index) + 0.5) * slot
-                let across = (center - part / 2)...(center + part / 2)
-                return spans[observation].map { along in Bar(observation: observation, across: across, along: along, slot: stacking == nil ? observation.series : 0, origin: isBanded ? 0 : origin) }
+        let fraction = share.isFinite ? min(1, max(0, share)) : 0
+        let half = (isBanded ? 0.5 : halfStep) * fraction
+        let count = stacking == nil ? max(1, slots.count) : 1
+        let width = half / Double(count)
+        let radius = count > 1 ? width * fraction : width
+        return (isBanded ? supplied : positions).flatMap { position in
+            let rows = readings[position, default: []].compactMap { observation($0, inBands: isBanded) }
+            let levels = rows.reductions((above: 0.0, below: 0.0)) { held, row -> (above: Double, below: Double) in
+                let tip = (row.value < 0 ? held.below : held.above) + row.value
+                return tip.isFinite ? (row.value < 0 ? (above: held.above, below: tip) : (above: tip, below: held.below)) : held
+            }
+            return zip(rows, levels).compactMap { row, held -> SeriesMarks<Position>.Mark? in
+                let index = count > 1 ? slots.firstIndex(of: row.series) ?? 0 : 0
+                let shift = Double(2 * index + 1 - count) * width
+                let across = (row.offset + (shift - radius)...row.offset + (shift + radius)).clamped(to: .finite)
+                let base = stacking == .standard ? (row.value < 0 ? held.below : held.above) : 0
+                let tip = base + row.value
+                return tip.isFinite ? SeriesMarks.Mark(observation: row, name: series[row.source.series].name, across: across, along: min(base, tip)...max(base, tip)) : nil
             }
         }
+    }
+
+    private var halfStep: Double {
+        let step = smallestStep ?? max(1, (offsetRange?.lowerBound.ulp ?? 0) * 4)
+        return step.isFinite ? step / 2 : offsetRange?.halfSpan ?? 0
     }
 
     var barEnds: ClosedRange<Double>? {
-        let reach = (smallestStep ?? 1) / 2
-        return offsetRange.map { ends in (origin + ends.lowerBound - reach)...(origin + ends.upperBound + reach) }
-    }
-
-    private static func stacked(_ values: [Double], by method: MarkStackingMethod?) -> [ClosedRange<Double>] {
-        switch method {
-        case nil, .some(.unstacked): return values.map { value in min(0, value)...max(0, value) }
-        case .some(let method):
-            let total = values.reduce(0) { total, value in total + abs(value) }
-            let scale = method == .normalized && total > 0 ? 1 / total : 1
-            let shift = method == .center ? -total / 2 : 0
-            let start: (below: Double, above: Double, last: ClosedRange<Double>) = (0, 0, 0...0)
-            let ends = values.map { value in value * scale }.reductions(start) { held, value -> (below: Double, above: Double, last: ClosedRange<Double>) in
-                let (below, above) = (held.below + min(value, 0), held.above + max(value, 0))
-                return (below, above, value < 0 ? below...held.below : held.above...above)
-            }
-            return ends.dropFirst().map { end in (end.last.lowerBound + shift)...(end.last.upperBound + shift) }
-        }
-    }
-}
-
-extension ChartData.Series {
-    func thinned(_ candidates: [Int], over domain: ClosedRange<Double>?, columns: Int, preservingRuns: Bool) -> [Int] {
-        switch candidates.count {
-        case let count where columns < (count + 3) / 4:
-            let lower = domain?.lowerBound ?? 0
-            let width = (domain?.upperBound ?? lower) - lower
-            func column(_ index: Int) -> Int {
-                let fraction = width > 0 && width.isFinite ? (observations[index].offset - lower) / width : 0
-                return Int(min(Double(columns), max(-1, (fraction * Double(columns)).rounded(.down))))
-            }
-            func representatives(_ indices: ArraySlice<Int>) -> [Int] {
-                let ends = indices.minAndMax { lhs, rhs in observations[lhs].value < observations[rhs].value }
-                return Set([indices.first, ends?.min, ends?.max, indices.last].compacted()).sorted()
-            }
-            let ordered = rises || falls
-            let buckets: [ArraySlice<Int>] =
-                switch ordered {
-                case true: candidates.chunked(on: column).map(\.1)
-                case false: Dictionary(grouping: candidates, by: column).values.map { $0[...] }
-                }
-            let runs = buckets.flatMap { bucket in bucket.chunked(on: { observations[$0].run }).flatMap { _, run in representatives(run) } }
-            let kept = preservingRuns || runs.count <= 4 * (columns + 1) ? runs : buckets.flatMap(representatives)
-            return ordered ? kept : kept.sorted()
-        default: return candidates
-        }
-    }
-
-    fileprivate func indices(in visible: ClosedRange<Double>, neighbors: Int) -> [Int] {
-        let offsets = observations.lazy.map(\.offset)
-        func nearby(_ first: Int, _ last: Int) -> [Int] { Array((first - neighbors..<last + neighbors).clamped(to: observations.indices)) }
-        return switch (rises, falls) {
-        case (true, _): nearby(offsets.partitioningIndex { $0 >= visible.lowerBound }, offsets.partitioningIndex { $0 > visible.upperBound })
-        case (_, true): nearby(offsets.partitioningIndex { $0 <= visible.upperBound }, offsets.partitioningIndex { $0 < visible.lowerBound })
-        case (false, false):
-            offsets.indices.filter { index in
-                let window = (index - neighbors...index + neighbors).clamped(to: 0...(observations.count - 1))
-                return offsets[window].minAndMax().map { low, high in low <= visible.upperBound && high >= visible.lowerBound } ?? false
-            }
-        }
+        let reach = halfStep
+        return offsetRange.map { ends in (ends.lowerBound - reach...ends.upperBound + reach).clamped(to: .finite) }
     }
 }

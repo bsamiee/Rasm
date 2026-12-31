@@ -8,7 +8,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum vector_ribbon_slot : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_ribbon_slot : uint32_t {
     vector_ribbon_slot_ribbons,
     vector_ribbon_slot_paths,
     vector_ribbon_slot_joints,
@@ -21,10 +21,20 @@ typedef enum vector_ribbon_slot : uint32_t {
     vector_ribbon_slot_page,
     vector_ribbon_slot_stations,
     vector_ribbon_slot_sketches MEANING("A vector_sketch for each stroke"),
-    vector_ribbon_slot_softness MEANING("Share of the half width over which colored joints fade to clear")
+    vector_ribbon_slot_softness MEANING("Share of the half width over which colored joints fade to clear"),
+    vector_ribbon_slot_ranges MEANING("A vector_ribbon_range for each object group"),
+    vector_ribbon_slot_dispatch MEANING("The vector_ribbon_dispatch of the draw, and all of them for vector_ribbon_dispatches"),
+    vector_ribbon_slot_drawn MEANING("Rows the GPU drew, one word. This and the slots after it serve the kernels that write ranges and draws for such rows"),
+    vector_ribbon_slot_capacity MEANING("Rows there is room for, one word"),
+    vector_ribbon_slot_layers MEANING("Most layers of a row, one word. A long row takes one draw for each, after one for the short rows before it"),
+    vector_ribbon_slot_counts MEANING("Ranges each row takes, 0 past the rows drawn"),
+    vector_ribbon_slot_flags MEANING("1 for each row too long for one object group"),
+    vector_ribbon_slot_range_sums MEANING("Sums of the counts, one more than the rows"),
+    vector_ribbon_slot_flag_sums MEANING("Sums of the flags, one more than the rows"),
+    vector_ribbon_slot_places MEANING("Long rows in order")
 } vector_ribbon_slot;
 
-MEANING("Choices of a pipeline. One left out is false") typedef enum vector_ribbon_constant : uint32_t {
+MEANING("Choices of a pipeline. One left out is false") typedef enum __attribute__((enum_extensibility(closed))) vector_ribbon_constant : uint32_t {
     vector_ribbon_constant_gathers MEANING("Each line gathers its ink in a second color attachment and is laid once, so it keeps one tone where it crosses itself. Without it the pipeline blends "
                                            "premultiplied color over the target"),
     vector_ribbon_constant_identified MEANING("The third color attachment receives the identity of the line on top"),
@@ -33,7 +43,8 @@ MEANING("Choices of a pipeline. One left out is false") typedef enum vector_ribb
     MEANING("Lines are drawn as a picture of motion in place of color, without gathering or blending: the unit way each was drawn, right and down, then coverage times pressure. A "
             "shading_motion_field reads it with confident at 1, and its across and down say how many pixels a stroke pushes. The surer stroke stays on top"),
     vector_ribbon_constant_sketched MEANING("Lines are drawn by hand, as their vector_sketch says"),
-    vector_ribbon_constant_colored MEANING("Multiply paint by the straight RGBA of the four joint values, including values stated at the two ends")
+    vector_ribbon_constant_colored MEANING("Multiply paint by the straight RGBA of the four joint values, including values stated at the two ends"),
+    vector_ribbon_constant_ranged MEANING("Object groups take their part of the work from ranges in place of one whole ribbon each, as rows too long for one group need")
 } vector_ribbon_constant;
 
 enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 1024U };
@@ -79,7 +90,7 @@ typedef struct vector_ribbon_view {
 } vector_ribbon_view;
 
 typedef struct vector_ribbon {
-    uint32_t path MEANING("Path it runs along. Its pieces, times its halo and passes, and twice over where lines gather their ink, come to 65,536 at most");
+    uint32_t path MEANING("Path it runs along");
     vector_ribbon_end start;
     vector_ribbon_end end;
     uint32_t stroke;
@@ -90,8 +101,23 @@ typedef struct vector_ribbon {
     packed_float2 lean MEANING("Way the pen leans on the page, of length 0 upright and 1 where it lies flat");
 } vector_ribbon;
 
+MEANING("Part of a ribbon one object group draws. A row that fits takes one from 0 with all its layers. A longer one takes ranges of vector_ribbon_group_limit groups at most, layer after "
+        "layer") typedef struct vector_ribbon_range {
+    uint32_t ribbon MEANING("Row among those bound");
+    uint32_t first_group MEANING("First mesh group, counted on through the layers of the ribbon");
+} vector_ribbon_range;
+
+MEANING("Draw of consecutive ranges, whose first 12 bytes are its indirect arguments") typedef struct vector_ribbon_dispatch {
+    uint32_t x MEANING("Object groups, one for each range");
+    uint32_t y;
+    uint32_t z;
+    uint32_t first_range;
+} vector_ribbon_dispatch;
+
 static_assert(sizeof(vector_joint) == 32U && alignof(vector_joint) == 4U && __builtin_offsetof(vector_joint, values) == 16U);
 static_assert(sizeof(vector_ribbon_path) == 12U && sizeof(vector_ribbon_end) == 24U && alignof(vector_ribbon_end) == 4U);
 static_assert(sizeof(vector_ribbon) == 80U && alignof(vector_ribbon) == 4U && __builtin_offsetof(vector_ribbon, stroke) == 52U);
+static_assert(sizeof(vector_ribbon_range) == 8U && alignof(vector_ribbon_range) == 4U && __builtin_offsetof(vector_ribbon_range, first_group) == 4U);
+static_assert(sizeof(vector_ribbon_dispatch) == 16U && alignof(vector_ribbon_dispatch) == 4U && __builtin_offsetof(vector_ribbon_dispatch, first_range) == 12U);
 static_assert(sizeof(vector_sketch) == 36U && alignof(vector_sketch) == 4U);
 static_assert(sizeof(vector_ribbon_view) == 84U && alignof(vector_ribbon_view) == 4U && __builtin_offsetof(vector_ribbon_view, extent) == 64U);

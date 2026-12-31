@@ -84,7 +84,8 @@ struct Layer_steps {
         const uint2 size = mapped ? extent() : stated.source == effect_plane_source_image ? texture_extent(at->site.image) : uint2(stated.width, stated.height);
         const auto picture = [=](const uint2 texel) {
             if constexpr (metal::is_same_v<Layer, Texture_layer>) {
-                return table.read(drawn ? Layer_texels<Layer>{at}.stored(texel) : texel);
+                const int2 held = drawn ? Layer_texels<Layer>{at}.stored(texel) : int2(texel);
+                return graphics::shading::inside_extent(float2(held), texture_extent(table)) ? table.read(uint2(held)) : float4(0.0F);
             } else {
                 return float4(0.0F);
             }
@@ -130,23 +131,27 @@ template <typename Layer>
 struct Layer_texels {
     const thread Layer_site<Layer>* at;
 
-    auto size() const -> float2 { return metal::max(metal::rint(at->site.extent() / at->site.pixel), 1.0F); }
+    auto size() const -> float2 { return metal::max(metal::rint(at->site.extent() / at->site.pitch), 1.0F); }
 
     auto get_width() const -> uint { return uint(size().x); }
 
     auto get_height() const -> uint { return uint(size().y); }
 
-    MEANING("Where a texture over the drawn part holds a texel of the layer") auto stored(const uint2 texel) const -> uint2 {
-        return uint2(int2(texel) + int2(metal::rint((at->site.bounds.xy - at->layer.canvas.xy) / at->site.pixel)));
-    }
+    MEANING("Texels from the first of a texture over the drawn part to the first of the layer") auto shift() const -> float2 { return (at->site.bounds.xy - at->layer.canvas.xy) / at->site.pitch; }
 
-    auto light(const float2 point) const -> float4 { return at->site.linear(at->clamped(at->site.bounds.xy + point * at->site.pixel)); }
+    MEANING("Where that texture holds a texel of the layer, which can lie outside it") auto stored(const uint2 texel) const -> int2 { return int2(texel) + int2(metal::rint(shift())); }
+
+    auto light(const float2 point) const -> float4 { return at->site.linear(at->clamped(at->site.bounds.xy + point * at->site.pitch)); }
 
     auto read(const uint2 texel) const -> float4 {
+        const auto sampled = [&] { return light(graphics::shading::sample_position(texel)); };
         if constexpr (metal::is_same_v<Layer, Texture_layer>) {
-            return at->site.linear(at->layer.texture.read(stored(texel)));
+            constexpr float aligned = 0x1p-6F;
+            const int2 held = stored(texel);
+            const bool whole = metal::all(metal::abs(shift() - metal::rint(shift())) < aligned) && graphics::shading::inside_extent(float2(held), texture_extent(at->layer.texture));
+            return whole ? at->site.linear(at->layer.texture.read(uint2(held))) : sampled();
         } else {
-            return light(graphics::shading::sample_position(texel));
+            return sampled();
         }
     }
 
@@ -160,12 +165,12 @@ struct Layer_texels {
 
     [[gnu::noinline]] auto gathered(const thread Warp_path& path, const bool color) const -> float4 {
         constexpr float sharpened = 1.5F;
-        const float pixel = at->site.pixel;
+        const float2 pitch = at->site.pitch;
         const metal::float2x2 stretch = path.middle.stretch;
-        const bool shrinks = metal::min(metal::length_squared(stretch[0]), metal::length_squared(stretch[1])) > sharpened * sharpened * pixel * pixel;
+        const bool shrinks = metal::min(metal::length_squared(stretch[0] / pitch), metal::length_squared(stretch[1] / pitch)) > sharpened * sharpened;
         const Texture_filter stated = path.sampling.filter(color);
         const Texture_filter filter = shrinks && stated.sampling != shading_texture_filter_nearest ? with<&Texture_filter::sampling>(stated, shading_texture_filter_linear) : stated;
-        const auto content = [&](const float2 point) __attribute__((always_inline)) { return (*this)(point / pixel, filter); };
+        const auto content = [&](const float2 point) __attribute__((always_inline)) { return (*this)(point / pitch, filter); };
         const float feather = path.sampling.feather;
         const bool seamed = feather > 0.0F && path.sampling.across == shading_texture_wrap_periodic;
         return path.gathered([&](const float2 point, const float, const metal::float2x2) { return seamed ? joined_seam(point, at->site.extent().x, feather, content) : content(point); }, true).light;
@@ -177,8 +182,8 @@ struct Layer_texels {
 // --- [CHAINS]
 
 template <typename Layer, typename Chain, typename Strength>
-[[gnu::noinline]] static inline auto layer_place(const thread Chain& chain, const float2 start, const float pixel, const thread Strength& strength) -> Warp_place {
-    const auto traced = [&] { return warp_place(chain.walked(warp_sites(start, float2(pixel)), strength).sites, chain.period); };
+[[gnu::noinline]] static inline auto layer_place(const thread Chain& chain, const float2 start, const float2 pitch, const thread Strength& strength) -> Warp_place {
+    const auto traced = [&] { return warp_place(chain.walked(warp_sites(start, pitch), strength).sites, chain.period); };
     if constexpr (metal::is_same_v<Layer, Texture_layer>) {
         return traced();
     } else {
@@ -188,9 +193,10 @@ template <typename Layer, typename Chain, typename Strength>
         const float2 down = metal::dfdy(start);
         const metal::float2x2 moved(nearest_way(metal::dfdx(center.at), chain.period), nearest_way(metal::dfdy(center.at), chain.period));
         const metal::float2x2 turned(float2(down.y, -across.y), float2(-down.x, across.x));
-        const metal::float2x2 stretch = moved * turned * safe_div(pixel, wedge(across, down));
-        const float longest = metal::max(metal::length_squared(stretch[0]), metal::length_squared(stretch[1]));
-        const bool even = metal::quad_all(center.coverage >= 1.0F) && longest <= calm * calm * pixel * pixel;
+        const metal::float2x2 rates = moved * turned * safe_div(1.0F, wedge(across, down));
+        const metal::float2x2 stretch(rates[0] * pitch.x, rates[1] * pitch.y);
+        const float longest = metal::max(metal::length_squared(stretch[0] / pitch), metal::length_squared(stretch[1] / pitch));
+        const bool even = metal::quad_all(center.coverage >= 1.0F) && longest <= calm * calm;
         return even ? Warp_place{center.at, center.coverage, center.delay, stretch, metal::float2x2(0.0F)} : traced();
     }
 }
@@ -215,9 +221,9 @@ template <typename Layer, typename Read, bool Varied, typename Fields>
     };
     const uint own = warp_middle(sampling, start / extent);
     const auto middle = chain(warp_moment_at(site.payload, own), imaging_warp_moment(sampling, own));
-    const Warp_place place = layer_place<Layer>(middle, start, site.pixel, weight);
+    const Warp_place place = layer_place<Layer>(middle, start, site.pitch, weight);
     const auto traced = [&](const device uchar* const moment, const float seconds) __attribute__((noinline)) { return chain(moment, seconds).traced(start, [share](const float2) { return share; }); };
-    const Warp_path path = by_reference<true>([&]() __attribute__((always_inline)) { return warp_path(sampling, site.payload, start, extent, site.pixel, place, traced); });
+    const Warp_path path = by_reference<true>([&]() __attribute__((always_inline)) { return warp_path(sampling, site.payload, start, extent, site.pitch, place, traced); });
     return site.shown(Layer_texels<Layer>{&at}.gathered(path, record.numbers == 0U));
 }
 
@@ -243,9 +249,9 @@ template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_sort& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
     const Site site = at;
     const imaging_spans stated = record.spans;
-    const uint2 picture = uint2(metal::max(metal::ceil(site.extent() / site.pixel), 1.0F));
+    const uint2 picture = uint2(metal::max(metal::ceil(site.extent() / site.pitch), 1.0F));
     const int2 pixel = int2(metal::floor(site.texel()));
-    const auto light = [&](const int2 place) { return site.linear(at.tap(site.pixel * float2(place - pixel))); };
+    const auto light = [&](const int2 place) { return site.linear(at.tap(site.pitch * float2(place - pixel))); };
     const auto lined = [&]() {
         const float2 heading = metal::abs(bearing(stated.angle));
         const auto lines = Lines::over(stated.angle, picture, heading.y > heading.x);
@@ -275,7 +281,7 @@ template <typename Layer, typename Read>
     };
     const bool moves = mask.amount != 0.0F && metal::all(pixel >= 0 && pixel < int2(picture));
     const float2 way = !moves ? float2(0.0F) : record.headings.width > 0U ? walked() : lined();
-    return metal::all(way == 0.0F) ? at.center() : at.tap(stated.share * mask.amount * site.pixel * way);
+    return metal::all(way == 0.0F) ? at.center() : at.tap(stated.share * mask.amount * site.pitch * way);
 }
 
 // --- [RELIEF]

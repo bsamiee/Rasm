@@ -11,6 +11,33 @@ internal import Testing
 
 @testable internal import Effects
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+enum CrowdedDrawing: CaseIterable {
+    case points, colors, spells, lenses, drives
+
+    var limit: Int {
+        switch self {
+        case .points: Int(effect_background_most_points)
+        case .colors: Int(effect_background_most_colors)
+        case .spells: Int(shading_weather_most_spells)
+        case .lenses: Int(effect_loupe_most_lenses)
+        case .drives: 4
+        }
+    }
+
+    func refusals(holding count: Int) -> [RenderingError.Refusal] {
+        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
+        return switch self {
+        case .points: PointGradient(points: Array(repeating: .init(position: .zero, color: .stated(.red)), count: count)).refusals(in: frame)
+        case .colors: Backdrop(effect_background_studio.sweep, colors: Array(repeating: .stated(.red), count: count)).refusals(in: frame)
+        case .spells: Storm(Array(repeating: .shower, count: count)).refusals
+        case .lenses: PixelLoupe(lenses: Array(repeating: .init(center: .fixed(.center), zoom: 4), count: count)).refusals(in: frame)
+        case .drives: PlayedVideo(drives: Array(repeating: .value(0), count: count)).refusals(in: frame)
+        }
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectBudgetTests {
@@ -33,6 +60,15 @@ struct EffectBudgetTests {
         #expect(counts == [64, 256, 256, 256])
         let reads = [1, 16_384].map { side in EffectFrame(size: CGSize(width: side, height: side)).reads() }
         expectNoDifference(reads, [256, 8])
+    }
+
+    @Test(arguments: CrowdedDrawing.allCases) func workPastALimitIsRefusedByNameInPlaceOfCutShort(drawing: CrowdedDrawing) {
+        let limit = drawing.limit
+        expectNoDifference(drawing.refusals(holding: limit).map(\.description), [])
+        let refusals = drawing.refusals(holding: limit + 1)
+        expectNoDifference(refusals.map(\.reason), [.outside(0...Double(limit))])
+        expectNoDifference(refusals.map(\.place), ["\(drawing)"])
+        expectNoDifference(refusals.map(\.value), [Double(limit + 1)])
     }
 
     @Test func anEffectKeepsItsLengthsOnBattery() {

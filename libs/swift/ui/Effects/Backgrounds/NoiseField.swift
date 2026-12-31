@@ -1,9 +1,9 @@
+internal import Color
 public import CoreGraphics
 internal import Darwin
 internal import Encoding
 internal import Imaging
 internal import ImagingLayout
-internal import Interface
 internal import MemberwiseInit
 internal import ParametersLayout
 internal import Rendering
@@ -67,28 +67,30 @@ internal import simd
         let moves = [noise, bend?.noise].lazy.compactMap(\.self).contains(where: \.isMoving)
         return moves || (vortex?.turnsPerSecond ?? 0) != 0 ? .clock : []
     }
-    public var authoredColors: [EffectColor] { colors + glow }
+    private var ramp: [EffectColor] { colors.isEmpty ? [.clear, .stated(.primary)] : colors }
+
+    public var authoredColors: [EffectColor] { ramp + glow }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let palette = colors.isEmpty ? [.zero, EffectColor.stated(.primary).sRGB(in: frame.context)] : colors.map { color in color.sRGB(in: frame.context) }
-        let pixels = SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)) / Float(frame.context.pixelLength)
-        let side = Float(max(frame.points(span) / Double(frame.context.pixelLength), 0x1p-10))
+        let palette = ramp.map { color in color.sRGB(in: frame.context) }
+        let (extent, pitch) = (frame.bounds.size.extent, frame.pixelSize.extent)
+        let side = max(Float(frame.points(span)), 0x1p-10 * pitch.min())
         let (cosine, sine) = (Float(cos(angle.radians)) / side, Float(sin(angle.radians)) / side)
-        let middle = SIMD2(Float(center.x), Float(center.y)) * pixels
-        let placed = packed_float3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
+        let middle = SIMD2(Float(center.x), Float(center.y)) * extent
+        let (across, down) = (SIMD2<Float>(cosine, -sine), SIMD2<Float>(-sine, -cosine))
+        let placed = packed_float3x2(rows: (pitch.x * across, pitch.y * down, -(middle.x * across) - middle.y * down))
         let seeded = shading_random_seed(seed: seed, stream: "noise-texture")
         let sway = bend?.noise.layout(cell: cell, time: frame.context.time, seed: seeded) ?? .init()
         let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
-        let toward = matter.sun.map { sun in (SIMD2(Float(sun.center.x), Float(sun.center.y)) * pixels - middle, Float(max(sun.distance, 0))) }
-        let sun = toward.map { offset, distance in SIMD3<Float>(cosine * offset.x - sine * offset.y, -(sine * offset.x) - cosine * offset.y, distance) } ?? .zero
-        let turns = frame.context.time * (vortex?.turnsPerSecond ?? 0)
+        let toward = matter.sun.map { sun in (SIMD2(Float(sun.center.x), Float(sun.center.y)) * extent - middle, Float(max(sun.distance, 0))) }
+        let sun = toward.map { offset, distance in SIMD3<Float>(offset.x * across + offset.y * down, distance) } ?? .zero
         let paint = imaging_density_transfer(
             colors: .init(), glow: .init(), extinction: .init(matter.extinction ?? SIMD3(repeating: -1)), absorbed: matter.absorption, toward: .init(SIMD3(light, 0)), shadow: matter.shadow,
             lit: matter.lit, risen: matter.risen, level: matter.level, forward: matter.sun?.glow ?? 0, lean: matter.sun?.gathering ?? 0)
         let density = imaging_noise_density(
             noise: noise.layout(cell: cell, time: frame.context.time, seed: seeded), bend: sway, lean: SIMD2(matter.lean, 0), bend_reach: Float(bend?.reach ?? 0),
             vortex_radius: Float(vortex?.radius ?? 0), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
-            vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(clamping: vortex?.arms ?? 1),
+            vortex_turns: Float(frame.context.cycle(vortex?.turnsPerSecond ?? 0)), vortex_arms: UInt32(clamping: vortex?.arms ?? 1),
             envelope: .init(SIMD3(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0, 0)), contrast: Float(contrast),
             threshold_offset: Float(threshold - 0.5), bank: matter.bank, time: Float(frame.context.time))
         let record = imaging_density_picture(paint: paint, cover: Float(opacity), matter: density, frame: placed, sun: .init(sun))
@@ -102,13 +104,13 @@ internal import simd
 extension SurfaceEffect where Self == NoiseField {
     public static var plasma: Self {
         Self(
-            noise: Noise(basis: .magic(depth: 3), distortion: 1, changesPerSecond: 1.4), cell: CGSize(width: 1.0 / 6, height: 1.0 / 6), opacity: 0.65, colors: [.theme(\.selection), .theme(\.accent)],
+            noise: Noise(basis: .magic(depth: 3), distortion: 1, changesPerSecond: 1.4), cell: CGSize(width: 1.0 / 6, height: 1.0 / 6), opacity: 0.65, colors: [.theme(.selected), .theme(.accent)],
             matter: .init(absorption: 0))
     }
 
     public static var plasmaBands: Self {
         Self(
-            noise: Noise(basis: .wave(), distortion: 0.1208, changesPerSecond: 0.064), cell: CGSize(width: 1 / 5.5, height: 1 / 5.5), opacity: 0.75, colors: [.theme(\.canvas), .theme(\.accent)],
+            noise: Noise(basis: .wave(), distortion: 0.1208, changesPerSecond: 0.064), cell: CGSize(width: 1 / 5.5, height: 1 / 5.5), opacity: 0.75, colors: [.theme(.canvas), .theme(.accent)],
             contrast: 3.3, threshold: 0.521, angle: .degrees(45), seed: 15)
     }
 
@@ -116,13 +118,13 @@ extension SurfaceEffect where Self == NoiseField {
         let tint = Color(.sRGBLinear, red: 0.88, green: 0.92, blue: 0.97)
         let noise = Noise(octaves: Octaves(detail: 4, roughness: 0.52, lacunarity: 2.05), distortion: 0.042, drift: CGSize(width: 0.044, height: 0), changesPerSecond: 0.12)
         return Self(
-            noise: noise, cell: CGSize(width: 1.07, height: 0.34), opacity: 1, colors: [.stated(tint.opacity(0)), .stated(tint)], contrast: 1.2, center: UnitPoint(x: 0.5, y: 1),
+            noise: noise, cell: CGSize(width: 1.07, height: 0.34), opacity: 1, colors: [.stated(tint).opacity(0), .stated(tint)], contrast: 1.2, center: UnitPoint(x: 0.5, y: 1),
             bend: .init(noise: Noise(changesPerSecond: 0.12), reach: 0.05), matter: .init(extinction: SIMD3(repeating: 0.68), shadow: 0.32, bank: 0.62))
     }
 
     public static var themeBackdrop: Self {
         Self(
-            noise: Noise(changesPerSecond: 0.35), cell: CGSize(width: 0.43, height: 0.43), opacity: 0.65, colors: [.theme(\.canvas), .mixed(.theme(\.canvas), .theme(\.accent), share: 0.45)],
+            noise: Noise(changesPerSecond: 0.35), cell: CGSize(width: 0.43, height: 0.43), opacity: 0.65, colors: [.theme(.canvas), .mixed(.theme(.canvas), .theme(.accent), share: 0.45)],
             center: UnitPoint(x: 0.5, y: 0.35), envelope: CGSize(width: 0.9, height: 0.9), seed: 1)
     }
 }

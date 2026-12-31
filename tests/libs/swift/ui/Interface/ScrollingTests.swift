@@ -40,7 +40,7 @@ private struct FeedList: View {
 }
 
 private func wheel(_ phase: NSEvent.Phase, at time: Double, delta: CGFloat = -5, coasts: Bool = false) -> WheelSample {
-    WheelSample(delta: delta, isPrecise: true, phase: phase, isMomentum: coasts, timestamp: time)
+    WheelSample(delta: delta, isPrecise: true, phase: phase, isMomentum: coasts, timestamp: .seconds(time))
 }
 
 private func scroll(_ samples: [WheelSample], from start: Int, in held: WheelSequence<Int> = .idle) -> (sequence: WheelSequence<Int>, positions: [Int]) {
@@ -84,7 +84,14 @@ struct ScrollingTests {
         expectNoDifference(rest.positions, [50, 50, 50])
     }
 
-    @Test(arguments: [wheel(.began, at: 1, delta: 0), WheelSample(delta: -5, isPrecise: true, isOnAxis: false, phase: .began, timestamp: 1)]) func aScrollAcrossTheAxisOrWithoutMotionIsLeftToOthers(
+    @Test(arguments: [(40, nil), (0, 1)] as [(Int, Int?)]) func anImpulseLeavesAGestureItsHoldAndEndsItsPositionOnlyByMovingIt(travel: Int, position: Int?) {
+        let began = scroll([wheel(.began, at: 1)], from: 0).sequence
+        let held = began.receiving(wheel([], at: 1.01), position: 1, advance: { $0 + travel }, finalize: \.self)?.sequence ?? began
+        expectNoDifference(held.pendingPosition, position)
+        #expect(held.isDirect)
+    }
+
+    @Test(arguments: [wheel(.began, at: 1, delta: 0), WheelSample(delta: -5, isPrecise: true, isOnAxis: false, phase: .began, timestamp: .seconds(1))]) func aScrollAcrossTheAxisOrWithoutMotionIsLeftToOthers(
         sample: WheelSample
     ) {
         let step = WheelSequence<Int>.idle.receiving(sample, position: 0, advance: { $0 + 1 }, finalize: { $0 * 10 })
@@ -185,21 +192,17 @@ struct ScrollingTests {
 
     // --- [REQUESTS]
 
-    @Test func theNewestRequestToScrollIsAnsweredOnce() {
-        let token = ScrollToken()
-        var seen = token.currentGeneration
-        token.scrollTo(.top)
-        token.scrollTo(.bottom)
-        expectNoDifference((0..<2).map { _ in token.consume(lastObserved: &seen)?.target }, [.bottom, nil])
+    @MainActor @Test func theNewestRequestToScrollIsAnsweredOnce() {
+        let session = EditorSession(document: EditorDocument("one"))
+        [EditorSession.ScrollTarget.top, .bottom].forEach { target in session.scroll(to: target) }
+        expectNoDifference([session.takeScroll()?.target, session.takeScroll()?.target], [.bottom, nil])
     }
 
     @MainActor @Test(arguments: [(CGPoint(x: 0, y: 100), CGPoint(x: 0, y: 100)), (CGPoint(x: -20, y: 600), CGPoint(x: 0, y: 280))]) func aRequestPastTheTextStopsAtItsEnd(
         requested: CGPoint, reached: CGPoint
     ) {
-        let (editor, token) = (editor(), ScrollToken())
-        editor.scrollView.attachToken(token)
-        token.scrollTo(.point(requested))
-        editor.scrollView.attachToken(token)
+        let editor = editor()
+        editor.scrollView.scroll(to: .point(requested), motion: .instant)
         expectNoDifference(editor.scrollView.contentView.bounds.origin, reached)
     }
 

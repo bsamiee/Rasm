@@ -99,6 +99,8 @@ typedef struct SUBJECT(form) vector_end {
     float arrow_lean PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side its tip lies to, seen along the line toward it, -1 over its right corner and 1 over its left");
 } vector_end;
 
+PROPERTY(vector_end, isPointed) static inline bool vector_end_pointed(const vector_end end) { return end.arrow.x > 0.0F && end.arrow.y > 0.0F; }
+
 typedef struct SUBJECT(form) vector_stroke {
     float width MEANING("Broad side of a flat nib. All lengths of the stroke, its stations and dashes use its unit");
     float miter_limit PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Longest miter as a multiple of the width, a bevel beyond it");
@@ -108,7 +110,7 @@ typedef struct SUBJECT(form) vector_stroke {
     float dash_phase MEANING("Length into the pattern at which the path starts");
     float dash_fade MEANING("Length over which the ends of a dash fade on a ribbon. Outlines keep them sharp");
     uint32_t first_dash;
-    uint32_t dash_count MEANING("Lengths drawn and left out in turn, at most vector_dash_limit, 0 for a solid stroke");
+    uint32_t dash_count PARAMETER(parameter_unit_one, 0U, vector_dash_limit, "Lengths drawn and left out in turn, 0 for a solid stroke");
     uint32_t dash_fit MEANING("1 to stretch or shrink the whole pattern a little, so a path begins and ends with its first dash or dot and a closed one holds a whole number of patterns. "
                               "The phase then moves a closed path alone");
     uint32_t first_station;

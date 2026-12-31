@@ -61,6 +61,13 @@ public struct SimulationRow<Row>: Equatable, Sendable {
 
     var entry: (type: UInt32, record: AuthoredRecord) { (type, record) }
 
+    var drivers: EffectDriver {
+        switch place?.outline {
+        case .following(let following)?: record.drivers.union(following.field.drivers)
+        case .box?, .ellipse?, .ring?, nil: record.drivers
+        }
+    }
+
     func setting(_ change: (AuthoredRecord) -> AuthoredRecord) -> Self {
         var row = self
         row.record = change(record)
@@ -135,21 +142,25 @@ extension RecordOverRows {
         let shown = try device.map { device throws(RenderingError) in
             try self.pictures(named: read).enumerated().map { place, picture throws(RenderingError) in
                 let texture = try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
-                return (Pass.Plan.Role(pictures, offset: UInt32(place)), Pass.Plan.Resource?.some(.texture(texture)))
+                return (try Pass.Plan.Role(pictures, offset: place), Pass.Plan.Resource?.some(.texture(texture)))
             }
         }
         return Pass.Plan(
             size: .one, reading: Pass.Plan.Role.numbered(held).merging(shown ?? []) { held, _ in held }, writing: Pass.Plan.Role.numbered(results),
-            making: Set(made.map { role in Pass.Plan.Role(role) }), stream: stream, step: step, library: .bundle(EffectLibrary.bundle)
+            making: Set(made.map { role in Pass.Plan.Role(role) }), stream: stream, step: step, library: EffectLibrary.planLibrary
         ) { request, storage, bytes, refusal in stating { record, _ in unsafe planner(record, request, storage, bytes, refusal) } }
     }
 
-    @safe private func pictures(named read: (UnsafePointer<Record>, UnsafeMutablePointer<field_picture_slot>?, Int) -> Int) -> [FieldPicture] {
-        stating { record, nodes in
+    @safe private func pictures(named read: (UnsafePointer<Record>, UnsafeMutablePointer<field_picture_slot>?, Int) -> Int) throws(RenderingError) -> [FieldPicture] {
+        let (count, written, pictures) = stating { record, nodes in
             let count = unsafe read(record, nil, 0)
             var slots = unsafe [field_picture_slot](repeating: .init(), count: count)
-            _ = slots.withUnsafeMutableBufferPointer { slots in unsafe read(record, slots.baseAddress, count) }
-            return unsafe slots.compactMap { slot in unsafe nodes.picture(in: slot) }
+            let written = slots.withUnsafeMutableBufferPointer { slots in unsafe read(record, slots.baseAddress, count) }
+            return unsafe (count, written, slots.map { slot in unsafe nodes.picture(in: slot) })
+        }
+        try RenderingError.require(written == count, .parameters)
+        return try pictures.enumerated().map { place, picture throws(RenderingError) in
+            try RenderingError.require(picture, or: .refused(.init(.missing, at: "pictures[\(place)]", stating: "A row of this solver names a picture it does not hold")))
         }
     }
 }
@@ -161,9 +172,7 @@ extension PassGraph {
         _ fields: [Field], cells: SIMD2<Int>, over size: SIMD2<Float>, from corner: SIMD2<Float> = .zero, at step: SimulationStep, showing content: FieldPicture?, of textures: EffectTextures,
         in frame: EffectFrame
     ) throws(RenderingError) -> [Field: Field] {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: cells.x, height: cells.y, mipmapped: false)
-        (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
-        let targets = try fields.map { field throws(RenderingError) in FieldTarget(field, into: try texture(descriptor, label: "Effects.Simulation.Laid")) }
+        let targets = try fields.map { field throws(RenderingError) in FieldTarget(field, into: try texture(.plane(.rgba16Float, over: cells), label: "Effects.Simulation.Laid")) }
         try write(targets, over: FieldBox(size), at: step, showing: content, of: textures, in: frame)
         return Dictionary(uniqueKeysWithValues: targets.map { target in (target.field, .laid(target.texture, over: size, from: corner)) })
     }

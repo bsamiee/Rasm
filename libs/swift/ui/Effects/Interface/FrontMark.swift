@@ -50,7 +50,7 @@ internal import simd
     public var authoredColors: [EffectColor] { [fill, crest, tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let share = min(max(Double(progress), 0), 1)
+        let share = Double(progress).unitClamped
         return share > 0 && (share < 1 || fill != .clear) ? marked(share, in: frame) : .unchanged
     }
 
@@ -60,11 +60,17 @@ internal import simd
         let path = course.path(in: frame)
         let width = frame.points(width) / 2
         let margin = path.length > 0 ? effect_front.held(width, at: \.width) / path.length : 0
-        let reached =
+        let measured = Result { () throws(RenderingError) in
             switch (pace, path.arrival) {
             case _ where share >= 1: 2.0
-            case (.area, let arrival?): Capacity(of: edge, in: frame).reached(holding: share, by: arrival)
+            case (.area, let arrival?): try Capacity.passage(over: edge, in: frame, along: path.place, by: arrival).reached(holding: share)
             case (.area, nil), (.distance, _): share * (1 + 2 * margin) - margin
+            }
+        }
+        let (reached, unmeasured): (Double, RenderingError?) =
+            switch measured {
+            case .success(let reached): (reached, nil)
+            case .failure(let error): (0, error)
             }
         var record = effect_front()
         (record.wipe, record.seed, record.progress) = (path.wipe, path.seed, Float(reached))
@@ -75,13 +81,13 @@ internal import simd
         record.opacity = fade > 0 ? Float(simd_smoothstep(0, Double(fade), 1 - share)) : 1
         record.pictured = picture == nil ? 0 : 1
         record.shape = edge.shape
-        let shown = [edge.picture, picture].shared
-        return EffectDraw(record, payload: edge.rows(), picture: shown.picture, refusal: shown.refusal)
+        let shown = [edge.picture, picture?.holding(.data)].shared
+        return EffectDraw(record, payload: edge.rows(), picture: shown.picture, refusal: edge.refusal ?? unmeasured ?? shown.refusal)
     }
 }
 
 extension FrontMark.Course {
-    fileprivate func path(in frame: EffectFrame) -> (wipe: effect_transition_wipe, seed: UInt32, length: Double, arrival: ((SIMD2<Double>) -> Double)?) {
+    fileprivate func path(in frame: EffectFrame) -> (wipe: effect_transition_wipe, seed: UInt32, length: Double, place: SIMD4<Double>, arrival: ((SIMD2<Double>) -> Double)?) {
         let size = frame.bounds.size
         let extent = SIMD2(Double(size.width), Double(size.height))
         var wipe = effect_transition_wipe()
@@ -94,26 +100,19 @@ extension FrontMark.Course {
             let point = position.point(in: size, following: frame.context.interaction)
             let origin = placed(UnitPoint(x: point.x / max(size.width, 1), y: point.y / max(size.height, 1)))
             let length = simd_length(simd_max(abs(origin), abs(extent - origin)))
-            return (wipe, 0, length, { point in simd_length(point - origin) / max(length, .leastNormalMagnitude) })
+            return (wipe, 0, length, SIMD4(origin.x, origin.y, 0, 0), { point in simd_length(point - origin) / max(length, .leastNormalMagnitude) })
         case .line(let angle):
             let origin = placed(.center)
             (wipe.corners, wipe.angle) = (1, Float(angle.radians))
             let direction = SIMD2(cos(Double(wipe.angle)), sin(Double(wipe.angle)))
             let length = simd_dot(extent, abs(direction))
-            return (wipe, 0, length, { point in (simd_dot(point - origin, direction) + length / 2) / max(length, .leastNormalMagnitude) })
+            return (wipe, 0, length, SIMD4(direction.x, direction.y, 1, 0), { point in (simd_dot(point - origin, direction) + length / 2) / max(length, .leastNormalMagnitude) })
         case .turn(let angle, let center):
             let origin = placed(center)
             (wipe.winding, wipe.angle) = (1, Float(angle.radians))
             let start = Double(wipe.angle)
-            return (
-                wipe, 0, 0,
-                { point in
-                    let delta = point - origin
-                    let turn = (atan2(delta.y, delta.x) - start) / (2 * .pi)
-                    return turn - turn.rounded(.down)
-                }
-            )
-        case .wipe(let stated, let seed): return (stated, seed, 0, nil)
+            return (wipe, 0, 0, SIMD4(origin.x, origin.y, 2, start), { point in simd_fract((atan2(point.y - origin.y, point.x - origin.x) - start) / (2 * .pi)) })
+        case .wipe(let stated, let seed): return (stated, seed, 0, .zero, nil)
         }
     }
 }

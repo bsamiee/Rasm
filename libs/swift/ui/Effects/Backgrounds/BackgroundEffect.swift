@@ -16,10 +16,9 @@ private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEff
 
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { (effect as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
 
-    func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
-        let pipelines: Set<EffectLibrary.Pipeline> = [.compute(effect.draw(in: EffectFrame(size: .square(1))).authored.name)]
-        return [
-            .surface(configuration: configuration, cadence: drivers.contains(.clock) ? .display : .demand, pipelines: pipelines) { textures, frame, graph throws(RenderingError) in
+    func passes(in _: EffectFrame) -> [EffectPass] {
+        [
+            .surface(configuration: configuration, cadence: drivers.contains(.clock) ? .display : .demand) { textures, frame, graph throws(RenderingError) in
                 try effect.draw(in: frame).encode(textures, in: frame, into: &graph)
             }
         ]

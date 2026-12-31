@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -8,12 +9,16 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <numbers>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "data/parameters/vectors.h"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hxx"
 #include "graphics/vector/contours.h"
 #include "graphics/vector/paths.h"
 #include "metal/bindings.hxx"
@@ -93,6 +98,33 @@ TEST_CASE("Contours of a cone link into one ring per level whose pieces meet exa
             }));
         });
     });
+}
+
+TEST_CASE("Levels reach up to one period past the first and find their mirrors, however large they are", "[vector]") {
+    constexpr auto solved = graphics::scheduling::role_mask(vector_contours_role_slopes);
+    const auto [levels, period, held, refused, row] = GENERATE(table<std::vector<float>, float, std::uint64_t, std::string_view, std::uint32_t>(
+        {{{0x1p24F, 0x1p24F + 4.0F}, 5.0F, 0U, "", 0U},
+            {{0x1p24F, 0x1p24F + 4.0F}, 4.0F, 0U, "levels", 2U},
+            {{1.0F, 0x1p60F}, 0x1p60F, 0U, "", 0U},
+            {{-0x1p60F, -1.0F}, 0x1p60F, 0U, "", 0U},
+            {{0.0F, 0x1p60F}, 0x1p60F, 0U, "levels", 2U},
+            {{0.0F}, 1.0F, solved, "", 0U},
+            {{std::numeric_limits<float>::max()}, 1.0F, solved, "levels", 1U}}));
+    CAPTURE(levels, period);
+    const vector_contours stated{
+        .frame = test::vector::unmoved,
+        .channels = {1, 0, 0, 0},
+        .levels = levels.data(),
+        .level_count = static_cast<std::uint32_t>(levels.size()),
+        .period = period,
+        .curve_capacity = 1U,
+        .path_capacity = 1U
+    };
+    const scheduling_request request{.width = side, .height = side, .held = held};
+    scheduling_refusal refusal{};
+    CHECK((vector_contours_plan(&stated, &request, nullptr, 0UZ, &refusal) > 0UZ) == refused.empty());
+    CHECK(graphics::scheduling::spelled(refusal.control) == refused);
+    CHECK(refusal.row == row);
 }
 
 TEST_CASE("Rows whose directions point apart stay whole, and end at the border or where a row is lost", "[gpu][vector]") {

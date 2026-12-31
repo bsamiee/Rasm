@@ -20,10 +20,14 @@
         "vitest": "catalog:"
     },
     "nx": {
+        "implicitDependencies": [
+            "Rasm-Package"
+        ],
         "targets": {
             "test": {
                 "inputs": [
                     "...",
+                    "^default",
                     "xcode"
                 ]
             }

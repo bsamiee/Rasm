@@ -1,6 +1,6 @@
 internal import Foundation
 internal import IOSurface
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency package import Metal
 public import Rendering
 internal import SchedulingLayout
 
@@ -9,31 +9,6 @@ internal import SchedulingLayout
 public protocol ImageKernel: ShaderRecord {}
 
 extension ImageKernel { public static var library: Pass.Library { .imaging } }
-
-public struct ImageColorTable: Sendable {
-    public let count: Int
-    public let texture: any MTLTexture
-
-    public init(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) {
-        let width = rowWidth ?? min(samples.count, device.maximumTexture2DExtent)
-        try RenderingError.require(width > 0 && width <= samples.count, .parameters)
-        let (rows, remainder) = samples.count.quotientAndRemainder(dividingBy: width)
-        let target = try device.texture(width: width, height: rows + (remainder == 0 ? 0 : 1), storage: .shared, usage: .shaderRead)
-        let bytesPerRow = width * MemoryLayout<SIMD4<Float>>.stride
-        func write(_ pixels: Span<SIMD4<Float>>, at row: Int) {
-            let region = MTLRegionMake2D(0, row, width, pixels.count / width)
-            pixels.withUnsafeBytes { bytes in unsafe target.replace(region: region, mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: bytesPerRow) }
-        }
-        write(samples.span.extracting(first: rows * width), at: 0)
-        switch remainder {
-        case 0: ()
-        default:
-            let tail = samples.suffix(remainder) + repeatElement(SIMD4<Float>.zero, count: width - remainder)
-            write(tail.span, at: rows)
-        }
-        (count, texture) = (samples.count, target)
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,10 +20,23 @@ extension Pass.Plan {
     @safe init<Record: BitwiseCopyable & Sendable, Role: RawRepresentable<UInt32> & Hashable>(
         _ planner: @escaping @Sendable (UnsafePointer<Record>, UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int, _ record: Record,
         size: SIMD2<Int>? = nil, sampling: [Role: (any MTLTexture)?], writing: [Role: (any MTLTexture)?], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil
-    ) { self.init(planner, record, size: size, reading: sampling.resources, writing: writing.resources, making: making, stream: stream, step: step, library: .imaging) }
+    ) { unsafe self.init(planner, size: size, sampling: sampling, writing: writing, making: making, stream: stream, step: step) { _ in record } }
+
+    @unsafe init<Record, Role: RawRepresentable<UInt32> & Hashable>(
+        _ planner: @escaping @Sendable (UnsafePointer<Record>, UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int,
+        size: SIMD2<Int>? = nil, sampling: [Role: (any MTLTexture)?] = [:], writing: [Role: (any MTLTexture)?], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil,
+        reaching: [any MTLResource] = [], record: @escaping @Sendable (RecordArena) -> Record
+    ) {
+        unsafe self.init(
+            planner, size: size, reading: sampling.resources, writing: writing.resources, making: making, stream: stream, step: step, library: .imaging, reaching: reaching, record: record)
+    }
 }
 
 extension Dictionary where Value == (any MTLTexture)? { var resources: [Key: Pass.Plan.Resource] { compactMapValues { texture in texture.map { .texture($0) } } } }
+
+extension Dictionary where Value == any MTLTexture { var resources: [Key: Pass.Plan.Resource] { mapValues { texture in .texture(texture) } } }
+
+@unsafe func listed<Row>(_ first: UnsafePointer<Row>?, _ count: UInt32) -> [Row] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : Int(count))) }
 
 extension RawRepresentable<UInt32> where Self: Hashable {
     func binding<Value>(_ values: some Sequence<Value>) -> [Self: Value] {
@@ -56,8 +44,9 @@ extension RawRepresentable<UInt32> where Self: Hashable {
     }
 
     func numbering<Value>(_ values: [Value], limit: Int = .max) throws(RenderingError) -> [Self: Value] {
+        try RenderingError.require(values.count <= limit, .capacity(values.count, limit: limit))
         let bound = binding(values)
-        try RenderingError.require(values.count <= limit && bound.count == values.count, .capacity(values.count, limit: min(limit, bound.count)))
+        try RenderingError.require(bound.count == values.count, .capacity(values.count, limit: bound.count))
         return bound
     }
 
@@ -65,6 +54,8 @@ extension RawRepresentable<UInt32> where Self: Hashable {
         try own.compactMapValues(\.self).merging(numbering(pictures, limit: limit)) { own, _ in own }.mapValues { texture in .texture(texture) }
     }
 }
+
+extension RecordArena { @unsafe func chain(_ fields: Data) -> UnsafeRawPointer? { unsafe fields.isEmpty ? nil : UnsafeRawPointer(copy(fields)) } }
 
 extension MTLDevice {
     func texture(
