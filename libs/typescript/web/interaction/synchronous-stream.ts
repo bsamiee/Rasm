@@ -1,17 +1,17 @@
-import { Channel, Effect, Queue, Scope, Stream } from 'effect';
+import { Effect, Queue, type Scope, Stream } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const SynchronousStream = {
-    listen: Effect.fnUntraced(function* <Value>(begin: (emit: (value: Value) => void) => Effect.Effect<unknown, never, Scope.Scope>) {
-        const queue = yield* Queue.unbounded<Value>();
+    listen: Effect.fnUntraced(function* <Value, E = never, R = never>(begin: (emit: (value: Value) => void) => Effect.Effect<unknown, E, R | Scope.Scope>) {
+        const queue = yield* Effect.acquireRelease(Queue.unbounded<Value>(), Queue.shutdown);
         yield* begin((value) => {
             Queue.offerUnsafe(queue, value);
             Queue.flushUnsafe(queue);
         });
         return Stream.fromQueue(queue);
     }),
-    unwrap: <Value, E, R, R2>(stream: Effect.Effect<Stream.Stream<Value, E, R>, never, R2>): Stream.Stream<Value, E, R | Exclude<R2, Scope.Scope>> => Stream.fromChannel(Channel.fromTransform((_upstream, scope) => stream.pipe(Effect.flatMap(Stream.toPull), Scope.provide(scope)))),
+    unwrap: <Value, E, R, E2, R2>(stream: Effect.Effect<Stream.Stream<Value, E, R>, E2, R2>) => Effect.flatMap(stream, Stream.toPull).pipe(Stream.fromPull, Stream.scoped),
     merge: <Value, E = never, R = never>(streams: Iterable<Stream.Stream<Value, E, R>>) =>
         Stream.callback<Value, E, R>((queue) => Effect.forEach(streams, (stream) => Stream.runForEachArray(stream, (values) => Effect.andThen(Queue.offerAll(queue, values), Queue.flush(queue))), { concurrency: 'unbounded', discard: true }).pipe(Effect.andThen(Queue.end(queue)))),
 };

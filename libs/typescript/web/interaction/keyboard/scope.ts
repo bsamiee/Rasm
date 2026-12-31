@@ -1,5 +1,5 @@
-import { getHotkeyManager } from '@tanstack/hotkeys';
-import { MutableRef, Schema, type Stream, UndefinedOr } from 'effect';
+import { activateHotkeysProviderScope, getHotkeysProviderScopeKey } from '@tanstack/hotkeys/adapter';
+import { MutableRef, Schema, type Stream } from 'effect';
 import { Mount } from 'effect/ui';
 import { track } from '#/track';
 
@@ -20,22 +20,23 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
         const regions = event.composedPath().filter((each) => each instanceof Element && each.hasAttribute(attribute));
         return { state: regions.length === 0 ? used : regions.includes(node) };
     };
-    const activation = MutableRef.make<{ readonly args: typeof Args.Type; readonly release: () => void } | undefined>(undefined);
-    const hold = (nextArgs: typeof Args.Type | undefined) => {
-        const last = MutableRef.get(activation);
-        (last?.args === nextArgs ? undefined : last)?.release();
-        MutableRef.set(activation, last?.args === nextArgs ? last : UndefinedOr.map(nextArgs, (now) => ({ args: now, release: getHotkeyManager().activateScope(now.scope, { parent: scopeOf(node.parentElement), exclusive: now.exclusive ?? false }) })));
-    };
+    const activation = MutableRef.make<{ readonly key: string; readonly release: () => void } | null>(null);
+    const hold = (key: string | null) =>
+        MutableRef.update(activation, (current) => {
+            (current?.key === key ? null : current)?.release();
+            const held = current?.key === key ? current : null;
+            return key === null ? null : (held ?? { key, release: activateHotkeysProviderScope(key) });
+        });
     return track<typeof Args.Type, boolean, never>(
         {
             initial: false,
             listeners: [[node.ownerDocument, { pointerdown: (_, event) => locate(false, event), focusin: locate }, { capture: true }]],
             draw: (used, _, now) => {
                 node.setAttribute(attribute, now.scope);
-                hold((now.active ?? used) ? now : undefined);
+                hold(getHotkeysProviderScopeKey({ scope: now.scope, active: now.active ?? used, exclusive: now.exclusive, parent: scopeOf(node.parentElement) }));
             },
             clear: () => {
-                hold(undefined);
+                hold(null);
                 node.removeAttribute(attribute);
             },
         },

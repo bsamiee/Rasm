@@ -20,8 +20,8 @@ const WITHIN_WORD = /^[\p{L}\p{Nd}]{2}$/v;
 
 type Range = readonly [start: number, end: number];
 type Alignment = { readonly range: Range; readonly score: number; readonly previous: Alignment } | undefined;
-type Occurrences = readonly (readonly Range[])[];
-type FieldMatch = { readonly ranges: readonly Range[]; readonly bonus?: number };
+type FieldMatch = { readonly ranges: readonly Range[]; readonly fragments?: readonly Range[]; readonly score?: number };
+type Occurrences = readonly FieldMatch[];
 type MatchMethod = (needle: string, rows: readonly Pick<Row<unknown>, 'texts'>[]) => { readonly isCandidate: (row: Pick<Row<unknown>, 'lower'>) => boolean; readonly locate: (text: FieldText) => FieldMatch };
 
 interface FieldText {
@@ -47,8 +47,15 @@ const byLetters =
     (enabled: (field: FieldText['field']) => boolean, locate: (text: FieldText, letters: Array.NonEmptyReadonlyArray<string>) => FieldMatch): MatchMethod =>
     (needle) => {
         const letters = /^[\p{L}\p{Nd}]{2,}$/v.test(needle) ? [...needle] : [];
-        const isCandidate = ({ lower }: Pick<FieldText, 'lower'>) => letters.length > 0 && letters.reduce((from, letter) => afterNext(lower, letter, from), 0) !== UNFOUND;
-        return { isCandidate, locate: (text) => (enabled(text.field) && Array.isReadonlyArrayNonEmpty(letters) && isCandidate(text) ? locate(text, letters) : { ranges: [] }) };
+        return {
+            isCandidate: ({ lower }) => letters.length > 0 && needle.length <= lower.length,
+            locate: (text): FieldMatch => {
+                const fits = enabled(text.field) && needle.length <= text.lower.length && letters.reduce((from, letter) => (from === UNFOUND ? from : afterNext(text.lower, letter, from)), 0) !== UNFOUND;
+                const found = fits && Array.isReadonlyArrayNonEmpty(letters) ? locate(text, letters) : { ranges: [] };
+                const { ranges } = found;
+                return Array.isReadonlyArrayNonEmpty(ranges) ? { ...found, ranges: [[ranges[0][0], Array.lastNonEmpty(ranges)[1]]], fragments: ranges } : found;
+            },
+        };
     };
 
 class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readonly sensitivity?: Intl.CollatorOptions['sensitivity']; readonly scores?: { readonly [K in keyof typeof SCORES]?: number }; readonly typos?: { readonly [K in keyof typeof TYPOS]?: number } }> {
@@ -152,7 +159,7 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
                     ranges: (field: Field, position = 0) => {
                         const index = texts.findIndex((candidate) => candidate.field.name === field && candidate.position === position);
                         const text = texts[index];
-                        return text === undefined ? [] : this.#toSource(text, [...(matches[index] ?? []).flat(), ...constraints.flatMap(({ key, isExcluded, needle }) => (key === field && !isExcluded ? rangesOf(text.lower, needle) : []))]);
+                        return text === undefined ? [] : this.#toSource(text, [...(matches[index] ?? []).flatMap(({ fragments, ranges }) => fragments ?? ranges), ...constraints.flatMap(({ key, isExcluded, needle }) => (key === field && !isExcluded ? rangesOf(text.lower, needle) : []))]);
                     },
                 }));
         };
@@ -175,25 +182,39 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
             const [scored, remaining] = Array.partition(unmatched, (row) => {
                 const matches = isCandidate(row) ? row.texts.map(locate) : [];
                 const score = best(matches, (found, index) => this.#rate(Array.getUnsafe(row.texts, index), found));
-                return score === MISSED ? Result.fail(row) : Result.succeed({ ...row, score: row.score + score, tier: row.tier + tier, matches: matches.map(({ ranges }, index) => [...(row.matches[index] ?? []), ranges]) });
+                return score === MISSED ? Result.fail(row) : Result.succeed({ ...row, score: row.score + score, tier: row.tier + tier, matches: matches.map((found, index) => [...(row.matches[index] ?? []), found]) });
             });
             return [remaining, scored];
         });
         return matched.flat();
     }
 
-    #rate({ field: { bound, weight }, foldedText }: FieldText, { ranges, bonus = 0 }: FieldMatch): number {
-        const { exact, left, match, prefix, right, word } = this.#scores;
-        return best(ranges, ([start, end]) => {
-            const leadingBreak = breakAt(foldedText, start);
-            const trailingBreak = breakAt(foldedText, end);
-            return leadingBreak < bound[0] || trailingBreak < bound[1] ? MISSED : weight * (match + bonus + (leadingBreak * left) / 2 + (trailingBreak * right) / 2 + (leadingBreak * trailingBreak > 0 ? word : 0) + (start === 0 ? prefix : 0) + (end - start === foldedText.length ? exact : 0));
-        });
+    #start(start: number, boundary: number): number {
+        const { left, match, prefix } = this.#scores;
+        return match + (boundary * left) / 2 + (start === 0 ? prefix : 0);
     }
 
-    #rateTogether(weight: number, rangesByLocator: Occurrences): number {
+    #end(boundary: number, startsWord: boolean): number {
+        const { right, word } = this.#scores;
+        return (boundary * right) / 2 + (startsWord && boundary > 0 ? word : 0);
+    }
+
+    #rate({ field: { bound, weight }, foldedText }: FieldText, { ranges, fragments, score }: FieldMatch): number {
+        return (
+            score ??
+            best(ranges, ([start, end]) => {
+                const before = breakAt(foldedText, start);
+                const after = breakAt(foldedText, end);
+                const exact = fragments === undefined && end - start === foldedText.length ? this.#scores.exact : 0;
+                return before < bound[0] || after < bound[1] ? MISSED : weight * (this.#start(start, before) + this.#end(after, before > 0) + exact);
+            })
+        );
+    }
+
+    #rateTogether(weight: number, matches: Occurrences): number {
         const { gap, near, ordered, together } = this.#scores;
-        const sequence = inOrder(rangesByLocator) ? ordered : 0;
+        const sequence = inOrder(matches) ? ordered : 0;
+        const rangesByLocator = matches.map(Struct.get('ranges'));
         return rangesByLocator.every(Array.isReadonlyArrayNonEmpty)
             ? best(rangesByLocator[0] ?? [], ([anchor]) => {
                   const nearestRanges = rangesByLocator.map((ranges) => ranges.reduce((nearest, range) => (Math.abs(range[0] - anchor) < Math.abs(nearest[0] - anchor) ? range : nearest)));
@@ -231,23 +252,31 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         return { ranges: Array.zipWith(Option.getOrElse(run, Array.empty<number>), letters, (start, letter): Range => [start, start + letter.length]) };
     });
 
-    readonly #shortened = byLetters(Struct.get('omissions'), ({ foldedText, lower }, [first, ...rest]) => {
+    readonly #shortened = byLetters(Struct.get('omissions'), ({ field, foldedText, lower }, [first, ...rest]) => {
         const { gap, together, word } = this.#scores;
-        const better = (left: Alignment, right: Alignment) => ((left?.score ?? MISSED) >= (right?.score ?? MISSED) ? left : right);
+        const scoreAt = (path: Alignment, start?: number) => (path === undefined ? MISSED : path.score + (start === undefined ? 0 : (start - path.range[1]) * gap));
+        const better = (left: Alignment, right: Alignment, start?: number) => (scoreAt(left, start) >= scoreAt(right, start) ? left : right);
         const offsets = Array.scan(rest, first.length, (offset, letter) => offset + letter.length);
         const omissions = lower.length - Array.lastNonEmpty(offsets);
-        const opening = Array.makeBy(omissions + 1, (start): Alignment => (lower.startsWith(first, start) && breakAt(foldedText, start) > 0 ? { range: [start, start + first.length], score: 0, previous: undefined } : undefined));
-        const closing = Array.zip(rest, offsets).reduce((previous, [letter, offset]) => {
-            const reached = Array.scan(previous, undefined, better);
-            return Array.makeBy(previous.length, (skipped) => {
+        const opening = Array.makeBy(omissions + 1, (start): Alignment => {
+            const before = lower.startsWith(first, start) ? breakAt(foldedText, start) : 0;
+            return before > 0 ? { range: [start, start + first.length], score: this.#start(start, before), previous: undefined } : undefined;
+        });
+        const closing = Array.zip(rest, offsets).reduce<readonly Alignment[]>((previous, [letter, offset]) => {
+            const [, next] = Array.mapAccum(previous, undefined, (reached: Alignment, adjacent, skipped): readonly [Alignment, Alignment] => {
                 const start = offset + skipped;
-                const extend = (path: Alignment, bonus: number): Alignment => path && { range: [start, start + letter.length], score: path.score + bonus, previous: path };
-                return lower.startsWith(letter, start) ? better(extend(reached[skipped], breakAt(foldedText, start) > 0 ? word : gap), extend(previous[skipped], together)) : undefined;
+                const extend = (path: Alignment, bonus: number): Alignment => path && { range: [start, start + letter.length], score: scoreAt(path, start) + bonus, previous: path };
+                const nextLetter = lower.startsWith(letter, start) ? better(extend(reached, breakAt(foldedText, start) > 0 ? word : 0), extend(adjacent, together)) : undefined;
+                return [better(reached, adjacent, start), nextLetter];
             });
+            return next;
         }, opening);
-        const bestPath = closing.reduce(better);
+        const bestPath = closing.reduce<Alignment>((best, path) => {
+            const after = path === undefined ? 0 : breakAt(foldedText, path.range[1]);
+            return path === undefined || after < field.bound[1] ? best : better(best, { ...path, score: field.weight * (path.score + this.#end(after, true)) });
+        }, undefined);
         const ranges = Array.unfold(bestPath, (path) => (path === undefined ? Option.none() : Option.some([path.range, path.previous] as const)));
-        return { ranges: mergeRanges(ranges), bonus: bestPath?.score ?? 0 };
+        return { ranges: ranges.toReversed(), score: bestPath?.score ?? MISSED };
     });
 
     readonly #initials = Function.memoize((text: FieldText) => {
@@ -311,7 +340,7 @@ const breakAt = (text: string, offset: number) => {
     return WITHIN_WORD.test(pair) ? Number.Number(SHAPE_CHANGE.test(pair)) : 2;
 };
 
-const inOrder = (matches: Occurrences) => matches.reduce((offset, ranges) => ranges.find(([start]) => start >= offset)?.[1] ?? UNFOUND, 0) !== UNFOUND;
+const inOrder = (matches: Occurrences) => matches.reduce((offset, { ranges }) => ranges.find(([start]) => start >= offset)?.[1] ?? UNFOUND, 0) !== UNFOUND;
 
 const afterNext = (text: string, letter: string, from: number) => {
     const index = text.indexOf(letter, from);

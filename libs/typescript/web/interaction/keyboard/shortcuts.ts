@@ -1,8 +1,27 @@
-import { type AppHotkey, areHotkeysEqual, getHotkeyManager, getKeyStateTracker, type HotkeyChord, isHotkeySequence, isModifierKey, type KeyStateTrackerState, parseHotkey, type ResolvableModifier, resolveAppHotkey, resolveHotkeys, resolveModifier } from '@tanstack/hotkeys';
+import {
+    type AppHotkeyBinding,
+    type AppHotkeyInput,
+    areHotkeysEqual,
+    defineAppHotkeys,
+    detectPlatform,
+    getHotkeyManager,
+    getKeyStateTracker,
+    HOTKEY_PLATFORMS,
+    type HotkeyCallbackContext,
+    isHotkeySequence,
+    isModifierKey,
+    type KeyStateTrackerState,
+    normalizeKeyName,
+    type ResolvableModifier,
+    resolveAppHotkey,
+    resolveHotkeys,
+    resolveModifier,
+} from '@tanstack/hotkeys';
 import { createHotkeyBindings, prepareHotkeyDefinitions, subscribePublishedAppHotkeys } from '@tanstack/hotkeys/adapter';
-import { Array, Effect, Formatter, HashSet, MutableRef, Record, Result, type Scope, Stream } from 'effect';
+import { Effect, Formatter, HashSet, MutableRef, Predicate, Record, Result, Schema, type Scope, Stream, Struct } from 'effect';
 import { Subscription } from 'effect/ui';
 import { isForeground } from '#/focus/is-foreground';
+import { ShortcutRecording } from '#/keyboard/recording';
 import { SynchronousStream } from '#/synchronous-stream';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,9 +30,13 @@ const editingShortcuts = ['Mod+A', 'Mod+C', 'Mod+X', 'Mod+V', 'Mod+Z', 'Mod+Shif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Keys = Record.ReadonlyRecord<string, Pick<AppHotkey, 'hotkey' | 'meta' | 'scope' | 'options'>>;
+type Keys = Record.ReadonlyRecord<string, AppHotkeyInput>;
 
-type HeldKeys = Record.ReadonlyRecord<string, { readonly hotkey: HotkeyChord | ResolvableModifier; readonly scope?: string }>;
+const Platforms = Schema.Struct({ default: Schema.NullOr(ShortcutRecording.Value), ...Struct.Record(HOTKEY_PLATFORMS, Schema.optionalKey(Schema.NullOr(ShortcutRecording.Value))) });
+
+const Binding = Schema.Union([ShortcutRecording.Value, Schema.Struct({ ...Platforms.fields, alternates: Schema.optionalKey(Schema.Array(Schema.Union([ShortcutRecording.Value, Platforms]))) })]);
+
+type HeldKeys = Record.ReadonlyRecord<string, { readonly hotkey: AppHotkeyBinding | ResolvableModifier; readonly scope?: string }>;
 
 interface Options {
     readonly target?: Document | HTMLElement;
@@ -24,31 +47,43 @@ interface Options {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const editsText = (hotkey: AppHotkey['hotkey']): boolean => resolveHotkeys(hotkey ?? []).some((resolved) => editingShortcuts.some((edit) => areHotkeysEqual(resolved, edit)));
+const overlaps = (left: AppHotkeyBinding, right: AppHotkeyBinding, platform = detectPlatform()): boolean => {
+    const alternatives = resolveHotkeys(right, platform);
+    return resolveHotkeys(left, platform).some((hotkey) => alternatives.some((other) => areHotkeysEqual(hotkey, other, platform)));
+};
 
-const bindKeys = (initialKeys: Keys, options: Options, run: (id: string, event: KeyboardEvent) => void): { readonly update: (keys: Keys) => void; readonly close: () => void } => {
-    const { appHotkeys, scopes } = getHotkeyManager();
-    const { target, whileModal = false, accepts = () => whileModal || target instanceof HTMLElement || scopes.state.exclusive !== null || isForeground(document.body) } = options;
-    const latestKeys = MutableRef.make(initialKeys);
+const editsText = (hotkey: AppHotkeyBinding): boolean => resolveHotkeys(hotkey).some((resolved) => editingShortcuts.some((edit) => areHotkeysEqual(resolved, edit)));
+
+const accepts = (options: Options, id: string) => options.accepts?.(id) ?? (options.whileModal === true || options.target instanceof HTMLElement || getHotkeyManager().scopes.state.exclusive !== null || isForeground(document.body));
+
+const bindKeys = (initialKeys: Keys, options: Options, run: (id: string, event: KeyboardEvent, context: HotkeyCallbackContext) => void): { readonly update: (keys: Keys) => void; readonly close: () => void } => {
+    const { appHotkeys } = getHotkeyManager();
+    const { target } = options;
+    const latestKeys = MutableRef.make(defineAppHotkeys<Keys>(initialKeys));
     const acceptedIds = MutableRef.make(HashSet.empty<string>());
     const accept = (id: string) => {
-        const isAccepted = accepts(id);
+        const isAccepted = accepts(options, id);
         MutableRef.update(acceptedIds, isAccepted ? HashSet.add(id) : HashSet.remove(id));
         return isAccepted;
     };
     const { update, destroy } = createHotkeyBindings();
     const sync = () => {
         update(
-            Record.toEntries(MutableRef.get(latestKeys)).flatMap(([id, key]) => {
-                const app = resolveAppHotkey({ '~appHotkey': true, id, defaultHotkey: key.hotkey, ...key }, appHotkeys.state);
+            Record.values(MutableRef.get(latestKeys)).flatMap((key) => {
+                const app = resolveAppHotkey(key, appHotkeys.state);
+                const { id } = app;
                 const { requireReset = true, preventDefault = true, stopPropagation = true, eventType } = app.options ?? {};
-                const isChord = eventType !== 'keyup' && !resolveHotkeys(app.hotkey ?? []).some(isHotkeySequence);
-                const callback = (event: KeyboardEvent) => {
+                const isChord = eventType !== 'keyup' && !resolveHotkeys(app.hotkey).some(isHotkeySequence);
+                const fire = (event: KeyboardEvent, context: HotkeyCallbackContext) => {
+                    options.act?.(id);
+                    run(id, event, context);
+                };
+                const callback = (event: KeyboardEvent, context: HotkeyCallbackContext) => {
                     const isTaken = event.repeat ? HashSet.has(MutableRef.get(acceptedIds), id) : accept(id);
                     const cancels = isTaken ? preventDefault !== false : preventDefault === 'always';
                     (cancels ? event : undefined)?.preventDefault();
                     (isTaken && stopPropagation ? event : undefined)?.stopPropagation();
-                    (isTaken && !(requireReset && event.repeat) ? run : undefined)?.(id, event);
+                    (isTaken && !(requireReset && event.repeat) ? fire : undefined)?.(event, context);
                 };
                 const manual = isChord ? { requireReset: false, preventDefault: false, stopPropagation: false } : {};
                 return prepareHotkeyDefinitions<Document | HTMLElement>([{ hotkey: app, callback, options: manual }], { defaults: { ignoreInputs: editsText(app.hotkey) || 'auto', ...(target !== undefined && { target }) } });
@@ -59,7 +94,7 @@ const bindKeys = (initialKeys: Keys, options: Options, run: (id: string, event: 
     sync();
     return {
         update: (keys) => {
-            MutableRef.set(latestKeys, keys);
+            MutableRef.set(latestKeys, defineAppHotkeys<Keys>(keys));
             sync();
         },
         close: () => {
@@ -69,29 +104,39 @@ const bindKeys = (initialKeys: Keys, options: Options, run: (id: string, event: 
     };
 };
 
-const isModifier = (hotkey: HotkeyChord | ResolvableModifier): hotkey is ResolvableModifier => isModifierKey(hotkey);
-
-const holds = ({ heldKeys, heldCodes }: KeyStateTrackerState, chord: HotkeyChord) => {
-    const { modifiers, key, code } = parseHotkey(chord);
-    return modifiers.every((name) => heldKeys.includes(name)) && (code === undefined ? heldKeys.includes(key) : Record.values(heldCodes).includes(code));
-};
+const isModifier = (hotkey: AppHotkeyBinding | ResolvableModifier): hotkey is ResolvableModifier => Predicate.isString(hotkey) && isModifierKey(hotkey);
 
 const bindHeldKeys = (rows: HeldKeys, options: Options, emit: (change: { readonly id: string; readonly isHeld: boolean }) => void): (() => void) => {
     const { store } = getKeyStateTracker();
-    const down = MutableRef.make<readonly string[]>([]);
-    const change = (next: readonly string[]) => {
+    const previous = MutableRef.make(store.state);
+    const down = MutableRef.make<Record.ReadonlyRecord<string, Predicate.Predicate<KeyStateTrackerState>>>({});
+    const change = (next: typeof down.current) => {
         const last = MutableRef.getAndSet(down, next);
-        [...Array.difference(last, next).map((id) => ({ id, isHeld: false })), ...Array.difference(next, last).map((id) => ({ id, isHeld: true }))].forEach(emit);
+        const released = Record.keys(last).filter((id) => !Record.has(next, id));
+        const pressed = Record.keys(next).filter((id) => !Record.has(last, id));
+        released.forEach((id) => emit({ id, isHeld: false }));
+        pressed.forEach((id) => emit({ id, isHeld: true }));
     };
     const [chords, alone] = Record.partition(rows, ({ hotkey, ...row }) => (isModifier(hotkey) ? Result.fail({ ...row, name: resolveModifier(hotkey) }) : Result.succeed({ ...row, hotkey })));
-    const { close } = bindKeys(chords, options, (id) => change([...MutableRef.get(down), id]));
-    const subscription = store.subscribe(() => {
-        const { state } = store;
-        const { heldKeys } = state;
-        const wasHeld = (id: string) => MutableRef.get(down).includes(id);
-        const heldChords = Record.filter(chords, ({ hotkey }, id) => wasHeld(id) && holds(state, hotkey));
-        const heldModifiers = Record.filter(alone, ({ name, scope }, id) => heldKeys.includes(name) && (wasHeld(id) || (heldKeys.length === 1 && getHotkeyManager().isScopeActive(scope))));
-        change([...Record.keys(heldChords), ...Record.keys(heldModifiers)]);
+    const { close } = bindKeys(chords, options, (id, { code, key }, context) => {
+        const modifiers = (context.kind === 'chord' ? context.parsedChord : context.parsedSequence.at(-1))?.modifiers ?? [];
+        const held = ({ heldKeys, heldCodes }: KeyStateTrackerState) => modifiers.every((name) => heldKeys.includes(name)) && (code === '' ? heldKeys.includes(normalizeKeyName(key)) : Record.values(heldCodes).includes(code));
+        change({ ...MutableRef.get(down), [id]: held });
+    });
+    const subscription = store.subscribe((state) => {
+        const last = MutableRef.getAndSet(previous, state);
+        const held = Record.filter(MutableRef.get(down), (isHeld) => isHeld(state));
+        const pressed = Record.filter(alone, ({ name, scope }, id) => state.heldKeys.length === 1 && state.heldKeys.includes(name) && !last.heldKeys.includes(name) && getHotkeyManager().isScopeActive(scope) && accepts(options, id));
+        Record.keys(pressed).forEach((id) => options.act?.(id));
+        change({
+            ...held,
+            ...Record.map(
+                pressed,
+                ({ name }) =>
+                    (next: KeyStateTrackerState) =>
+                        next.heldKeys.includes(name),
+            ),
+        });
     });
     return () => {
         subscription.unsubscribe();
@@ -102,20 +147,24 @@ const bindHeldKeys = (rows: HeldKeys, options: Options, emit: (change: { readonl
 const listen = <const Rows extends Keys>(keys: Rows, options: Options = {}, changes: Stream.Stream<Keys> = Stream.empty): Effect.Effect<Stream.Stream<{ readonly id: keyof Rows & string; readonly repeat: boolean }>, never, Scope.Scope> =>
     SynchronousStream.listen<{ readonly id: string; readonly repeat: boolean }>((emit) =>
         Effect.acquireRelease(
-            Effect.sync(() =>
-                bindKeys(keys, options, (id, { repeat }) => {
-                    options.act?.(id);
-                    emit({ id, repeat });
-                }),
-            ),
+            Effect.sync(() => bindKeys(keys, options, (id, { repeat }) => emit({ id, repeat }))),
             ({ close }) => Effect.sync(close),
-        ).pipe(Effect.flatMap(({ update }) => Effect.forkScoped(Stream.runForEach(changes, (nextKeys) => Effect.sync(() => update(nextKeys)))))),
+        ).pipe(
+            Effect.flatMap(({ update }) =>
+                Effect.forkScoped(
+                    Stream.runForEach(changes, (nextKeys) => Effect.sync(() => update(nextKeys))),
+                    { startImmediately: true },
+                ),
+            ),
+        ),
     );
 
 const subscribe = <Rows extends Record.ReadonlyRecord<string, object>, Change, Message>(name: string, rows: Rows, toMessage: (change: Change) => Message, options: Options, bind: (emit: (change: Change) => void) => () => void): Subscription.Subscription<Message> =>
     Subscription.direct<(change: Change) => Message, Message>(name, [Formatter.formatJson(rows), options.whileModal ?? false], toMessage, (_context, { emit, enter }) => bind((change) => enter((toLatestMessage) => emit(toLatestMessage(change)))));
 
 const Shortcuts = Object.assign(<const Rows extends Keys, Message>(keys: Rows, toMessage: (id: keyof Rows & string) => Message, options: Options = {}): Subscription.Subscription<Message> => subscribe<Rows, string, Message>('Shortcuts', keys, toMessage, options, (emit) => bindKeys(keys, options, emit).close), {
+    Binding,
+    overlaps,
     editsText,
     listen,
     stream: <const Rows extends Keys>(keys: Rows, options?: Options, changes?: Stream.Stream<Keys>) => SynchronousStream.unwrap(listen(keys, options, changes)),

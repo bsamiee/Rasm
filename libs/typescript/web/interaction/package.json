@@ -28,6 +28,8 @@
         "./focus/scope": "./focus/scope.ts",
         "./keyboard/arrow-direction": "./keyboard/arrow-direction.ts",
         "./keyboard/edit": "./keyboard/edit.ts",
+        "./keyboard/modifier-release": "./keyboard/modifier-release.ts",
+        "./keyboard/recording": "./keyboard/recording.ts",
         "./keyboard/reserved": "./keyboard/reserved.ts",
         "./keyboard/scope": "./keyboard/scope.ts",
         "./keyboard/shortcuts": "./keyboard/shortcuts.ts",
