@@ -10,7 +10,7 @@ Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folde
    - `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`)
    - `hooks/register.ts`, the module
    - `package.json` (`name`, `private`, `type: module`)
-   - `vite.config.ts`, holding `export default defineConfig(modVite())`
+   - `vite.config.ts` with `export default defineConfig({ plugins: [modVite()] })`
 2. Dependencies: `<kit>/node_modules` holding `@rasm/claude-mods`, its peers, and `vite`, installed there or linked from a folder holding them
 3. Build: `vite build <kit>` writes `<kit>/dist` and fails where `claude plugin validate` refuses it, a missing `author` staying a warning
 4. Preview: `uv run --no-config --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`

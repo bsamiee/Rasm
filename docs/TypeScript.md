@@ -281,10 +281,12 @@ it.effect.prop(
 - `pack` fills missing `license` and `repository` from the root manifest and derives the inherited `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
-- Import `defineConfig` from `vite` for inline configs and presets so TypeScript names `UserConfig` through the local package
+- Import `defineConfig` from `vite` in each product so TypeScript names `UserConfig` through the local package
+- Add each host [preset](https://vite.dev/guide/api-plugin#plugins-config) as one item in `plugins` (`defineConfig({ plugins: [modVite()] })`)
+- Presets supply host defaults in their `config` hooks. Products set their own options alongside `plugins`
 - `@rasm/vite/build-defaults` fails a build on any warning Rolldown or Vite raises while bundling and its `allow` does not accept
 - `@rasm/vite/emit-files` fails a build where one pattern of a selection matches no file
-- Configs add `@rasm/vite/workspace` for a cache under `CACHE_DIR`
+- Add `@rasm/vite/workspace` for a cache under `CACHE_DIR` when the preset omits it
 - Its source maps name workspace files from the root and installed files from their `node_modules`, so every machine writes one map
 - `@rasm/vite/single-executable` sets `noExternal: true`, and defaults to `target: 'esnext'` and `mangle: false`
 - `node: { env }` of that plugin names the variable holding the Node binary it packs, which joins the build's inputs

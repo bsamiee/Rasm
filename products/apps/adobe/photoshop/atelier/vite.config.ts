@@ -1,6 +1,6 @@
-import { atelierPlugin } from '@rasm/atelier-plugins/vite';
+import { atelierVite } from '@rasm/atelier-plugins/vite';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(atelierPlugin);
+export default defineConfig({ plugins: [atelierVite()] });

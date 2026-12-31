@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 import { type BindingDevOptions, bindings, exports, type HyperdriveBindingOptions, triggers } from '@cloudflare/config/public';
 import { cloudflare, type PluginConfig, type WorkerConfig } from '@cloudflare/vite-plugin';
+import { nxTask } from '@rasm/vite/nx-task';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Formatter, Hash, Option, Record, Result, Struct } from 'effect';
 import { CorePaths } from 'miniflare';
@@ -92,11 +93,11 @@ const workerServer = <const E extends App['env']>(app: App<E>, server: string, {
     const state = { development: false, page: false };
     const objects = Record.some(app.env, ({ _tag }) => Object.hasOwn(cluster, _tag)) ? ['@effect/platform-cloudflare/CloudflareDurableObjects'] : [];
     return [
+        nxTask({ outputs: ['.cloudflare/output'] }),
         {
             name: '@rasm/web-hosting/vite/hosted-app.node',
             enforce: 'pre',
             sharedDuringBuild: true,
-            api: { nx: { outputs: ['.cloudflare/output'] } },
             config: ({ root = '.' }, { command }) => {
                 Object.assign(state, { development: command === 'serve', page: existsSync(resolve(root, 'index.html')) });
             },

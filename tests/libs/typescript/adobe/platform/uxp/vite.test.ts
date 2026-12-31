@@ -8,7 +8,7 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { uxpVite } from '@rasm/uxp/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Number, Path, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
 import sharp from 'sharp';
-import { build, mergeConfig } from 'vite';
+import { build } from 'vite';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -52,9 +52,9 @@ const buildPlugin = Effect.fnUntraced(function* (manifest: object, source: strin
         { discard: true },
     );
     const out = path.join(folder, 'out');
+    const settings = UndefinedOr.map(link, () => pathToFileURL(config));
     yield* Effect.tryPromise({
-        try: () =>
-            build(mergeConfig(uxpVite({ encodings: options?.encodings, link: UndefinedOr.map(link, () => McpConfig.serverUrl(pathToFileURL(config), LINK.server)), watch: Array.fromNullishOr(link).map(() => pathToFileURL(config)) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
+        try: () => build({ configFile: false, root: folder, logLevel: 'silent', build: { outDir: out }, plugins: [uxpVite({ encodings: options?.encodings, link: UndefinedOr.map(settings, (file) => McpConfig.serverUrl(file, LINK.server)), watch: Array.fromNullishOr(settings) })] }),
         catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
     });
     const text = yield* fs.readFileString(path.join(out, UxpManifest.file));

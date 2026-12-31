@@ -1,9 +1,9 @@
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
-import { expect, layer } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { modVite } from '@rasm/claude-mods/plugin/vite.node';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Effect, FileSystem, Path, PathFilter } from 'effect';
-import { build, mergeConfig } from 'vite';
+import { build } from 'vite';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -36,20 +36,23 @@ export const register = (on) => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(nodeServices, { excludeTestServices: true })('a plugin as its author builds it', (it) => {
-    it.effect(
+it.layer(layer, { excludeTestServices: true })('a plugin as its author builds it', (methods) => {
+    methods.effect(
         'holds what the author named and the files its modules read, each where the plugin looks for it',
         Effect.fnUntraced(function* () {
             const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, temporaryFolder(PLUGIN)]);
             const outDir = path.join(root, 'built');
-            yield* Effect.promise(() => build(mergeConfig(modVite(), { configFile: false, root, logLevel: 'silent', build: { outDir } })));
+            yield* Effect.promise(() => build({ configFile: false, root, logLevel: 'silent', build: { outDir }, plugins: [modVite()] }));
             const files = yield* fs.glob(PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true }), { root: outDir });
             const chime = files.find((file) => file.endsWith('.wav')) ?? '';
             const code = yield* fs.readFileString(path.join(outDir, 'hooks/nested/register.js'));
 
-            expect(files.map((file) => file.replace(/-[\w\-]{8}(?=\.\w+$)/v, '-<hash>'))).toStrictEqual(['.claude-plugin/plugin.json', 'assets/chime-<hash>.wav', 'hooks/colors.json-<hash>.js', 'hooks/hooks.json', 'hooks/nested/register.js', 'hooks/nested/swatch.tsx', 'skills/paint/SKILL.md', 'types/index.d.ts']);
-            expect(code).toMatch(new RegExp(`["'\`]${RegExp.escape(chime)}["'\`]`, 'v'));
-            expect(code).not.toContain(root);
+            assert.deepStrictEqual(
+                files.map((file) => file.replace(/-[\w\-]{8}(?=\.\w+$)/v, '-<hash>')),
+                ['.claude-plugin/plugin.json', 'assets/chime-<hash>.wav', 'hooks/colors.json-<hash>.js', 'hooks/hooks.json', 'hooks/nested/register.js', 'hooks/nested/swatch.tsx', 'skills/paint/SKILL.md', 'types/index.d.ts'],
+            );
+            assert.match(code, new RegExp(`["'\`]${RegExp.escape(chime)}["'\`]`, 'v'));
+            assert.notInclude(code, root);
         }),
     );
 });

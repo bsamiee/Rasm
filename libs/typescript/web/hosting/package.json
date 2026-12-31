@@ -46,6 +46,7 @@
         "@rasm/errors": "workspace:*",
         "@rasm/files": "workspace:*",
         "@rasm/http": "workspace:*",
+        "@rasm/vite": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
         "@types/web-app-manifest": "catalog:"
     },
