@@ -268,7 +268,7 @@ MEANING("Edge of a hexagonal cell about a place among the cells, from a point of
     return contour;
 }
 
-MEANING("Edge of a cell drawn with a share of its side, from a point of the page") static inline chart_contour chart_lattice_edge(
+[[gnu::always_inline]] MEANING("Edge of a cell drawn with a share of its side, from a point of the page") static inline chart_contour chart_lattice_edge(
     const chart_lattice lattice, const chart_frame frame, const float right, const float down, const float column, const float row, const float shown, const chart_edge edge) {
     const bool hexagonal = lattice.cell == chart_cell_hexagonal;
     const float shifted = hexagonal ? 0.5F * (row - 2.0F * SCALAR(floor)(0.5F * row)) : 0.0F;

@@ -223,8 +223,8 @@ extern "C" CAFilter* _Nullable ca_filter_make(NSString* const type, NSDictionary
         const auto mismatched = ^BOOL(NSString* key, NSNumber* number, BOOL*) {
             return ![number_for(filter, key) isEqualToNumber:number];
         };
-        const bool configured = [numbers keysOfEntriesPassingTest:mismatched].count == 0 && (!masked || ca_filter_has_mask(filter));
-        return [filter.type isEqualToString:type] && configured ? filter : nil;
+        const bool configured = filter != nil && [numbers keysOfEntriesPassingTest:mismatched].count == 0 && (!masked || ca_filter_has_mask(filter));
+        return configured && [filter.type isEqualToString:type] ? filter : nil;
     });
 }
 
