@@ -12,7 +12,6 @@
     "sites": { "message": "Frequently visited" },
     "open_foreground": { "message": "Open in a new tab" },
     "open_background": { "message": "Open in a background tab" },
-    "open_window": { "message": "Open in a new window" },
     "switch": { "message": "Switch to tab" },
     "close": { "message": "Close tab" },
     "shortcuts": { "message": "Keyboard shortcut" },

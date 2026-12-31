@@ -1,47 +1,36 @@
 /* --- [FRAME] ------------------------------------------------------------------------ */
 
 @layer app {
-    :host > [popover], :root {
-        --frame-inline-size: min(var(--frame-max-inline-size), 100% - 2 * var(--frame-gutter));
-
-        &[data-incognito] { color-scheme: dark; }
-    }
-
-    :host > [popover]::before, :root:not([data-embedded]) .bar {
-        background: var(--glass-fill);
-        corner-shape: superellipse(var(--frame-smoothing));
-        box-shadow:
-            var(--glass-rim),
-            var(--shadow-frame);
-        backdrop-filter: var(--glass-filter);
-
-        @media (prefers-contrast: more), (forced-colors: active) { outline: var(--focus-ring) solid CanvasText; background: Canvas; box-shadow: none; }
-    }
-
     :host > [popover] {
-        --shown: 0;
+        --frame-top: max(var(--frame-gutter), (100% - var(--frame-max-block-size)) / 2);
+        --frame-inline-size: min(var(--frame-max-inline-size), 100% - 2 * var(--frame-gutter));
+        --frame-radius: var(--radius-surface);
         --fade: var(--motion-spatial-fast);
 
-        background: color-mix(in oklab, var(--color-scrim) calc(var(--scrim-strength) * var(--shown)), transparent);
+        font-size: medium;
         transition: display var(--fade) allow-discrete, overlay var(--fade) allow-discrete, background-color var(--fade);
 
-        &:popover-open:not([inert]) { --shown: 1; --fade: var(--motion-spatial); }
+        &:popover-open:not([inert]) {
+            --fade: var(--motion-spatial);
 
-        &::before, > iframe { opacity: var(--shown); translate: 0 calc((var(--shown) - 1) * var(--frame-travel)); transition: opacity var(--fade), translate var(--fade); }
+            background: color-mix(in oklab, var(--color-scrim) var(--scrim-strength), transparent);
+        }
 
-        &::before { content: ''; }
+        &::before {
+            content: '';
+            background: color-mix(in oklab, var(--glass-veil), var(--color-accent-tint) var(--tint-strength));
+            box-shadow:
+                var(--glass-rim),
+                var(--shadow-frame);
+            backdrop-filter: var(--glass-filter) contrast(var(--backdrop-contrast));
+        }
 
-        > iframe { block-size: calc(100% - 2 * var(--frame-gutter)); clip-path: inset(0 0 calc(100% - var(--frame-block-size, 100%)) round var(--frame-radius)); }
+        > iframe { block-size: calc(100% - 2 * var(--frame-top)); clip-path: inset(0 0 calc(100% - var(--frame-block-size, 100%)) round var(--frame-radius)); }
 
-        @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) { background: none; }
-    }
+        @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+            &:popover-open:not([inert]) { background: none; }
 
-    :root:not([data-embedded]) .bar {
-        inline-size: var(--frame-inline-size);
-        overflow: clip;
-        border-radius: var(--frame-radius);
-        transition: opacity var(--motion-spatial), translate var(--motion-spatial);
-
-        @starting-style { opacity: 0; translate: 0 calc(-1 * var(--frame-travel)); }
+            &::before { outline: var(--focus-ring) solid CanvasText; background: Canvas; box-shadow: none; }
+        }
     }
 }

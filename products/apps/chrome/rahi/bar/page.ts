@@ -19,7 +19,6 @@ import '#/bar/page.css';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ROOT = 'bar';
-const CHORDS = { background: 'Mod+Enter', window: 'Shift+Enter' } as const;
 const NOTHING_FOUND: typeof Suggestion.Found.Type = { bookmarks: [], visits: [] };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -60,7 +59,7 @@ const toCommand = ({ destination, id, group, title, url }: typeof Suggestion.Typ
         actions: [
             ...Destination.Disposition.literals
                 .filter((disposition) => disposition !== 'background' || destination._tag !== 'Tab')
-                .map((disposition) => ({ id: disposition, label: getMessage(destination._tag === 'Tab' && disposition === 'foreground' ? 'switch' : `open_${disposition}`), ...(disposition !== 'foreground' && { shortcut: CHORDS[disposition] }), message: Msg.Chosen({ destination, disposition }) })),
+                .map((disposition) => ({ id: disposition, label: getMessage(destination._tag === 'Tab' ? 'switch' : `open_${disposition}`), ...(disposition === 'background' && { shortcut: 'Mod+Enter' as const }), message: Msg.Chosen({ destination, disposition }) })),
             ...(destination._tag === 'Tab' ? [{ id: 'close', label: getMessage('close'), tone: 'danger' as const, shortcut: 'Mod+Backspace' as const, message: Msg.Closed({ tabId: destination.tabId }) }] : []),
         ],
     };
@@ -97,6 +96,7 @@ const Bar = Html.component({ name: 'Bar', props: Schema.Struct({ originId: Schem
                         CommandRegistry.offer(h, [{ id: ROOT, label: getMessage('bar'), result: AsyncResult.initial(isFinding), onQuery: (typed: string) => Msg.Queried({ text: typed }), actions: rows.map(toCommand) }]),
                         CommandPalette(h, {
                             placement: 'inline',
+                            fieldType: 'url',
                             open: isRevealed,
                             root: ROOT,
                             query,
@@ -115,7 +115,6 @@ const Bar = Html.component({ name: 'Bar', props: Schema.Struct({ originId: Schem
 
 Effect.gen(function* () {
     const page = yield* ExtensionPage.current;
-    const origin = yield* Effect.fromOption(Navigation.origin(page.tab));
-    const dismiss = page.isEmbedded ? page.close : Navigation.dismiss(origin.id, location.href);
-    yield* page.mount(Bar, { originId: origin.id }, { onReveal: (typed) => Msg.Revealed({ typed }), onEmit: (event) => (event._tag === 'Dismissed' ? dismiss : Navigation.open(origin, event, { isEmbedded: page.isEmbedded, dismiss })).pipe(Effect.ignoreCause({ log: 'Warn' })) });
+    const originId = yield* Effect.fromNullishOr((yield* Effect.fromOption(page.tab)).id);
+    yield* page.mount(Bar, { originId }, { onReveal: (typed) => Msg.Revealed({ typed }), onEmit: (event) => (event._tag === 'Dismissed' ? page.close : Navigation.open(originId, event).pipe(Effect.andThen(page.close), Effect.ignore({ log: 'Warn' }))) });
 }).pipe(Effect.provide(AtomRegistry.layer), ExtensionPage.run);

@@ -45,7 +45,7 @@ const markup = (site: (typeof SITES)[number]) => {
 const stage = { url: address(SITES[0]), body: markup(SITES[0]) };
 
 const showBar =
-    (surface: 'page' | 'tab', typed = '') =>
+    (typed = '') =>
     async (page: Page, extension: ChromeExtension) => {
         const context = page.context();
         const others = SITES.slice(1);
@@ -54,7 +54,7 @@ const showBar =
         await Promise.all(others.map((site) => context.route(address(site), (route) => route.fulfill({ contentType: 'text/html', body: markup(site) }))));
         await Promise.all([...open, ...added].slice(0, others.length).map((tab, index) => tab.goto(address(others[index] ?? SITES[0]))));
         await page.bringToFront();
-        await (surface === 'page' ? extension.triggerAction(page) : page.goto('chrome://newtab/'));
+        await extension.triggerAction(page);
         await extension.dispatchCommand('open-new-tab', page);
         const isBar = (frame: Frame) => frame.url().startsWith(`${extension.origin}bar/page.html`);
         const bar = page.frames().find(isBar) ?? (await page.waitForEvent('framenavigated', isBar));
@@ -67,8 +67,8 @@ const showBar =
 // --- [TESTS] ---------------------------------------------------------------------------
 
 storeMedia({ folder: outDir, mark: join(root, 'icons/mark.svg'), color: rahi.config.brand, font: FONT }, [
-    { ...stage, name: 'over-page', after: showBar('page') },
-    { ...stage, name: 'over-page-dark', colorScheme: 'dark', after: showBar('page', 'lisbon') },
-    { ...stage, name: 'new-tab', after: showBar('tab', 'docs.example/streams') },
-    { ...stage, name: 'new-tab-dark', colorScheme: 'dark', after: showBar('tab') },
+    { ...stage, name: 'over-page', after: showBar() },
+    { ...stage, name: 'over-page-dark', colorScheme: 'dark', after: showBar('lisbon') },
+    { ...stage, name: 'address', after: showBar('docs.example/streams') },
+    { ...stage, name: 'recent-dark', colorScheme: 'dark', after: showBar() },
 ]);

@@ -10,9 +10,9 @@ Options also let you choose where tabs open. Choose the end of the tab strip or 
 
 ## [02]-[USE]
 
-The bar opens in the middle of the window. Type straight away. Rahi catches keystrokes while the frame opens. Click outside it or press the shortcut again to dismiss it.
+The address field opens over the current page. Type straight away. Results expand below the field while it stays in place. Press `Escape` or click outside to dismiss the bar.
 
-On Chrome pages, in the Web Store, over a full-screen video or when the address bar has focus, Rahi opens the same bar in a tab beside yours. It uses an empty New Tab page in place. Press `Escape` to return to where you started.
+The shortcut works on pages where Chrome lets extensions run. On protected pages such as New Tab and the Chrome Web Store, the shortcut leaves the page untouched.
 
 With the field empty, choose New Tab, a recent tab or a frequently visited site. As you type, the first row shows what Enter will open.
 
@@ -24,7 +24,6 @@ With the field empty, choose New Tab, a recent tab or a frequently visited site.
 | --- | --- |
 | `Enter` | Open a new tab or switch to the highlighted tab |
 | `Mod+Enter` | Open a new tab in the background |
-| `Shift+Enter` | Open the result or move the highlighted tab to a new window |
 | `Mod+Backspace` | Close the highlighted tab when the field is empty |
 | `Mod+K` | Show actions for the highlighted row |
 | `↑`, `↓`, `Ctrl+P`, `Ctrl+N` | Move through rows |

@@ -3,10 +3,10 @@ import { ExtensionError } from '@rasm/web-extension/errors';
 import { Array, Effect, Number, Order, Schema, Struct } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { Destination } from '#/bar/destination';
-import { Navigation } from '#/navigation';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const OWN = browser.runtime.getURL('');
 const LIMITS = { tabs: 6, bookmarks: 4, visits: 5, sites: 6 } as const satisfies Partial<Record<keyof typeof messages, number>>;
 const VISIT_ORDER = Order.Tuple([Number.Order, Number.Order, Number.Order]);
 
@@ -40,7 +40,7 @@ const readSources = (originId: number) =>
             tabs: collect(
                 'open tabs',
                 () => browser.tabs.query({ windowType: 'normal' }),
-                (tabs) => tabs.flatMap(({ id, windowId, lastAccessed, title, url, pendingUrl }) => (id === undefined || id === originId || Navigation.isBar(pendingUrl ?? url) ? [] : [{ ...toPage({ title, url: [url, pendingUrl].find(Boolean) }), tabId: id, windowId, lastAccessed }])),
+                (tabs) => tabs.flatMap(({ id, windowId, lastAccessed, title, url, pendingUrl }) => (id === undefined || id === originId || (pendingUrl ?? url ?? '').startsWith(OWN) ? [] : [{ ...toPage({ title, url: [url, pendingUrl].find(Boolean) }), tabId: id, windowId, lastAccessed }])),
             ),
             sites: collect(
                 'frequent sites',
@@ -82,7 +82,7 @@ const list = ({ text, sources: { tabs, sites }, found: { bookmarks, visits } }: 
     const pagesOf = (group: keyof typeof LIMITS, pages: readonly (typeof Page.Type)[], taken: ReadonlySet<string>) =>
         Array.take(
             Array.dedupeWith(
-                pages.filter(({ url }) => url !== '' && !Navigation.isOwn(url) && !taken.has(url)),
+                pages.filter(({ url }) => url !== '' && !url.startsWith(OWN) && !taken.has(url)),
                 (left, right) => left.url === right.url,
             ),
             LIMITS[group],

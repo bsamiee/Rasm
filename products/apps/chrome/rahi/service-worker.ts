@@ -2,24 +2,21 @@ import { ExtensionError } from '@rasm/web-extension/errors';
 import { listen } from '@rasm/web-extension/listen';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { ExtensionShortcut } from '@rasm/web-extension/shortcut';
-import { Effect, Option } from 'effect';
+import { Effect } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { openFrame } from '#/bar/open-frame?function';
-import { Navigation } from '#/navigation';
+import manifest from '#/manifest.json' with { type: 'json' };
 import frameCss from '#/bar/open-frame.css?inline';
 import themeCss from 'virtual:@rasm/web-ui/theme.css?inline';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const draw = (tabId: number, src: string) =>
-    ExtensionError.call('bar', () => browser.scripting.executeScript({ target: { tabId }, injectImmediately: true, func: openFrame, args: [{ src, title: browser.i18n.getMessage('bar' satisfies keyof typeof messages), css: themeCss + frameCss }] })).pipe(
-        Effect.map(([frame]) => frame?.result === true),
-        Effect.orElseSucceed(() => false),
-    );
-
 const open = Effect.fnUntraced(function* (commandTab: chrome.tabs.Tab | undefined) {
-    const current = commandTab ?? (yield* ExtensionError.call('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true }))).at(0);
-    yield* Navigation.toggle(Navigation.origin(Option.fromUndefinedOr(current)), draw);
+    const tab = commandTab ?? (yield* ExtensionError.call('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true }))).at(0);
+    const tabId = tab?.id;
+    const page = yield* Effect.fromNullishOr(manifest.web_accessible_resources.flatMap(({ resources }) => resources).find((path) => path.endsWith('.html')));
+    const frame = { src: browser.runtime.getURL(page), title: browser.i18n.getMessage('bar' satisfies keyof typeof messages), css: themeCss + frameCss };
+    yield* tabId === undefined || tabId === browser.tabs.TAB_ID_NONE ? Effect.void : ExtensionError.call('overlay', () => browser.scripting.executeScript({ target: { tabId }, injectImmediately: true, func: openFrame, args: [frame] })).pipe(Effect.ignore({ log: 'Debug' }));
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

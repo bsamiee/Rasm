@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-rahi",
     "private": true,
-    "description": "@rasm/rahi Web Store screenshots in Chromium with its built extension loaded",
+    "description": "@rasm/rahi command bar, navigation and Web Store screenshots in Chromium",
     "type": "module",
     "devDependencies": {
         "@fontsource-variable/inter": "catalog:",

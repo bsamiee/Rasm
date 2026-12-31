@@ -30,7 +30,7 @@ const read = (typed: string): readonly (typeof Cases.Type)[] => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Destination = Object.assign(Cases, { Disposition: Schema.Literals(['foreground', 'background', 'window']), read });
+const Destination = Object.assign(Cases, { Disposition: Schema.Literals(['foreground', 'background']), read });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
