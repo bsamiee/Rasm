@@ -21,6 +21,7 @@ const testRule = (
     const ruleName = `taraz/${name}`;
     const cases: typeof reject = Object.fromEntries([...Object.entries(accept).map(([title, code]) => [`accepts ${title}`, { code }] as const), ...Object.entries(reject).map(([title, row]) => [`reports ${title}`, row] as const)]);
     const lint = (code: string, fix = false) => stylelint.lint({ code, fix, computeEditInfo: !fix, ...(file !== undefined && { codeFilename: file }), config: { plugins: [...plugin.plugins], rules: { ...rules, [ruleName]: setting } } });
+
     describe(ruleName, () => {
         it.for(Object.entries(cases))('%s', async ([, { code, messages = [], fixed }], { expect }) => {
             const source = code.replaceAll(MARKS, '');
@@ -30,6 +31,7 @@ const testRule = (
             const patterns = [messages].flat();
             const { results } = await lint(source);
             const warnings = results.flatMap((result) => result.warnings.filter(({ rule }) => rule === ruleName || rule === 'CssSyntaxError'));
+
             const markedCode = warnings
                 .flatMap(({ line, column, endLine = line, endColumn = column }) => [
                     { position: offset(line, column), text: '«', rank: 1 },

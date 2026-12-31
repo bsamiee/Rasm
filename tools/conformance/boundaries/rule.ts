@@ -9,10 +9,8 @@ import { Array, Equal, Filter, Option, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RULE_TAG = /^(?:layer|scope):/v;
 const PUBLIC_PRIVATE_CONSTRAINT: DepConstraint = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
-const requireBoundaries: (specifier: '@nx/conformance/enforce-project-boundaries') => typeof boundaries = createRequire(import.meta.url);
-const ENFORCE_BOUNDARIES = requireBoundaries('@nx/conformance/enforce-project-boundaries').default;
+const RULE_TAG = /^(?:layer|scope):/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,8 +19,11 @@ type DepConstraint = NonNullable<Parameters<typeof boundaries.default.implementa
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeCompilerDependencies = Schema.decodeUnknownOption(Schema.Array(Schema.String));
+const requireBoundaries: (specifier: '@nx/conformance/enforce-project-boundaries') => typeof boundaries = createRequire(import.meta.url);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const ENFORCE_BOUNDARIES = requireBoundaries('@nx/conformance/enforce-project-boundaries').default;
 
 const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<string, { readonly dependsOn: readonly string[]; readonly notDependsOn?: readonly string[]; readonly scoped?: boolean; readonly allowApps?: boolean }>; readonly depConstraints?: readonly DepConstraint[] }>({
     name: 'boundaries',

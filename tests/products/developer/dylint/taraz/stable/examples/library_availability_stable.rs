@@ -11,14 +11,16 @@ trait Sink: Debug {
     fn diagnostic(&self) -> &dyn Debug;
 }
 
-impl Sink for u8 {
-    fn diagnostic(&self) -> &dyn Debug { self }
-}
-
 struct Transfer<State> {
     state: State,
     code: u8,
     message: String,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Sink for u8 {
+    fn diagnostic(&self) -> &dyn Debug { self }
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

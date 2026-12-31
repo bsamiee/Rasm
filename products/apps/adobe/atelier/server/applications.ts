@@ -24,6 +24,7 @@ interface Peer {
 
 const internalError = ({ message }: Error) => McpSchema.InternalError.make({ message });
 const selection = Effect.map(Effect.all([Target, ApplicationCatalog]), ([{ currentOption }, { byBundle }]) => ({ currentOption: Effect.mapError(currentOption, internalError), byBundle: Effect.mapError(byBundle, internalError) }));
+
 const Applications = {
     toolSpecs: Effect.gen(function* () {
         const [{ tools }, services] = yield* Effect.all([AdobeInstallation, Effect.context<AdobeInstallation | FileSystem.FileSystem | Path.Path>()]);
@@ -32,6 +33,7 @@ const Applications = {
             return Effect.provideContext(product !== undefined && 'tools' in product ? product.tools(application) : tools(application), services);
         };
     }),
+
     bind: Effect.map(selection, ({ currentOption, byBundle }) => <P extends Peer>(source: Upstream<P>, owner: Effect.Effect<Instance, Error>) => {
         const ready = Effect.gen(function* () {
             const selected = yield* currentOption;
@@ -41,6 +43,7 @@ const Applications = {
                 ? Effect.fail(McpSchema.InvalidParams.make({ message: `${source.label}: select process ${instance} to call this server` }))
                 : Effect.annotateCurrentSpan({ instance });
         });
+
         return new Upstream<P>({
             ...source,
             callTool: (...args) => Effect.andThen(ready, () => source.callTool(...args)),
@@ -49,11 +52,13 @@ const Applications = {
             complete: (payload) => Effect.andThen(ready, () => source.complete(payload)),
         });
     }),
+
     route: Effect.gen(function* () {
         const { currentOption, byBundle } = yield* selection;
         return Effect.fnUntraced(function* <Offer extends { readonly peer: Peer }>(offers: Array.NonEmptyReadonlyArray<Offer>) {
             const target = yield* currentOption;
             const selected = Option.flatMap(target, ({ application, instance }) => Array.findFirst(offers, ({ peer }) => (peer.instance === undefined || peer.instance === instance) && UxpPeer.runsIn(application)(peer)));
+
             return yield* Option.match(selected, {
                 onSome: Effect.succeed,
                 onNone: () =>
@@ -69,6 +74,7 @@ const Applications = {
             });
         });
     }),
+
     Registry: GlobalFlag.Setting('registry')({ flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDescription('Adobe registry database of installed applications, that of Creative Cloud when absent'), Flag.optional) }),
 };
 

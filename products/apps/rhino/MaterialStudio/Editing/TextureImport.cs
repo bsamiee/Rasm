@@ -30,6 +30,14 @@ namespace MaterialStudio.Editing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PictureSheet(FilePath File) {
+    internal static Group<PictureSheet> Rows { get; } = new(
+        Row.Of<PictureSheet, Preset<PrintProof>>("Press", static sheet => Some(sheet.Press), static (sheet, press) => sheet with { Press = press },
+            static _ => new Domain<Preset<PrintProof>>.Offered(PrintProof.Presets)) with {
+            Face = static (_, press) => new Item<Preset<PrintProof>>(press.Title) { Section = press.Family, Terms = press.Synonyms, Note = press.Source },
+        },
+        Row.Of(Property.Of(static (PictureSheet sheet) => sheet.Width) with { Domain = static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon)) }) with { Name = "Width of the picture" },
+        Row.Of(Property.Of(static (PictureSheet sheet) => sheet.Margin) with { Domain = static _ => new Domain<double>.Measured(Scale.Length.Above(0d)) }) with { Name = "Margin around it" });
+
     public bool Prints { get; init; }
     public Preset<PrintProof> Press { get; init; } = PrintProof.Presets[0];
     public double Width { get; init; }
@@ -41,14 +49,6 @@ internal sealed record PictureSheet(FilePath File) {
             let stated = read.Density.Filter(static density => density > 0d).Map(density => UnitsNet.Length.FromInches(Quantities.Exact(read.Across / density)))
             select Some(sheet with { Width = stated.IfNone(sheet.Press.Value.Sheet.Paper.SizeWidth).Meters.ToDouble() }))
             | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<PictureSheet>.None));
-
-    internal static Group<PictureSheet> Rows { get; } = new(
-        Row.Of<PictureSheet, Preset<PrintProof>>("Press", static sheet => Some(sheet.Press), static (sheet, press) => sheet with { Press = press },
-            static _ => new Domain<Preset<PrintProof>>.Offered(PrintProof.Presets)) with {
-            Face = static (_, press) => new Item<Preset<PrintProof>>(press.Title) { Section = press.Family, Terms = press.Synonyms, Note = press.Source },
-        },
-        Row.Of(Property.Of(static (PictureSheet sheet) => sheet.Width) with { Domain = static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon)) }) with { Name = "Width of the picture" },
-        Row.Of(Property.Of(static (PictureSheet sheet) => sheet.Margin) with { Domain = static _ => new Domain<double>.Measured(Scale.Length.Above(0d)) }) with { Name = "Margin around it" });
 
     internal static IO<Unit> Ask(StudioState state, FilePath file)
         => Read(file).Bind(found => found.Match(
@@ -97,14 +97,14 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
                     None: () => Laid(state, import.Name, import.Maps, add));
     }
 
-    private static IO<Unit> Laid(StudioState state, string name, MaterialMaps maps, bool add)
-        => MaterialSampling.Import(maps, Some(state.Document)).Bind(material => add
-            ? state.Mapped(current => current.WithTextures(maps, material)) : StudioState.Draft(state.Document, material, Some(name)));
-
     internal static Question<UnitsNet.Length> Sized(string title, string side, UnitsNet.Length assumed, string help)
         => new(title, assumed, new Group<UnitsNet.Length>(Row.Of<UnitsNet.Length, double>(
             side, static width => Some(width.Meters.ToDouble()), static (_, meters) => UnitsNet.Length.FromMeters(Quantities.Exact(meters)),
             static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon))) with { Help = help })) { Accept = "Use This Size" };
+
+    private static IO<Unit> Laid(StudioState state, string name, MaterialMaps maps, bool add)
+        => MaterialSampling.Import(maps, Some(state.Document)).Bind(material => add
+            ? state.Mapped(current => current.WithTextures(maps, material)) : StudioState.Draft(state.Document, material, Some(name)));
 
     private static bool Converts(Seq<TextureMatch> matches)
         => matches.ForAll(static match => match.Format.IsSome) && matches.Exists(static match => match.Format.Exists(static file =>

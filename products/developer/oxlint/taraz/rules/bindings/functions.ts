@@ -8,11 +8,13 @@ import { defineRules } from '#/define-rules';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MATCHERS = { Match: ['fn', 'type', 'typeTags'] } satisfies Selector;
+
 const COMPILED = {
     ...MATCHERS,
     Schema: /^(?:Array|Literals|NonEmptyArray|Record|Struct|StructWithRest|TaggedStruct|TaggedUnion|Tuple|TupleWithRest|Union|(?:decode|encode)(?:Keys|To)?|fromJsonString|to(?!Type$|Encoded$|Equivalence$|Codec|Iso)[A-Z]\w*)$/v,
     SqlSchema: ['findAll', 'findNonEmpty', 'findOne', 'findOneOption', 'void'],
 } satisfies Selector;
+
 const TRANSFORMS = { Schema: ['decode', 'decodeTo', 'encode', 'encodeKeys', 'encodeTo', 'toTaggedUnion'] } satisfies Selector;
 const LAZY = new Set(['mapFields', 'memoize', 'suspend']);
 const RUNNERS = /(?:^|[\/:])(?:test|vitest)$|^@jest\/globals$/v;
@@ -20,12 +22,12 @@ const MATCH_OPERATIONS = new Set(['exec', 'test']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [BODIES]
+
 const findRepeats = <A>(items: readonly A[], key: (item: A) => unknown): IteratorObject<readonly A[]> =>
     Map.groupBy(items, key)
         .values()
         .filter((group) => group.length > 1);
-
-// --- [BODIES]
 
 const bindings = (scope: Scope): readonly Variable[] => [
     ...scope.variables.filter(

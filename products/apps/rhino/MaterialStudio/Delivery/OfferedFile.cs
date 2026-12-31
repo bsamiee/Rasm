@@ -34,6 +34,7 @@ internal sealed record DeliverySettings {
     public DrawingScale Printed { get; init; } = DrawingScale.Full;
     public int Density { get; init; } = 300;
     public int Oldest { get; init; } = 30;
+
     internal HashMap<Key, Fin<Seq<PropertyFidelity>>> Losses { get; init; }
     internal Option<Seq<ViewedMaterial>> Viewed { get; init; }
 
@@ -78,16 +79,6 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
             (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Fidelity is Fidelity.Dropped)))
                 .Filter(static row => row.IsSeen && row.Fidelity is not Fidelity.Kept).Strict()).As();
 
-    private string Told(PropertyFidelity loss) {
-        string held = (loss.Fidelity is Fidelity.Dropped, string.Equals(loss.Reader, Name, StringComparison.Ordinal)) switch {
-            (true, true) => "Left out",
-            (true, false) => LocalText.Write("Left out for {reader}", ("reader", loss.Reader)),
-            (false, true) => "Approximated",
-            (false, false) => LocalText.Write("Approximated for {reader}", ("reader", loss.Reader)),
-        };
-        return loss.Reason.Map(reason => $"{held}: {reason}").IfNone(held);
-    }
-
     // --- [ROWS]
 
     internal static Items<StudioState, OfferedFile> Listed(string name, Func<StudioState, Seq<OfferedFile>> offered, string action, Func<StudioState, OfferedFile, IO<Unit>> save)
@@ -123,5 +114,15 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
         };
 
         static string Named(Seq<PropertyFidelity> rows) => string.Join(", ", rows.Map(static loss => loss.Property.Title).Distinct());
+    }
+
+    private string Told(PropertyFidelity loss) {
+        string held = (loss.Fidelity is Fidelity.Dropped, string.Equals(loss.Reader, Name, StringComparison.Ordinal)) switch {
+            (true, true) => "Left out",
+            (true, false) => LocalText.Write("Left out for {reader}", ("reader", loss.Reader)),
+            (false, true) => "Approximated",
+            (false, false) => LocalText.Write("Approximated for {reader}", ("reader", loss.Reader)),
+        };
+        return loss.Reason.Map(reason => $"{held}: {reason}").IfNone(held);
     }
 }

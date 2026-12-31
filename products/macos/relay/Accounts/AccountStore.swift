@@ -20,14 +20,14 @@ internal import Tracing
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @Observable final class AccountStore {
-    @TaskLocal private static var span: (any Span)?
-
     @CasePathable enum Phase {
         case connecting
         case unavailable(AccountError)
         case ready
         case stopping
     }
+
+    @TaskLocal private static var span: (any Span)?
 
     private(set) var accounts: IdentifiedArrayOf<AccountModel> = []
     private(set) var signIn: SignInAttempt?
@@ -60,12 +60,14 @@ internal import Tracing
         }
     }
 
+    var canAddAccount: Bool { phase.is(\.ready) && signIn?.isRunning != true }
+    var isRefreshing: Bool { accounts.contains { $0.refresh != nil } }
+    var canCheckUsage: Bool { accounts.contains(where: canCheckUsage(_:)) }
+
     var notices: AccountNotice.Demand {
         let resets = phase.is(\.ready) ? AccountNotice.resets(of: accounts, at: signInsCheckedAt) : nil
         return .init(notices: resets.map { resets in resets + [signIn.flatMap(AccountNotice.init(signIn:))].compactMap(\.self) }, openedAt: schedule.menu.openedAt)
     }
-
-    var canAddAccount: Bool { phase.is(\.ready) && signIn?.isRunning != true }
 
     func accepts(_ operation: AccountOperation, for model: AccountModel) -> Bool {
         let isPermitted =
@@ -78,8 +80,6 @@ internal import Tracing
         return isPermitted && phase.is(\.ready) && model.acceptsOperation && accounts[id: model.id] === model
     }
 
-    var isRefreshing: Bool { accounts.contains { $0.refresh != nil } }
-    var canCheckUsage: Bool { accounts.contains(where: canCheckUsage(_:)) }
     func canCheckUsage(_ model: AccountModel) -> Bool { model.running == nil && accepts(.refresh, for: model) }
 
     private func models(_ provider: Provider) -> some Collection<AccountModel> { accounts.lazy.filter { $0.provider == provider } }
@@ -87,24 +87,6 @@ internal import Tracing
     private func matching(_ identity: AccountIdentity, provider: Provider) -> AccountModel? { models(provider).first { $0.account.identity.isSameAccount(as: identity) } }
 
     // --- [REQUESTS]
-
-    private func settled(_ id: UUID) async throws(AccountError) -> AccountModel {
-        _ = await Observations { [self] in phase.is(\.connecting) }.contains(false)
-        try AccountError.checkCancellation()
-        return switch (phase, accounts[id: id]) {
-        case (.unavailable(let error), _): throw error
-        case (.ready, let model?): model
-        case (.ready, nil): throw .accountEntryMissing
-        case (.connecting, _), (.stopping, _): throw .cancelled
-        }
-    }
-
-    private func requested<Value: Sendable>(_ request: AccountOperation.Request<Value>?) async throws(AccountError) -> Value {
-        switch request {
-        case let request?: try await request.value()
-        case nil: throw .cancelled
-        }
-    }
 
     @discardableResult func switchAccount(to id: UUID) async throws(AccountError) -> AccountModel {
         let model = try await settled(id)
@@ -133,6 +115,24 @@ internal import Tracing
         case (let cause?, _): throw .signInRequired(model.provider, cause)
         case (nil, let fraction?): fraction
         case (nil, nil): throw .usageUnavailable(model.provider)
+        }
+    }
+
+    private func settled(_ id: UUID) async throws(AccountError) -> AccountModel {
+        _ = await Observations { [self] in phase.is(\.connecting) }.contains(false)
+        try AccountError.checkCancellation()
+        return switch (phase, accounts[id: id]) {
+        case (.unavailable(let error), _): throw error
+        case (.ready, let model?): model
+        case (.ready, nil): throw .accountEntryMissing
+        case (.connecting, _), (.stopping, _): throw .cancelled
+        }
+    }
+
+    private func requested<Value: Sendable>(_ request: AccountOperation.Request<Value>?) async throws(AccountError) -> Value {
+        switch request {
+        case let request?: try await request.value()
+        case nil: throw .cancelled
         }
     }
 
@@ -219,6 +219,25 @@ internal import Tracing
             _ = try releases.mapCollectingErrors { release throws(AccountError) in try release.get() }
             _ = try AccountError.catching { try locations.accountDirectory(id).remove() }
         } catch { logger.error("orphan private store delete failed", error: error, metadata: ["account": "\(id, privacy: .public)"]) }
+    }
+
+    private func observe(
+        _ name: String, of client: any ProviderClient, _ changes: () async throws(AccountError) -> [any AsyncSequence<Void, any Error> & Sendable],
+        _ react: @escaping @MainActor (any ProviderClient) async throws(AccountError) -> Void
+    ) async {
+        let fields: Logger.Metadata = ["provider": "\(client.provider, privacy: .public)", "watch": "\(name, privacy: .public)"]
+        do throws(AccountError) {
+            let changes = try await changes()
+            await withDiscardingTaskGroup { group in
+                changes.forEach { changes in
+                    group.addTask(name: "\(client.provider) \(name)") {
+                        do { try await changes.forEach { _ in _ = try? await self.clients.withTurn(client.provider, react) } } catch {
+                            self.logger.error("watch ended", error: error, metadata: fields)
+                        }
+                    }
+                }
+            }
+        } catch { logger.error("watch not started", error: error, metadata: fields) }
     }
 
     private func stop(_ work: Task<Void, Never>, within limit: Duration) async {
@@ -396,8 +415,13 @@ internal import Tracing
     // --- [SIGN_IN]
 
     func addAccount(_ provider: Provider) { signIn(nil, provider: provider) }
-
     func signIn(_ model: AccountModel) { signIn(model, provider: model.provider) }
+
+    func dismissSignIn(_ attempt: SignInAttempt) {
+        let dismissed = attempt.isRunning ? SignInAttempt(provider: attempt.provider, run: attempt.run, phase: .cancelling) : nil
+        attempt.run.task.cancel()
+        signIn = signIn?.isRunning == attempt.isRunning ? dismissed : signIn
+    }
 
     private func signIn(_ existing: AccountModel?, provider: Provider) {
         switch clients.connected[provider] {
@@ -430,12 +454,6 @@ internal import Tracing
             signIn?.phase = .refused(error)
         }
         signIn?.isUnseen = !schedule.menu.isVisible
-    }
-
-    func dismissSignIn(_ attempt: SignInAttempt) {
-        let dismissed = attempt.isRunning ? SignInAttempt(provider: attempt.provider, run: attempt.run, phase: .cancelling) : nil
-        attempt.run.task.cancel()
-        signIn = signIn?.isRunning == attempt.isRunning ? dismissed : signIn
     }
 
     private func connect(_ existing: AccountModel?, as storeID: UUID, through client: any ProviderClient) async throws(AccountError) -> AccountModel {
@@ -520,23 +538,12 @@ internal import Tracing
 
     // --- [USAGE]
 
-    private func refresh(_ candidates: some Sequence<AccountModel>) {
-        let now = now()
-        let spacing = schedule.spacing(at: now)
-        checkUsage(in: candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now, spacing: spacing) })
-    }
+    func checkUsage() { checkUsage(in: accounts) }
 
     @discardableResult func checkUsage(_ model: AccountModel) -> AccountOperation.Request<AccountUsage>? {
         let work = { @MainActor [self] () async throws(AccountError) -> AccountUsage in try await readers.withLock { () async throws(AccountError) in try await readUsage(of: model) } }
         return accepts(.refresh, for: model) ? launch(.refresh, of: model, id: model.id, provider: model.provider, work) : nil
     }
-
-    private func checkUsage(in candidates: some Sequence<AccountModel>) {
-        let (current, stale) = candidates.filter(canCheckUsage(_:)).partitioned(by: \.usageIsStale)
-        chain(stale, current).forEach { checkUsage($0) }
-    }
-
-    func checkUsage() { checkUsage(in: accounts) }
 
     func checkUsage(of provider: Provider) async {
         switch phase {
@@ -548,6 +555,17 @@ internal import Tracing
             }.value()
         case .unavailable, .connecting, .stopping: break
         }
+    }
+
+    private func refresh(_ candidates: some Sequence<AccountModel>) {
+        let now = now()
+        let spacing = schedule.spacing(at: now)
+        checkUsage(in: candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now, spacing: spacing) })
+    }
+
+    private func checkUsage(in candidates: some Sequence<AccountModel>) {
+        let (current, stale) = candidates.filter(canCheckUsage(_:)).partitioned(by: \.usageIsStale)
+        chain(stale, current).forEach { checkUsage($0) }
     }
 
     private func readUsage(of model: AccountModel) async throws(AccountError) -> AccountUsage {
@@ -583,27 +601,6 @@ internal import Tracing
         }
     }
 
-    // --- [OBSERVATION]
-
-    private func observe(
-        _ name: String, of client: any ProviderClient, _ changes: () async throws(AccountError) -> [any AsyncSequence<Void, any Error> & Sendable],
-        _ react: @escaping @MainActor (any ProviderClient) async throws(AccountError) -> Void
-    ) async {
-        let fields: Logger.Metadata = ["provider": "\(client.provider, privacy: .public)", "watch": "\(name, privacy: .public)"]
-        do throws(AccountError) {
-            let changes = try await changes()
-            await withDiscardingTaskGroup { group in
-                changes.forEach { changes in
-                    group.addTask(name: "\(client.provider) \(name)") {
-                        do { try await changes.forEach { _ in _ = try? await self.clients.withTurn(client.provider, react) } } catch {
-                            self.logger.error("watch ended", error: error, metadata: fields)
-                        }
-                    }
-                }
-            }
-        } catch { logger.error("watch not started", error: error, metadata: fields) }
-    }
-
     // --- [SCHEDULING]
 
     func menuOpened() {
@@ -619,6 +616,8 @@ internal import Tracing
         reschedule()
     }
 
+    func reschedule() { wake?.yield() }
+
     private func apply(_ conditions: RefreshSchedule.Conditions) {
         schedule.apply(conditions)
         reschedule()
@@ -630,8 +629,6 @@ internal import Tracing
         refresh(accounts)
         schedule.endRead(at: now())
     }
-
-    func reschedule() { wake?.yield() }
 
     private func nextTurn(on clock: any Clock<Duration>) async -> Bool? {
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -658,12 +655,6 @@ internal import Tracing
 
     // --- [ARRANGEMENT]
 
-    private func inserting(_ model: AccountModel) -> IdentifiedArrayOf<AccountModel> {
-        var next = accounts
-        next.insert(model, at: accounts.lastIndex { other in other.provider == model.provider }.map(accounts.index(after:)) ?? accounts.endIndex)
-        return next
-    }
-
     func moveAccounts(_ ids: [UUID], to destination: ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>.Destination, in provider: Provider) {
         let shown = Array(models(provider))
         let moved = (phase.is(\.ready) ? shown.moving(ids, to: destination) : nil) ?? shown
@@ -672,8 +663,13 @@ internal import Tracing
         saves.continuation.yield()
     }
 
-    private func records(of accounts: IdentifiedArrayOf<AccountModel>) -> IdentifiedArrayOf<AccountRecord> { IdentifiedArray(uniqueElements: accounts.map(\.record)) }
+    private func inserting(_ model: AccountModel) -> IdentifiedArrayOf<AccountModel> {
+        var next = accounts
+        next.insert(model, at: accounts.lastIndex { other in other.provider == model.provider }.map(accounts.index(after:)) ?? accounts.endIndex)
+        return next
+    }
 
+    private func records(of accounts: IdentifiedArrayOf<AccountModel>) -> IdentifiedArrayOf<AccountRecord> { IdentifiedArray(uniqueElements: accounts.map(\.record)) }
     private func save() async { do throws(AccountError) { try await file.save { records(of: accounts) } } catch { logger.error("accounts save failed", error: error) } }
 
     // --- [FAILURES]

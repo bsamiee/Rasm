@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
 export HOME=${SANDBOX:?}/${*: -2:1}
 printf 'ssh %s\n' "$*" >>"${CALLS:?}"
 remote=${!#}

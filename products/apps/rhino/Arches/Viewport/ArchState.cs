@@ -19,7 +19,6 @@ namespace Arches.Viewport;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ProfileMenu(ArchFamily Family, Option<Guid> Viewport = default, int Row = 0);
-
 internal sealed record ArchesShown(Seq<(Guid Owner, Arch Arch)> All, double Metres, HashMap<Guid, (Arch Arch, Seq<Guid> Parts)> Selected, Option<(Guid Owner, ArchFamily Family)> Primary);
 
 internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, double Metres) {
@@ -33,17 +32,34 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
 
     [Display(Name = "Thrust line")]
     public bool Thrust { get; init; }
+
     public Option<ProfileMenu> Menu { get; init; }
     public Option<(Guid Owner, ArchFamily Family)> Primary { get; init; }
     public ArchSnap Snap { get; init; } = ArchSnap.Current;
+    internal Seq<Placed<double>> WallCourses { get; init; }
 
     // --- [READINGS]
 
     public double Rise => Arch.Rise;
     public double Span => Arch.Length;
     public double Ramp => Arch.Ramp;
+    public double Heading => Arch.Span.Heading;
+    public double Tilt => Arch.Span.Tilt.IfNone(0d);
+    public double Ring => Arch.Ring.Map(static ring => ring.Crown).IfNone(0d);
+    public double Depth => Arch.Depth;
+    public int Bays => Arch.Row.Bays;
+    public double Pier => Arch.Pier;
+    public double Metre => 1d / Metres;
 
-    internal Seq<Placed<double>> WallCourses { get; init; }
+    public ArchType Type => Arch.Shape.Type;
+    public string Title => Titled(Arch.Shape);
+    public ArchCrown Crown => Arch.Shape.Crown;
+    public int Lobes => Arch.Shape.Lobes;
+    public ArchFamily Family => Menu.Map(static menu => menu.Family).IfNone(Arch.Shape.Type.Family);
+    public bool Leads => Primary.ForAll(primary => primary.Owner == Owner);
+    public ArchSpan Springings => Draft.Map(static draft => draft.Span).IfNone(Arch.Span);
+    public Option<Scale> Reach => (Named ? Type.Own : Type.Reach).Map(static range => range.ToScale());
+    public bool Turned => Draft.Exists(static draft => draft.Turned);
 
     internal Option<(double Start, double Pitch, int Count)> Courses {
         get {
@@ -63,17 +79,14 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
             return toSeq(Range(first, 2 * ArchRing.MaximumStones)).Map(index => index * ring.CourseHeight).Strict();
         }).IfNone([]));
 
-    public double Heading => Arch.Span.Heading;
-    public double Tilt => Arch.Span.Tilt.IfNone(0d);
-    public double Ring => Arch.Ring.Map(static ring => ring.Crown).IfNone(0d);
-    public double Depth => Arch.Depth;
-    public int Bays => Arch.Row.Bays;
-    public double Pier => Arch.Pier;
-    public ArchType Type => Arch.Shape.Type;
-    public string Title => Titled(Arch.Shape);
-    public ArchCrown Crown => Arch.Shape.Crown;
-    public int Lobes => Arch.Shape.Lobes;
-    public ArchFamily Family => Menu.Map(static menu => menu.Family).IfNone(Arch.Shape.Type.Family);
+    public ArchRing Stone => Arch.Ring.IfNone(() => {
+        ArchRing ring = RingProportions.Of(Type).Sized(Span, Metres);
+        return ring with { Depth = Arch.Wall.Map(static wall => wall.Depth).IfNone(ring.Depth) };
+    });
+
+    public Option<Arch> Other(Detent mark) => mark.Of.Bind(key => Beside.Find(row => row.Id == key)).Map(static row => row.Bay);
+
+    private bool Named => Draft.Exists(static draft => draft.Named);
 
     internal static string Titled(ArchShape shape)
         => toSeq(shape.Named().Filter(static row => row.Name.Source.IsSome).Map(static row => Called(row.Name)).Distinct()) is { IsEmpty: false } names
@@ -81,23 +94,6 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
 
     internal static string Called(ArchName name)
         => (LocalText.Culture.TwoLetterISOLanguageName is "fa" ? name.Persian : None).IfNone(() => LocalText.Of(name.Title).Local);
-
-    public double Metre => 1d / Metres;
-
-    public bool Leads => Primary.ForAll(primary => primary.Owner == Owner);
-
-    public ArchSpan Springings => Draft.Map(static draft => draft.Span).IfNone(Arch.Span);
-
-    private bool Named => Draft.Exists(static draft => draft.Named);
-
-    public Option<Scale> Reach => (Named ? Type.Own : Type.Reach).Map(static range => range.ToScale());
-
-    public ArchRing Stone => Arch.Ring.IfNone(() => {
-        ArchRing ring = RingProportions.Of(Type).Sized(Span, Metres);
-        return ring with { Depth = Arch.Wall.Map(static wall => wall.Depth).IfNone(ring.Depth) };
-    });
-
-    public Option<Arch> Other(Detent mark) => mark.Of.Bind(key => Beside.Find(row => row.Id == key)).Map(static row => row.Bay);
 
     // --- [CHANGES]
 
@@ -116,8 +112,6 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
             ? Shaped(Named ? Arch.Shape.Taking(Type, rise / Span) : Arch.Shape.Risen(rise / Span))
             : Arch.Span.Reaching(double.Abs(rise / Arch.Shape.Rise)).Bind(span => Fitted(Arch with { Span = span, Shape = Arch.Shape.Oriented(rise) }));
 
-    public bool Turned => Draft.Exists(static draft => draft.Turned);
-
     public Fin<ArchState> Spanned(double still, Func<ArchSpan, double, Fin<ArchSpan>> change)
         => change(Springings, Turned ? 1d - still : still).Bind(span => Draft.Match(
             Some: draft => {
@@ -131,11 +125,6 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
             },
             None: () => Fitted(Arch with { Span = span })));
 
-    private ArchState Bay(Arch one) => this with { Placed = one, Edited = None, Stored = None };
-
-    private Fin<ArchState> Within(Key target, Commit<ArchState> commit, Seq<int> bays)
-        => Arch.Varied(bays.Map<(int, Func<Arch, Fin<Arch>>)>(bay => (bay, one => commit.Change(target, Bay(one)).Map(static next => next.Arch))).Strict()).Map(With);
-
     public static StateSource<ArchState> OneBay(StateSource<ArchState> row, int bay)
         => new(row.Targets.Map(targets => targets.Filter(static target => target.Value.Touched)
                 .Choose(target => target.Value.Arch.Stood.At(bay).Map(one => target with { Value = target.Value.Bay(one) })).Strict()), row.Changed,
@@ -147,9 +136,12 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
                 .Bind(next => next.Touched ? next.Within(target, commit, next.Arch.Row.Altered) : next))),
         };
 
-    // --- [DOCUMENTS]
+    private ArchState Bay(Arch one) => this with { Placed = one, Edited = None, Stored = None };
 
-    internal static Atom<HashSet<Guid>> Pinned(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(ArchState), static _ => Atom(HashSet<Guid>()));
+    private Fin<ArchState> Within(Key target, Commit<ArchState> commit, Seq<int> bays)
+        => Arch.Varied(bays.Map<(int, Func<Arch, Fin<Arch>>)>(bay => (bay, one => commit.Change(target, Bay(one)).Map(static next => next.Arch))).Strict()).Map(With);
+
+    // --- [DOCUMENTS]
 
     public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default) {
         Atom<HashSet<Guid>> pinned = Pinned(doc);
@@ -187,16 +179,6 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
         }).OrderBy(row => row.Bay.Span.DistanceTo(at))).Strict();
     }
 
-    internal static Option<RhinoObject> OwnerOf(RhinoObject member)
-        => ArchObjects.Definition.OwnerOf(member).Filter(static owner => ArchObjects.Definition.State(owner).IsSucc);
-
-    internal static Seq<RhinoObject> OwnersOf(Seq<RhinoObject> members)
-        => ArchObjects.Definition.OwnersOf(members).Filter(static owner => ArchObjects.Definition.State(owner).IsSucc).Strict();
-
-    internal static IO<Seq<Guid>> SelectedOwners(RhinoDoc doc)
-        => new ObjectTarget.Selected(GripTargets.Owners, IncludeSubObjects: true).In(doc)
-            .Map(static selected => OwnersOf(selected).Map(static owner => owner.Id).Strict());
-
     public static IO<ArchesShown> Read(RhinoDoc doc, bool includeSelected = false)
         => (from all in ArchObjects.Definition.States(doc).Read
             from owners in SelectedOwners(doc)
@@ -209,4 +191,16 @@ internal sealed record ArchState(Arch Placed, Seq<(Key Id, Arch Bay)> Beside, do
                 rows.Filter(row => includeSelected || !selectedIds.Contains(row.Owner.Id)).Map(static row => (Owner: row.Owner.Id, row.Arch)).Strict(),
                 LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters), selected,
                 owners.Choose(owner => selected.Find(owner).Map(held => (Owner: owner, held.Arch.Shape.Type.Family))).Head)).OnMainThread;
+
+    internal static Atom<HashSet<Guid>> Pinned(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(ArchState), static _ => Atom(HashSet<Guid>()));
+
+    internal static Option<RhinoObject> OwnerOf(RhinoObject member)
+        => ArchObjects.Definition.OwnerOf(member).Filter(static owner => ArchObjects.Definition.State(owner).IsSucc);
+
+    internal static Seq<RhinoObject> OwnersOf(Seq<RhinoObject> members)
+        => ArchObjects.Definition.OwnersOf(members).Filter(static owner => ArchObjects.Definition.State(owner).IsSucc).Strict();
+
+    internal static IO<Seq<Guid>> SelectedOwners(RhinoDoc doc)
+        => new ObjectTarget.Selected(GripTargets.Owners, IncludeSubObjects: true).In(doc)
+            .Map(static selected => OwnersOf(selected).Map(static owner => owner.Id).Strict());
 }

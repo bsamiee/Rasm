@@ -32,6 +32,12 @@ mod uses;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Rendering {
+    Produced(LocalDefId),
+    Deferred(DefId),
+}
+
 #[derive(Clone, Copy, strum::IntoStaticStr)]
 #[strum(serialize_all = "lowercase")]
 enum Sink {
@@ -42,12 +48,6 @@ enum Sink {
     Stored,
     #[strum(serialize = "stored")]
     Source,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Rendering {
-    Produced(LocalDefId),
-    Deferred(DefId),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

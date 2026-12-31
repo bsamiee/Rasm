@@ -44,90 +44,6 @@ struct Row<'state> {
     base_warning: Option<String>,
 }
 
-#[derive(Serialize)]
-struct Untracked<'state> {
-    id: &'state str,
-    name: Option<&'state str>,
-    state: &'static str,
-}
-
-#[derive(Serialize)]
-#[serde(remote = "Member")]
-struct Membership {
-    name: String,
-    id: Option<String>,
-    role: Role,
-    affinity: Option<String>,
-    bringing_up: Option<BringingUp>,
-    created_at: u64,
-    last_used_at: u64,
-}
-
-#[derive(Serialize)]
-pub(super) struct MemberStatus<'state> {
-    #[serde(flatten, with = "Membership")]
-    member: &'state Member,
-    state: MemberState,
-    services: &'state [ServiceState],
-    hydration: Option<Hydration>,
-    health: Option<Health>,
-    health_reason: Option<&'state str>,
-    size: Option<MachineSize>,
-    auto_stop_at: Option<Timestamp>,
-    leases: Vec<&'state Lease>,
-    this_workspace: bool,
-    ssh: Option<Ssh<'state>>,
-    broken: Option<&'state str>,
-}
-
-#[derive(Clone, Copy, Serialize, strum::IntoStaticStr)]
-#[serde(into = "&'static str")]
-#[strum(serialize_all = "lowercase")]
-enum MemberState {
-    #[strum(transparent)]
-    Recorded(SandboxState),
-    Pending,
-    Gone,
-}
-
-#[derive(Serialize)]
-struct Ssh<'state> {
-    configured: bool,
-    host_alias: &'state str,
-    config: String,
-}
-
-impl<'state> MemberStatus<'state> {
-    pub(super) fn of(paths: &Paths, member: &'state Member, sandbox: Option<&'state Sandbox>, services: Option<&'state [ServiceState]>, workspace: &str) -> Self {
-        let ssh = member.id.as_deref().map(|id| {
-            let path = paths.ssh_config_file(id);
-            Ssh {
-                configured: fs_err::exists(&path).inspect_err(|error| output::note(format_args!("cannot read SSH configuration: {error}"))).unwrap_or_default(),
-                host_alias: id,
-                config: path.display().to_string(),
-            }
-        });
-        Self {
-            member,
-            state: match (sandbox, &member.id) {
-                (Some(seen), _) => MemberState::Recorded(seen.state),
-                (None, Some(_)) => MemberState::Gone,
-                (None, None) => MemberState::Pending,
-            },
-            services: services.unwrap_or(&member.services),
-            hydration: sandbox.map(|seen| seen.hydration),
-            health: sandbox.and_then(|seen| seen.health),
-            health_reason: sandbox.and_then(|seen| seen.health_reason.as_deref()),
-            size: sandbox.and_then(|seen| seen.size),
-            auto_stop_at: sandbox.and_then(|seen| seen.auto_stop_at),
-            leases: member.live_leases().collect(),
-            this_workspace: member.affinity.as_deref() == Some(workspace),
-            ssh,
-            broken: member.broken.as_ref().map(|broken| broken.reason.as_str()),
-        }
-    }
-}
-
 impl Row<'_> {
     fn display(&self, now: u64) -> impl Display {
         fmt::from_fn(move |formatter| {
@@ -166,35 +82,91 @@ impl Row<'_> {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#[derive(Serialize)]
+struct Untracked<'state> {
+    id: &'state str,
+    name: Option<&'state str>,
+    state: &'static str,
+}
 
-pub(super) fn stop_deadline(deadline: Option<Timestamp>) -> impl Display { deadline.map_or(Either::Left("off"), Either::Right) }
+#[derive(Serialize)]
+#[serde(remote = "Member")]
+struct Membership {
+    name: String,
+    id: Option<String>,
+    role: Role,
+    affinity: Option<String>,
+    bringing_up: Option<BringingUp>,
+    created_at: u64,
+    last_used_at: u64,
+}
 
-fn used(line: &mut fmt::Formatter<'_>, leases: &[&Lease], last_used_at: u64, now: u64) -> fmt::Result {
-    match leases {
-        [] => Ok(()),
-        leases => write!(line, "  in use: {}", leases.iter().format_with(", ", |held, print| print(&format_args!("{} {:?} pid {}", held.kind.into_str(), held.label, held.pid)))),
-    }?;
-    match last_used_at {
-        0 => line.write_str("  used never"),
-        at => write!(line, "  used {:#} ago", SignedDuration::from_secs((now.saturating_sub(at) / 1000).cast_signed())),
+#[derive(Serialize)]
+pub(super) struct MemberStatus<'state> {
+    #[serde(flatten, with = "Membership")]
+    member: &'state Member,
+    state: MemberState,
+    services: &'state [ServiceState],
+    hydration: Option<Hydration>,
+    health: Option<Health>,
+    health_reason: Option<&'state str>,
+    size: Option<MachineSize>,
+    auto_stop_at: Option<Timestamp>,
+    leases: Vec<&'state Lease>,
+    this_workspace: bool,
+    ssh: Option<Ssh<'state>>,
+    broken: Option<&'state str>,
+}
+
+impl<'state> MemberStatus<'state> {
+    pub(super) fn of(paths: &Paths, member: &'state Member, sandbox: Option<&'state Sandbox>, services: Option<&'state [ServiceState]>, workspace: &str) -> Self {
+        let ssh = member.id.as_deref().map(|id| {
+            let path = paths.ssh_config_file(id);
+            Ssh {
+                configured: fs_err::exists(&path).inspect_err(|error| output::note(format_args!("cannot read SSH configuration: {error}"))).unwrap_or_default(),
+                host_alias: id,
+                config: path.display().to_string(),
+            }
+        });
+        Self {
+            member,
+            state: match (sandbox, &member.id) {
+                (Some(seen), _) => MemberState::Recorded(seen.state),
+                (None, Some(_)) => MemberState::Gone,
+                (None, None) => MemberState::Pending,
+            },
+            services: services.unwrap_or(&member.services),
+            hydration: sandbox.map(|seen| seen.hydration),
+            health: sandbox.and_then(|seen| seen.health),
+            health_reason: sandbox.and_then(|seen| seen.health_reason.as_deref()),
+            size: sandbox.and_then(|seen| seen.size),
+            auto_stop_at: sandbox.and_then(|seen| seen.auto_stop_at),
+            leases: member.live_leases().collect(),
+            this_workspace: member.affinity.as_deref() == Some(workspace),
+            ssh,
+            broken: member.broken.as_ref().map(|broken| broken.reason.as_str()),
+        }
     }
 }
 
-async fn services(paths: &Paths, member: &Member, sandbox: Option<&Sandbox>) -> Result<Option<Vec<ServiceState>>, CommandError> {
-    let probe = sandbox.filter(|remote| remote.state == SandboxState::Running).zip(member.service_spec.as_ref()).map(|(running, spec)| {
-        let script = remote_invocation(&spec.checkout, &member.name, &["service".to_owned(), format!("spec={}", spec.hash)]);
-        let command = transport::sandbox(paths, &running.id).script(Multiplexing::Shared, &script);
-        capture_async(command.into(), Stdio::piped(), &[], Duration::from_secs(5))
-    });
-    let warn = |error: &std::io::Error| output::note(format_args!("cannot read services on {}: {error}", member.name));
-    OptionFuture::from(probe)
-        .await
-        .and_then(|read| read.inspect_err(warn).ok().flatten())
-        .filter(|answer| answer.status.success())
-        .map(|answer| output::decode(&answer.stdout).map_err(CommandError::ServiceFailed))
-        .transpose()
+#[derive(Clone, Copy, Serialize, strum::IntoStaticStr)]
+#[serde(into = "&'static str")]
+#[strum(serialize_all = "lowercase")]
+enum MemberState {
+    #[strum(transparent)]
+    Recorded(SandboxState),
+    Pending,
+    Gone,
 }
+
+#[derive(Serialize)]
+struct Ssh<'state> {
+    configured: bool,
+    host_alias: &'state str,
+    config: String,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
     let pool = Pool::open(ctx)?;
@@ -246,6 +218,34 @@ pub(crate) fn run(ctx: &Context) -> Result<u8, AppError> {
     };
     ctx.out.report(&status, || print(&status, base_note, system::now_ms()));
     Ok(0)
+}
+
+pub(super) fn stop_deadline(deadline: Option<Timestamp>) -> impl Display { deadline.map_or(Either::Left("off"), Either::Right) }
+
+fn used(line: &mut fmt::Formatter<'_>, leases: &[&Lease], last_used_at: u64, now: u64) -> fmt::Result {
+    match leases {
+        [] => Ok(()),
+        leases => write!(line, "  in use: {}", leases.iter().format_with(", ", |held, print| print(&format_args!("{} {:?} pid {}", held.kind.into_str(), held.label, held.pid)))),
+    }?;
+    match last_used_at {
+        0 => line.write_str("  used never"),
+        at => write!(line, "  used {:#} ago", SignedDuration::from_secs((now.saturating_sub(at) / 1000).cast_signed())),
+    }
+}
+
+async fn services(paths: &Paths, member: &Member, sandbox: Option<&Sandbox>) -> Result<Option<Vec<ServiceState>>, CommandError> {
+    let probe = sandbox.filter(|remote| remote.state == SandboxState::Running).zip(member.service_spec.as_ref()).map(|(running, spec)| {
+        let script = remote_invocation(&spec.checkout, &member.name, &["service".to_owned(), format!("spec={}", spec.hash)]);
+        let command = transport::sandbox(paths, &running.id).script(Multiplexing::Shared, &script);
+        capture_async(command.into(), Stdio::piped(), &[], Duration::from_secs(5))
+    });
+    let warn = |error: &std::io::Error| output::note(format_args!("cannot read services on {}: {error}", member.name));
+    OptionFuture::from(probe)
+        .await
+        .and_then(|read| read.inspect_err(warn).ok().flatten())
+        .filter(|answer| answer.status.success())
+        .map(|answer| output::decode(&answer.stdout).map_err(CommandError::ServiceFailed))
+        .transpose()
 }
 
 fn print(status: &Status<'_>, base_note: Option<String>, now: u64) {

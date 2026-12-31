@@ -4,9 +4,9 @@
 
 ## [01]-[REASON]
 
-Aliases hide readers from searches and renames. When an import name collides with a declaration local to the module, give that declaration its own name. Reserved words, keys without valid binding names, keys dropped before a rest element, and externally owned names can require a rename. A local snapshot of a live import keeps the value it had when taken.
+Aliases hide references from searches and renames. When an import name collides with a declaration local to the module, give that declaration its own name. Reserved words, keys without valid binding names, keys dropped before a rest element, and externally owned names can require a rename. Local snapshots of live imports keep their value from the binding site.
 
-Use primitive types, qualified references, and type imports directly. A generic rename passes the same unconstrained parameters in the same order. Local copies of Effect members use the original module where every reader can see it.
+Use primitive types, qualified references, and type imports directly. Generic renames pass the same unconstrained parameters in the same order. Reference Effect members directly through their module instead of binding local copies.
 
 ## [02]-[REFUSED]
 
@@ -32,4 +32,4 @@ export { a, left };
 
 ## [04]-[FIX]
 
-`oxlint --fix` removes the second name and writes the first at every read. Exported names, generic type aliases, names colliding with a local declaration, and a rename of a key or import that an earlier binding in the same scope also renames stay for a manual rename.
+`oxlint --fix` removes the second name and writes the first at every read. Exported names, generic type aliases, names colliding with local declarations, and keys or imports renamed earlier in the same scope stay for manual changes.

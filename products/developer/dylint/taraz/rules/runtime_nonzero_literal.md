@@ -4,7 +4,7 @@ Reports `NonZero::new` over a nonzero constant outside a `const` context, refusi
 
 ## [01]-[REASON]
 
-Constant arguments decide the result at compile time, so the `Option` holds a `None` no input reaches and each caller handles it anyway.
+Constant arguments decide the result at compile time. Returned `Option` values hold a `None` no input reaches, and each caller handles it anyway.
 
 ## [02]-[REWRITE]
 

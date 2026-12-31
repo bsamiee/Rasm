@@ -124,12 +124,12 @@ mod trait_methods {
         fn value(&self) -> u32 { 2 }
     }
 
-    impl First for u8 {}
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
+    impl First for u8 {}
     impl First for u16 {}
 
     impl Last for u8 {}
-
     impl Last for u16 {}
 }
 
@@ -275,8 +275,9 @@ mod default_relocation {
     }
 
     struct SendBound<T: Send + ?Sized>(Box<T>);
-
     struct LifetimeBound<'a, T: ?Sized + 'a>(&'a T);
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
     impl Counted for Square {
         fn count(values: &[u8]) -> usize { values.len() }
@@ -341,8 +342,6 @@ mod default_relocation {
     impl BoxedView for Circle {
         fn into_display(self: Box<Self>) -> Box<dyn Display> { self }
     }
-
-    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn values() -> impl Debug {
         let (square, circle) = (Square { side: 1.0 }, Circle { radius: 2.0 });

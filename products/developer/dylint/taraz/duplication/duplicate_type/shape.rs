@@ -49,7 +49,6 @@ impl<'tcx> Shape<'tcx> {
     }
 
     pub(crate) fn record(&self) -> bool { matches!(&self.cases, [case] if case.variant.def_id == self.item) }
-
     pub(crate) fn unit(&self) -> bool { !self.record() && self.cases.iter().all(|case| case.fields.is_empty()) }
 }
 
@@ -65,6 +64,8 @@ impl<'tcx> Comparison<'tcx> {
     pub(crate) fn new(tcx: TyCtxt<'tcx>, pair: (LocalDefId, DefId), lenient: bool) -> Self {
         Self { tcx, pair, bound: FxHashMap::default(), differences: lenient.then(Default::default), shared: false }
     }
+
+    pub(crate) const fn shared(&self) -> bool { self.shared }
 
     pub(crate) fn converted(&mut self, pairs: &FxHashMap<DefId, DefId>) -> bool {
         let tcx = self.tcx;
@@ -178,8 +179,6 @@ impl<'tcx> Comparison<'tcx> {
         self.shared |= equal == Some(true);
         equal.is_some()
     }
-
-    pub(crate) const fn shared(&self) -> bool { self.shared }
 
     pub(crate) fn well_formed(&self) -> Option<Ty<'tcx>> {
         let tcx = self.tcx;

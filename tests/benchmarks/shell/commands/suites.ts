@@ -6,19 +6,19 @@ import { Array, Effect, FileSystem, Option, Schema, String, Struct } from 'effec
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const INPUTS = join(import.meta.dirname, 'inputs');
 const DERANG = { crate: 'derang', profile: 'dist' } as const;
+const INPUTS = join(import.meta.dirname, 'inputs');
 const RUNS = 30;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const CargoMetadata = Schema.fromJsonString(Schema.Struct({ target_directory: Schema.NonEmptyString, packages: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'version'], Schema.NonEmptyString), targets: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, kind: Schema.Array(Schema.String) })) })) }));
 const ConsoleScript = Schema.fromJsonString(Schema.Struct({ script: Schema.NonEmptyString, version: Schema.NonEmptyString, commands: Schema.NonEmptyArray(Schema.NonEmptyString) }));
-const Invocation = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct(Struct.Record(['conversationId', 'modelName'], Schema.NonEmptyString)), [Schema.Record(Schema.String, Schema.Unknown)]));
 const GuardState = Schema.fromJsonString(Schema.Struct({ initial: Schema.String }));
-const Messages = Schema.Struct({ id: Schema.optionalKey(Schema.Int), result: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.fromJsonString, Schema.Array);
 const InitializeResult = Schema.Struct({ serverInfo: Schema.Struct(Struct.Record(['name', 'version'], Schema.String)) });
+const Invocation = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct(Struct.Record(['conversationId', 'modelName'], Schema.NonEmptyString)), [Schema.Record(Schema.String, Schema.Unknown)]));
 const ListToolsResult = Schema.Struct({ tools: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString, inputSchema: Schema.Struct({ type: Schema.Literal('object') }) })) });
+const Messages = Schema.Struct({ id: Schema.optionalKey(Schema.Int), result: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.fromJsonString, Schema.Array);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

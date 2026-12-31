@@ -44,93 +44,20 @@ _RULING_SPACING: Final = 0.01
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [GEOMETRY]
 
-
-def _add_backdrop(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
-    place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    lines = tuple(values.math("LESS_THAN", values.math("PINGPONG", place[axis], 0.5 * _RULING_SPACING), 0.015 * _RULING_SPACING) for axis in ("X", "Y"))
-    paper = values.math("SUBTRACT", 1.0, values.math("MAXIMUM", *lines))
-    add_plane(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
-
-
-def _needs_dispersion(region: SurfaceRegion, maps: MaterialMaps, medium: Medium, body: SurfaceMesh, /) -> bool:
-    def slope_quantile(facing: Plane, /) -> float:
-        return float(numpy.quantile(numpy.arctan2(numpy.hypot(facing[..., 0], facing[..., 1]), numpy.abs(facing[..., 2])), 0.9))
-
-    first, index = region.frames[0], float(numpy.median(maps["specular_ior"]))
-    if index <= 1.0:
-        return False
-    camera = SceneCamera.from_frame(first, region)
-    lean = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2)
-    through = medium.depth * lean * (1.0 + lean**2) / index * abs(math.sin(camera.elevation))
-    wedge = max(slope_quantile(maps["geometry_coat_normal"]), slope_quantile(body.normals) if body.bottom is not None else 0.0)
-    return medium.dispersion * (index - 1.0) * (through + (first.backdrop or camera.away) * wedge) > region.pitch
-
-
-# --- [RENDERING]
-
-
-def _camera_tiles(surface: Surface, body: SurfaceMesh, maps: MaterialMaps, heights: Plane, camera: SceneCamera, /) -> Iterable[tuple[Box, Box]]:
-    inside = float(maps["subsurface_radius_scale"][..., :3].max()) * (maps["subsurface_color"][..., 3].max() > 0.0)
-    points = body.displaced_points(heights)
-    rows, columns = points.shape[:2]
-    reach = 2.0 * (float(numpy.ptp(heights)) + inside)
-    across, down = (math.ceil(reach * count / span) for count, span in zip((columns - 1, rows - 1), surface.covered, strict=True))
-    visible = numpy.ones((rows - 1, columns - 1), numpy.bool) if body.bottom is None else camera.visible_cells(points)
-    max_cells = MAX_TEXELS * (rows - 1) * (columns - 1) / math.prod(surface.shape)
-    return camera.partition_tiles(visible, points, max_cells, (across, down))
-
-
-def _shader(
-    surface: Surface, body: SurfaceMesh, medium: Medium, maps: MaterialMaps, heights: Plane | None, mark: Callable[[str, Mapping[str, Plane]], None], /
-) -> Callable[[Box | None, tuple[Lamp, ...]], None]:
-    ground = medium.face(maps)
-
-    @cache
-    def sample_back(read: Callable[[], MaterialMaps], /) -> MaterialMaps:
-        behind = medium.face(read())
-        body.write_face_mask("back", numpy.zeros(1, numpy.bool), back=True)
-        mark("building", behind.surveyed.limits)
-        return behind
-
-    @lru_cache(maxsize=1)
-    def sample_tile(cells: Box, /) -> tuple[MaterialMaps, Extent]:
-        area = body.cell_extent(cells)
-        held, reach = surface.sample_fine(area)
-        mark("forming", held.surveyed.limits)
-        body.write_face_mask("near", body.cells_within(area))
-        return medium.face(held), reach
-
-    def layer(name: str, sampled: MaterialMaps, extent: Extent, illumination: Illumination, /) -> SurfaceFields:
-        chart = f"{name} places"
-        body.write_uv_layer(chart, extent)
-        return SurfaceFields.from_maps(sampled, name=name, uv_map=chart, illumination=illumination)
-
-    def layers(cells: Box | None, illumination: Illumination, /) -> Iterator[tuple[str, SurfaceFields]]:
-        base = layer("ground", ground, surface.extent, illumination)
-        if heights is not None:
-            chart, _ = uv_frame(base.uv_map)
-            relief = image_texture(ImagePlane("mesh height", (heights,)), chart, members={"extension": "EXTEND", "interpolation": "Linear"})
-            base = msgspec.structs.replace(base, mesh_height=relief["Red"])
-        yield "ground", base
-        if cells is not None:
-            detail = layer("near", *sample_tile(cells), illumination)
-            yield "near", msgspec.structs.replace(detail, mesh_height=value_or(base.mesh_height, base.outermost))
-        if surface.back is not None:
-            yield "back", layer("back", sample_back(surface.back), surface.extent, illumination)
-
-    @lru_cache(maxsize=1)
-    def shade(cells: Box | None, lamps: tuple[Lamp, ...], /) -> None:
-        body.mesh.materials.clear()
-        bpy.data.orphans_purge(do_recursive=True)
-        (_, first), *over = layers(cells, Illumination(lamps, surface.response))
-        terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": medium.shader()}
-        method = "BOTH" if first.bumped or any(fields.bumped for _, fields in over) else "DISPLACEMENT"
-        body.mesh.materials.append(unwrap(install_surface(SCENE_NAMESPACE, terms, SCENE_NAMESPACE, method=method)))
-        mark("building", {})
-
-    return shade
+def _render_job(folder: Path, out: Path, /) -> Report:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    (job, maps), built = Job.read(folder), folder.parents[1]
+    region = locate_region_skies(job.region, built / "skies")
+    match job.maps:
+        case None:
+            surface = procedural_surface(unwrap(open_surface(built)), region)
+        case spans:
+            surface = mapped_surface(maps, spans, tiled=region.frames[0].shot.sheet_repeats > 1)
+    channels = {frame.channel for frame in region.frames}
+    plain = _render_maps(surface, region, out) if region.frames[0].crop or channels != {None} else {}
+    report = _render_views(surface, region, out) if None in channels else Report()
+    return msgspec.structs.replace(report, pictures={**plain, **report.pictures}, renderer=f"Blender {bpy.app.version_string} {bpy.app.build_hash.decode()} CYCLES")
 
 
 def _render_views(surface: Surface, region: SurfaceRegion, out: Path, /) -> Report:
@@ -212,19 +139,87 @@ def _render_maps(surface: Surface, region: SurfaceRegion, out: Path, /) -> dict[
     return dict.fromkeys((name for name, _ in shown), surface.shape)
 
 
-def _render_job(folder: Path, out: Path, /) -> Report:
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    (job, maps), built = Job.read(folder), folder.parents[1]
-    region = locate_region_skies(job.region, built / "skies")
-    match job.maps:
-        case None:
-            surface = procedural_surface(unwrap(open_surface(built)), region)
-        case spans:
-            surface = mapped_surface(maps, spans, tiled=region.frames[0].shot.sheet_repeats > 1)
-    channels = {frame.channel for frame in region.frames}
-    plain = _render_maps(surface, region, out) if region.frames[0].crop or channels != {None} else {}
-    report = _render_views(surface, region, out) if None in channels else Report()
-    return msgspec.structs.replace(report, pictures={**plain, **report.pictures}, renderer=f"Blender {bpy.app.version_string} {bpy.app.build_hash.decode()} CYCLES")
+def _shader(
+    surface: Surface, body: SurfaceMesh, medium: Medium, maps: MaterialMaps, heights: Plane | None, mark: Callable[[str, Mapping[str, Plane]], None], /
+) -> Callable[[Box | None, tuple[Lamp, ...]], None]:
+    ground = medium.face(maps)
+
+    @cache
+    def sample_back(read: Callable[[], MaterialMaps], /) -> MaterialMaps:
+        behind = medium.face(read())
+        body.write_face_mask("back", numpy.zeros(1, numpy.bool), back=True)
+        mark("building", behind.surveyed.limits)
+        return behind
+
+    @lru_cache(maxsize=1)
+    def sample_tile(cells: Box, /) -> tuple[MaterialMaps, Extent]:
+        area = body.cell_extent(cells)
+        held, reach = surface.sample_fine(area)
+        mark("forming", held.surveyed.limits)
+        body.write_face_mask("near", body.cells_within(area))
+        return medium.face(held), reach
+
+    def layer(name: str, sampled: MaterialMaps, extent: Extent, illumination: Illumination, /) -> SurfaceFields:
+        chart = f"{name} places"
+        body.write_uv_layer(chart, extent)
+        return SurfaceFields.from_maps(sampled, name=name, uv_map=chart, illumination=illumination)
+
+    def layers(cells: Box | None, illumination: Illumination, /) -> Iterator[tuple[str, SurfaceFields]]:
+        base = layer("ground", ground, surface.extent, illumination)
+        if heights is not None:
+            chart, _ = uv_frame(base.uv_map)
+            relief = image_texture(ImagePlane("mesh height", (heights,)), chart, members={"extension": "EXTEND", "interpolation": "Linear"})
+            base = msgspec.structs.replace(base, mesh_height=relief["Red"])
+        yield "ground", base
+        if cells is not None:
+            detail = layer("near", *sample_tile(cells), illumination)
+            yield "near", msgspec.structs.replace(detail, mesh_height=value_or(base.mesh_height, base.outermost))
+        if surface.back is not None:
+            yield "back", layer("back", sample_back(surface.back), surface.extent, illumination)
+
+    @lru_cache(maxsize=1)
+    def shade(cells: Box | None, lamps: tuple[Lamp, ...], /) -> None:
+        body.mesh.materials.clear()
+        bpy.data.orphans_purge(do_recursive=True)
+        (_, first), *over = layers(cells, Illumination(lamps, surface.response))
+        terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": medium.shader()}
+        method = "BOTH" if first.bumped or any(fields.bumped for _, fields in over) else "DISPLACEMENT"
+        body.mesh.materials.append(unwrap(install_surface(SCENE_NAMESPACE, terms, SCENE_NAMESPACE, method=method)))
+        mark("building", {})
+
+    return shade
+
+
+def _camera_tiles(surface: Surface, body: SurfaceMesh, maps: MaterialMaps, heights: Plane, camera: SceneCamera, /) -> Iterable[tuple[Box, Box]]:
+    inside = float(maps["subsurface_radius_scale"][..., :3].max()) * (maps["subsurface_color"][..., 3].max() > 0.0)
+    points = body.displaced_points(heights)
+    rows, columns = points.shape[:2]
+    reach = 2.0 * (float(numpy.ptp(heights)) + inside)
+    across, down = (math.ceil(reach * count / span) for count, span in zip((columns - 1, rows - 1), surface.covered, strict=True))
+    visible = numpy.ones((rows - 1, columns - 1), numpy.bool) if body.bottom is None else camera.visible_cells(points)
+    max_cells = MAX_TEXELS * (rows - 1) * (columns - 1) / math.prod(surface.shape)
+    return camera.partition_tiles(visible, points, max_cells, (across, down))
+
+
+def _needs_dispersion(region: SurfaceRegion, maps: MaterialMaps, medium: Medium, body: SurfaceMesh, /) -> bool:
+    def slope_quantile(facing: Plane, /) -> float:
+        return float(numpy.quantile(numpy.arctan2(numpy.hypot(facing[..., 0], facing[..., 1]), numpy.abs(facing[..., 2])), 0.9))
+
+    first, index = region.frames[0], float(numpy.median(maps["specular_ior"]))
+    if index <= 1.0:
+        return False
+    camera = SceneCamera.from_frame(first, region)
+    lean = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2)
+    through = medium.depth * lean * (1.0 + lean**2) / index * abs(math.sin(camera.elevation))
+    wedge = max(slope_quantile(maps["geometry_coat_normal"]), slope_quantile(body.normals) if body.bottom is not None else 0.0)
+    return medium.dispersion * (index - 1.0) * (through + (first.backdrop or camera.away) * wedge) > region.pitch
+
+
+def _add_backdrop(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
+    place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector)
+    lines = tuple(values.math("LESS_THAN", values.math("PINGPONG", place[axis], 0.5 * _RULING_SPACING), 0.015 * _RULING_SPACING) for axis in ("X", "Y"))
+    paper = values.math("SUBTRACT", 1.0, values.math("MAXIMUM", *lines))
+    add_plane(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

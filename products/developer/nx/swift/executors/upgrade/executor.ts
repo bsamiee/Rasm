@@ -10,26 +10,25 @@ import { SwiftPackage } from '#/swift-package';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString }));
-
-const Requirement = Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString });
-
 interface Node {
     readonly identity: string;
     readonly version: string;
     readonly path: string;
     readonly dependencies: readonly Node[];
 }
+
 const Node: Schema.Codec<Node> = Schema.Struct({ identity: Schema.String, version: Schema.String, path: Schema.String, dependencies: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)) });
-const decodeGraph = Schema.decodeEffect(Schema.fromJsonString(Node));
 
 const ContainerUpgrade = Schema.Struct({ lock: Schema.String, packageLock: Schema.optionalKey(Schema.String), resolve: Schema.NonEmptyArray(Schema.String) });
+const Requirement = Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const descendants = (node: Node): readonly Node[] => [node, ...node.dependencies.flatMap(descendants)];
+const decodeGraph = Schema.decodeEffect(Schema.fromJsonString(Node));
+const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString }));
 
 const boundOf = ({ url, from }: { readonly url: string; readonly from: string }) => new RegExp(String.raw`(?<=${RegExp.escape(Formatter.formatJson(url))}(?:(?!\.package\s*\()[^])*?)${RegExp.escape(Formatter.formatJson(from))}`, 'v');
+const descendants = (node: Node): readonly Node[] => [node, ...node.dependencies.flatMap(descendants)];
 
 const admits =
     (version: SemVer.SemVer) =>
@@ -37,7 +36,7 @@ const admits =
         (!SemVer.isPrerelease(version) || ((SemVer.isPrerelease(lowerBound) || SemVer.isPrerelease(upperBound)) && (SemVer.isPrerelease(upperBound) || !version.pipe(SemVer.release, SemVer.equals(upperBound))))) &&
         (SemVer.equals(version, lowerBound) || (SemVer.isGreaterThanOrEqualTo(version, lowerBound) && SemVer.isLessThan(version, upperBound)));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const upgradeExecutor = executor(
     Schema.Struct({

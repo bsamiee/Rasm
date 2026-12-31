@@ -53,7 +53,9 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
             ({ call }) => Value.callee(call),
         );
     });
+
     static readonly #selectors = Function.memoize(({ rules }: Stylesheet) => Map.groupBy(rules, (rule) => Selector.of(rule).canonical));
+
     static readonly #functions = Function.memoize((sheet: Stylesheet) =>
         sheet
             .at('function')

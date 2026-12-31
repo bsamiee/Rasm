@@ -8,19 +8,20 @@ import { PulumiProject } from '#/project';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const BUILT_INPUT = { dependentTasksOutputFiles: '**/*', transitive: true };
+const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] };
+
 const RUNS = {
     install: { options: { scope: 'local' }, describe: (stacks: string) => `Applies ${stacks} on the local machine` },
     deploy: { options: { scope: 'cloud' }, parallelism: false, describe: (stacks: string) => `Applies ${stacks} in the cloud` },
     'dry-run': { options: { scope: 'cloud', dryRun: true }, describe: (stacks: string) => `Refreshes provider state and previews ${stacks} in the cloud` },
 } as const;
-const BUILT_INPUT = { dependentTasksOutputFiles: '**/*', transitive: true };
-const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Manifest = Schema.fromJsonString(PulumiProject.PackageJson.mapFields(Struct.assign({ main: Schema.optionalKey(Schema.NonEmptyString) })));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

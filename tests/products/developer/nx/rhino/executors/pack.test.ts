@@ -9,10 +9,8 @@ import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const manifest = (name: string, version: string) => `name: ${name}\nversion: ${version}\nauthors:\n- Suite\ndescription: '${name} plug-in'\nkeywords:\n- guid:a0000000-0000-4000-8000-000000000001\n`;
-const arches = manifest('Arches', '0.1.0');
 const archived = async (file: string) => {
     await using zip = await ZipFile.open(file);
     return await Promise.all(
@@ -22,6 +20,11 @@ const archived = async (file: string) => {
         }),
     );
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const manifest = (name: string, version: string) => `name: ${name}\nversion: ${version}\nauthors:\n- Suite\ndescription: '${name} plug-in'\nkeywords:\n- guid:a0000000-0000-4000-8000-000000000001\n`;
+const arches = manifest('Arches', '0.1.0');
 
 const it = Workspace.it.extend('pack', ({ workspace }) => {
     const graph = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;

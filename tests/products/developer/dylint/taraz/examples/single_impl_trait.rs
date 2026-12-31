@@ -64,30 +64,6 @@ pub(crate) trait Store: Send + Sync {
 
 // --- [IMPLEMENTATIONS]
 
-impl<F> Adjusted for F
-where F: Fn(u32) -> u32
-{
-    fn adjusted(&self, value: u32) -> u32 { self(value).strict_add(1) }
-}
-
-impl<F> Callback for F
-where F: Fn(u32) -> u32
-{
-    fn call(&self, key: u32) -> u32 { self(key) }
-}
-
-impl<F> Handler for F
-where F: Fn(u32) -> u32
-{
-    fn handle(&self, key: u32) -> u32 { self(key) }
-}
-
-impl Doubled for u32 {
-    const SCALE: u32 = 2;
-
-    fn doubled(self) -> Self { self.strict_mul(Self::SCALE) }
-}
-
 #[derive(Debug)]
 struct Banner;
 
@@ -152,6 +128,30 @@ struct Service {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+impl<F> Adjusted for F
+where F: Fn(u32) -> u32
+{
+    fn adjusted(&self, value: u32) -> u32 { self(value).strict_add(1) }
+}
+
+impl<F> Callback for F
+where F: Fn(u32) -> u32
+{
+    fn call(&self, key: u32) -> u32 { self(key) }
+}
+
+impl<F> Handler for F
+where F: Fn(u32) -> u32
+{
+    fn handle(&self, key: u32) -> u32 { self(key) }
+}
+
+impl Doubled for u32 {
+    const SCALE: u32 = 2;
+
+    fn doubled(self) -> Self { self.strict_mul(Self::SCALE) }
+}
+
 macro_rules! sink {
     ($relay:expr) => {{
         let sink: Box<dyn Sink> = Box::new($relay);
@@ -166,16 +166,16 @@ where M: Marker {
     value
 }
 
-fn rank<S>(value: &S) -> <S as Shape>::Output
-where S: Shape {
-    value.shape()
-}
-
 fn ran() -> u32 { run(&|key: u32| key.strict_add(1)) }
 
 fn run<H>(handler: &H) -> u32
 where H: Handler {
     handler.handle(1)
+}
+
+fn rank<S>(value: &S) -> <S as Shape>::Output
+where S: Shape {
+    value.shape()
 }
 
 fn service() -> Service { Service { store: Arc::new(Memory::default()), views: vec![Box::new(Page), Box::new(Banner)], on_change: Box::new(|key: u32| key.strict_add(1)) } }

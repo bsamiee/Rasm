@@ -4,7 +4,7 @@ Reports text fields of local structs set from a `Uuid` rendered to text.
 
 ## [01]-[REASON]
 
-Text fields set from a `Uuid` lose its type, so readers parse it back and invalid text type-checks.
+Text fields set from a `Uuid` lose its type. Readers parse it back, and invalid text type-checks.
 
 ## [02]-[REWRITE]
 

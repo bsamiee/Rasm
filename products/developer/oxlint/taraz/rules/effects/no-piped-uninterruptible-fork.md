@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Effect.forkChild(Effect.uninterruptible(run))` schedules an interruptible fiber. An interruption can stop it before its first step. The option `{ uninterruptible: true }` protects the fiber from creation. `{ startImmediately: true }` runs the first step before returning from the fork.
+`Effect.forkChild(Effect.uninterruptible(run))` schedules an interruptible fiber. Interruption can stop the fiber before its first step. `{ uninterruptible: true }` protects the fiber from creation. `{ startImmediately: true }` runs the first step before returning from the fork.
 
 ## [02]-[REFUSED]
 

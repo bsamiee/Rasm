@@ -15,12 +15,9 @@ type Conditions = readonly (readonly string[])[];
 type Scope = { readonly folder: string; readonly binaryDir: string; readonly project: string; readonly source: string; readonly conditions: Conditions; readonly active: readonly string[]; readonly paths: Record.ReadonlyRecord<string, string> };
 type Unit = { readonly file: string; readonly scope: Scope; readonly member: boolean; readonly calls: readonly { readonly name: string; readonly words: readonly string[]; readonly scope: Scope }[] };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class CMakeLists extends Data.Class<{ readonly text: string; readonly file: string }> {
     static readonly filename = 'CMakeLists.txt';
     static readonly presetsFile = 'CMakePresets.json';
-    static readonly projectName = (commands: CMakeLists['commands']) => commands.find(({ name, definition }) => name === 'project' && definition === undefined)?.words[0]?.value;
 
     get commands() {
         const tokens = this.text.matchAll(TOKEN).filter(([token]) => !token.startsWith('#') && token.trim().length > 0);
@@ -59,6 +56,8 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         const projects = this.commands.filter(({ name, definition }) => name === 'project' && definition === undefined);
         return Array.findFirst(projects, ({ words }) => Array.findFirst(words, (_, index) => words[index - 1]?.value === 'VERSION'));
     }
+
+    static readonly projectName = (commands: CMakeLists['commands']) => commands.find(({ name, definition }) => name === 'project' && definition === undefined)?.words[0]?.value;
 
     static resolveFolder(word: string, folder: string) {
         return word.startsWith(`${ROOT}/`) ? posix.normalize(word.slice(ROOT.length + 1)) : posix.join(folder, word);

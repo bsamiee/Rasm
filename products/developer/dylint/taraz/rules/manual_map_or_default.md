@@ -4,7 +4,7 @@ Reports `Option::map_or_else` calls building an empty `Vec` or calling `Default:
 
 ## [01]-[REASON]
 
-`Option::map_or_default` returns the result type's `Default` for `None`, so naming its constructor restates the type. Clippy's `map_unwrap_or` covers `map(..).unwrap_or_default()` alone.
+`Option::map_or_default` returns the result type's `Default` for `None`. Naming its constructor restates the type. Clippy's `map_unwrap_or` covers `map(..).unwrap_or_default()` alone.
 
 ## [02]-[REWRITE]
 

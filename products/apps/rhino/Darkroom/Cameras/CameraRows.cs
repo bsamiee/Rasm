@@ -25,6 +25,7 @@ namespace Darkroom.Cameras;
 
 internal static class CameraRows {
     private static readonly Notation.Time s_cueTime = new(NodaTime.Duration.FromMilliseconds(1));
+
     private static readonly Seq<(string Key, Option<Easing> Pace)> s_paces = [
         ("Camera.PaceLinear", Easing.Linear), ("Camera.PaceIn", Easing.EaseIn), ("Camera.PaceOut", Easing.EaseOut), ("Camera.PaceInOut", Easing.EaseInOut), ("Camera.PaceHold", None),
     ];
@@ -32,8 +33,6 @@ internal static class CameraRows {
     internal static Messages Words { get; } = Wording.Catalog.Scoped("Camera.Setting");
 
     // --- [WORDS]
-
-    private static string Timed(double seconds) => new QuantityFormat(LocalText.Culture).Write(s_cueTime, seconds);
 
     internal static Seq<Guid> NamedViews(Workspace workspace)
         => workspace.Queue.Sources.Choose(static source => source.View.Source is RenderSettings.RenderingSources.NamedView ? source.Id : None).Strict();
@@ -62,6 +61,8 @@ internal static class CameraRows {
             CameraLens.Perspective => "Camera.Perspective",
         });
 
+    private static string Timed(double seconds) => new QuantityFormat(LocalText.Culture).Write(s_cueTime, seconds);
+
     // --- [CONTROLS]
 
     internal static View Button(string key, IO<Unit> run) => PanelLayout.Button(Wording.Write(LocalText.Culture, key), run);
@@ -72,11 +73,14 @@ internal static class CameraRows {
         => PanelLayout.Settings(held, settings, owner, Words, RhinoQuantities.Of(workspace.Document),
             Some<Func<string, Func<T, Fin<T>>, IO<Unit>>>((_, change) => IO.lift(() => change(held)).Bind(write)));
 
+    private static Seq<View> Moving(Workspace workspace, QueuedRender entry, AnimationSeries series, Seq<Property<AnimationSeries>> settings)
+        => Settings(workspace, Item.KeyOf(entry.Id), series, settings, next => CameraMotion.Changed(workspace, entry, next));
+
     private static Seq<View> Steps<T>(Workspace workspace, QueuedRender entry, T held, Seq<(string Name, Func<T, Option<AnimationKind>> Change)> steps)
         => steps.Choose(step => step.Change(held).Map(next => PanelLayout.Button(Words.Localized(LocalText.Culture, step.Name),
             CameraNavigation.Start(workspace.Document, "Camera.ChangeMotion", CameraMotion.Changed(workspace, entry, next)))));
 
-    // --- [SECTION]
+    // --- [SECTIONS]
 
     internal static View Section(Workspace workspace, QueuedRender entry) {
         RhinoDoc doc = workspace.Document;
@@ -117,17 +121,10 @@ internal static class CameraRows {
         };
     }
 
-    private static Seq<View> Moving(Workspace workspace, QueuedRender entry, AnimationSeries series, Seq<Property<AnimationSeries>> settings)
-        => Settings(workspace, Item.KeyOf(entry.Id), series, settings, next => CameraMotion.Changed(workspace, entry, next));
-
-    // --- [FRAMING]
-
     internal static Func<QueuedRender, Option<CameraView>> PlannedCameras(Workspace workspace) {
         HashMap<Key, CameraView> planned = toHashMap(KeyPlanSnapshot.Held(workspace).ToSeq().Bind(static plan => plan.Cameras).Map(static camera => (camera.Key, camera.Camera)));
         return entry => planned.Find(Item.KeyOf(entry.Id)) || workspace.Picture.LiveCamera.Filter(_ => entry.View == RenderView.Active && entry.Opening.IsNone);
     }
-
-    // --- [CUES]
 
     private static Seq<View> Cues(Workspace workspace, QueuedRender entry, AnimationKind.Keyframes keys) {
         RhinoDoc doc = workspace.Document;
@@ -177,8 +174,6 @@ internal static class CameraRows {
             };
         }
     }
-
-    // --- [PATHS]
 
     private static View PathSection(Workspace workspace, QueuedRender entry, AnimationSeries series, MotionPath path) {
         RhinoDoc doc = workspace.Document;

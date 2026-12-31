@@ -21,8 +21,6 @@ type State = Parameters<typeof openCase>[0];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const members = (values: readonly unknown[]) => values.filter(Predicate.isObject).flatMap(Object.values<unknown>);
-
 const running = Effect.sync(() =>
     document
         .getAnimations()
@@ -70,6 +68,8 @@ const countListeners = Effect.promise(async () => {
     const { metrics } = await session.send('Performance.getMetrics');
     return metrics.find(({ name }) => name === 'JSEventListeners')?.value ?? assert.fail('Missing JSEventListeners metric');
 });
+
+const members = (values: readonly unknown[]) => values.filter(Predicate.isObject).flatMap(Object.values<unknown>);
 
 const from = async (modules: Readonly<Record<string, () => Promise<unknown>>>) => {
     const loaded = await Promise.all(Record.values(modules).map((load) => load()));

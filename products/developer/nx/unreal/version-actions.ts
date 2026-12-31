@@ -8,7 +8,7 @@ import { UnrealDescriptor } from '#/descriptor';
 
 const Released = UnrealDescriptor.fromJson(Schema.Struct({ Version: UnrealDescriptor.fields.Version, VersionName: Schema.NonEmptyString }));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UnrealVersionActions = versionActions({ options: Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyString) }), manifests: ({ manifest }, { projectGraphNode }) => [manifest ?? `${projectGraphNode.name}.uplugin`], manifest: Released })({
     readVersion: ({ manifest }) => manifest.VersionName,

@@ -20,8 +20,6 @@ pub(super) fn expected_version(pool: &Pool<'_>) -> Result<Option<u64>, AppError>
     pool.project.config.sandbox.environment.as_ref().map(read).transpose()
 }
 
-fn lookup(client: &Client, name: &str) -> Result<Environment, AppError> { client.environment(name)?.ok_or_else(|| CommandError::NoEnvironment { environment: name.to_owned() }.into()) }
-
 pub(super) fn renewed(connection: &Connection<'_>, state: &ProjectState) -> Option<String> {
     let (member, id) = (&connection.taken.member, connection.taken.target.alias.as_str());
     let Pool { provider, store, project, .. } = connection.pool;
@@ -47,3 +45,5 @@ pub(super) fn renewed(connection: &Connection<'_>, state: &ProjectState) -> Opti
         .and_then(|name| upgrade(name).unwrap_or_else(|error| Some(format!("could not move to the newest version of environment {name}: {error}"))));
     Some(renewed.unwrap_or_else(replace))
 }
+
+fn lookup(client: &Client, name: &str) -> Result<Environment, AppError> { client.environment(name)?.ok_or_else(|| CommandError::NoEnvironment { environment: name.to_owned() }.into()) }

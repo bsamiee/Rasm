@@ -9,12 +9,14 @@ import { test } from '#/cargo-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const UNIFIED = { '.cargo/config.toml': '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "workspace"\n' };
+const COPIED = '\n[lib]\ncrate-type = ["lib", "staticlib"]\n';
+const FAILING = '#[test]\nfn two_is_three() {\n    assert_eq!(two(), 3);\n}\n';
 const NEXTEST = { '.config/nextest.toml': '[profile.default]\nfail-fast = false\n' };
 const TWO = 'pub fn two() -> u32 {\n    2\n}\n';
-const FAILING = '#[test]\nfn two_is_three() {\n    assert_eq!(two(), 3);\n}\n';
-const COPIED = '\n[lib]\ncrate-type = ["lib", "staticlib"]\n';
+const UNIFIED = { '.cargo/config.toml': '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "workspace"\n' };
+
 const BROKEN = { manifest: COPIED, files: { 'src/lib.rs': 'pub fn two() -> u32 {\n    absent_function()\n}\n' } };
+
 const PACKAGES = {
     two: { manifest: COPIED, files: { 'src/lib.rs': `${TWO}\n#[test]\nfn two_is_two() {\n    assert_eq!(two(), 2);\n}\n` } },
     app: { manifest: '\n[dependencies]\ntwo = { path = "../two", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{}", two::two());\n}\n\n#[test]\nfn reads_two() {\n    assert_eq!(two::two(), 2);\n}\n' } },

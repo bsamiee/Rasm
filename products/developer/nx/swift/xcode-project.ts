@@ -8,12 +8,18 @@ import { Xcconfig } from '#/xcconfig';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const VERSION_KEY = 'MARKETING_VERSION';
-const SCRIPT_PATH = /\$(?:\((?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\)|\{(?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\}|PROJECT_DIR|SOURCE_ROOT|SRCROOT)\/(?<path>[^\s"$&';<>\\`\|]+)/gv;
-const PATH_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
 const APPLICATION_TYPES: ReadonlySet<string | undefined> = new Set(['application', 'com.apple.product-type.application']);
+const PATH_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
+const SCRIPT_PATH = /\$(?:\((?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\)|\{(?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\}|PROJECT_DIR|SOURCE_ROOT|SRCROOT)\/(?<path>[^\s"$&';<>\\`\|]+)/gv;
+const VERSION_KEY = 'MARKETING_VERSION';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+interface Reference {
+    readonly owner: string;
+    readonly setting: string;
+    readonly path?: string | undefined;
+}
 
 interface FileNode {
     readonly kind?: string;
@@ -24,17 +30,27 @@ interface FileNode {
     readonly children?: readonly FileNode[];
 }
 
-interface Reference {
-    readonly owner: string;
-    readonly setting: string;
-    readonly path?: string | undefined;
-}
+const FileNode: Schema.Codec<FileNode> = Schema.Struct({ ...Struct.Record(['kind', 'name', 'path', 'id'] as const, Schema.optionalKey(Schema.String)), 'target-membership': Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), children: Schema.suspend(() => FileNode).pipe(Schema.Array, Schema.optionalKey) });
 
-const ScriptInputs = Schema.Struct({ files: NxWorkspace.listOf(Schema.String), lists: NxWorkspace.listOf(Schema.String), script: Schema.optionalKey(Schema.String) });
 const BuildSettings = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const FileReference = Schema.Union([Schema.String, Schema.Struct({ anchor: Schema.String, 'relative-path': Schema.optionalKey(Schema.String) })]);
+const ScriptInputs = Schema.Struct({ files: NxWorkspace.listOf(Schema.String), lists: NxWorkspace.listOf(Schema.String), script: Schema.optionalKey(Schema.String) });
 const Configuration = Schema.Union([Schema.String, Schema.Struct({ name: Schema.NonEmptyString, file: Schema.optionalKey(FileReference) })]);
-const FileNode: Schema.Codec<FileNode> = Schema.Struct({ ...Struct.Record(['kind', 'name', 'path', 'id'] as const, Schema.optionalKey(Schema.String)), 'target-membership': Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), children: Schema.suspend(() => FileNode).pipe(Schema.Array, Schema.optionalKey) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DECODING]
+
+const descend = (element: Xml.Element, ...path: readonly string[]) => Array.reduce(path, [element], (elements, name) => elements.flatMap(Xml.children(name)));
+const elementsOf = ({ children }: Pick<XmlElement, 'children'>) => children.filter((child) => child instanceof XmlElement);
+const failWith = (origin: string, verb: string) => (error: unknown) => new Cause.UnknownError(error, `${origin} ${verb} ${Error.isError(error) ? error.message : globalThis.String(error)}`);
+const isStated = <A extends object>(value: string | A): value is A => !Predicate.isString(value);
+const stemOf = (path: string) => basename(path, extname(path));
+
+const decodeJson5 = <A, E, R>(file: string, text: string, decode: (value: unknown) => Effect.Effect<A, E, R>) => Json5.parse(text).pipe(Effect.fromResult, Effect.flatMap(decode), Effect.mapError(failWith(file, 'undecodable')));
+const readText = (workspaceRoot: string, file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(resolve(workspaceRoot, file))).pipe(Effect.mapError(failWith(file, 'unreadable')));
+const readRoot = (workspaceRoot: string, file: string) => Effect.flatMap(readText(workspaceRoot, file), (text) => Xml.parse(text).pipe(Effect.fromResult, Effect.mapError(failWith(file, 'undecodable'))));
+
 const decodeProject = Schema.decodeUnknownEffect(
     Schema.Struct({
         'default-configuration': Schema.NonEmptyString,
@@ -60,18 +76,6 @@ const decodeProject = Schema.decodeUnknownEffect(
     }),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [DECODING]
-
-const stemOf = (path: string) => basename(path, extname(path));
-const failWith = (origin: string, verb: string) => (error: unknown) => new Cause.UnknownError(error, `${origin} ${verb} ${Error.isError(error) ? error.message : globalThis.String(error)}`);
-const readText = (workspaceRoot: string, file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(resolve(workspaceRoot, file))).pipe(Effect.mapError(failWith(file, 'unreadable')));
-const decodeJson5 = <A, E, R>(file: string, text: string, decode: (value: unknown) => Effect.Effect<A, E, R>) => Json5.parse(text).pipe(Effect.fromResult, Effect.flatMap(decode), Effect.mapError(failWith(file, 'undecodable')));
-const isStated = <A extends object>(value: string | A): value is A => !Predicate.isString(value);
-const descend = (element: Xml.Element, ...path: readonly string[]) => Array.reduce(path, [element], (elements, name) => elements.flatMap(Xml.children(name)));
-const readRoot = (workspaceRoot: string, file: string) => Effect.flatMap(readText(workspaceRoot, file), (text) => Xml.parse(text).pipe(Effect.fromResult, Effect.mapError(failWith(file, 'undecodable'))));
-const elementsOf = ({ children }: Pick<XmlElement, 'children'>) => children.filter((child) => child instanceof XmlElement);
 const plistValues = (text: string, key: string) =>
     Effect.map(Effect.try({ try: () => parseXml(text, { includeOffsets: true }), catch: (cause) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : 'no XML') }), ({ root }) => {
         const children = Array.fromNullishOr(root).flatMap(elementsOf).flatMap(elementsOf);

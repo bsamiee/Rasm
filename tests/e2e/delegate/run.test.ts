@@ -10,17 +10,22 @@ import { Array, Effect, FileSystem, Layer, Record, Schedule, Schema, Stream, Str
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PLUGIN = join(import.meta.dirname, '../../../.artifacts/vite/@rasm/delegate');
-const RUN = 'mcp__delegate__run';
 const ASKED = /^run (?<inputs>\[.*\])$/mv;
+const PLUGIN = join(import.meta.dirname, '../../../.artifacts/vite/@rasm/delegate');
 const REPORT = /<result>(?<report>[\s\S]*?)<\/result>/gv;
+const RUN = 'mcp__delegate__run';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Inputs = Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Json)));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeInputs = Schema.decodeSync(Inputs);
-const encodeInputs = Schema.encodeSync(Inputs);
 const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(1)));
+const encodeInputs = Schema.encodeSync(Inputs);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const run = Effect.fnUntraced(function* ({
     programs,

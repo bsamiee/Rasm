@@ -25,7 +25,6 @@ pub(crate) fn item_path(cx: &LateContext<'_>, item: DefId) -> String {
 }
 
 pub(crate) fn path(tcx: TyCtxt<'_>, namespace: PathNS, named: &str) -> Option<DefId> { lookup_path_str(tcx, namespace, named).into_iter().next() }
-
 pub(crate) fn paths(tcx: TyCtxt<'_>, namespace: PathNS, listed: &[&str]) -> FxHashSet<DefId> { listed.iter().flat_map(|listed| lookup_path_str(tcx, namespace, listed)).collect() }
 
 pub(crate) fn resolve<T>(tcx: TyCtxt<'_>, namespace: PathNS, table: &[(&str, T)]) -> FxHashMap<DefId, T>
@@ -34,6 +33,7 @@ where T: Copy {
 }
 
 pub(crate) fn associated_trait(tcx: TyCtxt<'_>, item: DefId) -> Option<DefId> { tcx.trait_of_assoc(tcx.opt_associated_item(item)?.trait_item_or_self().ok()?) }
+pub(crate) fn impl_owner(tcx: TyCtxt<'_>, item: DefId) -> Option<Ty<'_>> { tcx.impl_of_assoc(item).map(|implementation| tcx.type_of(implementation).instantiate_identity().skip_normalization()) }
 
 pub(crate) fn inherent_methods<T>(tcx: TyCtxt<'_>, owners: impl IntoIterator<Item = (DefId, T)>) -> impl Iterator<Item = (DefId, T)>
 where T: Copy {
@@ -45,8 +45,6 @@ where T: Copy {
             .map(move |item| (item.def_id, value))
     })
 }
-
-pub(crate) fn impl_owner(tcx: TyCtxt<'_>, item: DefId) -> Option<Ty<'_>> { tcx.impl_of_assoc(item).map(|implementation| tcx.type_of(implementation).instantiate_identity().skip_normalization()) }
 
 pub(crate) fn helper_arguments(tcx: TyCtxt<'_>, item: DefId, name: Symbol) -> impl Iterator<Item = (Span, &TokenStream)> {
     item.get_attrs(&tcx).iter().filter_map(move |attribute| match attribute {

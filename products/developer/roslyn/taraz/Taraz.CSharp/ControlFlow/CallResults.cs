@@ -83,6 +83,7 @@ public sealed class DroppedStructEditRule() : CompilationStartAnalyzer(Descripto
                 "O:System.Drawing.Rectangle.Inflate", "O:System.Drawing.RectangleF.Inflate", "O:System.Drawing.Rectangle.Intersect", "O:System.Drawing.RectangleF.Intersect",
                 "O:System.HashCode.Add", "O:System.HashCode.AddBytes", "O:System.Threading.SpinWait.Reset", "O:System.Threading.SpinWait.SpinOnce"),
         ];
+
         private SourceGraph<IMethodSymbol, bool> Edits => field ??= new(Effects);
 
         internal bool IsEdit(IMethodSymbol method, CancellationToken token) => !HasPointer(method.ContainingType) && Edits.From(method, token).Any(static writes => writes);

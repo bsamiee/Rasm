@@ -22,6 +22,12 @@ namespace MsbuildAnalyzer;
 
 internal sealed record Consumer(NuGetFramework Framework, HashMap<EqStringOrdinalIgnoreCase, string, ProjectElement> Pinned, HashMap<EqStringOrdinalIgnoreCase, string, NuGetVersion> Supplied);
 
+internal sealed record Manifest(string Id, string Written, NuGetVersion Version, string Band) {
+    public string Package => $"{Id}.Manifest-{Band}";
+
+    public string Spelled(NuGetVersion version) => $"{version.ToNormalizedString()}/{Band}";
+}
+
 internal sealed record Pin(ProjectElement Element, string Written, VersionRange Range, Seq<(string Id, Seq<Consumer> Consumers)> Packages) {
     public Seq<string> Ids => Packages.Map(static package => package.Id);
 
@@ -34,25 +40,19 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
             .Match(Some: stated => $"{Written.AsSpan(0, stated.Start)}{version.ToNormalizedString()}{Written.AsSpan(stated.Start + stated.Length)}", None: () => Written);
 }
 
-internal sealed record Manifest(string Id, string Written, NuGetVersion Version, string Band) {
-    public string Package => $"{Id}.Manifest-{Band}";
-
-    public string Spelled(NuGetVersion version) => $"{version.ToNormalizedString()}/{Band}";
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class Catalog {
     private static readonly Seq<string> s_pinning = Seq("PackageVersion", "GlobalPackageReference");
+
+    [GeneratedRegex("""(?<=^|[\r\n])(?<row>[ \t]*<(?:PackageVersion|GlobalPackageReference)\s[^\r\n]*?>)[ \t]*(?=<!--)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Commented { get; }
 
     [GeneratedRegex("^(?![0-9]+$)g?[0-9a-f]{7,40}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Commit { get; }
 
     [GeneratedRegex("""\$\((?<name>\w+)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Reference { get; }
-
-    [GeneratedRegex("""(?<=^|[\r\n])(?<row>[ \t]*<(?:PackageVersion|GlobalPackageReference)\s[^\r\n]*?>)[ \t]*(?=<!--)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex Commented { get; }
 
     public static IO<int> Upgrade(string root, string solution, Option<string> workloads, bool dry)
         => from pins in IO.lift(() => Pinned(solution))
@@ -75,17 +75,7 @@ internal static partial class Catalog {
            })
            select 0;
 
-    private static Option<NuGetVersion> Newest(Manifest manifest, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
-        Option<DateTimeOffset> prior = Release(released, manifest.Package, manifest.Version).Bind(static found => Optional(found.Published));
-        return Optional(released.Find(manifest.Package).ToSeq()
-                .Bind(static versions => versions.Values.ToSeq())
-                .Filter(found => found.Identity.Version > manifest.Version && Admitted(found, prior))
-                .AsEnumerable()
-                .Max(static found => found.Identity.Version));
-    }
-
-    private static bool Admitted(IPackageSearchMetadata found, Option<DateTimeOffset> prior)
-        => found.IsListed && (!found.Identity.Version.IsPrerelease || (!found.Identity.Version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published)));
+    // --- [PROJECTS]
 
     private static Seq<Pin> Pinned(string solution) {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
@@ -145,6 +135,8 @@ internal static partial class Catalog {
             _ => HashMap<NuGetFramework, FrozenSet<string>>(),
         };
 
+    // --- [PACKAGES]
+
     private static IO<HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>>> Released(string root, Seq<string> ids)
         => IO.liftAsync(async env => {
             ISettings settings = Settings.LoadDefaultSettings(root);
@@ -163,6 +155,9 @@ internal static partial class Catalog {
     private static Option<IPackageSearchMetadata> Release(HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released, string id, NuGetVersion version)
         => released.Find(id).Bind(versions => versions.Find(version));
 
+    private static bool Admitted(IPackageSearchMetadata found, Option<DateTimeOffset> prior)
+        => found.IsListed && (!found.Identity.Version.IsPrerelease || (!found.Identity.Version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published)));
+
     private static Option<Seq<PackageDependency>> Dependencies(IPackageSearchMetadata release, NuGetFramework framework)
         => release.DependencySets.ToArray() switch {
             [] => Some(Seq<PackageDependency>()),
@@ -172,6 +167,17 @@ internal static partial class Catalog {
                     static group => group.TargetFramework))
                 .Map(static group => toSeq(group.Packages)),
         };
+
+    private static Option<NuGetVersion> Newest(Manifest manifest, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
+        Option<DateTimeOffset> prior = Release(released, manifest.Package, manifest.Version).Bind(static found => Optional(found.Published));
+        return Optional(released.Find(manifest.Package).ToSeq()
+                .Bind(static versions => versions.Values.ToSeq())
+                .Filter(found => found.Identity.Version > manifest.Version && Admitted(found, prior))
+                .AsEnumerable()
+                .Max(static found => found.Identity.Version));
+    }
+
+    // --- [VERSIONS]
 
     private static Seq<NuGetVersion> Ranked(Pin pin, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
         bool Usable(NuGetVersion current, NuGetVersion version)
@@ -208,6 +214,8 @@ internal static partial class Catalog {
             .FirstOrDefault(static plan => plan.Remaining.IsEmpty).Choices ?? throw new InvalidOperationException("No catalog versions satisfy the dependencies of every pinned package.");
         return toHashMap(toSeq(solved).Choose(static row => row.Value.Head.Map(version => (row.Key, version))));
     }
+
+    // --- [FILES]
 
     private static void Written(Seq<(Pin Pin, string Spelled)> moves, bool dry) {
         toSeq(moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject, static move => (move.Pin.Element.Location, move.Pin.Written, move.Spelled)))

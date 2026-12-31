@@ -17,6 +17,7 @@ internal sealed partial class LayerReader {
 
     public static readonly LayerReader Blender = new("blender",
         Layers("Combined", nameof(RenderGuide.Depth), "Position", Matrix4x4.Identity, Matrix4x4.Identity), view: false);
+
     public static readonly LayerReader NukeWorld = new("nuke-world", s_nuke, view: false);
     public static readonly LayerReader NukeView = new("nuke-view", s_nuke, view: true);
 

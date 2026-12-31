@@ -187,7 +187,6 @@ impl<'tcx> Visitor<'tcx> for Walk<'tcx> {
     type NestedFilter = nested_filter::All;
 
     fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
-
     fn visit_ident(&mut self, ident: Ident) { self.seen.insert(ident.span.lo()); }
 
     fn visit_item(&mut self, i: &'tcx Item<'tcx>) {

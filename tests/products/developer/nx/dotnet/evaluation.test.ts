@@ -9,13 +9,13 @@ const Report = Schema.fromJsonString(Schema.Struct({ nodes: Schema.Array(Schema.
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const configs = (...folders: readonly string[]) => ['', ...folders.map((folder) => `${folder}/`)].flatMap((folder) => [`${folder}.editorconfig`, `${folder}.globalconfig`]);
+const documented = (directory: string, options = '') => project(properties({ OpenApiDocumentsDirectory: directory, OpenApiGenerateDocumentsOptions: options }));
+const documents = (...listed: readonly string[]) => ({ evaluated: { documents: listed }, declared: [{ configuration: 'Release', documents: listed }] });
+const locked = (...ids: readonly string[]) => Struct.Record(ids, { type: 'Transitive', resolved: '1.0.0', contentHash: '' });
 const project = (...elements: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>${elements.join('')}</Project>`;
 const properties = (values: Record.ReadonlyRecord<string, string>) => `<PropertyGroup>${Record.collect(values, (name, value) => `<${name}>${value}</${name}>`).join('')}</PropertyGroup>`;
 const reference = (id: string) => `<ItemGroup><PackageReference Include="${id}" Version="1.0.0" /></ItemGroup>`;
-const documented = (directory: string, options = '') => project(properties({ OpenApiDocumentsDirectory: directory, OpenApiGenerateDocumentsOptions: options }));
-const documents = (...listed: readonly string[]) => ({ evaluated: { documents: listed }, declared: [{ configuration: 'Release', documents: listed }] });
-const configs = (...folders: readonly string[]) => ['', ...folders.map((folder) => `${folder}/`)].flatMap((folder) => [`${folder}.editorconfig`, `${folder}.globalconfig`]);
-const locked = (...ids: readonly string[]) => Struct.Record(ids, { type: 'Transitive', resolved: '1.0.0', contentHash: '' });
 
 const SUPPORT = {
     'shared/Directory.Build.props': '<Project><Import Project="$(MSBuildThisFileDirectory)build/Common.props" /></Project>',

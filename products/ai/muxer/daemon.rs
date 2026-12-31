@@ -108,6 +108,8 @@ impl Daemon {
         Ok(())
     }
 
+    // --- [LIFECYCLE]
+
     async fn replaced(&self) {
         const INTERVAL: Duration = Duration::from_secs(5);
         let mut rounds = time::interval(INTERVAL);
@@ -128,6 +130,8 @@ impl Daemon {
         self.tasks.close();
         self.tasks.wait().await;
     }
+
+    // --- [ROUTES]
 
     fn snapshot(State(daemon): State<Arc<Self>>) -> impl Future<Output = Response> {
         let readings = daemon.memory.as_ref().map_or_default(|read| read());

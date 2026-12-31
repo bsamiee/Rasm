@@ -13,41 +13,55 @@ import { runDeveloperTool } from '#/run-developer-tool';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
-const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
-const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
-const FRAMEWORK_HOSTS = { Metal: 'metal', MetalFX: 'metal', Vision: 'vision' } as const;
 const CLANG_LANGUAGES = {
     c: { extensions: ['.c'], language: 'c', flags: [] },
     'objective-c': { extensions: ['.m'], language: 'c', flags: ['-fobjc-arc', '-fmodules'] },
     'c++': { extensions: ['.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx'], language: 'cxx', flags: [] },
     'objective-c++': { extensions: ['.mm'], language: 'cxx', flags: ['-fobjc-arc'] },
 } as const;
+
 const CLANG_EXTENSIONS: ReadonlySet<string> = new Set(Record.values(CLANG_LANGUAGES).flatMap(({ extensions }) => extensions));
-const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;
-const TOOLS_RELEASE = /^\u{FEFF}?\/\/\s*swift-tools-version:\s*(?<major>\d+)\.(?<minor>\d+)/v;
-const LITERAL_PATH = /"(?<path>[^\n"\/\\]+(?:\/[^\n"\/\\]+)+)"/gv;
-const BUILD_CACHING = { flag: '--enable-build-caching', text: '6.5', rank: 6005 } as const;
-const STANDARD_FLAG = /^--?std=/v;
+
 const BENCHMARK_PLUGIN = 'BenchmarkPlugin';
-const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
+const BUILD_CACHING = { flag: '--enable-build-caching', text: '6.5', rank: 6005 } as const;
+const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
+const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
+const FRAMEWORK_HOSTS = { Metal: 'metal', MetalFX: 'metal', Vision: 'vision' } as const;
+const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
+
+const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;
+const LITERAL_PATH = /"(?<path>[^\n"\/\\]+(?:\/[^\n"\/\\]+)+)"/gv;
+const STANDARD_FLAG = /^--?std=/v;
+const TOOLS_RELEASE = /^\u{FEFF}?\/\/\s*swift-tools-version:\s*(?<major>\d+)\.(?<minor>\d+)/v;
+
 const SDK = 'macosx';
 const SELECTED_DEVELOPER_FOLDER = '/var/db/xcode_select_link';
+const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
 const PLATFORMS = Option.toArray(NxWorkspace.platform(SDK));
 const IS_SUPPORTED = PLATFORMS.some((system) => system === platform);
 const TIME_LIMIT = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type SwiftPackage = Effect.Success<ReturnType<Effect.Success<ReturnType<typeof SwiftPackage.open>>['read']>>;
+
 interface InferenceContext extends Pick<Plugin['Context'], 'workspaceRoot' | 'cacheRoot'> {
     readonly answers: Plugin['Context']['answers'];
 }
 
-const Strings = NxWorkspace.listOf(Schema.String);
-const SettingValue = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey);
-const TargetDependency = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]).pipe(Schema.optionalKey);
+const PlatformVersions = NxWorkspace.listOf(Schema.Struct({ platformName: Schema.String, version: Schema.String }));
 const ProductDependency = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey);
+const SettingValue = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey);
+const Strings = NxWorkspace.listOf(Schema.String);
+const TargetDependency = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]).pipe(Schema.optionalKey);
+
+const RemoteDependency = Schema.Struct({
+    identity: Schema.String,
+    location: Schema.Struct({ remote: NxWorkspace.listOf(Schema.Struct({ urlString: Schema.String })) }),
+    requirement: Schema.Struct({ range: NxWorkspace.listOf(Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString })), exact: NxWorkspace.listOf(Schema.SemVerFromString) }),
+});
+
 const Settings = NxWorkspace.listOf(
     Schema.Struct({
         tool: Schema.String,
@@ -55,12 +69,7 @@ const Settings = NxWorkspace.listOf(
         kind: Schema.Struct({ ...Struct.Record(['define', 'headerSearchPath', 'linkedFramework'], SettingValue), unsafeFlags: Schema.Struct({ value: Strings }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey), defaults: Schema.Struct({}).pipe(Schema.optionalKey) }),
     }),
 );
-const RemoteDependency = Schema.Struct({
-    identity: Schema.String,
-    location: Schema.Struct({ remote: NxWorkspace.listOf(Schema.Struct({ urlString: Schema.String })) }),
-    requirement: Schema.Struct({ range: NxWorkspace.listOf(Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString })), exact: NxWorkspace.listOf(Schema.SemVerFromString) }),
-});
-const PlatformVersions = NxWorkspace.listOf(Schema.Struct({ platformName: Schema.String, version: Schema.String }));
+
 const Dumped = Schema.fromJsonString(
     Schema.Struct({
         name: Schema.String,
@@ -84,20 +93,28 @@ const Dumped = Schema.fromJsonString(
         ),
     }),
 );
-const decodeRemotes = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: NxWorkspace.listOf(RemoteDependency) })) })));
-const decodePlatforms = Schema.decodeEffect(Schema.Struct({ platforms: PlatformVersions }).pipe(Schema.fromJsonString));
-const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString, paths: Schema.Struct({ runtimeResourcePath: Schema.NonEmptyString }), target: Schema.Struct({ unversionedTriple: Schema.NonEmptyString }) }).pipe(Schema.fromJsonString));
+
 const PublishedFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseRelease = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
-const macOSVersion = ({ platforms }: { readonly platforms: typeof PlatformVersions.Type }) => Array.findFirst(platforms, ({ platformName }) => platformName === 'macos').pipe(Option.map(Struct.get('version')));
+const decodePlatforms = Schema.decodeEffect(Schema.Struct({ platforms: PlatformVersions }).pipe(Schema.fromJsonString));
+const decodeRemotes = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: NxWorkspace.listOf(RemoteDependency) })) })));
+const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString, paths: Schema.Struct({ runtimeResourcePath: Schema.NonEmptyString }), target: Schema.Struct({ unversionedTriple: Schema.NonEmptyString }) }).pipe(Schema.fromJsonString));
+
+const binPath = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
 const deploymentArguments = (hostTriple: Option.Option<string>, version: Option.Option<string>) => Option.toArray(Option.all([hostTriple.pipe(Option.filter((triple) => triple.endsWith('-apple-macosx') || triple.endsWith('-apple-macos'))), version])).flatMap(([host, minimum]) => ['--triple', `${host}${minimum}`]);
-const withTimeLimit =
-    (subject: string) =>
-    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        Effect.flatMap(TIME_LIMIT, (duration) => Effect.timeoutOrElse(effect, { duration, orElse: () => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(duration)}, NX_SWIFT_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, subject) }));
+const macOSVersion = ({ platforms }: { readonly platforms: typeof PlatformVersions.Type }) => Array.findFirst(platforms, ({ platformName }) => platformName === 'macos').pipe(Option.map(Struct.get('version')));
+const manifestCache = (dynamic: boolean) => (dynamic ? ['--manifest-cache', 'none'] : []);
+const packageLocation = (folder: string, dump: typeof Dumped.Type) => ({ folder, localDependencies: dump.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))) });
+const parseRelease = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
+const scratchPath = (cacheRoot: string, folder: string) => posix.join(cacheRoot, 'swiftpm', folder, '.build');
+
+const compilerFlags = (language: 'c' | 'cxx', flags: readonly string[], fallback?: string | null) => {
+    const standard = flags.findLastIndex((flag) => STANDARD_FLAG.test(flag) && flag.includes('++') === (language === 'cxx'));
+    return [...flags.filter((flag, index) => index === standard || !STANDARD_FLAG.test(flag)), ...(standard === -1 ? Array.fromNullishOr(fallback).map((name) => `-std=${name}`) : [])];
+};
+
 const inspectToolchain = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const selection = yield* Config.all(Record.map(Struct.Record(TOOLCHAIN_ENVIRONMENT, Config.NonEmptyString), (read, name) => Config.option(read(name))));
@@ -113,15 +130,20 @@ const inspectToolchain = Effect.gen(function* () {
     return { installed: installedPaths, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, parseRelease(COMPILER_RELEASE)), hostTriple: Option.map(targetInfo, ({ target }) => target.unversionedTriple) };
 }).pipe(Effect.cachedWithTTL(Duration.zero), Effect.runSync);
 
-const compilerFlags = (language: 'c' | 'cxx', flags: readonly string[], fallback?: string | null) => {
-    const standard = flags.findLastIndex((flag) => STANDARD_FLAG.test(flag) && flag.includes('++') === (language === 'cxx'));
-    return [...flags.filter((flag, index) => index === standard || !STANDARD_FLAG.test(flag)), ...(standard === -1 ? Array.fromNullishOr(fallback).map((name) => `-std=${name}`) : [])];
-};
-const binPath = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
-const manifestCache = (dynamic: boolean) => (dynamic ? ['--manifest-cache', 'none'] : []);
-const scratchPath = (cacheRoot: string, folder: string) => posix.join(cacheRoot, 'swiftpm', folder, '.build');
-const packageLocation = (folder: string, dump: typeof Dumped.Type) => ({ folder, localDependencies: dump.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))) });
+const withTimeLimit =
+    (subject: string) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.flatMap(TIME_LIMIT, (duration) => Effect.timeoutOrElse(effect, { duration, orElse: () => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(duration)}, NX_SWIFT_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, subject) }));
+
 const SwiftPackage = {
+    clang: { languages: CLANG_LANGUAGES, extensions: CLANG_EXTENSIONS, compilerFlags },
+    home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
+    isSupported: IS_SUPPORTED,
+    platforms: PLATFORMS,
+    sdk: SDK,
+    toolchainInputs: [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }],
+    binPath,
+    buildCaching: (dynamicManifest: boolean) => [BUILD_CACHING.flag, ...manifestCache(dynamicManifest), ...(dynamicManifest ? ['--disable-build-manifest-caching'] : [])],
     link: <P extends ReturnType<typeof packageLocation>>(workspaceRoot: string, packages: readonly P[]) => {
         const folders = new Map(packages.map((local) => [resolve(workspaceRoot, local.folder), local] as const));
         const packageAt = (folder: string) => Array.fromNullishOr(folders.get(resolve(workspaceRoot, folder)));
@@ -132,31 +154,6 @@ const SwiftPackage = {
         };
         return { packageFolders: new Set(folders.keys()), packageAt, providers };
     },
-    platforms: PLATFORMS,
-    isSupported: IS_SUPPORTED,
-    sdk: SDK,
-    toolchainInputs: [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }],
-    buildCaching: (dynamicManifest: boolean) => [BUILD_CACHING.flag, ...manifestCache(dynamicManifest), ...(dynamicManifest ? ['--disable-build-manifest-caching'] : [])],
-    clang: { languages: CLANG_LANGUAGES, extensions: CLANG_EXTENSIONS, compilerFlags },
-    home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
-    scratchPath,
-    readDeployment: Effect.fnUntraced(function* ({ cwd, scratch, environment, dynamicManifest }: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly dynamicManifest: boolean }) {
-        const options = { cwd, env: environment };
-        const [manifest, { compilerVersion, target }] = yield* Effect.all(
-            [
-                runDeveloperTool(['swift', 'package', '--scratch-path', scratch, ...manifestCache(dynamicManifest), 'dump-package'], options).pipe(Effect.flatMap(({ stdout }) => decodePlatforms(stdout))),
-                runDeveloperTool(['swift', '-print-target-info'], options).pipe(Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout))),
-            ],
-            UNBOUNDED,
-        );
-        return { toolchain: compilerVersion, args: deploymentArguments(Option.some(target.unversionedTriple), macOSVersion(manifest)) };
-    }),
-    remoteDependencies: (folder: string, { cwd, scratch }: { readonly cwd: string; readonly scratch: string }) =>
-        runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch, 'dump-package'], { cwd }).pipe(
-            Effect.flatMap(({ stdout }) => decodeRemotes(stdout)),
-            Effect.map(({ dependencies }) => dependencies.flatMap(Struct.get('sourceControl'))),
-        ),
-    binPath,
     open: Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, answers }: InferenceContext, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const { installed, executables, compiler, hostTriple } = yield* inspectToolchain.pipe(withTimeLimit(workspaceRoot));
@@ -399,9 +396,24 @@ const SwiftPackage = {
             }),
         };
     }),
+    readDeployment: Effect.fnUntraced(function* ({ cwd, scratch, environment, dynamicManifest }: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly dynamicManifest: boolean }) {
+        const options = { cwd, env: environment };
+        const [manifest, { compilerVersion, target }] = yield* Effect.all(
+            [
+                runDeveloperTool(['swift', 'package', '--scratch-path', scratch, ...manifestCache(dynamicManifest), 'dump-package'], options).pipe(Effect.flatMap(({ stdout }) => decodePlatforms(stdout))),
+                runDeveloperTool(['swift', '-print-target-info'], options).pipe(Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout))),
+            ],
+            UNBOUNDED,
+        );
+        return { toolchain: compilerVersion, args: deploymentArguments(Option.some(target.unversionedTriple), macOSVersion(manifest)) };
+    }),
+    remoteDependencies: (folder: string, { cwd, scratch }: { readonly cwd: string; readonly scratch: string }) =>
+        runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch, 'dump-package'], { cwd }).pipe(
+            Effect.flatMap(({ stdout }) => decodeRemotes(stdout)),
+            Effect.map(({ dependencies }) => dependencies.flatMap(Struct.get('sourceControl'))),
+        ),
+    scratchPath,
 } as const;
-
-type SwiftPackage = Effect.Success<ReturnType<Effect.Success<ReturnType<typeof SwiftPackage.open>>['read']>>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

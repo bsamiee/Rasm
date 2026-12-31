@@ -16,7 +16,6 @@ internal import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private nonisolated struct CodexPackage: Decodable { let entrypoint: String }
-
 private nonisolated struct DaemonSettings: Decodable { let featureOverrides: [String: Bool]? }
 
 nonisolated struct CodexProcess: CustomStringConvertible, Equatable, Sendable {
@@ -95,7 +94,6 @@ actor CodexClient: ProviderClient {
     }
 
     func releaseStore(id: UUID) async throws(AccountError) { await stopServer(locations.codexHome(id)) }
-
     func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [FileEvent.contentChanges(of: CodexLogin.file(in: activeHome))] }
 
     // --- [SWITCHES]

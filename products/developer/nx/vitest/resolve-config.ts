@@ -7,12 +7,9 @@ import { Array, Cause, Effect, Formatter, Option, Predicate, Record, Schema, Str
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir'], Schema.optionalKey(Schema.String))));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir'], Schema.optionalKey(Schema.String))));
 const resolutionError = (cause: unknown) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : Formatter.format(cause));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

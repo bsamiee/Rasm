@@ -19,5 +19,5 @@ fn main() {
 }
 ```
 
-- Values build in `main` and pass to each operation that reads or writes them
+- Build values in `main` and pass them to each operation that reads or writes them
 - Diagnostics state the rewrite in their help, with no automatic fix

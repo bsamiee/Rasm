@@ -4,7 +4,7 @@ Reports structs built at one site with only `Display` or `Debug` impls.
 
 ## [01]-[REASON]
 
-Structs built at one site to carry a `Display` or `Debug` impl restate a closure `fmt::from_fn` takes.
+Structs built at one site to implement `Display` or `Debug` restate a closure `fmt::from_fn` takes.
 
 ## [02]-[REWRITE]
 

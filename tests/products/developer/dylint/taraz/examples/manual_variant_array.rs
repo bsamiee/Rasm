@@ -3,11 +3,8 @@ use core::hint::black_box;
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ALL: [Mode; 2] = [Mode::Fast, Mode::Slow];
-
 const BOTH: &[Mode] = &[Mode::Fast, Mode::Slow]; //~ manual_variant_array
-
 const HOT: [Mode; 1] = [Mode::Fast];
-
 const PRIORITY: [Mode; 2] = [Mode::Slow, Mode::Fast];
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -9,9 +9,12 @@ namespace MaterialStudio;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class StudioTheme {
+    internal static StyleRole Bar { get; } = new(StyleRole.Toolbar);
+
     private static readonly Backdrop.Blur s_frost = new(new StyleLength(20f)) { Saturation = 1.16d };
     private static readonly ColorValue.Ink s_ink = new(Ink.Strong);
     private static readonly ViewStyle s_chosen = ViewStyle.Contrasting(s_ink);
+
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = s_ink,
         Lengths = [(LengthProperty.Radius, Gap.Inset), (LengthProperty.Inset, Gap.Cell)],
@@ -21,8 +24,6 @@ internal static class StudioTheme {
             (StyleState.Pressed, s_chosen), (StyleState.Focused, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
         ],
     };
-
-    internal static StyleRole Bar { get; } = new(StyleRole.Toolbar);
 
     private static readonly StyleSheet s_rules = new([
         (Bar, ViewStyle.Unpainted with {

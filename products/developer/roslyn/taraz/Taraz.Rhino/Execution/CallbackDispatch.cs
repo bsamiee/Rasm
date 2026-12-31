@@ -12,12 +12,11 @@ namespace Taraz.Rhino.Execution;
 internal sealed class CallbackDispatch(CompilationStart host, RhinoCommonSymbols rhino) {
     private readonly ConcurrentDictionary<IParameterSymbol, bool> _dispatch = new(DeclarationComparer.s_shared);
 
+    private readonly EffectSdk _effects = host.Table(static start => new EffectSdk(start));
     private readonly ImmutableArray<ISymbol> _interfaceEffects = host.Members(MemberRole.UiDispatch);
 
     private readonly ImmutableArray<ISymbol> _runs = host.Members(
         "O:LanguageExt.IO`1.Run", "O:LanguageExt.IO`1.RunAsync", "O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync");
-
-    private readonly EffectSdk _effects = host.Table(static start => new EffectSdk(start));
 
     internal ExecutionThread? ThreadTest(IOperation condition, bool outcome)
         => SkipConversions(condition) switch {

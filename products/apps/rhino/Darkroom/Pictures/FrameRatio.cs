@@ -16,17 +16,37 @@ internal closed record FrameRatio {
     internal sealed record Proportion(int Wide, int Tall) : FrameRatio;
 
     internal sealed record Paper(SheetSize Size, SheetOrientation Orientation, double Dpi = 300d) : FrameRatio {
-        internal (UnitsNet.Length Width, UnitsNet.Length Height) Sides => Orientation.Extent(Size);
-
-        private PrintResolution Resolution => new(Dpi, Size.IsMetric ? UnitSystem.Centimeters : UnitSystem.Inches);
-
         public Size Pixels => Resolution.Pixels(Sides);
-
         public RenderSize RenderSize => new(Pixels) { Print = Some(Resolution) };
+        internal (UnitsNet.Length Width, UnitsNet.Length Height) Sides => Orientation.Extent(Size);
+        private PrintResolution Resolution => new(Dpi, Size.IsMetric ? UnitSystem.Centimeters : UnitSystem.Inches);
     }
 
     public static Seq<FrameRatio> Formats { get; } = Seq((3, 2), (16, 9), (2, 1), (1, 1), (4, 5), (9, 16))
         .Map<FrameRatio>(static sides => new Proportion(sides.Item1, sides.Item2)).Strict();
+
+    public Option<Factor> Aspect
+        => this switch {
+            Whole or Crop => None,
+            Proportion ratio => Factor.Validated((float)ratio.Wide / ratio.Tall).ToOption(),
+            Paper { Sides: var (width, height) } => Factor.Validated((float)(width / height).ToDouble()).ToOption(),
+        };
+
+    public string Title(CultureInfo culture)
+        => this switch {
+            Whole => Wording.Write(culture, "Frame.Whole"),
+            Crop => Wording.Write(culture, "Frame.Crop"),
+            Proportion { Wide: 1, Tall: 1 } => Wording.Write(culture, "Frame.Square"),
+            Proportion { Wide: var wide, Tall: var tall } => Wording.Write(culture, "Frame.Ratio", ("wide", wide), ("tall", tall)),
+            Paper { Size.Name: var name, Orientation: var orientation } => Wording.Write(culture,
+                orientation == SheetOrientation.Portrait ? "Frame.Portrait" : "Frame.Landscape", ("sheet", name)),
+        };
+
+    public double AspectAt(Size view)
+        => Aspect.Map(static factor => (double)(float)factor).IfNone(() => view is { Width: > 0, Height: > 0 } ? (double)view.Width / view.Height : 1d);
+
+    public Option<UnitRect> Area(Size view)
+        => Aspect.Filter(_ => view is { Width: > 0, Height: > 0 }).Map(proportion => UnitRect.Fitted(proportion, new Vector2(view.Width, view.Height)));
 
     public static Seq<RenderSize> Presets(double aspect)
         => Seq(2160, 4320, 5760).Map(width => new RenderSize(Extent(width, aspect)));
@@ -51,27 +71,4 @@ internal closed record FrameRatio {
 
     internal static bool Metric(CultureInfo culture)
         => (culture.IsNeutralCulture || culture.Equals(CultureInfo.InvariantCulture) ? RegionInfo.CurrentRegion : new RegionInfo(culture.Name)).IsMetric;
-
-    public string Title(CultureInfo culture)
-        => this switch {
-            Whole => Wording.Write(culture, "Frame.Whole"),
-            Crop => Wording.Write(culture, "Frame.Crop"),
-            Proportion { Wide: 1, Tall: 1 } => Wording.Write(culture, "Frame.Square"),
-            Proportion { Wide: var wide, Tall: var tall } => Wording.Write(culture, "Frame.Ratio", ("wide", wide), ("tall", tall)),
-            Paper { Size.Name: var name, Orientation: var orientation } => Wording.Write(culture,
-                orientation == SheetOrientation.Portrait ? "Frame.Portrait" : "Frame.Landscape", ("sheet", name)),
-        };
-
-    public Option<Factor> Aspect
-        => this switch {
-            Whole or Crop => None,
-            Proportion ratio => Factor.Validated((float)ratio.Wide / ratio.Tall).ToOption(),
-            Paper { Sides: var (width, height) } => Factor.Validated((float)(width / height).ToDouble()).ToOption(),
-        };
-
-    public double AspectAt(Size view)
-        => Aspect.Map(static factor => (double)(float)factor).IfNone(() => view is { Width: > 0, Height: > 0 } ? (double)view.Width / view.Height : 1d);
-
-    public Option<UnitRect> Area(Size view)
-        => Aspect.Filter(_ => view is { Width: > 0, Height: > 0 }).Map(proportion => UnitRect.Fitted(proportion, new Vector2(view.Width, view.Height)));
 }

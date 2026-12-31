@@ -37,6 +37,7 @@ internal sealed record Repairing : IDomains<Repairing> {
     public bool WholeBricks { get; init; } = true;
     public bool Straight { get; init; }
     public bool Erases { get; init; }
+
     internal Option<double> Year { get; init; }
     internal Option<Guid> Material { get; init; }
     internal Option<Guid> Chosen { get; init; }
@@ -67,11 +68,14 @@ internal static class RepairBrush {
     private static Fin<StudioState> OnChosen(StudioState state, Func<ChosenStroke, Fin<StudioState>> change) => Chosen(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(PaintedStroke))).Bind(change);
 
     private static double Year(StudioState state) => (state.Bench.Repair.Year || state.Age).IfNone(0d);
+    private static Option<MaterialEntry> Coat(StudioState state) => state.Bench.Repair.Material.Bind(id => state.Materials.Find(entry => entry.Id == id));
+
+    private static Fin<Option<MaterialEntry>> Coated(StudioState state)
+        => state.Bench.Repair.Kind.TakesMaterial ? Coat(state).Map(static entry => Some(entry)).ToFin(Fault.Of(RhinoReason.Missing, nameof(Repairing.Material))) : Option<MaterialEntry>.None;
 
     // --- [CHANGES]
 
     private static StudioState With(StudioState state, Func<Repairing, Repairing> change) => state.With(bench => bench with { Repair = change(bench.Repair) });
-
     private static StudioState Changed(StudioState state, Guid stroke, Func<PaintedStroke, Seq<PaintedStroke>> change) => state.With((_, own) => own.Repaint(stroke, change), everywhere: true);
 
     private static StudioState Added(StudioState state, Seq<PlacedObject> walls, PaintedStroke stroke)
@@ -91,11 +95,6 @@ internal static class RepairBrush {
             return RepairEvent.Of(finish.Design).Filter(held => held.Dated.IsSome && gone.Contains(held.Strokes)).FoldM(finish.Design, static (design, held) => held.Removed(design)).As()
                 .Bind(design => StudioState.Designed.Written(next, design));
         });
-
-    private static Option<MaterialEntry> Coat(StudioState state) => state.Bench.Repair.Material.Bind(id => state.Materials.Find(entry => entry.Id == id));
-
-    private static Fin<Option<MaterialEntry>> Coated(StudioState state)
-        => state.Bench.Repair.Kind.TakesMaterial ? Coat(state).Map(static entry => Some(entry)).ToFin(Fault.Of(RhinoReason.Missing, nameof(Repairing.Material))) : Option<MaterialEntry>.None;
 
     private static Fin<StudioState> Laid(StudioState state, BrushStroke drawn) {
         Repairing brush = state.Bench.Repair;
@@ -219,13 +218,6 @@ internal static class RepairBrush {
 
     // --- [CONTROLS]
 
-    private static Option<string> Unshown(StudioState state)
-        => Painted(state) switch { var painted => (painted.IsEmpty, DesignMaterial.Forming.IsSucc, painted.Exists(static row => !ObjectForming.CanForm(row.Placed))) } switch {
-            (true, _, _) or (false, true, false) => None,
-            (false, false, _) => "Changed strokes show as outlines. The wall shows them once this model is opened where materials can form.",
-            (false, true, true) => "Repairs on linked blocks and block members with painted faces show as outlines.",
-        };
-
     internal static Seq<Group<StudioState>> Groups { get; } = [
         new Group<StudioState>(
             Row.Of(static (StudioState state) => state.Bench.Repair.Kind) with {
@@ -266,4 +258,11 @@ internal static class RepairBrush {
             Name = "This stroke", Shown = static state => Chosen(state).IsSome,
         },
     ];
+
+    private static Option<string> Unshown(StudioState state)
+        => Painted(state) switch { var painted => (painted.IsEmpty, DesignMaterial.Forming.IsSucc, painted.Exists(static row => !ObjectForming.CanForm(row.Placed))) } switch {
+            (true, _, _) or (false, true, false) => None,
+            (false, false, _) => "Changed strokes show as outlines. The wall shows them once this model is opened where materials can form.",
+            (false, true, true) => "Repairs on linked blocks and block members with painted faces show as outlines.",
+        };
 }

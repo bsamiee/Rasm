@@ -1,12 +1,11 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-# --- [IDENTITY]
-
 [package]
 name              = "taraz-tests"
 edition.workspace = true
 
-# --- [NX]
+[package.metadata.cargo-shear]
+ignored-paths = ["examples/orphan_module/**", "examples/single_reader/**"]
 
 [package.metadata.nx]
 implicitDependencies = ["taraz", "taraz_tests_stable"]
@@ -14,14 +13,7 @@ implicitDependencies = ["taraz", "taraz_tests_stable"]
 [package.metadata.nx.targets.test]
 inputs = ["...", { env = "DYLINT_RUSTFLAGS" }, { runtime = "cargo dylint --version" }]
 
-# --- [CARGO_SHEAR]
-
-[package.metadata.cargo-shear]
-ignored-paths = ["examples/orphan_module/**", "examples/single_reader/**"]
-
 # --- [TARGETS] --------------------------------------------------------------------------
-
-# --- [EXAMPLE]
 
 [[example]]
 name = "assertions_outside_tests"
@@ -74,8 +66,6 @@ crate-type = ["lib"]
 [[example]]
 name       = "untyped_error_exported"
 crate-type = ["lib"]
-
-# --- [TEST]
 
 [[test]]
 name = "expansions"

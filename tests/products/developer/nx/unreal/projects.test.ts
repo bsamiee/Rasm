@@ -7,7 +7,9 @@ import { describe, expect } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
+
 const ENGINE = { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n' };
+
 const enabling = (plugins: readonly string[], EngineAssociation = '../Engine') => Formatter.formatJson({ FileVersion: 3, EngineAssociation, Plugins: plugins.map((Name) => ({ Name, Enabled: true })) });
 
 // --- [TESTS] ---------------------------------------------------------------------------

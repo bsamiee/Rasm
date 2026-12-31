@@ -15,13 +15,9 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
     }
 
     private readonly ImmutableArray<ISymbol> _recordEnds = host.Members("M:Rhino.RhinoDoc.EndUndoRecord(System.UInt32)");
-
     private readonly ImmutableArray<ISymbol> _recordConstructors = host.Members("O:Rhino.RhinoDocUndoRecord.#ctor");
-
     private readonly ImmutableArray<ISymbol> _recordDisposals = host.Members("M:Rhino.RhinoDocUndoRecord.Dispose", "M:System.IDisposable.Dispose");
-
     private readonly ImmutableArray<ISymbol> _recordingTests = host.Members("P:Rhino.RhinoDoc.UndoRecordingIsActive");
-
     private readonly ImmutableArray<ISymbol> _recordSerials = host.Members("P:Rhino.RhinoDoc.CurrentUndoRecordSerialNumber");
 
     internal bool IsUndoStart(ISymbol? member)

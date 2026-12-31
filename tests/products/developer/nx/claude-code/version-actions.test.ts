@@ -9,6 +9,7 @@ import { expect, vi } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const manifest = (version: string) => `{\n    "name": "delegate",\n    "version": "${version}",\n    "description": "Delegate"\n}\n`;
+
 const marketplace = (source: object, row: object = {}) =>
     Formatter.formatJson(
         {

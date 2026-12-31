@@ -14,6 +14,7 @@ const library = Portfolio.Entry.fields.id.make('7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d
 const joints = Portfolio.Entry.fields.id.make('0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d');
 const sheets = [Portfolio.Composition.fields.id.make('3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04'), Portfolio.Composition.fields.id.make('9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15')] as const;
 const drawing = { id: '6f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f', kind: 'image', name: 'harbour-section.png', size: 2048, mime: 'image/png', width: 1600, height: 1000 } as const;
+
 const set = {
     id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
     kind: 'pdf',
@@ -32,6 +33,7 @@ const set = {
         },
     ],
 } as const;
+
 const film = { id: 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e', kind: 'video', name: 'walkthrough.mp4', size: 8192, mime: 'video/mp4', width: 1920, height: 1080 } as const;
 
 const studio = {
@@ -46,8 +48,6 @@ const studio = {
         ],
     }),
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeDocument = Schema.decodeSync(Portfolio.Document);
 

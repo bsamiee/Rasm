@@ -17,20 +17,22 @@ import type { resolveExecutor } from '#/executors/resolve/executor';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CARGO_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
-const FEATURES = ['--all-features'] as const;
-const MANIFEST = 'Cargo.toml';
-const SOURCES = ['default', '^default'];
 const CONFIGS = { toolchain: ['rust-toolchain.toml', 'rust-toolchain'], clippy: ['.clippy.toml', 'clippy.toml'], dylint: ['dylint.toml'], nextest: ['.config/nextest.toml'], mutants: ['.cargo/mutants.toml'], insta: ['.config/insta.yaml', 'insta.yaml', '.insta.yaml'] };
-const DISCOVERED = `**/{${MANIFEST},src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs,README,README.md,README.txt}`;
+const FEATURES = ['--all-features'] as const;
 const INTERMEDIATES: readonly string[] = ['lib', 'rlib', 'proc-macro'];
+const MANIFEST = 'Cargo.toml';
 const NAMED_KINDS: ReadonlySet<string> = new Set(['bin', 'example', 'test', 'bench', 'custom-build']);
+const SOURCES = ['default', '^default'];
+
+const DISCOVERED = `**/{${MANIFEST},src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs,README,README.md,README.txt}`;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Inference = { readonly manifest: string; readonly manifests: readonly string[]; readonly result: Plugin['NodeResult'] };
 
-const Strings = NxWorkspace.listOf(Schema.String);
 const Shear = { 'cargo-shear': Schema.optionalKey(Schema.Unknown) };
+const Strings = NxWorkspace.listOf(Schema.String);
+
 const NxTable = Schema.Struct({
     implicitDependencies: Strings,
     tags: Strings,
@@ -42,7 +44,15 @@ const NxTable = Schema.Struct({
         Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
     ).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
+
 const defaultTable = Schema.decodeSync(NxTable)({});
+
+const CargoManifest = Schema.Struct({
+    package: Schema.optionalKey(Schema.Struct({ name: Schema.String, ...Struct.Record(['default-target', 'forced-target'], Schema.optionalKey(Schema.String)) })),
+    profile: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    patch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ path: Schema.optionalKey(Schema.String) })])))),
+});
+
 const Metadata = Schema.fromJsonString(
     Schema.Struct({
         workspace_root: Schema.String,
@@ -60,11 +70,7 @@ const Metadata = Schema.fromJsonString(
         ),
     }),
 );
-const CargoManifest = Schema.Struct({
-    package: Schema.optionalKey(Schema.Struct({ name: Schema.String, ...Struct.Record(['default-target', 'forced-target'], Schema.optionalKey(Schema.String)) })),
-    profile: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    patch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ path: Schema.optionalKey(Schema.String) })])))),
-});
+
 const Mutants = Schema.Struct({ output: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

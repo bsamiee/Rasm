@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Intermediate assertions can hide incompatible types. A boundary decoder checks the input before a caller relies on its fields. A literal `as const` on its own preserves inference.
+Intermediate assertions can hide incompatible types. Boundary decoders check inputs before callers rely on their fields. `as const` on its own preserves inference.
 
 ## [02]-[REFUSED]
 

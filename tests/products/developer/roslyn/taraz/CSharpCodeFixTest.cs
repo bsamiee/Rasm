@@ -55,7 +55,6 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
     }
 
     public ImmutableArray<MetadataReference> References { get; init; } = MetadataReferences.Default;
-
     public ImmutableArray<DiagnosticAnalyzer> Analyzers { get; init; } = [];
 
     public ImmutableArray<Type> Generators {
@@ -71,11 +70,8 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
     public string? GlobalConfig { get; init; }
 
     protected override CompilationOptions CreateCompilationOptions() => new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
-
     protected override ParseOptions CreateParseOptions() => new CSharpParseOptions(LanguageVersion.Preview);
-
     protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [.. base.GetDiagnosticAnalyzers(), .. Analyzers];
-
     protected override IEnumerable<Type> GetSourceGenerators() => Generators;
 
     protected override Task RunImplAsync(CancellationToken cancellationToken) {

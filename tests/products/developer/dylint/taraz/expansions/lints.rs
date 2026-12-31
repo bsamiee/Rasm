@@ -136,7 +136,6 @@ mod error_assertions {
 }
 
 pub mod interior_mutable_static;
-
 mod pattern_matching;
 
 // --- [TESTS] ---------------------------------------------------------------------------

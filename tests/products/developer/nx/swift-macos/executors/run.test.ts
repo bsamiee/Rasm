@@ -10,10 +10,13 @@ import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { expect, vi } from 'vitest';
 import { it } from '#/installed';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class TestNode extends Schema.Opaque<TestNode>()(Schema.Struct({ nodeType: Schema.String, nodeIdentifier: Schema.optionalKey(Schema.String), result: Schema.optionalKey(Schema.String), children: Schema.optionalKey(Schema.Array(Schema.suspend((): Schema.Codec<TestNode> => TestNode))) })) {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSummary = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct(Struct.Record(['passedTests', 'totalTestCount'], Schema.Int))));
-class TestNode extends Schema.Opaque<TestNode>()(Schema.Struct({ nodeType: Schema.String, nodeIdentifier: Schema.optionalKey(Schema.String), result: Schema.optionalKey(Schema.String), children: Schema.optionalKey(Schema.Array(Schema.suspend((): Schema.Codec<TestNode> => TestNode))) })) {}
 const decodeTests = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ testNodes: Schema.Array(TestNode) })));
 
 const cases = (workspace: Workspace, bundle: string) => {
@@ -146,7 +149,6 @@ import Testing
     });
     const shared = ['-destination', 'platform=macOS,arch=arm64,variant=macos', '-testProductsPath', 'Loops.xctestproducts'] as const;
     const context = workspace.context({ graph: { nodes: { Loops: { name: 'Loops', type: 'lib', data: { root: '.' } } }, dependencies: {} }, project: 'Loops', target: 'test' });
-
     const commands = [['xcodebuild', 'build-for-testing', '-scheme', 'Loops', '-derivedDataPath', 'DerivedData', ...shared]];
     const checks = [['xcodebuild', 'test-without-building', ...shared, '-only-testing:LoopsTests', '-parallel-testing-enabled', 'NO']];
     const reason = { _tag: 'Refused', detail: 'a test process ended', findings: [expect.stringMatching(/^LoopsTests\/First\/ends\(\): /v)] };

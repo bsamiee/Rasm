@@ -12,6 +12,8 @@ import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const CONFIG_MANIFEST = Option.fromUndefinedOr(findPackageJSON('@cloudflare/config', import.meta.url)).pipe(Option.getOrThrow, pathToFileURL).href;
+
 const EDGE = {
     'package.json': '{"name":"root","type":"module","workspaces":["apps/*","libs/*"]}',
     'package-lock.json': '',
@@ -25,7 +27,6 @@ const EDGE = {
     'apps/edge/notes.md': '# edge\n',
     'apps/edge/worker.ts': "import { up } from '../../libs/up/index.ts';\nexport default { fetch: () => new Response(String(up)) };\n",
 };
-const CONFIG_MANIFEST = Option.fromUndefinedOr(findPackageJSON('@cloudflare/config', import.meta.url)).pipe(Option.getOrThrow, pathToFileURL).href;
 
 const it = Workspace.it.extend(
     'edge',
@@ -55,7 +56,6 @@ it.for([
 
 it('fails naming the config that does not load', async ({ workspace, edge }) => {
     const graph = await edge({ 'apps/edge/cloudflare.config.ts': "throw new Error('no account');\n" }).graph(plugin);
-
     const message: unknown = expect.stringMatching(/apps\/edge\/cloudflare\.config\.ts[\s\S]*no account/v);
 
     await expect(workspace.execute(codegenExecutor, { graph, project: 'edge', target: 'codegen' })).resolves.toMatchObject({ success: false, result: { terminalOutput: message } });

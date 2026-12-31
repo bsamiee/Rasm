@@ -6,7 +6,6 @@ namespace Taraz;
 
 internal static partial class Descriptors {
     private const string DesignCategory = "Design";
-
     private const string FoldMessage = "Fold `{0}` into its one reader `{1}` and rebuild `{1}` around it";
 
     public static readonly DiagnosticDescriptor SingleReader = Create(

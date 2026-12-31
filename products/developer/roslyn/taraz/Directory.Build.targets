@@ -3,21 +3,17 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
+    <PropertyGroup Label="Package Files">
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackAnalyzers</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
     <PropertyGroup Label="Rule Pages">
         <_RulePackageVersion Condition="'$(PackageVersion)' == ''">$(Version)</_RulePackageVersion>
         <_RulePackageVersion Condition="'$(PackageVersion)' != ''">$(PackageVersion)</_RulePackageVersion>
         <PackageProjectUrl>$(RepositoryUrl)/blob/$(MSBuildProjectName)@$(_RulePackageVersion)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(MSBuildProjectDirectory)/rules/').Replace('\', '/'))</PackageProjectUrl>
     </PropertyGroup>
 
-    <PropertyGroup Label="Package Files">
-        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackAnalyzers</TargetsForTfmSpecificContentInPackage>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Rule Pages">
-        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)" />
-    </ItemGroup>
 
     <ItemGroup Label="Analyzer Authoring">
         <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" /> <!-- Each package's code fix provider compiles into its analyzer assembly -->
@@ -26,12 +22,16 @@
         <Using Include="Taraz.OperationFacts;Taraz.SymbolFacts" Static="true" />
     </ItemGroup>
 
-    <ItemGroup Label="Templates">
-        <EmbeddedResource Include="Templates/**/*.cs;$(MSBuildThisFileDirectory)Taraz/Templates/Template.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+    <ItemGroup Label="Rule Pages">
+        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">
         <EmbeddedResource Include="Tables/*.txt;$(MSBuildThisFileDirectory)Taraz/Tables/*.txt" LogicalName="Tables/%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Templates">
+        <EmbeddedResource Include="Templates/**/*.cs;$(MSBuildThisFileDirectory)Taraz/Templates/Template.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

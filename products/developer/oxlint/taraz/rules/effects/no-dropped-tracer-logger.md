@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-In a layer that composes logging and tracing, a replacement list of console loggers drops `Logger.tracerLogger`. Include it in the list or merge the console loggers with the current loggers to preserve span events.
+In a layer that composes logging and tracing, a replacement list of console loggers drops `Logger.tracerLogger`. Add `Logger.tracerLogger` to the list or merge the console loggers with existing loggers to preserve span events.
 
 ## [02]-[REFUSED]
 

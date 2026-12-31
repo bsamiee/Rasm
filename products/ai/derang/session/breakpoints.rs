@@ -239,8 +239,6 @@ pub(super) struct Breakpoint {
 }
 
 impl Breakpoint {
-    fn hit_by(&self, index: usize, ids: &[i64]) -> bool { self.bindings.get(&index).and_then(|placed| placed.id).is_some_and(|id| ids.contains(&id.cast_signed())) }
-
     pub(super) fn reported(&self, lead: Option<&Stop>, exited: bool) -> Option<Row> {
         match lead {
             Some(stop) => (stop.originating_thread_stopped() && self.hit_by(stop.program, stop.event.hit_breakpoint_ids.as_deref()?)).then(|| self.row(None)),
@@ -251,6 +249,8 @@ impl Breakpoint {
             None => None,
         }
     }
+
+    fn hit_by(&self, index: usize, ids: &[i64]) -> bool { self.bindings.get(&index).and_then(|placed| placed.id).is_some_and(|id| ids.contains(&id.cast_signed())) }
 
     fn row(&self, outcome: Option<&str>) -> Row {
         let (kind, watched) = match &self.definition.target {
@@ -333,6 +333,8 @@ impl Registry {
         Ok(Self { requested: read.try_collect().await?, exceptions, .. })
     }
 
+    pub(super) fn places(&self) -> impl Iterator<Item = &SourcePath> { self.requested.iter().filter_map(|held| held.definition.position()).map(|at| at.place.as_ref()).unique() }
+
     pub(crate) fn restart(&self, start: &Start<Target>) -> (Start<Target, Option<Language>>, Restart) {
         let ((breakpoints, points), dropped) = self.requested.iter().partition_map(|point| {
             let held = &point.definition;
@@ -350,12 +352,37 @@ impl Registry {
         (Start { language: Some(start.language), breakpoints, exceptions: self.exceptions.clone(), ..start.clone() }, Restart { points, dropped })
     }
 
-    pub(super) fn places(&self) -> impl Iterator<Item = &SourcePath> { self.requested.iter().filter_map(|held| held.definition.position()).map(|at| at.place.as_ref()).unique() }
-
     pub(super) fn admits(&self, debuggee: &Debuggee, index: usize) -> Result<(), DerangError> {
         self.requested.iter().filter(|point| point.definition.owned_by(index)).try_for_each(|point| point.definition.supported(debuggee))?;
         exceptions::admit(debuggee, self.exceptions.as_deref().unwrap_or_default())?;
         Ok(())
+    }
+
+    pub(super) fn changed(&mut self, index: usize, BreakpointEvent { reason, breakpoint }: BreakpointEvent) {
+        let id = breakpoint.id;
+        let replacement = (reason != BreakpointEventReason::Removed).then(|| Binding::from(breakpoint));
+        let remove = |binding: &mut Binding| match &replacement {
+            _ if id.is_none() || binding.id != id => false,
+            Some(value) => {
+                binding.clone_from(value);
+                false
+            }
+            None => true,
+        };
+        let until = self.until.get_mut(&index).into_iter().flatten().map(|(point, _)| point);
+        iter::chain(&mut self.requested, until).for_each(|held| {
+            held.bindings.get_mut(&index).is_some_and(remove).then(|| held.bindings.remove(&index));
+        });
+        self.programs.get_mut(&index).into_iter().for_each(|program| {
+            program.exceptions.caught.retain(|_, binding| !remove(binding));
+            program.changing.as_mut().zip(id).into_iter().for_each(|(changes, id)| drop(changes.insert(id, replacement.clone())));
+        });
+    }
+
+    pub(super) fn hit(&mut self, index: usize, ids: &[i64]) -> Option<Cause> {
+        let reached = self.until.get(&index).is_some_and(|until| until.iter().any(|(held, _)| held.hit_by(index, ids)));
+        let stopped = self.requested.iter_mut().filter(|held| held.hit_by(index, ids)).update(|held| held.stops = held.stops.strict_add(1)).count();
+        reached.then_some(Cause::Until).or((stopped > 0).then_some(Cause::Breakpoint))
     }
 
     fn replace(&mut self, mut additions: Self, removals: &[Definition], active: usize) -> Result<(), Fault> {
@@ -391,33 +418,6 @@ impl Registry {
                 definition
             }
         }
-    }
-
-    pub(super) fn changed(&mut self, index: usize, BreakpointEvent { reason, breakpoint }: BreakpointEvent) {
-        let id = breakpoint.id;
-        let replacement = (reason != BreakpointEventReason::Removed).then(|| Binding::from(breakpoint));
-        let remove = |binding: &mut Binding| match &replacement {
-            _ if id.is_none() || binding.id != id => false,
-            Some(value) => {
-                binding.clone_from(value);
-                false
-            }
-            None => true,
-        };
-        let until = self.until.get_mut(&index).into_iter().flatten().map(|(point, _)| point);
-        iter::chain(&mut self.requested, until).for_each(|held| {
-            held.bindings.get_mut(&index).is_some_and(remove).then(|| held.bindings.remove(&index));
-        });
-        self.programs.get_mut(&index).into_iter().for_each(|program| {
-            program.exceptions.caught.retain(|_, binding| !remove(binding));
-            program.changing.as_mut().zip(id).into_iter().for_each(|(changes, id)| drop(changes.insert(id, replacement.clone())));
-        });
-    }
-
-    pub(super) fn hit(&mut self, index: usize, ids: &[i64]) -> Option<Cause> {
-        let reached = self.until.get(&index).is_some_and(|until| until.iter().any(|(held, _)| held.hit_by(index, ids)));
-        let stopped = self.requested.iter_mut().filter(|held| held.hit_by(index, ids)).update(|held| held.stops = held.stops.strict_add(1)).count();
-        reached.then_some(Cause::Until).or((stopped > 0).then_some(Cause::Breakpoint))
     }
 
     fn plan(&self, index: usize, update: BindingUpdate<'_>) -> impl Iterator<Item = (Group, Vec<Arc<Definition>>)> {

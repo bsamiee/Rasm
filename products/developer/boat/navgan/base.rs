@@ -36,26 +36,6 @@ pub(crate) struct BaseRecord {
     pub(crate) recipe: Option<Recipe>,
 }
 
-#[serde_as]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Recipe {
-    pub(crate) digest: String,
-    #[serde_as(as = "DisplayFromStr")]
-    pub(crate) head: ObjectId,
-}
-
-impl Recipe {
-    pub(crate) fn is_due(&self, saved: Option<&SavedSnapshot>, held: Option<&Self>, failed: Option<Timestamp>, max_age: Duration, now: Timestamp) -> bool {
-        let since = |at: Timestamp| now.duration_since(at.min(now)).unsigned_abs();
-        let stale = match saved.map(|saved| (saved.status, saved.artifact.as_ref().and(saved.saved_at))) {
-            None | Some((SnapshotStatus::Ready | SnapshotStatus::Failed, None)) => true,
-            Some((SnapshotStatus::Saving, _)) => false,
-            Some((SnapshotStatus::Ready | SnapshotStatus::Failed, Some(at))) => since(at) >= max_age || (since(at) >= SAVED_EVERY && held.is_some_and(|held| held.digest != self.digest)),
-        };
-        stale && failed.is_none_or(|at| since(at) >= SAVED_EVERY)
-    }
-}
-
 impl BaseRecord {
     pub(crate) fn of(held: Option<Self>, client: &Client, saved: &SavedSnapshot) -> Result<Option<Self>, ProviderError> {
         match (held.filter(|record| record.artifact.is_some() && record.artifact == saved.artifact), &saved.artifact) {
@@ -97,10 +77,29 @@ impl BaseRecord {
     }
 }
 
+#[serde_as]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Recipe {
+    pub(crate) digest: String,
+    #[serde_as(as = "DisplayFromStr")]
+    pub(crate) head: ObjectId,
+}
+
+impl Recipe {
+    pub(crate) fn is_due(&self, saved: Option<&SavedSnapshot>, held: Option<&Self>, failed: Option<Timestamp>, max_age: Duration, now: Timestamp) -> bool {
+        let since = |at: Timestamp| now.duration_since(at.min(now)).unsigned_abs();
+        let stale = match saved.map(|saved| (saved.status, saved.artifact.as_ref().and(saved.saved_at))) {
+            None | Some((SnapshotStatus::Ready | SnapshotStatus::Failed, None)) => true,
+            Some((SnapshotStatus::Saving, _)) => false,
+            Some((SnapshotStatus::Ready | SnapshotStatus::Failed, Some(at))) => since(at) >= max_age || (since(at) >= SAVED_EVERY && held.is_some_and(|held| held.digest != self.digest)),
+        };
+        stale && failed.is_none_or(|at| since(at) >= SAVED_EVERY)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn max_age(settings: &config::Base) -> Duration { settings.max_age_hours.map_or(Duration::from_hours(7 * 24), Duration::from_hours) }
-
 pub(crate) fn record_path() -> String { format!("{REMOTE_STATE_DIR}/base.json") }
 
 pub(crate) fn member_warning(member: &Member, current: Option<&str>) -> Option<String> {

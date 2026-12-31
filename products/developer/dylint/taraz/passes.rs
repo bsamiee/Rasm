@@ -117,7 +117,7 @@ macro_rules! catalog {
 
 catalog! {
     concurrency { blocking_call_in_async, detached_task, effect_in_rcu, short_circuited_join, unending_join }
-    duplication { duplicate_body<'tcx>, trait_constants<'tcx>, duplicate_type<'tcx> }
+    duplication { duplicate_body<'tcx>, duplicate_type<'tcx>, trait_constants<'tcx> }
     errors {
         debug_main_error,
         decode_without_path,
@@ -132,9 +132,9 @@ catalog! {
         untyped_error<'tcx>,
     }
     expressions {
-        integer_arithmetic,
         assertions,
         explicit_iter_chain_zip,
+        integer_arithmetic,
         let_discard,
         needless_conversion_for_trait,
         nested_logic,

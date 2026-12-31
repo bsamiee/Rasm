@@ -38,6 +38,7 @@ from rasm.render_jobs.workers.processes import run_with_files
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _SCENE_SCRIPT: Final = Path(__file__).with_name("scene.py")
+
 _REQUEST_FILE: Final = "request.json"
 _REPORT_FILE: Final = "report.json"
 _WORKER_FILE: Final = "worker.json"
@@ -146,28 +147,6 @@ def run_worker(folder: Path, blender: Path | None = None, /) -> Outcome[None]:
     return read.filter_with(lambda code: code == render_code_digest(), lambda _: other).bind(lambda _: _blender(blender)).bind(partial(_execute_request, asked))
 
 
-def _execute_request(folder: Path, program: str, /) -> Outcome[None]:
-    script, out = folder / "build.sh", folder / "out"
-    add = f"import site; site.addsitedir({sysconfig.get_path('purelib')!r})"
-
-    def emit(name: str, content: Report | str, place: Path, /) -> None:
-        place.write_bytes(msgspec.json.encode(content))
-        sys.stdout.write(f"\n{out.name}/{name}\n")
-        sys.stdout.flush()
-
-    def run_jobs(build: bytes, _: bytes, /) -> None:
-        out.mkdir()
-        emit(_WORKER_FILE, build.decode().strip(), out / _WORKER_FILE)
-        for job in sorted((folder / "jobs").glob("*")):
-            target = out / job.name
-            target.mkdir()
-            said = run_command(program, "--background", "--factory-startup", "--console-crash-handler", "--python-exit-code", "1", "--python-expr", add, "--python", _SCENE_SCRIPT, "--", job, target)
-            lost = Report(refused=said.map(lambda printed: _failure(0, printed.decode(errors="replace"))).map_error(lambda faults: faults[0].message).merge())
-            emit(job.name, _read_report(target).default_value(lost), target / _REPORT_FILE)
-
-    return combined(run_command(program, "--version"), run_command("bash", script, folder) if script.is_file() else Ok(b"")).map(run_jobs)
-
-
 def run_command(*command: str | Path, folder: Path | None = None) -> Outcome[bytes]:
     """Runs an external command and returns stdout bytes, or a failure fault with formatted diagnostics."""
     try:
@@ -177,28 +156,6 @@ def run_command(*command: str | Path, folder: Path | None = None) -> Outcome[byt
     except subprocess.CalledProcessError as stopped:
         said = _failure(stopped.returncode, (stopped.stdout + stopped.stderr).decode(errors="replace"))
         return Error(Fault.of(Reason.FAILED, Path(command[0]).name, f"{said}{_oom_hint(stopped.returncode)}"))
-
-
-def _oom_hint(status: int, /) -> str:
-    if sys.platform == "win32" or status not in {-signal.SIGKILL, 128 + signal.SIGKILL}:
-        return ""
-    room = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
-    return f" It held {peak_memory_gb(children=True):.3g} GB of the {room:.3g} GB here. Draw on a machine with more, or with fewer `--pixels`"
-
-
-def _failure(status: int, printed: str, /) -> str:
-    lines, number = printed.strip().splitlines(), -status if status < 0 else status - 128
-    crash = next((at for at, line in enumerate(lines) if line == "# backtrace"), len(lines))
-    excerpt = dict.fromkeys((*[line for line in lines[:crash] if "error" in line.casefold()][:8], *lines[:crash][-8:], *lines[crash:]))
-    name = next((item.name for item in signal.Signals if item == number), str(number))
-    ending = f"was ended by {name}, {signal.strsignal(number)}" if number in signal.valid_signals() else f"ended with status {status}"
-    return "\n".join((f"It {ending}{'.' if excerpt else ' and printed nothing.'}", *filter(None, excerpt)))[:8000]
-
-
-def _blender(blender: Path | None, /) -> Outcome[str]:
-    places = (str(blender),) if blender is not None else tuple(filter(None, (os.environ.get("BLENDER_BIN"), "blender", "/Applications/Blender.app/Contents/MacOS/Blender")))
-    absent = Fault.of(Reason.ABSENT, "this machine", f"Looked for {', '.join(places)}", member="Blender")
-    return next((Ok(path) for path in map(shutil.which, places) if path is not None), Error(absent))
 
 
 @cache
@@ -231,6 +188,50 @@ def render_code_digest() -> str:
             yield from (place for folder in folders for place in (Path(folder, f"{leaf}.py"), Path(folder, leaf, "__init__.py")) if place.is_file())
 
     return content_hash(Renderer, *sorted(module(file)[0] for file in reachable((_SCENE_SCRIPT,), dependencies))).hex()
+
+
+def _execute_request(folder: Path, program: str, /) -> Outcome[None]:
+    script, out = folder / "build.sh", folder / "out"
+    add = f"import site; site.addsitedir({sysconfig.get_path('purelib')!r})"
+
+    def emit(name: str, content: Report | str, place: Path, /) -> None:
+        place.write_bytes(msgspec.json.encode(content))
+        sys.stdout.write(f"\n{out.name}/{name}\n")
+        sys.stdout.flush()
+
+    def run_jobs(build: bytes, _: bytes, /) -> None:
+        out.mkdir()
+        emit(_WORKER_FILE, build.decode().strip(), out / _WORKER_FILE)
+        for job in sorted((folder / "jobs").glob("*")):
+            target = out / job.name
+            target.mkdir()
+            said = run_command(program, "--background", "--factory-startup", "--console-crash-handler", "--python-exit-code", "1", "--python-expr", add, "--python", _SCENE_SCRIPT, "--", job, target)
+            lost = Report(refused=said.map(lambda printed: _failure(0, printed.decode(errors="replace"))).map_error(lambda faults: faults[0].message).merge())
+            emit(job.name, _read_report(target).default_value(lost), target / _REPORT_FILE)
+
+    return combined(run_command(program, "--version"), run_command("bash", script, folder) if script.is_file() else Ok(b"")).map(run_jobs)
+
+
+def _blender(blender: Path | None, /) -> Outcome[str]:
+    places = (str(blender),) if blender is not None else tuple(filter(None, (os.environ.get("BLENDER_BIN"), "blender", "/Applications/Blender.app/Contents/MacOS/Blender")))
+    absent = Fault.of(Reason.ABSENT, "this machine", f"Looked for {', '.join(places)}", member="Blender")
+    return next((Ok(path) for path in map(shutil.which, places) if path is not None), Error(absent))
+
+
+def _oom_hint(status: int, /) -> str:
+    if sys.platform == "win32" or status not in {-signal.SIGKILL, 128 + signal.SIGKILL}:
+        return ""
+    room = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    return f" It held {peak_memory_gb(children=True):.3g} GB of the {room:.3g} GB here. Draw on a machine with more, or with fewer `--pixels`"
+
+
+def _failure(status: int, printed: str, /) -> str:
+    lines, number = printed.strip().splitlines(), -status if status < 0 else status - 128
+    crash = next((at for at, line in enumerate(lines) if line == "# backtrace"), len(lines))
+    excerpt = dict.fromkeys((*[line for line in lines[:crash] if "error" in line.casefold()][:8], *lines[:crash][-8:], *lines[crash:]))
+    name = next((item.name for item in signal.Signals if item == number), str(number))
+    ending = f"was ended by {name}, {signal.strsignal(number)}" if number in signal.valid_signals() else f"ended with status {status}"
+    return "\n".join((f"It {ending}{'.' if excerpt else ' and printed nothing.'}", *filter(None, excerpt)))[:8000]
 
 
 # --- [CACHE]

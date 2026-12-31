@@ -44,11 +44,6 @@ internal sealed record PhotoRegion(FilePath File) {
     public Option<KnownLine> Known { get; init; }
     public Seq<PaletteColor> LeftOut { get; init; }
 
-    private static Lens<PhotoRegion, Vector2> End(Func<UnitLine, UnitPoint> read, Func<UnitLine, UnitPoint, UnitLine> write)
-        => Lens<PhotoRegion, Vector2>.New(
-            region => region.Known.Map(known => read(known.Line).Vector).IfNone(Vector2.Zero),
-            to => region => region with { Known = region.Known.Map(known => known with { Line = write(known.Line, UnitPoint.Clamped(to)) }) });
-
     internal Fin<PictureRegion> Within(PixelExtent photo, Option<float> focalLength) {
         Vector2 scale = new(photo.Width, photo.Height);
         return from corners in FrameQuad.Validated(Corners[0].Vector * scale, Corners[1].Vector * scale, Corners[2].Vector * scale, Corners[3].Vector * scale)
@@ -57,8 +52,6 @@ internal sealed record PhotoRegion(FilePath File) {
                    .IfNone(() => wall)
                select sized;
     }
-
-    // --- [DRAWING]
 
     internal static View Drawn(Photo photo, Bound<PhotoRegion> bound, Func<UnitsNet.Length, string> written)
         => new ImageView(photo.Picture) {
@@ -74,6 +67,10 @@ internal sealed record PhotoRegion(FilePath File) {
     private static View.Mark Outlined(PhotoRegion region)
         => new(new Figure.Path(region.Corners.Map(static corner => corner.Vector).Add(region.Corners[0].Vector))) { Style = StyleRole.Ring };
 
+    private static Lens<PhotoRegion, Vector2> End(Func<UnitLine, UnitPoint> read, Func<UnitLine, UnitPoint, UnitLine> write)
+        => Lens<PhotoRegion, Vector2>.New(
+            region => region.Known.Map(known => read(known.Line).Vector).IfNone(Vector2.Zero),
+            to => region => region with { Known = region.Known.Map(known => known with { Line = write(known.Line, UnitPoint.Clamped(to)) }) });
 }
 
 internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Picture, Option<float> FocalLength) {
@@ -92,12 +89,6 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Pictu
             let focal = stored.Window.Location.IsEmpty && stored.Extent == whole.Extent ? image.Metadata.FocalLength(pixels.Size) : None
             select new Photo(file, pixels, new ImageSource.Still(picture), focal)).OffMainThread;
 
-    private static Fin<PixelReader> Small(PixelReader whole) {
-        double share = double.Min(1d, LongSide / int.Max(whole.Extent.Width, whole.Extent.Height));
-        return PixelExtent.Validated(int.Max(1, (int)(share * whole.Extent.Width)), int.Max(1, (int)(share * whole.Extent.Height)))
-            .Bind(size => whole.Converted(ColorEncoding.Linear(Gamut.StandardRgb)).Reduced(size));
-    }
-
     internal Fin<PictureAppearance> Whole(PhotoRegion region)
         => _measured.Swap(held => held.Filter(last => last.Corners == region.Corners && last.Known == region.Known && last.Cropped == region.Cropped)
                 || Some((region.Corners, region.Known, region.Cropped, Look: region.Within(Pixels.Size, FocalLength).Bind(part => PictureAppearance.Measured(Pixels, part)))))
@@ -108,4 +99,10 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Pictu
            from palette in region.LeftOut.FoldM(whole.Palette, static (held, left) =>
                held.Colors.Find(color => color.Oklab == left.Oklab).Map(held.Without).IfNone(() => held)).As()
            select whole with { Palette = palette };
+
+    private static Fin<PixelReader> Small(PixelReader whole) {
+        double share = double.Min(1d, LongSide / int.Max(whole.Extent.Width, whole.Extent.Height));
+        return PixelExtent.Validated(int.Max(1, (int)(share * whole.Extent.Width)), int.Max(1, (int)(share * whole.Extent.Height)))
+            .Bind(size => whole.Converted(ColorEncoding.Linear(Gamut.StandardRgb)).Reduced(size));
+    }
 }

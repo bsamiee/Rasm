@@ -5,7 +5,7 @@ import { Array, Console, Effect, FileSystem, Formatter, Record, Schema, Stream, 
 import { restoreExecutor } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const formatExecutor = executor.batch(
     Schema.Struct({

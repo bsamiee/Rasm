@@ -7,9 +7,12 @@ import { MSBuild } from '#/msbuild';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const ManifestOptions = Schema.Struct({ manifests: NxWorkspace.listOf(Schema.NonEmptyString), releases: NxWorkspace.listOf(Schema.Struct({ shipped: Schema.NonEmptyString, unshipped: Schema.NonEmptyString })) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeSearch = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) })));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const DotnetVersionActions = versionActions({ options: ManifestOptions, manifests: ({ manifests }) => manifests, manifest: MSBuild.version.decode })({
     readVersion: MSBuild.version.read,

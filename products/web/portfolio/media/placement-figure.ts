@@ -19,20 +19,17 @@ const Trigger = Html.ref('ViewerTrigger', 'button');
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const PlacementFigureProps = Schema.Struct({ ...PlacementMedia.fields, presentation: PlacementMedia.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']), renderMedia: Schema.optionalKey(Schema.Boolean), open: Schema.optionalKey(Schema.Boolean) });
-
 const PlacementFigureModel = Schema.Struct({ viewer: Schema.Literals(['closed', 'moving', 'open']), attempt: Schema.Int, near: Schema.Boolean, visible: Schema.Boolean });
-
 const PlacementFigureMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, RequestedOpen: {}, ChangedOpen: { open: Schema.Boolean }, Opened: {}, RequestedClose: {}, Closed: {}, ClickedRetry: {} });
-
 const PlacementFigureEvents = UiSchema.TaggedEnum({ RequestedOpen: {}, RequestedClose: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const transition = (owned: boolean) => (owned ? TransitionPattern.style('container-transform', 'active-media') : {});
 
-const LazyImageViewer = Component.lazy('ImageViewer', () => import('#/media/image-viewer').then((module) => module.ImageViewer));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const LazyImageViewer = Component.lazy('ImageViewer', () => import('#/media/image-viewer').then((module) => module.ImageViewer));
 
 const PlacementFigure = Html.component({ name: 'PlacementFigure', props: PlacementFigureProps, model: PlacementFigureModel, message: PlacementFigureMessage, events: PlacementFigureEvents, reads: Localized.reads }).make({
     init: () => ({ viewer: 'closed' as const, attempt: 0, near: false, visible: false }),

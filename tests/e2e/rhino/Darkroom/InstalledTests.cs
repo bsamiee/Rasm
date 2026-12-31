@@ -9,7 +9,6 @@ namespace Darkroom.Installed.Tests;
 
 [Trait("Category", "E2E")]
 public sealed class InstalledTests(ITestOutputHelper output) {
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

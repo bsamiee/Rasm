@@ -9,8 +9,6 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [ALIASES]
-
 type Backtrace = u16;
 
 // --- [SOURCE_HANDLING]
@@ -143,6 +141,7 @@ struct Legacy;
 
 impl Error for Legacy {
     fn description(&self) -> &str { "legacy description" }
+
     fn cause(&self) -> Option<&dyn Error> { Some(&Manual) }
 }
 

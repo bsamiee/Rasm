@@ -12,13 +12,13 @@ use crate::output::Output;
 use crate::paths::Paths;
 use crate::transport::TransferError;
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 macro_rules! namespaced {
     ($($name:expr),+) => {
         concat!(env!("CARGO_PKG_NAME"), ".", $($name),+)
     };
 }
-
-// --- [MODULES] -------------------------------------------------------------------------
 
 mod account;
 mod base;

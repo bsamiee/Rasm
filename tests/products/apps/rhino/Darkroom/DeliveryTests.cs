@@ -38,6 +38,21 @@ namespace Darkroom.Tests;
 [Collection<Studio>]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
+    private static IO<Unit> Orbited(RhinoDoc doc, Point3d eye)
+        => Calls.Of(() => doc.Views.ActiveView).Bind(active => IO.lift(() => active.ActiveViewport.SetCameraLocations(Point3d.Origin, eye)));
+
+    private static IO<DeliveryPlan> Planned(RhinoDoc doc, OutputCapture capture, LookLibrary looks, EffectChain stack, params Seq<QueuedRender> shots)
+        => DeliveryRequest.Of(doc, capture, looks, None, stack, shots).Bind(static request => DeliveryPlan.Of(request));
+
+    private static IO<Seq<FilePath>> Written(RhinoDoc doc, OutputCapture capture, LookLibrary looks, EffectChain stack, QueuedRender shot)
+        => Planned(doc, capture, looks, stack, shot).Bind(plan => DeliveryReading.Publish(doc, plan)).Map(static published => published.Files.Map(static file => file.Destination));
+
+    private static async Task<Header> HeaderAsync(FilePath file)
+        => Assert.Single(Assert.IsType<Image>((await ExrFile.LoadFromFileAsync(file.To(), cancellationToken: TestContext.Current.CancellationToken)).Value).Parts).Header;
+
+    private static CameraView? Viewed(Header header)
+        => JsonSerializer.Deserialize(Assert.Single(header.Attributes, static field => string.Equals(field.Name, nameof(CameraView), StringComparison.Ordinal)).Data,
+            RhinoJson.Info<CameraView>());
 
     // --- [PICTURES]
 
@@ -342,22 +357,4 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Task<DeliveryPlan> PlannedAsync(float stops)
             => RhinoHost.RunAsync(Planned(doc, capture, LookLibrary.Empty, EffectChain.Validated([light with { State = new SceneExposure(stops) }]).ThrowIfFail(), shot).OnMainThread);
     }
-
-    // --- [FIXTURES]
-
-    private static IO<Unit> Orbited(RhinoDoc doc, Point3d eye)
-        => Calls.Of(() => doc.Views.ActiveView).Bind(active => IO.lift(() => active.ActiveViewport.SetCameraLocations(Point3d.Origin, eye)));
-
-    private static IO<DeliveryPlan> Planned(RhinoDoc doc, OutputCapture capture, LookLibrary looks, EffectChain stack, params Seq<QueuedRender> shots)
-        => DeliveryRequest.Of(doc, capture, looks, None, stack, shots).Bind(static request => DeliveryPlan.Of(request));
-
-    private static IO<Seq<FilePath>> Written(RhinoDoc doc, OutputCapture capture, LookLibrary looks, EffectChain stack, QueuedRender shot)
-        => Planned(doc, capture, looks, stack, shot).Bind(plan => DeliveryReading.Publish(doc, plan)).Map(static published => published.Files.Map(static file => file.Destination));
-
-    private static async Task<Header> HeaderAsync(FilePath file)
-        => Assert.Single(Assert.IsType<Image>((await ExrFile.LoadFromFileAsync(file.To(), cancellationToken: TestContext.Current.CancellationToken)).Value).Parts).Header;
-
-    private static CameraView? Viewed(Header header)
-        => JsonSerializer.Deserialize(Assert.Single(header.Attributes, static field => string.Equals(field.Name, nameof(CameraView), StringComparison.Ordinal)).Data,
-            RhinoJson.Info<CameraView>());
 }

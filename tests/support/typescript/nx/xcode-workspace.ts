@@ -7,14 +7,13 @@ import { Workspace } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeLaunches = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ action: Schema.String, args: Schema.Array(Schema.String), origin: Schema.optionalKey(Schema.String), env: Schema.Record(Schema.String, Schema.String) }))));
+const packaged = (target: string, folder: string) => `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:${folder}"/>`;
+
 const plistNode = (value: unknown): Xml.Element =>
     Predicate.isReadonlyObject(value) ? { name: 'dict', attributes: {}, children: Record.toEntries(value).flatMap(([key, entry]) => [{ name: 'key', attributes: {}, children: [key] }, plistNode(entry)]) } : { name: 'string', attributes: {}, children: [Predicate.isString(value) ? value : Formatter.formatJson(value)] };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const decodeLaunches = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ action: Schema.String, args: Schema.Array(Schema.String), origin: Schema.optionalKey(Schema.String), env: Schema.Record(Schema.String, Schema.String) }))));
-
-const packaged = (target: string, folder: string) => `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:${folder}"/>`;
 
 const test = Workspace.it
     .extend(

@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Effect.callback` with `promise.then(resume)` drops rejections and interruption, as the callback never learns the promise failed. `Effect.tryPromise` turns a promise into an effect with its failure, and `Stream.fromAsyncIterable` or `Queue.into` feed repeated values.
+`Effect.callback` with `promise.then(resume)` drops rejections and interruption; the callback never learns the promise failed. `Effect.tryPromise` turns a promise into an effect with its failure, and `Stream.fromAsyncIterable` or `Queue.into` feed repeated values.
 
 ## [02]-[REFUSED]
 

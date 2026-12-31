@@ -3,7 +3,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Schema, SemVer } from 'effect';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UxpVersionActions = versionActions({ options: Schema.Struct({}), manifests: [UxpManifest.file], manifest: UxpManifest.Package, stable: true })({
     readVersion: ({ manifest }) => SemVer.format(manifest.version),

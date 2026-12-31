@@ -12,9 +12,11 @@ using Rhino;
 
 namespace Arches.Placement;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum SnapSize { Units, Span }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal sealed record ArchSnap(bool Enabled = true, SnapSize SnapSize = SnapSize.Units) {
     private static readonly Atom<ArchSnap> s_current = Atom(new ArchSnap());
@@ -46,7 +48,6 @@ internal sealed record ArchSnap(bool Enabled = true, SnapSize SnapSize = SnapSiz
     }.Offering(s_size);
 
     internal static ArchSnap Current => s_current.Value;
-
     internal static IO<Unit> Load => s_stored.Read.Bind(Applied);
 
     internal static CommandItem<Macro> Item => Definition.Item(MacroStep.Word("Toggle")) with {
@@ -57,10 +58,10 @@ internal sealed record ArchSnap(bool Enabled = true, SnapSize SnapSize = SnapSiz
         Alternate = Definition.Item(MacroStep.Word(nameof(SnapSize))) with { Presentation = Definition.Presentation with { Caption = "Snap to units or span" } },
     };
 
-    private static IO<Unit> Applied(ArchSnap next) => s_current.SwapMaybeIO(prior => prior == next ? None : Some(next)).Map(unit);
-
     internal Seq<Graduation> Lengths(DocumentUnits units, double span)
         => SnapSize is SnapSize.Span
             ? Graduation.Dyadic(span, -int.Clamp(double.ILogB(span / units.Tolerances.Absolute), 0, double.ILogB(1d / (double.BitIncrement(1d) - 1d))), 0, Scale.Length.Notation)
             : Graduation.Linear(units);
+
+    private static IO<Unit> Applied(ArchSnap next) => s_current.SwapMaybeIO(prior => prior == next ? None : Some(next)).Map(unit);
 }

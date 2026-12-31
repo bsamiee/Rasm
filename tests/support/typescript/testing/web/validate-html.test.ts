@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { validateHtml } from '#/web/validate-html';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const documentOf = (body: string) => `<!DOCTYPE html><html lang="en"><head><title>Sheets</title></head><body>${body}</body></html>`;
 

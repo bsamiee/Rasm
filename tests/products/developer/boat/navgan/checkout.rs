@@ -6,7 +6,7 @@ use serde::Deserialize;
 use crate::support::setup::Setup;
 use crate::support::{Failure, commit, git, write};
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct Transfer {
@@ -29,7 +29,7 @@ enum CopyBack {
     Conflict { files: [String; 2], applied: [String; 1], patch: String },
 }
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn warm_sync_appends_objects_and_preserves_untouched_paths_and_the_callers_index() -> Result<(), Failure> {

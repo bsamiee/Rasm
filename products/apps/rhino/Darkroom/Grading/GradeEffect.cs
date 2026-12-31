@@ -91,6 +91,14 @@ internal static class EffectStack {
     }
 
     extension(EffectChain stack) {
+        public ImageFormation Formation {
+            get {
+                (Option<ImageFormation> running, ImageFormation last) = stack.Effects.OfType<Effect<ImageFormation>>().Aggregate((Running: Option<ImageFormation>.None, Last: ImageFormation.Default),
+                    static (prior, effect) => (Conversions.Present(effect.Runs, effect.State) || prior.Running, effect.State));
+                return running.IfNone(last);
+            }
+        }
+
         public Option<Effect> Base<T>() where T : class, IEffect<T>
             => EffectCatalog.Standard.Find<T>().Bind(kind => stack.Effects.Find(effect => effect.Plain && effect.Kind == kind));
 
@@ -102,14 +110,6 @@ internal static class EffectStack {
                 Effect<ToneZones> => stack.Base<ToneZones>(),
                 _ => Option<Effect>.None,
             }).Exists(held => held.Id == effect.Id);
-
-        public ImageFormation Formation {
-            get {
-                (Option<ImageFormation> running, ImageFormation last) = stack.Effects.OfType<Effect<ImageFormation>>().Aggregate((Running: Option<ImageFormation>.None, Last: ImageFormation.Default),
-                    static (prior, effect) => (Conversions.Present(effect.Runs, effect.State) || prior.Running, effect.State));
-                return running.IfNone(last);
-            }
-        }
     }
 
     extension(EffectGraph graph) {
@@ -132,7 +132,6 @@ internal sealed class GradeEffect : DefinedEffect<GradeEffect, EffectChain>, IDe
         use(MetalRenderer.Default).Bind(static renderer => renderer.With(OpenImageDenoise.Open)).Bracket().RunSafe());
 
     internal static IO<MetalRenderer> Renderer { get; } = IO.lift(static () => s_renderer.Value);
-
     public static EffectDefinition<EffectChain> Definition { get; } = StackRun.Effect(EffectCatalog.Standard, Run) with { Sections = [EffectRows.Section] };
 
     internal static IO<StackRun> Run(Option<RhinoDoc> document, EffectChain stack)

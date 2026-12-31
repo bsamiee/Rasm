@@ -4,7 +4,7 @@ Reports a function or inherent method that calls another operation with each unc
 
 ## [01]-[REASON]
 
-Functions passing their parameters unchanged to another function add a name and a call with no behavior. An untracked function that calls a `#[track_caller]` operation fixes the location that operation sees, including when it reports a panic.
+Functions passing their parameters unchanged to another function add a name and a call with no behavior. Untracked functions calling a `#[track_caller]` operation fix the location that operation sees, including when it reports a panic.
 
 ## [02]-[REWRITE]
 

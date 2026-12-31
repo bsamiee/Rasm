@@ -57,10 +57,6 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
     internal bool LinksAmbient => Edits.LinkAmbient.IfNone(Source.LinkAmbient);
     internal StylePalette Palette => Edits.Palette.IfNone(Source.Style.Palette);
 
-    private ViewportStyle Recolored
-        => (LinksAmbient && !Source.LinkAmbient ? Source.Style with { Lighting = Source.Style.Lighting with { Ambient = None } } : Source.Style)
-            .Recolored(Palette, Edits.Pen.IfNone(1d), LinksAmbient);
-
     internal VisualStyle Style => Source with {
         Name = Named().Edits.Name,
         Identity = Id,
@@ -82,6 +78,10 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
             .Filter(static changed => changed).Count + Look.Stated.Count;
 
     internal bool HasEdits => EditCount > 0;
+
+    private ViewportStyle Recolored
+        => (LinksAmbient && !Source.LinkAmbient ? Source.Style with { Lighting = Source.Style.Lighting with { Ambient = None } } : Source.Style)
+            .Recolored(Palette, Edits.Pen.IfNone(1d), LinksAmbient);
 
     // --- [EDITING]
 
@@ -136,14 +136,6 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
         static Option<bool> Overruled(Option<bool> settled) => On(settled) ? Some(value: false) : None;
     }
 
-    private static ViewportShading Ruled(ViewportShading shading, ViewportShading lines)
-        => shading with {
-            ParallelLines = lines.ParallelLines,
-            ParallelLinePixels = lines.ParallelLinePixels,
-            ParallelLineSeparation = lines.ParallelLineSeparation,
-            ParallelLineRotation = lines.ParallelLineRotation,
-        };
-
     internal StyleVariation Cleared(Key setting)
         => Revise(edits => edits with {
             Settings = setting switch {
@@ -153,6 +145,14 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
                 _ => edits.Settings.Without(setting),
             },
         });
+
+    private static ViewportShading Ruled(ViewportShading shading, ViewportShading lines)
+        => shading with {
+            ParallelLines = lines.ParallelLines,
+            ParallelLinePixels = lines.ParallelLinePixels,
+            ParallelLineSeparation = lines.ParallelLineSeparation,
+            ParallelLineRotation = lines.ParallelLineRotation,
+        };
 
     // --- [SOURCE]
 

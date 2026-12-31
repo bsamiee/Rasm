@@ -4,7 +4,7 @@ Reports `map_err` and `or_else` closures that replace a failure without reading 
 
 ## [01]-[REASON]
 
-Closures replacing an error without reading it drop the cause, so the new error's source chain ends early.
+Closures replacing an error without reading it discard the cause and end the error's source chain early.
 
 ## [02]-[REWRITE]
 

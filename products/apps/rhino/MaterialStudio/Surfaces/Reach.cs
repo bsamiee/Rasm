@@ -71,17 +71,6 @@ internal sealed partial class Reach {
                 (false, true) => (EveryBlock, new MaterialTarget.Surfaces(SurfaceTarget.Whole(hit.Object.Id)) { Blocks = RenderMaterial.AssignToBlockChoices.Always }),
             });
 
-    private static Option<MaterialTarget> On(StudioState state, Func<SelectedSurface, bool> holds, Func<Seq<SelectedSurface>, MaterialTarget> made)
-        => Some(state.Selected.Filter(holds).Strict()).Filter(static rows => !rows.IsEmpty).Map(made);
-
-    private static string Named(Seq<string> names, string each, string all)
-        => names.Distinct().Strict() switch {
-            { Count: > Told } => all,
-            var few => string.Join(", ", few.Map(name => $"{each} {LocalText.Isolated(name)}")),
-        };
-
-    // --- [REACHED]
-
     internal int Count(StudioState state)
         => this == Faces ? state.Reached.Sum(static row => row.Faces.Count)
             : state.Reached.Map(static row => row.Placed.Owner.Id).Distinct().Count;
@@ -98,6 +87,15 @@ internal sealed partial class Reach {
                     LocalText.Write(studio.Reach.Tally, ("count", studio.Reach.Count(studio))),
                     held.PointAt(0.5d, 0.5d, 1d)) { Places = LabelPlace.Beside }) { Role = WidgetRole.Readout } : Widget.Empty);
     }
+
+    private static Option<MaterialTarget> On(StudioState state, Func<SelectedSurface, bool> holds, Func<Seq<SelectedSurface>, MaterialTarget> made)
+        => Some(state.Selected.Filter(holds).Strict()).Filter(static rows => !rows.IsEmpty).Map(made);
+
+    private static string Named(Seq<string> names, string each, string all)
+        => names.Distinct().Strict() switch {
+            { Count: > Told } => all,
+            var few => string.Join(", ", few.Map(name => $"{each} {LocalText.Isolated(name)}")),
+        };
 
     private static IO<Seq<GeometryBase>> Marked(ReachedSurface row)
         => row.Placed.Within.Head.Match(

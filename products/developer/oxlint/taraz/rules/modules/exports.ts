@@ -7,8 +7,6 @@ import { defineRules } from '#/define-rules';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [MEMBERS]
-
 const fieldOf = (owner: Node, name: string | undefined, isStatic: boolean): ESTree.Node | undefined =>
     (Node.isClass(owner) ? owner.body.body : [])
         .values()
@@ -19,7 +17,7 @@ const fieldOf = (owner: Node, name: string | undefined, isStatic: boolean): ESTr
             return name !== undefined && (('static' in member && member.static === isStatic && Node.key(member) === name) || binding?.name === name);
         });
 
-const isCopied = (owner: ESTree.Node, method: ESTree.Node, key: string): boolean => Node.isClass(owner) && owner.body.body.some((member) => member !== method && 'static' in member && member.static && Node.key(member) === key);
+// --- [METHODS]
 
 const forwardsArguments = (program: Program, { params }: ESTree.Function, inputs: readonly ESTree.Node[]): boolean =>
     inputs.length === params.length &&
@@ -27,8 +25,6 @@ const forwardsArguments = (program: Program, { params }: ESTree.Function, inputs
         const parameter = params[position];
         return parameter?.type === 'Identifier' && !program.children(parameter).some(Node.is('Decorator')) && argument.type === 'Identifier' && parameter.name === argument.name;
     });
-
-const isPlainMethod = (member: Node): member is ESTree.MethodDefinition => member?.type === 'MethodDefinition' && member.static && member.kind === 'method' && !member.value.async && !member.value.generator && Node.isPublic(member);
 
 const hasField = (program: Program, owner: ESTree.Class, factory: ESTree.Function, field: string): boolean => {
     const result = factory.returnType?.typeAnnotation ?? Node.returnValue(factory);
@@ -40,7 +36,33 @@ const hasField = (program: Program, owner: ESTree.Class, factory: ESTree.Functio
     return (member !== undefined && Node.isPublic(member)) || shape?.members.some((part) => part.type === 'TSPropertySignature' && !part.computed && part.key.type === 'Identifier' && part.key.name === field) === true || (property !== undefined && property !== null);
 };
 
-// --- [LOCAL_VALUES]
+const isCopied = (owner: ESTree.Node, method: ESTree.Node, key: string): boolean => Node.isClass(owner) && owner.body.body.some((member) => member !== method && 'static' in member && member.static && Node.key(member) === key);
+const isPlainMethod = (member: Node): member is ESTree.MethodDefinition => member?.type === 'MethodDefinition' && member.static && member.kind === 'method' && !member.value.async && !member.value.generator && Node.isPublic(member);
+
+// --- [MEMBERS]
+
+const isGathered = (program: Program, node: ESTree.Node): boolean => {
+    const { properties = [] } = Node.owner(node, 'ObjectExpression', 'properties') ?? {};
+    const isTaken = (property: ESTree.Node): boolean => {
+        const value = Node.as(property, 'Property')?.value;
+        const source = value && Node.unwrap(value);
+        const definition = source?.type === 'Identifier' ? program.definition(source) : undefined;
+        return definition?.type === 'ImportBinding' && definition.node.type !== 'ImportNamespaceSpecifier' && source?.type === 'Identifier' && source.name !== Node.key(property);
+    };
+    return properties.length > 1 && properties.every(isTaken);
+};
+
+const isOwnField = (program: Program, node: ESTree.Node, receiver: ESTree.Node, isAccessor: boolean): boolean => {
+    const name = receiver.type === 'MemberExpression' && receiver.object.type === 'ThisExpression' && !receiver.optional ? Node.key(receiver) : undefined;
+    const field = node.type === 'MethodDefinition' ? fieldOf(node.parent.parent, name, node.static) : undefined;
+    const property = isAccessor && name !== undefined ? program.property(Node.owner(node, 'ObjectExpression', 'properties'), name) : undefined;
+    return (field !== undefined && Node.isPublic(field)) || (property !== undefined && property !== null);
+};
+
+const isPaired = (node: ESTree.Node, key: string | undefined): boolean => {
+    const peers: readonly ESTree.Node[] = Node.owner(node, 'ClassBody', 'body')?.body ?? Node.owner(node, 'ObjectExpression', 'properties')?.properties ?? [];
+    return peers.some((peer) => 'kind' in peer && peer.kind === 'set' && Node.key(peer) === key && (!('static' in peer) || !('static' in node) || peer.static === node.static));
+};
 
 const localValue = (program: Program, node: ESTree.Node, key: string | undefined, value: ESTree.Node): { readonly declarator: ESTree.VariableDeclarator; readonly isCallable: boolean; readonly fits: boolean } | undefined => {
     const variable = value.type === 'Identifier' ? program.variable(value) : undefined;
@@ -57,29 +79,6 @@ const localValue = (program: Program, node: ESTree.Node, key: string | undefined
     const isNamed = value.type === 'Identifier' && value.name === key;
     const isBeside = declarator !== undefined && next !== undefined && program.source.getScope(value) === program.source.getScope(declarator) && object === node.parent && Node.annotation(next.id) === undefined && (property?.shorthand !== true || key !== '__proto__');
     return declarator === undefined ? undefined : { declarator, isCallable: isCallable && isNamed, fits: isBeside && (isCallable ? isNamed : isNext) };
-};
-
-const isGathered = (program: Program, node: ESTree.Node): boolean => {
-    const { properties = [] } = Node.owner(node, 'ObjectExpression', 'properties') ?? {};
-    const isTaken = (property: ESTree.Node): boolean => {
-        const value = Node.as(property, 'Property')?.value;
-        const source = value && Node.unwrap(value);
-        const definition = source?.type === 'Identifier' ? program.definition(source) : undefined;
-        return definition?.type === 'ImportBinding' && definition.node.type !== 'ImportNamespaceSpecifier' && source?.type === 'Identifier' && source.name !== Node.key(property);
-    };
-    return properties.length > 1 && properties.every(isTaken);
-};
-
-const isPaired = (node: ESTree.Node, key: string | undefined): boolean => {
-    const peers: readonly ESTree.Node[] = Node.owner(node, 'ClassBody', 'body')?.body ?? Node.owner(node, 'ObjectExpression', 'properties')?.properties ?? [];
-    return peers.some((peer) => 'kind' in peer && peer.kind === 'set' && Node.key(peer) === key && (!('static' in peer) || !('static' in node) || peer.static === node.static));
-};
-
-const isOwnField = (program: Program, node: ESTree.Node, receiver: ESTree.Node, isAccessor: boolean): boolean => {
-    const name = receiver.type === 'MemberExpression' && receiver.object.type === 'ThisExpression' && !receiver.optional ? Node.key(receiver) : undefined;
-    const field = node.type === 'MethodDefinition' ? fieldOf(node.parent.parent, name, node.static) : undefined;
-    const property = isAccessor && name !== undefined ? program.property(Node.owner(node, 'ObjectExpression', 'properties'), name) : undefined;
-    return (field !== undefined && Node.isPublic(field)) || (property !== undefined && property !== null);
 };
 
 // --- [CONCEPTS]
@@ -155,18 +154,6 @@ const exports = defineRules(import.meta.url, {
                 return messageId !== undefined && { node, messageId, data: { key: key ?? '', value: program.source.getText(value) }, to: local?.fits === true ? Edits.inline(program, local.declarator, value) : undefined };
             }),
     },
-    'no-second-export': {
-        type: 'suggestion',
-        description: 'Report a module that exports a second concept',
-        messages: { second: 'This module exports `{{main}}` already, and a reader should need one name. Make `{{name}}` part of it, or give its concept a module of its own' },
-        program: (program) => {
-            const names = new Map(Exports.of(program).list.map((entry) => [entry.name, entry]));
-            const entries = names.has('default') ? [] : [...names.values()].flatMap(({ name, node, typeOnly, binding }) => (binding === undefined ? [] : [{ name, node, typeOnly, binding, parts: names.size > 1 ? partsOf(program, binding) : new Set() }]));
-            const values = entries.filter(({ typeOnly }) => !typeOnly);
-            const [main] = (values.length > 0 ? values : entries).toSorted((left, right) => right.parts.size - left.parts.size);
-            return entries.map(({ name, node, typeOnly, binding, parts }) => main !== undefined && name !== main.name && !(typeOnly && (main.parts.has(binding) || parts.has(main.binding))) && { node, messageId: 'second', data: { main: main.name, name } });
-        },
-    },
     'no-reexport': {
         type: 'suggestion',
         description: 'Report a second path to a name declared in another module',
@@ -188,6 +175,18 @@ const exports = defineRules(import.meta.url, {
                 const isPart = !isDefault && isNamespace && (member !== undefined || isUnpacked);
                 return type === 'ImportBinding' && (isWhole || isPart) && { node, messageId: 'reexport' };
             }),
+    },
+    'no-second-export': {
+        type: 'suggestion',
+        description: 'Report a module that exports a second concept',
+        messages: { second: 'This module exports `{{main}}` already, and a reader should need one name. Make `{{name}}` part of it, or give its concept a module of its own' },
+        program: (program) => {
+            const names = new Map(Exports.of(program).list.map((entry) => [entry.name, entry]));
+            const entries = names.has('default') ? [] : [...names.values()].flatMap(({ name, node, typeOnly, binding }) => (binding === undefined ? [] : [{ name, node, typeOnly, binding, parts: names.size > 1 ? partsOf(program, binding) : new Set() }]));
+            const values = entries.filter(({ typeOnly }) => !typeOnly);
+            const [main] = (values.length > 0 ? values : entries).toSorted((left, right) => right.parts.size - left.parts.size);
+            return entries.map(({ name, node, typeOnly, binding, parts }) => main !== undefined && name !== main.name && !(typeOnly && (main.parts.has(binding) || parts.has(main.binding))) && { node, messageId: 'second', data: { main: main.name, name } });
+        },
     },
 });
 

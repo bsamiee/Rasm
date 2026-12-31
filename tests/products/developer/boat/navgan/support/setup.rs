@@ -13,7 +13,7 @@ use serde_json::value::RawValue;
 use super::boat::{Boat, ID};
 use super::{Failure, Scratch, repository, write};
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Setup {
     pub(crate) boat: Boat,

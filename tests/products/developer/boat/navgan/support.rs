@@ -11,12 +11,12 @@ use rasm_testing::process::isolated_sync;
 use tempfile::TempDir;
 use tokio::time::Instant;
 
-// --- [MODULES] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 pub(crate) mod boat;
 pub(crate) mod setup;
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::From, thiserror::Error)]
 pub(crate) enum Failure {
@@ -69,7 +69,7 @@ impl Drop for Scratch {
     }
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn write(file: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> { file.parent().map_or(Ok(()), fs_err::create_dir_all).and_then(|()| fs_err::write(file, bytes)) }
 

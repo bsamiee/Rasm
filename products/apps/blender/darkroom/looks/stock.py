@@ -34,13 +34,13 @@ def _look(name: str, *effects: CompositorRecord | Entry, finish: tuple[Composito
     return name, Look(content=SceneLook(stack=LayerStack((layer,)), effects={label(type(record).__name__): Entry(record) for record in finish}))
 
 
-def _light(stops: float, kelvin: float, /) -> tuple[Exposure, WhiteBalance]:
-    return Exposure(stops=stops), WhiteBalance(source=White(temperature=kelvin))
-
-
 def _grade(contrast: float, *, offset: float = 0.0, gain: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> PrimaryGrade:
     """Primary grade of scene light."""
     return PrimaryGrade(linear=Linear(offset=Shift(master=offset), gain=Gain(color=gain), contrast=Contrast(master=contrast)))
+
+
+def _light(stops: float, kelvin: float, /) -> tuple[Exposure, WhiteBalance]:
+    return Exposure(stops=stops), WhiteBalance(source=White(temperature=kelvin))
 
 
 def _vignette(*, size: float, feather: float, amount: float, highlights: float) -> Vignette:

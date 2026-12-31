@@ -11,6 +11,11 @@ import { assert, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const MANIFEST_FIELDS = ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'];
+const ROOT = { 'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"] }', 'package-lock.json': '' };
+const RULES = ['x', 'y', 'z'].map((name) => `eslint-plugin-${name}`);
+const UP = { name: 'up', exports: { './*': './*.ts' }, dependencies: { base: 'workspace:*' }, nx: { implicitDependencies: ['base'] } };
+
 const LIB = {
     'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }',
     'tsconfig.node.json': '{ "include": ["libs"], "compilerOptions": { "composite": true, "module": "preserve" } }',
@@ -18,7 +23,7 @@ const LIB = {
     'package-lock.json': '',
     'libs/lib/package.json': '{"name":"lib"}',
 };
-const UP = { name: 'up', exports: { './*': './*.ts' }, dependencies: { base: 'workspace:*' }, nx: { implicitDependencies: ['base'] } };
+
 const LAYERED = {
     ...LIB,
     'tsconfig.node.json': '{ "extends": ["./tsconfig.base.json", "preset/tsconfig.preset.json"], "include": ["libs"] }',
@@ -38,19 +43,16 @@ const LAYERED = {
     'libs/apart/package.json': '{ "name": "apart" }',
     'libs/apart/index.ts': 'export const apart = 1;\n',
 };
-const listing = (...exclude: readonly string[]) => Formatter.formatJson({ extends: ['./tsconfig.base.json', 'preset/tsconfig.preset.json'], include: ['libs'], exclude });
-const RULES = ['x', 'y', 'z'].map((name) => `eslint-plugin-${name}`);
+
 const PLUGINS = Record.fromEntries(
     RULES.flatMap((name) => [
         [`node_modules/${name}/package.json`, Formatter.formatJson({ name, version: '1.0.0', type: 'module', exports: './index.js' })],
         [`node_modules/${name}/index.js`, `export default { meta: { name: '${name}' }, rules: {} };\n`],
     ]),
 );
-const ROOT = { 'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"] }', 'package-lock.json': '' };
 
 const layered = (workspace: Workspace) => workspace.install(Workspace.typescript).write(LAYERED).install({ root: 'libs/preset' }, { root: 'libs/base' }, { root: 'libs/up' });
-
-const MANIFEST_FIELDS = ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'];
+const listing = (...exclude: readonly string[]) => Formatter.formatJson({ extends: ['./tsconfig.base.json', 'preset/tsconfig.preset.json'], include: ['libs'], exclude });
 
 const it = Workspace.it.extend('checked', { scope: 'file' }, async ({ fileWorkspace }) => {
     layered(fileWorkspace).write({ 'nx.json': Formatter.formatJson({ namedInputs: { manifest: [{ json: '{projectRoot}/package.json', fields: MANIFEST_FIELDS }] } }) });
@@ -180,7 +182,6 @@ it.for([
             [config]: text,
             '.github/workflows/ci.yml': 'on: push\n',
             'libs/lib/package.json': '{"name":"lib"}',
-
             'libs/lib/index.ts': 'export {};',
             'libs/lib/README.md': '# lib',
             'site/page.css': 'a { color: black; }',

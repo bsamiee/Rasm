@@ -55,7 +55,6 @@ impl Pattern<'_> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn workspace_enum<'tcx>(cx: &LateContext<'tcx>, held: Ty<'tcx>) -> Option<AdtDef<'tcx>> { held.peel_refs().ty_adt_def().filter(|&adt| adt.is_enum() && owned_enum(cx, adt)) }
-
 fn owned_enum(cx: &LateContext<'_>, adt: AdtDef<'_>) -> bool { !matches!(adt.opt_diag_name(cx), Some(sym::Option | sym::Result)) && workspace_def(cx, adt.did()) }
 
 fn named<'tcx>(cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) -> Option<(Symbol, usize)> {

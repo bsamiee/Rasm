@@ -186,6 +186,7 @@ internal static class QueueChecks {
 
 internal static class QueueInspection {
     private sealed record Reading(ViewSet Views, QueueTarget Target, QueueSettings Settings, bool OtherBusy, Seq<RenderFinding> Findings, long Bytes);
+
     private sealed record Observation(bool Visible = false, long Revision = 0, Option<Reading> Measured = default) {
         internal Observation Invalidated => this with { Revision = Revision + 1, Measured = None };
     }
@@ -200,8 +201,6 @@ internal static class QueueInspection {
                 _ = Of(doc).Swap(static state => state.Invalidated);
                 return serial;
             })) + HostEvent.Of(s_changed).Choose(static mark => Some(mark.Serial));
-
-    private static Atom<Observation> Of(RhinoDoc doc) => s_readings.GetValue(doc, static _ => Atom(new Observation()));
 
     internal static IO<bool> Visible(RhinoDoc doc) => Of(doc).ValueIO.Map(static state => state.Visible);
 
@@ -222,9 +221,6 @@ internal static class QueueInspection {
     internal static IO<Unit> Refresh(RhinoDoc doc)
         => Of(doc).SwapIO(static state => state.Invalidated).Map(unit) >> Signal(doc);
 
-    private static IO<Unit> Signal(RhinoDoc doc)
-        => s_changed.SwapIO(mark => (doc.RuntimeSerialNumber, mark.Revision + 1)).Map(unit);
-
     internal static IO<(Seq<RenderFinding> Findings, long RequiredBytes)> Measure(RhinoDoc doc, ViewSet views, QueueTarget target, QueueSettings settings, bool otherBusy) {
         Atom<Observation> rows = Of(doc);
         return from prior in rows.ValueIO
@@ -239,4 +235,9 @@ internal static class QueueInspection {
                    current.Revision == prior.Revision && current.Measured != Some(measured), current with { Measured = Some(measured) }))
                select (measured.Findings, measured.Bytes);
     }
+
+    private static Atom<Observation> Of(RhinoDoc doc) => s_readings.GetValue(doc, static _ => Atom(new Observation()));
+
+    private static IO<Unit> Signal(RhinoDoc doc)
+        => s_changed.SwapIO(mark => (doc.RuntimeSerialNumber, mark.Revision + 1)).Map(unit);
 }

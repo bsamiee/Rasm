@@ -17,17 +17,13 @@ namespace Taraz.CSharp.ControlFlow;
 public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentinel, Descriptors.SentinelRecord) {
     private closed record Origin {
         internal sealed record Sentinel(SyntaxReference Value) : Origin;
-
         internal sealed record Member(ISymbol Symbol) : Origin;
     }
 
     private closed record Fact {
         internal sealed record Compared(ISymbol Member) : Fact;
-
         internal sealed record Stored(ISymbol Member, ISymbol Parameter) : Fact;
-
         internal sealed record Returned(ISymbol Member, Origin Source) : Fact;
-
         internal sealed record Created(SyntaxReference Site, string Name, ImmutableArray<(ISymbol? Member, ImmutableArray<Origin> Origins)> Values) : Fact;
     }
 
@@ -48,7 +44,6 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
             $"F:{typeof(DateTimeOffset).FullName}.{nameof(DateTimeOffset.MinValue)}");
 
         private ImmutableArray<ISymbol> EmptyText { get; } = host.Members($"F:{typeof(string).FullName}.Empty");
-
         private ImmutableArray<ISymbol> TextLength { get; } = host.Members($"P:{typeof(string).FullName}.{nameof(string.Length)}");
 
         private ImmutableArray<ISymbol> EmptyTests { get; } = host.Members(
@@ -58,7 +53,6 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
             $"O:{typeof(double).FullName}.{nameof(double.IsNaN)}", $"O:{typeof(float).FullName}.{nameof(float.IsNaN)}");
 
         private ImmutableArray<ISymbol> Concatenations { get; } = host.Members($"O:{typeof(string).FullName}.{nameof(string.Concat)}");
-
         private ImmutableArray<ISymbol> DefaultingReads { get; } = host.Members($"O:{typeof(Nullable<>).FullName}.{nameof(Nullable<>.GetValueOrDefault)}");
 
         private ImmutableArray<ISymbol> SentinelEquals { get; } = [
@@ -77,9 +71,6 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         // --- [FALLBACKS]
 
-        private bool IsFallbackParameter(IParameterSymbol? parameter)
-            => parameter is { OriginalDefinition.Type: not INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: > 0 } } && IsOneOf(parameter.ContainingSymbol, FallbackMethods);
-
         internal IOperation? EmptyFallback(IOperation operation)
             => operation switch {
                 ICoalesceOperation { Value: var value, WhenNull: var otherwise } when IsEmptyText(otherwise) && !IsConcatenated(operation) && !IsBoundaryConversion(operation, value)
@@ -90,6 +81,9 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                     => otherwise,
                 _ => null,
             };
+
+        private bool IsFallbackParameter(IParameterSymbol? parameter)
+            => parameter is { OriginalDefinition.Type: not INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: > 0 } } && IsOneOf(parameter.ContainingSymbol, FallbackMethods);
 
         private bool IsConcatenated(IOperation value)
             => IsTextOperand(value)
@@ -216,18 +210,6 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 _ => null,
             };
 
-        private ISymbol? ComparedMember(IOperation value, IOperation other)
-            => LengthCompared(value, other)
-                ?? (IsEmptyText(other) || Numeric.IsNaN(other) || IsIdentityDefault(other) ? ReferencedMember(value) : null);
-
-        private ISymbol? LengthCompared(IOperation value, IOperation other)
-            => SkipConversions(value) is IPropertyReferenceOperation { Property: var property, Instance: { } text } && IsOneOf(property, TextLength)
-                && other.ConstantValue is { HasValue: true, Value: 0 }
-                    ? ReferencedMember(text)
-                    : null;
-
-        private static ISymbol? ReferencedMember(IOperation value) => SkipConversions(value) is IMemberReferenceOperation read ? read.Member.OriginalDefinition : null;
-
         internal ImmutableArray<Origin> Origins(IOperation value, OperationAnalysisContext analysis)
             => (SkipConversions(value).Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var underlying] }
                     ? underlying : SkipConversions(value).Type) is { } type
@@ -240,6 +222,18 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                             : []),
                 ]
                 : [];
+
+        private ISymbol? ComparedMember(IOperation value, IOperation other)
+            => LengthCompared(value, other)
+                ?? (IsEmptyText(other) || Numeric.IsNaN(other) || IsIdentityDefault(other) ? ReferencedMember(value) : null);
+
+        private ISymbol? LengthCompared(IOperation value, IOperation other)
+            => SkipConversions(value) is IPropertyReferenceOperation { Property: var property, Instance: { } text } && IsOneOf(property, TextLength)
+                && other.ConstantValue is { HasValue: true, Value: 0 }
+                    ? ReferencedMember(text)
+                    : null;
+
+        private static ISymbol? ReferencedMember(IOperation value) => SkipConversions(value) is IMemberReferenceOperation read ? read.Member.OriginalDefinition : null;
 
         private IEnumerable<IOperation> Sources(IOperation value, OperationAnalysisContext analysis)
             => SkipConversions(value) switch {
@@ -302,18 +296,6 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 _ => sentinels.ComparedMember(operation) is { } member ? [new Fact.Compared(member)] : [],
             };
 
-        private IEnumerable<Fact> Initialized(ISymbol member, IOperation value, OperationAnalysisContext analysis)
-            => SkipConversions(value) is IParameterReferenceOperation { Parameter: var parameter }
-                ? [new Fact.Stored(member.OriginalDefinition, parameter.OriginalDefinition)]
-                : sentinels.Origins(value, analysis).Select(origin => new Fact.Returned(member.OriginalDefinition, origin));
-
-        private IEnumerable<Fact> Created(
-            IOperation operation, ISymbol target, ImmutableArray<(ISymbol? Member, IOperation Value)> values, OperationAnalysisContext analysis)
-            => values.Select(value => (value.Member?.OriginalDefinition, Origins: sentinels.Origins(value.Value, analysis))).Where(static value => !value.Origins.IsEmpty)
-                .ToImmutableArray() is { IsEmpty: false } traced
-                ? [new Fact.Created(operation.Syntax.GetReference(), target.Name, traced)]
-                : [];
-
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<Fact> facts, CompilationAnalysisContext end) {
             ImmutableHashSet<ISymbol> compared = [with(SymbolEqualityComparer.Default), .. facts.OfType<Fact.Compared>().Select(static fact => fact.Member)];
             ILookup<ISymbol, ISymbol> stored = facts.OfType<Fact.Stored>().ToLookup(static fact => fact.Parameter, static fact => fact.Member, SymbolEqualityComparer.Default);
@@ -328,6 +310,18 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 select Diagnostic.Create(
                     Descriptors.SentinelRecord, site.Site.GetSyntax(end.CancellationToken).GetLocation(), site.Name, sentinel.Value.GetSyntax(end.CancellationToken), sentinels.Remedy);
         }
+
+        private IEnumerable<Fact> Initialized(ISymbol member, IOperation value, OperationAnalysisContext analysis)
+            => SkipConversions(value) is IParameterReferenceOperation { Parameter: var parameter }
+                ? [new Fact.Stored(member.OriginalDefinition, parameter.OriginalDefinition)]
+                : sentinels.Origins(value, analysis).Select(origin => new Fact.Returned(member.OriginalDefinition, origin));
+
+        private IEnumerable<Fact> Created(
+            IOperation operation, ISymbol target, ImmutableArray<(ISymbol? Member, IOperation Value)> values, OperationAnalysisContext analysis)
+            => values.Select(value => (value.Member?.OriginalDefinition, Origins: sentinels.Origins(value.Value, analysis))).Where(static value => !value.Origins.IsEmpty)
+                .ToImmutableArray() is { IsEmpty: false } traced
+                ? [new Fact.Created(operation.Syntax.GetReference(), target.Name, traced)]
+                : [];
     }
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

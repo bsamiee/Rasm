@@ -4,9 +4,9 @@ Reports a literal that repeats a dependency constant or the length of an array i
 
 ## [01]-[REASON]
 
-Environment methods and OpenTelemetry constructors identify the role of each string. Read the exported constant so edits to its value reach consumers.
+Environment methods and OpenTelemetry constructors identify the role of each string. Read the exported constant to propagate edits to its value to consumers.
 
-Array expressions determine their own length. In local annotations, use `[T; _]` to keep the element type when it is needed. Keep named dimensions and lengths that determine an inferred repeat count.
+Array expressions set their own length. In local annotations, use `[T; _]` to keep the element type when needed. Keep named dimensions and lengths that set an inferred repeat count.
 
 ## [02]-[REWRITE]
 

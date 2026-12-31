@@ -44,27 +44,12 @@ struct UsageProvider: TimelineProvider, ControlValueProvider {
     }
 
     func placeholder(in _: Context) -> UsageEntry { .sample }
-
     func getSnapshot(in context: Context, completion: @escaping @Sendable (UsageEntry) -> Void) { completion(context.isPreview ? previewValue : currentValue()) }
-
     func getTimeline(in _: Context, completion: @escaping @Sendable (Timeline<UsageEntry>) -> Void) { completion(Timeline(entries: entries.timeline(at: .now), policy: .never)) }
-
     func currentValue() -> UsageEntry { entries.current(at: .now) }
 }
 
 // --- [VIEWS]
-
-extension UsageEntry.Meter {
-    public static func tint(for fraction: Double, accent: Color = .accentColor) -> Color {
-        let color: Color =
-            switch fraction {
-            case 1...: .red
-            case 0.9...: .yellow
-            default: accent
-            }
-        return color.adjusted(.when(.dark, contrast: .standard, .mix(with: .white, ratio: 0.3)))
-    }
-}
 
 private struct MeterView: View {
     @Environment(\.locale) private var locale
@@ -117,13 +102,6 @@ private struct UsageView: View {
     @Environment(\.widgetFamily) private var family
     let entry: UsageEntry
 
-    private var shown: [UsageEntry.Account] {
-        switch family {
-        case .systemSmall: (entry.highest?.account ?? entry.accounts.first).map { account in [account] } ?? []
-        default: entry.accounts
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch shown {
@@ -131,6 +109,13 @@ private struct UsageView: View {
             case let accounts: ForEach(accounts) { account in AccountView(account: account, date: entry.date) }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).containerBackground(.background, for: .widget)
+    }
+
+    private var shown: [UsageEntry.Account] {
+        switch family {
+        case .systemSmall: (entry.highest?.account ?? entry.accounts.first).map { account in [account] } ?? []
+        default: entry.accounts
+        }
     }
 }
 
@@ -168,5 +153,19 @@ public struct RelayWidgets: WidgetBundle {
     public var body: some Widget {
         UsageWidget()
         UsageControl()
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension UsageEntry.Meter {
+    public static func tint(for fraction: Double, accent: Color = .accentColor) -> Color {
+        let color: Color =
+            switch fraction {
+            case 1...: .red
+            case 0.9...: .yellow
+            default: accent
+            }
+        return color.adjusted(.when(.dark, contrast: .standard, .mix(with: .white, ratio: 0.3)))
     }
 }

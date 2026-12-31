@@ -15,11 +15,11 @@ mod shadowed_option {
         fn is_some(self) -> bool;
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     impl<T> Presence for Option<T> {
         fn is_some(self) -> bool { false }
     }
-
-    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn trim(mut recent: VecDeque<u32>, kept: usize) -> VecDeque<u32> {
         while recent.len() > kept && recent.pop_front().is_some() {}
@@ -35,14 +35,6 @@ trait Measured {
 
 trait Retained {
     fn retain_back(&mut self, kept: usize);
-}
-
-impl Measured for VecDeque<u32> {
-    fn len(&self) -> usize { 0 }
-}
-
-impl Retained for &mut VecDeque<u32> {
-    fn retain_back(&mut self, _: usize) { self.clear(); }
 }
 
 struct History {
@@ -82,6 +74,14 @@ impl Drop for Observed {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Measured for VecDeque<u32> {
+    fn len(&self) -> usize { 0 }
+}
+
+impl Retained for &mut VecDeque<u32> {
+    fn retain_back(&mut self, _: usize) { self.clear(); }
+}
 
 // --- [CONDITIONAL_LOOPS]
 

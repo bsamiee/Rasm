@@ -4,7 +4,7 @@ Reports `#[error("..")]` messages that print the variant's `#[source]`, `#[from]
 
 ## [01]-[REASON]
 
-`Report` and loggers print each source after its message, so a message printing its source shows the cause twice.
+`Report` and loggers print each source after its message. Messages printing their source show the cause twice.
 
 ## [02]-[REWRITE]
 

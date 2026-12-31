@@ -31,27 +31,6 @@ use crate::types::is_error;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn substantive(tcx: TyCtxt<'_>, function: LocalDefId) -> bool {
-    let mut operated = false;
-    for_each_expr(tcx, value(tcx, function), |expr| match expr.kind {
-        ExprKind::Lit(_) | ExprKind::Path(_) | ExprKind::Block(..) | ExprKind::DropTemps(_) | ExprKind::AddrOf(..) | ExprKind::Closure(_) => ControlFlow::Continue(()),
-        _ if mem::replace(&mut operated, true) => ControlFlow::Break(()),
-        _ => ControlFlow::Continue(()),
-    })
-    .is_some()
-}
-
-fn value(tcx: TyCtxt<'_>, function: LocalDefId) -> &Expr<'_> {
-    let value = peel_blocks(tcx.hir_body_owned_by(function).value);
-    match value.kind {
-        ExprKind::Closure(&Closure { kind: ClosureKind::Coroutine(kind), body, .. })
-            if kind.is_fn_like()
-                && let ExprKind::Block(Block { expr: Some(tail), .. }, _) = tcx.hir_body(body).value.kind =>
-            peel_blocks(tail.peel_drop_temps()),
-        _ => value,
-    }
-}
-
 fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
     fn rebased<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, arguments: GenericArgs<'tcx>, owner: Ty<'tcx>) -> T
     where T: TypeFoldable<TyCtxt<'tcx>> {
@@ -121,6 +100,27 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
             (available && obligations.evaluate_obligations_error_on_ambiguity().no_errors()).ok_or(())
         }))
     .then_some(())
+}
+
+fn substantive(tcx: TyCtxt<'_>, function: LocalDefId) -> bool {
+    let mut operated = false;
+    for_each_expr(tcx, value(tcx, function), |expr| match expr.kind {
+        ExprKind::Lit(_) | ExprKind::Path(_) | ExprKind::Block(..) | ExprKind::DropTemps(_) | ExprKind::AddrOf(..) | ExprKind::Closure(_) => ControlFlow::Continue(()),
+        _ if mem::replace(&mut operated, true) => ControlFlow::Break(()),
+        _ => ControlFlow::Continue(()),
+    })
+    .is_some()
+}
+
+fn value(tcx: TyCtxt<'_>, function: LocalDefId) -> &Expr<'_> {
+    let value = peel_blocks(tcx.hir_body_owned_by(function).value);
+    match value.kind {
+        ExprKind::Closure(&Closure { kind: ClosureKind::Coroutine(kind), body, .. })
+            if kind.is_fn_like()
+                && let ExprKind::Block(Block { expr: Some(tail), .. }, _) = tcx.hir_body(body).value.kind =>
+            peel_blocks(tail.peel_drop_temps()),
+        _ => value,
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

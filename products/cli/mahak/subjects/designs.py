@@ -93,6 +93,10 @@ def open_materials(home: Path, source: Path | None, revision: str, materials: st
     return library.bind(_library_files).bind(retain)
 
 
+def _design_stages(design: Design, /) -> tuple[Mapping[str, object], ...]:
+    return tuple(chain.from_iterable(msgspec.convert(design.document.get(part, ()), tuple[dict[str, object], ...]) for part in DESIGN_STAGES))
+
+
 @cache
 def _library_files(library: MaterialLibrary, /) -> Outcome[tuple[str, Mapping[str, Path]]]:
     binary, *shaders = library.native.files

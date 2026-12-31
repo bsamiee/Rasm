@@ -12,21 +12,21 @@ import { test } from '#/pulumi-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeCheckpoint = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkpoint: Schema.Struct({ latest: Schema.Struct({ resources: Schema.Array(Schema.Struct({ outputs: Schema.Unknown })) }) }) })));
-
 const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) =>
     workspace
         .context(task)
         .taskGraph?.dependencies[`${task.project}:${task.target}`]?.map(({ id }) => id)
         .toSorted();
 
+const decodeCheckpoint = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkpoint: Schema.Struct({ latest: Schema.Struct({ resources: Schema.Array(Schema.Struct({ outputs: Schema.Unknown })) }) }) })));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
+const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
 const INFRA = { name: 'infra', main: 'stacks.mjs' };
 const PULUMI = Formatter.formatJson({ name: INFRA.name, runtime: 'nodejs' });
-const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
 const SITE = { 'packages/site/package.json': '{ "name": "site" }', 'packages/site/hosting.config.ts': 'export default {};\n' };
+const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
 
 const stacks = (root: string, manifest: { readonly name: string; readonly main: string; readonly nx?: object }, source = 'export {};\n', packages?: object) => ({
     [posix.join(root, 'package.json')]: Formatter.formatJson(manifest),

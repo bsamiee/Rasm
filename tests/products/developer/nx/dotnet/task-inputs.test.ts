@@ -7,14 +7,14 @@ import { Formatter, Predicate, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, task: Parameters<Workspace['hashed']>[0], set: Readonly<Record<string, string>> = {}) => workspace.hashed(task, workspace.environment(set));
 
-const locked = (version: string, contentHash: string) => Formatter.formatJson({ version: 2, dependencies: { 'net10.0': { Serilog: { type: 'Direct', requested: `[${version}, )`, resolved: version, contentHash } } } });
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const catalog = (rows: readonly (readonly [id: string, version: string])[]) => `<Project>\n  <ItemGroup>\n${rows.map(([id, version]) => `    <PackageVersion Include="${id}" Version="${version}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
-
+const locked = (version: string, contentHash: string) => Formatter.formatJson({ version: 2, dependencies: { 'net10.0': { Serilog: { type: 'Direct', requested: `[${version}, )`, resolved: version, contentHash } } } });
 const nugetConfig = (feed: string) => `<configuration><packageSources><clear /><add key="feed" value="${feed}" /></packageSources></configuration>\n`;
 
 // --- [TESTS] ---------------------------------------------------------------------------

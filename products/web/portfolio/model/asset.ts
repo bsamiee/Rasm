@@ -19,8 +19,8 @@ const renditions = Rendition.pipe(Schema.NonEmptyArray, Schema.check(Schema.make
 const page = { ...dimensions, label: Schema.optionalKey(Schema.String), renditions };
 const Sheet = Schema.Struct({ ...page, number: positive });
 const StoredObject = Schema.Struct({ key: Schema.String, sheet: Schema.optionalKey(positive), width: Schema.optionalKey(positive), uploadId: Schema.optionalKey(Schema.String) });
-
 const ConvertedType = Schema.Literals(['video/quicktime']);
+
 const kinds = Schema.Union([
     Schema.Struct({ ...file, kind: Schema.tag('image'), mime: Schema.Literals(['image/jpeg', 'image/png', 'image/webp', 'image/avif']), ...dimensions, ...Struct.pick(MediaAsset.cases.image.fields, ['dynamicRange', 'placeholder']), renditions }),
     Schema.Struct({ ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions, ...Struct.pick(MediaAsset.cases.video.fields, ['placeholder']) }),

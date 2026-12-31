@@ -29,7 +29,7 @@ const stagePublish = Effect.fnUntraced(function* (publishRoot: string, archives:
 
 const packageName = (archive: string) => /^(?<name>[\w\-]+)-\d+\./v.exec(archive)?.groups?.['name']?.toLowerCase();
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const packExecutor = executor(
     Schema.Struct({

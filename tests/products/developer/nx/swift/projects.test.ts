@@ -13,8 +13,8 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const targetsOf = (edges: readonly { readonly target: string }[] | undefined) => (edges ?? []).map(({ target }) => target).toSorted();
 const graphTwice = async (workspace: Workspace) => [await workspace.graph(swiftPlugin), await workspace.graph(swiftPlugin)] as const;
+const targetsOf = (edges: readonly { readonly target: string }[] | undefined) => (edges ?? []).map(({ target }) => target).toSorted();
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

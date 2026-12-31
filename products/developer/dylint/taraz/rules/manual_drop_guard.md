@@ -4,7 +4,7 @@ Reports private one-field guards whose destructor only calls the closure they ow
 
 ## [01]-[REASON]
 
-`core::mem::DropGuard` runs its closure on drop and destroys captured values. A `ManuallyDrop` callback keeps its captures alive unless the destructor takes or drops them.
+`core::mem::DropGuard` runs its closure on drop and destroys captured values. `ManuallyDrop` callbacks keep their captures alive unless the destructor takes or drops them.
 
 ## [02]-[REWRITE]
 

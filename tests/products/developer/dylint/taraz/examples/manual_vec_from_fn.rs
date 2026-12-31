@@ -5,11 +5,11 @@ use std::collections::VecDeque;
 
 struct Token(usize);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl FromIterator<Token> for Vec<bool> {
     fn from_iter<I: IntoIterator<Item = Token>>(values: I) -> Self { values.into_iter().map(|Token(index)| index == 0).collect() }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn labels(count: usize) -> Vec<String> { (0..count).map(|index| index.to_string()).collect() } //~ manual_vec_from_fn
 

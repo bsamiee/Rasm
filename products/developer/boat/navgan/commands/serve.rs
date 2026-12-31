@@ -28,59 +28,6 @@ use crate::transport::{TransferError, forward_url};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-impl ServeArgs {
-    pub(super) fn exposed(&self, held: &Connection<'_>) -> Result<Vec<HostedPort>, AppError> {
-        let bind = match self {
-            Self { localhost: true, .. } => "localhost",
-            Self { localhost: false, .. } => "0.0.0.0",
-        };
-        let sandbox = held.pool.provider.sandbox(&held.taken.target.alias);
-        self.expose
-            .iter()
-            .map(|&port| {
-                let hosted = sandbox.host_port(port, self.localhost)?;
-                output::note(format_args!(
-                    "exposed port {} of {}, which must listen on {bind}; the URL carries an access token: share it like a password",
-                    hosted.port,
-                    Named::from(&held.taken.member)
-                ));
-                Ok(hosted)
-            })
-            .collect()
-    }
-
-    fn ports(&self) -> Vec<u16> {
-        let forwarded = self.forwards.iter().map(|forward| forward.target).chain(self.reverses.iter().map(|forward| forward.listen));
-        forwarded.chain(self.ready_port).sorted_unstable().dedup().collect()
-    }
-
-    pub(super) fn service(&self) -> Service {
-        let forwards = self.forwards.iter().map(|forward| ServiceForward { kind: ForwardKind::Serve, remote_port: forward.target, url: forward_url(forward) });
-        Service { ports: self.ports(), forwards: forwards.collect(), started: false }
-    }
-
-    pub(crate) fn bindings(&self) -> impl Iterator<Item = &Forward> { core::iter::chain(&self.forwards, &self.reverses) }
-
-    pub(super) fn ready_message(&self, after: Seconds) -> impl fmt::Display {
-        fmt::from_fn(move |out| match self.ready_port {
-            None => write!(out, "first desktop window appeared ({after} after the server started)"),
-            Some(port) => {
-                write!(out, "port {port} is listening on the sandbox ({after} after the server started)")?;
-                let mut local = self.forwards.iter().filter(|forward| forward.target == port).map(forward_url).peekable();
-                local.peek().is_some().then(|| write!(out, "; here at {}", local.format(", "))).transpose().map(drop)
-            }
-        })
-    }
-
-    pub(super) fn urls(&self) -> Vec<String> { self.forwards.iter().map(forward_url).collect() }
-
-    pub(super) fn environment(&self) -> impl Iterator<Item = (String, String)> {
-        let named = self.forwards.iter().map(|forward| (format!("NAVGAN_FORWARD_{}_URL", forward.target), forward_url(forward))).collect_vec();
-        let all = named.first().map(|(_, first)| [("NAVGAN_FORWARD_URL".to_owned(), first.clone()), ("NAVGAN_FORWARD_URLS".to_owned(), named.iter().map(|(_, url)| url).join(" "))]);
-        all.into_iter().flatten().chain(named)
-    }
-}
-
 pub(super) struct ServiceMonitor<'run> {
     pub(super) stopped: watch::Receiver<Option<(String, SandboxState)>>,
     pub(super) interrupts: &'run Interrupts,
@@ -126,8 +73,6 @@ impl CancelProbe for ServiceMonitor<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn stopped_error((id, state): &(String, SandboxState)) -> AppError { CommandError::SandboxStopped { id: id.clone(), state: *state }.into() }
-
 pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     serve.ready_port = serve.ready_port.or_else(|| serve.forwards.iter().find(|forward| forward.listen == 0).map(|forward| forward.target));
     let pool = Pool::open(ctx)?;
@@ -172,6 +117,61 @@ pub(super) fn unavailable(sandbox: &Sandbox) -> Option<SandboxState> {
         state @ (SandboxState::Stopping | SandboxState::Stopped | SandboxState::Error | SandboxState::Cancelled) => Some(state),
     }
 }
+
+impl ServeArgs {
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = &Forward> { core::iter::chain(&self.forwards, &self.reverses) }
+
+    pub(super) fn exposed(&self, held: &Connection<'_>) -> Result<Vec<HostedPort>, AppError> {
+        let bind = match self {
+            Self { localhost: true, .. } => "localhost",
+            Self { localhost: false, .. } => "0.0.0.0",
+        };
+        let sandbox = held.pool.provider.sandbox(&held.taken.target.alias);
+        self.expose
+            .iter()
+            .map(|&port| {
+                let hosted = sandbox.host_port(port, self.localhost)?;
+                output::note(format_args!(
+                    "exposed port {} of {}, which must listen on {bind}; the URL carries an access token: share it like a password",
+                    hosted.port,
+                    Named::from(&held.taken.member)
+                ));
+                Ok(hosted)
+            })
+            .collect()
+    }
+
+    pub(super) fn service(&self) -> Service {
+        let forwards = self.forwards.iter().map(|forward| ServiceForward { kind: ForwardKind::Serve, remote_port: forward.target, url: forward_url(forward) });
+        Service { ports: self.ports(), forwards: forwards.collect(), started: false }
+    }
+
+    pub(super) fn ready_message(&self, after: Seconds) -> impl fmt::Display {
+        fmt::from_fn(move |out| match self.ready_port {
+            None => write!(out, "first desktop window appeared ({after} after the server started)"),
+            Some(port) => {
+                write!(out, "port {port} is listening on the sandbox ({after} after the server started)")?;
+                let mut local = self.forwards.iter().filter(|forward| forward.target == port).map(forward_url).peekable();
+                local.peek().is_some().then(|| write!(out, "; here at {}", local.format(", "))).transpose().map(drop)
+            }
+        })
+    }
+
+    pub(super) fn urls(&self) -> Vec<String> { self.forwards.iter().map(forward_url).collect() }
+
+    pub(super) fn environment(&self) -> impl Iterator<Item = (String, String)> {
+        let named = self.forwards.iter().map(|forward| (format!("NAVGAN_FORWARD_{}_URL", forward.target), forward_url(forward))).collect_vec();
+        let all = named.first().map(|(_, first)| [("NAVGAN_FORWARD_URL".to_owned(), first.clone()), ("NAVGAN_FORWARD_URLS".to_owned(), named.iter().map(|(_, url)| url).join(" "))]);
+        all.into_iter().flatten().chain(named)
+    }
+
+    fn ports(&self) -> Vec<u16> {
+        let forwarded = self.forwards.iter().map(|forward| forward.target).chain(self.reverses.iter().map(|forward| forward.listen));
+        forwarded.chain(self.ready_port).sorted_unstable().dedup().collect()
+    }
+}
+
+fn stopped_error((id, state): &(String, SandboxState)) -> AppError { CommandError::SandboxStopped { id: id.clone(), state: *state }.into() }
 
 fn observed(reply: &Result<Sandbox, ProviderError>) -> Option<SandboxState> {
     reply.as_ref().map_or_else(

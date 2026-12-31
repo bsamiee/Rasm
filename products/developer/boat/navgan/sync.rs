@@ -38,11 +38,6 @@ pub(crate) struct MirrorState {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn arguments(mode: &str, named: impl IntoIterator<Item = (&'static str, Option<String>)>) -> Vec<String> {
-    let named = named.into_iter().filter_map(|(name, value)| Some(format!("{name}={}", value?)));
-    iter::chain([mode.to_owned()], named).collect()
-}
-
 pub(crate) fn invoke(host: &Host<'_>, args: &[String], target: Option<&Path>, limit: Duration) -> Result<Output, AppError> {
     let step = format!("the runner's {} step", args[0]);
     let run = || {
@@ -55,6 +50,11 @@ pub(crate) fn invoke(host: &Host<'_>, args: &[String], target: Option<&Path>, li
         Some(EXIT_MISSING) => host.install().and_then(|()| run()),
         _ => Ok(output),
     }
+}
+
+fn arguments(mode: &str, named: impl IntoIterator<Item = (&'static str, Option<String>)>) -> Vec<String> {
+    let named = named.into_iter().filter_map(|(name, value)| Some(format!("{name}={}", value?)));
+    iter::chain([mode.to_owned()], named).collect()
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

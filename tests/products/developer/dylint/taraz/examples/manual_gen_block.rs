@@ -96,13 +96,6 @@ impl Iterator for Tokens {
     }
 }
 
-impl FromIterator<Token> for Vec<u8> {
-    fn from_iter<T: IntoIterator<Item = Token>>(tokens: T) -> Self {
-        let mut tokens = tokens.into_iter();
-        vec![u8::from(tokens.next().is_some()), u8::from(tokens.next().is_some())]
-    }
-}
-
 struct Finished<'count>(&'count Cell<u8>);
 
 impl Iterator for Finished<'_> {
@@ -152,6 +145,15 @@ impl Iterator for Dropped<'_> {
         self.events.log.borrow_mut().push(self.left);
         self.left = self.left.checked_sub(1)?;
         Some(self.left)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl FromIterator<Token> for Vec<u8> {
+    fn from_iter<T: IntoIterator<Item = Token>>(tokens: T) -> Self {
+        let mut tokens = tokens.into_iter();
+        vec![u8::from(tokens.next().is_some()), u8::from(tokens.next().is_some())]
     }
 }
 

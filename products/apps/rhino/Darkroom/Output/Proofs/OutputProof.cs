@@ -40,7 +40,9 @@ internal closed record OutputProof(FilePath Path) {
     internal sealed record Planned(FilePath Path, FileIdentity File) : OutputProof(Path) {
         internal Option<Detail> Focus { get; init; }
     }
+
     internal sealed record Reading(FilePath Path, Guid Request, Option<PublishedFile> Publication) : OutputProof(Path);
+
     internal sealed record Read(Reading File, Fin<Inspection> Result) : OutputProof(File.Path) {
         internal Option<Detail> Focus { get; init; }
     }
@@ -135,6 +137,7 @@ internal closed record OutputProof(FilePath Path) {
     }
 
     internal sealed record Detail(Key Sheet, Option<string> Channel = default, float Exposure = 0f);
+
     internal sealed record Sheet(Key Key, string Label, Func<Option<Detail>, ItemPicture.Live> Picture) {
         internal Option<DisplayMapping> Mapping { get; init; }
         internal Seq<string> Channels { get; init; }
@@ -145,6 +148,7 @@ internal closed record OutputProof(FilePath Path) {
         internal bool Omitted { get; init; }
         internal Seq<Command<Sheet>> Actions { get; init; }
     }
+
     internal sealed record Inspection(FileStamp Stamp, FileMetadata Metadata, Option<CameraView> Camera, Option<PrintResolution> Resolution, Seq<Sheet> Sheets) {
         internal Option<PixelExtent> Extent => Sheets.Choose(static sheet => sheet.Extent).Distinct().Strict() is [var only] ? Some(only) : None;
     }

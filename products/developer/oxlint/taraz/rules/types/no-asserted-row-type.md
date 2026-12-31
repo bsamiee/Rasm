@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Effect SQL's row type arguments assert column types without checking them. The rule recognizes SQL clients from their service, typed input, or driver, and reads `unsafe`, `Statement.statement`, and template calls given their strings. `SqlSchema.findAll`, `findOne`, `findOneOption`, and `findNonEmpty` decode each row through a schema. `effecttsgo/sql-tagged-row-type-to-sql-schema` owns the tagged template form.
+Effect SQL's row type arguments assert column types without checking them. Analysis recognizes SQL clients from their service, typed input, or driver, and checks `unsafe`, `Statement.statement`, and template calls given their strings. `SqlSchema.findAll`, `findOne`, `findOneOption`, and `findNonEmpty` decode each row through a schema. `effecttsgo/sql-tagged-row-type-to-sql-schema` reports the tagged template form.
 
 ## [02]-[REFUSED]
 

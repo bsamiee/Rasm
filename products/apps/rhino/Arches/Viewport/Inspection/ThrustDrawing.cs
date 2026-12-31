@@ -80,16 +80,20 @@ internal static class ThrustDrawing {
 
     private static readonly ConditionalWeakTable<RingStability, ForcePlot> s_forcePlots = [];
 
-    private static ColorBinding Tone(Color light, Color dark) {
-        static Unicolour Set(Color rgb) => new(ColourSpace.Rgb255, rgb.R, rgb.G, rgb.B);
-        return GuideDrawing.Visible(new ColorBinding.Pair(Set(light), Set(dark)), 4.5d);
-    }
+    // --- [PAINT]
 
     internal static ColorBinding Ink(BedPressure pressure) => pressure switch {
         BedPressure.Central => s_compression,
         BedPressure.Eccentric or BedPressure.Edge => s_eccentric,
         BedPressure.Departure => s_departure,
     };
+
+    internal static Option<DashPattern> Dash(BedPressure pressure) => pressure is BedPressure.Departure ? Some(DashPattern.Of(4d, 3d)) : None;
+
+    private static ColorBinding Tone(Color light, Color dark) {
+        static Unicolour Set(Color rgb) => new(ColourSpace.Rgb255, rgb.R, rgb.G, rgb.B);
+        return GuideDrawing.Visible(new ColorBinding.Pair(Set(light), Set(dark)), 4.5d);
+    }
 
     private static WidgetPart Notice(Arch arch, Readout words, ColorBinding ink) => new(new Primitive.Label(words, arch.Top) {
         Places = [new(new Vector2d(0d, 46d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 35,
@@ -106,19 +110,11 @@ internal static class ThrustDrawing {
         Key.Named or Key.Ordinal or Key.Position or Key.Slot or Key.Path => None,
     });
 
-    private static Key.Named Owner(Guid owner) => new(owner.ToString("N"));
-
     internal static Key BedKey(Guid owner, int bay, int bed) => new Key.Path([s_joint, Owner(owner), new Key.Ordinal((uint)bay), new Key.Ordinal((uint)bed)]);
 
+    private static Key.Named Owner(Guid owner) => new(owner.ToString("N"));
+
     // --- [THRUST_LINES]
-
-    private static Widget Unavailable(Arch arch, Error error) => Notice(arch, ThrustSolutions.Unavailable(arch, error), s_departure);
-
-    private static WidgetPart Awaited(Arch arch) => Notice(arch, "Working out the exact thrust", GuideDrawing.Ink);
-
-    private static Widget Estimated(Arch arch)
-        => ThrustSolutions.Estimate(arch) is { IsEmpty: false } line
-            ? GuideDrawing.Trace(GuideDrawing.Path(arch.At(line)), s_section.Stroked(s_compression, 1.75d).Faded(0.62d) with { Dash = DashPattern.Of(5d, 3d) }) : Widget.Empty;
 
     internal static Widget Preview(Arch arch) => Monoid.combine(arch.Stood.Map((bay, index) => ThrustSolutions.Request(bay, result => result.Match(
         Succ: held => Section(held, bay, index, None, None) + (held.Stands && !ThrustSolutions.HasOutOfPlaneGravity(bay) ? Widget.Empty
@@ -173,6 +169,13 @@ internal static class ThrustDrawing {
         }
     }
 
+    private static Widget Unavailable(Arch arch, Error error) => Notice(arch, ThrustSolutions.Unavailable(arch, error), s_departure);
+    private static WidgetPart Awaited(Arch arch) => Notice(arch, "Working out the exact thrust", GuideDrawing.Ink);
+
+    private static Widget Estimated(Arch arch)
+        => ThrustSolutions.Estimate(arch) is { IsEmpty: false } line
+            ? GuideDrawing.Trace(GuideDrawing.Path(arch.At(line)), s_section.Stroked(s_compression, 1.75d).Faded(0.62d) with { Dash = DashPattern.Of(5d, 3d) }) : Widget.Empty;
+
     private static Widget Section(RingStability standing, Arch arch, int bay, Option<int> current, Option<Guid> owner)
         => s_sections.GetOrAdd((standing, arch, bay, owner), static key => DrawSection(key.Standing, key.Arch, key.Bay, key.Owner))
             + current.Bind(bed => standing.Beds.At(bed)).Map(bed => Witness(arch, bed, 1d)).IfNone(Widget.Empty);
@@ -205,8 +208,6 @@ internal static class ThrustDrawing {
         });
         return new Widget((scale.Cons(masonry) + trace + marks).Strict());
     }
-
-    internal static Option<DashPattern> Dash(BedPressure pressure) => pressure is BedPressure.Departure ? Some(DashPattern.Of(4d, 3d)) : None;
 
     private static Complex Contact(JointThrust joint) => joint.Joint.At(double.IsFinite(joint.Eccentricity) ? double.Clamp(joint.Eccentricity, -1d, 1d) : 0d);
 

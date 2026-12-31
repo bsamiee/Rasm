@@ -1,12 +1,12 @@
 # [NO_COALESCED_BRANCH]
 
-`taraz/no-coalesced-branch` reports a choice among several values written as ternaries joined by `??`.
+`taraz/no-coalesced-branch` reports a choice among values written as ternaries joined by `??`.
 
 ## [01]-[REASON]
 
-Each ternary gives `undefined` for the branch not taken, so the next one tests again. A branch taken with a nullish value falls through too, and the reader compares every test to learn that one of them holds. Read the value from a table by key, or match the value every test reads.
+Each ternary returns `undefined` for its untaken branch, and the next ternary tests again. Branches taken with nullish values fall through, and readers compare every test to learn one holds. Read the value from a table by key, or match the value every test reads.
 
-One ternary before a fallback passes, as its value can be absent on its own. So does a test for `undefined` or `null` that maps an optional value.
+One ternary before a fallback passes when its value can be absent on its own. Tests for `undefined` or `null` that map an optional value pass.
 
 ## [02]-[REFUSED]
 

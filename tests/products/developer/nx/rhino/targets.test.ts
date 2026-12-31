@@ -11,10 +11,13 @@ import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect, vi } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeSystems = Schema.decodeUnknownSync(Schema.Struct({ platforms: Schema.Array(Schema.String) }));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
-const decodeSystems = Schema.decodeUnknownSync(Schema.Struct({ platforms: Schema.Array(Schema.String) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

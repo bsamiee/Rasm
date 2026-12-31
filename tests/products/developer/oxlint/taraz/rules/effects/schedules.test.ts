@@ -18,6 +18,7 @@ const SCHEDULES: Readonly<Record<string, Schedule.Schedule<unknown, unknown, Cro
     'Schedule.spaced(100)': Schedule.spaced(100),
     'Schedule.windowed(100)': Schedule.windowed(100),
 };
+
 const STEPS: Readonly<Record<string, (schedule: Schedule.Schedule<unknown, unknown, Cron.CronParseError>) => Schedule.Schedule<unknown, unknown, Cron.CronParseError>>> = {
     'Schedule.addDelay(() => Effect.succeed(5))': Schedule.addDelay(() => Effect.succeed(5)),
     'Schedule.jittered': Schedule.jittered,
@@ -28,6 +29,7 @@ const STEPS: Readonly<Record<string, (schedule: Schedule.Schedule<unknown, unkno
     'Schedule.tap(() => Effect.void)': Schedule.tap(() => Effect.void),
     'Schedule.upTo({ times: 5 })': Schedule.upTo({ times: 5 }),
 };
+
 const JOINS: Readonly<Record<string, (left: Schedule.Schedule<unknown, unknown, Cron.CronParseError>, right: Schedule.Schedule<unknown, unknown, Cron.CronParseError>) => Schedule.Schedule<unknown, unknown, Cron.CronParseError>>> = {
     'Schedule.concat($left, $right)': (left, right) => Schedule.concat(left, right),
     'Schedule.concatResult($left, $right)': (left, right) => Schedule.concatResult(left, right),
@@ -36,6 +38,7 @@ const JOINS: Readonly<Record<string, (left: Schedule.Schedule<unknown, unknown, 
 };
 
 const schedules = Object.entries(SCHEDULES);
+
 const [endless, ending] = Array.partition(
     await Effect.runPromise(
         Effect.forEach(
@@ -55,10 +58,10 @@ const [endless, ending] = Array.partition(
     ({ text, ends }) => (ends ? Result.fail(text) : Result.succeed(text)),
 );
 
+const collectCase = (schedule: string) => ({ name: `collects a stream of ${schedule}`, code: `import { Effect, Schedule, Stream } from 'effect';\nStream.runCollect(Stream.fromSchedule(${schedule}));` });
+const retryCase = (schedule: string) => ({ name: `retries on ${schedule}`, code: `import { Effect, Schedule } from 'effect';\nEffect.retryOrElse(work, ${schedule}, recover);` });
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-const retryCase = (schedule: string) => ({ name: `retries on ${schedule}`, code: `import { Effect, Schedule } from 'effect';\nEffect.retryOrElse(work, ${schedule}, recover);` });
-const collectCase = (schedule: string) => ({ name: `collects a stream of ${schedule}`, code: `import { Effect, Schedule, Stream } from 'effect';\nStream.runCollect(Stream.fromSchedule(${schedule}));` });
-
-testRule('no-ineffective-retry-limit', { valid: ending.map(retryCase), invalid: endless.map((schedule) => ({ ...retryCase(schedule), errors: [{ messageId: 'unreachable', line: 2 }] })) }, { everywhere: true });
 testRule('no-fold-over-run-collect', { valid: ending.map(collectCase), invalid: endless.map((schedule) => ({ ...collectCase(schedule), errors: [{ messageId: 'unbounded', line: 2 }] })) }, { everywhere: true });
+testRule('no-ineffective-retry-limit', { valid: ending.map(retryCase), invalid: endless.map((schedule) => ({ ...retryCase(schedule), errors: [{ messageId: 'unreachable', line: 2 }] })) }, { everywhere: true });

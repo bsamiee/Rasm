@@ -28,25 +28,6 @@ _PHRASE = re.compile(r'"([^"]+)"')
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
-def _written(folder: Path, name: str, source: str, /) -> Path:
-    path = folder / f"{name}.py"
-    path.write_text(source, encoding="utf-8")
-    return path
-
-
-def _arguments(version: str, rules: tuple[type[Error], ...], files: Iterable[Path], /) -> list[str]:
-    enabled = (arg for rule in rules for arg in ("--enable", str(ErrorCode.from_error(rule))))
-    return ["--python-version", version, "--disable-all", *enabled, *map(str, files), "--", "-n0"]
-
-
-@contextmanager
-def _workspace(folder: Path, /) -> Generator[pytest.MonkeyPatch]:
-    with pytest.MonkeyPatch.context() as patch:
-        patch.chdir(folder)
-        patch.setattr(sys, "path", sys.path.copy())
-        yield patch
-
-
 @pytest.fixture(scope="module")
 def version() -> str:
     """Python version refurb types the cases against, the running interpreter's unless a test parametrizes it."""
@@ -138,6 +119,25 @@ def unmatched(source: str, version: str, findings: frozendict[str, tuple[Error, 
         *(_missing(line, item, tuple(map(found.__getitem__, matches))) for line, item, matches in candidates if len(matches) != 1 or claimed[matches[0]] is not item),
         *(f"Unexpected {error.line}:{error.column + 1} {ErrorCode.from_error(type(error))} {error.msg}" for index, error in enumerate(found) if index not in claimed),
     ))
+
+
+def _written(folder: Path, name: str, source: str, /) -> Path:
+    path = folder / f"{name}.py"
+    path.write_text(source, encoding="utf-8")
+    return path
+
+
+def _arguments(version: str, rules: tuple[type[Error], ...], files: Iterable[Path], /) -> list[str]:
+    enabled = (arg for rule in rules for arg in ("--enable", str(ErrorCode.from_error(rule))))
+    return ["--python-version", version, "--disable-all", *enabled, *map(str, files), "--", "-n0"]
+
+
+@contextmanager
+def _workspace(folder: Path, /) -> Generator[pytest.MonkeyPatch]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(folder)
+        patch.setattr(sys, "path", sys.path.copy())
+        yield patch
 
 
 def _items(line: int, marker: str, version: str, /) -> Iterator[tuple[int, re.Match[str]]]:

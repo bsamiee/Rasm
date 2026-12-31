@@ -30,9 +30,6 @@ namespace Arches.Placement;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class ArchPlacement {
-
-    // --- [OPTIONS]
-
     private sealed record Dimension(PropertyHandle<ArchState> Handle) : IShapeReader<Property<PlacementSession>> {
         public bool Offered(PlacementSession placing) => Handle.Offered(placing.Settled) && (Handle.Value.Key != ArchParameters.Depth.Key || placing.Cut.IsNone);
 
@@ -48,12 +45,11 @@ internal static class ArchPlacement {
         }
     }
 
+    // --- [OPTIONS]
+
     public static Property<PlacementSession, ArchType> Type { get; } = Property.Of(static (PlacementSession placing) => placing.Type, static (placing, type) => placing.Taking(type)) with {
         Domain = static _ => ArchParameters.Types,
     };
-
-    private static Property<PlacementSession, T> Shaped<T>(Property<ArchState, T> member, Func<PlacementSession, ArchShape, PlacementSession> taking) where T : notnull
-        => member.Under<PlacementSession>(static placing => new ArchState(new Arch(placing.Shape, ArchSpan.Unit), [], 1d), (placing, state) => taking(placing, state.Arch.Shape));
 
     private static readonly Property<PlacementSession, ArchCrown> s_crown = Shaped(ArchParameters.Crown, static (placing, crowned) => placing with { Shape = crowned });
     private static readonly Property<PlacementSession, int> s_lobes = Shaped(ArchParameters.Lobes, static (placing, lobed) => placing with { Shape = lobed });
@@ -73,6 +69,7 @@ internal static class ArchPlacement {
     private static readonly Property<PlacementSession, bool> s_stones = Property.Of(static (PlacementSession placing) => placing.Stones);
     private static readonly Property<PlacementSession, ArchPlane> s_plane = Property.Of(static (PlacementSession placing) => placing.Plane);
     private static readonly Property<PlacementSession, bool> s_opening = Property.Of(static (PlacementSession placing) => placing.Opening);
+    private static readonly Property<PlacementSession, ArchRing> s_ring = Property.Of(static (PlacementSession placing) => placing.Ring.Share);
 
     private static readonly Seq<(Property<PlacementSession> Value, Func<PlacementSession, bool> Offered)> s_placement = [
         (s_family, static _ => true),
@@ -105,9 +102,10 @@ internal static class ArchPlacement {
 
     internal static Seq<Key> DimensionOrder { get; } = s_dimensions.Map(static setting => setting.Handle.Value.Key).Strict();
 
-    private static readonly Property<PlacementSession, ArchRing> s_ring = Property.Of(static (PlacementSession placing) => placing.Ring.Share);
+    private static Property<PlacementSession, T> Shaped<T>(Property<ArchState, T> member, Func<PlacementSession, ArchShape, PlacementSession> taking) where T : notnull
+        => member.Under<PlacementSession>(static placing => new ArchState(new Arch(placing.Shape, ArchSpan.Unit), [], 1d), (placing, state) => taking(placing, state.Arch.Shape));
 
-    // --- [PROMPTS]
+    // --- [STAGES]
 
     private static Prompt<PlacementSession> Asked(CommandRun run, PlacementSession stage)
         => stage.Site.Match(
@@ -126,19 +124,23 @@ internal static class ArchPlacement {
         => next.Editing || next.Site.Exists(static site => site is PlacementSite.Placed)
             ? Next.Done<PlacementSession, PlacementSession>(next) : Next.Loop<PlacementSession, PlacementSession>(next);
 
-    private static Request<ArchState> Cutting(PlacementSession stage, WidgetRequest<ArchState> request)
-        => stage.Cut.Match(
-            Some: wall => Prompt.Opened(doc => WallAt(doc, wall.Revision).Bind(found => WallOpening.Preview(doc, found)).Map<Request<ArchState>>(cut =>
-                request with { Definition = request.Definition with { Of = state => request.Definition.Of(state) + cut(state.Value.Arch) } })),
-            None: () => request);
+    private static IO<PlacementSession> Changed(CommandRun run, PlacementSession stage, Commit<PlacementSession> change)
+        => IO.lift(change.Change(stage)).Bind(next => stage.Site.Match(
+            Some: site => site switch {
+                PlacementSite.Review review when stage.Opening != next.Opening => OpeningChanged(next, review),
+                PlacementSite.Span span when stage.Type != next.Type && next.Type.Own.IsNone => Prepare(run, next, span.Ground, next.Risen(span.Draft)),
+                PlacementSite.Springing or PlacementSite.Span or PlacementSite.Review or PlacementSite.Placed => IO.pure(next),
+            },
+            None: () => IO.pure(next)));
 
-    private static Prompt<PlacementSession> Held(RhinoDoc doc, PlacementSession stage, string text, Property<ArchState, double> value,
-        ArchState start, Func<ArchState, Option<ArchState>> repeated, ArchGround ground, Func<ArchState, IO<PlacementSession>> then) {
-        Prompt<PlacementSession> asked = Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) {
-            Holding = Some<Property<ArchState>>(value), Viewport = Some<ViewportTarget>(ground.View.Viewport),
-        }), then);
-        return repeated(start).Bind(state => value.Read(state).Map(length => asked.OnEnter(then(state), RhinoQuantities.Of(doc).Write(Scale.Length.Notation, length)))).IfNone(asked);
-    }
+    private static IO<PlacementSession> Spanned(CommandRun run, PlacementSession stage, ArchGround ground, ArchState state)
+        => stage.Height.Match(
+            Some: rise => from reached in IO.lift(stage.Reached(state))
+                          from risen in IO.lift(reached.AtSpan.ToFin(Fault.Of(RhinoReason.Missing, nameof(PlacementSite.Span)))
+                              .Bind(span => ArchParameters.Rise.Written(reached.Risen(span.Draft), rise)))
+                          from prepared in Prepare(run, reached, ground, risen)
+                          select prepared,
+            None: () => state.Type.Own.IsSome ? IO.lift(stage.Reached(state)) : Prepare(run, stage, ground, state));
 
     private static IO<PlacementSession> Prepare(CommandRun run, PlacementSession stage, ArchGround ground, ArchState state) {
         (ArchState final, Seq<PlacementRefusal> refusals) = stage.Proportioned(state.Arch);
@@ -162,17 +164,77 @@ internal static class ArchPlacement {
             None: () => IO.lift(() => (candidate with { Wall = None }).Accepted(doc.ModelAbsoluteTolerance)))
             .Map(arch => stage with { Site = new PlacementSite.Placed(ground, arch, notes) });
 
+    // --- [PICKING]
+
+    private static Request<ArchState> Cutting(PlacementSession stage, WidgetRequest<ArchState> request)
+        => stage.Cut.Match(
+            Some: wall => Prompt.Opened(doc => WallAt(doc, wall.Revision).Bind(found => WallOpening.Preview(doc, found)).Map<Request<ArchState>>(cut =>
+                request with { Definition = request.Definition with { Of = state => request.Definition.Of(state) + cut(state.Value.Arch) } })),
+            None: () => request);
+
+    private static Prompt<PlacementSession> Held(RhinoDoc doc, PlacementSession stage, string text, Property<ArchState, double> value,
+        ArchState start, Func<ArchState, Option<ArchState>> repeated, ArchGround ground, Func<ArchState, IO<PlacementSession>> then) {
+        Prompt<PlacementSession> asked = Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) {
+            Holding = Some<Property<ArchState>>(value), Viewport = Some<ViewportTarget>(ground.View.Viewport),
+        }), then);
+        return repeated(start).Bind(state => value.Read(state).Map(length => asked.OnEnter(then(state), RhinoQuantities.Of(doc).Write(Scale.Length.Notation, length)))).IfNone(asked);
+    }
+
+    private static Prompt<PlacementSession> Started(CommandRun run, PlacementSession stage)
+        => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest().OnFaces(ArchGround.Surface)
+            .Previewed(pick => pick.View.Filter(static view => view.Space == Space.Model)
+                .Map(view => GuideDrawing.Aimed(pick, ArchGround.Resolved(pick.Resolved, view, pick.Face), stage.Plane)).IfNone(Widget.Empty)),
+            pick => Ground(run.Document, stage, pick).Bind(ground => IO.lift(stage.At(ground))))
+            .Offering(
+                (nameof(ArchEditing.Edit), _ => IO.pure(stage with { Editing = true })),
+                ("FromLine", _ => FromLine(run, stage)),
+                ("Wall", doc => WallOpening.AskWall(doc).Map(wall => stage with { Into = Some(wall), Plane = ArchPlane.Facing })));
+
+    private static IO<PlacementSession> FromLine(CommandRun run, PlacementSession stage)
+        => from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance)
+           from baseline in Prompt.Of("Line from foot to foot", new ObjectRequest(ObjectType.Curve) {
+               DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
+               Filter = Some<GetObjectGeometryFilter>((found, geometry, _) => found.Attributes.Space is ActiveSpace.ModelSpace
+                   && geometry is Curve curve && curve.IsLinear(tolerance)),
+           }, picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Map(curve =>
+               (Line: new Line(curve.PointAtStart, curve.PointAtEnd), View: SelectionViewport(run.Document, picks[0]))).Bracket())
+               .Ask(run.Document)
+           from view in Frame(run.Document, baseline.View)
+           let anchor = stage.BothSides ? baseline.Line.PointAt(0.5d) : baseline.Line.From
+           from ground in IO.lift(() => ArchGround.Of(new PointPick(anchor, run.Document.ModelUnits, Some(view))))
+           from placed in IO.lift(stage.At(ground))
+           from seed in IO.lift(placed.Begun)
+           from length in IO.lift(() => ArchParameters.Span.Domain(seed).Admitted(baseline.Line.Length * stage.Metres, RhinoQuantities.Of(run.Document)))
+           from span in IO.lift(() => seed.Spanned(0d, (_, _) => ground.Baseline(baseline.Line, stage.Plane)))
+           from next in Spanned(run, placed, ground, span)
+           select next;
+
+    private static IO<ArchGround> Ground(RhinoDoc doc, PlacementSession stage, PointPick pick)
+        => from faced in stage.Into.Traverse(wall => WallAt(doc, wall).Map(found => ArchWall.Facing(found, pick.Resolved))).As()
+           let placed = pick with { Face = faced.Flatten() || pick.Face }
+           from coordinates in placed.View.IsSome ? IO.pure(Option<ViewFrame>.None) : Frame(doc, ViewportTarget.Active).Map(static frame => Some(frame))
+           from ground in IO.lift(() => ArchGround.Of(placed, coordinates))
+           select ground;
+
+    private static IO<ViewFrame> Frame(RhinoDoc doc, ViewportTarget target)
+        => doc.IsHeadless ? IO.pure(ArchGround.Coordinates)
+            : Viewports.With(doc, target, static row => IO.lift(() => ViewFrame.Of(row.Viewport)));
+
+    private static ViewportTarget SelectionViewport(RhinoDoc doc, ObjRef picked)
+        => Optional(picked.SelectionView()).Match(
+            Some: view => picked.SelectionViewDetailSerialNumber() is > 0u and var serial
+                && RhinoObject.FromRuntimeSerialNumber(serial) is DetailViewObject detail && detail.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber
+                ? detail.Id : view.MainViewport.Id,
+            None: static () => ViewportTarget.Active);
+
+    private static IO<RhinoObject> WallAt(RhinoDoc doc, ObjectRevision wall)
+        => IO.lift(() => doc.Objects.FindId(wall.Id) is { IsDeleted: false } live && live.RuntimeSerialNumber == wall.RuntimeSerialNumber
+            ? Fin.Succ(live) : Fault.Of(RhinoReason.Mismatched, wall));
+
+    // --- [REVIEW]
+
     private static IO<ArchState> Current(PlacementSite.Review review)
         => review.Source.Read.Bind(static snapshot => IO.lift(snapshot.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(PlacementSite.Review)))));
-
-    private static IO<PlacementSession> Changed(CommandRun run, PlacementSession stage, Commit<PlacementSession> change)
-        => IO.lift(change.Change(stage)).Bind(next => stage.Site.Match(
-            Some: site => site switch {
-                PlacementSite.Review review when stage.Opening != next.Opening => OpeningChanged(next, review),
-                PlacementSite.Span span when stage.Type != next.Type && next.Type.Own.IsNone => Prepare(run, next, span.Ground, next.Risen(span.Draft)),
-                PlacementSite.Springing or PlacementSite.Span or PlacementSite.Review or PlacementSite.Placed => IO.pure(next),
-            },
-            None: () => IO.pure(next)));
 
     private static IO<PlacementSession> OpeningChanged(PlacementSession stage, PlacementSite.Review review)
         => from current in Current(review)
@@ -196,66 +258,6 @@ internal static class ArchPlacement {
             state => Finished(doc, stage, review.Ground, state.Arch, state.Arch == review.Snapshot.Arch ? review.Refusals : []))
             .Offering(properties, review.Snapshot, Edited, [.. rows], Some(Reopened));
     }
-
-    private static IO<PlacementSession> Spanned(CommandRun run, PlacementSession stage, ArchGround ground, ArchState state)
-        => stage.Height.Match(
-            Some: rise => from reached in IO.lift(stage.Reached(state))
-                          from risen in IO.lift(reached.AtSpan.ToFin(Fault.Of(RhinoReason.Missing, nameof(PlacementSite.Span)))
-                              .Bind(span => ArchParameters.Rise.Written(reached.Risen(span.Draft), rise)))
-                          from prepared in Prepare(run, reached, ground, risen)
-                          select prepared,
-            None: () => state.Type.Own.IsSome ? IO.lift(stage.Reached(state)) : Prepare(run, stage, ground, state));
-
-    private static Prompt<PlacementSession> Started(CommandRun run, PlacementSession stage)
-        => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest().OnFaces(ArchGround.Surface)
-            .Previewed(pick => pick.View.Filter(static view => view.Space == Space.Model)
-                .Map(view => GuideDrawing.Aimed(pick, ArchGround.Resolved(pick.Resolved, view, pick.Face), stage.Plane)).IfNone(Widget.Empty)),
-            pick => Ground(run.Document, stage, pick).Bind(ground => IO.lift(stage.At(ground))))
-            .Offering(
-                (nameof(ArchEditing.Edit), _ => IO.pure(stage with { Editing = true })),
-                ("FromLine", _ => FromLine(run, stage)),
-                ("Wall", doc => WallOpening.AskWall(doc).Map(wall => stage with { Into = Some(wall), Plane = ArchPlane.Facing })));
-
-    private static IO<ArchGround> Ground(RhinoDoc doc, PlacementSession stage, PointPick pick)
-        => from faced in stage.Into.Traverse(wall => WallAt(doc, wall).Map(found => ArchWall.Facing(found, pick.Resolved))).As()
-           let placed = pick with { Face = faced.Flatten() || pick.Face }
-           from coordinates in placed.View.IsSome ? IO.pure(Option<ViewFrame>.None) : Frame(doc, ViewportTarget.Active).Map(static frame => Some(frame))
-           from ground in IO.lift(() => ArchGround.Of(placed, coordinates))
-           select ground;
-
-    private static IO<ViewFrame> Frame(RhinoDoc doc, ViewportTarget target)
-        => doc.IsHeadless ? IO.pure(ArchGround.Coordinates)
-            : Viewports.With(doc, target, static row => IO.lift(() => ViewFrame.Of(row.Viewport)));
-
-    private static ViewportTarget SelectionViewport(RhinoDoc doc, ObjRef picked)
-        => Optional(picked.SelectionView()).Match(
-            Some: view => picked.SelectionViewDetailSerialNumber() is > 0u and var serial
-                && RhinoObject.FromRuntimeSerialNumber(serial) is DetailViewObject detail && detail.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber
-                ? detail.Id : view.MainViewport.Id,
-            None: static () => ViewportTarget.Active);
-
-    private static IO<PlacementSession> FromLine(CommandRun run, PlacementSession stage)
-        => from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance)
-           from baseline in Prompt.Of("Line from foot to foot", new ObjectRequest(ObjectType.Curve) {
-               DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
-               Filter = Some<GetObjectGeometryFilter>((found, geometry, _) => found.Attributes.Space is ActiveSpace.ModelSpace
-                   && geometry is Curve curve && curve.IsLinear(tolerance)),
-           }, picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Map(curve =>
-               (Line: new Line(curve.PointAtStart, curve.PointAtEnd), View: SelectionViewport(run.Document, picks[0]))).Bracket())
-               .Ask(run.Document)
-           from view in Frame(run.Document, baseline.View)
-           let anchor = stage.BothSides ? baseline.Line.PointAt(0.5d) : baseline.Line.From
-           from ground in IO.lift(() => ArchGround.Of(new PointPick(anchor, run.Document.ModelUnits, Some(view))))
-           from placed in IO.lift(stage.At(ground))
-           from seed in IO.lift(placed.Begun)
-           from length in IO.lift(() => ArchParameters.Span.Domain(seed).Admitted(baseline.Line.Length * stage.Metres, RhinoQuantities.Of(run.Document)))
-           from span in IO.lift(() => seed.Spanned(0d, (_, _) => ground.Baseline(baseline.Line, stage.Plane)))
-           from next in Spanned(run, placed, ground, span)
-           select next;
-
-    private static IO<RhinoObject> WallAt(RhinoDoc doc, ObjectRevision wall)
-        => IO.lift(() => doc.Objects.FindId(wall.Id) is { IsDeleted: false } live && live.RuntimeSerialNumber == wall.RuntimeSerialNumber
-            ? Fin.Succ(live) : Fault.Of(RhinoReason.Mismatched, wall));
 
     // --- [COMMAND]
 

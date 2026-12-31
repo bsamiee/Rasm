@@ -85,7 +85,9 @@ internal closed record OutputExport {
     internal sealed record Lut(EffectLut Table) : OutputExport {
         internal static Lut Default { get; } = new(new EffectLut().BoundedBy(PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail()));
     }
+
     internal sealed record StMap : OutputExport;
+
     internal sealed record Reference(string Name, LightingSetup Setup) : OutputExport {
         internal IO<PixelFrame> Rendered(PixelExtent extent)
             => GradeEffect.Renderer.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ReferencePicture(Setup)), extent))
@@ -96,8 +98,22 @@ internal closed record OutputExport {
                 Fields = metadata.Fields.Add(nameof(Reference), Name).Add(nameof(LightingSetup), JsonSerializer.Serialize(Setup, LightingSetup.Json)),
             };
     }
+
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
     internal sealed record Proof(ProofPaper Paper) : OutputExport;
+
+    public static CommandDefinition Command { get; } = new("DarkroomExport", static run => {
+        Property<ExportEdit> type = Property.Of(static (ExportEdit edit) => edit.Type);
+        Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
+            new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice(), new ProofPaper()));
+        return from held in stored.Read
+               from chosen in (Prompt.Edit(Wording.Write(LocalText.Culture, "Export.Prompt"), held, static edit => edit) with {
+                   Properties = edit => type.Cons(edit.Type.Settings()),
+               }).Ask(run.Document)
+               from kept in stored.Write(chosen)
+               from ran in chosen.Type.Export(chosen).Run(run.Document)
+               select ran;
+    });
 
     internal NamePart Part
         => this switch {
@@ -116,6 +132,8 @@ internal closed record OutputExport {
             Legend => None,
         };
 
+    // --- [PLANNING]
+
     internal bool Fits(CameraView camera, EffectChain stack, SequenceNumber moment)
         => this switch {
             StMap => HasLensMap(camera, stack),
@@ -125,6 +143,19 @@ internal closed record OutputExport {
 
     internal long EstimatedBytes(Size extent)
         => long.CreateSaturating((Int128)extent.Width * extent.Height * (this is Proof ? 3 : 4 * sizeof(float)));
+
+    internal static Seq<Effect<LensProfile>> Lenses(EffectChain stack)
+        => toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
+
+    internal static IO<CameraView> MapCamera(RhinoDoc doc)
+        => from extent in RenderSize.Rendering.Read(doc)
+           from view in RenderView.Rendering(doc)
+           from sized in IO.lift(view.Sized(extent))
+           select sized;
+
+    internal static bool HasLensMap(CameraView view, EffectChain stack)
+        => view.Lens is CameraLens.Perspective
+            && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix.Value is 1f);
 
     // --- [RUNS]
 
@@ -153,6 +184,13 @@ internal closed record OutputExport {
                }).Ask(doc)
            from written in FilePublication.Write(path, encode, FileWriteMode.Overwrite)
            select written;
+
+    private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)
+        => from run in GradeEffect.Run(Some(doc), stack)
+           from bands in choice.Bands(stack.Formation, run)
+           from printed in IO.lift(() => bands.Iter(static band => RhinoApp.WriteLine(LocalText.Of(
+               "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread
+           select printed;
 
     // --- [ENCODING]
 
@@ -194,24 +232,6 @@ internal closed record OutputExport {
             ? ProofSheet.Written(print, stack, stream, resolution, caption, paper)
             : Encoded(print.Document, stack, stream, Some(print.Camera), window: print.Window);
 
-    private static IO<Unit> Exr(RhinoDoc doc, Stream stream, PixelFrame pixels, ExrChannels channels, Func<FileMetadata, FileMetadata> described,
-        Option<CameraView> camera = default)
-        => OutputTarget.Metadata(doc, camera).Bind(metadata => new PictureFile.Exr([new(None, pixels, channels)],
-            OutputDepth.Float32, ExrCompression.Zip, Multipart: false).Write(described(metadata), stream));
-
-    internal static Seq<Effect<LensProfile>> Lenses(EffectChain stack)
-        => toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
-
-    internal static IO<CameraView> MapCamera(RhinoDoc doc)
-        => from extent in RenderSize.Rendering.Read(doc)
-           from view in RenderView.Rendering(doc)
-           from sized in IO.lift(view.Sized(extent))
-           select sized;
-
-    internal static bool HasLensMap(CameraView view, EffectChain stack)
-        => view.Lens is CameraLens.Perspective
-            && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix.Value is 1f);
-
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
         => from projection in IO.lift(view.Imaging.Bind(static camera =>
                camera.Rectilinear.ToFin(Fault.Of(FinishingReason.Missing, nameof(LensProjection.Rectilinear)))))
@@ -238,27 +258,10 @@ internal closed record OutputExport {
            from coordinates in renderer.Rendered(local, output)
            select coordinates;
 
-    private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)
-        => from run in GradeEffect.Run(Some(doc), stack)
-           from bands in choice.Bands(stack.Formation, run)
-           from printed in IO.lift(() => bands.Iter(static band => RhinoApp.WriteLine(LocalText.Of(
-               "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread
-           select printed;
+    private static IO<Unit> Exr(RhinoDoc doc, Stream stream, PixelFrame pixels, ExrChannels channels, Func<FileMetadata, FileMetadata> described,
+        Option<CameraView> camera = default)
+        => OutputTarget.Metadata(doc, camera).Bind(metadata => new PictureFile.Exr([new(None, pixels, channels)],
+            OutputDepth.Float32, ExrCompression.Zip, Multipart: false).Write(described(metadata), stream));
 
     private static IO<PixelExtent> Framed(RhinoDoc doc) => RenderSize.Rendering.Read(doc).Bind(static size => IO.lift(PixelExtent.Validated(size.Width, size.Height)));
-
-    // --- [COMMANDS]
-
-    public static CommandDefinition Command { get; } = new("DarkroomExport", static run => {
-        Property<ExportEdit> type = Property.Of(static (ExportEdit edit) => edit.Type);
-        Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
-            new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice(), new ProofPaper()));
-        return from held in stored.Read
-               from chosen in (Prompt.Edit(Wording.Write(LocalText.Culture, "Export.Prompt"), held, static edit => edit) with {
-                   Properties = edit => type.Cons(edit.Type.Settings()),
-               }).Ask(run.Document)
-               from kept in stored.Write(chosen)
-               from ran in chosen.Type.Export(chosen).Run(run.Document)
-               select ran;
-    });
 }

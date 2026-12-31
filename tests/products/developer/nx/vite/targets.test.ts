@@ -22,6 +22,7 @@ const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0])
         .context(task)
         .taskGraph?.dependencies[`${task.project}:${task.target}`]?.map(({ id }) => id)
         .toSorted();
+
 const ready = ({ root }: Workspace, graph: ProjectGraph, target: string, overrides: Record<string, unknown> = {}) => {
     const task = createTaskGraph(graph, {}, ['web'], [target], undefined, overrides).tasks[`web:${target}`];
     assert(task);
@@ -30,17 +31,17 @@ const ready = ({ root }: Workspace, graph: ProjectGraph, target: string, overrid
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { it } = Workspace;
-
 const PAGE = { 'apps/web/index.html': '<!doctype html>\n' };
 
 const library = (options: Omit<BuildOptions, 'lib'> = {}) => Formatter.formatJson({ lib: { entry: 'index.ts', formats: ['es'] }, ...options } satisfies BuildOptions);
 
-// --- [TESTS] ---------------------------------------------------------------------------
+const { it } = Workspace;
 
 it.beforeEach(({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json')).write({ 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["apps/*"] }', 'package-lock.json': '{}', 'apps/web/package.json': '{ "name": "web", "type": "module" }', 'apps/web/index.ts': 'export const value = 1;\n' });
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('previews after the build of the project, and builds after its codegen and the builds of the projects it depends on', async ({ workspace }) => {
     const graph = await workspace

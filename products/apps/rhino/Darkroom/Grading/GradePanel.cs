@@ -31,10 +31,6 @@ namespace Darkroom.Grading;
 internal static class GradePanel {
     private static readonly Sizing s_graph = Sizing.Content with { Min = new StyleLength { Controls = 2f }, Max = new StyleLength { Controls = 3f } };
 
-    private static IO<Unit> Saved(Workspace workspace, Look.Stack draft)
-        => LookLibrary.Save(workspace.Document, draft)
-            >> Workspace.Write(workspace.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
-
     internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
         CultureInfo culture = form.State.Format.Culture;
         Seq<Effect> listed = EffectRows.Visible(workspace).Strict();
@@ -204,4 +200,8 @@ internal static class GradePanel {
                 Accessibility = new() { Role = AccessibilityRole.Button, Label = cameras },
             }) { Align = UnitPoint.Leading };
     }
+
+    private static IO<Unit> Saved(Workspace workspace, Look.Stack draft)
+        => LookLibrary.Save(workspace.Document, draft)
+            >> Workspace.Write(workspace.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
 }

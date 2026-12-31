@@ -34,8 +34,6 @@ const storedColors = Subscription.make(
     ),
 );
 
-// --- [COMPONENT]
-
 const Options = Html.component({ name: 'Options', props: optionColors.schema, model: Schema.Struct({ ...Struct.Record(['stored', 'draft'], optionColors.schema), refused: Schema.NullOr(Name) }), message: Msg }).make({
     init: ({ props }) => ({ stored: props, draft: props, refused: null }),
     head: () => (browser.extension.inIncognitoContext ? [HtmlHead.htmlData('data-scheme', 'dark')] : []),

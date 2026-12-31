@@ -38,8 +38,8 @@ def fullname(declared: Declared, /) -> str:
     return f"{declared.__module__}.{declared.__qualname__}"
 
 
-STRUCT = fullname(msgspec.Struct)
 EMPTY = tuple(map(fullname, (expression.Nothing, expression.Error)))
+STRUCT = fullname(msgspec.Struct)
 
 
 def special(*names: str) -> frozenset[str]:

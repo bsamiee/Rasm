@@ -109,6 +109,39 @@ internal static class ViewRows {
 
     private static Command<QueuedRender>.Run Act(string key, Func<QueuedRender, IO<Unit>> run) => Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, key), held => run(held));
 
+    internal static CollectionView<QueuedRender> Listed(Form<Workspace> form, Items<Workspace, QueuedRender> rows,
+        Func<QueuedRender, Item<QueuedRender>> face, Arrangement.List layout, Option<Guid> selected, Func<QueuedRender, IO<Unit>> select, Option<Func<QueuedRender, IO<Unit>>> open = default) {
+        Bound<Seq<QueuedRender>> values = rows.Member.In(form.State);
+        return new CollectionView<QueuedRender>(values, face, static entry => Item.KeyOf(entry.Id)) {
+            Arrangement = layout,
+            Find = form.Filter, Hover = form.State.Hovered,
+            Ordered = rows.Ordered, Removable = rows.Removable,
+            Activated = open || Some(select),
+            Renamed = from workspace in form.State.Targets.Head
+                      from edit in rows.Renamed
+                      select par(edit, workspace),
+        }.WithSelection(selected.Map(static value => Item.KeyOf(value)), select);
+    }
+
+    internal static Option<Guid> EntryId(Key key)
+        => (key is Key.Path path ? path.Segments.Head : Some(key)).Bind(static segment => PanelInterface.IdOf(segment).ToOption());
+
+    internal static Field<QueuedRender, RenderSize> SizeField(Workspace workspace) => ViewSettings.Sizes(workspace.Queue.Sizes, CameraRows.PlannedCameras(workspace));
+
+    private static string Sized(QueuedRender entry, RenderSize size, Option<CameraView> camera = default)
+        => Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", entry.Label), ("size", ViewSettings.Named(size, camera)));
+
+    internal static string Clock(Instant instant) => Wording.FormatClock(instant, DarkroomPlugIn.Zone, LocalText.Culture);
+    internal static string Span(NodaTime.Duration duration) => Wording.FormatSpan(duration, LocalText.Culture);
+
+    // --- [EDITS]
+
+    internal static IO<Unit> Changed(RhinoDoc doc, Guid id, string commit, Func<QueuedRender, Fin<QueuedRender>> change)
+        => Edited(doc, commit, queue => queue.Entries.Find(entry => entry.Id == id)
+            .ToFin(Fault.Of(FinishingReason.Missing, id)).Bind(change).Map(queue.Replaced));
+
+    internal static IO<Unit> Edited(RhinoDoc doc, string commit, Func<ViewList, Fin<ViewList>> change) => ViewList.Of(doc).Write(new Commit<ViewList>(commit, change));
+
     internal static IO<Unit> Dressed(Workspace workspace, Guid id, Option<Looks.Look.Stack> look)
         => IO.lift(workspace.Queue.Entries.Find(entry => entry.Id == id).ToFin(Fault.Of(FinishingReason.Missing, id)))
             .Bind(view => Changed(workspace.Document, id, Dressing(view, look), entry => entry.Wearing(look.Map(static held => held.Id))));
@@ -117,16 +150,10 @@ internal static class ViewRows {
         => look.Map(held => Wording.Write(LocalText.Culture, "Undo.View.Look", ("view", entry.Label), ("look", held.DisplayName(LocalText.Culture))))
             .IfNone(() => Wording.Write(LocalText.Culture, "Undo.View.DocLook", ("view", entry.Label)));
 
-    private static string Sized(QueuedRender entry, RenderSize size, Option<CameraView> camera = default)
-        => Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", entry.Label), ("size", ViewSettings.Named(size, camera)));
-
-    internal static Field<QueuedRender, RenderSize> SizeField(Workspace workspace) => ViewSettings.Sizes(workspace.Queue.Sizes, CameraRows.PlannedCameras(workspace));
-
-    // --- [FORMATS]
-
-    private static IO<Option<UnitRect>> Marked(Workspace workspace, QueuedRender entry)
-        => workspace.View.Region.Filter(_ => workspace.View.Entry == Some(entry.Id) && entry.View.Source is not RenderSettings.RenderingSources.SnapShot)
-            .Traverse(area => entry.SourceArea(workspace.Document, area)).As();
+    private static IO<Unit> Renamed(Workspace workspace, QueuedRender entry, Edit<string> edit)
+        => when(edit.Phase == EditPhase.Commit, IO.lift(edit.From(Some(entry.Label)).Map(static name => name.Trim()))
+            .Bind(name => Changed(workspace.Document, entry.Id, Wording.Write(LocalText.Culture, "Undo.View.Renamed", ("after", name)),
+                current => current with { Name = Conversions.Present(name) }))).As();
 
     private static IO<Unit> Formatted(Workspace workspace, QueuedRender entry)
         => from camera in entry.Camera(workspace.Document, 0)
@@ -143,6 +170,10 @@ internal static class ViewRows {
                formats => when(!formats.Ratios.IsEmpty, Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Formats", ("view", entry.Label)),
                    views => views.Inserted(entry.Id, formats.Entry.InFormats(camera.Pixels, formats.Ratios)))).As())
            select asked;
+
+    private static IO<Option<UnitRect>> Marked(Workspace workspace, QueuedRender entry)
+        => workspace.View.Region.Filter(_ => workspace.View.Entry == Some(entry.Id) && entry.View.Source is not RenderSettings.RenderingSources.SnapShot)
+            .Traverse(area => entry.SourceArea(workspace.Document, area)).As();
 
     private static IO<Unit> Asked<T>(Workspace workspace, QueuedRender entry, Field<QueuedRender, T> field, Func<QueuedRender, string> commit) where T : notnull
         => FinishingPanel.Interface.Ask(workspace.Document,
@@ -162,39 +193,7 @@ internal static class ViewRows {
         }, next => Changed(workspace.Document, entry.Id, title, current => member.Written(current, member.Read(next).Flatten())));
     }
 
-    private static IO<Unit> Renamed(Workspace workspace, QueuedRender entry, Edit<string> edit)
-        => when(edit.Phase == EditPhase.Commit, IO.lift(edit.From(Some(entry.Label)).Map(static name => name.Trim()))
-            .Bind(name => Changed(workspace.Document, entry.Id, Wording.Write(LocalText.Culture, "Undo.View.Renamed", ("after", name)),
-                current => current with { Name = Conversions.Present(name) }))).As();
-
-    internal static IO<Unit> Changed(RhinoDoc doc, Guid id, string commit, Func<QueuedRender, Fin<QueuedRender>> change)
-        => Edited(doc, commit, queue => queue.Entries.Find(entry => entry.Id == id)
-            .ToFin(Fault.Of(FinishingReason.Missing, id)).Bind(change).Map(queue.Replaced));
-
-    internal static IO<Unit> Edited(RhinoDoc doc, string commit, Func<ViewList, Fin<ViewList>> change) => ViewList.Of(doc).Write(new Commit<ViewList>(commit, change));
-
-    internal static CollectionView<QueuedRender> Listed(Form<Workspace> form, Items<Workspace, QueuedRender> rows,
-        Func<QueuedRender, Item<QueuedRender>> face, Arrangement.List layout, Option<Guid> selected, Func<QueuedRender, IO<Unit>> select, Option<Func<QueuedRender, IO<Unit>>> open = default) {
-        Bound<Seq<QueuedRender>> values = rows.Member.In(form.State);
-        return new CollectionView<QueuedRender>(values, face, static entry => Item.KeyOf(entry.Id)) {
-            Arrangement = layout,
-            Find = form.Filter, Hover = form.State.Hovered,
-            Ordered = rows.Ordered, Removable = rows.Removable,
-            Activated = open || Some(select),
-            Renamed = from workspace in form.State.Targets.Head
-                      from edit in rows.Renamed
-                      select par(edit, workspace),
-        }.WithSelection(selected.Map(static value => Item.KeyOf(value)), select);
-    }
-
-    internal static Option<Guid> EntryId(Key key)
-        => (key is Key.Path path ? path.Segments.Head : Some(key)).Bind(static segment => PanelInterface.IdOf(segment).ToOption());
-
-    internal static string Clock(Instant instant) => Wording.FormatClock(instant, DarkroomPlugIn.Zone, LocalText.Culture);
-
-    internal static string Span(NodaTime.Duration duration) => Wording.FormatSpan(duration, LocalText.Culture);
-
-    // --- [ADDITION]
+    // --- [ADDITIONS]
 
     internal static IO<Unit> Added(Workspace workspace)
         => from native in AnimationSequence.Read(workspace.Document)
@@ -314,13 +313,13 @@ internal static class ViewRows {
     internal static IO<Unit> Select(Workspace workspace, QueuedRender entry)
         => CameraNavigation.Stop(workspace.Document) >> Workspace.Write(workspace.Document, view => Positioned(view, entry, Moment(view, entry, None)));
 
-    private static WorkspaceView Positioned(WorkspaceView view, QueuedRender entry, int moment)
-        => view.At(entry.Id, moment, entry.Series.Exists(static series => series.Moves)) with { Pinned = None };
-
     internal static WorkspaceView Located(Workspace workspace, WorkspaceView view, QueuedRender entry, int moment, Option<(KeptGeneration Kept, EffectChain Grade)> print)
         => Positioned(view, entry, moment) with {
             Pinned = print.Map(stored => (workspace.Run.JobOf(entry.Id).Map(workspace.Run.FramesOf).IfNone([]).AddOrUpdate(moment, stored.Kept), Some(stored.Grade))),
         };
+
+    private static WorkspaceView Positioned(WorkspaceView view, QueuedRender entry, int moment)
+        => view.At(entry.Id, moment, entry.Series.Exists(static series => series.Moves)) with { Pinned = None };
 
     private static int Moment(WorkspaceView view, QueuedRender entry, Option<int> frame)
         => int.Clamp((frame || view.Entry.Filter(id => id == entry.Id).Map(_ => view.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1));

@@ -8,10 +8,11 @@ import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RERUN = ['head', 'onPropsChange', 'parts', 'subscriptions', 'update', 'view'];
-const RENDER = new Set(['parts', 'view']);
-const FORMATTERS = new Set(Object.getOwnPropertyNames(Intl).filter((name) => /^[A-Z]/v.test(name) && name !== Intl.Locale.name));
 const CALLABLE = new Set([Intl.Collator.name, Intl.DateTimeFormat.name, Intl.NumberFormat.name]);
+const FORMATTERS = new Set(Object.getOwnPropertyNames(Intl).filter((name) => /^[A-Z]/v.test(name) && name !== Intl.Locale.name));
+const RENDER = new Set(['parts', 'view']);
+const RERUN = ['head', 'onPropsChange', 'parts', 'subscriptions', 'update', 'view'];
+
 const AMBIENT = new Map([
     ['Date', new Set(['now'])],
     ['Math', new Set(['random'])],
@@ -19,19 +20,31 @@ const AMBIENT = new Map([
     ['crypto', new Set(['getRandomValues', 'randomUUID'])],
     ['performance', new Set(['now'])],
 ]);
-const CONNECTIONS = new Set(['WebSocket', 'EventSource', 'XMLHttpRequest']);
+
 const CALLS = new Set(['Date', 'fetch', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'addEventListener', 'removeEventListener']);
+const CONNECTIONS = new Set(['WebSocket', 'EventSource', 'XMLHttpRequest']);
+
 const BROWSER = new Set(Object.keys(globals.browser))
     .difference(new Set(Object.keys(globals['shared-node-browser'])))
     .union(new Set(['localStorage', 'navigator', 'sessionStorage', 'window']))
     .difference(new Set(['self', ...AMBIENT.keys(), ...CONNECTIONS, ...CALLS]));
+
+const DEFINERS = { Component: ['lazy'], Html: ['customElement'], Mount: ['make', 'makeStream'] } satisfies Selector;
 const GLOBALS = new Set([...AMBIENT.keys(), ...CONNECTIONS, ...CALLS]);
 const RUNNERS = { Effect: /^run(?:Callback|Fork|(?:Promise|Sync)(?:Exit)?)(?:With)?$/v } satisfies Selector;
-const DEFINERS = { Component: ['lazy'], Html: ['customElement'], Mount: ['make', 'makeStream'] } satisfies Selector;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isValue = ({ parent }: ESTree.Node): boolean => parent?.type.startsWith('TS') !== true || Node.isWrapper(parent);
+// --- [CALLBACKS]
+
+const ambientReads = (program: Program, { node, name }: ReturnType<Program['accesses']>[number]): readonly ESTree.Node[] =>
+    program.uses(node).flatMap((read) => {
+        const member = Node.owner(read, 'MemberExpression', 'object');
+        const creation = Node.owner(read, 'NewExpression', 'callee');
+        const methods = AMBIENT.get(name)?.has(Node.key(member) ?? '') === true && member !== undefined ? program.uses(member).map((use) => (name === 'Temporal' ? Node.owner(use, 'MemberExpression', 'object') : use)) : [];
+        const isRead = creation !== undefined && (CONNECTIONS.has(name) || (name === 'Date' && creation.arguments.length === 0));
+        return [...[...(CALLS.has(name) ? [read] : []), ...methods].flatMap((use) => Node.call(use)?.callee ?? []), ...(isRead ? [read] : [])];
+    });
 
 const effectRuns = (program: Program): readonly ESTree.Node[] => {
     const runtimeRuns = program
@@ -45,6 +58,23 @@ const effectRuns = (program: Program): readonly ESTree.Node[] => {
         .filter((use) => Node.call(use) !== undefined || program.steps(use.parent).indexOf(use) > 0);
     return [...direct, ...runtimeRuns];
 };
+
+const isConstant = (program: Program, table: ESTree.Node, { value }: Lifecycle): boolean => !program.references(table).some(({ resolved }) => resolved?.identifiers.some((identifier) => Node.contains(value, identifier) && !Node.contains(table, identifier)));
+const isValue = ({ parent }: ESTree.Node): boolean => parent?.type.startsWith('TS') !== true || Node.isWrapper(parent);
+
+const tables = (program: Program, options: unknown): readonly { readonly node: ESTree.Node; readonly name: string; readonly table: ESTree.Node | undefined }[] => {
+    const modules = typeof options === 'object' && options !== null && 'tables' in options && typeof options.tables === 'object' && options.tables !== null ? new Map<string, unknown>(Object.entries(options.tables)) : new Map<string, unknown>();
+    const configuredReads = program.source.ast.body.flatMap((statement) => {
+        const names = statement.type === 'ImportDeclaration' ? modules.get(statement.source.value) : undefined;
+        return statement.type === 'ImportDeclaration' && Array.isArray(names) ? statement.specifiers.filter((specifier) => specifier.type === 'ImportSpecifier' && names.includes(Node.name(specifier.imported))).flatMap(({ local }) => program.reads(local)) : [];
+    });
+    return [...program.members({ HtmlKeyboard: ['shortcuts'] }), ...configuredReads].flatMap((callee) => {
+        const node = Node.invocation(callee);
+        return node === undefined ? [] : [{ node, name: program.source.getText(callee), table: node.arguments[0] }];
+    });
+};
+
+// --- [FORMATTERS]
 
 const isFreshKey = (program: Program, key: Node, lifecycle: Lifecycle): boolean => {
     const origin = program.origin(key);
@@ -66,45 +96,9 @@ const allocates = (program: Program, lifecycle: Lifecycle, node: ESTree.Node): b
         return [...lifecycle.calls(memo ?? owner).filter((site) => !isReusable || isFreshKey(program, site.arguments[0], lifecycle)), ...(misses ? [lookup] : [])];
     });
 
-const ambientReads = (program: Program, { node, name }: ReturnType<Program['accesses']>[number]): readonly ESTree.Node[] =>
-    program.uses(node).flatMap((read) => {
-        const member = Node.owner(read, 'MemberExpression', 'object');
-        const creation = Node.owner(read, 'NewExpression', 'callee');
-        const methods = AMBIENT.get(name)?.has(Node.key(member) ?? '') === true && member !== undefined ? program.uses(member).map((use) => (name === 'Temporal' ? Node.owner(use, 'MemberExpression', 'object') : use)) : [];
-        const isRead = creation !== undefined && (CONNECTIONS.has(name) || (name === 'Date' && creation.arguments.length === 0));
-        return [...[...(CALLS.has(name) ? [read] : []), ...methods].flatMap((use) => Node.call(use)?.callee ?? []), ...(isRead ? [read] : [])];
-    });
-
-const tables = (program: Program, options: unknown): readonly { readonly node: ESTree.Node; readonly name: string; readonly table: ESTree.Node | undefined }[] => {
-    const modules = typeof options === 'object' && options !== null && 'tables' in options && typeof options.tables === 'object' && options.tables !== null ? new Map<string, unknown>(Object.entries(options.tables)) : new Map<string, unknown>();
-    const configuredReads = program.source.ast.body.flatMap((statement) => {
-        const names = statement.type === 'ImportDeclaration' ? modules.get(statement.source.value) : undefined;
-        return statement.type === 'ImportDeclaration' && Array.isArray(names) ? statement.specifiers.filter((specifier) => specifier.type === 'ImportSpecifier' && names.includes(Node.name(specifier.imported))).flatMap(({ local }) => program.reads(local)) : [];
-    });
-    return [...program.members({ HtmlKeyboard: ['shortcuts'] }), ...configuredReads].flatMap((callee) => {
-        const node = Node.invocation(callee);
-        return node === undefined ? [] : [{ node, name: program.source.getText(callee), table: node.arguments[0] }];
-    });
-};
-
-const isConstant = (program: Program, table: ESTree.Node, { value }: Lifecycle): boolean => !program.references(table).some(({ resolved }) => resolved?.identifiers.some((identifier) => Node.contains(value, identifier) && !Node.contains(table, identifier)));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const components = defineRules(import.meta.url, {
-    'no-render-intl-allocation': {
-        type: 'problem',
-        description: 'Report an Intl formatter constructed during render',
-        messages: { allocated: '`{{name}}` constructs an Intl formatter during `{{callback}}`, reuse a formatter or cache it by a stable key' },
-        program: (program) => {
-            const lifecycles = Lifecycle.of(program, RERUN);
-            return (lifecycles.length === 0 ? [] : program.globals(new Set(['Intl'])))
-                .flatMap(({ node }) => program.accesses(node))
-                .filter(({ name }) => FORMATTERS.has(name))
-                .flatMap(({ node, name }) => program.uses(node).flatMap((use) => Node.owner(use, 'NewExpression', 'callee') ?? (CALLABLE.has(name) ? Node.call(use) : undefined) ?? []))
-                .flatMap((node) => lifecycles.map((lifecycle) => allocates(program, lifecycle, node) && { node, messageId: 'allocated' as const, data: { name: program.source.getText(node.callee), callback: lifecycle.callback } }));
-        },
-    },
     'no-impure-ui-callback': {
         type: 'problem',
         description: 'Report browser reads, effect runs, and component definitions inside UI lifecycle callbacks',
@@ -136,6 +130,19 @@ const components = defineRules(import.meta.url, {
                     lifecycles.map((lifecycle) => RENDER.has(lifecycle.callback) && lifecycle.evaluates(node) && isConstant(program, table, lifecycle) && { node, messageId: 'table' as const, data: { name, callback: lifecycle.callback } }),
             );
             return [callbackReads, factories, tableFindings];
+        },
+    },
+    'no-render-intl-allocation': {
+        type: 'problem',
+        description: 'Report an Intl formatter constructed during render',
+        messages: { allocated: '`{{name}}` constructs an Intl formatter during `{{callback}}`, reuse a formatter or cache it by a stable key' },
+        program: (program) => {
+            const lifecycles = Lifecycle.of(program, RERUN);
+            return (lifecycles.length === 0 ? [] : program.globals(new Set(['Intl'])))
+                .flatMap(({ node }) => program.accesses(node))
+                .filter(({ name }) => FORMATTERS.has(name))
+                .flatMap(({ node, name }) => program.uses(node).flatMap((use) => Node.owner(use, 'NewExpression', 'callee') ?? (CALLABLE.has(name) ? Node.call(use) : undefined) ?? []))
+                .flatMap((node) => lifecycles.map((lifecycle) => allocates(program, lifecycle, node) && { node, messageId: 'allocated' as const, data: { name: program.source.getText(node.callee), callback: lifecycle.callback } }));
         },
     },
 });

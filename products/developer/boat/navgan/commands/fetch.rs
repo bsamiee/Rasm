@@ -44,6 +44,17 @@ pub(super) struct Operand<'transfer> {
     script: String,
 }
 
+impl Operand<'_> {
+    pub(super) fn changes(&self, worktree: &Worktree) -> Result<Option<PatchOutcome>, AppError> {
+        let patch = Patch::new(worktree, SERVICE)?.in_directory(self.parent);
+        let file = patch.file.as_file().try_clone().map_err(TransferError::io("opening the path patch"))?;
+        let delta = transport::run(self.target, &self.script, file.into(), &[], "receiving path changes", Duration::MAX)?;
+        succeeded(delta, || format!("reading changes to {}", self.path.display()))?;
+        let size = patch.file.as_file().metadata().map_err(TransferError::io("reading the patch size"))?.len();
+        Ok((size > 0).then(|| patch.apply()).transpose()?)
+    }
+}
+
 impl Drop for Operand<'_> {
     fn drop(&mut self) { transport::run_quiet(self.target, &format!("rm -rf -- {}", self.repo)).err().into_iter().for_each(output::note); }
 }
@@ -139,17 +150,6 @@ pub(super) fn send<'transfer>(target: &'transfer Target, paths: &'transfer [Path
         .collect()
 }
 
-impl Operand<'_> {
-    pub(super) fn changes(&self, worktree: &Worktree) -> Result<Option<PatchOutcome>, AppError> {
-        let patch = Patch::new(worktree, SERVICE)?.in_directory(self.parent);
-        let file = patch.file.as_file().try_clone().map_err(TransferError::io("opening the path patch"))?;
-        let delta = transport::run(self.target, &self.script, file.into(), &[], "receiving path changes", Duration::MAX)?;
-        succeeded(delta, || format!("reading changes to {}", self.path.display()))?;
-        let size = patch.file.as_file().metadata().map_err(TransferError::io("reading the patch size"))?.len();
-        Ok((size > 0).then(|| patch.apply()).transpose()?)
-    }
-}
-
 pub(super) fn scratch<'target>(target: &'target Target, path: &Path, nonce: Uuid) -> Result<DropGuard<String, impl FnOnce(String) + 'target>, AppError> {
     fs_err::metadata(path).map_err(TransferError::io("reading the scratch directory"))?.is_dir().ok_or_else(|| CommandError::NoFolder { parent: path.to_owned() })?;
     fits(path)?.ok_or_else(|| CommandError::DirectoryTooLarge { local: path.to_owned(), limit: ByteSize(FOLDER_LIMIT) })?;
@@ -159,26 +159,6 @@ pub(super) fn scratch<'target>(target: &'target Target, path: &Path, nonce: Uuid
     });
     upload(target, path, OsStr::new("."), &format!("mkdir -p -- {0} && tar -xzf - -C {0}", *staged))?.ok_or_else(|| CommandError::SendFailed { local: path.to_owned() })?;
     Ok(staged)
-}
-
-fn fits(path: &Path) -> Result<bool, TransferError> {
-    file_sizes(path, true)
-        .try_fold(FOLDER_LIMIT, |left, size| match size {
-            Ok(size) => left.checked_sub(size).map_or(ControlFlow::Break(Ok(false)), ControlFlow::Continue),
-            Err(error) => ControlFlow::Break(Err(error)),
-        })
-        .break_value()
-        .unwrap_or(Ok(true))
-        .map_err(TransferError::io("reading the transfer size"))
-}
-
-fn upload(target: &Target, parent: &Path, name: &OsStr, unpack: &str) -> Result<bool, TransferError> {
-    let packing = || TransferError::io("packing with tar");
-    let (input, output) = io::pipe().map_err(TransferError::io("connecting tar to SSH"))?;
-    let mut pack = Command::new("tar").args(["-czhf", "-", "--"]).arg(name).current_dir(parent).stdin(Stdio::null()).stdout(output).stderr(Stdio::null()).spawn().map_err(packing())?;
-    let unpacked = target.script(Multiplexing::Shared, unpack).stdin(input).output();
-    let packed = pack.wait().map_err(packing())?;
-    Ok(unpacked.map_err(TransferError::io("unpacking on the sandbox"))?.status.success() && packed.success())
 }
 
 fn transfer(host: &Host<'_>, source: &Utf8Path, dest: &Path, merge: bool) -> Result<Fetched, AppError> {
@@ -264,6 +244,26 @@ fn merge_directory(entry: &Path, local: &Path) -> io::Result<()> {
             _ => fs_err::rename(child.path(), dest),
         }
     })
+}
+
+fn fits(path: &Path) -> Result<bool, TransferError> {
+    file_sizes(path, true)
+        .try_fold(FOLDER_LIMIT, |left, size| match size {
+            Ok(size) => left.checked_sub(size).map_or(ControlFlow::Break(Ok(false)), ControlFlow::Continue),
+            Err(error) => ControlFlow::Break(Err(error)),
+        })
+        .break_value()
+        .unwrap_or(Ok(true))
+        .map_err(TransferError::io("reading the transfer size"))
+}
+
+fn upload(target: &Target, parent: &Path, name: &OsStr, unpack: &str) -> Result<bool, TransferError> {
+    let packing = || TransferError::io("packing with tar");
+    let (input, output) = io::pipe().map_err(TransferError::io("connecting tar to SSH"))?;
+    let mut pack = Command::new("tar").args(["-czhf", "-", "--"]).arg(name).current_dir(parent).stdin(Stdio::null()).stdout(output).stderr(Stdio::null()).spawn().map_err(packing())?;
+    let unpacked = target.script(Multiplexing::Shared, unpack).stdin(input).output();
+    let packed = pack.wait().map_err(packing())?;
+    Ok(unpacked.map_err(TransferError::io("unpacking on the sandbox"))?.status.success() && packed.success())
 }
 
 fn file_sizes(path: &Path, follow_links: bool) -> impl Iterator<Item = io::Result<u64>> {

@@ -45,14 +45,14 @@ lint!(|tcx, shared| Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        fn fixed_error(cx: &LateContext<'_>, source: &Expr<'_>) -> bool {
+            fn_def_id(cx, desugar_await(source).unwrap_or(source)).and_then(|callee| result_parts(cx, awaited_output(cx.tcx, callee))).is_some_and(|(_, error)| !error.has_non_region_param())
+        }
+
         fn inferred_return(cx: &LateContext<'_>, node: HirId) -> bool {
             matches!(cx.tcx.hir_node_by_def_id(cx.tcx.hir_enclosing_body_owner(node)), Node::Expr(owner)
                 if matches!(owner.kind, ExprKind::Closure(closure)
                     if matches!(closure.fn_decl.output, FnRetTy::DefaultReturn(_)) && !matches!(closure.kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn)))))
-        }
-
-        fn fixed_error(cx: &LateContext<'_>, source: &Expr<'_>) -> bool {
-            fn_def_id(cx, desugar_await(source).unwrap_or(source)).and_then(|callee| result_parts(cx, awaited_output(cx.tcx, callee))).is_some_and(|(_, error)| !error.has_non_region_param())
         }
 
         let typeck = cx.typeck_results();

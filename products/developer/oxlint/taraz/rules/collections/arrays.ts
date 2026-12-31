@@ -15,8 +15,6 @@ const KEYED_VALUES = { HashMap: ['modify', 'modifyAt', 'set'], MutableHashMap: [
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [KEYS]
-
 const countVariables = (program: Program, expression: ESTree.Node): number | undefined => {
     const node = Node.unwrap(expression);
     const operands = node.type === 'BinaryExpression' && node.operator === '+' ? [node.left, node.right] : [];
@@ -66,9 +64,9 @@ const isKey = (program: Program, key: ESTree.Node): boolean => {
     );
 };
 
-const lengthOf = (node: Node): ESTree.Node | undefined => (Node.key(node) === 'length' ? Node.as(node, 'MemberExpression')?.object : undefined);
-
 const checkKey = (node: ESTree.Node, program: Program) => isKey(program, node) && (countVariables(program, node) ?? 0) > 1 && { node, messageId: 'joined' as const };
+
+const lengthOf = (node: Node): ESTree.Node | undefined => (Node.key(node) === 'length' ? Node.as(node, 'MemberExpression')?.object : undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

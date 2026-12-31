@@ -1,19 +1,7 @@
 import { Schema } from 'effect';
 import { HostContract } from '#/host-contract';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Document {
-    readonly info: { Title: string; Lot?: string };
-    readonly path: string;
-    readonly addField: (name: string, type: string, page: number, rect: readonly number[]) => unknown;
-    readonly getField: (name: string) => { readonly name: string; readonly type: string };
-    readonly getPageBox: (box: string, page: number) => readonly number[];
-    readonly closeDoc: (discard?: boolean) => void;
-}
-declare const getField: Document['getField'];
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const acrobatContract = new HostContract({
     application: 'com.adobe.Acrobat.Pro',
@@ -82,6 +70,20 @@ const acrobatContract = new HostContract({
         },
     ],
 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Document {
+    readonly info: { Title: string; Lot?: string };
+    readonly path: string;
+
+    readonly addField: (name: string, type: string, page: number, rect: readonly number[]) => unknown;
+    readonly getField: (name: string) => { readonly name: string; readonly type: string };
+    readonly getPageBox: (box: string, page: number) => readonly number[];
+    readonly closeDoc: (discard?: boolean) => void;
+}
+
+declare const getField: Document['getField'];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

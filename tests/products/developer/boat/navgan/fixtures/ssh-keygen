@@ -1,3 +1,6 @@
 #!/usr/bin/env bash
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
 echo private >"${*: -1}"
 echo 'ssh-ed25519 AAAAfakekey navgan' >"${*: -1}.pub"

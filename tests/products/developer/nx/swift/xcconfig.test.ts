@@ -6,9 +6,9 @@ import { describe, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { it } = Workspace;
-
 const PATHS = { FILENAME: 'Some File.txt', FRAMEWORK: '/tmp/Products/Anything.framework', ABSOLUTE: '//foo/./bar/', RELATIVE: 'foo/../bar/./baz/', WORD: 'This', VERSION: '1.2.3.4', DIGIT: '7ab' };
+
+const { it } = Workspace;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

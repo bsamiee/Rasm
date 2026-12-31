@@ -5,9 +5,9 @@ import type { Destination } from '#/bar/destination';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const NEW_TAB = 'chrome://newtab/';
 const OWN = browser.runtime.getURL('');
 const BAR = `${OWN}bar/page.html`;
-const NEW_TAB = 'chrome://newtab/';
 const REPLACEMENT = `${BAR}#new-tab`;
 
 const options = new ExtensionStorage({ area: 'sync', schema: Schema.Struct({ placement: Schema.Literals(['end', 'beside']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('end' as const))) }) });
@@ -18,8 +18,10 @@ type Origin = chrome.tabs.Tab & { readonly id: number };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const origin = (tab: Option.Option<chrome.tabs.Tab>) => Option.filter(tab, (current): current is Origin => current.id !== undefined);
 const isBar = (url: string | undefined) => url === BAR || url === REPLACEMENT;
+const origin = (tab: Option.Option<chrome.tabs.Tab>) => Option.filter(tab, (current): current is Origin => current.id !== undefined);
+
+const activate = ({ tabId, windowId }: Pick<typeof Destination.cases.Tab.Type, 'tabId' | 'windowId'>) => ExtensionError.call('tab activation', () => Promise.all([browser.tabs.update(tabId, { active: true }), browser.windows.update(windowId, { focused: true })])).pipe(Effect.asVoid);
 const navigate = (id: number, url: string) => ExtensionError.call('navigate', () => browser.tabs.update(id, { url }));
 const dismiss = (id: number, url: string) => (url === REPLACEMENT ? Effect.asVoid(navigate(id, NEW_TAB)) : ExtensionError.call('dismiss bar', () => browser.tabs.remove(id)));
 
@@ -47,8 +49,6 @@ const create = Effect.fnUntraced(function* (source: Origin, { url, tabId, placem
     });
     return yield* windowId === undefined ? ExtensionError.call('new window', () => browser.windows.create({ url, tabId, incognito: source.incognito, focused: active })).pipe(Effect.map((window) => window?.tabs?.[0])) : createIn(windowId);
 });
-
-const activate = ({ tabId, windowId }: Pick<typeof Destination.cases.Tab.Type, 'tabId' | 'windowId'>) => ExtensionError.call('tab activation', () => Promise.all([browser.tabs.update(tabId, { active: true }), browser.windows.update(windowId, { focused: true })])).pipe(Effect.asVoid);
 
 const open = Effect.fnUntraced(function* (source: Origin, { destination, disposition }: { readonly destination: typeof Destination.Type; readonly disposition: typeof Destination.Disposition.Type }, surface: { readonly isEmbedded: boolean; readonly dismiss: Effect.Effect<void, ExtensionError> }) {
     const reuse = !surface.isEmbedded && disposition === 'foreground' && destination._tag !== 'Tab';

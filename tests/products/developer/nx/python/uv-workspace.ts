@@ -8,14 +8,18 @@ import { Record } from 'effect';
 
 const PROJECT = { version: '0.1.0', 'requires-python': '>=3.13' };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Files = Record.ReadonlyRecord<string, string | object | null>;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const write = (workspace: Workspace, files: Files) => workspace.write(Record.map(files, (text) => (text === null || typeof text === 'string' ? text : stringify(text))));
+
 const lock = (workspace: Workspace, files: Files, folder = '.') => {
     execFileSync(...write(workspace, files).spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
 };
+
 const manifests = (backend: object) => ({
     member: (path: string, { project: { name = posix.basename(path), ...project } = {}, ...table }: { readonly project?: { readonly name?: string; readonly [field: string]: unknown }; readonly tool?: object; readonly 'dependency-groups'?: object } = {}, source = '') => ({
         [posix.join(path, 'pyproject.toml')]: { project: { name, ...PROJECT, ...project }, ...table, 'build-system': backend },

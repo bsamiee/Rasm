@@ -13,15 +13,10 @@ internal sealed record VisualStyle(string Name, Guid Basis, ViewportStyle Style)
     public bool LinkAmbient { get; init; }
 
     internal DisplayModeDefinition Mode => new(Name, Basis) { AsRegistered = AsRegistered, Style = Style, Identity = Identity, InMenu = Identity.IsSome };
-
-    // --- [READING]
-
     internal IO<ViewportStyle> Whole => DisplayModes.Preview(Mode, ViewportStyle.Read);
 
     internal static IO<VisualStyle> Registered(Guid id, string name)
         => DisplayModes.Style(id).Map(style => new VisualStyle(name, id, style) { AsRegistered = true });
-
-    // --- [STYLING]
 
     internal VisualStyle Styled(ViewportStyle style) => this with { Style = Style + style };
 }
@@ -48,31 +43,22 @@ internal static class StandardStyles {
         Shadows = new() { IgnoreClippingPlanes = false },
     };
 
-    private static readonly ViewportStyle s_matchedBack = new() { Back = new() { Source = ViewportFaceSource.FrontFace } };
-
-    private static readonly ViewportStyle s_flatGamma = new() { LinearWorkflow = new() { InputColors = false, InputTextures = false, OutputImage = false, OutputGamma = 1f } };
-
     private static readonly ViewportStyle s_ghostedContext = new() {
         LockedObjects = new() { Source = DisplayPipelineAttributes.LockedObjectUse.UseObjectAttributes, Transparency = 65, Behind = true, IncludeLayers = true },
     };
 
+    private static readonly ViewportStyle s_matchedBack = new() { Back = new() { Source = ViewportFaceSource.FrontFace } };
+    private static readonly ViewportStyle s_flatGamma = new() { LinearWorkflow = new() { InputColors = false, InputTextures = false, OutputImage = false, OutputGamma = 1f } };
     private static readonly ViewportStyle s_transparent = new() { Shading = new() { Transparent = true } };
-
     private static readonly ViewportStyle s_honorOrder = new() { Visibility = new() { HonorDrawOrder = true } };
+
+    // --- [STYLES]
 
     internal static IO<Seq<VisualStyle>> Read
         => (DisplayModes.Concept.Map(Some)
             | @catch(static error => error.Only(RhinoReason.Missing) || error.Only(RhinoReason.Unsupported),
                 static _ => IO.pure(Option<Guid>.None)))
             .Map(static concept => Definitions(concept).Strict());
-
-    private static Color Rgb(int channels) => Color.FromArgb(byte.MaxValue, Color.FromArgb(channels));
-
-    private static VisualStyle Shaded(string name, Color paper, params Seq<ViewportStyle> treatments)
-        => Mode(name, DisplayModeDescription.ShadedId, [Background(paper), .. treatments]);
-
-    private static ViewportLines Linework(Color silhouette, Color edges, Color intersections)
-        => new() { Silhouettes = ViewportLineStyle.Of(silhouette, 2f), TechnicalEdges = ViewportLineStyle.Of(edges, 1f), Intersections = ViewportLineStyle.Of(intersections, 1f) };
 
     private static Seq<VisualStyle> Definitions(Option<Guid> concept) {
         Color paper = Rgb(0xf8f6f0);
@@ -295,8 +281,15 @@ internal static class StandardStyles {
         ];
     }
 
+    // --- [LAYERS]
+
+    private static Color Rgb(int channels) => Color.FromArgb(byte.MaxValue, Color.FromArgb(channels));
+
     private static VisualStyle Mode(string name, Guid basis, params Seq<ViewportStyle> layers)
         => new(name, basis, layers.Fold(s_presentation, static (style, layer) => style + layer));
+
+    private static VisualStyle Shaded(string name, Color paper, params Seq<ViewportStyle> treatments)
+        => Mode(name, DisplayModeDescription.ShadedId, [Background(paper), .. treatments]);
 
     private static VisualStyle ShadedStudy(string name, Guid basis, ViewportFace material, Color top, Option<Color> bottom, params Seq<ViewportStyle> layers)
         => Mode(name, basis, [Background(top, bottom), Face(material), .. layers]);
@@ -315,12 +308,8 @@ internal static class StandardStyles {
             + (lighting is DisplayPipelineAttributes.LightingSchema.None ? Shadows(0, 0, 0d) + ShadowGround(visible: false) : new ViewportStyle())
             + Lines(lines);
 
-    private static ViewportStyle Lines(ViewportLines lines) => new ViewportStyle { Lines = s_noDrawing } + new ViewportStyle { Lines = lines };
-
     private static ViewportStyle Background(Color top, Option<Color> bottom = default) => new() { Background = ViewportBackground.Of(top, bottom) };
-
     private static ViewportStyle Face(ViewportFace material) => new() { Front = material with { Source = ViewportFaceSource.CustomMaterial } };
-
     private static ViewportStyle SurfaceColor(Color color) => new() { Front = new() { Color = color } };
 
     private static ViewportStyle ObjectColors(bool transparent = false)
@@ -338,12 +327,16 @@ internal static class StandardStyles {
         Option<bool> lightColors = default, Option<bool> perPixel = default)
         => new() { Lighting = new() { Scheme = scheme, Ambient = ambient, LightColors = lightColors, PerPixel = perPixel } };
 
+    private static ViewportLines Linework(Color silhouette, Color edges, Color intersections)
+        => new() { Silhouettes = ViewportLineStyle.Of(silhouette, 2f), TechnicalEdges = ViewportLineStyle.Of(edges, 1f), Intersections = ViewportLineStyle.Of(intersections, 1f) };
+
+    private static ViewportStyle Lines(ViewportLines lines) => new ViewportStyle { Lines = s_noDrawing } + new ViewportStyle { Lines = lines };
+    private static ViewportStyle Edges(ViewportLines edges) => new ViewportStyle { Lines = s_noEdges } + new ViewportStyle { Lines = edges };
+
     private static ViewportStyle Edges(Color color, int width = 1, bool meshEdges = true) {
         ViewportLineStyle stroke = ViewportLineStyle.Of(color, width);
         return Edges(new ViewportLines { SurfaceEdges = stroke, NakedEdges = stroke, MeshEdges = meshEdges ? stroke : s_hidden, SubDCreases = stroke, SubDBoundaries = stroke });
     }
-
-    private static ViewportStyle Edges(ViewportLines edges) => new ViewportStyle { Lines = s_noEdges } + new ViewportStyle { Lines = edges };
 
     private static ViewportLineStyle ObjectLine(Color color) => new() { Color = color, ObjectScale = 1f };
 

@@ -59,8 +59,6 @@ internal sealed record MaterialQuery {
         => Photo.Bind(region => opened.Match(Some: photo => photo.Look(region).ToOption(), None: () => Seen))
             .Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || (Photo.IsNone ? Colors.Map(PictureAppearance.Of) : None);
 
-    // --- [CHOICES]
-
     internal MaterialQuery By(Option<FilePath> photo) => this with { Photo = photo.Map(static file => new PhotoRegion(file)), Seen = None };
 
     internal Fin<MaterialQuery> With(Palette colors) => With(Colors.ToSeq().Bind(static held => held.Colors) + colors.Colors);
@@ -94,14 +92,12 @@ internal static class MaterialGallery {
     // --- [QUERY]
 
     private static MaterialQuery Query(StudioState state) => state.Bench.Gallery;
-
     private static bool HasPhoto(StudioState state) => Query(state).Photo.IsSome;
 
     private static StudioState Asked(StudioState state, Func<MaterialQuery, MaterialQuery> change)
         => state.With(bench => bench with { Gallery = change(bench.Gallery) });
 
     private static StudioState Marked(StudioState state, Func<PhotoRegion, PhotoRegion> change) => Asked(state, query => query with { Photo = query.Photo.Map(change) });
-
     private static StudioState Compared(StudioState state, Func<AppearanceSearch, AppearanceSearch> change) => Asked(state, query => query with { Likeness = change(query.Likeness) });
 
     private static Fin<StudioState> LeavingOut(StudioState state, Seq<PaletteColor> kept)
@@ -404,7 +400,6 @@ internal static class MaterialGallery {
     // --- [TILES]
 
     private static Fin<MaterialEntry> Stored(MaterialTile tile) => tile.Entry.ToFin(Fault.Of(RhinoReason.Missing, tile.Name));
-
     private static Fin<Subject> Offered(StudioState state, MaterialTile tile) => tile.Offered.Map(state.Known);
 
     private static Workbench Tried(Workbench bench, Option<Key> tile, Option<Subject> subject)
@@ -454,10 +449,7 @@ internal static class MaterialGallery {
 
     private static Preference<MaterialQuery> Place { get; } = Preference.Current(new MaterialQuery());
 
-    private static Ref<GalleryContents> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(GalleryContents), static _ => Ref(new GalleryContents()));
-
     internal static IO<GalleryContents> Read(RhinoDoc doc) => Held(doc).ValueIO;
-
     internal static HostEvent<Unit> Changed(RhinoDoc doc) => HostEvent.Of(Held(doc)).Signal();
 
     internal static IO<Unit> Follow(RhinoDoc doc, Atom<Workbench> bench) {
@@ -488,6 +480,8 @@ internal static class MaterialGallery {
                from opened in Scopes.Forked(settle)
                select unit;
     }
+
+    private static Ref<GalleryContents> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(GalleryContents), static _ => Ref(new GalleryContents()));
 
     private static IO<Unit> Cataloged(StudioState state, bool worded) {
         Ref<GalleryContents> contents = Held(state.Document);

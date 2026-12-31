@@ -56,16 +56,6 @@ impl Session {
         Ok(Self { client, progress })
     }
 
-    pub(super) async fn close(self) -> Result<(), TestError> {
-        drop(self.progress);
-        match self.client.cancel().await? {
-            QuitReason::JoinError(error) => Err(error.into()),
-            _ => Ok(()),
-        }
-    }
-
-    pub(super) async fn close_all(sessions: impl IntoIterator<Item = Self>) -> Result<(), TestError> { super::joined(sessions.into_iter().map(Self::close)).await.map(drop) }
-
     pub(super) async fn call(&self, tool: &'static str, arguments: JsonObject) -> Result<String, TestError> {
         let mut result = self.client.call_tool(CallToolRequestParams::new(tool).with_arguments(arguments)).await?;
         match &mut result {
@@ -75,7 +65,6 @@ impl Session {
     }
 
     pub(super) async fn ask(&self) -> Result<String, TestError> { self.call("ask", object!({ "question": "who" })).await }
-
     pub(super) async fn pid(&self) -> Result<Pid, TestError> { Ok(self.call("whoami", JsonObject::new()).await?.parse()?) }
 
     pub(super) async fn start_slow(&self, millis: u64, steps: u32, options: PeerRequestOptions) -> Result<RequestHandle<RoleClient>, ServiceError> {
@@ -104,4 +93,14 @@ impl Session {
             _ => Err(ServiceError::UnexpectedResponse.into()),
         }
     }
+
+    pub(super) async fn close(self) -> Result<(), TestError> {
+        drop(self.progress);
+        match self.client.cancel().await? {
+            QuitReason::JoinError(error) => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) async fn close_all(sessions: impl IntoIterator<Item = Self>) -> Result<(), TestError> { super::joined(sessions.into_iter().map(Self::close)).await.map(drop) }
 }

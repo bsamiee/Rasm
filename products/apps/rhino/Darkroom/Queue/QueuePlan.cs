@@ -23,15 +23,14 @@ namespace Darkroom.Queue;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record QueueTarget {
-    private static readonly NamePart s_jobs = NamePart.Create("jobs");
-
     internal sealed record Here : QueueTarget;
-
     internal sealed record JobFile(OutputFolder Folder) : QueueTarget;
 
     internal sealed record OtherRhino : QueueTarget {
         public bool Quits { get; init; }
     }
+
+    private static readonly NamePart s_jobs = NamePart.Create("jobs");
 
     public static Seq<QueueTarget> All(OutputCapture output) {
         Fin<OutputFolder> jobs = output.Folder switch {
@@ -63,17 +62,6 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
 
     // --- [PLANNING]
 
-    internal QueuePlan Without(HashSet<int> excluded)
-        => excluded.IsEmpty ? this : new(Checked.Document, Entries.Filter(row => !excluded.Contains(row.Index)).Strict(), Checked.Outputs, Refusals);
-
-    internal IO<Seq<(ViewWork Work, double Weight)>> Works(Guid run, ViewSet set, HashSet<int> refused)
-        => toSeq(set.Entries.Map(static (entry, index) => (Entry: entry, Index: index)).OrderBy(row => refused.Contains(row.Index))).MapM(row => {
-            Option<PlannedView> planned = Entries.Find(held => held.Index == row.Index);
-            ViewWork work = new(run, row.Entry, planned.Map(static held => held.FrozenGrade), set.Output) { Document = set.Document, Date = set.Date };
-            return planned.Match(Some: held => Recover(Extent(held).Map(static size => (double)size.Width * size.Height), static _ => 1d), None: static () => IO.pure(1d))
-                .Map(weight => (work, weight));
-        });
-
     public static IO<QueuePlan> Inspect(RhinoDoc doc, ViewSet set, QueueSettings settings, Retention? retention = null)
         => from open in IO.lift(() => Fault.Unless(!doc.IsClosing, RhinoReason.Exited, doc.RuntimeSerialNumber)).OnMainThread
            from current in LookLibrary.ReadWithGrade(doc)
@@ -102,14 +90,6 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
             .Map(planned => (planned.Choose(static row => row.ToOption()).Strict(),
                 planned.Choose(static row => row.Match(Left: Some, Right: static _ => Option<RenderFinding>.None)).Strict()));
 
-    internal static IO<Either<TFailure, T>> Capture<T, TFailure>(IO<T> work, Func<Error, TFailure> describe)
-        => Recover(work.Map(static value => Right<TFailure, T>(value)), error => describe(error));
-
-    internal static IO<T> Recover<T>(IO<T> work, Func<Error, T> fallback)
-        => work | @catch(static error => !(error.Is(Errors.Cancelled) || error.IsCancellation || StorageReason.Fenced.IsCauseOf(error)
-            || error.Only(RhinoReason.Exited) || error.HasException<ObjectDisposedException>() || error.HasException<OutOfMemoryException>()),
-            error => IO.pure(fallback(error)));
-
     private static IO<JobPlan> Opened(RhinoDoc doc, int side, QueuedRender entry, EffectChain stack, EncodedBytes frozen, OutputCapture output, Option<FileOutput> placed,
         Seq<string> caption, Retention? retention)
         => from frames in IO.lift(Fault.Unless(entry.Frames > 0, RhinoReason.OutOfRange, entry.Frames))
@@ -136,6 +116,25 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                RecoverFiles = retention is null ? null : moment => found(moment).Bind(held => held.Traverse(kept =>
                    record(kept) >> KeptFrames.Reading(doc, kept, KeptSize.Print, print => files(print, kept))).As()),
            };
+
+    internal QueuePlan Without(HashSet<int> excluded)
+        => excluded.IsEmpty ? this : new(Checked.Document, Entries.Filter(row => !excluded.Contains(row.Index)).Strict(), Checked.Outputs, Refusals);
+
+    internal IO<Seq<(ViewWork Work, double Weight)>> Works(Guid run, ViewSet set, HashSet<int> refused)
+        => toSeq(set.Entries.Map(static (entry, index) => (Entry: entry, Index: index)).OrderBy(row => refused.Contains(row.Index))).MapM(row => {
+            Option<PlannedView> planned = Entries.Find(held => held.Index == row.Index);
+            ViewWork work = new(run, row.Entry, planned.Map(static held => held.FrozenGrade), set.Output) { Document = set.Document, Date = set.Date };
+            return planned.Match(Some: held => Recover(Extent(held).Map(static size => (double)size.Width * size.Height), static _ => 1d), None: static () => IO.pure(1d))
+                .Map(weight => (work, weight));
+        });
+
+    internal static IO<Either<TFailure, T>> Capture<T, TFailure>(IO<T> work, Func<Error, TFailure> describe)
+        => Recover(work.Map(static value => Right<TFailure, T>(value)), error => describe(error));
+
+    internal static IO<T> Recover<T>(IO<T> work, Func<Error, T> fallback)
+        => work | @catch(static error => !(error.Is(Errors.Cancelled) || error.IsCancellation || StorageReason.Fenced.IsCauseOf(error)
+            || error.Only(RhinoReason.Exited) || error.HasException<ObjectDisposedException>() || error.HasException<OutOfMemoryException>()),
+            error => IO.pure(fallback(error)));
 
     // --- [SIZES]
 

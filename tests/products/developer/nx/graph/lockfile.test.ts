@@ -8,12 +8,13 @@ import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
 
+const ALL = { externals: [], changedExternalTypes: ['npm'], projects: [] };
 const FILE = 'pnpm-lock.yaml';
 const MANIFEST = { name: 'repo', version: '1.0.0' };
 const NX_JSON = { pluginsConfig: { '@nx/js': { projectsAffectedByDependencyUpdates: 'auto' as const } } };
-const ALL = { externals: [], changedExternalTypes: ['npm'], projects: [] };
 
 const direct = (name: string, version: string) => `      ${name}:\n        specifier: '*'\n        version: ${version}\n`;
+
 const lockFile = ({ app = [direct('tool', '1.0.0'), direct('ui', '1.0.0(peer@1.0.0)')], helper = '1.0.0', extra = '1.0.0', removedPackages = [] }: { readonly app?: readonly string[]; readonly helper?: string; readonly extra?: string; readonly removedPackages?: readonly string[] } = {}) =>
     [
         "lockfileVersion: '9.0'\n",

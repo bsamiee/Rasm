@@ -10,14 +10,13 @@ import { test } from '#/vitest-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const planned = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph, project, target: 'test' }).then(({ files }) => files);
 const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => data.targets);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "packages/*"] }' };
 const LIB = { ...ROOT, 'libs/lib/package.json': '{ "name": "lib", "type": "module" }' };
-
-const planned = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph, project, target: 'test' }).then(({ files }) => files);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

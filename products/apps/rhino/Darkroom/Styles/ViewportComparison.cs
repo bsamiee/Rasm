@@ -19,7 +19,6 @@ internal sealed record ComparisonPage(Guid Session, int Index) {
     internal const int Length = 8;
 
     internal static int Count(int items) => items <= 0 ? 1 : (items - 1) / Length + 1;
-
     internal static int Clamped(int page, int pages) => int.Clamp(page, 0, pages - 1);
 
     internal static Seq<T> Of<T>(Seq<T> items, int page)
@@ -48,13 +47,10 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
     // --- [READINGS]
 
     internal Option<ViewportComparison> Back => Editing.Map(_ => this with { Editing = None, Filling = None });
-
-    internal bool Stands(Workspace workspace) => workspace.Picture.Viewer.Exists(viewer => viewer.Viewport == ViewportId);
-
     internal Option<ComparisonPage> Comparison => Session.Map(id => new ComparisonPage(id, Page));
-
     private (Option<Guid> Session, Guid Viewport, int Page) Place => (Session, ViewportId, Page);
 
+    internal bool Stands(Workspace workspace) => workspace.Picture.Viewer.Exists(viewer => viewer.Viewport == ViewportId);
     internal int PageCount(Workspace workspace) => ComparisonPage.Count(List(workspace).Count);
 
     internal Seq<ViewportStyleChoice> Choices(Workspace workspace) {
@@ -72,11 +68,6 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
 
     internal Option<StyleVariation> Active(Workspace workspace) => Editing.Bind(id => Variations(workspace).Find(draft => draft.Id == id));
 
-    private Seq<StyleVariation> Variations(Workspace workspace) {
-        HashSet<Guid> drafts = toHashSet(workspace.View.StyleVariations.Map(static style => style.Id));
-        return workspace.View.StyleVariations + SavedStyles.Filter(style => !drafts.Contains(style.Id));
-    }
-
     internal ViewportStyleChoice Choice(StyleVariation draft) {
         VisualStyle style = draft.Style;
         return new ViewportStyleChoice(DisplayModes.Id(Owner, style.Mode), style.Name, Some(style)) { Draft = Some(draft) };
@@ -84,6 +75,11 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
 
     internal StyleRevision Appearance(ViewportStyleChoice choice)
         => new(Changes.Find(choice.Id).IfNone(0L), choice.Draft.Map(static draft => draft.Revision).IfNone(0L), choice.Draft.Map(static draft => draft.Edits));
+
+    private Seq<StyleVariation> Variations(Workspace workspace) {
+        HashSet<Guid> drafts = toHashSet(workspace.View.StyleVariations.Map(static style => style.Id));
+        return workspace.View.StyleVariations + SavedStyles.Filter(style => !drafts.Contains(style.Id));
+    }
 
     // --- [AUTHORING]
 
@@ -106,15 +102,6 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
                 ShowViewport = true,
             })
             select (opened, draft)).OnMainThread;
-
-    private static IO<Option<ViewportStyle>> LookOf(Guid mode)
-        => DisplayModes.Style(mode).Map(Some) | @catch(RhinoResults.Refused, static _ => IO.pure(Option<ViewportStyle>.None));
-
-    private static IO<Unit> Updated(RhinoDoc doc, Func<ViewportComparison, ViewportComparison> change, Func<Seq<StyleVariation>, Seq<StyleVariation>> drafts)
-        => Workspace.Write(doc, view => view with {
-            ViewportComparison = view.ViewportComparison.Map(held => change(held) with { Filling = None }),
-            StyleVariations = drafts(view.StyleVariations).Strict(),
-        });
 
     internal static IO<Unit> Duplicate(RhinoDoc doc, StyleVariation active) {
         StyleVariation copy = active.Copied(active.CopyName);
@@ -160,6 +147,15 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
            from opened in renewed.Edit(current, renewed.Variations(current).Find(held => held.Source == style).Map(renewed.Choice)
                .IfNone(() => new ViewportStyleChoice(style.Basis, style.Name, Some(style))))
            select opened;
+
+    private static IO<Option<ViewportStyle>> LookOf(Guid mode)
+        => DisplayModes.Style(mode).Map(Some) | @catch(RhinoResults.Refused, static _ => IO.pure(Option<ViewportStyle>.None));
+
+    private static IO<Unit> Updated(RhinoDoc doc, Func<ViewportComparison, ViewportComparison> change, Func<Seq<StyleVariation>, Seq<StyleVariation>> drafts)
+        => Workspace.Write(doc, view => view with {
+            ViewportComparison = view.ViewportComparison.Map(held => change(held) with { Filling = None }),
+            StyleVariations = drafts(view.StyleVariations).Strict(),
+        });
 
     private static IO<FilePath> StyleFile(RhinoDoc doc, FileChoice choice, Option<string> suggested = default)
         => Prompt.Of(Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Style.Import" : "Style.Export"), new FileRequest(new FileRules(choice) {
@@ -235,12 +231,6 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
         return refreshed with { Current = refreshed.Known(current), Page = ComparisonPage.Clamped(Page, ComparisonPage.Count(catalog.Count + SavedStyles.Count)) };
     }
 
-    internal IO<Unit> Cancel(RhinoDoc doc)
-        => Workspace.Write(doc, view => view.ViewportComparison.Exists(Owns)
-            ? view with { ViewportComparison = Back } : view);
-
-    private bool Owns(ViewportComparison held) => held.Session == Session && held.ViewportId == ViewportId;
-
     internal IO<Unit> Apply(Workspace workspace, ViewportStyleChoice choice, Option<Guid> registered = default) {
         RhinoDoc doc = workspace.Document;
         Option<(Option<Guid> Session, Guid Viewport, int Page)> place = Session.IsSome ? Some(Place) : workspace.View.ViewportComparison.Map(static held => held.Place);
@@ -267,4 +257,10 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
                 } : view)
                 select closed).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
     }
+
+    internal IO<Unit> Cancel(RhinoDoc doc)
+        => Workspace.Write(doc, view => view.ViewportComparison.Exists(Owns)
+            ? view with { ViewportComparison = Back } : view);
+
+    private bool Owns(ViewportComparison held) => held.Session == Session && held.ViewportId == ViewportId;
 }

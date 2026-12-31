@@ -150,6 +150,12 @@ internal static class GradeCommands {
 
     // --- [LOOKS]
 
+    internal static IO<Unit> Export(RhinoDoc doc, Look look)
+        => from file in LookFile(doc, FileChoice.Save)
+           from written in LookLibrary.Export(look, file)
+           from said in Notice.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
+           select unit;
+
     private static Seq<Look> Writable(LookLibrary library) => library.Looks.Filter(static look => look.Location.IsSome);
 
     private static IO<Unit> Looking<TLook>(CommandRun run, Func<LookLibrary, Seq<TLook>> offered, Func<LookLibrary, TLook, IO<Unit>> act) where TLook : Look
@@ -157,12 +163,6 @@ internal static class GradeCommands {
            from look in Chosen(run.Document, "Command.WhichLook", offered(library), LookChoice)
            from applied in act(library, look)
            select applied;
-
-    internal static IO<Unit> Export(RhinoDoc doc, Look look)
-        => from file in LookFile(doc, FileChoice.Save)
-           from written in LookLibrary.Export(look, file)
-           from said in Notice.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
-           select unit;
 
     private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice)
         => Filed(doc, choice, choice == FileChoice.Open ? "Look.Import" : "Look.Export", "Command.WhichLook", CodecKind.Json.Key);

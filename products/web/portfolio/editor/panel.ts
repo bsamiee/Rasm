@@ -39,19 +39,20 @@ const EntryRowRef = Html.ref('EditorEntryRow', 'button');
 const HeadingRef = Html.ref('EditorHeading', 'h3');
 const EntryRef = Html.ref('EditorEntry', 'div');
 const ComposingRef = Html.ref('EditorComposing', 'div');
-const focusTitle = InputField.Focus.make({ container: EntryRef, path: ['title'] });
 const FormRef = Html.ref('EditorForm', 'form');
 const HeroHeadingRef = Html.ref('EditorHeroHeading', 'h3');
 const FilesRef = Html.ref('EditorFiles', 'div');
 const FileDetailRef = Html.ref('EditorFileDetail', 'h4');
 
+const focusTitle = InputField.Focus.make({ container: EntryRef, path: ['title'] });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const EditorProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, published: Schema.toType(Portfolio) });
-
 const EditorEvents = UiSchema.TaggedEnum({ Published: { published: Portfolio.Document }, Previewed: { preview: Portfolio.Document }, RequestedClose: {} });
 
 const flags = Struct.Record(['entryDetailsOpen', 'pendingPublish', 'discarding', 'sequenceOpen', 'hasRestoredEdits', 'leaving'], Schema.Boolean);
+
 const nullable = {
     selectedAssetId: Schema.NullOr(Asset.Id),
     busy: Schema.NullOr(Schema.Literals(['saving', 'reloading', 'deleting'])),
@@ -79,6 +80,7 @@ const EditorModel = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isTab = Schema.is(EditorState.Tab);
+const isUnsaved = ({ document, uploads }: typeof EditorModel.Type) => uploads.some(EditorState.isPendingUpload) || (EditorState.DraftLoad.guards.Loaded(document) && document.draft.portfolio !== document.draft.saved);
 
 const warnOnUnload = Subscription.direct<null, never>('Editor.UnloadWarning', undefined, null, () => {
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -86,18 +88,14 @@ const warnOnUnload = Subscription.direct<null, never>('Editor.UnloadWarning', un
     return () => globalThis.removeEventListener('beforeunload', warn);
 });
 
-const isUnsaved = ({ document, uploads }: typeof EditorModel.Type) => uploads.some(EditorState.isPendingUpload) || (EditorState.DraftLoad.guards.Loaded(document) && document.draft.portfolio !== document.draft.saved);
-
 const focusControl = <T extends HTMLElement>(ref: Renderer.Ref<T>) => HtmlCommand.Focus.make({ ref }).pipe(Command.asNoop);
-
 const loadDraft = (restore: boolean) => Command.map(EditorState.LoadDraft.make({ restore }), (outcome) => EditorMessage.CompletedLoadDraft({ outcome }));
 const loadDraftCommand = loadDraft(true);
 const loadIncompleteUploadsCommand = Command.map(EditorState.LoadIncompleteUploads.make({}), (outcome) => EditorMessage.CompletedLoadIncompleteUploads({ outcome }));
 const saveDraftCommand = (args: Parameters<typeof EditorState.SaveDraft.make>[0]) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
-const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: typeof EditorState.UploadStatus.Type) => Array.map((item: typeof EditorState.UploadItem.Type) => (item.id === id ? { ...item, status } : item));
-
 const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(UploadFile.make({ id, file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
+const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: typeof EditorState.UploadStatus.Type) => Array.map((item: typeof EditorState.UploadItem.Type) => (item.id === id ? { ...item, status } : item));
 const editDraft = (model: typeof EditorModel.Type, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): typeof EditorModel.Type => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
 
 const entryPage = (entryId: typeof Portfolio.Entry.fields.id.Type, compositionId: typeof Portfolio.Composition.fields.id.Type | null = null) => ({

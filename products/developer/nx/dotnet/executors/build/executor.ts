@@ -16,7 +16,7 @@ const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.
 
 const decodeOutcome = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ project: Schema.String, ...Outcome.fields })));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const buildExecutor = executor.batch(
     Schema.Struct({

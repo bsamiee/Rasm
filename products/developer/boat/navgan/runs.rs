@@ -27,18 +27,12 @@ use crate::transport::TransferError;
 // --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const SHARD_ENV: &str = "NAVGAN_SHARD";
+
 const KEPT: Rotation = Rotation { bytes: NonZero::new(16 * bytesize::MIB), age: None, files: Some(NonZero::<usize>::MIN) };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[serde_with::skip_serializing_none]
-#[derive(Serialize)]
-struct Line<'record, T> {
-    #[serde(flatten)]
-    record: &'record T,
-    shard: Option<&'record str>,
-    split: Option<u32>,
-}
+// --- [RECORDS]
 
 #[derive(Default, Serialize)]
 pub(crate) struct Call {
@@ -102,6 +96,21 @@ pub(crate) struct Record {
     pub(crate) exit_code: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<&'static str>,
+}
+
+impl Record {
+    pub(crate) fn count_repeats(&self, paths: &Paths) -> io::Result<Option<usize>> {
+        let call = &self.execution.call;
+        self.tree
+            .map(|tree| tree.to_string())
+            .zip(call.workspace.as_deref())
+            .map(|(tree, workspace)| {
+                history(paths, &tree, 0, |count, record| {
+                    count + usize::from(record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&call.command))
+                })
+            })
+            .transpose()
+    }
 }
 
 #[derive(Default, Serialize)]
@@ -272,27 +281,6 @@ pub(crate) struct Served {
     pub(crate) ready_seconds: Option<Seconds>,
 }
 
-impl Record {
-    pub(crate) fn count_repeats(&self, paths: &Paths) -> io::Result<Option<usize>> {
-        let call = &self.execution.call;
-        self.tree
-            .map(|tree| tree.to_string())
-            .zip(call.workspace.as_deref())
-            .map(|(tree, workspace)| {
-                history(paths, &tree, 0, |count, record| {
-                    count + usize::from(record.tree.as_ref() == Some(&tree) && record.workspace.as_deref() == Some(workspace) && record.command.as_ref() == Some(&call.command))
-                })
-            })
-            .transpose()
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct SandboxUsage {
-    pub(crate) commands: usize,
-    pub(crate) last_workspace: Option<String>,
-}
-
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RecordKind {
@@ -305,6 +293,23 @@ pub(crate) enum RecordKind {
     Removal,
     #[serde(other)]
     Other,
+}
+
+#[serde_with::skip_serializing_none]
+#[derive(Serialize)]
+struct Line<'record, T> {
+    #[serde(flatten)]
+    record: &'record T,
+    shard: Option<&'record str>,
+    split: Option<u32>,
+}
+
+// --- [HISTORY]
+
+#[derive(Default)]
+pub(crate) struct SandboxUsage {
+    pub(crate) commands: usize,
+    pub(crate) last_workspace: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -365,16 +370,6 @@ pub(crate) fn append(paths: &Paths, record: &impl Serialize) -> Result<(), Trans
         RotatingFile::open(paths.runs_file().try_into().map_err(io::Error::other)?, KEPT)?.write_all(&line)
     };
     written().map_err(TransferError::io("writing the run record"))
-}
-
-fn history<T>(paths: &Paths, needle: &str, initial: T, mut reduce: impl FnMut(T, HistoryEntry) -> T) -> io::Result<T> {
-    KEPT.try_fold_matching_lines(&paths.runs_file(), needle.as_bytes(), initial, |state, line| match crate::output::decode(line) {
-        Ok(record) => Ok(reduce(state, record)),
-        Err(error) => {
-            tracing::debug!(error = %Report::new(&error), "skipping an unreadable run record");
-            Ok(state)
-        }
-    })
 }
 
 pub(crate) fn sandbox_usage<'id>(paths: &Paths, project: &str, ids: impl IntoIterator<Item = &'id str>) -> io::Result<BTreeMap<&'id str, SandboxUsage>> {
@@ -460,6 +455,24 @@ pub(crate) fn shard_count(paths: &Paths, project: &str, command: &str, limit: u3
     })())
 }
 
+pub(crate) fn rfc3339(ms: u64) -> String {
+    let at = Timestamp::UNIX_EPOCH.checked_add(Duration::from_millis(ms)).unwrap_or_else(|error| {
+        tracing::debug!(error = %Report::new(&error), ms, "timestamp exceeds the supported range");
+        Timestamp::MAX
+    });
+    format!("{at:.0}")
+}
+
+fn history<T>(paths: &Paths, needle: &str, initial: T, mut reduce: impl FnMut(T, HistoryEntry) -> T) -> io::Result<T> {
+    KEPT.try_fold_matching_lines(&paths.runs_file(), needle.as_bytes(), initial, |state, line| match crate::output::decode(line) {
+        Ok(record) => Ok(reduce(state, record)),
+        Err(error) => {
+            tracing::debug!(error = %Report::new(&error), "skipping an unreadable run record");
+            Ok(state)
+        }
+    })
+}
+
 fn worded(line: &str) -> Option<HashSet<String>> { shlex::split(line).map(|words| words.into_iter().collect()).filter(|words: &HashSet<_>| !words.is_empty()) }
 
 fn overlap(words: &HashSet<String>, held: &HashSet<String>) -> Option<(u128, u128)> {
@@ -476,12 +489,4 @@ where S: Serializer {
 fn elapsed_seconds<S>(elapsed: &Duration, serializer: S) -> Result<S::Ok, S::Error>
 where S: Serializer {
     Seconds::from(*elapsed).serialize(serializer)
-}
-
-pub(crate) fn rfc3339(ms: u64) -> String {
-    let at = Timestamp::UNIX_EPOCH.checked_add(Duration::from_millis(ms)).unwrap_or_else(|error| {
-        tracing::debug!(error = %Report::new(&error), ms, "timestamp exceeds the supported range");
-        Timestamp::MAX
-    });
-    format!("{at:.0}")
 }

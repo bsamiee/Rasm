@@ -2,43 +2,7 @@ import type uxp from 'adobe:uxp';
 import { Schema, Struct } from 'effect';
 import { HostContract } from '#/host-contract';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Emitter {
-    readonly subscribeToEvent: (name: string) => boolean;
-    readonly addEventListener: (name: string, listener: (event: { readonly status?: number; readonly value?: string }) => void) => void;
-    readonly removeEventListener: Emitter['addEventListener'];
-}
-interface Preset {
-    readonly getID: () => string;
-    readonly getFormatName: () => string;
-    readonly getFilePath: () => string;
-    readonly getSummaryJSON: () => string;
-}
-interface MediaEncoder {
-    readonly PresetManager: { readonly getFormatNameList: () => readonly string[]; readonly getPresetsForFormat: (format: string) => readonly Preset[]; readonly findPresetByID: (id: string) => Preset | null };
-    readonly ProgressCategoryContainer: {
-        readonly getContainer: () => { readonly getAllProgressCategories: () => readonly { readonly id: string }[]; readonly getOrCreateProgressCategory: (id: string) => { readonly id: string; readonly getOverallProgressItem: () => Emitter & { readonly getMaxValue: () => number } } };
-    };
-    readonly ProgressItem: { readonly EVENT_PROGRESS_ITEM_VALUE_CHANGED: string };
-    readonly RenderJob: Readonly<Record<'STATUS_WAITING' | 'STATUS_DONE', number>>;
-    readonly RenderOptions: new () => { readonly setOverwriteOutputFile: (value: boolean) => InstanceType<MediaEncoder['RenderOptions']> };
-    readonly RenderQueue: {
-        readonly ENCODE_COMPLETE_EVENT: string;
-        readonly RENDER_QUEUE_STATUS_CHANGED: string;
-        readonly RENDER_QUEUE_STOPPED: number;
-        readonly PROGRESS_CATEGORY_ID: string;
-        readonly RESULT_SUCCESS: number;
-        readonly enqueueFile: (source: string, preset: string, output: string, options: InstanceType<MediaEncoder['RenderOptions']>) => Promise<{ readonly jobId: string; readonly result: number }>;
-        readonly getInstance: () => Emitter;
-        readonly getJob: (id: string) => { readonly getStatus: () => number; readonly getEncodeProgress: () => number; readonly getEncodeProgressMessage: () => string } | null;
-        readonly start: () => Promise<boolean>;
-    };
-}
-declare const require: (id: 'uxp') => typeof uxp;
-declare const resolve: (specifier: string) => Preset;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const mediaEncoderContract = new HostContract({
     application: 'AME',
@@ -121,6 +85,49 @@ const mediaEncoderContract = new HostContract({
         },
     ],
 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Emitter {
+    readonly subscribeToEvent: (name: string) => boolean;
+    readonly addEventListener: (name: string, listener: (event: { readonly status?: number; readonly value?: string }) => void) => void;
+    readonly removeEventListener: Emitter['addEventListener'];
+}
+
+interface Preset {
+    readonly getID: () => string;
+    readonly getFormatName: () => string;
+    readonly getFilePath: () => string;
+    readonly getSummaryJSON: () => string;
+}
+
+interface MediaEncoder {
+    readonly PresetManager: { readonly getFormatNameList: () => readonly string[]; readonly getPresetsForFormat: (format: string) => readonly Preset[]; readonly findPresetByID: (id: string) => Preset | null };
+
+    readonly ProgressCategoryContainer: {
+        readonly getContainer: () => { readonly getAllProgressCategories: () => readonly { readonly id: string }[]; readonly getOrCreateProgressCategory: (id: string) => { readonly id: string; readonly getOverallProgressItem: () => Emitter & { readonly getMaxValue: () => number } } };
+    };
+
+    readonly ProgressItem: { readonly EVENT_PROGRESS_ITEM_VALUE_CHANGED: string };
+    readonly RenderJob: Readonly<Record<'STATUS_WAITING' | 'STATUS_DONE', number>>;
+    readonly RenderOptions: new () => { readonly setOverwriteOutputFile: (value: boolean) => InstanceType<MediaEncoder['RenderOptions']> };
+
+    readonly RenderQueue: {
+        readonly ENCODE_COMPLETE_EVENT: string;
+        readonly RENDER_QUEUE_STATUS_CHANGED: string;
+        readonly RENDER_QUEUE_STOPPED: number;
+        readonly PROGRESS_CATEGORY_ID: string;
+        readonly RESULT_SUCCESS: number;
+
+        readonly enqueueFile: (source: string, preset: string, output: string, options: InstanceType<MediaEncoder['RenderOptions']>) => Promise<{ readonly jobId: string; readonly result: number }>;
+        readonly getInstance: () => Emitter;
+        readonly getJob: (id: string) => { readonly getStatus: () => number; readonly getEncodeProgress: () => number; readonly getEncodeProgressMessage: () => string } | null;
+        readonly start: () => Promise<boolean>;
+    };
+}
+
+declare const require: (id: 'uxp') => typeof uxp;
+declare const resolve: (specifier: string) => Preset;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

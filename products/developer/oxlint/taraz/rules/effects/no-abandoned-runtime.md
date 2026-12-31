@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Calling a runner or reading the context on a freshly made runtime drops its disposal handle, so its layer's finalizers never run. Provide the layer to the effect, or keep the runtime where a host releases it. A scoped owner returns `runtime.disposeEffect` from its release callback.
+Calling a runner or reading the context on a freshly made runtime drops its disposal handle and prevents its layer's finalizers from running. Provide the layer to the effect, or keep the runtime where a host releases it. Scoped owners return `runtime.disposeEffect` from their release callback.
 
 ## [02]-[REFUSED]
 

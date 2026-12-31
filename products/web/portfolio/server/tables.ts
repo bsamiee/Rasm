@@ -13,6 +13,7 @@ const documents = Table.make('documents', { state: Schema.Literals(['draft', 'pu
 
 const Upload = Schema.Struct({ id: Schema.String, discard: Schema.Boolean, objects: Schema.Array(Asset.StoredObject) });
 const createBodySchema = <F extends Schema.Struct.Fields & { readonly id: Schema.Top }>({ fields }: { readonly fields: F }) => Schema.Struct({ ...Struct.omit(fields, ['id']), uploads: Schema.Array(Upload), objectKey: Schema.optionalKey(Schema.String), removing: Schema.optionalKey(Schema.Boolean) });
+
 const assets = Table.make(
     'assets',
     {

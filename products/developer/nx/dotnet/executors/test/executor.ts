@@ -6,7 +6,7 @@ import which from 'which';
 import { restoreExecutor } from '#/executors/restore/executor';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testExecutor = executor(
     Schema.Struct({

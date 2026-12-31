@@ -1,9 +1,11 @@
 import { Effect, identity, UndefinedOr } from 'effect';
 import type { BenchFnOptions, BenchRegistration, BenchRunOptions } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const verified = new WeakMap<object, { of(output: unknown): unknown }>();
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const effect = <Input>(
     bench: (name: string, options: BenchFnOptions, fn: () => unknown) => Pick<BenchRegistration<string>, 'run'>,
@@ -41,8 +43,8 @@ const effect = <Input>(
 
 const Workload = {
     effect,
-    stableOutput: (fn: object, output: unknown): unknown => UndefinedOr.getOrThrowWith(verified.get(fn), () => new Error('Register the benchmark through Workload to verify its output')).of(output),
     measure: <Input>(...args: Parameters<typeof effect<Input>>) => Effect.runPromise(effect(...args)),
+    stableOutput: (fn: object, output: unknown): unknown => UndefinedOr.getOrThrowWith(verified.get(fn), () => new Error('Register the benchmark through Workload to verify its output')).of(output),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

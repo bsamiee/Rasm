@@ -15,16 +15,20 @@ const Options = Schema.Struct({ dryRun: executor.dryRun }).annotate({
 
 const Manifest = Schema.fromJsonString(PulumiProject.PackageJson);
 const Pins = Schema.Record(Schema.String, Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) }));
-const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^\/]+\/)?[^\/]+\/[^\/]+$/v)), Schema.String]));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
 const Asset = Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String });
 const ReleaseEntry = Schema.Struct({ version: Schema.String, discovered: Schema.optionalKey(Schema.DateTimeUtcFromString), assets: NxWorkspace.listOf(Asset) });
 const Listing = Schema.Struct({ versions: Schema.Array(ReleaseEntry) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^\/]+\/)?[^\/]+\/[^\/]+$/v)), Schema.String]));
+
 const decodeReleases = Schema.decodeEffect(
     Schema.Struct({ ...ReleaseEntry.fields, discovered: Schema.DateTimeUtcFromString, assets: Schema.Array(Asset.pipe(Schema.encodeKeys({ url: 'browser_download_url' }))) }).pipe(Schema.encodeKeys({ version: 'tag_name', discovered: 'published_at' }), Schema.fromJsonString, Schema.Array),
 );
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const upgradeExecutor = executor(Options, function* ({ dryRun }, { parallel, project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);

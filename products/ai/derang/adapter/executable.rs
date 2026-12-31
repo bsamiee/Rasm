@@ -25,6 +25,7 @@ pub(super) const NODE_START: &[u8] = cfg_select! {
     windows => b"?Start@node@@YAHHQEAPEAD@Z",
     unix => b"_ZN4node5StartEiPPc",
 };
+
 pub(super) const PYTHON_MAIN: &[u8] = b"Py_BytesMain";
 pub(super) const RUSTC: &str = "/rustc/";
 

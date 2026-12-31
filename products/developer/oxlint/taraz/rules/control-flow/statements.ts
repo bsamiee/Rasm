@@ -13,26 +13,30 @@ const BRANCHES = new Map([
     ['Result', ['onFailure', 'onSuccess']],
     ['UndefinedOr', ['onUndefined', 'onDefined']],
 ]);
+
 const BUILDS_EFFECT = { Console: /^[a-z]/v, Effect: /^(?!fn|is[A-Z]|run|.*Unsafe$)[a-z]/v } satisfies Selector;
 const PURE = { Function: ['constFalse', 'constNull', 'constTrue', 'constUndefined', 'constVoid', 'identity'] } satisfies Selector;
+
 const CARRIERS = Object.fromEntries(
     ['Cache', 'Channel', 'Deferred', 'Effect', 'Fiber', 'FiberHandle', 'FiberMap', 'FiberSet', 'Layer', 'Pool', 'PubSub', 'Queue', 'RcMap', 'Ref', 'Request', 'RequestResolver', 'Resource', 'Schedule', 'ScopedCache', 'Sink', 'Stream', 'SubscriptionRef', 'SynchronizedRef', 'TxRef'].map((module) => [
         module,
         /^(?!.*Unsafe$)/v,
     ]),
 );
+
 const THUNKS = { Effect: ['callback', 'promise', 'sync', 'try', 'tryPromise'] } satisfies Selector;
 const TRANSLATED = ['use gpu'];
 const REDUCE = ['reduce', 'reduceRight'] as const;
+
 const procedures = new WeakMap<ESTree.Node, boolean>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isHeader = Node.is('ForStatement', 'ForInStatement', 'ForOfStatement');
+const isNamespace = Node.is('TSModuleDeclaration');
+const isPattern = Node.is('ArrayPattern', 'AssignmentPattern', 'ObjectPattern', 'Property', 'RestElement');
 const isTransfer = Node.is('AwaitExpression', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'ThrowStatement', 'YieldExpression');
 const isVoidType = Node.is('TSUndefinedKeyword', 'TSVoidKeyword');
-const isHeader = Node.is('ForStatement', 'ForInStatement', 'ForOfStatement');
-const isPattern = Node.is('ArrayPattern', 'AssignmentPattern', 'ObjectPattern', 'Property', 'RestElement');
-const isNamespace = Node.is('TSModuleDeclaration');
 
 // --- [OUTCOMES]
 
@@ -69,6 +73,13 @@ const isDiscarded = (program: Program, node: ESTree.Node): boolean => {
     const { parent } = output;
     const isStatement = parent?.type === 'ExpressionStatement' || (parent?.type === 'UnaryExpression' && parent.operator === 'void') || (parent?.type === 'SequenceExpression' && parent.expressions.at(-1) !== output);
     return isStatement || (parent !== null && parent.type !== 'ConditionalExpression' && isOutput(output) && isDiscarded(program, parent));
+};
+
+const branchValue = (node: Node) => {
+    const only = Node.sole(Node.statements(node));
+    const step = Node.as(Node.as(only, 'ExpressionStatement')?.expression, 'YieldExpression');
+    const value = (Node.as(only, 'ReturnStatement') ?? (step?.delegate === true ? step : undefined))?.argument;
+    return value === null || value === undefined || value.type === 'ConditionalExpression' ? undefined : { prefix: step === undefined ? 'return' : 'yield*', value };
 };
 
 // --- [HOST_PROCEDURES]
@@ -111,13 +122,6 @@ const isHanded = (program: Program, owner: ESTree.Node): boolean =>
 
 const isProcedure = (program: Program, owner: ESTree.Node): boolean =>
     procedures.getOrInsertComputed(owner, () => owner.type === 'Program' || (Node.isCallable(owner) && owner.body?.type === 'BlockStatement' && !program.has(owner.body, Node.returnsValue, Node.isOwn) && (isVoidType(owner.returnType?.typeAnnotation) || isHanded(program, owner))));
-
-const branchValue = (node: Node) => {
-    const only = Node.sole(Node.statements(node));
-    const step = Node.as(Node.as(only, 'ExpressionStatement')?.expression, 'YieldExpression');
-    const value = (Node.as(only, 'ReturnStatement') ?? (step?.delegate === true ? step : undefined))?.argument;
-    return value === null || value === undefined || value.type === 'ConditionalExpression' ? undefined : { prefix: step === undefined ? 'return' : 'yield*', value };
-};
 
 // --- [LOCAL_ARRAYS]
 

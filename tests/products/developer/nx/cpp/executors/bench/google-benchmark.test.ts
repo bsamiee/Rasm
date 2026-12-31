@@ -7,8 +7,8 @@ import { describe, expect } from 'vitest';
 
 const read = (benchmarks: readonly object[], context: object = {}) => Schema.decodeEffect(GoogleBenchmark.Json)(Formatter.formatJson({ context, benchmarks }));
 const decode = (benchmarks: readonly object[], context: object = {}) => Effect.map(read(benchmarks, context), ({ measurement }) => measurement);
-const samples = ({ benchmarks }: GoogleBenchmark['measurement']) => benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, (reading) => ('samples' in reading ? reading.samples : reading.rounds))]);
 const errors = ({ benchmarks }: GoogleBenchmark['measurement']) => benchmarks.flatMap(({ name, error }) => Array.fromNullishOr(error).map((message) => [name, message]));
+const samples = ({ benchmarks }: GoogleBenchmark['measurement']) => benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, (reading) => ('samples' in reading ? reading.samples : reading.rounds))]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -45,6 +45,7 @@ describe('Google Benchmark report', () => {
     it.effect('uses timing from the plain process and allocations from the counting process', () =>
         Effect.gen(function* () {
             const classes = { 'metrics/measurement': '{"invalid":{"sampling":"context"},"alloc_count":{"budget":"zero-tolerance"}}' };
+
             const [timed, counted] = yield* Effect.all([
                 read(
                     [
@@ -77,6 +78,7 @@ describe('Google Benchmark report', () => {
                 { name: 'Skipped', real_time: 3 },
                 { name: 'Uncounted', real_time: 5 },
             ]);
+
             const counted = yield* read([{ name: 'Skipped', skipped: true, skip_message: 'fixture unavailable' }, { name: 'Uncounted' }]);
 
             expect(errors(timed.withCounts(counted))).toStrictEqual([
@@ -100,6 +102,7 @@ describe('Google Benchmark report', () => {
     it.effect('combines counted allocations from matching call stacks and retains unattributed bytes', () =>
         Effect.gen(function* () {
             const timed = yield* read([{ name: 'Build', real_time: 100, label: '{"sites":[{"stack":["timed"],"allocations":1,"bytes":999}]}' }]);
+
             const counted = yield* read([
                 {
                     name: 'Build',

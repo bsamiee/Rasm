@@ -3,7 +3,7 @@ import { runProcess } from '@rasm/process/run';
 import { Schema } from 'effect';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const upgradeExecutor = executor(
     Schema.Struct({ dryRun: executor.dryRun, solution: Schema.NonEmptyString.annotate({ description: 'Solution file, relative to the workspace root' }), workloads: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'File pinning workload manifests, relative to the workspace root' }) }).annotate({

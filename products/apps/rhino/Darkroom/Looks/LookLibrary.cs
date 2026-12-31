@@ -22,7 +22,17 @@ namespace Darkroom.Looks;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record LookLibrary {
+    public static LookLibrary Empty { get; } = new([], []);
+
+    private static PresetLibrary<SavedLook> Saved { get; } = new(nameof(SavedLook),
+        (JsonTypeInfo<SavedLook>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(SavedLook)), PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now)) {
+        Stock = StandardLooks.Presets,
+    };
+
     private readonly HashMap<Guid, Look> _byId;
+
+    public Seq<PresetLocation> Places { get; }
+    public Seq<Look> Looks { get; }
 
     internal LookLibrary(Seq<Look> saved, Seq<PresetLocation> places) {
         HashMap<Guid, Look> stored = toHashMap(saved.Map(static look => (look.Id, look)));
@@ -38,23 +48,14 @@ internal sealed record LookLibrary {
                 select look with { Effects = effects }).IfNone(look);
     }
 
-    public static LookLibrary Empty { get; } = new([], []);
-    public Seq<PresetLocation> Places { get; }
-    public Seq<Look> Looks { get; }
     public Seq<Look.Stack> Stacks => toSeq(Looks.OfType<Look.Stack>()).Filter(static look => look.Location.IsSome || look.Basis.IsNone).Strict();
 
-    internal static Effect Basis(Option<Look.Stack> look, Effect effect) => look.Bind(held =>
-        held.Effects.Find(effect.Id).Filter(own => own.Kind == effect.Kind)
-        || held.Effects.Effects.Find(own => own.Kind == effect.Kind)).IfNone(effect.Kind.First);
+    // --- [QUERIES]
 
     public Seq<Look.Single> Fitting(EffectKind kind) => toSeq(Looks.OfType<Look.Single>()).Filter(look => look.Effect.Kind == kind);
-
     public Option<Look.Stack> FindStack(Guid id) => _byId.Find(id).Bind(static look => look is Look.Stack stack ? Some(stack) : None);
-
     internal LookControls Controls(Look.Stack look) => new(look, toSeq(Looks.OfType<Look.Stack>()).Filter(held => held.Basis.Exists(basis => basis.Look == look.Id)).Strict());
-
     public Option<Look.Stack> Matching(EffectChain stack) => Stacks.Find(look => look.Matches(stack));
-
     internal Option<Look.Stack> LookOf(DocumentGrade grade) => grade.ActiveLook.Match(Some: FindStack, None: () => Matching(grade.Stack));
 
     public Fin<EffectChain> Resolve(Option<Guid> viewLook, EffectChain docStack, Option<EffectChain> own = default)
@@ -65,6 +66,10 @@ internal sealed record LookLibrary {
     public IO<EffectChain> Resolve(RhinoDoc doc, QueuedRender entry, EffectChain docStack)
         => IO.lift(entry.Stack(this, docStack)).Bind(grade => Ready(doc, grade).Map(_ => grade));
 
+    internal static Effect Basis(Option<Look.Stack> look, Effect effect) => look.Bind(held =>
+        held.Effects.Find(effect.Id).Filter(own => own.Kind == effect.Kind)
+        || held.Effects.Effects.Find(own => own.Kind == effect.Kind)).IfNone(effect.Kind.First);
+
     public static Fin<EffectChain> ForFrame(Look.Stack look, EffectChain current, GradedFrame frame)
         => from graded in look.On(current)
            let absent = toSeq(graded.Needs.Guides.AsEnumerable().Except(frame.Source.Roles)).Strict()
@@ -72,11 +77,6 @@ internal sealed record LookLibrary {
            select graded;
 
     // --- [READS]
-
-    private static PresetLibrary<SavedLook> Saved { get; } = new(nameof(SavedLook),
-        (JsonTypeInfo<SavedLook>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(SavedLook)), PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now)) {
-        Stock = StandardLooks.Presets,
-    };
 
     public static StateReading<LookLibrary> Of(RhinoDoc doc) => new(Read(doc), Saved.Of(Some(doc)).Changed);
 
@@ -121,6 +121,19 @@ internal sealed record LookLibrary {
     internal static IO<Unit> Delete(RhinoDoc doc, Look look)
         => Changed(doc, look.Id, held => held.ToFin(Fault.Of(FinishingReason.MissingLook, look.Id)).Map(static _ => Option<Look>.None));
 
+    internal static IO<Unit> Import(RhinoDoc doc, FilePath path) {
+        string name = Path.GetFileNameWithoutExtension(path.To());
+        string said = Wording.Write(LocalText.Culture, "Undo.Look.Kept", ("name", name));
+        return from effects in FilePublication.Read<EffectChain>(path, EffectCatalog.Standard.Info)
+                   | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<EffectChain>.None))
+               from kept in Kept(doc, said, effects.Match(
+                   Some: chain => Saved.Add(Some(doc), name, RenderSettingsSource.Stored, new SavedLook(chain), Some(said)),
+                   None: () => Saved.Import(Some(doc), path, RenderSettingsSource.Stored, Some(said))), regraded: true)
+               select unit;
+    }
+
+    internal static IO<Unit> Export(Look look, FilePath path) => IO.lift(look.Preset).Bind(preset => Saved.Export(preset, path));
+
     private static IO<Unit> Changed(RhinoDoc doc, Guid id, Func<Option<Look>, Fin<Option<Look>>> change)
         => from held in Saved.Of(Some(doc)).Read.Map(rows => rows.Find(row => row.Id == id))
            let before = held.Bind(static preset => Look.Of(preset).ToOption())
@@ -135,19 +148,6 @@ internal sealed record LookLibrary {
                    regraded: look is Look.Stack next && !before.Exists(prior => prior is Look.Stack stored && stored.Effects == next.Effects))),
                None: () => held.ToSeq().IterM(preset => Saved.Delete(Some(doc), preset, Some(said))) >> Notice.Tell(said))
            select unit;
-
-    internal static IO<Unit> Import(RhinoDoc doc, FilePath path) {
-        string name = Path.GetFileNameWithoutExtension(path.To());
-        string said = Wording.Write(LocalText.Culture, "Undo.Look.Kept", ("name", name));
-        return from effects in FilePublication.Read<EffectChain>(path, EffectCatalog.Standard.Info)
-                   | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<EffectChain>.None))
-               from kept in Kept(doc, said, effects.Match(
-                   Some: chain => Saved.Add(Some(doc), name, RenderSettingsSource.Stored, new SavedLook(chain), Some(said)),
-                   None: () => Saved.Import(Some(doc), path, RenderSettingsSource.Stored, Some(said))), regraded: true)
-               select unit;
-    }
-
-    internal static IO<Unit> Export(Look look, FilePath path) => IO.lift(look.Preset).Bind(preset => Saved.Export(preset, path));
 
     private static IO<Unit> Kept(RhinoDoc doc, string said, IO<PresetEntry<SavedLook>> save, bool regraded)
         => Commits.Commit(doc, said,
@@ -176,8 +176,6 @@ internal sealed record LookLibrary {
            from warned in prepared.Missing.IterM(static resource => Notice.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Resource", ("resource", resource))))
            select unit;
 
-    private static IO<Unit> Live(RhinoDoc doc) => IO.lift(() => Fault.Unless(doc.IsLive, RhinoReason.Unavailable, doc.RuntimeSerialNumber)).OnMainThread;
-
     public static IO<Unit> Ready(RhinoDoc doc, EffectChain grade) => IO.lift(grade.Readable) >> Ready(doc, grade.Needs);
 
     internal static IO<Unit> Ready(RhinoDoc doc, EffectNeeds needs)
@@ -185,6 +183,8 @@ internal sealed record LookLibrary {
            from owned in IO.lift(absent.Head.Match<Fin<Unit>>(Some: static id => Fault.Of(FinishingReason.LookOwner, id), None: static () => unit))
            from read in unless(needs.Images.IsEmpty && needs.Luts.IsEmpty && needs.Clips.IsEmpty, new StackRun(Some(doc), EffectChain.Empty).Files.Check(needs)).As()
            select unit;
+
+    private static IO<Unit> Live(RhinoDoc doc) => IO.lift(() => Fault.Unless(doc.IsLive, RhinoReason.Unavailable, doc.RuntimeSerialNumber)).OnMainThread;
 
     private static IO<(Look Look, Seq<string> Missing)> Available(RhinoDoc doc, Look.Stack look)
         => from readable in IO.lift(look.Effects.Readable)

@@ -19,15 +19,6 @@ namespace MaterialStudio.Editing;
 internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots) {
     private const double Widest = 3d;
 
-    public Option<WallMatch> Wall { get; init; }
-
-    private Seq<PaletteColor> LeftOut => Found.Filter(color => !Lots.Exists(lot => lot.Oklab == color.Oklab)).Strict();
-
-    private static PhotoLots Of(Seq<PaletteColor> found, double joints, Option<WallMatch> wall)
-        => new(found, found.Count > 1
-            ? toSeq(found.Filter(color => color.Share <= Widest * joints).OrderBy(color => wall.Map(match => color.Color.Difference(match.Mortar, DeltaE.Ok)).IfNone(() => double.Hypot(color.Oklab.Y, color.Oklab.Z)))).Head
-                .Map(mortar => found.Filter(color => color.Oklab != mortar.Oklab).Strict()).IfNone(found) : found) { Wall = wall };
-
     private static Group<PhotoLots> Rows { get; } = new(
         Row.Of<PhotoLots, Seq<PaletteColor>>("Bricks", static held => Some(held.Lots),
             static (held, mix) => Fault.Unless(!mix.IsEmpty, RhinoReason.Missing, nameof(Lots)).Map(_ => held with { Lots = mix })).Drawn(static bound => MaterialGallery.Swatches(bound, weighed: true)) with {
@@ -42,6 +33,10 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
         },
         Row.Change<PhotoLots>("Use Every Color", static held => held with { Lots = held.Found }) with { Shown = static held => !held.LeftOut.IsEmpty });
 
+    public Option<WallMatch> Wall { get; init; }
+
+    private Seq<PaletteColor> LeftOut => Found.Filter(color => !Lots.Exists(lot => lot.Oklab == color.Oklab)).Strict();
+
     internal static IO<Unit> Ask(StudioState state, Blend blend)
         => (from region in state.Bench.Gallery.Photo
             from photo in state.Photo
@@ -54,4 +49,9 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
                     : new Group<PhotoLots>(Row.Show<PhotoLots>("Wall dimensions", static _ => new View.Text("For a repair match, mark a known length and include several complete courses and upright joints.") { Role = TypeRole.Note }))) { Accept = lots.Wall.IsSome ? "Match the Wall" : "Make These Lots" },
                 chosen => blend.Matched(state, "Lots From a Photo", chosen.Lots.Map(static color => (color.Color, (double)color.Share)), alone: true, wall: chosen.Wall))),
             None: () => StockDialog.File("Photo of the Bricks", new FileRules(FileChoice.Open), state.Document).Bind(file => MaterialGallery.Looking(state, file)));
+
+    private static PhotoLots Of(Seq<PaletteColor> found, double joints, Option<WallMatch> wall)
+        => new(found, found.Count > 1
+            ? toSeq(found.Filter(color => color.Share <= Widest * joints).OrderBy(color => wall.Map(match => color.Color.Difference(match.Mortar, DeltaE.Ok)).IfNone(() => double.Hypot(color.Oklab.Y, color.Oklab.Z)))).Head
+                .Map(mortar => found.Filter(color => color.Oklab != mortar.Oklab).Strict()).IfNone(found) : found) { Wall = wall };
 }

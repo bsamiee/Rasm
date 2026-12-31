@@ -8,9 +8,9 @@ import type { TestCase, TestModule, TestSuite, Vitest } from 'vitest/node';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const printed = new Map<string, Error>();
-
 const clockWarning = /^.*A test is using time, but is not advancing the test clock.*(?:\n|$)/gmv;
+
+const printed = new Map<string, Error>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

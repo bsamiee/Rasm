@@ -13,7 +13,9 @@ const caseVariables = () => Record.filter({ ...process.env }, (_, name) => name.
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
+
 const STORED = { CASE_NUMBER: '1', CASE_UNDEFINED: 'undefined' };
+
 const sibling = Promise.withResolvers<undefined>();
 const restored = Promise.withResolvers<undefined>();
 

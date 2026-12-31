@@ -6,6 +6,7 @@ import type { Program } from '#/ast/program';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DERIVED = new Set(['end', 'raw', 'start', 'type']);
+
 const RANKS = new Map([
     ['SequenceExpression', 0],
     ['ArrowFunctionExpression', 1],
@@ -21,6 +22,7 @@ const RANKS = new Map([
     ['UnaryExpression', 6],
     ['UpdateExpression', 7],
 ]);
+
 const SLOTS = new Map<string, Readonly<Record<string, number>>>([
     ['AwaitExpression', { argument: 6 }],
     ['BinaryExpression', { left: 6, right: 6 }],
@@ -37,14 +39,15 @@ const SLOTS = new Map<string, Readonly<Record<string, number>>>([
     ['TaggedTemplateExpression', { tag: 8 }],
     ['UnaryExpression', { argument: 6 }],
 ]);
+
 const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Captures = Readonly<Record<string, ESTree.Node>>;
+type Fragment = Fix & Pick<ESTree.Node, 'type'>;
 type Matcher = (program: Program, value: unknown, captures: Captures) => Captures | undefined;
 type Syntax = { readonly type: string; readonly start: number; readonly end: number; readonly operator?: string };
-type Fragment = Fix & Pick<ESTree.Node, 'type'>;
 
 class Template {
     static readonly #templates = new Map<string, Template>();
@@ -71,6 +74,18 @@ class Template {
             const groups = new Set(selectors.map((select) => select(program)));
             return [...new Set([...groups].flat())];
         };
+    }
+
+    static rewrite(program: Program, node: ESTree.Node | undefined, rows: Readonly<Record<string, string>>): readonly Fix[] | undefined {
+        return node === undefined
+            ? undefined
+            : Object.entries(rows)
+                  .values()
+                  .flatMap(([from, to]) => {
+                      const captures = Template.of(from).match(program, node);
+                      return captures === undefined ? [] : [Template.of(to).write(program, node, captures)];
+                  })
+                  .next().value;
     }
 
     match(program: Program, node: ESTree.Node): Captures | undefined {
@@ -121,18 +136,6 @@ class Template {
         );
         return plan === undefined || isAmbiguous || losesType || repeats ? undefined : [...plan.edits, { range, text: wrap(output) }];
     }
-
-    static rewrite(program: Program, node: ESTree.Node | undefined, rows: Readonly<Record<string, string>>): readonly Fix[] | undefined {
-        return node === undefined
-            ? undefined
-            : Object.entries(rows)
-                  .values()
-                  .flatMap(([from, to]) => {
-                      const captures = Template.of(from).match(program, node);
-                      return captures === undefined ? [] : [Template.of(to).write(program, node, captures)];
-                  })
-                  .next().value;
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -141,10 +144,12 @@ class Template {
 
 const isSyntax = (value: unknown): value is Syntax => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
 const read = (node: unknown, key: string): unknown => (isSyntax(node) ? Reflect.get(node, key) : undefined);
+
 const nameOf = (node: unknown): string | undefined => {
     const text = isSyntax(node) && node.type === 'Identifier' ? read(node, 'name') : undefined;
     return typeof text === 'string' ? text : undefined;
 };
+
 const childrenOf = (node: Syntax): readonly (readonly [key: string, child: Syntax])[] =>
     Object.entries<unknown>(node).flatMap(([key, value]) =>
         [value]
@@ -152,12 +157,14 @@ const childrenOf = (node: Syntax): readonly (readonly [key: string, child: Synta
             .filter(isSyntax)
             .map((child) => [key, child] as const),
     );
+
 const memberOf = (pattern: Syntax): readonly [module: string, operation: string] | undefined => {
     const path = pattern.type === 'CallExpression' ? read(pattern, 'callee') : pattern;
     const module = nameOf(read(path, 'object'));
     const operation = nameOf(read(path, 'property'));
     return module !== undefined && operation !== undefined && /^[A-Z]/v.test(module) ? [module, operation] : undefined;
 };
+
 const globalOf = (pattern: Syntax): string | undefined => nameOf(pattern) ?? (nameOf(read(pattern, 'object')) === 'globalThis' ? nameOf(read(pattern, 'property')) : undefined);
 
 // --- [MATCHING]
@@ -166,6 +173,7 @@ const refine =
     (holds: (program: Program, node: ESTree.Node) => boolean): Matcher =>
     (program, value, captures) =>
         Node.isNode(value) && holds(program, value) ? captures : undefined;
+
 const sequence =
     (matches: readonly Matcher[]): Matcher =>
     (program, values, captures) =>

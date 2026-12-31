@@ -12,17 +12,15 @@ import { ClaudeCodeManifest } from '#/manifest';
 const SESSIONS = '.in_use';
 const INSTALL_SCRIPT = `stage=$1; shift; installed=$(claude plugin install "$@" --json | tail -n 1) && target=$(claude plugin list --json | jq -er --argjson installed "$installed" --arg root "$PWD" '[.[] | select(.id == $installed.pluginId and .scope == $installed.scope and (.projectPath // $root) == $root)][0] | if .readFromFolder then error("Claude Code loads \\($installed.pluginId) in place from \\(.readFromFolder)") else .installPath // error("\\($installed.pluginId) states no installPath") end') && rsync -a --delete --exclude=/${SESSIONS} "$stage"/ "$target"/`;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const claude = (cwd: string, ...args: readonly string[]) => Effect.map(runProcess(['claude', 'plugin', ...args, '--json'], { cwd }), ({ stdout }) => stdout);
 
 const decodeInstall = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ pluginId: Schema.String, scope: Schema.String })));
 const decodeMarketplaces = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String }))));
 const decodePlugins = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, scope: Schema.String, projectPath: Schema.optionalKey(Schema.String), installPath: Schema.optionalKey(Schema.String), readFromFolder: Schema.optionalKey(Schema.String) }))));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const claude = (cwd: string, ...args: readonly string[]) => Effect.map(runProcess(['claude', 'plugin', ...args, '--json'], { cwd }), ({ stdout }) => stdout);
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const installExecutor = executor(
     Schema.Struct({ marketplace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative marketplace file listing the plugin' })) }).annotate({ description: 'Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build' }),

@@ -7,8 +7,6 @@ namespace Taraz;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Combination(BinaryOperatorKind Operator, double Constant, ImmutableArray<(IOperation Operand, bool Inverse)> Terms) {
-    internal bool CanReorder => Terms.All(static term => IsSideEffectFree(term.Operand));
-
     internal static Combination? Of(IOperation operation) {
         if (OperatorOf(operation) is not { } combining) return null;
 
@@ -29,6 +27,8 @@ internal sealed record Combination(BinaryOperatorKind Operator, double Constant,
         return new(combining, operation.Type?.SpecialType is SpecialType.System_Single ? (float)constant : constant,
             [.. termsByConstancy[false].Select(static term => (term.Operand, term.Inverse))]);
     }
+
+    internal bool CanReorder => Terms.All(static term => IsSideEffectFree(term.Operand));
 
     internal bool HasShapeOf(Combination pattern)
         => Operator == pattern.Operator && Terms.Length == pattern.Terms.Length

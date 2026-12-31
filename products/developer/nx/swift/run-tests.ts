@@ -7,9 +7,9 @@ import { runDeveloperTool } from '#/run-developer-tool';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RESULT_PATH = '-resultBundlePath';
-const PARALLEL = '-parallel-testing-enabled';
 const ONLY = '-only-testing';
+const PARALLEL = '-parallel-testing-enabled';
+const RESULT_PATH = '-resultBundlePath';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,11 +17,9 @@ const Summary = Schema.fromJsonString(Schema.Struct({ testFailures: NxWorkspace.
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const collect = <R>(...steps: readonly Effect.Effect<unknown, Error | readonly Error[], R>[]) => Effect.validate(steps, Function.identity, { discard: true }).pipe(Effect.mapError((errors) => errors.flat()));
 const uses = (word: string, flag: string) => word === flag || word.startsWith(`${flag}:`);
 const omit = (words: readonly string[], flags: readonly string[]) => words.filter((word, index) => !flags.some((flag) => uses(word, flag) || words[index - 1] === flag));
-const collect = <R>(...steps: readonly Effect.Effect<unknown, Error | readonly Error[], R>[]) => Effect.validate(steps, Function.identity, { discard: true }).pipe(Effect.mapError((errors) => errors.flat()));
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const runTests = Effect.fnUntraced(function* (
     [program, ...configured]: Array.NonEmptyReadonlyArray<string>,

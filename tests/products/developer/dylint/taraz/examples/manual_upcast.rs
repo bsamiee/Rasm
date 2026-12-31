@@ -10,6 +10,7 @@ use core::hint::black_box;
 
 trait Boxed: Display {
     fn into_display(self: Box<Self>) -> Box<dyn Display>;
+
     //~v manual_upcast
     fn into_static(self: Box<Self>) -> Box<dyn Display>
     where Self: 'static;
@@ -35,6 +36,7 @@ trait Labeled: Display {
 
 trait Named: Display {
     fn name(&self) -> String;
+
     fn as_named_display(&mut self) -> &mut dyn Display; //~ manual_upcast
 }
 
@@ -79,7 +81,9 @@ trait Tagged<T> {}
 
 trait TypedView<'a>: Tagged<&'a u8> {
     fn narrow(&self) -> &dyn Tagged<&'a u8>; //~ manual_upcast
+
     fn wide(&self) -> &dyn Tagged<u16>;
+
     fn static_tag(&self) -> &dyn Tagged<&'static u8>;
 }
 
@@ -105,6 +109,7 @@ trait Projected<T: Witness<Value = Self>>: Display {
 
 trait Threaded: Display + Send + Any {
     fn display(&self) -> &(dyn Display + Send); //~ manual_upcast
+
     fn reflected(&self) -> &dyn Any; //~ manual_upcast
 }
 
@@ -285,15 +290,15 @@ impl Threaded for Square {
     fn reflected(&self) -> &dyn Any { self }
 }
 
-impl Witness for () {
-    type Value = Square;
-}
-
 impl Projected<()> for Square {
     fn projected(&self) -> &dyn Display { self }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Witness for () {
+    type Value = Square;
+}
 
 fn shown(value: Box<dyn Boxed + '_>) -> Box<dyn Display> { value.into_display() }
 

@@ -64,14 +64,14 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
             : _edges[body].Concat(body is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var type } ? _edges[Node(type)] : [])
                 .Where(edge => CanFollow(edge, stops) && skips?.Invoke(edge) is not true);
 
-    private static bool CanFollow(Edge edge, Func<ISymbol, bool> stops)
-        => edge.Taker is not IEventSymbol && !stops(edge.Member) && (edge.Taker is null || !stops(edge.Taker));
-
     internal IEnumerable<ISymbol> HandlersOf(Func<ISymbol, bool> isTaker)
         => _edges.SelectMany(static rows => rows).Where(edge => edge.Taker is { } taker && isTaker(taker)).SelectMany(static edge => edge.Bodies).Distinct(SymbolEqualityComparer.Default);
 
     internal IEnumerable<(INamedTypeSymbol Type, IMethodSymbol Method)> Implementations(ImmutableArray<ISymbol> members)
         => host.Table(static start => new MemberDispatch(start.Compilation)).Implementations(members);
+
+    private static bool CanFollow(Edge edge, Func<ISymbol, bool> stops)
+        => edge.Taker is not IEventSymbol && !stops(edge.Member) && (edge.Taker is null || !stops(edge.Taker));
 
     // --- [NODES]
 
@@ -93,8 +93,6 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
         });
 
     internal static IOperation? EnclosingFunction(IOperation operation) => FirstAncestor<IOperation>(operation, static ancestor => !InSameFunction(ancestor));
-
-    private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => !method.IsAbstract && IsInSource(method) ? [Node(method)] : [];
 
     // --- [EDGES]
 
@@ -126,17 +124,6 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
 
     internal static IEnumerable<IMethodSymbol> Targets(CompilationStart host, IOperation value, OperationAnalysisContext analysis)
         => DelegateTargets(host, value, analysis).Select(static target => target.Method).Distinct<IMethodSymbol>(SymbolEqualityComparer.Default);
-
-    private static IEnumerable<(IMethodSymbol Method, ImmutableArray<ISymbol> Bodies, bool CallsBase)> DelegateTargets(
-        CompilationStart host, IOperation value, OperationAnalysisContext analysis) {
-        IOperation direct = SkipConversions(value);
-        return from origin in DelegateMethod(direct) is not null ? [direct] : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value)
-               let target = origin is IDelegateCreationOperation creation ? creation.Target : origin
-               let method = DelegateMethod(target)
-               where method is not null
-               select (method, target is IMethodReferenceOperation { IsVirtual: true } reference ? ReceiverBodies(method, reference.Instance) : Bodies(method),
-                   target is IMethodReferenceOperation { Instance.Syntax: BaseExpressionSyntax });
-    }
 
     internal static ImmutableArray<IArgumentOperation> Arguments(IOperation? operation)
         => operation switch {
@@ -177,6 +164,17 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
             _ => null,
         };
 
+    private static IEnumerable<(IMethodSymbol Method, ImmutableArray<ISymbol> Bodies, bool CallsBase)> DelegateTargets(
+        CompilationStart host, IOperation value, OperationAnalysisContext analysis) {
+        IOperation direct = SkipConversions(value);
+        return from origin in DelegateMethod(direct) is not null ? [direct] : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value)
+               let target = origin is IDelegateCreationOperation creation ? creation.Target : origin
+               let method = DelegateMethod(target)
+               where method is not null
+               select (method, target is IMethodReferenceOperation { IsVirtual: true } reference ? ReceiverBodies(method, reference.Instance) : Bodies(method),
+                   target is IMethodReferenceOperation { Instance.Syntax: BaseExpressionSyntax });
+    }
+
     private static IEnumerable<(ISymbol Member, ImmutableArray<ISymbol> Bodies)> Calls(IOperation operation)
         => operation switch {
             IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } => [],
@@ -202,6 +200,8 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
                 ? SkipConversions(source) : SkipConversions(receiver)) is { Type: INamedTypeSymbol type } operand
                 && (type.IsSealed || operand is IObjectCreationOperation)
                 && MemberDispatch.Implementation(type, method) is { } implementation ? Bodies(implementation) : [];
+
+    private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => !method.IsAbstract && IsInSource(method) ? [Node(method)] : [];
 
     private static ImmutableArray<IMethodSymbol> Accessors(IOperation reference, IPropertySymbol property)
         => [.. IsWriteOnly(reference) || property.GetMethod is not { } read ? [] : new[] { read },

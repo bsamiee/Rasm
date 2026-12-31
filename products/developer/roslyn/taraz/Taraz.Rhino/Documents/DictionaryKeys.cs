@@ -12,14 +12,12 @@ file sealed record KeyContract(IMethodSymbol Attempt, ImmutableHashSet<ISymbol> 
 
 file sealed class KeySymbols(CompilationStart host) {
     internal ImmutableArray<ISymbol> Projections { get; } = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}");
+    internal ImmutableArray<ISymbol> SpanTypes { get; } = host.Members("T:System.ReadOnlySpan`1", "T:System.Span`1");
+    internal ImmutableArray<ISymbol> MemberNames { get; } = host.Members($"P:{typeof(MemberInfo).FullName}.{nameof(MemberInfo.Name)}");
 
     internal ImmutableArray<ISymbol> Containments { get; } = host.Members(
         $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Contains)}", $"M:{typeof(ICollection<>).FullName}.{nameof(ICollection<>.Contains)}(`0)",
         "O:System.MemoryExtensions.Contains");
-
-    internal ImmutableArray<ISymbol> SpanTypes { get; } = host.Members("T:System.ReadOnlySpan`1", "T:System.Span`1");
-
-    internal ImmutableArray<ISymbol> MemberNames { get; } = host.Members($"P:{typeof(MemberInfo).FullName}.{nameof(MemberInfo.Name)}");
 
     internal ImmutableDictionary<ISymbol, KeyContract> Contracts { get; }
         = host.Members("T:Rhino.PersistentSettings", "T:Rhino.Collections.ArchivableDictionary").OfType<INamedTypeSymbol>()
@@ -72,12 +70,6 @@ file sealed class KeyRead(
 
     private bool IsSameOwner(IOperation other) => flow.SameOrigin(owner, other, static _ => true);
 
-    private bool MatchesEnumKey(ImmutableArray<IOperation> origins, ITypeSymbol type)
-        => origins is [var origin]
-        && ((origin is IPropertyReferenceOperation { Instance: { } operand, Property: var property } && IsOneOf(property, sdk.MemberNames)
-                && flow.ReachingDefinitions(operand) is [ITypeOfOperation { TypeOperand: var named }] && SymbolEqualityComparer.Default.Equals(named, type))
-            || (type.TypeKind is TypeKind.Enum && origin.ConstantValue.Value is string constant && string.Equals(constant, type.MetadataName, StringComparison.Ordinal)));
-
     private bool IsSameKey(IOperation other)
         => (enumType, _keys) switch {
             ( { } type, _) => MatchesEnumKey(flow.ReachingDefinitions(other), type),
@@ -86,10 +78,18 @@ file sealed class KeyRead(
             _ => flow.SameOrigin(key, other, static _ => true),
         };
 
+    private bool MatchesEnumKey(ImmutableArray<IOperation> origins, ITypeSymbol type)
+        => origins is [var origin]
+        && ((origin is IPropertyReferenceOperation { Instance: { } operand, Property: var property } && IsOneOf(property, sdk.MemberNames)
+                && flow.ReachingDefinitions(operand) is [ITypeOfOperation { TypeOperand: var named }] && SymbolEqualityComparer.Default.Equals(named, type))
+            || (type.TypeKind is TypeKind.Enum && origin.ConstantValue.Value is string constant && string.Equals(constant, type.MetadataName, StringComparison.Ordinal)));
+
     private bool IsKeyList(IOperation source)
         => flow.ReachingDefinitions(source, step => step is IConversionOperation { IsImplicit: true, Operand: var operand, Type: var type } && IsOneOf(type, sdk.SpanTypes) ? operand : null)
             is [IPropertyReferenceOperation { Instance: { } listed, Property: var keys }]
         && IsSame(keys, contract.Keys) && IsSameOwner(listed);
+
+    // --- [PRESENCE]
 
     private bool IsListed()
         => ((key is not null && Variable(SkipConversions(key)) is ILocalSymbol { IsForEach: true, RefKind: RefKind.None } iterator ? iterator
@@ -101,8 +101,6 @@ file sealed class KeyRead(
                 Symbol: var selector, Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation projection } },
             }
             && IsSame(function, selector) && IsOneOf(projection.TargetMethod, sdk.Projections) && Receiver(projection) is { } source && IsKeyList(source));
-
-    // --- [PRESENCE_TESTS]
 
     private bool IsTest(IOperation operation)
         => SkipConversions(operation) is IInvocationOperation { TargetMethod: var method, Arguments: var arguments } test && (IsOneOf(method, sdk.Containments)

@@ -2,10 +2,13 @@ import type { CDPSession } from '@vitest/browser-playwright';
 import { Array, type Duration, Effect } from 'effect';
 import { cdp, type Locator } from 'vitest/browser';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MODIFIERS = ['Alt', 'Control', 'Meta', 'Shift'] as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Point = Pick<DOMPointReadOnly, 'x' | 'y'>;
-const MODIFIERS = ['Alt', 'Control', 'Meta', 'Shift'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

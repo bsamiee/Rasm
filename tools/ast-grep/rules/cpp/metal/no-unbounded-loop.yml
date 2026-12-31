@@ -12,6 +12,14 @@ utils:
             stopBy: end
             kind: translation_unit
             has: { stopBy: end, kind: enumerator, has: { field: name, pattern: $BOUND } }
+    counted:
+        kind: for_statement
+        has: { field: condition, any: [{ matches: below }, { has: { stopBy: end, matches: below } }] }
+        inside:
+            stopBy: { kind: 'function_definition, lambda_expression' }
+            kind: function_definition
+            has: { field: body, has: { kind: declaration, has: { matches: capped } } }
+            inside: { kind: template_declaration, has: { field: parameters, has: { kind: parameter_declaration, has: { field: declarator, pattern: $MOST } } } }
     fixed:
         kind: binary_expression
         all:
@@ -26,14 +34,6 @@ utils:
                             - has: { field: left, matches: enumerated }
                             - has: { field: operator, regex: '^([+*/-]|>>)$' }
                             - has: { field: right, kind: number_literal, regex: '^[1-9][0-9]*U?$' }
-    counted:
-        kind: for_statement
-        has: { field: condition, any: [{ matches: below }, { has: { stopBy: end, matches: below } }] }
-        inside:
-            stopBy: { kind: 'function_definition, lambda_expression' }
-            kind: function_definition
-            has: { field: body, has: { kind: declaration, has: { matches: capped } } }
-            inside: { kind: template_declaration, has: { field: parameters, has: { kind: parameter_declaration, has: { field: declarator, pattern: $MOST } } } }
 rule:
     kind: 'while_statement, for_statement, do_statement'
     any: [{ matches: cpp-worklist, not: { matches: cpp-host-header } }, { matches: cpp-c-function, inside: { stopBy: end, kind: translation_unit, has: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' } } } }]

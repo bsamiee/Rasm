@@ -32,8 +32,8 @@ use crate::{Context, account, system, telemetry};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LOCAL_ENV: &str = "NAVGAN";
 pub(super) const READ_ENV: &str = "NAVGAN_ROUTE";
+const LOCAL_ENV: &str = "NAVGAN";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -143,6 +143,15 @@ pub(super) fn explicit(ctx: &Context, args: RunArgs) -> Result<u8, AppError> {
     }
 }
 
+pub(super) fn opens_with<'word>(words: impl Iterator<Item = &'word OsStr>, row: &str) -> bool {
+    let mut words = words.scan(false, |value, word| {
+        let bytes = word.as_encoded_bytes();
+        let option = bytes.starts_with(b"-");
+        Some((word, mem::replace(value, option && !bytes.contains(&b'=')) || option))
+    });
+    row.split_whitespace().all(|stated| words.find(|&(word, skipped)| word == stated || !skipped).is_some_and(|(word, _)| word == stated))
+}
+
 fn invoke(ctx: &Context, invocation: &Invocation, scratch: Option<PathBuf>, linked: Option<&Linked<'_>>, open: impl FnOnce() -> Result<(Workspace, Definition), AppError>) -> Result<u8, AppError> {
     let input = stdio::is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?;
     let prepared = open();
@@ -176,15 +185,6 @@ fn configured(cwd: &Path) -> Result<Option<(Paths, Workspace, Definition)>, AppE
 fn not_started(program: PathBuf, source: io::Error) -> u8 {
     Output::Text.error(&CommandError::NotStarted { program, source }.into());
     126
-}
-
-pub(super) fn opens_with<'word>(words: impl Iterator<Item = &'word OsStr>, row: &str) -> bool {
-    let mut words = words.scan(false, |value, word| {
-        let bytes = word.as_encoded_bytes();
-        let option = bytes.starts_with(b"-");
-        Some((word, mem::replace(value, option && !bytes.contains(&b'=')) || option))
-    });
-    row.split_whitespace().all(|stated| words.find(|&(word, skipped)| word == stated || !skipped).is_some_and(|(word, _)| word == stated))
 }
 
 fn outside(args: &[String], root: &Path, cwd: &Path) -> Vec<PathBuf> {

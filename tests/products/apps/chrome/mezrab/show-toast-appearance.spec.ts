@@ -7,11 +7,9 @@ import { ToastPage } from '#/toast-page';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseColor = (css: string) => Result.getOrThrow(Color.parse(css));
-
-const readColors = (element: Element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color] as const;
-
 const deviceSize = (element: Element) => [element.getBoundingClientRect().width, element.getBoundingClientRect().height].map((length) => Math.round(length * devicePixelRatio));
+const parseColor = (css: string) => Result.getOrThrow(Color.parse(css));
+const readColors = (element: Element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color] as const;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

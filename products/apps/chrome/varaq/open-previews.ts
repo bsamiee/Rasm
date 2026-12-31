@@ -7,20 +7,6 @@ import { delMany, getMany, keys, set } from 'idb-keyval';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const store = Effect.fnUntraced(function* (url: string, image: Blob) {
-    const { encode } = yield* DecodedImage.decode(image, url);
-    const { blob } = yield* encode({ width: 448, mime: 'image/webp', quality: 0.8, colorSpace: 'srgb', crop: { aspect: 16 / 10, focalPoint: Rendition.FocalPoint.make({ x: 0.5, y: 0 }) } });
-    yield* ExtensionError.call('preview write', () => set(url, blob));
-}, Effect.scoped);
-
-const photograph = Effect.fnUntraced(function* (tabId: number, windowId: number) {
-    const image = yield* Effect.uninterruptible(ExtensionError.call('tab capture', () => browser.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 80 }), { _tag: 'Unreadable' }));
-    const [tab, { state }] = yield* ExtensionError.call('captured tab', () => Promise.all([browser.tabs.get(tabId), browser.windows.get(windowId)]));
-    yield* tab.active && tab.windowId === windowId && tab.status === 'complete' && state !== 'minimized' && tab.url !== undefined ? store(tab.url, new Blob([Uint8Array.fromBase64(image.slice(image.indexOf(',') + 1))], { type: 'image/jpeg' })) : Effect.void;
-});
-
-const prune = ExtensionError.call('preview prune', () => Promise.all([keys<string>(), browser.tabs.query({})]).then(([storedUrls, tabs]) => delMany([...new Set(storedUrls).difference(new Set(tabs.map(({ url }) => url)))]))).pipe(Effect.delay('1 second'));
-
 const openPreviews = Effect.fnUntraced(function* (isCovered: (tabId: number) => Effect.Effect<boolean>) {
     const scope = yield* Effect.scope;
     const captures = yield* FiberMap.make<number>();
@@ -50,6 +36,20 @@ const openPreviews = Effect.fnUntraced(function* (isCovered: (tabId: number) => 
         read: (urls: readonly string[]) => ExtensionError.call('previews', () => getMany<Blob | undefined>([...urls])).pipe(Effect.map((previews) => Record.fromEntries(Array.zipWith(urls, previews, (url, preview) => [url, preview ?? null] as const)))),
     } as const;
 });
+
+const photograph = Effect.fnUntraced(function* (tabId: number, windowId: number) {
+    const image = yield* Effect.uninterruptible(ExtensionError.call('tab capture', () => browser.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 80 }), { _tag: 'Unreadable' }));
+    const [tab, { state }] = yield* ExtensionError.call('captured tab', () => Promise.all([browser.tabs.get(tabId), browser.windows.get(windowId)]));
+    yield* tab.active && tab.windowId === windowId && tab.status === 'complete' && state !== 'minimized' && tab.url !== undefined ? store(tab.url, new Blob([Uint8Array.fromBase64(image.slice(image.indexOf(',') + 1))], { type: 'image/jpeg' })) : Effect.void;
+});
+
+const store = Effect.fnUntraced(function* (url: string, image: Blob) {
+    const { encode } = yield* DecodedImage.decode(image, url);
+    const { blob } = yield* encode({ width: 448, mime: 'image/webp', quality: 0.8, colorSpace: 'srgb', crop: { aspect: 16 / 10, focalPoint: Rendition.FocalPoint.make({ x: 0.5, y: 0 }) } });
+    yield* ExtensionError.call('preview write', () => set(url, blob));
+}, Effect.scoped);
+
+const prune = ExtensionError.call('preview prune', () => Promise.all([keys<string>(), browser.tabs.query({})]).then(([storedUrls, tabs]) => delMany([...new Set(storedUrls).difference(new Set(tabs.map(({ url }) => url)))]))).pipe(Effect.delay('1 second'));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

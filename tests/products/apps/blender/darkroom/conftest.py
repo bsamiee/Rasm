@@ -33,6 +33,43 @@ def place_effect(extension: Extension, addon: Addon) -> EffectPlacement:
 
 
 @pytest.fixture
+def motion_scene(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]]:
+    """Animates an orthographic emission target with camera cuts and enables temporal delivery."""
+    settings = settled(extension.module("rasm.render.queues.temporal").temporal_denoise.settings.read(addon, camera_scene))
+    settings.enabled, settings.value, settings.max_weight, settings.tolerance = (True, 1.0, 0.25, 0.125)
+    samples = dict(enumerate(((30, 30, 0.25), (29, 31, 0.30), (32, 30, 0.50), (34, 34, 0.65), (31, 34, 0.35), (31, 31, 0.44), (34, 29, 0.20), (32, 32, 0.30), (30, 33, 0.60), (33, 32, 0.75)), start=1))
+    camera = camera_scene.camera
+    assert camera is not None
+    optics = camera.data
+    assert isinstance(optics, bpy.types.Camera)
+    camera.location.z = 16.0
+    optics.type = "ORTHO"
+    optics.ortho_scale = 64.0
+    offset = (optics.ortho_scale - 1.0) / 2.0
+
+    def mark(frame: int, shot: bpy.types.Object) -> None:
+        camera_scene.timeline_markers.new(f"Shot {frame}", frame=frame).camera = shot
+
+    for frame in (2, 4):
+        mark(frame, camera)
+    for frame in (8, 9):
+        shot = camera.copy()
+        assert shot is not None
+        camera_scene.collection.objects.link(shot)
+        mark(frame, shot)
+
+    quad, color = emission_plane(camera_scene, size=5.0, name="Temporal test emission")
+
+    for frame, (x, y, value) in samples.items():
+        quad.location = (x - offset, y - offset, 0.0)
+        quad.keyframe_insert(data_path="location", frame=frame)
+        color.default_value = (value, value, value, 1.0)
+        color.keyframe_insert(data_path="default_value", frame=frame)
+
+    return quad, samples
+
+
+@pytest.fixture
 def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterator[Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
     row = extension.module("queue").batch
@@ -70,40 +107,3 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             return settled(run.file.jobs.read()), run, state.host
 
         yield prepared
-
-
-@pytest.fixture
-def motion_scene(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]]:
-    """Animates an orthographic emission target with camera cuts and enables temporal delivery."""
-    settings = settled(extension.module("rasm.render.queues.temporal").temporal_denoise.settings.read(addon, camera_scene))
-    settings.enabled, settings.value, settings.max_weight, settings.tolerance = (True, 1.0, 0.25, 0.125)
-    samples = dict(enumerate(((30, 30, 0.25), (29, 31, 0.30), (32, 30, 0.50), (34, 34, 0.65), (31, 34, 0.35), (31, 31, 0.44), (34, 29, 0.20), (32, 32, 0.30), (30, 33, 0.60), (33, 32, 0.75)), start=1))
-    camera = camera_scene.camera
-    assert camera is not None
-    optics = camera.data
-    assert isinstance(optics, bpy.types.Camera)
-    camera.location.z = 16.0
-    optics.type = "ORTHO"
-    optics.ortho_scale = 64.0
-    offset = (optics.ortho_scale - 1.0) / 2.0
-
-    def mark(frame: int, shot: bpy.types.Object) -> None:
-        camera_scene.timeline_markers.new(f"Shot {frame}", frame=frame).camera = shot
-
-    for frame in (2, 4):
-        mark(frame, camera)
-    for frame in (8, 9):
-        shot = camera.copy()
-        assert shot is not None
-        camera_scene.collection.objects.link(shot)
-        mark(frame, shot)
-
-    quad, color = emission_plane(camera_scene, size=5.0, name="Temporal test emission")
-
-    for frame, (x, y, value) in samples.items():
-        quad.location = (x - offset, y - offset, 0.0)
-        quad.keyframe_insert(data_path="location", frame=frame)
-        color.default_value = (value, value, value, 1.0)
-        color.keyframe_insert(data_path="default_value", frame=frame)
-
-    return quad, samples

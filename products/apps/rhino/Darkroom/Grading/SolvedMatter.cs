@@ -43,27 +43,49 @@ internal static class SolvedMatter {
     private const float CloudWarmth = 10f;
     private const float CloudWater = 0.001f;
     private const int CloudSpacings = 3;
-    private static readonly FluidScene s_fluid = new();
 
+    private static readonly FluidScene s_fluid = new();
     private static readonly Atom<HashMap<Effect, Fin<double>>> s_states = Atom(HashMap<Effect, Fin<double>>());
     private static readonly Atom<Seq<Refusal>> s_refused = Atom(Seq<Refusal>());
     private static readonly Atom<long> s_returns = Atom(0L);
     private static readonly Ref<bool> s_trying = Ref(value: false);
+
     private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
         .Map(static renderer => new SceneCache(renderer, capacity: 6, history: (ulong)renderer.Textures.Budget / 32)).RunSafe());
 
-    // --- [SUPPLY]
-
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_states).Signal() + HostEvent.Of(s_refused).Signal();
-
     internal static HostEvent<long> Returned { get; } = HostEvent.Of(s_returns);
 
     internal static long Returns => s_returns.Value;
+
+    // --- [SUPPLY]
 
     internal static IO<Unit> Follow
         => DocumentEvents.Closing.WithHeadless().Within(static _ => IO.lift(static () =>
                 s_scenes.IsValueCreated ? s_scenes.Value.Iter(static scenes => scenes.Clear()) : unit))
             >> (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal() + (RenderEvents.Finished.Signal() | HostEvent.Empty<Unit>())).Within(static _ => Retried, Delivery.Started);
+
+    internal static IO<EffectContext> Supplied(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: context.Live || context.Rendering);
+
+    internal static IO<EffectContext> Shown(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: true);
+
+    internal static Option<(string Text, bool Refused)> Note(Effect effect, QuantityFormat format) {
+        return s_states.Value.Find(effect).Map(state => state.Match(
+                Succ: share => (Wording.Write(format.Culture, "Solved.Under", ("percent", (int)double.Round(100d * share, MidpointRounding.ToEven))), false),
+                Fail: LeftOut))
+            || s_refused.Value.Find(held => held.Lacks(effect)).Map(held => LeftOut(held.Reason))
+            || Conversions.Present(effect is Effect<Sea> { State.Waves.IsNone: true }, (Wording.Write(format.Culture, "Solved.Level"), false));
+
+        (string, bool) LeftOut(Error error) => (Wording.Write(format.Culture, "Solved.LeftOut", ("reason", Reason(error, format))), true);
+    }
+
+    internal static bool SolvesAnew(Effect first, Effect second)
+        => (first, second) switch {
+            (Effect<VolumeScene> { State: var before }, Effect<VolumeScene> { State: var after }) => Flows(before).Map(static row => row.Flow) != Flows(after).Map(static row => row.Flow),
+            (Effect<Sky> { State: var before }, Effect<Sky> { State: var after }) => Decks(before).Map(static row => row.Flow) != Decks(after).Map(static row => row.Flow),
+            (Effect<Sea> { State: { Waves.IsSome: true } before }, Effect<Sea> { State: var after }) => (before.Wind, before.Fetch, before.Look.Depth, before.Clock) != (after.Wind, after.Fetch, after.Look.Depth, after.Clock),
+            _ => false,
+        };
 
     private static IO<Unit> Retried
         => (from busy in use(s_trying.Exchange(static _ => true), static busy => unless(busy, s_trying.Exchange(static _ => false).Map(unit)).As())
@@ -74,10 +96,6 @@ internal static class SolvedMatter {
             | @catch(static error => error.HasReason(MetalReason.OutOfMemory), static _ => unitIO);
 
     private static IO<Unit> Returning => s_refused.SwapIO(static _ => Seq<Refusal>()).Map(unit) >> s_returns.SwapIO(static returns => returns + 1).Map(unit);
-
-    internal static IO<EffectContext> Supplied(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: context.Live || context.Rendering);
-
-    internal static IO<EffectContext> Shown(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: true);
 
     private static IO<EffectContext> Supplied(EffectChain chain, EffectContext context, bool shown) {
         Seq<(Effect Effect, IO<Func<EffectContext, EffectSupply>> Solve)> solves = chain.Effects.Filter(static effect => effect.Runs)
@@ -170,26 +188,8 @@ internal static class SolvedMatter {
     private static Unit Said(Effect effect, Option<Fin<double>> state)
         => ignore(s_states.Swap(held => state.Match(Some: next => held.AddOrUpdate(effect, next), None: () => held.Remove(effect))));
 
-    internal static Option<(string Text, bool Refused)> Note(Effect effect, QuantityFormat format) {
-        return s_states.Value.Find(effect).Map(state => state.Match(
-                Succ: share => (Wording.Write(format.Culture, "Solved.Under", ("percent", (int)double.Round(100d * share, MidpointRounding.ToEven))), false),
-                Fail: LeftOut))
-            || s_refused.Value.Find(held => held.Lacks(effect)).Map(held => LeftOut(held.Reason))
-            || Conversions.Present(effect is Effect<Sea> { State.Waves.IsNone: true }, (Wording.Write(format.Culture, "Solved.Level"), false));
-
-        (string, bool) LeftOut(Error error) => (Wording.Write(format.Culture, "Solved.LeftOut", ("reason", Reason(error, format))), true);
-    }
-
     private static string Reason(Error error, QuantityFormat format)
         => error.HasReason(MetalReason.OutOfMemory) ? Wording.Write(format.Culture, "Solved.NoRoom") : Wording.Refusal(error, format, format.Culture);
-
-    internal static bool SolvesAnew(Effect first, Effect second)
-        => (first, second) switch {
-            (Effect<VolumeScene> { State: var before }, Effect<VolumeScene> { State: var after }) => Flows(before).Map(static row => row.Flow) != Flows(after).Map(static row => row.Flow),
-            (Effect<Sky> { State: var before }, Effect<Sky> { State: var after }) => Decks(before).Map(static row => row.Flow) != Decks(after).Map(static row => row.Flow),
-            (Effect<Sea> { State: { Waves.IsSome: true } before }, Effect<Sea> { State: var after }) => (before.Wind, before.Fetch, before.Look.Depth, before.Clock) != (after.Wind, after.Fetch, after.Look.Depth, after.Clock),
-            _ => false,
-        };
 
     // --- [SCENES]
 
@@ -209,9 +209,7 @@ internal static class SolvedMatter {
     }
 
     private static Vector3 Size(Volume volume) => new((float)volume.SizeX.Meters, (float)volume.SizeY.Meters, (float)volume.SizeZ.Meters);
-
     private static float Longest(Vector3 size) => float.Max(size.X, float.Max(size.Y, size.Z));
-
     private static float SourceRadius(Vector3 size) => 0.12f * float.Min(size.X, size.Z);
 
     private static NodaTime.Duration Risen(Vector3 size, float radius, float warmth)
@@ -286,7 +284,7 @@ internal static class SolvedMatter {
         return new(OceanSea.Breeze with { Wind = sea.Wind, Fetch = sea.Fetch, Depth = sea.Look.Depth }, foam with { Center = ring * Vector2.Round(new Vector2(eye.X, -eye.Y) / ring) }, Interval(sea.Clock));
     }
 
-    // --- [SWITCH]
+    // --- [EDITS]
 
     internal static Option<Property<Effect, bool>> Switch(Effect effect, Option<Workspace> room) {
         return effect switch {

@@ -10,7 +10,6 @@ namespace Taraz;
 
 internal sealed class MemberDispatch(Compilation compilation) {
     private readonly ConcurrentDictionary<ISymbol, ImmutableArray<ISymbol>> _contracts = new(SymbolEqualityComparer.Default);
-
     private readonly ConcurrentDictionary<ISymbol, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)>> _implementations = new(DeclarationComparer.s_shared);
 
     private readonly Lazy<ILookup<ISymbol, (INamedTypeSymbol Type, INamedTypeSymbol Contract)>> _receivers = new(() => (
@@ -21,16 +20,6 @@ internal sealed class MemberDispatch(Compilation compilation) {
 
     internal IEnumerable<(INamedTypeSymbol Type, IMethodSymbol Method)> Implementations(ImmutableArray<ISymbol> members)
         => members.Distinct(DeclarationComparer.s_shared).SelectMany(member => _implementations.GetOrAdd(member, ImplementationsOf));
-
-    private ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> ImplementationsOf(ISymbol member)
-        => member is not IMethodSymbol { ContainingType: { } owner } declaration ? [] : [
-            .. from receiver in _receivers.Value[owner]
-               from contract in receiver.Contract.GetMembers(declaration.Name).OfType<IMethodSymbol>()
-               where IsSame(contract, declaration)
-               let method = Implementation(receiver.Type, contract)
-               where method is { IsAbstract: false }
-               select (receiver.Type, method),
-        ];
 
     internal static IMethodSymbol? Implementation(INamedTypeSymbol receiver, IMethodSymbol method)
         => method.ContainingType.TypeKind is TypeKind.Interface
@@ -61,6 +50,16 @@ internal sealed class MemberDispatch(Compilation compilation) {
                 ? Find(target).SelectMany(find => find(operation, context))
                 : []);
     }
+
+    private ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> ImplementationsOf(ISymbol member)
+        => member is not IMethodSymbol { ContainingType: { } owner } declaration ? [] : [
+            .. from receiver in _receivers.Value[owner]
+               from contract in receiver.Contract.GetMembers(declaration.Name).OfType<IMethodSymbol>()
+               where IsSame(contract, declaration)
+               let method = Implementation(receiver.Type, contract)
+               where method is { IsAbstract: false }
+               select (receiver.Type, method),
+        ];
 
     private static IEnumerable<OperationKind> ReferenceKinds(ISymbol member)
         => member switch {

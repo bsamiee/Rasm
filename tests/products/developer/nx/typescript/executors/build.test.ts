@@ -20,12 +20,13 @@ const RUNTIMES = {
     'libs/lib/package.json': '{ "name": "lib", "version": "1.0.0", "type": "module" }',
 };
 
-const runtimes = (workspace: Workspace) => workspace.install(Workspace.typescript).write(RUNTIMES);
 const codes = ({ terminalOutput }: { readonly terminalOutput: string }) =>
     Iterator.from(String.linesIterator(terminalOutput))
         .flatMap((line) => Array.fromNullishOr(/^(?<file>[^\s\(]+)\([\d,]+\): error (?<code>TS\d+)/v.exec(line)?.groups))
         .map(({ file, code }) => [file, code])
         .toArray();
+
+const runtimes = (workspace: Workspace) => workspace.install(Workspace.typescript).write(RUNTIMES);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

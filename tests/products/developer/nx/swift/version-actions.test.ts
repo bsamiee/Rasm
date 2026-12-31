@@ -8,6 +8,7 @@ import { vi } from 'vitest';
 
 const FEED = 'https://updates.example.com/Viewer/appcast.xml';
 const PROJECT_MANIFEST = 'Viewer.xcodeproj/project.xcproj';
+
 const MANIFESTS = {
     'Info.plist': {
         field: '<string>1.0.0</string>',

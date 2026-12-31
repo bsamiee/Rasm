@@ -61,6 +61,7 @@ private struct Tools {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ProviderClientTests {
+    private enum Exit: CaseIterable, Codable { case signedIn, refused, canceled, undeletable }
 
     // --- [TOOLS]
 
@@ -86,8 +87,6 @@ private struct Tools {
         let written = try await Task.withDeadline(in: .seconds(10)) { try await descriptor.chunks().reduce(into: Data()) { bytes, chunk in bytes.append(chunk) } }
         expectNoDifference(written, Data("W".utf8))
     }
-
-    private enum Exit: CaseIterable, Codable { case signedIn, refused, canceled, undeletable }
 
     @Test(arguments: Exit.allCases) private func colabSignInKeepsItsLoginAloneInAPrivateFolder(exit: Exit) async throws {
         let (tools, id) = (try Tools(), UUID())

@@ -39,10 +39,6 @@ internal static class ControlEditor {
                                                    .Under(StudioState.Designed).Content(snapshot, words)).IfNone([]),
     };
 
-    private static Unicolour Marked(double alpha) => new(ColourSpace.Oklch, 0.72d, 0.19d, 200d, alpha);
-
-    // --- [WALL]
-
     internal static Widget Model(WidgetState<StudioState> state) {
         (StudioState studio, Option<Key> hovered) = (state.Value, state.Hovered.Filter(_ => !state.Held));
         (Seq<SelectedSurface> formed, Seq<SelectedSurface> shared) = studio.Selected.Partition(static row => row.IsFormed);
@@ -95,4 +91,6 @@ internal static class ControlEditor {
                from shown in new ViewConduit(doc) { Graphics = Atom(Seq<Graphic>(new Graphic.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, [drawn]))) }.Enable()
                select unit).As()
            select Widget.Empty;
+
+    private static Unicolour Marked(double alpha) => new(ColourSpace.Oklch, 0.72d, 0.19d, 200d, alpha);
 }

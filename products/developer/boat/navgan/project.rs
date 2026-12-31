@@ -53,13 +53,10 @@ impl Workspace {
     }
 
     pub(crate) fn key(&self) -> String { self.worktree.root.display().to_string() }
-
     pub(crate) fn head(&self) -> Result<ObjectId, GitError> { self.commit.map_or_else(|| self.worktree.head().map(|(head, _)| head), Ok) }
-
     pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>, GitError> { Snapshot::capture(&self.worktree, SERVICE, self.commit) }
 
     pub(crate) fn load_with(&self, profile: Profile<'_>) -> Result<Definition, AppError> { self.resolve(profile, self.configuration()?.unwrap_or_default()) }
-
     pub(crate) fn configured(&self, profile: Profile<'_>) -> Result<Option<Definition>, AppError> { self.configuration()?.map(|config| self.resolve(profile, config)).transpose() }
 
     fn configuration(&self) -> Result<Option<Config>, AppError> {

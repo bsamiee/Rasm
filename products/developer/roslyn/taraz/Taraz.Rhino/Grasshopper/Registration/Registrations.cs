@@ -18,16 +18,20 @@ internal closed record RegistrationFact {
 
 internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sdk) : ScopeAnalyzer<RegistrationFact, CompilationAnalysisContext> {
     private readonly INamedTypeSymbol? _repository = host.Type("T:Grasshopper2.Types.Conversion.ConversionRepository");
-
     private readonly INamedTypeSymbol? _methodInfo = host.Type(typeof(System.Reflection.MethodInfo));
-
     private readonly ImmutableArray<ISymbol> _lookups = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetMethod)}");
-
     private readonly ImmutableArray<ISymbol> _delegateMethods = host.Members($"P:{typeof(Delegate).FullName}.{nameof(Delegate.Method)}");
 
     internal override ImmutableArray<OperationKind> Kinds { get; } = [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.TypeOf];
 
     internal override bool ReadsBlocks => sdk.DocumentObject is not null && sdk.Reader is not null;
+
+    internal static Diagnostic Rejected(ISymbol declaration, string fault, string consequence)
+        => Diagnostic.Create(Descriptors.RejectedDeclaration, declaration.Locations[0], declaration.Name, fault, consequence);
+
+    internal static bool IsDiscovered(INamedTypeSymbol type)
+        => type is { IsAbstract: false, IsGenericType: false } && IsPublic(type)
+        && type.InstanceConstructors.Any(static constructor => constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public });
 
     protected override IEnumerable<RegistrationFact> Facts(IOperation operation, OperationAnalysisContext analysis)
         => operation switch {
@@ -88,6 +92,9 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
         ];
     }
 
+    private static bool IsPublic(ISymbol member)
+        => ContainingSymbols(member).TakeWhile(static symbol => symbol is not INamespaceSymbol).All(static symbol => symbol.DeclaredAccessibility is Accessibility.Public);
+
     // --- [RESTORATION]
 
     private bool IsDocumentObject(INamedTypeSymbol type) => ReadsBlocks && type.AllInterfaces.Any(contract => IsSame(contract, sdk.DocumentObject));
@@ -112,16 +119,6 @@ internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sd
     }
 
     // --- [CONVERSIONS]
-
-    internal static Diagnostic Rejected(ISymbol declaration, string fault, string consequence)
-        => Diagnostic.Create(Descriptors.RejectedDeclaration, declaration.Locations[0], declaration.Name, fault, consequence);
-
-    internal static bool IsDiscovered(INamedTypeSymbol type)
-        => type is { IsAbstract: false, IsGenericType: false } && IsPublic(type)
-        && type.InstanceConstructors.Any(static constructor => constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public });
-
-    private static bool IsPublic(ISymbol member)
-        => ContainingSymbols(member).TakeWhile(static symbol => symbol is not INamespaceSymbol).All(static symbol => symbol.DeclaredAccessibility is Accessibility.Public);
 
     internal string? SignatureFault(IMethodSymbol method)
         => FindAttribute(method, sdk.Merit) is { } merit ? method switch {

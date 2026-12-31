@@ -18,9 +18,10 @@ const decodeComparison = Schema.decodeSync(Comparison.Json);
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ARCHIVE = 'apps/marker/marker_tools-1.2.3.zip';
-const SUPPORT = 'tests/support/python/blender_host';
-const SCRIPT = 'rasm-blender-pytest';
 const CASE = 'tests/apps/marker/bench_render.py::test_render';
+const LOCK = 'environment/uv.lock';
+const SCRIPT = 'rasm-blender-pytest';
+const SUPPORT = 'tests/support/python/blender_host';
 
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\n${extra}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
@@ -44,7 +45,6 @@ const FILES = {
     'tests/apps/marker/panels/test_panel.py': 'def test_panel():\n    pass\n',
     'tests/apps/marker/bench_render.py': 'def test_render(benchmark):\n    pass\n',
 };
-const LOCK = 'environment/uv.lock';
 
 const test = Workspace.it
     .extend('inferred', { scope: 'file' }, async ({ fileWorkspace }) => {

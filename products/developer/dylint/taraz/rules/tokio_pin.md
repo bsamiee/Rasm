@@ -4,7 +4,7 @@ Reports Tokio pinning macros with the standard `core::pin::pin!` replacement out
 
 ## [01]-[REASON]
 
-`core::pin::pin!` pins a value in place, so Tokio's pinning macros restate the standard library.
+`core::pin::pin!` pins a value in place. Tokio's pinning macros restate the standard library.
 
 ## [02]-[REWRITE]
 

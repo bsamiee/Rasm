@@ -15,6 +15,7 @@ internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runt
     private readonly INamedTypeSymbol? _prelude = LanguageExtSymbols.For(host).Prelude;
     private readonly ImmutableArray<IMethodSymbol> _maximums = runtime.IntegerMethods(nameof(Math.Max));
     private readonly ImmutableArray<IMethodSymbol> _clamps = runtime.IntegerMethods("Clamp");
+
     private readonly ImmutableArray<ISymbol> _counts = [
         .. runtime.IntegerMethods(nameof(Math.Abs)),
         .. GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.Count), nameof(Enumerable.LongCount)),
@@ -48,6 +49,9 @@ internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runt
                 _ => false,
             });
 
+    internal bool IsNonnegative(DataFlow flow, IOperation value, CancellationToken token)
+        => Nonnegative(flow, value, [], token);
+
     private (IOperation Operand, BinaryOperatorKind Comparison, BigInteger Limit)? Bound(IOperation condition)
         => SkipConversions(condition) switch {
             IBinaryOperation { IsLifted: false, OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
@@ -74,9 +78,6 @@ internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runt
 
     private bool PreservesRange(ITypeSymbol? source, ITypeSymbol? target)
         => runtime.Integer(source) is { } input && runtime.Integer(target) is { } output && output.Contains(input);
-
-    internal bool IsNonnegative(DataFlow flow, IOperation value, CancellationToken token)
-        => Nonnegative(flow, value, [], token);
 
     private bool Nonnegative(DataFlow flow, IOperation value, ImmutableHashSet<IOperation> seen, CancellationToken token) {
         IOperation operand = IntegralOperand(value);

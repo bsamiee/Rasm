@@ -4,7 +4,7 @@ Reports `partition` calls splitting `Result` items by `is_ok`, `is_err`, or an `
 
 ## [01]-[REASON]
 
-Halves split by `is_ok` or an `Ok` pattern stay wrapped in `Ok` and `Err`, so each reader unwraps a variant the split already decided.
+Halves split by `is_ok` or an `Ok` pattern stay wrapped in `Ok` and `Err`. Each reader unwraps a variant the split decided.
 
 ## [02]-[REWRITE]
 

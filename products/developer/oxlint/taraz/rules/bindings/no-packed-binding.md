@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Bind independent values directly. Make evaluations whose results are discarded explicit. A type annotation or `satisfies` can give the literal a contract of its own.
+Bind independent values directly. Make evaluations whose results are discarded explicit. Type annotations or `satisfies` can give the literal a contract of its own.
 
 ## [02]-[REFUSED]
 
@@ -22,8 +22,8 @@ const name = reader.text();
 reader.text();
 ```
 
-Literal values finish evaluating before any destructured binding is initialized. Preserve that order, including reads through callbacks.
+Literal values finish evaluating before destructuring initializes any binding. Preserve that order, including reads through callbacks.
 
 ## [04]-[FIX]
 
-Editors suggest one `const` statement per value, in evaluation order.
+Editors suggest one `const` statement per value in evaluation order.

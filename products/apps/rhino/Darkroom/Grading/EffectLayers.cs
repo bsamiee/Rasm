@@ -29,6 +29,7 @@ namespace Darkroom.Grading;
 internal sealed record EffectCard(View Caption, Option<View> Picture, Factor Aspect, bool Enabled, bool Hovered, bool Selected = false) : View.Component {
     private static readonly SKMatrix s_tilt = new(0.745f, -0.4f, 0f, 0.152f, 0.335f, 0f, 0.018f, -0.052f, 1f);
     private static readonly StyleRole s_edge = new(StyleRole.Card);
+
     private static readonly StyleSheet s_card = new([(s_edge, ViewStyle.Unpainted with {
         Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.36f)))),
         Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })],
@@ -127,8 +128,6 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
             }.Stretched(PhysicalAxis.Horizontal),
             cards) { Gap = Gap.Group }.Grown();
 
-        // --- [FACES]
-
         Item<Layer> Face(Layer layer)
             => layer switch {
                 Layer.Graded { Effect: var effect } => Graded(layer, effect),
@@ -204,8 +203,6 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 presentation: Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts =>
                     new EffectCard(caption, parts.Picture, aspect, enabled, hovered, selected) { Inspection = inspection.Filter(_ => shown).Map(run => (run, inspected)) }));
         }
-
-        // --- [ACTS]
 
         IO<Unit> Edit(Guid effect) => Workspace.Write(Room.Document, view => view with { Open = view.Open.Filter(id => id != effect).Add(effect), Tool = None, Preview = None });
 

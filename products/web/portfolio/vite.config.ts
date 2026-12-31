@@ -17,7 +17,6 @@ import theme from '#/theme.config';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { colors } = Result.getOrThrow(theme.scheme());
-
 const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, fields: ['id'], overlay: { exclude: ['ReceivedUploadEvent'], webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/page.css'] } });
 
 export default defineConfig({

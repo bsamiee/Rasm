@@ -1,4 +1,3 @@
-pub(crate) use errors::CommandError;
 use rustix::process;
 
 use crate::cli::{Command, Task};
@@ -70,3 +69,7 @@ fn supplied(pool: &Pool<'_>, alone: std::fs::File) -> Result<(), AppError> {
     pool.workspace.commit.is_none().then(|| base::refresh::start(pool)).transpose().map_or_else(|error| output::note(format_args!("warning: could not look at the base: {error}")), drop);
     crate::pool::supply::replenish(pool, alone)
 }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub(crate) use errors::CommandError;

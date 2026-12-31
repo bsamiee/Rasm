@@ -2,7 +2,7 @@
 
 Suppresses `CA1508` on a null test of a result whose member returns null for input it rejects.
 
-`CA1508` assumes the result of a static `Create` method is never null. Members that answer null come from `NullResults.txt` or `NullResults.<name>.txt` additional files, one documentation id per line. A second test of a value already tested stays reported.
+`CA1508` assumes the result of a static `Create` method is never null. Members that answer null come from `NullResults.txt` or `NullResults.<name>.txt` additional files, one documentation ID per line. Second tests of a previously tested value stay reported.
 
 ## [01]-[SUPPRESSES]
 

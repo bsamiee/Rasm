@@ -12,18 +12,14 @@ namespace Taraz.CSharp.Declarations;
 public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Descriptors.FuncEquivalentDelegate) {
     private sealed class MarshaledTypes(CompilationStart host) : ScopeAnalyzer<(ITypeSymbol Type, bool Marshaled), CompilationAnalysisContext> {
         private readonly INamedTypeSymbol _object = host.Compilation.GetSpecialType(SpecialType.System_Object);
-
         private readonly INamedTypeSymbol? _eventArgs = host.Type(typeof(EventArgs));
-
         private readonly INamedTypeSymbol? _libraryImport = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
-
         private readonly INamedTypeSymbol? _generatedInterface = host.Type("T:System.Runtime.InteropServices.Marshalling.GeneratedComInterfaceAttribute");
 
         private readonly ImmutableArray<ISymbol> _functionPointerCalls = host.Members(
             "O:System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate", "O:System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer");
 
         internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation];
-
         internal override ImmutableArray<SymbolKind> SymbolKinds => [SymbolKind.NamedType, SymbolKind.Method];
 
         protected override IEnumerable<(ITypeSymbol Type, bool Marshaled)> Facts(ISymbol symbol, SymbolAnalysisContext analysis)

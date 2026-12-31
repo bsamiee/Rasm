@@ -1,5 +1,7 @@
 project(rasm-mahak-print LANGUAGES CXX)
 
+# --- [TARGETS] --------------------------------------------------------------------------
+
 add_library(${PROJECT_NAME} OBJECT print.cpp)
 target_sources(${PROJECT_NAME} PRIVATE FILE_SET HEADERS FILES print.hxx)
 target_link_libraries(

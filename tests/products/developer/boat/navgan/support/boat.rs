@@ -14,12 +14,12 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::write;
 
-// --- [VALUES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const ID: &str = "bx_23456789";
 pub(crate) const SECRET: &str = "test-download-ticket";
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Default)]
 pub(crate) struct World {
@@ -122,7 +122,7 @@ impl Boat {
     pub(crate) fn restoring(&self) { self.world().restoring = true; }
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn creates_sandbox(request: &Request) -> bool { (request.method.as_str(), request.url.path()) == ("POST", "/sandboxes") }
 

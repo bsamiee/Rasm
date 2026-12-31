@@ -54,8 +54,6 @@ internal sealed record PackOrder {
     public double Breakage { get; init; } = 0.05;
     public UnitsNet.Length Lift { get; init; } = UnitsNet.Length.FromMeters(1.5);
 
-    private int Needed(int units) => units + (int)double.Ceiling(units * Breakage);
-
     internal (int Packs, int Spare) Blended(int units) {
         int packs = (int)double.Ceiling((double)Needed(units) / Size);
         return (packs, packs * Size - Needed(units));
@@ -71,6 +69,8 @@ internal sealed record PackOrder {
         double up = double.Min(double.Sqrt(area), Lift.Meters.ToDouble());
         return (UnitsNet.Length.FromMeters(area / up), UnitsNet.Length.FromMeters(up));
     }
+
+    private int Needed(int units) => units + (int)double.Ceiling(units * Breakage);
 }
 
 internal sealed record Blend(MaterialControl<material_units> Units, Option<(MaterialRows Lots, MaterialRows Clays)> Kiln, Seq<(string Entry, string Title)> Names) {
@@ -80,10 +80,6 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private const string Unread = "nothing says how the bond runs over it";
 
     private static readonly MaterialMember<material_clay, Vector3> s_tone = static (ref clay) => ref clay.body.matrix.body.color;
-
-    internal MaterialRows Lots { get; } = Units.Rows(static (ref units) => ref units.lots);
-    private MaterialControl<Vector2> Pack { get; } = Units.Control(static (ref units) => ref units.gathering.pack);
-    private MaterialControl<uint> Open { get; } = Units.Control(static (ref units) => ref units.gathering.open);
 
     internal static Func<MaterialDesign, Seq<Blend>> Of { get; } = memo<MaterialDesign, Seq<Blend>>(static design =>
         design.Controls<material_units>()
@@ -96,14 +92,17 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
             ? Some(LayoutShare.Of(design)).Filter(static lots => lots.Count > 1 && lots.ForAll(static lot => lot.Lot.Number > 0u))
             : None);
 
+    internal MaterialRows Lots { get; } = Units.Rows(static (ref units) => ref units.lots);
+    private MaterialControl<Vector2> Pack { get; } = Units.Control(static (ref units) => ref units.gathering.pack);
+    private MaterialControl<uint> Open { get; } = Units.Control(static (ref units) => ref units.gathering.open);
+
+    private Key Home => new Key.Named(Lots.Place.IfFail(Lots.Step));
+
     private static Option<(MaterialRows Lots, MaterialRows Clays)> Fired(MaterialDesign design, string step)
         => Some(design.Control<material_fired_clay>(step)).Filter(fired => fired.Read(design).IsSome).Map(static fired =>
             (fired.Rows(static (ref clay) => ref clay.kiln.lots), fired.Rows(static (ref clay) => ref clay.clays)));
 
-    private Key Home => new Key.Named(Lots.Place.IfFail(Lots.Step));
-
     private Key KeyOf(string row) => new Key.Named(row).Under(Home);
-
     private Key KeyOf(int index) => KeyOf(Names[index].Entry);
 
     // --- [SHARES]
@@ -291,10 +290,12 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     // --- [PACKS]
 
+    internal static Fin<MaterialDesign> Refilled(MaterialDesign design, MaterialDesign resized)
+        => Of(design).Filter(blend => blend.Sorted(design)).FoldM(resized, (held, blend) => held.Edit(blend.Packed(held, blend.Packs(design, new PackOrder())))).As();
+
     private MaterialControl<float> Gathered(int index) => Lots.Row<material_lot>(Names[index].Entry).Control(static (ref lot) => ref lot.gathered);
 
     private bool Sorted(MaterialDesign design) => Pack.Origin(design) == Some(MaterialOrigin.Author);
-
     private bool Sorted(StudioState state) => state.Finish.Exists(finish => Sorted(finish.Design));
 
     private Option<double> PerSquareMeter(MaterialDesign design)
@@ -313,9 +314,6 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private MaterialEdit Packed(MaterialDesign design, PackOrder order)
         => PerSquareMeter(design).Map(order.Reach).Map(reach => Pack.Set(new Vector2((float)reach.Along.Meters.ToDouble(), (float)reach.Up.Meters.ToDouble())) + Open.Set((uint)order.Open)).IfNone(MaterialEdit.Empty);
 
-    internal static Fin<MaterialDesign> Refilled(MaterialDesign design, MaterialDesign resized)
-        => Of(design).Filter(blend => blend.Sorted(design)).FoldM(resized, (held, blend) => held.Edit(blend.Packed(held, blend.Packs(design, new PackOrder())))).As();
-
     private Fin<StudioState> Laid(StudioState state, PackOrder order, bool sorted)
         => StudioState.Designed.Changed(state.With(bench => bench with { Packs = order }), design => design.Edit(Names.Map((_, index) => sorted ? Gathered(index).Set(1f) : Gathered(index).Reset())
             .Fold(sorted ? Packed(design, order) : Pack.Reset() + Open.Reset(), static (held, edit) => held + edit)));
@@ -323,7 +321,6 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     // --- [ORDER]
 
     private static Seq<(Option<string> Lot, int Count)> Counts(StudioState state) => state.Bench.Order.ToSeq().Bind(static held => held.Lots);
-
     private static int Count(StudioState state) => Counts(state).Sum(static lot => lot.Count);
 
     private Fin<(Seq<int> Packs, Shares Mix, int Spare)> Bought(StudioState state)
@@ -389,8 +386,6 @@ internal static class MixEditor {
                                            from finish in state.Finish
                                            select (State: state, finish.Design)).ToSeq().Bind(static row => Blend.Of(row.Design).Bind(blend => blend.Rows(row.State, row.Design))),
     };
-
-    // --- [READING]
 
     internal static Widget Model(WidgetState<StudioState> state)
         => state.Held || !state.Session.Shows(StudioTools.Edit) ? Widget.Empty

@@ -18,6 +18,7 @@ public sealed class LiftedContinuationTests : CSharpRuleTest<LiftedContinuationR
 
             private static int Measure(string text) => text.Length;
         """;
+
         return VerifyCodeFixAsync(
             $$"""
             using LanguageExt;
@@ -66,6 +67,7 @@ public sealed class LiftedContinuationTests : CSharpRuleTest<LiftedContinuationR
 
             private static IO<int> Next(int value) => IO.lift(() => Measure($"{value}"));
         """;
+
         return VerifyCodeFixAsync(
             $$"""
             using LanguageExt;
@@ -104,6 +106,7 @@ public sealed class LiftedContinuationTests : CSharpRuleTest<LiftedContinuationR
                 return read;
             }
         """;
+
         return VerifyCodeFixAsync(
             $$"""
             using LanguageExt;

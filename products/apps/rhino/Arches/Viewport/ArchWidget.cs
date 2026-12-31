@@ -37,7 +37,6 @@ internal static class ArchWidget {
     };
 
     public static WidgetDefinition<ArchState> Prompted { get; } = Over(ArchParts.Placement);
-
     public static WidgetDefinition<ArchState> Review { get; } = Over(ArchParts.Controls, proposed: true);
 
     public static WidgetDefinition<ArchState> Opening { get; } = Over(

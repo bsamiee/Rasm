@@ -8,6 +8,9 @@ namespace Taraz.Tests.Rhino.Interop;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class IgnoredArgumentTests : CodeFixVerifier<IgnoredArgumentRule, RhinoCodeFix, CSharpCodeFixTest<IgnoredArgumentRule, RhinoCodeFix>, DefaultVerifier> {
+
+    // --- [MESHES]
+
     [Fact]
     public Task ConcurrentSplitsNeedSeparateStorageForTheirCutEnds()
         => VerifyAnalyzerAsync("""
@@ -29,47 +32,6 @@ public sealed class IgnoredArgumentTests : CodeFixVerifier<IgnoredArgumentRule, 
                     Task.Run(() => second.Split(cutters, new MeshSplitOptions { RequestOpenCutEnds = true })));
         }
         """);
-
-    [Fact]
-    public Task AThreadedReductionIgnoresOnlyObserversPresentAtTheCall()
-        => VerifyAnalyzerAsync("""
-        using System;
-        using System.Threading;
-        using Rhino.Geometry;
-
-        internal static class Reductions {
-            internal static void Reduce(Mesh mesh, CancellationToken token, IProgress<double> progress) {
-                ReduceMeshParameters options = new() { DesiredPolygonCount = 500 };
-                mesh.Reduce(options, threaded: true);
-                ReduceMeshParameters alias = options;
-                alias.CancelToken = token;
-                mesh.Reduce(options, threaded: false);
-                {|#0:mesh.Reduce(options, threaded: true)|};
-                alias.CancelToken = CancellationToken.None;
-                mesh.Reduce(options, threaded: true);
-                options.ProgressReporter = progress;
-                {|#1:mesh.Reduce(alias, threaded: true)|};
-            }
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("Mesh.Reduce", "alias.CancelToken", "threaded: false"),
-        Diagnostic().WithLocation(1).WithArguments("Mesh.Reduce", "options.ProgressReporter", "threaded: false"));
-
-    [Fact]
-    public Task TheSweeperMustUseLegacyModeWhenItReceivesTheRailParameters()
-        => VerifyAnalyzerAsync("""
-        using Rhino.Geometry;
-
-        internal static class Rails {
-            internal static Brep[] Sweep(Curve first, Curve second, Curve shape) {
-                SweepTwoRail rails = new();
-                _ = {|#0:rails.PerformSweep(first, second, shape, 0.0, 1.0)|};
-                rails.UseLegacySweeper = true;
-                return rails.PerformSweep(first, second, shape, 0.0, 1.0);
-            }
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("SweepTwoRail.PerformSweep", "0.0", "UseLegacySweeper = true"));
 
     [Fact]
     public Task RequestingCutEndsAfterTheSplitCannotPopulateTheOutput()
@@ -115,6 +77,49 @@ public sealed class IgnoredArgumentTests : CodeFixVerifier<IgnoredArgumentRule, 
             }
         }
         """);
+
+    [Fact]
+    public Task AThreadedReductionIgnoresOnlyObserversPresentAtTheCall()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using System.Threading;
+        using Rhino.Geometry;
+
+        internal static class Reductions {
+            internal static void Reduce(Mesh mesh, CancellationToken token, IProgress<double> progress) {
+                ReduceMeshParameters options = new() { DesiredPolygonCount = 500 };
+                mesh.Reduce(options, threaded: true);
+                ReduceMeshParameters alias = options;
+                alias.CancelToken = token;
+                mesh.Reduce(options, threaded: false);
+                {|#0:mesh.Reduce(options, threaded: true)|};
+                alias.CancelToken = CancellationToken.None;
+                mesh.Reduce(options, threaded: true);
+                options.ProgressReporter = progress;
+                {|#1:mesh.Reduce(alias, threaded: true)|};
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("Mesh.Reduce", "alias.CancelToken", "threaded: false"),
+        Diagnostic().WithLocation(1).WithArguments("Mesh.Reduce", "options.ProgressReporter", "threaded: false"));
+
+    // --- [CURVES]
+
+    [Fact]
+    public Task TheSweeperMustUseLegacyModeWhenItReceivesTheRailParameters()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Geometry;
+
+        internal static class Rails {
+            internal static Brep[] Sweep(Curve first, Curve second, Curve shape) {
+                SweepTwoRail rails = new();
+                _ = {|#0:rails.PerformSweep(first, second, shape, 0.0, 1.0)|};
+                rails.UseLegacySweeper = true;
+                return rails.PerformSweep(first, second, shape, 0.0, 1.0);
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("SweepTwoRail.PerformSweep", "0.0", "UseLegacySweeper = true"));
 
     [Fact]
     public Task APointIntersectionHasNoOverlapIntervalOrSecondEndpoint()

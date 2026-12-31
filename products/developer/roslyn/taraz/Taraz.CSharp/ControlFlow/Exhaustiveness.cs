@@ -189,7 +189,6 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
         };
 
     private static bool IsTestOf(IOperation condition, IOperation subject) => ConstantTest(condition) is ( { } tested, _) && SymbolEqualityComparer.Default.Equals(tested.Type, subject.Type) && IsSameValue(tested, subject);
-
     private static IOperation? NextBranch(IConditionalOperation branch) => branch.WhenFalse ?? (AlwaysExits(branch.WhenTrue) ? Sibling(branch, offset: 1) : null);
 
     private static IOperation? Sibling(IOperation statement, int offset)
@@ -200,7 +199,6 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
     // --- [CASES]
 
     private static bool IsClosedOrUnion(ITypeSymbol type) => type.IsUnion || type.IsClosed;
-
     private static bool IsOrDerivesFrom(ITypeSymbol type, ITypeSymbol ancestor) => BaseTypesAndSelf(type).Concat(type.AllInterfaces).Contains(ancestor, SymbolEqualityComparer.Default);
 
     private static ImmutableArray<ITypeSymbol> Cases(ITypeSymbol owner, CancellationToken token)

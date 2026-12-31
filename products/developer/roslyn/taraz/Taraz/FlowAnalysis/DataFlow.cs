@@ -12,11 +12,11 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     internal sealed record Step(BasicBlock Block, ControlFlow.Continuation? Within = null, bool IsImplicitExit = false, bool IsExplicitThrow = false);
 
     private readonly record struct Acquisitions(int Depth, BigInteger Accepted, BigInteger Refused) {
+        internal bool HasOutcomes => !Accepted.IsZero || !Refused.IsZero;
+
         internal Acquisitions AfterOpening(BigInteger flag, bool succeeds, int limit)
             => succeeds ? new(Math.Min(limit, Depth + 1), Accepted | flag, Refused & ~flag)
                 : new(Depth, Accepted & ~flag, Refused | flag);
-
-        internal bool HasOutcomes => !Accepted.IsZero || !Refused.IsZero;
 
         internal bool Refutes(BigInteger flag, bool outcome) => !((outcome ? Refused : Accepted) & flag).IsZero;
     }
@@ -25,7 +25,7 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
         internal IEnumerable<IOperation> Values => Operations.Skip(Start).Take(End - Start);
     }
 
-    // --- [QUERIES]
+    // --- [DEFINITIONS]
 
     internal ImmutableArray<IOperation> Definitions(IOperation read)
         => read is IFlowCaptureReferenceOperation { Id: var id }
@@ -59,43 +59,11 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
             return (writes, entered || graph.Source.Writes[variable].Any(write => ContainingBody(write) != body));
         });
 
-    internal (ImmutableArray<IOperation> Nearest, bool FromEntry) Before(IOperation use, Func<IOperation, bool> matches)
-        => graph.Containing(use, token).Before(use, matches, token);
-
-    internal bool Reaches(IOperation start, IOperation use, Func<IOperation, bool> stops, Func<IOperation, bool, bool>? rejected = null) {
-        ControlFlow scope = graph.Containing(start, token);
-        return scope == graph.Containing(use, token) && scope.Points(use, token).ToImmutableArray() is { IsEmpty: false } points
-            && Forward(start, stops, rejected).Any(run => points.Any(point => point.Step == run.Step && point.Index >= run.Start && point.Index <= run.End));
-    }
-
-    internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves, Func<IOperation, bool>? ensures = null) {
-        (IOperation Site, ImmutableArray<IOperation> Callers, bool Proven) At(IOperation site) {
-            ControlFlow scope = graph.Containing(site, token);
-            DataFlow flow = scope == graph ? this : new(scope, token);
-            bool proven = !scope.Before(site, ensures, token, (condition, outcome) => flow.Proves(condition, outcome, proves)).FromEntry;
-            return (site, proven ? [] : scope.CallSites(token), proven);
-        }
-
-        ImmutableArray<(IOperation Site, ImmutableArray<IOperation> Callers, bool Proven)> sites = [.. TraverseBreadthFirst([At(use)], row => row.Callers.Select(At))];
-        return sites.Any(static row => row.Proven) && sites.All(static row => row.Proven || !row.Callers.IsEmpty);
-    }
-
-    internal bool Escapes(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
-        => ExitSteps(site, closes, nests, rejected).Any();
-
     internal bool Sets(ISimpleAssignmentOperation assignment, IOperation creation)
         => assignment.Target is IPropertyReferenceOperation { Instance: var instance }
         && (instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver }
             ? FirstAncestor<IObjectCreationOperation>(assignment)?.Syntax == creation.Syntax
             : instance is not null && ReachingDefinitions(instance).Any(origin => origin.Syntax == creation.Syntax));
-
-    internal bool Exits(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
-        => ExitSteps(site, closes, nests, rejected).Any(static step => !step.IsImplicitExit);
-
-    internal bool ExitsNormally(IOperation site)
-        => ExitSteps(site, static _ => false, nests: null, static (_, _) => false).Any(static step => !step.IsImplicitExit && !step.IsExplicitThrow);
-
-    // --- [DEFINITIONS]
 
     private (ImmutableArray<IOperation> Writes, bool FromEntry) FindDefinitions(IOperation read, ISymbol variable) {
         ImmutableDictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry)> effects = graph.Effects(variable, token);
@@ -181,6 +149,36 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
 
     // --- [PATHS]
 
+    internal (ImmutableArray<IOperation> Nearest, bool FromEntry) Before(IOperation use, Func<IOperation, bool> matches)
+        => graph.Containing(use, token).Before(use, matches, token);
+
+    internal bool Reaches(IOperation start, IOperation use, Func<IOperation, bool> stops, Func<IOperation, bool, bool>? rejected = null) {
+        ControlFlow scope = graph.Containing(start, token);
+        return scope == graph.Containing(use, token) && scope.Points(use, token).ToImmutableArray() is { IsEmpty: false } points
+            && Forward(start, stops, rejected).Any(run => points.Any(point => point.Step == run.Step && point.Index >= run.Start && point.Index <= run.End));
+    }
+
+    internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves, Func<IOperation, bool>? ensures = null) {
+        (IOperation Site, ImmutableArray<IOperation> Callers, bool Proven) At(IOperation site) {
+            ControlFlow scope = graph.Containing(site, token);
+            DataFlow flow = scope == graph ? this : new(scope, token);
+            bool proven = !scope.Before(site, ensures, token, (condition, outcome) => flow.Proves(condition, outcome, proves)).FromEntry;
+            return (site, proven ? [] : scope.CallSites(token), proven);
+        }
+
+        ImmutableArray<(IOperation Site, ImmutableArray<IOperation> Callers, bool Proven)> sites = [.. TraverseBreadthFirst([At(use)], row => row.Callers.Select(At))];
+        return sites.Any(static row => row.Proven) && sites.All(static row => row.Proven || !row.Callers.IsEmpty);
+    }
+
+    internal bool Escapes(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
+        => ExitSteps(site, closes, nests, rejected).Any();
+
+    internal bool Exits(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
+        => ExitSteps(site, closes, nests, rejected).Any(static step => !step.IsImplicitExit);
+
+    internal bool ExitsNormally(IOperation site)
+        => ExitSteps(site, static _ => false, nests: null, static (_, _) => false).Any(static step => !step.IsImplicitExit && !step.IsExplicitThrow);
+
     private IEnumerable<Step> ExitSteps(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests, Func<IOperation, bool, bool>? rejected)
         => Forward(site, closes, rejected ?? (site.Type?.SpecialType is SpecialType.System_Boolean ? (tested, result) => !result && tested == site : null), nests)
             .Select(static run => run.Step).Where(static step => step.Block.Kind is BasicBlockKind.Exit);
@@ -229,6 +227,71 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
                 .Concat(After(run).Select(open => Segment(run.Step, run.End + 1, open))));
     }
 
+    private bool Contradicts(IOperation site, IOperation condition, bool outcome)
+        => IsSideEffectFree(condition)
+        && condition.DescendantsAndSelf().Select(Variable).OfType<ISymbol>().All(variable => graph.Source.Writes[variable].All(static write => write is IVariableDeclaratorOperation))
+        && Guarded(site, (tested, result) => result != outcome && OperationShape.Equivalent(tested, condition));
+
+    // --- [IDENTITY]
+
+    internal IEnumerable<IOperation> Copies(IOperation source)
+        => Copies(source, write => Reads(write));
+
+    internal static IEnumerable<IOperation> Copies(IOperation source, Func<IOperation, IEnumerable<IOperation>> reads, bool terminal = false)
+        => TraverseBreadthFirst([source], value => Copy(value) switch {
+            null => [],
+            (IVariableDeclaratorOperation or IArgumentOperation) and var write => reads(write),
+            ISimpleAssignmentOperation assignment => terminal && assignment.Parent is not IExpressionStatementOperation
+                ? reads(assignment).Prepend(assignment) : reads(assignment),
+            var next => [next],
+        }).Where(value => !terminal || Copy(value) is null);
+
+    internal bool SameOrigin(IOperation? first, IOperation? second, Func<IPropertySymbol, bool> stable)
+        => first is null ? second is null : second is not null && SameIdentity(Identity(first, stable, []), Identity(second, stable, []));
+
+    internal ImmutableArray<object> Identity(IOperation value) => Identity(value, stable: null, []);
+
+    internal static bool SameIdentity(ImmutableArray<object> left, ImmutableArray<object> right)
+        => !left.IsEmpty && left.Length == right.Length && left.Zip(right, static (one, other) => (one, other) switch {
+            (ISymbol symbol, ISymbol counterpart) => SymbolEqualityComparer.Default.Equals(symbol, counterpart),
+            _ => Equals(one, other),
+        }).All(static same => same);
+
+    private static IOperation? Copy(IOperation value)
+        => value.Parent switch {
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => declaration,
+            ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment
+                when assignment.Value == value || SkipConversions(assignment.Value) == value
+                => assignment,
+            IDelegateCreationOperation creation => creation,
+            IConversionOperation { OperatorMethod: null, Conversion.IsUnion: false } conversion
+                when conversion.IsImplicit || conversion.Conversion is { IsIdentity: true } or { IsReference: true } => conversion,
+            IConditionalOperation choice when choice.Condition != value => choice,
+            IConditionalAccessOperation access when access.WhenNotNull == value => access,
+            ICoalesceOperation choice when choice.WhenNull == value || choice.ValueConversion.IsIdentity => choice,
+            ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choice, Value: var result } when result == value => choice,
+            _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => value,
+            _ => null,
+        };
+
+    private ImmutableArray<object> Identity(IOperation value, Func<IPropertySymbol, bool>? stable, ImmutableHashSet<IOperation> seen)
+        => ReachingDefinitions(value) is [var origin] && !seen.Contains(origin)
+            ? origin switch {
+                IMemberReferenceOperation member when member switch {
+                    IPropertyReferenceOperation property => property.Arguments.IsEmpty && (stable is null || stable(property.Property)),
+                    IFieldReferenceOperation field => stable is null || field.Field.IsReadOnly,
+                    _ => stable is null,
+                } => member.Instance is null || (stable is null && member.Instance is IInstanceReferenceOperation { ReferenceKind: not InstanceReferenceKind.PatternInput })
+                        ? [member.Member]
+                        : Identity(member.Instance, stable, seen.Add(origin)) is { IsEmpty: false } path ? path.Add(member.Member) : [],
+                IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: { } type } when stable is not null => [type],
+                IParameterReferenceOperation { Parameter.RefKind: not RefKind.None } or ILocalReferenceOperation { Local.RefKind: not RefKind.None } when stable is not null => [origin.Syntax],
+                _ => Variable(origin) is { } variable ? [variable] : [origin.Syntax],
+            }
+            : [];
+
+    // --- [CONDITIONS]
+
     internal bool Proves(IOperation condition, bool outcome, Func<IOperation, bool, bool> proves) {
         bool Visit(IOperation condition, bool outcome, ImmutableHashSet<IOperation> seen) {
             bool Test(IOperation operand, bool result) => Visit(operand, result, seen);
@@ -263,71 +326,6 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
 
         return Visit(condition, outcome, []);
     }
-
-    private bool Contradicts(IOperation site, IOperation condition, bool outcome)
-        => IsSideEffectFree(condition)
-        && condition.DescendantsAndSelf().Select(Variable).OfType<ISymbol>().All(variable => graph.Source.Writes[variable].All(static write => write is IVariableDeclaratorOperation))
-        && Guarded(site, (tested, result) => result != outcome && OperationShape.Equivalent(tested, condition));
-
-    // --- [IDENTITY]
-
-    internal IEnumerable<IOperation> Copies(IOperation source)
-        => Copies(source, write => Reads(write));
-
-    internal static IEnumerable<IOperation> Copies(IOperation source, Func<IOperation, IEnumerable<IOperation>> reads, bool terminal = false)
-        => TraverseBreadthFirst([source], value => Copy(value) switch {
-            null => [],
-            (IVariableDeclaratorOperation or IArgumentOperation) and var write => reads(write),
-            ISimpleAssignmentOperation assignment => terminal && assignment.Parent is not IExpressionStatementOperation
-                ? reads(assignment).Prepend(assignment) : reads(assignment),
-            var next => [next],
-        }).Where(value => !terminal || Copy(value) is null);
-
-    private static IOperation? Copy(IOperation value)
-        => value.Parent switch {
-            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => declaration,
-            ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment
-                when assignment.Value == value || SkipConversions(assignment.Value) == value
-                => assignment,
-            IDelegateCreationOperation creation => creation,
-            IConversionOperation { OperatorMethod: null, Conversion.IsUnion: false } conversion
-                when conversion.IsImplicit || conversion.Conversion is { IsIdentity: true } or { IsReference: true } => conversion,
-            IConditionalOperation choice when choice.Condition != value => choice,
-            IConditionalAccessOperation access when access.WhenNotNull == value => access,
-            ICoalesceOperation choice when choice.WhenNull == value || choice.ValueConversion.IsIdentity => choice,
-            ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choice, Value: var result } when result == value => choice,
-            _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => value,
-            _ => null,
-        };
-
-    internal bool SameOrigin(IOperation? first, IOperation? second, Func<IPropertySymbol, bool> stable)
-        => first is null ? second is null : second is not null && SameIdentity(Identity(first, stable, []), Identity(second, stable, []));
-
-    internal ImmutableArray<object> Identity(IOperation value) => Identity(value, stable: null, []);
-
-    private ImmutableArray<object> Identity(IOperation value, Func<IPropertySymbol, bool>? stable, ImmutableHashSet<IOperation> seen)
-        => ReachingDefinitions(value) is [var origin] && !seen.Contains(origin)
-            ? origin switch {
-                IMemberReferenceOperation member when member switch {
-                    IPropertyReferenceOperation property => property.Arguments.IsEmpty && (stable is null || stable(property.Property)),
-                    IFieldReferenceOperation field => stable is null || field.Field.IsReadOnly,
-                    _ => stable is null,
-                } => member.Instance is null || (stable is null && member.Instance is IInstanceReferenceOperation { ReferenceKind: not InstanceReferenceKind.PatternInput })
-                        ? [member.Member]
-                        : Identity(member.Instance, stable, seen.Add(origin)) is { IsEmpty: false } path ? path.Add(member.Member) : [],
-                IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: { } type } when stable is not null => [type],
-                IParameterReferenceOperation { Parameter.RefKind: not RefKind.None } or ILocalReferenceOperation { Local.RefKind: not RefKind.None } when stable is not null => [origin.Syntax],
-                _ => Variable(origin) is { } variable ? [variable] : [origin.Syntax],
-            }
-            : [];
-
-    internal static bool SameIdentity(ImmutableArray<object> left, ImmutableArray<object> right)
-        => !left.IsEmpty && left.Length == right.Length && left.Zip(right, static (one, other) => (one, other) switch {
-            (ISymbol symbol, ISymbol counterpart) => SymbolEqualityComparer.Default.Equals(symbol, counterpart),
-            _ => Equals(one, other),
-        }).All(static same => same);
-
-    // --- [CONDITIONS]
 
     internal static (IOperation Left, IOperation Right, bool Equal)? Compared(IOperation operation, ImmutableArray<ISymbol> equalities)
         => SkipConversions(operation) switch {

@@ -15,7 +15,6 @@ const emulated = MutableRef.make<PageMedia>({});
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type PageMedia = NonNullable<Parameters<Page['emulateMedia']>[0]>;
-
 type MediaFeatures = { readonly [Feature in keyof PageMedia]: NonNullable<PageMedia[Feature]> };
 
 declare module 'vitest/browser' {

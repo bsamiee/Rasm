@@ -10,23 +10,31 @@ import { describe, expect, vi } from 'vitest';
 
 const Upgrade = Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ executor: Schema.Literal('@rasm/nx-pulumi:upgrade'), options: Schema.Record(Schema.String, Schema.Unknown) })]) });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const serializeServed = Record.map((listed: readonly object[]) => listed.map((document) => Formatter.formatJson(document)).join('\n'));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { it } = Workspace;
+const MOVED = `sha256:${'9'.repeat(64)}`;
+const PINNED = `sha256:${'c'.repeat(64)}`;
 
+const manifest = (metadata: string) => `{\n  "name": "infra", "main": "./stacks.mjs",\n  "nx": { "metadata": { "pulumi": ${metadata} } }\n}\n`;
+const project = (packages: string) => `{ "name": "infra", "runtime": "nodejs", "packages": ${packages} }\n`;
 const release = (tag: string, published: string | null, assets: readonly object[] = []) => ({ tag_name: tag, draft: published === null, published_at: published, assets });
+
 const cacheServer = (version: string, architecture: string) => {
     const name = `nx-cache-aws-${version}-linux-${architecture}`;
     return { name, url: `https://github.com/nxcite/nx-cache-server/releases/download/${version}/${name}` };
 };
+
+const cachePin = (version: string, digest: string) => manifest(`{ "assets": { "nx-cache-aws-arm64": { "url": "${cacheServer(version, 'arm64').url}", "digest": "${digest}" } } }`);
+
 const cacheRelease = (version: string, published: string, architecture: string, digest: string | null) => {
     const { name, url } = cacheServer(version, architecture);
     return release(version, published, [{ name, browser_download_url: url, digest }]);
 };
-const PINNED = `sha256:${'c'.repeat(64)}`;
-const MOVED = `sha256:${'9'.repeat(64)}`;
-const cachePin = (version: string, digest: string) => manifest(`{ "assets": { "nx-cache-aws-arm64": { "url": "${cacheServer(version, 'arm64').url}", "digest": "${digest}" } } }`);
-const RANDOM = { 'repos/pulumi/pulumi-random/releases': [[release('v5.0.0', null), release('v5.0.0-alpha.1', '2025-12-01T10:00:00Z'), release('v4.17.0', '2026-03-01T10:00:00Z'), release('v4.16.0', '2026-01-10T10:00:00Z')], [release('v4.18.0', '2026-04-02T10:00:00Z')]] };
+
 const HOSTINGER = {
     'repos/pulumi/pulumi-terraform-provider/releases': [[release('v1.5.1', '2026-02-03T18:20:00Z')]],
     'registry.opentofu.org/.well-known/terraform.json': [{ 'modules.v1': '/v1/modules/', 'providers.v1': '/v1/providers/' }],
@@ -41,10 +49,9 @@ const HOSTINGER = {
     ],
 };
 
-const serializeServed = Record.map((listed: readonly object[]) => listed.map((document) => Formatter.formatJson(document)).join('\n'));
+const RANDOM = { 'repos/pulumi/pulumi-random/releases': [[release('v5.0.0', null), release('v5.0.0-alpha.1', '2025-12-01T10:00:00Z'), release('v4.17.0', '2026-03-01T10:00:00Z'), release('v4.16.0', '2026-01-10T10:00:00Z')], [release('v4.18.0', '2026-04-02T10:00:00Z')]] };
 
-const manifest = (metadata: string) => `{\n  "name": "infra", "main": "./stacks.mjs",\n  "nx": { "metadata": { "pulumi": ${metadata} } }\n}\n`;
-const project = (packages: string) => `{ "name": "infra", "runtime": "nodejs", "packages": ${packages} }\n`;
+const { it } = Workspace;
 
 const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))

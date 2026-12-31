@@ -2,26 +2,7 @@ import type uxp from 'adobe:uxp';
 import { Schema } from 'effect';
 import { HostContract } from '#/host-contract';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Composition {
-    readonly id: number;
-    resolutionFactor: readonly number[];
-    readonly layers: ArrayLike<{ readonly id: number }> & { readonly addNull: () => { readonly id: number } };
-    readonly remove: () => void;
-    readonly saveFrameToPng: (seconds: number, path: string) => { readonly wait: () => void };
-}
-interface RenderQueueItem {
-    readonly render: boolean;
-    readonly status: number;
-    readonly templates: readonly string[];
-    readonly outputModule: (index: number) => { file: string; readonly templates: readonly string[] };
-    readonly remove: () => void;
-}
-declare const require: (id: 'uxp') => typeof uxp;
-declare const resolve: (specifier: string) => { readonly id: number };
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const afterEffectsContract = new HostContract({
     application: 'AEFT',
@@ -113,6 +94,29 @@ const afterEffectsContract = new HostContract({
         },
     ],
 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Composition {
+    readonly id: number;
+    resolutionFactor: readonly number[];
+    readonly layers: ArrayLike<{ readonly id: number }> & { readonly addNull: () => { readonly id: number } };
+
+    readonly saveFrameToPng: (seconds: number, path: string) => { readonly wait: () => void };
+    readonly remove: () => void;
+}
+
+interface RenderQueueItem {
+    readonly render: boolean;
+    readonly status: number;
+    readonly templates: readonly string[];
+
+    readonly outputModule: (index: number) => { file: string; readonly templates: readonly string[] };
+    readonly remove: () => void;
+}
+
+declare const require: (id: 'uxp') => typeof uxp;
+declare const resolve: (specifier: string) => { readonly id: number };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

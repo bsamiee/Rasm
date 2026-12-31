@@ -39,12 +39,6 @@ internal import UserNotifications
         (self.store, self.limitAlert, self.notifications, self.widgets, self.shows) = (store, limitAlert ?? 0.95, notifications, widgets, shows)
     }
 
-    private var highestUse: (account: AccountModel, fraction: Double)? {
-        let now = store.signInsCheckedAt
-        let readings = store.accounts.lazy.filter(\.isActive).compactMap { model in model.currentUsage(at: now)?.usedFraction(at: now).map { (account: model, fraction: $0) } }
-        return readings.max { first, second in first.fraction < second.fraction }
-    }
-
     var status: (needsAttention: Bool, reading: LocalizedStringResource?) {
         let needsSignIn = store.accounts.contains { model in !model.isConnected(at: store.signInsCheckedAt) }
         return switch (store.phase, highestUse) {
@@ -53,6 +47,14 @@ internal import UserNotifications
         case (_, let (account, fraction)?): (fraction >= limitAlert, "\(account.provider.name) \(fraction.formattedUse(in: .current)) used")
         case (_, nil): (false, nil)
         }
+    }
+
+    private var isRunning: Bool { !store.phase.is(\.stopping) && !Task.isCancelled && !Task.isShuttingDownGracefully }
+
+    private var highestUse: (account: AccountModel, fraction: Double)? {
+        let now = store.signInsCheckedAt
+        let readings = store.accounts.lazy.filter(\.isActive).compactMap { model in model.currentUsage(at: now)?.usedFraction(at: now).map { (account: model, fraction: $0) } }
+        return readings.max { first, second in first.fraction < second.fraction }
     }
 
     // --- [LIFECYCLE]
@@ -103,6 +105,8 @@ internal import UserNotifications
         ]
     }
 
+    private func publish(_ entries: [UsageEntry]) { do { try widgets?.publish(entries) } catch { logger.error("widget usage not written", error: error) } }
+
     // --- [NOTIFICATIONS]
 
     func deliverNotices() async {
@@ -129,8 +133,6 @@ internal import UserNotifications
         }
     }
 
-    private var isRunning: Bool { !store.phase.is(\.stopping) && !Task.isCancelled && !Task.isShuttingDownGracefully }
-
     func answer(_ responses: AsyncStream<NotificationDelivery.Response>, present: @MainActor (Provider?) -> Void) async {
         await responses.cancelOnGracefulShutdown().filter { response in await self.opensMenu(after: response) }.forEach { response in
             present(response.information["provider"].flatMap(Provider.init(rawValue:)))
@@ -148,10 +150,6 @@ internal import UserNotifications
         case (.chosen, _), (.answered, _), (.dismissed, _): return false
         }
     }
-
-    // --- [WIDGETS]
-
-    private func publish(_ entries: [UsageEntry]) { do { try widgets?.publish(entries) } catch { logger.error("widget usage not written", error: error) } }
 
     // --- [LOGIN_ITEM]
 

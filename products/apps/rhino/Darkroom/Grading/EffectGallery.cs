@@ -53,12 +53,12 @@ internal static class EffectGallery {
                 || found.Presets.Head.Map(look => ApplyPreset(workspace, look)))
             .Map(run => run >> CloseSearch(workspace, query)).IfNone(unitIO);
 
-    private static IO<Unit> ApplyPreset(Workspace workspace, Look.Single look)
-        => LookLibrary.Ready(workspace.Document, look.Effect.Needs) >> Add(workspace, look.Effect);
-
     internal static IO<Unit> ApplyLook(Workspace workspace, Look.Stack look, bool everyView = false)
         => LookLibrary.Apply(workspace.Document, look, everyView: everyView)
             >> Workspace.Write(workspace.Document, static view => view with { ModelReference = None });
+
+    private static IO<Unit> ApplyPreset(Workspace workspace, Look.Single look)
+        => LookLibrary.Ready(workspace.Document, look.Effect.Needs) >> Add(workspace, look.Effect);
 
     private static IO<Unit> Add(Workspace workspace, Effect effect)
         => IO.lift(workspace.Stack.TryInsert(effect)).Bind(trial => workspace.Apply(trial.Edit)

@@ -2,89 +2,6 @@ import { testRule } from '#/test-rule';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-testRule('no-render-intl-allocation', {
-    valid: [
-        { name: 'accepts a formatter held at module level', code: `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); Html.component('a').make({ update: (m) => m, view: (h, m) => h.span(fmt.format(m)) });` },
-        { name: 'accepts a Map cache keyed by a locale', code: `import { Html } from 'effect/ui/html'; const cache = new Map(); Html.component('a').make({ update: (m) => m, view: (h) => cache.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag)) });` },
-        { name: 'accepts a WeakMap cache keyed by held settings', code: `import { Html } from 'effect/ui/html'; const cache = new WeakMap(); Html.component('a').make({ view: (h) => cache.getOrInsertComputed(h.props.settings, ({ locale }) => new Intl.NumberFormat(locale)) });` },
-        {
-            name: 'accepts a builder memoized at module level',
-            code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html'; const format = Function.memoize((opts: Intl.NumberFormatOptions) => new Intl.NumberFormat('en', opts)); Html.component('a').make({ update: (m) => m, view: (h) => format(h.props.opts) });`,
-        },
-        { name: 'accepts a formatter built in init', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ init: () => new Intl.NumberFormat('en'), update: (m) => m, view: (h) => h.div() });` },
-        { name: 'accepts a formatter built in a deferred callback', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => subscribe(() => new Intl.NumberFormat('en')) });` },
-        { name: 'ignores Intl.Locale', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.div(new Intl.Locale(h.props.locale).language) });` },
-        { name: 'accepts a bound component over a module formatter', code: `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); function render(h) { return h.span(fmt.format(1)); } const builder = Html.component('a'); builder.make({ view: render });` },
-        { name: 'accepts a view replaced before make', code: `import { Html } from 'effect/ui/html'; const render = () => new Intl.NumberFormat('en'); const spec = { view: render }; spec.view = other; Html.component('a').make(spec);` },
-    ],
-    invalid: [
-        {
-            name: 'reports Function.memoize created per call inside a render helper',
-            code: `import { Function } from 'effect';\nimport { Html } from 'effect/ui/html';\nconst render = (options) => {\nconst format = Function.memoize((key) => new Intl.NumberFormat('en', key));\nreturn format(options);\n};\nHtml.component('a').make({ view: (h) => render(h.props.options) });`,
-            errors: [{ messageId: 'allocated', line: 4 }],
-        },
-        {
-            name: 'reports a formatter built in each lifecycle callback',
-            code: `import { Component } from 'effect/ui';\nimport { Html } from 'effect/ui/html';\nHtml.component('a').make({\nupdate: ($, m) => new Intl.PluralRules('en').select(m),\nview: (h, m) => h.span(new Intl.NumberFormat('en').format(m)),\nparts: (p) => ({ label: new Intl.ListFormat('en').format(p.props.items) }) });\nComponent.define('b').logic({\nupdate: ($) => new globalThis.Intl.DateTimeFormat('en').format($.model) });`,
-            errors: [
-                { messageId: 'allocated', line: 4 },
-                { messageId: 'allocated', line: 5 },
-                { messageId: 'allocated', line: 6 },
-                { messageId: 'allocated', line: 8 },
-            ],
-        },
-        { name: 'reports a formatter built in a part', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ parts: (p) => ({ text: p.part((b) => b.title(new Intl.NumberFormat('en').format(1))) }) });`, errors: [{ messageId: 'allocated', line: 2 }] },
-        {
-            name: 'reports a formatter cached in a Map of one render',
-            code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => {\nconst local = new Map();\nreturn local.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag));\n} });`,
-            errors: [{ messageId: 'allocated', line: 5 }],
-        },
-        {
-            name: 'reports a builder memoized and called in one expression',
-            code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Function.memoize((opts) => new Intl.NumberFormat('en', opts))(h.props.opts) });`,
-            errors: [{ messageId: 'allocated', line: 2 }],
-        },
-        {
-            name: 'reports a builder memoized in view',
-            code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => {\nconst format = Function.memoize((opts) => new Intl.NumberFormat('en', opts));\nreturn format(h.props.opts);\n} });`,
-            errors: [{ messageId: 'allocated', line: 3 }],
-        },
-        {
-            name: 'reports a cache keyed by a new object',
-            code: `import { Html } from 'effect/ui/html';\nconst cache = new WeakMap();\nHtml.component('a').make({ view: (h) => cache.getOrInsertComputed({ locale: h.props.locale }, ({ locale }) => new Intl.NumberFormat(locale)) });`,
-            errors: [{ messageId: 'allocated', line: 3 }],
-        },
-        {
-            name: 'reports a cache keyed by a new locale',
-            code: `import { Html } from 'effect/ui/html';\nconst cache = new WeakMap();\nHtml.component('a').make({ view: (h) => cache.getOrInsertComputed(new Intl.Locale(h.props.locale), (locale) => new Intl.NumberFormat(locale)) });`,
-            errors: [{ messageId: 'allocated', line: 3 }],
-        },
-        {
-            name: 'reports a memoized builder called with a new object',
-            code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nconst format = Function.memoize((options) => new Intl.NumberFormat('en', options));\nHtml.component('a').make({ view: () => format({ style: 'percent' }) });`,
-            errors: [{ messageId: 'allocated', line: 2 }],
-        },
-        { name: 'reports a formatter called without new', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Intl.NumberFormat(h.props.locale).format(h.props.count) });`, errors: [{ messageId: 'allocated', line: 2 }] },
-        {
-            name: 'reports a formatter built in an Array.map callback',
-            code: `import { Array } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Array.map(h.props.values, (value) => new Intl.NumberFormat(h.props.locale).format(value)) });`,
-            errors: [{ messageId: 'allocated', line: 2 }],
-        },
-        { name: 'reports a local helper called from a native map', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: () => {\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nreturn [0, 1].map((n) => format(n));\n} });`, errors: [{ messageId: 'allocated', line: 3 }] },
-        {
-            name: 'reports a formatter built for each value of a typed parameter',
-            code: `import { Html } from 'effect/ui/html';\nconst render = (values: readonly number[]) => values.map((value) => new Intl.NumberFormat('de').format(value));\nHtml.component('amounts').make({ view: render });`,
-            errors: [{ messageId: 'allocated', line: 2 }],
-        },
-        { name: 'reports a module helper view calls', code: `import { Html } from 'effect/ui/html';\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nHtml.component('a').make({ view: () => format(1) });`, errors: [{ messageId: 'allocated', line: 2 }] },
-        {
-            name: 'reports a formatter class held at module level and built in a bound view',
-            code: `import { Html } from 'effect/ui/html';\nconst Format = globalThis.Intl.NumberFormat;\nconst render = (h) => h.span(new Format().format(1));\nconst spec = { view: render };\nconst builder = Html.component('a'); builder.make(spec);`,
-            errors: [{ messageId: 'allocated', line: 3 }],
-        },
-    ],
-});
-
 testRule('no-impure-ui-callback', {
     valid: [
         { name: 'accepts browser reads in an event handler', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.button.on('click', () => ({ _tag: 'Measured', width: innerWidth, ratio: self.devicePixelRatio, at: Temporal.Now.instant() })) });` },
@@ -170,5 +87,88 @@ testRule('no-impure-ui-callback', {
         { name: 'reports a browser read in a part', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ parts: (p) => ({ header: p.part((b) => b.title(document.title)) }) });`, errors: [{ messageId: 'global', line: 2 }] },
         { name: 'reports a held runner called in an update handler', code: `import { Effect } from 'effect'; import { Html } from 'effect/ui/html';\nconst run = Effect.runSyncWith(ctx);\nHtml.component('a').make({ update: { Save: () => run(task) } });`, errors: [{ messageId: 'run', line: 3 }] },
         { name: 'reports a runner passed to pipe in update', code: `import { Effect, pipe } from 'effect';\nimport { Html } from 'effect/ui/html';\nHtml.component('a').make({ update: () => pipe(task, Effect.runSync) });`, errors: [{ messageId: 'run', line: 3 }] },
+    ],
+});
+
+testRule('no-render-intl-allocation', {
+    valid: [
+        { name: 'accepts a formatter held at module level', code: `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); Html.component('a').make({ update: (m) => m, view: (h, m) => h.span(fmt.format(m)) });` },
+        { name: 'accepts a Map cache keyed by a locale', code: `import { Html } from 'effect/ui/html'; const cache = new Map(); Html.component('a').make({ update: (m) => m, view: (h) => cache.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag)) });` },
+        { name: 'accepts a WeakMap cache keyed by held settings', code: `import { Html } from 'effect/ui/html'; const cache = new WeakMap(); Html.component('a').make({ view: (h) => cache.getOrInsertComputed(h.props.settings, ({ locale }) => new Intl.NumberFormat(locale)) });` },
+        {
+            name: 'accepts a builder memoized at module level',
+            code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html'; const format = Function.memoize((opts: Intl.NumberFormatOptions) => new Intl.NumberFormat('en', opts)); Html.component('a').make({ update: (m) => m, view: (h) => format(h.props.opts) });`,
+        },
+        { name: 'accepts a formatter built in init', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ init: () => new Intl.NumberFormat('en'), update: (m) => m, view: (h) => h.div() });` },
+        { name: 'accepts a formatter built in a deferred callback', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => subscribe(() => new Intl.NumberFormat('en')) });` },
+        { name: 'ignores Intl.Locale', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.div(new Intl.Locale(h.props.locale).language) });` },
+        { name: 'accepts a bound component over a module formatter', code: `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); function render(h) { return h.span(fmt.format(1)); } const builder = Html.component('a'); builder.make({ view: render });` },
+        { name: 'accepts a view replaced before make', code: `import { Html } from 'effect/ui/html'; const render = () => new Intl.NumberFormat('en'); const spec = { view: render }; spec.view = other; Html.component('a').make(spec);` },
+    ],
+    invalid: [
+        {
+            name: 'reports Function.memoize created per call inside a render helper',
+            code: `import { Function } from 'effect';\nimport { Html } from 'effect/ui/html';\nconst render = (options) => {\nconst format = Function.memoize((key) => new Intl.NumberFormat('en', key));\nreturn format(options);\n};\nHtml.component('a').make({ view: (h) => render(h.props.options) });`,
+            errors: [{ messageId: 'allocated', line: 4 }],
+        },
+        {
+            name: 'reports a formatter built in each lifecycle callback',
+            code: `import { Component } from 'effect/ui';\nimport { Html } from 'effect/ui/html';\nHtml.component('a').make({\nupdate: ($, m) => new Intl.PluralRules('en').select(m),\nview: (h, m) => h.span(new Intl.NumberFormat('en').format(m)),\nparts: (p) => ({ label: new Intl.ListFormat('en').format(p.props.items) }) });\nComponent.define('b').logic({\nupdate: ($) => new globalThis.Intl.DateTimeFormat('en').format($.model) });`,
+            errors: [
+                { messageId: 'allocated', line: 4 },
+                { messageId: 'allocated', line: 5 },
+                { messageId: 'allocated', line: 6 },
+                { messageId: 'allocated', line: 8 },
+            ],
+        },
+        { name: 'reports a formatter built in a part', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ parts: (p) => ({ text: p.part((b) => b.title(new Intl.NumberFormat('en').format(1))) }) });`, errors: [{ messageId: 'allocated', line: 2 }] },
+        {
+            name: 'reports a formatter cached in a Map of one render',
+            code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => {\nconst local = new Map();\nreturn local.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag));\n} });`,
+            errors: [{ messageId: 'allocated', line: 5 }],
+        },
+        {
+            name: 'reports a builder memoized and called in one expression',
+            code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Function.memoize((opts) => new Intl.NumberFormat('en', opts))(h.props.opts) });`,
+            errors: [{ messageId: 'allocated', line: 2 }],
+        },
+        {
+            name: 'reports a builder memoized in view',
+            code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => {\nconst format = Function.memoize((opts) => new Intl.NumberFormat('en', opts));\nreturn format(h.props.opts);\n} });`,
+            errors: [{ messageId: 'allocated', line: 3 }],
+        },
+        {
+            name: 'reports a cache keyed by a new object',
+            code: `import { Html } from 'effect/ui/html';\nconst cache = new WeakMap();\nHtml.component('a').make({ view: (h) => cache.getOrInsertComputed({ locale: h.props.locale }, ({ locale }) => new Intl.NumberFormat(locale)) });`,
+            errors: [{ messageId: 'allocated', line: 3 }],
+        },
+        {
+            name: 'reports a cache keyed by a new locale',
+            code: `import { Html } from 'effect/ui/html';\nconst cache = new WeakMap();\nHtml.component('a').make({ view: (h) => cache.getOrInsertComputed(new Intl.Locale(h.props.locale), (locale) => new Intl.NumberFormat(locale)) });`,
+            errors: [{ messageId: 'allocated', line: 3 }],
+        },
+        {
+            name: 'reports a memoized builder called with a new object',
+            code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nconst format = Function.memoize((options) => new Intl.NumberFormat('en', options));\nHtml.component('a').make({ view: () => format({ style: 'percent' }) });`,
+            errors: [{ messageId: 'allocated', line: 2 }],
+        },
+        { name: 'reports a formatter called without new', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Intl.NumberFormat(h.props.locale).format(h.props.count) });`, errors: [{ messageId: 'allocated', line: 2 }] },
+        {
+            name: 'reports a formatter built in an Array.map callback',
+            code: `import { Array } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Array.map(h.props.values, (value) => new Intl.NumberFormat(h.props.locale).format(value)) });`,
+            errors: [{ messageId: 'allocated', line: 2 }],
+        },
+        { name: 'reports a local helper called from a native map', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: () => {\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nreturn [0, 1].map((n) => format(n));\n} });`, errors: [{ messageId: 'allocated', line: 3 }] },
+        {
+            name: 'reports a formatter built for each value of a typed parameter',
+            code: `import { Html } from 'effect/ui/html';\nconst render = (values: readonly number[]) => values.map((value) => new Intl.NumberFormat('de').format(value));\nHtml.component('amounts').make({ view: render });`,
+            errors: [{ messageId: 'allocated', line: 2 }],
+        },
+        { name: 'reports a module helper view calls', code: `import { Html } from 'effect/ui/html';\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nHtml.component('a').make({ view: () => format(1) });`, errors: [{ messageId: 'allocated', line: 2 }] },
+        {
+            name: 'reports a formatter class held at module level and built in a bound view',
+            code: `import { Html } from 'effect/ui/html';\nconst Format = globalThis.Intl.NumberFormat;\nconst render = (h) => h.span(new Format().format(1));\nconst spec = { view: render };\nconst builder = Html.component('a'); builder.make(spec);`,
+            errors: [{ messageId: 'allocated', line: 3 }],
+        },
     ],
 });

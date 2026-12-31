@@ -17,14 +17,15 @@ import { publication } from '#/publication';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FORWARDED = { id: 'x-forwarded-user', email: 'x-forwarded-email' } as const;
-const forwarded = (user: string) => ({ [FORWARDED.id]: user, [FORWARDED.email]: `${user}@portfolio.test` });
-const identities = { owner: forwarded('owner'), signedIn: forwarded('signed-in'), write: { ...forwarded('owner'), 'sec-fetch-site': 'same-origin' } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const forwarded = (user: string) => ({ [FORWARDED.id]: user, [FORWARDED.email]: `${user}@portfolio.test` });
+const identities = { owner: forwarded('owner'), signedIn: forwarded('signed-in'), write: { ...forwarded('owner'), 'sec-fetch-site': 'same-origin' } } as const;
 
 const decodeScripts = Schema.decodeUnknownEffect(Schema.Struct({ clear: Schema.String, fill: Schema.String }));
 

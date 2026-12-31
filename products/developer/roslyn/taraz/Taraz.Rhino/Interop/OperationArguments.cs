@@ -9,26 +9,6 @@ namespace Taraz.Rhino.Interop;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-file sealed class UnusedGroups(CompilationStart host, INamedTypeSymbol owner, ISymbol removal, ISymbol newId) : ScopeAnalyzer<IFieldReferenceOperation, SymbolAnalysisContext> {
-    internal override ImmutableArray<OperationKind> Kinds => [OperationKind.FieldReference];
-
-    protected override IEnumerable<IFieldReferenceOperation> Facts(IOperation operation, OperationAnalysisContext analysis)
-        => operation is IFieldReferenceOperation { Field: { DeclaredAccessibility: Accessibility.Private, Type: var type } field } read
-            && !IsInside<INameOfOperation>(read) && IsSame(field.ContainingType, owner) && IsSame(newId.ContainingType, type)
-            ? [read]
-            : [];
-
-    protected override IEnumerable<Diagnostic> Find(ImmutableArray<IFieldReferenceOperation> facts, SymbolAnalysisContext end)
-        => from reads in facts.ToLookup(static read => OriginalDeclaration(read.Field), SymbolEqualityComparer.Default)
-           where reads.All(read => read.Parent is IArgumentOperation { Parent: IInvocationOperation call } && IsSame(call.TargetMethod, removal))
-               && reads.Key.DeclaringSyntaxReferences is [var declaration]
-               && declaration.GetSyntax(end.CancellationToken) is VariableDeclaratorSyntax { Initializer.Value: var value }
-               && host.Operation(value, end.CancellationToken) is IInvocationOperation creation && IsSame(creation.TargetMethod, newId)
-           from read in reads
-           select Diagnostic.Create(Descriptors.IgnoredArgument, read.Syntax.GetLocation(), DisplayName(removal), read.Syntax,
-               "an item was added with that group, as `Add` without one stores an empty identifier");
-}
-
 internal abstract class ArgumentAnalysis(CompilationStart host) {
     protected CompilationStart Host { get; } = host;
 
@@ -71,6 +51,7 @@ file sealed class StorageArguments(CompilationStart start, RhinoCommonSymbols sd
         ];
 
         bool IsPoint(IOperation value) => IsSame(SkipConversions(value).Type, point);
+
         bool PointValue(IOperation value, Func<DataFlow> flow)
             => IsPoint(value) || (IsSame(SkipConversions(value).Type, sdk.Geometry) && flow().ReachingDefinitions(value) is { IsEmpty: false } origins && origins.All(IsPoint));
 
@@ -157,6 +138,26 @@ file sealed class StorageArguments(CompilationStart start, RhinoCommonSymbols sd
                     || (state.SameOrigin(test.Instance, block, static _ => true) && state.Guarded(call, (condition, outcome) => !outcome && SkipConversions(condition).Syntax == test.Syntax)))) is { } use
                 ? [Ignored(call, use.Syntax, "`InUse(2)` is also false")] : []);
     }
+}
+
+file sealed class UnusedGroups(CompilationStart host, INamedTypeSymbol owner, ISymbol removal, ISymbol newId) : ScopeAnalyzer<IFieldReferenceOperation, SymbolAnalysisContext> {
+    internal override ImmutableArray<OperationKind> Kinds => [OperationKind.FieldReference];
+
+    protected override IEnumerable<IFieldReferenceOperation> Facts(IOperation operation, OperationAnalysisContext analysis)
+        => operation is IFieldReferenceOperation { Field: { DeclaredAccessibility: Accessibility.Private, Type: var type } field } read
+            && !IsInside<INameOfOperation>(read) && IsSame(field.ContainingType, owner) && IsSame(newId.ContainingType, type)
+            ? [read]
+            : [];
+
+    protected override IEnumerable<Diagnostic> Find(ImmutableArray<IFieldReferenceOperation> facts, SymbolAnalysisContext end)
+        => from reads in facts.ToLookup(static read => OriginalDeclaration(read.Field), SymbolEqualityComparer.Default)
+           where reads.All(read => read.Parent is IArgumentOperation { Parent: IInvocationOperation call } && IsSame(call.TargetMethod, removal))
+               && reads.Key.DeclaringSyntaxReferences is [var declaration]
+               && declaration.GetSyntax(end.CancellationToken) is VariableDeclaratorSyntax { Initializer.Value: var value }
+               && host.Operation(value, end.CancellationToken) is IInvocationOperation creation && IsSame(creation.TargetMethod, newId)
+           from read in reads
+           select Diagnostic.Create(Descriptors.IgnoredArgument, read.Syntax.GetLocation(), DisplayName(removal), read.Syntax,
+               "an item was added with that group, as `Add` without one stores an empty identifier");
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -8,6 +8,7 @@ import { test } from '#/xcode-workspace';
 
 const checkout = resolve(import.meta.dirname, '../../../..');
 const examples = join(checkout, 'tests/support/swift/PackageClients');
+
 const inputs = [
     '.config/cmake',
     '.config/metal-textures',
@@ -26,6 +27,7 @@ const inputs = [
     'tests/support/swift/TestSupport',
     'tests/support/swift/TestSupportTests',
 ];
+
 const omitted = new Set(['.build', '.cache', '.git', '.swiftpm', 'dist', 'node_modules', 'package.json', 'Package.resolved', 'Package.swift', 'project.json']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

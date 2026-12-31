@@ -9,8 +9,11 @@ import { test } from '#/pulumi-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
+const BUILT = { command: 'true', cache: true, inputs: ['{workspaceRoot}/shared/runtime.json'], outputs: ['{projectRoot}/dist'] };
 const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
+const RELEASED = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0', '@typescript/native': '7.0.0' };
+const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
+
 const PROGRAM = {
     ...WORKSPACES,
     'packages/infra/package.json': Formatter.formatJson({ name: 'infra', main: './stacks.mjs', ...HOSTING }),
@@ -20,8 +23,6 @@ const PROGRAM = {
     'shared/runtime.json': '{}',
     'shared/storybook.json': '{}',
 };
-const RELEASED = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0', '@typescript/native': '7.0.0' };
-const BUILT = { command: 'true', cache: true, inputs: ['{workspaceRoot}/shared/runtime.json'], outputs: ['{projectRoot}/dist'] };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

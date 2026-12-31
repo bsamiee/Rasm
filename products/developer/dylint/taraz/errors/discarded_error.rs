@@ -55,20 +55,6 @@ enum Gate {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn skipped(cx: &LateContext<'_>, pattern: &Pat<'_>, discard: Discard) -> bool {
-    match pattern.kind {
-        PatKind::Or(alternatives) => alternatives.iter().any(|alternative| skipped(cx, alternative, discard)),
-        PatKind::TupleStruct(qpath, fields, _) =>
-            cx.qpath_res(&qpath, pattern.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr)
-                && match fields {
-                    [] | [Pat { kind: PatKind::Wild | PatKind::Binding(_, _, _, None), .. }] => true,
-                    [Pat { kind: PatKind::Struct(named, [], Some(_)), hir_id, .. }] => matches!(discard, Discard::Statement) && !matches!(cx.qpath_res(named, *hir_id), Res::Def(DefKind::Variant, _)),
-                    _ => false,
-                },
-        _ => false,
-    }
-}
-
 fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, discard: Discard, label: &str, error: Ty<'tcx>) {
     const HANDLED: &str = "match the `Result`, handle each error the caller acts on, and return the rest with `?`";
     let error = with_forced_trimmed_paths!(error.to_string());
@@ -87,6 +73,20 @@ fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, discard: Discar
     emit(cx, DISCARDED_ERROR, node, span, message, |diag| {
         diag.help(help);
     });
+}
+
+fn skipped(cx: &LateContext<'_>, pattern: &Pat<'_>, discard: Discard) -> bool {
+    match pattern.kind {
+        PatKind::Or(alternatives) => alternatives.iter().any(|alternative| skipped(cx, alternative, discard)),
+        PatKind::TupleStruct(qpath, fields, _) =>
+            cx.qpath_res(&qpath, pattern.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr)
+                && match fields {
+                    [] | [Pat { kind: PatKind::Wild | PatKind::Binding(_, _, _, None), .. }] => true,
+                    [Pat { kind: PatKind::Struct(named, [], Some(_)), hir_id, .. }] => matches!(discard, Discard::Statement) && !matches!(cx.qpath_res(named, *hir_id), Res::Def(DefKind::Variant, _)),
+                    _ => false,
+                },
+        _ => false,
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -119,6 +119,37 @@ lint!(|tcx, shared| Pass {
     DISCARDED_ERROR:
         "`Result` errors replaced by a non-saturating fallback, success, or `None`, skipped by a pattern or loop, tested into a `bool` outside a `bool` body, or dropped by a statement or `Err(_)`",
 );
+
+impl Pass {
+    fn failure<'tcx>(&self, cx: &LateContext<'tcx>, held: &'tcx Expr<'tcx>, site: &Expr<'_>) -> Option<Ty<'tcx>> {
+        let (_, error) = result_parts(cx, cx.typeck_results().expr_ty_adjusted(held).peel_refs())?;
+        let called = fn_def_id(cx, held);
+        let viewed = match (called.map(|method| cx.tcx.item_name(method)), receiver_and_arguments(held)) {
+            (Some(sym::as_ref | sym::as_mut | sym::as_deref | sym::as_deref_mut), Some((_, base, []))) if called.opt_parent(cx).opt_impl_ty(cx).is_diag_item(cx, sym::Result) => base,
+            _ => held,
+        };
+        (self.failing(cx, error) && self.inspect_err.is_none_or(|inspect_err| called != Some(inspect_err)) && viewed.res_local_id().is_none_or(|local| !local_used_after_expr(cx, local, site)))
+            .then_some(error)
+    }
+
+    fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && crate::errors::classification::failing(cx, error) }
+    fn query_result<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { pointee(cx, error).opt_def_id().is_some_and(|result| self.query_results.contains(&result)) }
+
+    fn settled<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
+        let arguments = match expr.kind {
+            ExprKind::MethodCall(_, _, arguments, _) | ExprKind::Call(_, arguments) => arguments,
+            _ => &[],
+        };
+        matches!(fn_def_id(cx, expr).and_then(|method| self.methods.get(&method)), Some(None))
+            || for_each_expr_without_closures(arguments, |part| match part.kind {
+                ExprKind::AddrOf(..) => ControlFlow::Continue(Descend::No),
+                _ if self.reply.is_some_and(|reply| cx.typeck_results().expr_ty(part).opt_def_id() == Some(reply)) => ControlFlow::Break(()),
+                _ => ControlFlow::Continue(Descend::Yes),
+            })
+            .is_some()
+            || associated_trait(cx.tcx, cx.tcx.hir_enclosing_body_owner(expr.hir_id).to_def_id()).is_lang_item(cx, LangItem::Drop)
+    }
+}
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -213,6 +244,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             }
         };
+
         let found = match expr.kind {
             ExprKind::Match(scrutinee, [Arm { pat: Pat { kind: PatKind::TupleStruct(..), .. }, .. }, ..], MatchSource::Normal)
                 if let Some(call) = matching_root_macro_call(cx, expr.span, sym::matches_macro)
@@ -313,37 +345,5 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         {
             report(cx, local.hir_id, local.span.source_callsite(), discard, &label, error);
         }
-    }
-}
-
-impl Pass {
-    fn failure<'tcx>(&self, cx: &LateContext<'tcx>, held: &'tcx Expr<'tcx>, site: &Expr<'_>) -> Option<Ty<'tcx>> {
-        let (_, error) = result_parts(cx, cx.typeck_results().expr_ty_adjusted(held).peel_refs())?;
-        let called = fn_def_id(cx, held);
-        let viewed = match (called.map(|method| cx.tcx.item_name(method)), receiver_and_arguments(held)) {
-            (Some(sym::as_ref | sym::as_mut | sym::as_deref | sym::as_deref_mut), Some((_, base, []))) if called.opt_parent(cx).opt_impl_ty(cx).is_diag_item(cx, sym::Result) => base,
-            _ => held,
-        };
-        (self.failing(cx, error) && self.inspect_err.is_none_or(|inspect_err| called != Some(inspect_err)) && viewed.res_local_id().is_none_or(|local| !local_used_after_expr(cx, local, site)))
-            .then_some(error)
-    }
-
-    fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && crate::errors::classification::failing(cx, error) }
-
-    fn query_result<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { pointee(cx, error).opt_def_id().is_some_and(|result| self.query_results.contains(&result)) }
-
-    fn settled<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
-        let arguments = match expr.kind {
-            ExprKind::MethodCall(_, _, arguments, _) | ExprKind::Call(_, arguments) => arguments,
-            _ => &[],
-        };
-        matches!(fn_def_id(cx, expr).and_then(|method| self.methods.get(&method)), Some(None))
-            || for_each_expr_without_closures(arguments, |part| match part.kind {
-                ExprKind::AddrOf(..) => ControlFlow::Continue(Descend::No),
-                _ if self.reply.is_some_and(|reply| cx.typeck_results().expr_ty(part).opt_def_id() == Some(reply)) => ControlFlow::Break(()),
-                _ => ControlFlow::Continue(Descend::Yes),
-            })
-            .is_some()
-            || associated_trait(cx.tcx, cx.tcx.hir_enclosing_body_owner(expr.hir_id).to_def_id()).is_lang_item(cx, LangItem::Drop)
     }
 }

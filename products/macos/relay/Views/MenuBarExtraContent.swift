@@ -111,13 +111,6 @@ private struct StatusRow: View {
     let provider: Provider
     let store: AccountStore
 
-    private var balanceTotal: AccountUsage.CreditBalance? {
-        let accounts = store.accounts.filter { model in model.provider == provider }
-        let now = store.signInsCheckedAt
-        let balances = accounts.compactMap { model in model.currentUsage(at: now)?.balance }
-        return !balances.isEmpty && balances.count == accounts.count ? .init(remaining: balances.reduce(0) { total, balance in total + balance.remaining }) : nil
-    }
-
     var body: some View {
         HStack(spacing: theme.spacing.item) {
             switch store.signIn {
@@ -129,6 +122,13 @@ private struct StatusRow: View {
                 Button("Add Account", systemImage: "person.badge.plus") { store.addAccount(provider) }.buttonStyle(.surface).fixedSize().disabled(!store.canAddAccount)
             }
         }.font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
+    }
+
+    private var balanceTotal: AccountUsage.CreditBalance? {
+        let accounts = store.accounts.filter { model in model.provider == provider }
+        let now = store.signInsCheckedAt
+        let balances = accounts.compactMap { model in model.currentUsage(at: now)?.balance }
+        return !balances.isEmpty && balances.count == accounts.count ? .init(remaining: balances.reduce(0) { total, balance in total + balance.remaining }) : nil
     }
 
     @ContentBuilder private func status(of attempt: SignInAttempt) -> some View {
@@ -167,12 +167,12 @@ struct AccountCards: View {
     let menuBar: MenuBar
     let now: Date
 
-    private var removal: LoginStore? { removing.flatMap { model in menuBar.store.accepts(.remove, for: model) ? model.loginStore : nil } }
-
     var body: some View {
         VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, menuBar: menuBar, now: now, remove: { removing = model }).reorderItem(model.id) }.reorderable() }
             .task(id: removal) { await confirmRemoval() }.onDisappear { removing = nil }
     }
+
+    private var removal: LoginStore? { removing.flatMap { model in menuBar.store.accepts(.remove, for: model) ? model.loginStore : nil } }
 
     private func confirmRemoval() async {
         switch (removing, removal) {
@@ -235,6 +235,18 @@ struct AccountCard: View {
         }
     }
 
+    private var refreshNotes: [String?] {
+        switch (model.running?.kind, model.lastFailure) {
+        case (.refresh, _): return ["Checking usage…"]
+        case (_, let failure?) where failure.operation == .refresh:
+            let error = failure.cause
+            let reason = error.cause.is(\.usageUnavailable) ? "No new data" : error.presentation
+            let retry = model.pendingUsage.retry.flatMap { date in date > now ? "Retry at \(date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).hour().minute()))" : nil }
+            return [reason, retry]
+        default: return [model.usage == nil ? model.failure?.cause.presentation ?? "Usage unavailable" : nil]
+        }
+    }
+
     private func header(_ signIn: (cause: SignInCause?, expiresAt: Date?)) -> some View {
         HStack(spacing: theme.spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
@@ -270,18 +282,6 @@ struct AccountCard: View {
             case (nil, let reading?): usageNotes(reading) + (model.usageIsStale || model.lastFailure?.operation == .refresh ? refreshNotes : [])
             }
         return parts.compactMap(\.self)
-    }
-
-    private var refreshNotes: [String?] {
-        switch (model.running?.kind, model.lastFailure) {
-        case (.refresh, _): return ["Checking usage…"]
-        case (_, let failure?) where failure.operation == .refresh:
-            let error = failure.cause
-            let reason = error.cause.is(\.usageUnavailable) ? "No new data" : error.presentation
-            let retry = model.pendingUsage.retry.flatMap { date in date > now ? "Retry at \(date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).hour().minute()))" : nil }
-            return [reason, retry]
-        default: return [model.usage == nil ? model.failure?.cause.presentation ?? "Usage unavailable" : nil]
-        }
     }
 
     private func usageNotes(_ reading: AccountUsage) -> [String?] {

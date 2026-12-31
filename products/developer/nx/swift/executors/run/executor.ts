@@ -31,7 +31,7 @@ const readInvocations = Effect.fnUntraced(function* (log: string, printed?: stri
     return records.filter(({ sources }) => sources.length > 0);
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runExecutor = executor(
     Schema.Struct({

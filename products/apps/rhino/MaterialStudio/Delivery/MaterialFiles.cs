@@ -39,6 +39,15 @@ internal static class MaterialFiles {
 
     // --- [OPENING]
 
+    internal static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
+        (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file =>
+            Matches(file, DesignExtension) || Matches(file, LibraryExtension) || Matches(file, WeavingExtension) || s_surfaces.Exists(format => format.Holds(file.To())));
+        return (materials.Strict(), Weave(state)) switch {
+            ([var only], { IsSome: true } woven) when Matches(only, WeavingExtension) => woven.Traverse(place => Rewoven(state, place, only)).As().Map(unit),
+            (var opened, _) => Added(state.Document, opened),
+        } >> TextureImport.Choose(state, textures);
+    }
+
     private static bool Matches(FilePath file, FileExtension extension)
         => file.Extension.Exists(held => string.Equals(held.Name, extension.Name, StringComparison.OrdinalIgnoreCase));
 
@@ -55,15 +64,6 @@ internal static class MaterialFiles {
 
         (string, IO<RenderContent>, Option<MaterialAppearance>) Stated(string name, MaterialAppearance appearance)
             => (name, appearance.Create(doc, Some(name)).Map(static material => (RenderContent)material), Some(appearance));
-    }
-
-    internal static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
-        (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file =>
-            Matches(file, DesignExtension) || Matches(file, LibraryExtension) || Matches(file, WeavingExtension) || s_surfaces.Exists(format => format.Holds(file.To())));
-        return (materials.Strict(), Weave(state)) switch {
-            ([var only], { IsSome: true } woven) when Matches(only, WeavingExtension) => woven.Traverse(place => Rewoven(state, place, only)).As().Map(unit),
-            (var opened, _) => Added(state.Document, opened),
-        } >> TextureImport.Choose(state, textures);
     }
 
     private static IO<Unit> Added(RhinoDoc doc, Seq<FilePath> files)

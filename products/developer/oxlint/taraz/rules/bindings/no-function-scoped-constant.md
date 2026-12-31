@@ -4,11 +4,11 @@
 
 ## [01]-[REASON]
 
-Bind reusable values at module scope or once during layer and service construction. Schema transformations read their input schema when applied. A transform stays inside its function when the input schema or a preceding pipeline step depends on local values.
+Bind reusable values at module scope or once during layer and service construction. Schema transformations read their input schema when applied. Transforms stay inside their function when the input schema or a preceding pipeline step depends on local values.
 
 Reuse a `RegExp` constructed from named constants when every use is `test` or `exec`. Global and sticky patterns advance `lastIndex`. Patterns passed to other callers can change.
 
-Effect compiles a schema once and keeps the parser with it, so `Schema.is` and `Schema.decodeUnknownSync` over a bound schema cost nothing per call and stay where they read best. Building a schema allocates a new one to compile. Modules importing a test runner build each value a handful of times and stay unreported.
+Effect compiles a schema once and keeps the parser with it. `Schema.is` and `Schema.decodeUnknownSync` over a bound schema cost nothing per call and stay at their call site. Building a schema allocates a new one to compile. Modules importing a test runner stay unreported.
 
 ## [02]-[REFUSED]
 
@@ -32,4 +32,4 @@ const read = (raw: unknown) => Schema.decodeUnknownSync(Page)(raw);
 
 ## [04]-[FIX]
 
-`oxlint --fix` moves a value bound to its own `const` above the enclosing statement when its name is free in the module and every binding it reads is declared earlier. A value built inline needs a name only its author can choose.
+`oxlint --fix` moves a value bound to its own `const` above the enclosing statement when its name is free in the module and every binding it reads is declared earlier. Inline values need an author-chosen name.

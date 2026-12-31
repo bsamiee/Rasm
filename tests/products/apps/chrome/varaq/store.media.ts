@@ -12,8 +12,6 @@ import { SwitcherPage } from '#/switcher-page';
 const FONT = import.meta.resolve('@fontsource-variable/inter');
 const { root, outDir } = builtApp(import.meta.resolve('@rasm/varaq/package.json'));
 
-// --- [SITES]
-
 const SITES = [
     {
         host: 'journal',
@@ -79,8 +77,6 @@ const markup = ({ title, color, css, body }: (typeof SITES)[number]) =>
     `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${color}"/><circle cx="16" cy="16" r="7" fill="white"/></svg>`)}"><link rel="stylesheet" href="${new URL(FONT).pathname}"><style>:root { color-scheme: light; font: 17px / 1.6 'Inter Variable' } body { margin: 0; min-height: 100vh } ${css}</style>${body}`;
 
 const stage = { url: address(SITES[0]), body: markup(SITES[0]) };
-
-// --- [PANEL]
 
 const showPanel = (drive?: (panel: Frame, page: Page) => Promise<unknown>) => async (page: Page, extension: ChromeExtension) => {
     const switcher = new SwitcherPage(page, extension);

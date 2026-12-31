@@ -26,6 +26,23 @@ namespace Darkroom.Queue;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QueuePlanning {
+    private static Group<Workspace> Region { get; } = new(
+        Row.Change(Wording.Write(LocalText.Culture, "Views.AddRegion"), static (Workspace workspace) =>
+            workspace with { Queue = workspace.Queue.Added(workspace.Now with { Id = Guid.CreateVersion7() }) }),
+        Row.Change(Wording.Write(LocalText.Culture, "Views.ClearRegion"), static (Workspace workspace) => workspace with { View = workspace.View with { Region = None } })) {
+        Shown = static workspace => workspace.View.Region.IsSome,
+    };
+
+    private static Group<Workspace> Checks { get; } = new(
+        new Items<Workspace, RenderFinding>(new Property<Workspace, Seq<RenderFinding>>(new Key.Named(nameof(Checks)),
+            Wording.Write(LocalText.Culture, "Check.BeforeStart"),
+            static workspace => Some(workspace.Run.MissingAssets + workspace.Run.Findings.Filter(static finding => finding.Asset.IsNone)))) {
+            Ordered = false,
+            Removable = false,
+            Face = Finding,
+        }.Styled(arrangement: new Arrangement.List())) { Name = Wording.Write(LocalText.Culture, "Check.BeforeStart"), Shown = static workspace => !workspace.Run.Findings.IsEmpty };
+
+    public static Seq<Group<Workspace>> Groups => [new(ViewRows.Entries), Checks, Region];
 
     // --- [VIEWS]
 
@@ -173,14 +190,26 @@ internal static class QueuePlanning {
         };
     }
 
-    private static Group<Workspace> Region { get; } = new(
-        Row.Change(Wording.Write(LocalText.Culture, "Views.AddRegion"), static (Workspace workspace) =>
-            workspace with { Queue = workspace.Queue.Added(workspace.Now with { Id = Guid.CreateVersion7() }) }),
-        Row.Change(Wording.Write(LocalText.Culture, "Views.ClearRegion"), static (Workspace workspace) => workspace with { View = workspace.View with { Region = None } })) {
-        Shown = static workspace => workspace.View.Region.IsSome,
-    };
-
-    public static Seq<Group<Workspace>> Groups => [new(ViewRows.Entries), Checks, Region];
+    private static Item<RenderFinding> Finding(Workspace workspace, RenderFinding finding) {
+        Seq<Guid> affected = finding.Asset.Match(Some: path => workspace.Run.Affected.Find(path).IfNone([]),
+            None: () => finding.Owner.IsSome && finding.Jobs.Count < workspace.Run.Planned.Count ? finding.Jobs.Choose(at => workspace.Run.Planned.At(at)).Strict() : []);
+        Seq<string> names = workspace.Queue.Entries.Filter(entry => affected.Exists(id => id == entry.Id))
+            .Map(entry => Overlays.CameraName(workspace, Some(entry)));
+        bool block = (finding.Reason.AsIterable() + finding.Reason.Inner.ToSeq().AsIterable())
+            .Exists(static error => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<RhinoReason> fault
+                && (fault.Reason == Some(RhinoReason.Unreadable) || fault.Reason == Some(RhinoReason.Mismatched)))).As().IsEmpty);
+        string title = finding.Asset.Map(path =>
+            Wording.Write(LocalText.Culture, block ? "Check.MovedBlock" : "Check.MissingTexture", ("file", Path.GetFileName(path)))).IfNone(finding.Reason.Message);
+        return new Item<RenderFinding>(title) {
+            Note = names.IsEmpty ? finding.Owner.Filter(owner => !string.Equals(owner, title, StringComparison.Ordinal))
+                : Some(Wording.Write(LocalText.Culture, "Check.InViews", ("owner", finding.Owner
+                    .IfNone(finding.Reason.Message)), ("views", Wording.FormatList(names, LocalText.Culture)))),
+            Actions = finding.Remedy.Map(remedy => (Command<RenderFinding>)Row.Run<RenderFinding>(
+                finding.Asset.IsSome ? Wording.Write(LocalText.Culture, block ? "Check.Locate" : "Check.FindIt") : remedy.Caption, _ => remedy.Run)).ToSeq()
+                + Conversions.Present(!finding.Objects.IsEmpty, (Command<RenderFinding>)Row.Run<RenderFinding>(Wording.Write(LocalText.Culture, "Check.SelectObjects"),
+                    held => IO.lift(() => ignore(workspace.Document.Objects.Select(held.Objects))).OnMainThread)).ToSeq(),
+        };
+    }
 
     // --- [SCHEDULE]
 
@@ -249,36 +278,6 @@ internal static class QueuePlanning {
                        Run: DeliveryJournals.Clear >> DeliveryReading.Refresh(workspace.Document)))
                from chosen in ViewRows.Chosen(workspace, "Queue.Clear", choices[0], choices, static choice => new Item<(string Caption, IO<Unit> Run)>(choice.Caption), static choice => choice.Run)
                select chosen;
-    }
-
-    private static Group<Workspace> Checks { get; } = new(
-        new Items<Workspace, RenderFinding>(new Property<Workspace, Seq<RenderFinding>>(new Key.Named(nameof(Checks)),
-            Wording.Write(LocalText.Culture, "Check.BeforeStart"),
-            static workspace => Some(workspace.Run.MissingAssets + workspace.Run.Findings.Filter(static finding => finding.Asset.IsNone)))) {
-            Ordered = false,
-            Removable = false,
-            Face = Finding,
-        }.Styled(arrangement: new Arrangement.List())) { Name = Wording.Write(LocalText.Culture, "Check.BeforeStart"), Shown = static workspace => !workspace.Run.Findings.IsEmpty };
-
-    private static Item<RenderFinding> Finding(Workspace workspace, RenderFinding finding) {
-        Seq<Guid> affected = finding.Asset.Match(Some: path => workspace.Run.Affected.Find(path).IfNone([]),
-            None: () => finding.Owner.IsSome && finding.Jobs.Count < workspace.Run.Planned.Count ? finding.Jobs.Choose(at => workspace.Run.Planned.At(at)).Strict() : []);
-        Seq<string> names = workspace.Queue.Entries.Filter(entry => affected.Exists(id => id == entry.Id))
-            .Map(entry => Overlays.CameraName(workspace, Some(entry)));
-        bool block = (finding.Reason.AsIterable() + finding.Reason.Inner.ToSeq().AsIterable())
-            .Exists(static error => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<RhinoReason> fault
-                && (fault.Reason == Some(RhinoReason.Unreadable) || fault.Reason == Some(RhinoReason.Mismatched)))).As().IsEmpty);
-        string title = finding.Asset.Map(path =>
-            Wording.Write(LocalText.Culture, block ? "Check.MovedBlock" : "Check.MissingTexture", ("file", Path.GetFileName(path)))).IfNone(finding.Reason.Message);
-        return new Item<RenderFinding>(title) {
-            Note = names.IsEmpty ? finding.Owner.Filter(owner => !string.Equals(owner, title, StringComparison.Ordinal))
-                : Some(Wording.Write(LocalText.Culture, "Check.InViews", ("owner", finding.Owner
-                    .IfNone(finding.Reason.Message)), ("views", Wording.FormatList(names, LocalText.Culture)))),
-            Actions = finding.Remedy.Map(remedy => (Command<RenderFinding>)Row.Run<RenderFinding>(
-                finding.Asset.IsSome ? Wording.Write(LocalText.Culture, block ? "Check.Locate" : "Check.FindIt") : remedy.Caption, _ => remedy.Run)).ToSeq()
-                + Conversions.Present(!finding.Objects.IsEmpty, (Command<RenderFinding>)Row.Run<RenderFinding>(Wording.Write(LocalText.Culture, "Check.SelectObjects"),
-                    held => IO.lift(() => ignore(workspace.Document.Objects.Select(held.Objects))).OnMainThread)).ToSeq(),
-        };
     }
 
     private static string PlaceText(QueueTarget target)

@@ -37,7 +37,7 @@ internal static class PhysicalEditor {
     private static Group<StudioState> InStudio(Group<PhysicalMaterial> group)
         => group.Under<StudioState>(static state => state.Physical, static (state, material) => state.With(material));
 
-    // --- [TEXTURES]
+    // --- [MAPS]
 
     private static readonly Group<MaterialTexture> s_image = new(
         Row.Of<MaterialTexture, FilePath>("Image", static map => map.File, static (map, file) => map.WithImage(file),
@@ -53,8 +53,6 @@ internal static class PhysicalEditor {
             with { Shown = static map => map.Linear.IsSome },
         Row.Of<MaterialTexture, bool>("Use alpha", static map => map.UseAlpha, static (map, value) => map with { UseAlpha = Some(value) })
             with { Shown = static map => map.UseAlpha.IsSome });
-
-    // --- [MAPPING]
 
     private static Seq<Row<T>> Axes<T>(string name, Func<T, Vector3d> read, Func<T, Vector3d, T> write, Func<T, Scale>? scale = null) where T : notnull
         => Seq("U", "V", "W").Map<Row<T>>((axis, index) => Row.Of<T, double>($"{name} {axis}",
@@ -99,8 +97,6 @@ internal static class PhysicalEditor {
         ]),
     ];
 
-    // --- [SLOTS]
-
     private static Item<MaterialTexture> Image(MaterialTexture map) => new(map.IsNormalMap ? "Normal" : TextureImport.Title(map.Role)) {
         Note = map.File.Map(static file => Path.GetFileName(file.To())),
         Terms = map.File.Map(static file => file.To()).ToSeq(),
@@ -135,7 +131,7 @@ internal static class PhysicalEditor {
                 Shown = static material => !material.Textures.IsEmpty,
             }))) { Name = "Maps", Shown = static state => state.Physical.IsSome };
 
-    // --- [SOURCE]
+    // --- [CONTROLS]
 
     private static Option<MaterialFinish> Source(StudioState state)
         => state.Physical.Bind(_ => state.Stored).Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id)))

@@ -13,10 +13,12 @@ import { test } from '#/cargo-workspace';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
+
 const crate = (name: string, version = '1.0.0') => {
     const root = posix.join('crates', name);
     return { name, root, path: posix.join(root, 'Cargo.toml'), text: `[package]\nname = "${name}"\nversion = "${version}"\nedition = "2024"\n` };
 };
+
 const app = crate('app');
 const kit = crate('kit');
 const GRAPH: ProjectGraph = { nodes: Record.fromIterableWith([app, kit], ({ name, root }) => [name, { name, type: 'lib', data: { root, release: { version: { versionActionsOptions: { workspace: 'Cargo.toml' } } } } }]), dependencies: {} };

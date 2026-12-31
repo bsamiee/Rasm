@@ -49,8 +49,6 @@ impl Output {
 
     pub(super) fn lines(&self) -> impl Iterator<Item = (u64, &Line)> { iter::zip(self.first().., &self.lines) }
 
-    const fn first(&self) -> u64 { self.next.saturating_sub(self.lines.len().saturating_cast()) }
-
     pub(super) fn record(&mut self, origin: Origin, chunk: &str) {
         let (origin, (mut decoder, buffered, was_clipped)) = match self.partial.remove_entry(&origin) {
             Some(partial) => partial,
@@ -104,6 +102,8 @@ impl Output {
         });
         self.partial = partial;
     }
+
+    const fn first(&self) -> u64 { self.next.saturating_sub(self.lines.len().saturating_cast()) }
 
     fn complete(&mut self, origin: Arc<Origin>, text: String, clipped: bool) {
         self.lines.retain_back(Self::KEPT - 1);

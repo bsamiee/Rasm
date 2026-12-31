@@ -3,9 +3,9 @@ import { runProcess } from '@rasm/process/run';
 import { Effect, FileSystem, Record } from 'effect';
 import { PulumiProject } from '#/project';
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-export default ({ packages }: { readonly packages: typeof PulumiProject.Packages.Type }) => ({
+const sdks = ({ packages }: { readonly packages: typeof PulumiProject.Packages.Type }) => ({
     [PulumiProject.sdks]: {
         make: (_: object, stage: string) =>
             Effect.forEach(
@@ -21,3 +21,7 @@ export default ({ packages }: { readonly packages: typeof PulumiProject.Packages
             ),
     },
 });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export default sdks;

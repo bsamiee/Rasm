@@ -13,7 +13,6 @@ namespace Taraz.CSharp.Collections;
 
 internal sealed class GeneratorSteps(CompilationStart host) {
     private readonly ImmutableArray<IMethodSymbol> _withComparer = GetMethods(host.Type(typeof(IncrementalValueProviderExtensions)), nameof(IncrementalValueProviderExtensions.WithComparer));
-
     private readonly ImmutableArray<IMethodSymbol> _trackingName = GetMethods(host.Type(typeof(IncrementalValueProviderExtensions)), nameof(IncrementalValueProviderExtensions.WithTrackingName));
 
     internal ImmutableArray<ISymbol> Projections { get; } = [
@@ -57,8 +56,6 @@ internal sealed class ComparerContracts(CompilationStart host) {
     internal static IEnumerable<IArgumentOperation> Arguments(IOperation operation)
         => operation is ICollectionExpressionOperation collection ? collection.ConstructArguments.OfType<IArgumentOperation>() : CallGraph.Arguments(operation);
 
-    private bool IsComparer(IParameterSymbol parameter) => IsOneOf(parameter.OriginalDefinition.Type, _contracts);
-
     internal IParameterSymbol? Comparer(IMethodSymbol method)
         => _comparers.GetOrAdd(method, bound => bound.Parameters.FirstOrDefault(IsComparer) ?? (
             from overload in bound.Alternatives()
@@ -80,6 +77,8 @@ internal sealed class ComparerContracts(CompilationStart host) {
         && contract.Parameters[contract.Parameters.Length > called.Parameters.Length && ordinal >= comparer.Ordinal ? ordinal + 1 : ordinal].Type
             is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var result }
         && SymbolEqualityComparer.Default.Equals(result, key);
+
+    private bool IsComparer(IParameterSymbol parameter) => IsOneOf(parameter.OriginalDefinition.Type, _contracts);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -88,7 +87,6 @@ internal sealed class ComparerContracts(CompilationStart host) {
 public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.ValueEquality) {
     private sealed class ComparedTypes(CompilationStart host) : ScopeAnalyzer<(ITypeSymbol Type, (Location Location, string Name)? Output), CompilationAnalysisContext> {
         private readonly ComparerContracts _comparers = host.Table(static start => new ComparerContracts(start));
-
         private readonly INamedTypeSymbol? _immutableArray = host.Type(typeof(ImmutableArray<>));
 
         private readonly ImmutableArray<ISymbol> _equals = [
@@ -97,15 +95,10 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
         ];
 
         private readonly INamedTypeSymbol? _equatable = host.Type(typeof(IEquatable<>));
-
         private readonly ImmutableArray<ISymbol> _defaultComparers = host.Members("P:System.Collections.Generic.EqualityComparer`1.Default");
-
         private readonly INamedTypeSymbol? _equalityComparer = host.Type(typeof(IEqualityComparer<>));
-
         private readonly INamedTypeSymbol? _option = LanguageExtSymbols.For(host).Option;
-
         private readonly ImmutableArray<ISymbol> _hashedCollections = host.Members("T:LanguageExt.HashMap`2", "T:LanguageExt.AtomHashMap`2", "T:LanguageExt.HashSet`1");
-
         private readonly GeneratorSteps _steps = host.Table(static start => new GeneratorSteps(start));
 
         internal override ImmutableArray<OperationKind> Kinds

@@ -4,7 +4,7 @@ Reports compact and pretty JSON serialized to a `String` only to take its bytes.
 
 ## [01]-[REASON]
 
-`serde_json::to_string` builds its text from `to_vec`. A caller taking the bytes can use the byte serializer directly. The pretty serializers follow the same pattern.
+`serde_json::to_string` builds its text from `to_vec`. Callers taking bytes can use the byte serializer directly. Pretty serializers follow the same pattern.
 
 ## [02]-[REWRITE]
 

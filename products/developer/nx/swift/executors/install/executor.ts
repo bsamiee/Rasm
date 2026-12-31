@@ -12,7 +12,7 @@ import { runDeveloperTool } from '#/run-developer-tool';
 
 const APPLICATIONS = PathFilter.select(['**/*.app', PathFilter.exclude('**/*.app/*')]);
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const installExecutor = executor(
     Schema.Struct({

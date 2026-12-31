@@ -25,6 +25,7 @@ namespace Arches.Viewport.Drawing;
 
 internal static class Construction {
     private static readonly ConditionalWeakTable<Arch, Widget> s_settingOut = [];
+
     private static readonly ICache<(ArchShape Shape, Scale Rise), Seq<(double Rise, Complex Center)>> s_centers =
         new ConcurrentLruBuilder<(ArchShape, Scale), Seq<(double, Complex)>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
@@ -44,6 +45,18 @@ internal static class Construction {
 
     public static Seq<Handle> Across(WidgetState<ArchState> state, Bound<double> rise, Handle crown, Option<DraftingAids> aids)
         => rise.Domain is Domain<double>.Measured { Scale: var scale } ? Opened(state, rise, scale, crown, aids) : [crown];
+
+    internal static Widget Courses(ArchState state) {
+        Arch arch = state.Arch;
+        Point3d middle = arch.Span.Frame.Origin;
+        Vector3d width = 0.65d * arch.Length * arch.Span.Frame.XAxis;
+        return Monoid.combine(state.CourseMarks.Filter(height => double.Abs(height - arch.Springing) <= arch.Length + double.Abs(arch.Ramp))
+            .Map(height => {
+                Point3d at = middle + arch.Up * height;
+                bool met = double.Min(double.Abs(height - arch.Stilt), double.Abs(height - arch.Stilt - double.Abs(arch.Ramp))) <= ArchProfile.Tolerance * arch.Length;
+                return (Widget)Trace(new Primitive.Path(at - width, at + width), met ? s_line.Stroked(Caught, 1.6d) : s_line.Faded(0.34d) with { Dash = Broken });
+            }));
+    }
 
     private static Seq<Handle> Opened(WidgetState<ArchState> state, Bound<double> rise, Scale scale, Handle crown, Option<DraftingAids> aids) {
         ArchState held = state.Value;
@@ -116,18 +129,6 @@ internal static class Construction {
             placed with { Beside = placed.Beside + Seq(center, left, right, foot, head) + sides + grid.While(field).Parts + drawing.While(visible).Parts },
             .. pulls.Map(pull => pull.While(settable)),
         ];
-    }
-
-    internal static Widget Courses(ArchState state) {
-        Arch arch = state.Arch;
-        Point3d middle = arch.Span.Frame.Origin;
-        Vector3d width = 0.65d * arch.Length * arch.Span.Frame.XAxis;
-        return Monoid.combine(state.CourseMarks.Filter(height => double.Abs(height - arch.Springing) <= arch.Length + double.Abs(arch.Ramp))
-            .Map(height => {
-                Point3d at = middle + arch.Up * height;
-                bool met = double.Min(double.Abs(height - arch.Stilt), double.Abs(height - arch.Stilt - double.Abs(arch.Ramp))) <= ArchProfile.Tolerance * arch.Length;
-                return (Widget)Trace(new Primitive.Path(at - width, at + width), met ? s_line.Stroked(Caught, 1.6d) : s_line.Faded(0.34d) with { Dash = Broken });
-            }));
     }
 
     private static Widget Field(WidgetState<ArchState> state, Bound<double> width, double anchor, Bound<double> rise, double factor, double extent, double top,

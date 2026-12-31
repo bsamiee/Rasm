@@ -8,6 +8,10 @@ import { test } from '@rasm/testing-nx/xcode-workspace';
 import { Record, Schema } from 'effect';
 import { expect, vi } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeReport = Schema.decodeSync(Comparison.Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const project = 'MetalBenchmarks';
@@ -15,10 +19,10 @@ const packagePath = 'tests/benchmarks/swift';
 const reportFile = 'reports/MetalBenchmarks.bench.json';
 const graph = { nodes: { [project]: { name: project, type: 'lib', data: { root: 'tests/benchmarks/swift/Benchmarks/MetalBenchmarks', metadata: { host: 'metal' }, targets: { bench: { executor: '@rasm/nx-swift:bench' } } } } }, dependencies: { [project]: [] } } satisfies ProjectGraph;
 const task = { graph, project, target: 'bench' };
-const histogram = (metric: string, phase = 'timed') => `${phase}/Current_run.MetalBenchmarks.Renderer_4-passes-timed_2073600-pixels.${metric}.histogram.samples.tsv`;
 const time = 'gpu_ns \n512\n768\n';
 const refusal = 'refused: thermal state 3 is above nominal\nrefused: Low Power Mode is on\n';
-const decodeReport = Schema.decodeSync(Comparison.Json);
+
+const histogram = (metric: string, phase = 'timed') => `${phase}/Current_run.MetalBenchmarks.Renderer_4-passes-timed_2073600-pixels.${metric}.histogram.samples.tsv`;
 
 const it = test.extend('measure', ({ workspace, benchmarks }) =>
     (files: Readonly<Record<string, string>>, { stdout = '', stderr = '', status = 0 } = {}) => {

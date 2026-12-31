@@ -160,71 +160,7 @@ def _start_time(playback: Playback, take: Take, progress: Progress, /) -> Outcom
     return Error(Fault.of(Reason.ABSENT, f"{trigger.within:g} s of {trigger.solver}", member=f"{trigger.field} over {trigger.level:g} above {trigger.height:g} m"))
 
 
-# --- [REELS]
-
-
-def _reel_loader(libraries: _CaptureSession, take: Take, folder: Path, run: _Recording, start: float, /) -> Callable[[str, float], Outcome[Texture]]:
-    (columns, rows), shine = take.size, numpy.array([take.white, take.white, take.white, 1.0], numpy.float32)
-
-    def fit_aspect(plane: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
-        height, width = plane.shape[:2]
-        shown = columns * take.pixel_shape, rows
-        across, down = (min(width / shown[0], height / shown[1]) * side for side in shown)
-        return reduced(plane, (0.5 * (width - across), 0.5 * (height - down), across, down), take.size)
-
-    @lru_cache(maxsize=2 * len(run.scene.references))
-    def upload(shown: float | str, /) -> Outcome[Texture]:
-        level = libraries.read_linear_rgba(folder / shown).bind(fit_aspect) if isinstance(shown, str) else Ok(numpy.full((rows, columns, 4), (shown, shown, shown, 1.0), numpy.float32))
-        return level.bind(lambda plane: libraries.queue.upload(plane * shine))
-
-    plate = lru_cache(maxsize=len(run.scene.references))(msgspec.json.Decoder(Reel).decode)
-    return lambda reel, moment: upload(plate(reel).source_at(round((moment - start) / take.step)))
-
-
 # --- [RECORDING]
-
-
-def _frame_encoder(take: Take, /) -> Callable[[NDArray[numpy.float32]], NDArray[numpy.uint8]]:
-    grade, (columns, rows), (left, top) = take.grade, take.size, take.inset
-    cdl = PyOpenColorIO.CDLTransform(slope=grade.slope, offset=grade.offset, power=grade.power, sat=grade.saturation)
-    cdl.setStyle(PyOpenColorIO.CDL_NO_CLAMP)
-    steps = (PyOpenColorIO.Config.CreateRaw().getProcessor(cdl).getDefaultCPUProcessor(), srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE)) if take.transfer is Transfer.LIGHT else ()
-
-    def encode(plane: NDArray[numpy.float32], /) -> NDArray[numpy.uint8]:
-        held = Coding.ROUNDED.coded(reduce(lambda shown, step: applied(step, shown), steps, plane), Depth.UINT8)
-        codes = numpy.zeros((rows, columns, 3), numpy.uint8)
-        picture = codes[top : max(0, rows - take.foot), left:]
-        picture[:] = held[: picture.shape[0], : picture.shape[1]]
-        return codes
-
-    return encode
-
-
-def _record(libraries: _CaptureSession, take: Take, source: Path, folder: Path, run: _Recording, /) -> Outcome[tuple[Capture, ...]]:
-    paths = tuple(folder / capture.file for capture, _ in run.clips)
-    kept, encode = frozenset(round(seconds * take.rate) for seconds in take.stills), _frame_encoder(take)
-
-    def encode_frame(index: int, pictures: Mapping[str, Texture], /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
-        planes = tuple(numpy.divide(pictures[ending].read()[..., :3], take.white, dtype=numpy.float32) for _, ending in run.clips)
-        stills = (
-            ImageFile(pixels=plane, colorspace=REC709_SCENE).written(path.with_suffix(f".{index:04d}.exr"), Storage(depth=Depth.HALF), {}, libraries.config)
-            for path, plane in zip(paths, planes, strict=True)
-            if index in kept
-        )
-        return completed(stills).map(lambda _: tuple(map(encode, planes)))
-
-    def record_clips(playback: Playback, start: float, /) -> Outcome[tuple[Path, ...]]:
-        loader = _reel_loader(libraries, take, source, run, start)
-
-        def render_frame(index: int, /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
-            if index % math.ceil(take.rate) == 0:
-                sys.stderr.write(f"{run.clips[0][0].specimen}: {index} of {take.count} pictures\n")
-            return playback.at(start + index * take.step, supplied=loader, progress=libraries.progress).bind(partial(encode_frame, index))
-
-        return write_clips(paths, take.size, take.rate, map(render_frame, range(take.count)), pixel_shape=take.pixel_shape)
-
-    opened = run.scene.play(libraries.effects, run.solvers, libraries.read_linear_rgba)
-    return opened.bind(lambda playback: _start_time(playback, take, libraries.progress).bind(partial(record_clips, playback))).map(lambda _: tuple(capture for capture, _ in run.clips))
 
 
 def _capture_take(libraries: _CaptureSession, source: Path, shoot: Shoot, name: str, output: Path, revision: str, /) -> Outcome[_CaptureResult]:
@@ -264,3 +200,64 @@ def _capture_take(libraries: _CaptureSession, source: Path, shoot: Shoot, name: 
     if take.pieces > 1 and not shoot.varies_per_piece(take):
         return Error(Fault.of(Reason.UNMET, f"{take.pieces} pieces of {shoot.name}", member="a place that takes the number of the piece"))
     return combined(file_hash(source), accumulated(_scene(libraries, shoot, take, source.parent, piece) for piece in range(1, take.pieces + 1))).bind(write_take)
+
+
+def _record(libraries: _CaptureSession, take: Take, source: Path, folder: Path, run: _Recording, /) -> Outcome[tuple[Capture, ...]]:
+    paths = tuple(folder / capture.file for capture, _ in run.clips)
+    kept, encode = frozenset(round(seconds * take.rate) for seconds in take.stills), _frame_encoder(take)
+
+    def encode_frame(index: int, pictures: Mapping[str, Texture], /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
+        planes = tuple(numpy.divide(pictures[ending].read()[..., :3], take.white, dtype=numpy.float32) for _, ending in run.clips)
+        stills = (
+            ImageFile(pixels=plane, colorspace=REC709_SCENE).written(path.with_suffix(f".{index:04d}.exr"), Storage(depth=Depth.HALF), {}, libraries.config)
+            for path, plane in zip(paths, planes, strict=True)
+            if index in kept
+        )
+        return completed(stills).map(lambda _: tuple(map(encode, planes)))
+
+    def record_clips(playback: Playback, start: float, /) -> Outcome[tuple[Path, ...]]:
+        loader = _reel_loader(libraries, take, source, run, start)
+
+        def render_frame(index: int, /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
+            if index % math.ceil(take.rate) == 0:
+                sys.stderr.write(f"{run.clips[0][0].specimen}: {index} of {take.count} pictures\n")
+            return playback.at(start + index * take.step, supplied=loader, progress=libraries.progress).bind(partial(encode_frame, index))
+
+        return write_clips(paths, take.size, take.rate, map(render_frame, range(take.count)), pixel_shape=take.pixel_shape)
+
+    opened = run.scene.play(libraries.effects, run.solvers, libraries.read_linear_rgba)
+    return opened.bind(lambda playback: _start_time(playback, take, libraries.progress).bind(partial(record_clips, playback))).map(lambda _: tuple(capture for capture, _ in run.clips))
+
+
+def _reel_loader(libraries: _CaptureSession, take: Take, folder: Path, run: _Recording, start: float, /) -> Callable[[str, float], Outcome[Texture]]:
+    (columns, rows), shine = take.size, numpy.array([take.white, take.white, take.white, 1.0], numpy.float32)
+
+    def fit_aspect(plane: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
+        height, width = plane.shape[:2]
+        shown = columns * take.pixel_shape, rows
+        across, down = (min(width / shown[0], height / shown[1]) * side for side in shown)
+        return reduced(plane, (0.5 * (width - across), 0.5 * (height - down), across, down), take.size)
+
+    @lru_cache(maxsize=2 * len(run.scene.references))
+    def upload(shown: float | str, /) -> Outcome[Texture]:
+        level = libraries.read_linear_rgba(folder / shown).bind(fit_aspect) if isinstance(shown, str) else Ok(numpy.full((rows, columns, 4), (shown, shown, shown, 1.0), numpy.float32))
+        return level.bind(lambda plane: libraries.queue.upload(plane * shine))
+
+    plate = lru_cache(maxsize=len(run.scene.references))(msgspec.json.Decoder(Reel).decode)
+    return lambda reel, moment: upload(plate(reel).source_at(round((moment - start) / take.step)))
+
+
+def _frame_encoder(take: Take, /) -> Callable[[NDArray[numpy.float32]], NDArray[numpy.uint8]]:
+    grade, (columns, rows), (left, top) = take.grade, take.size, take.inset
+    cdl = PyOpenColorIO.CDLTransform(slope=grade.slope, offset=grade.offset, power=grade.power, sat=grade.saturation)
+    cdl.setStyle(PyOpenColorIO.CDL_NO_CLAMP)
+    steps = (PyOpenColorIO.Config.CreateRaw().getProcessor(cdl).getDefaultCPUProcessor(), srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE)) if take.transfer is Transfer.LIGHT else ()
+
+    def encode(plane: NDArray[numpy.float32], /) -> NDArray[numpy.uint8]:
+        held = Coding.ROUNDED.coded(reduce(lambda shown, step: applied(step, shown), steps, plane), Depth.UINT8)
+        codes = numpy.zeros((rows, columns, 3), numpy.uint8)
+        picture = codes[top : max(0, rows - take.foot), left:]
+        picture[:] = held[: picture.shape[0], : picture.shape[1]]
+        return codes
+
+    return encode

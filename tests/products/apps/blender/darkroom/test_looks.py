@@ -29,8 +29,8 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-LINEAR = PyOpenColorIO.ROLE_SCENE_LINEAR
 LIGHT = numpy.array(((0.18, 0.18, 0.18), (0.5, 0.2, 0.08), (0.04, 0.25, 0.7), (2.0, 1.0, 0.5)), dtype=numpy.float32)
+LINEAR = PyOpenColorIO.ROLE_SCENE_LINEAR
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -103,6 +103,19 @@ def test_a_table_takes_the_effects_that_color_pixels_by_themselves(extension: Ex
     assert chain.steps(addon, camera_scene).view is None
 
 
+def test_an_exported_table_gives_other_programs_the_colors_of_the_correction(
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, ocio_config: PyOpenColorIO.Config, tmp_path: Path
+) -> None:
+    """A cube spaced in stops, which channels that never mix once left without its spacing."""
+    slope, offset, power = (1.1, 0.9, 1.0), (0.02, 0.0, -0.01), (1.1, 0.9, 1.0)
+    correction, path = extension.vendored(CDL)(slope=slope, offset=offset, power=power), tmp_path / "grade.cube"
+    placed = settled(place_effect.on(camera_scene).place(extension.vendored(Entry)(correction)))
+    table = {"format": "resolve_cube", "spacing": "Logarithmic", "size": 65}
+    settled(call_operator(addon.name(bpy.types.Operator, "export_cdl"), {"filepath": str(path), "name": placed.owner.name, **table}))
+    expected = _processed(ocio_config, PyOpenColorIO.CDLTransform(slope=slope, offset=offset, power=power))
+    assert_pixels_close(_processed(ocio_config, PyOpenColorIO.FileTransform(src=str(path), interpolation=PyOpenColorIO.INTERP_BEST)), expected, rtol=1.5e-2, atol=2e-3)
+
+
 def test_the_tone_response_charts_the_running_tone_mapper_once_a_screen_shows_it(
     extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -128,16 +141,3 @@ def test_the_tone_response_charts_the_running_tone_mapper_once_a_screen_shows_it
         refused(response.requests(addon, bpy.context), extension.vendored(RasterReason).INVALID_SPACE)
     settled(place_effect.on(camera_scene).remove(neutral.name))
     assert settled(response.requests(addon, bpy.context)) == {}
-
-
-def test_an_exported_table_gives_other_programs_the_colors_of_the_correction(
-    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, ocio_config: PyOpenColorIO.Config, tmp_path: Path
-) -> None:
-    """A cube spaced in stops, which channels that never mix once left without its spacing."""
-    slope, offset, power = (1.1, 0.9, 1.0), (0.02, 0.0, -0.01), (1.1, 0.9, 1.0)
-    correction, path = extension.vendored(CDL)(slope=slope, offset=offset, power=power), tmp_path / "grade.cube"
-    placed = settled(place_effect.on(camera_scene).place(extension.vendored(Entry)(correction)))
-    table = {"format": "resolve_cube", "spacing": "Logarithmic", "size": 65}
-    settled(call_operator(addon.name(bpy.types.Operator, "export_cdl"), {"filepath": str(path), "name": placed.owner.name, **table}))
-    expected = _processed(ocio_config, PyOpenColorIO.CDLTransform(slope=slope, offset=offset, power=power))
-    assert_pixels_close(_processed(ocio_config, PyOpenColorIO.FileTransform(src=str(path), interpolation=PyOpenColorIO.INTERP_BEST)), expected, rtol=1.5e-2, atol=2e-3)

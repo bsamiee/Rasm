@@ -25,6 +25,10 @@ internal sealed class Disposal(CompilationStart host) {
 
     internal bool IsDispose(IMethodSymbol method) => OverridesOrImplements(method, contract => IsOneOf(contract, DisposeMethods));
 
+    internal bool HasAsyncDispose(ITypeSymbol? type)
+        => type is not null && DisposeMethods.FirstOrDefault(static contract => !contract.ReturnsVoid) is { } contract
+        && type.FindImplementationForInterfaceMember(contract) is IMethodSymbol method && (method.IsAsync || FindAttribute(method, _asyncStateMachine) is not null);
+
     internal IOperation? ReleasedValue(IOperation? operation)
         => (operation is null ? null : SkipConversions(operation)) switch {
             IExpressionStatementOperation statement => ReleasedValue(statement.Operation),
@@ -39,8 +43,4 @@ internal sealed class Disposal(CompilationStart host) {
 
     private static IOperation? ReleasedReceiver(IOperation instance)
         => instance is IConditionalAccessInstanceOperation conditional ? ConditionalReceiver(conditional) : instance;
-
-    internal bool HasAsyncDispose(ITypeSymbol? type)
-        => type is not null && DisposeMethods.FirstOrDefault(static contract => !contract.ReturnsVoid) is { } contract
-        && type.FindImplementationForInterfaceMember(contract) is IMethodSymbol method && (method.IsAsync || FindAttribute(method, _asyncStateMachine) is not null);
 }

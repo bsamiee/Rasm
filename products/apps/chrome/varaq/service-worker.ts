@@ -28,13 +28,13 @@ const BACKDROPS = [Color.black, Color.white] as const;
 
 const cache = new ExtensionStorage({ area: 'session', schema: Schema.Struct({ theme: Schema.optionalKey(Schema.String) }) });
 
-const decodeFromFrames = Schema.decodeUnknownOption(Message.FromFrames);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type OpenSwitcher = { readonly key: string; readonly hostTabId: number; readonly delta: number; readonly isHeld: boolean; readonly isRevealed: boolean; readonly closing: Deferred.Deferred<void>; readonly toPanel: (message: typeof Message.ToSwitcher.Type) => Effect.Effect<void> };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeFromFrames = Schema.decodeUnknownOption(Message.FromFrames);
 
 const deriveThemeCss = ({ seed, accent }: Effect.Success<typeof optionColors.get>) =>
     Result.gen(function* () {

@@ -11,19 +11,22 @@ import { Ini, Toml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SEPARATORS = /[\-._]+/gv;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
-const UNSUPPORTED_TAG = /^(?:android|ios|maccatalyst|musllinux|tvos)_/iv;
 const CPYTHON_MINOR = /^cp3(?<minor>\d+)$/v;
-const SYSTEMS = { darwin: 'apple-darwin', linux: 'unknown-linux-gnu', win32: 'pc-windows-msvc' };
+const SEPARATORS = /[\-._]+/gv;
+const UNSUPPORTED_TAG = /^(?:android|ios|maccatalyst|musllinux|tvos)_/iv;
+
 const ARCHITECTURES = { arm64: 'aarch64', x64: 'x86_64' };
+const SYSTEMS = { darwin: 'apple-darwin', linux: 'unknown-linux-gnu', win32: 'pc-windows-msvc' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Target = { readonly platform: typeof NxWorkspace.Platform.Type; readonly arch?: keyof typeof ARCHITECTURES | undefined };
+
 const Edge = Schema.Struct({ id: Schema.String });
 const Tree = Schema.fromJsonString(Schema.Struct({ resolution: Schema.Record(Schema.String, Schema.Struct({ dependencies: Schema.Array(Edge) })) }));
 const Variants = NxWorkspace.listOf(Schema.Struct({ name: Schema.String, id: Schema.String }));
+
 const Metadata = Schema.Struct({
     members: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, id: Schema.String })),
     workspace: Schema.Struct({ path: Schema.String, id: Schema.String }),
@@ -44,31 +47,36 @@ const Metadata = Schema.Struct({
 }).pipe(Schema.fromJsonString);
 
 const StringMap = Schema.Record(Schema.String, Schema.String);
+
 const ProjectTable = Schema.Struct({
     ...Struct.Record(['version', 'requires-python'] as const, Schema.optionalKey(Schema.String)),
     ...Struct.Record(['classifiers', 'dynamic'] as const, Schema.optionalKey(Schema.Array(Schema.String))),
     ...Struct.Record(['scripts', 'gui-scripts'] as const, Schema.optionalKey(StringMap)),
     'entry-points': Schema.Record(Schema.String, StringMap).pipe(Schema.optionalKey),
 });
+
 const UvTool = Schema.Struct({
     environments: NxWorkspace.listOf(Schema.String),
     'cache-keys': NxWorkspace.listOf(Schema.Union([Schema.String, Schema.Struct(Struct.Record(['file', 'env'] as const, Schema.optionalKey(Schema.String)))])),
     conflicts: Schema.optionalKey(Schema.Unknown),
     index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
 });
+
 const Producer = Schema.Struct({ ...Struct.Record(['projects', 'platforms', 'archives'] as const, NxWorkspace.listOf(Schema.NonEmptyString)), configuration: Schema.Union([Schema.NonEmptyString, StringMap]).pipe(Schema.optionalKey) });
 const Hooked = Schema.Struct({ hooks: Schema.Struct({ custom: Producer.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const HatchTool = Schema.Struct({ build: Schema.Struct({ ...Hooked.fields, 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), targets: Schema.Struct(Struct.Record(['sdist', 'wheel'] as const, Schema.optionalKey(Hooked))).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const Pyproject = Schema.Struct({ project: Schema.optionalKey(ProjectTable), 'build-system': Schema.optionalKey(Schema.Struct({ 'build-backend': Schema.optionalKey(Schema.String) })), tool: Schema.Struct({ uv: Schema.optionalKey(UvTool), hatch: Schema.optionalKey(HatchTool) }).pipe(Schema.optionalKey) });
-const decodePyproject = Schema.decodeUnknownOption(Pyproject);
 
 class UvWorkspace {
     static readonly Project = Schema.Struct({ project: Schema.optionalKey(Schema.Struct({ name: Schema.NonEmptyString, scripts: ProjectTable.fields.scripts })) });
+
     static readonly lockFile = 'uv.lock';
     static readonly manifest = 'pyproject.toml';
     static readonly version = { runtime: 'uv --color never --project . self version --short' };
+
     static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof readWorkspace>>>();
     static readonly #settingsByGraph = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof readSettings>>>();
+
     readonly id: string;
     readonly outdatedReason: string | undefined;
     readonly members: readonly { readonly id: string; readonly name: string; readonly root: string }[];
@@ -90,17 +98,6 @@ class UvWorkspace {
     }
 
     // --- [SELECTION]
-
-    #closure(overrides: (typeof Tree.Type)['resolution'] = {}, follows: (source: string) => boolean = Function.constTrue) {
-        const { reachable } = Traversal(
-            Record.keys(this.resolution),
-            Record.toEntries(this.resolution).flatMap(([source, entry]) => (follows(source) ? (overrides[source] ?? entry).dependencies.map(({ id }) => [source, id] as const) : [])),
-        );
-        return (ids: Iterable<string>) => {
-            const seeds = Array.fromIterable(ids);
-            return new Set([...seeds, ...reachable(seeds)]);
-        };
-    }
 
     dependencies(id: string): readonly string[] {
         return this.resolution[id]?.dependencies.map(Struct.get('id')) ?? [];
@@ -184,14 +181,28 @@ class UvWorkspace {
         });
     }
 
+    #closure(overrides: (typeof Tree.Type)['resolution'] = {}, follows: (source: string) => boolean = Function.constTrue) {
+        const { reachable } = Traversal(
+            Record.keys(this.resolution),
+            Record.toEntries(this.resolution).flatMap(([source, entry]) => (follows(source) ? (overrides[source] ?? entry).dependencies.map(({ id }) => [source, id] as const) : [])),
+        );
+        return (ids: Iterable<string>) => {
+            const seeds = Array.fromIterable(ids);
+            return new Set([...seeds, ...reachable(seeds)]);
+        };
+    }
+
     // --- [SPECIFIERS]
 
-    static readonly normalize = (name: string) => name.toLowerCase().replaceAll(SEPARATORS, '-');
     static readonly clauses = (spec: string) => [...spec.matchAll(CLAUSES)].flatMap(({ groups }) => Array.fromNullishOr(groups));
+
     static readonly isExactPin = (specifier: string) => {
         const parts = specifier.trim().startsWith('@') ? [] : specifier.split(',').map(String.trim).filter(String.isNonEmpty);
         return parts.length === 1 && validRange(specifier) && Option.exists(Array.head(UvWorkspace.clauses(parts.join(''))), ({ operator = '', prefix, version = '' }) => (operator === '==' || operator === '===') && prefix === undefined && !version.includes('*'));
     };
+
+    static readonly normalize = (name: string) => name.toLowerCase().replaceAll(SEPARATORS, '-');
+
     static readonly python = (range: string | undefined): string | undefined =>
         Option.fromUndefinedOr(range).pipe(
             Option.flatMapNullishOr((spec) => {
@@ -207,12 +218,16 @@ class UvWorkspace {
     // --- [READING]
 
     static readonly read = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, root: string) => UvWorkspace.#graphs.getOrInsertComputed(nxJsonConfiguration, () => new Map()).getOrInsertComputed(join(workspaceRoot, root), () => readWorkspace(workspaceRoot, root));
+
     static readonly settings = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, fileList: readonly string[], source: string) => {
         const settings = UvWorkspace.#settingsByGraph.getOrInsertComputed(nxJsonConfiguration, () => new Map());
         return Effect.validate(fileList, (file) => settings.getOrInsertComputed(join(workspaceRoot, file), readSettings).pipe(Effect.mapBoth({ onFailure: (cause) => ({ file, cause }), onSuccess: (value) => [file, value] as const })), { concurrency: 'unbounded' }).pipe(
             Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', detail: failures.map(({ file, cause }) => `${file}: ${cause.message}`).join(', ') }, source)),
         );
     };
+
+    // --- [PACKAGING]
+
     static readonly delivery = (wheels: readonly string[], parts: readonly string[]) => {
         const cross = wheels.filter((wheel) => Option.contains(NxWorkspace.platform(wheel), 'win32'));
         const makers = Array.dedupe(Array.getSomes(Array.difference(wheels, cross).map(NxWorkspace.system))).toSorted();
@@ -220,6 +235,7 @@ class UvWorkspace {
         const running = Option.getOrUndefined(NxWorkspace.system(`${process.platform}-${process.arch}`));
         return { cross, systems: Array.dedupe(made.flatMap(({ maker }) => Array.fromNullishOr(maker))), here: made.filter(({ maker = running }) => maker === running).map(Struct.get('part')) };
     };
+
     static readonly nativeBuilds = (builds: readonly (typeof Producer.Type)[], target: string) =>
         builds.flatMap(({ configuration: stated, projects, platforms }) => {
             const configuration = Predicate.isString(stated) ? stated : stated?.[process.platform];
@@ -229,6 +245,8 @@ class UvWorkspace {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodePyproject = Schema.decodeUnknownOption(Pyproject);
 
 const readSettings = (file: string) =>
     FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(

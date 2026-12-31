@@ -78,7 +78,6 @@ impl ProcessObservation {
     }
 
     pub(crate) async fn refresh(self) -> Result<Option<Self>, DerangError> { Ok(Self::observe(self.pid).await?.filter(|current| current.started == self.started)) }
-
     pub(crate) async fn current(self) -> Result<Self, DerangError> { self.refresh().await?.ok_or_else(|| Fault::Gone { pid: self.pid }.into()) }
 
     #[cfg(unix)]

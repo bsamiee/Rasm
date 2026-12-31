@@ -60,7 +60,6 @@ internal sealed record WorkspaceView {
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public Option<Guid> Entry { get; init; }
     internal bool AtFrame { get; init; }
-    internal Option<(Guid Entry, int Frame)> CameraFrame => Entry.Filter(_ => AtFrame).Map(entry => (entry, Moment));
     internal CameraLoop CameraLoop { get; init; }
     internal double CameraSpeed { get; init; } = 1d;
     internal bool CameraFields { get; init; } = true;
@@ -77,8 +76,10 @@ internal sealed record WorkspaceView {
         init => Tool = value.Map<PictureTool>(static comparison => new PictureTool.Styles(comparison)) || Tool.Filter(static tool => tool is not PictureTool.Styles);
     }
 
+    internal Option<(Guid Entry, int Frame)> CameraFrame => Entry.Filter(_ => AtFrame).Map(entry => (entry, Moment));
     internal bool AcceptsPreview => Tool.ForAll(static tool => tool is PictureTool.Layers { Channel.IsNone: true });
     internal Option<PicturePreview> Proof => Preview.Filter(_ => AcceptsPreview);
+
     internal Option<CompareSide.Model> ComparedModel => Held<PictureTool.Compare>()
         .Bind(static compare => compare.Against is CompareSide.Model model ? Some(model) : None);
 
@@ -92,6 +93,19 @@ internal sealed record WorkspaceView {
 
     public WorkspaceView Kept(HashSet<Guid> ready, Seq<QueuedRender> prints)
         => this with { LeftOut = LeftOut.Except(ready).Union(toHashSet(prints.Filter(print => !print.Active && ready.Contains(print.Id)).Map(static print => print.Id))) };
+}
+
+file sealed record FileSetting(FilePath File) : EffectReader<Option<Effect>> {
+    public override Option<Effect> Read<T>(Effect<T> effect)
+        => Property.Derived<T>()
+            .Choose(property => property switch {
+                Property<T, Option<string>> path when path.Domain(effect.State) is Domain<Option<string>>.File { Rules.Kinds: var kinds }
+                    && kinds.Exists(kind => new FileTypeRow(None, kind.Name, kind.Extensions.Choose(static value => FileExtension.From(value).ToOption())).Accepts(File))
+                    => path.Written(effect.State, Some(File.To())).ToOption(),
+                _ => None,
+            })
+            .Head
+            .Map(Effect (state) => effect with { State = state });
 }
 
 internal sealed record Workspace(
@@ -120,13 +134,6 @@ internal sealed record Workspace(
     public Option<Look.Stack> BaseLook => Looks.LookOf(Worked);
     public bool LookChanged => BaseLook.Exists(look => !look.Matches(Stack));
     internal Option<Guid> WornLook => BaseLook.Filter(_ => !LookChanged).Map(static look => look.Id);
-
-    public string LookHeading(CultureInfo culture)
-        => BaseLook.Map(look => look.DisplayName(culture)).IfNone(() => Wording.Write(culture, ActiveLook.IsSome
-            ? "Views.UnavailableLook" : Stack == EffectChain.Empty || Stack == EffectCatalog.Standard.Initial ? "Light.AsRendered" : "Strip.Edits"));
-
-    public string OwnerName(Guid id) => Wording.OwnerName(Document, id).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
-
     public EffectChain EffectiveStack => View.DisplayGrade(Stack);
 
     public Fin<EffectChain> ViewStack => Chosen.Match(
@@ -150,14 +157,11 @@ internal sealed record Workspace(
     public bool ShowingModel => Picture.Frame.IsSome && !RenderingPreview && !View.Plain && View.ModelReference == Some(Picture.SourceId);
     public bool RenderingPreview => !Run.InProgress && Picture.Active.IsSome;
     public bool CanRender => !Run.Running && Picture.Active.IsNone;
+
     public bool CanPreview => Picture.Frame.IsSome && Picture.Active.IsNone && !Walking && !ShowsSheet
         && !View.Plain && !View.CornerHeld && View.AcceptsPreview && View.Preview.IsNone;
-    public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
 
-    public bool HasWordsPill(SessionView session)
-        => !ShowsSheet && !Run.InProgress
-            && (View.ViewportComparison.IsSome || Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == PanelInterface.Picture && View.Tool.Exists(static tool =>
-                tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
+    public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
 
     public bool ShowsResults
         => !Run.InProgress && (View.Held<PictureTool.Results>().IsSome
@@ -165,17 +169,9 @@ internal sealed record Workspace(
 
     public bool ShowsSheet => View.Held<PictureTool.Sheet>().IsSome || ShowsResults;
 
-    internal bool ShowsModel(SessionView session)
-        => session.Tool == PanelInterface.Views ? View.ShowViewport
-            : session.Tool == PanelInterface.Picture && ShowingModel && View.Proof.IsNone
-                && View.Tool.ForAll(static tool => tool is PictureTool.Styles or PictureTool.Sheet or PictureTool.Results);
-
     public Seq<QueuedRender> Prints => Queue.Entries.Filter(entry => Run.Kept.ContainsKey(entry.Id) && Run.Skipped(entry.Id).IsNone);
-
     public Seq<QueuedRender> FinishedPrints => Run.Work.IsSome ? Run.Entries.Filter(entry => Run.HasKept(entry.Id)).Strict() : Prints;
-
     public Seq<QueuedRender> Proofs => Run.Work.IsSome ? Run.Entries : Prints;
-
     public bool UsesRunPrints => ShowsResults || View.DeliveryRun.IsSome;
 
     public Seq<QueuedRender> Deliverable => (UsesRunPrints
@@ -185,6 +181,22 @@ internal sealed record Workspace(
     public StripSource PictureStrip
         => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripSource>(member => new StripSource.Strengths(effect.Id, member.Key)))
             .IfNone(static () => new StripSource.Looks());
+
+    public string LookHeading(CultureInfo culture)
+        => BaseLook.Map(look => look.DisplayName(culture)).IfNone(() => Wording.Write(culture, ActiveLook.IsSome
+            ? "Views.UnavailableLook" : Stack == EffectChain.Empty || Stack == EffectCatalog.Standard.Initial ? "Light.AsRendered" : "Strip.Edits"));
+
+    public string OwnerName(Guid id) => Wording.OwnerName(Document, id).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
+
+    public bool HasWordsPill(SessionView session)
+        => !ShowsSheet && !Run.InProgress
+            && (View.ViewportComparison.IsSome || Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == PanelInterface.Picture && View.Tool.Exists(static tool =>
+                tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
+
+    internal bool ShowsModel(SessionView session)
+        => session.Tool == PanelInterface.Views ? View.ShowViewport
+            : session.Tool == PanelInterface.Picture && ShowingModel && View.Proof.IsNone
+                && View.Tool.ForAll(static tool => tool is PictureTool.Styles or PictureTool.Sheet or PictureTool.Results);
 
     public Option<StripContent> Strip(SessionView session)
         => session switch {
@@ -263,9 +275,7 @@ internal sealed record Workspace(
         };
 
     internal Workspace Toggled<TTool>(TTool tool) where TTool : PictureTool => Tooled(View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool));
-
     public Workspace CloseSheet() => ShowsSheet ? Tooled(View.Tool.Filter(static tool => tool is not (PictureTool.Sheet or PictureTool.Results))) : this;
-
     internal Workspace Everywhere() => ShowsSheet ? CloseSheet() : Tooled(Some<PictureTool>(new PictureTool.Sheet()));
 
     public Fin<Workspace> Edited(Guid effect, Func<Effect, Fin<Effect>> edit)
@@ -312,18 +322,6 @@ internal sealed record Workspace(
 
     // --- [SOURCES]
 
-    internal static IO<Unit> Write(RhinoDoc doc, Func<WorkspaceView, WorkspaceView> change) => ViewOf(doc).Write(new Commit<WorkspaceView>("", view => change(view)));
-
-    internal IO<Unit> Write(Func<Workspace, Workspace> change) => Write(Document, view => change(this with { View = view }).View);
-
-    internal static IO<T> PickingCamera<T>(RhinoDoc doc, IO<T> pick)
-        => (Scopes.Acquired(ViewOf(doc).Write(new Commit<WorkspaceView>("", view =>
-                Fault.Unless(!view.PlacingCamera, RhinoReason.Taken, doc).Map(_ => view with { PlacingCamera = true }))),
-            _ => Write(doc, static view => view with { PlacingCamera = false })) >> pick).Bracket();
-
-    internal static StateSource<WorkspaceView> ViewOf(RhinoDoc doc)
-        => s_views.GetValue(doc, static _ => StateSource.Held(new WorkspaceView()));
-
     public static StateSource<Workspace> Of(RhinoDoc doc) {
         StateSource<WorkspaceView> view = ViewOf(doc);
         StateReading<LookLibrary> looks = LookLibrary.Of(doc);
@@ -347,9 +345,6 @@ internal sealed record Workspace(
         return state.Displayed(PictureCache.Of(doc).Standing);
     }
 
-    internal static IO<Workspace> Read(RhinoDoc doc)
-        => Of(doc).Read.Bind(static found => IO.lift(found.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace)))));
-
     internal static StateSource<Workspace> Mounted(RhinoDoc doc) {
         StateSource<Workspace> state = StateSource.Join(Of(doc), SceneLighting.State(doc),
             static (workspace, lights) => workspace with { SceneLights = lights }, static workspace => (workspace with { SceneLights = [] }, workspace.SceneLights));
@@ -357,17 +352,18 @@ internal sealed record Workspace(
             Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),
         };
     }
-}
 
-file sealed record FileSetting(FilePath File) : EffectReader<Option<Effect>> {
-    public override Option<Effect> Read<T>(Effect<T> effect)
-        => Property.Derived<T>()
-            .Choose(property => property switch {
-                Property<T, Option<string>> path when path.Domain(effect.State) is Domain<Option<string>>.File { Rules.Kinds: var kinds }
-                    && kinds.Exists(kind => new FileTypeRow(None, kind.Name, kind.Extensions.Choose(static value => FileExtension.From(value).ToOption())).Accepts(File))
-                    => path.Written(effect.State, Some(File.To())).ToOption(),
-                _ => None,
-            })
-            .Head
-            .Map(Effect (state) => effect with { State = state });
+    internal static IO<Workspace> Read(RhinoDoc doc)
+        => Of(doc).Read.Bind(static found => IO.lift(found.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace)))));
+
+    internal static StateSource<WorkspaceView> ViewOf(RhinoDoc doc)
+        => s_views.GetValue(doc, static _ => StateSource.Held(new WorkspaceView()));
+
+    internal static IO<Unit> Write(RhinoDoc doc, Func<WorkspaceView, WorkspaceView> change) => ViewOf(doc).Write(new Commit<WorkspaceView>("", view => change(view)));
+    internal IO<Unit> Write(Func<Workspace, Workspace> change) => Write(Document, view => change(this with { View = view }).View);
+
+    internal static IO<T> PickingCamera<T>(RhinoDoc doc, IO<T> pick)
+        => (Scopes.Acquired(ViewOf(doc).Write(new Commit<WorkspaceView>("", view =>
+                Fault.Unless(!view.PlacingCamera, RhinoReason.Taken, doc).Map(_ => view with { PlacingCamera = true }))),
+            _ => Write(doc, static view => view with { PlacingCamera = false })) >> pick).Bracket();
 }

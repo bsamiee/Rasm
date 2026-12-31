@@ -20,6 +20,12 @@ nonisolated enum Provider: String, CaseIterable, Codable, CustomStringConvertibl
     case antigravity
     case colab
 
+    var id: Self { self }
+    var name: String { traits.name }
+    var tool: String { traits.tool }
+    var desktopBundleIdentifier: String? { traits.desktop }
+    var description: String { name }
+
     private var traits: (name: String, tool: String, desktop: String?) {
         switch self {
         case .claude: ("Claude", "Claude Code", nil)
@@ -28,13 +34,6 @@ nonisolated enum Provider: String, CaseIterable, Codable, CustomStringConvertibl
         case .colab: ("Colab", "Colab CLI", nil)
         }
     }
-
-    var id: Self { self }
-    var name: String { traits.name }
-    var tool: String { traits.tool }
-    var desktopBundleIdentifier: String? { traits.desktop }
-
-    var description: String { name }
 
     func metadata(_ id: UUID, _ fields: Logger.Metadata = [:]) -> Logger.Metadata {
         fields.merging(["provider": "\(name, privacy: .public)", "account": "\(id, privacy: .public)"]) { stated, _ in stated }
@@ -74,7 +73,6 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
     }
 
     func enriched(by current: Self) -> Self? { isSameAccount(as: current) ? enriched(email: current.email, plan: current.plan, workspaceName: current.workspaceName) : nil }
-
     func isSameAccount(as other: Self) -> Bool { accountID == other.accountID && organizationID == other.organizationID }
 }
 
@@ -84,12 +82,10 @@ nonisolated struct Account: Equatable, Identifiable, Sendable {
     var identity: AccountIdentity
 
     var personLabel: String { identity.email ?? "Account \(id.uuidString.suffix(8))" }
+    var identifyingName: String { [personLabel, workspaceLabel, identity.workspaceName == nil ? nil : workspaceReference].compactMap(\.self).joined(separator: readingSeparator) }
 
     private var workspaceLabel: String? { provider == .openAI ? identity.workspaceName ?? workspaceReference : nil }
-
     private var workspaceReference: String? { identity.organizationID.map { "Workspace \($0.suffix(8))" } }
-
-    var identifyingName: String { [personLabel, workspaceLabel, identity.workspaceName == nil ? nil : workspaceReference].compactMap(\.self).joined(separator: readingSeparator) }
 
     func metadata(_ fields: Logger.Metadata = [:]) -> Logger.Metadata {
         provider.metadata(id, fields.merging(identity.email.map { email in ["email": "\(email, privacy: .private)"] } ?? [:]) { stated, _ in stated })
@@ -160,23 +156,6 @@ struct SignInAttempt: Sendable {
     case application(ApplicationError)
     case aggregate([Self])
 
-    var recoverySuggestion: String? {
-        switch self {
-        case .file(let failure) where failure.is(\.alreadyLocked): "Retry when the credential update finishes"
-        case .notInstalled(let provider): "Install \(provider.tool) to use \(provider.name) accounts"
-        case .signInPageUnopened(let page): "Open \(page.absoluteString) in a browser"
-        case .accountOnHold(let appeal): "View details or appeal at \(appeal.absoluteString)"
-        case .unmanagedActiveLogin: "Switch Codex to ChatGPT sign-in first"
-        case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
-        case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
-        case .desktopRunning(let provider): "Quit the \(provider.tool) app and try again"
-        case .sessionsOnDaemon: "Switch again once these Codex sessions in a terminal end"
-        case .loginRenewing: "Switch again once these Codex sessions renew the login or end"
-        case .aggregate(let failures): failures.first?.recoverySuggestion
-        default: underlyingRecoverySuggestion
-        }
-    }
-
     init(classifying error: any Error) {
         self =
             switch error {
@@ -195,6 +174,23 @@ struct SignInAttempt: Sendable {
             default: .foundation(error as NSError)
             }
     }
+
+    var recoverySuggestion: String? {
+        switch self {
+        case .file(let failure) where failure.is(\.alreadyLocked): "Retry when the credential update finishes"
+        case .notInstalled(let provider): "Install \(provider.tool) to use \(provider.name) accounts"
+        case .signInPageUnopened(let page): "Open \(page.absoluteString) in a browser"
+        case .accountOnHold(let appeal): "View details or appeal at \(appeal.absoluteString)"
+        case .unmanagedActiveLogin: "Switch Codex to ChatGPT sign-in first"
+        case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
+        case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
+        case .desktopRunning(let provider): "Quit the \(provider.tool) app and try again"
+        case .sessionsOnDaemon: "Switch again once these Codex sessions in a terminal end"
+        case .loginRenewing: "Switch again once these Codex sessions renew the login or end"
+        case .aggregate(let failures): failures.first?.recoverySuggestion
+        default: underlyingRecoverySuggestion
+        }
+    }
 }
 
 nonisolated extension AccountError {
@@ -210,15 +206,9 @@ nonisolated extension AccountError {
     }
 
     var cause: Self { errors.first ?? self }
-
-    func replacingCause(with cause: Self) -> Self { cause.adding(Array(errors.dropFirst())) }
-
     var presentation: String { [cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". ") }
-
     var signIn: SignInCause? { cause[case: \.signInRequired]?.1 }
-
     var isCancellation: Bool { cause.is(\.cancelled) }
-
     var isInternalRefusal: Bool { cause[case: \.rpc]?[case: \.refused]?.code == JSONRPCError.ErrorObject.Code.internalError }
 
     var isTransient: Bool {
@@ -229,7 +219,11 @@ nonisolated extension AccountError {
         default: false
         }
     }
+
+    func replacingCause(with cause: Self) -> Self { cause.adding(Array(errors.dropFirst())) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 nonisolated extension String {
     var filled: String? {

@@ -18,7 +18,7 @@ const DESCRIPTOR_GLOB = '**/*.{uproject,uplugin}';
 const folders = ({ AdditionalPluginDirectories }: UnrealDescriptor) => ['Plugins', ...AdditionalPluginDirectories.map(normalizePath)];
 const unique = <A extends string>(items: readonly A[]) => Array.dedupe(items).toSorted();
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
@@ -44,10 +44,12 @@ const plugin = Plugin({
             descriptors,
             Filter.fromPredicate(({ probe }) => probe !== undefined),
         );
+
         const enginesOf = ({ probe }: Descriptor) => probe?.engines ?? [];
         const digestOf = (loaders: readonly Descriptor[]) => unique(loaders.flatMap(enginesOf).map(Struct.get('digest'))).join(':');
         const releases = (loader: Descriptor) => Array.match(enginesOf(loader), { onEmpty: () => Option.toArray(UnrealEngine.parseVersion(loader.manifest.EngineAssociation)), onNonEmpty: Array.map(Struct.get('version')) });
         const dep = (members: readonly Descriptor[], target: string): TargetDependencyConfig[] => (members.length === 0 ? [] : [{ projects: unique(members.map(Struct.get('name'))), target }]);
+
         const uses = Array.cartesianWith(plugins, descriptors, (used, user) => ({
             used,
             user,
@@ -62,6 +64,7 @@ const plugin = Plugin({
         );
         const loadersByDescriptor = new Map<Descriptor, readonly Descriptor[]>();
         const loadersOf = (descriptor: Descriptor) => loadersByDescriptor.getOrInsertComputed(descriptor, (entry) => Array.intersection(projects, graph.reachable([entry])));
+
         const outputOf = (root: string, name: string) => {
             const resolvedOutput = resolveOutput(options.outputPath, root, name);
             return resolvedOutput === '.' ? posix.join(root, 'Saved') : resolvedOutput;
@@ -70,6 +73,7 @@ const plugin = Plugin({
         const install = targetName('install');
         const unreal = executor('unreal');
         const row = (verb: string, description: string, target: TargetConfiguration, release = false): Plugin['TargetRow'] => ({ verb, release, target: { executor: unreal, parallelism: false, ...target, metadata: { description } } });
+
         const nativePackages = plugins.flatMap((owner) => Record.toEntries(owner.manifest.nx.packages).map(([packagePath, { root, configuration }]) => ({ owner, root, configuration, destination: posix.join(owner.root, packagePath) })));
         const cmake = yield* Effect.cached(Effect.promise(() => import('@rasm/nx-cpp/cmake-tree')));
         const packagesByRoot = yield* Effect.forEach(
@@ -103,6 +107,7 @@ const plugin = Plugin({
             { concurrency: 'unbounded' },
         );
         const prefixes = packagesByRoot.flatMap((configurations) => configurations.flat());
+
         const installs = Record.map(Array.groupBy(prefixes, Struct.get('root')), (rows) => ({
             sources: rows.flatMap(Struct.get('sources')),
             installed: rows.flatMap(Struct.get('installed')),
@@ -125,7 +130,7 @@ const plugin = Plugin({
                 };
             }),
         }));
-        const byFile = new Map(descriptors.map((descriptor) => [descriptor.file, descriptor] as const));
+
         const describe = Effect.fnUntraced(function* (descriptor: Descriptor) {
             const { file, root, name, manifest, probe } = descriptor;
             const base = posix.basename(file);
@@ -159,8 +164,8 @@ const plugin = Plugin({
             const step = { cache: true, weight: cores, inputs: [...inputs, ...(producers.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])], ...(prerequisites.length > 0 && { dependsOn: prerequisites }) };
             const editor = { descriptor: file, projects: loaders.map(Struct.get('file')), ...(engineDigest.length > 0 && { engineDigest }) };
             const compileOptions = { ...editor, ...(stagedPrefixes.length > 0 && { prefixes: Record.fromIterableWith(stagedPrefixes, ({ destination, folder }) => [destination, folder]) }) };
-
             const isReleased = String.isNonEmpty(manifest.VersionName ?? '') && engineDigest.length > 0;
+
             const projectTargets = () => {
                 const pluginDirs = folders(manifest);
                 const pluginFolders = pluginDirs.map((folder) => ({ folder, path: posix.join(root, folder) })).filter(({ path }) => NxWorkspace.isContained(path));
@@ -174,6 +179,7 @@ const plugin = Plugin({
                     row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, { ...step, options: { ...compileOptions, buildArguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } }),
                 ];
             };
+
             const pluginTargets = () => {
                 const [containing, enabling] = Array.partition(
                     loaders,
@@ -207,6 +213,7 @@ const plugin = Plugin({
                           },
                 ];
             };
+
             return {
                 projects: {
                     ...Record.map(native, ({ targets }) => ({ targets })),
@@ -225,6 +232,8 @@ const plugin = Plugin({
                 edges: roots.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
             };
         });
+
+        const byFile = new Map(descriptors.map((descriptor) => [descriptor.file, descriptor] as const));
         return (file: string) => {
             const descriptor = byFile.get(file);
             return descriptor === undefined ? { projects: {} } : describe(descriptor);

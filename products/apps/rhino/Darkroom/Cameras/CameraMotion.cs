@@ -27,7 +27,6 @@ namespace Darkroom.Cameras;
 
 internal static class CameraMotion {
     internal static AnimationSeries With(this AnimationSeries series, AnimationKind kind) => series with { Sequence = series.Sequence.With(kind) };
-
     internal static Option<MotionPath> Path(this AnimationSeries series, bool target) => series.Sequence.Kind.Paths().Find(path => path.Target == target);
 
     // --- [SETTINGS]

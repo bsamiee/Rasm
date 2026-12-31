@@ -20,10 +20,12 @@ const Metrics = Schema.Struct({ resourceMetrics: Schema.Tuple([Schema.Struct({ r
 const Traces = Schema.Struct({ resourceSpans: Schema.Tuple([Schema.Struct({ scopeSpans: Schema.Array(Schema.Struct({ spans: Schema.Array(Schema.Struct({ spanId: Schema.String, parentSpanId: Schema.optionalKey(Schema.String), name: Schema.String, attributes: Attributes })) })) })]) });
 const Logs = Schema.Struct({ resourceLogs: Schema.Tuple([Schema.Struct({ scopeLogs: Schema.Array(Schema.Struct({ logRecords: Schema.Array(Schema.Struct({ spanId: Schema.optionalKey(Schema.String), body: Schema.Unknown, attributes: Attributes })) })) })]) });
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = (attributes: typeof Attributes.Type) => Record.fromEntries(attributes.map(({ key, value }) => [key, Object.values(value)[0]] as const));
 const label = Schema.decodeUnknownSync(Schema.String);
+const read = (attributes: typeof Attributes.Type) => Record.fromEntries(attributes.map(({ key, value }) => [key, Object.values(value)[0]] as const));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const makeTask = (target: Task['target'], status: TaskResult['status'], details: Partial<Task> = {}): TaskResult => ({ status, code: status === 'failure' ? 1 : 0, task: { id: createTaskId(target.project, target.target, target.configuration), target, overrides: {}, outputs: [], cache: true, ...details } });
 
@@ -105,10 +107,12 @@ describe('postTasksExecution', () => {
         );
         const payloads = (path: string) => collector.get(path) ?? [];
         const exports = Schema.decodeUnknownSync(Schema.NonEmptyArray(Metrics))(payloads('/v1/metrics')).map(({ resourceMetrics: [payload] }) => payload);
+
         const metrics = Array.groupBy(
             exports.flatMap(({ scopeMetrics }) => scopeMetrics[0].metrics),
             Struct.get('name'),
         );
+
         const values = (name: string, ...keys: readonly string[]) => {
             const deltas = (metrics[name] ?? []).flatMap(({ unit, sum, histogram }) => Array.fromNullishOr(sum ?? histogram).map((points) => ({ unit, ...points })));
             const points = Array.groupBy(deltas.flatMap(Struct.get('dataPoints')), ({ attributes }) => keys.map((key) => label(read(attributes)[key])).join(' '));
@@ -125,7 +129,6 @@ describe('postTasksExecution', () => {
         const root = spans.find(({ name }) => name === 'nx build test');
         const children = spans.filter(({ spanId }) => spanId !== root?.spanId);
         const records = payloads('/v1/logs').flatMap((body) => Schema.decodeUnknownSync(Logs)(body).resourceLogs[0].scopeLogs.flatMap(Struct.get('logRecords')));
-
         const rootAttributes = read(root?.attributes ?? []);
 
         expect(rootAttributes).toMatchObject({ 'nx.run.outcome': 'failure', 'process.working_directory': workspace.root });

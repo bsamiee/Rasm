@@ -19,6 +19,9 @@ internal static class Springings {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ArchTests {
+
+    // --- [MODEL]
+
     [Fact]
     public void ASpanNeedsDistinctFeetAndANormalAcrossTheBaseline()
         => ModelGrid.Point.Select(Gen.Int[1, 30]).Sample(static (start, size) => {

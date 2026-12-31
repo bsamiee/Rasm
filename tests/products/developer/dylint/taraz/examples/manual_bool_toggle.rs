@@ -10,10 +10,6 @@ trait Toggle {
     fn toggle(&mut self);
 }
 
-impl Toggle for &mut bool {
-    fn toggle(&mut self) { **self = false; }
-}
-
 struct Observed {
     value: bool,
     reads: Cell<u8>,
@@ -36,6 +32,10 @@ impl DerefMut for Observed {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Toggle for &mut bool {
+    fn toggle(&mut self) { **self = false; }
+}
 
 fn flipped(flag: &mut bool) { *flag = !*flag; } //~ manual_bool_toggle
 

@@ -40,8 +40,11 @@ namespace Darkroom;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Overlays {
+    internal sealed record RailTool(string Icon, Command<Workspace>.Run Row, Func<WorkspaceView, bool> Open);
+
     internal static Func<string, Option<Icon>> IconFor { get; } =
         memoUnsafe(static (string name) => Icon.Embedded(typeof(Overlays).Assembly, name).ToOption());
+
     private static readonly StyleRole s_tile = new();
     private static readonly StyleRole s_restore = new(s_tile);
     private static readonly StyleRole s_words = new();
@@ -49,6 +52,7 @@ internal static class Overlays {
     private static readonly StyleRole s_veil = new();
     private static readonly StyleRole s_focusLine = new();
     private static readonly StyleRole s_focusHalo = new();
+
     internal static ColorValue.Fixed Black { get; } = new(new Unicolour("#000000"));
     internal static ColorValue.Fixed White { get; } = new(new Unicolour("#FFFFFF"));
     internal static ColorValue.Contrasting StripInk { get; } = new(new ColorValue.Ground(), [White, Black]);
@@ -59,6 +63,7 @@ internal static class Overlays {
             (s_focusLine, Traced(1.1f, White)),
         ]),
     };
+
     private static readonly ElementStyle s_backdrop = new(s_veil) {
         Rules = new([(s_veil, new ViewStyle {
             Backdrop = new Backdrop.Blur(new StyleLength(40f)) { Saturation = 1.3d },
@@ -66,23 +71,31 @@ internal static class Overlays {
             Lengths = [(LengthProperty.Inset, new StyleLength(34f))],
         })]),
     };
+
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
+
     private static readonly ViewStyle s_pointed = new() {
         Fills = Seq<Paint>(new ColorValue.Ground { Alpha = Fraction.Create(0.83f) }),
         Opacity = Fraction.MaxValue,
     };
+
     private static readonly ViewStyle s_focused = new() { Strokes = Seq(new Stroke(s_ink)) };
+
     internal static Backdrop.Blur Glass { get; } = new(Gap.Group);
+
     internal static ViewStyle Frost { get; } = ViewStyle.Unpainted with {
         Backdrop = Glass,
         Fills = Seq<Paint>(new ColorValue.Ground()),
         Text = s_ink,
     };
+
     private static readonly ViewStyle s_active = ViewStyle.Contrasting(s_ink);
+
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = StripInk,
         Lengths = [(LengthProperty.Radius, Gap.Cell), (LengthProperty.Extent, new StyleLength { Controls = 1f }), (LengthProperty.Inset, Gap.Inset)],
     };
+
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
             Fills = Seq<Paint>(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) }),
@@ -111,11 +124,13 @@ internal static class Overlays {
             ],
         }),
     ]);
-    private static readonly BoxSizing s_corner = new(PanelInterface.Fixed(150f), PanelInterface.Fixed(102f));
+
     private const float LensSide = 165f;
+
+    private static readonly BoxSizing s_corner = new(PanelInterface.Fixed(150f), PanelInterface.Fixed(102f));
     private static readonly BoxSizing s_lens = new(PanelInterface.Fixed(LensSide), PanelInterface.Fixed(LensSide));
 
-    // --- [OVERLAYS]
+    // --- [PANES]
 
     public static Pane<Workspace> Tiles { get; } = new(nameof(Tiles), new Place.Floating(UnitPoint.TopTrailing) { Region = Region.Active },
         static (workspace, state, session, theme) => Some(Rail(workspace, state.Format.Culture, session, theme))) {
@@ -142,6 +157,78 @@ internal static class Overlays {
         Shown = static (workspace, session) => session.Panel == PanelState.Docked && session.Tool == PanelInterface.Picture
             && !session.Hidden && workspace.CanPreview,
     };
+
+    public static Pane<Workspace> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
+        static (workspace, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
+            Pill(workspace, state, session, theme).Filter(row => row.Shown(workspace)).Map(row => row is Display<Workspace>
+                ? new View.Layers(row.Button(state)) { Align = UnitPoint.Center, Style = s_caption }
+                : row.Button(state))) {
+            Align = UnitPoint.Center, Wraps = true, Style = new(s_words) { Rules = s_buttons },
+            Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
+        })) {
+        Style = StyleRole.Flex,
+        Tier = Tier.Strip,
+        Shown = static (workspace, session) => session.Panel != PanelState.Closed && !session.Hidden
+            && session.Tool != PanelInterface.Files && workspace.HasWordsPill(session)
+            && (!workspace.RenderingPreview || session.Panel == PanelState.Collapsed
+                || (session.Tool != PanelInterface.Picture && session.Tool != PanelInterface.Render)),
+    };
+
+    public static Pane<Workspace> Corner { get; } = new(nameof(Corner), new Place.Floating(UnitPoint.BottomTrailing) { Region = Region.Active },
+        static (workspace, state, session, _) => workspace.Picture.Frame.Map(_ => workspace.StackFor(session).Match<View>(
+            Succ: stack => CornerPrint(workspace, stack, state.Format.Culture),
+            Fail: error => GradeRefusal(workspace, error, state.Format.Culture)))) {
+        Width = s_corner.Width,
+        Height = s_corner.Height,
+        Tier = Tier.Card,
+        Shown = static (workspace, session) => session.Panel == PanelState.Closed && workspace.Picture.Frame.IsSome,
+    };
+
+    public static Pane<Workspace> Files { get; } = Veiled(nameof(Files), ProofRows.Exploded,
+        static (workspace, session) => !workspace.ShowsSheet && session.Tool == PanelInterface.Files && ProofRows.HasProof(workspace, session));
+
+    public static Pane<Workspace> Sheet { get; } = Veiled(nameof(Sheet), new Group<Workspace>(),
+        static (workspace, _) => !workspace.View.PlacingCamera && workspace.ShowsSheet) with {
+        Groups = [],
+        Composed = Some<Func<Snapshot<Workspace>, SessionView, SolvedTheme, Seq<Group<Workspace>>>>(static (snapshot, session, theme) => [QueueSession.Sheet(snapshot, session, theme)]),
+    };
+
+    public static Pane<Workspace> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new StyleLength(18f) },
+        static (workspace, state, session, _) => session.Spot.Bind(workspace.Picture.Projected).Bind(center => Lens(workspace, session, state, center))) {
+        Tier = Tier.Card,
+        Width = s_lens.Width,
+        Height = s_lens.Height,
+        Shown = Magnifies,
+    };
+
+    public static Pane<Workspace> HeldLoupe { get; } = new(nameof(HeldLoupe), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
+        static (workspace, state, session, theme) =>
+            from away in Conversions.Present(session.Spot.Bind(workspace.Picture.Projected).IsNone, unit)
+            from region in session.Stage.Active
+            from staged in Staged(workspace, theme, SKRect.Intersect(region.Frame, region.Window.IfNone(session.Stage.Bounds)), Seq(region), workspace.View.Spot)
+            from lens in Lens(workspace, session, state, workspace.View.Spot)
+            let apart = theme.Points(Gap.Group) + LensSide / 2f
+            let right = staged.At.X + apart + LensSide / 2f <= staged.Bounds.Right
+            let below = staged.At.Y + apart + LensSide / 2f <= staged.Bounds.Bottom
+            select (new View.Plotted(PlotPlane.Cartesian.Unit,
+                Ring(s_focusHalo, staged.Bounds, staged.At, theme.Control / 4f), Ring(s_focusLine, staged.Bounds, staged.At, theme.Control / 4f),
+                new Positioned(Shared(staged.Bounds, staged.At + new Vector2(right ? apart : -apart, below ? apart : -apart)), new View.Layers(lens) { BoxSizing = s_lens }) { Align = UnitPoint.Center }) {
+                Style = s_focus,
+            }.Grown())) {
+        Width = Sizing.Fill,
+        Height = Sizing.Fill,
+        Style = StyleRole.Flex,
+        Shown = Magnifies,
+    };
+
+    private static Pane<Workspace> Veiled(string name, Group<Workspace> content, Func<Workspace, SessionView, bool> visible)
+        => new(name, new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true }, content) {
+            Width = Sizing.Fill, Height = Sizing.Fill, Style = s_backdrop, Tier = Tier.Card,
+            Shown = (workspace, session) => session.Panel != PanelState.Closed && visible(workspace, session),
+        };
+
+    private static bool Magnifies(Workspace workspace, SessionView session)
+        => workspace.View.Loupe && !workspace.ShowsSheet && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed && session.Tool != PanelInterface.Files;
 
     private static Option<(UnitPoint Edge, SKRect Frame, UnitPoint Spot)> Proof(Workspace workspace, SessionView session)
         => from control in session.Hover
@@ -179,78 +266,6 @@ internal static class Overlays {
 
     private static ViewStyle Traced(float width, ColorValue ink)
         => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(LengthProperty.Stroke, new StyleLength(width))], Strokes = Seq(new Stroke(ink)) };
-
-    public static Pane<Workspace> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
-        static (workspace, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
-            Pill(workspace, state, session, theme).Filter(row => row.Shown(workspace)).Map(row => row is Display<Workspace>
-                ? new View.Layers(row.Button(state)) { Align = UnitPoint.Center, Style = s_caption }
-                : row.Button(state))) {
-            Align = UnitPoint.Center, Wraps = true, Style = new(s_words) { Rules = s_buttons },
-            Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
-        })) {
-        Style = StyleRole.Flex,
-        Tier = Tier.Strip,
-        Shown = static (workspace, session) => session.Panel != PanelState.Closed && !session.Hidden
-            && session.Tool != PanelInterface.Files && workspace.HasWordsPill(session)
-            && (!workspace.RenderingPreview || session.Panel == PanelState.Collapsed
-                || (session.Tool != PanelInterface.Picture && session.Tool != PanelInterface.Render)),
-    };
-
-    public static Pane<Workspace> Corner { get; } = new(nameof(Corner), new Place.Floating(UnitPoint.BottomTrailing) { Region = Region.Active },
-        static (workspace, state, session, _) => workspace.Picture.Frame.Map(_ => workspace.StackFor(session).Match<View>(
-            Succ: stack => CornerPrint(workspace, stack, state.Format.Culture),
-            Fail: error => GradeRefusal(workspace, error, state.Format.Culture)))) {
-        Width = s_corner.Width,
-        Height = s_corner.Height,
-        Tier = Tier.Card,
-        Shown = static (workspace, session) => session.Panel == PanelState.Closed && workspace.Picture.Frame.IsSome,
-    };
-
-    public static Pane<Workspace> Files { get; } = Veiled(nameof(Files), ProofRows.Exploded,
-        static (workspace, session) => !workspace.ShowsSheet && session.Tool == PanelInterface.Files && ProofRows.HasProof(workspace, session));
-
-    public static Pane<Workspace> Sheet { get; } = Veiled(nameof(Sheet), new Group<Workspace>(),
-        static (workspace, _) => !workspace.View.PlacingCamera && workspace.ShowsSheet) with {
-        Groups = [],
-        Composed = Some<Func<Snapshot<Workspace>, SessionView, SolvedTheme, Seq<Group<Workspace>>>>(static (snapshot, session, theme) => [QueueSession.Sheet(snapshot, session, theme)]),
-    };
-
-    private static Pane<Workspace> Veiled(string name, Group<Workspace> content, Func<Workspace, SessionView, bool> visible)
-        => new(name, new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true }, content) {
-            Width = Sizing.Fill, Height = Sizing.Fill, Style = s_backdrop, Tier = Tier.Card,
-            Shown = (workspace, session) => session.Panel != PanelState.Closed && visible(workspace, session),
-        };
-
-    public static Pane<Workspace> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new StyleLength(18f) },
-        static (workspace, state, session, _) => session.Spot.Bind(workspace.Picture.Projected).Bind(center => Lens(workspace, session, state, center))) {
-        Tier = Tier.Card,
-        Width = s_lens.Width,
-        Height = s_lens.Height,
-        Shown = Magnifies,
-    };
-
-    public static Pane<Workspace> HeldLoupe { get; } = new(nameof(HeldLoupe), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
-        static (workspace, state, session, theme) =>
-            from away in Conversions.Present(session.Spot.Bind(workspace.Picture.Projected).IsNone, unit)
-            from region in session.Stage.Active
-            from staged in Staged(workspace, theme, SKRect.Intersect(region.Frame, region.Window.IfNone(session.Stage.Bounds)), Seq(region), workspace.View.Spot)
-            from lens in Lens(workspace, session, state, workspace.View.Spot)
-            let apart = theme.Points(Gap.Group) + LensSide / 2f
-            let right = staged.At.X + apart + LensSide / 2f <= staged.Bounds.Right
-            let below = staged.At.Y + apart + LensSide / 2f <= staged.Bounds.Bottom
-            select (new View.Plotted(PlotPlane.Cartesian.Unit,
-                Ring(s_focusHalo, staged.Bounds, staged.At, theme.Control / 4f), Ring(s_focusLine, staged.Bounds, staged.At, theme.Control / 4f),
-                new Positioned(Shared(staged.Bounds, staged.At + new Vector2(right ? apart : -apart, below ? apart : -apart)), new View.Layers(lens) { BoxSizing = s_lens }) { Align = UnitPoint.Center }) {
-                Style = s_focus,
-            }.Grown())) {
-        Width = Sizing.Fill,
-        Height = Sizing.Fill,
-        Style = StyleRole.Flex,
-        Shown = Magnifies,
-    };
-
-    private static bool Magnifies(Workspace workspace, SessionView session)
-        => workspace.View.Loupe && !workspace.ShowsSheet && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed && session.Tool != PanelInterface.Files;
 
     // --- [PICTURES]
 
@@ -343,30 +358,19 @@ internal static class Overlays {
 
     // --- [TOOLS]
 
-    internal sealed record RailTool(string Icon, Command<Workspace>.Run Row, Func<WorkspaceView, bool> Open);
-
     internal static RailTool Light { get; } = Opening("Light", "Rail.Light", static _ => new PictureTool.Light());
+
     private static RailTool Compare { get; } = Opening("Compare", "Rail.Compare",
         static _ => new PictureTool.Compare(new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top)), new CompareSide.Plain()));
+
     internal static RailTool Levels { get; } = Opening("Levels", "Rail.Stops", static _ => new PictureTool.Stops());
     internal static RailTool Layers { get; } = Opening("Layers", "Rail.Layers", static _ => new PictureTool.Layers(), docked: true);
+
     private static RailTool Frame { get; } = Opening("Frame", "Rail.Frame",
         static workspace => new PictureTool.Frame(workspace.View.Region.IsSome ? new FrameRatio.Crop() : new FrameRatio.Whole()));
 
-    private static RailTool Opening<TTool>(string icon, string label, Func<Workspace, TTool> tool, bool docked = false) where TTool : PictureTool {
-        return new(icon, Row.Run<Workspace>(Wording.Write(LocalText.Culture, label), workspace =>
-            from framed in Ready(workspace, workspace.Picture.Frame.IsSome, "Rail.NeedsPicture")
-            from idle in Ready(workspace, !workspace.RenderingPreview && !workspace.Run.InProgress, "Rail.AfterRender")
-            from standing in Ready(workspace, !workspace.Walking, "Picture.ReturnToCamera")
-            select FinishingPanel.Interface.Show(workspace.Document, expand: docked).Bind(shown => workspace.Write(live => live.Toggled(tool(live)))
-                >> shown.Arrange(static layout => layout with { Tool = PanelInterface.Picture })
-                >> shown.Session.Show(static state => state with { Hidden = false }))).Styled(icon: IconFor(icon)), Open);
-
-        static bool Open(WorkspaceView view) => view.Held<TTool>().IsSome;
-
-        static Fin<Unit> Ready(Workspace workspace, bool ready, string refusal)
-            => guard<Error>(ready || Open(workspace.View), () => Wording.Reason(LocalText.Culture, refusal)).ToFin();
-    }
+    internal static CommandDefinition Command { get; } = new("DarkroomPicture", static run => run.Edit(Wording.Write(LocalText.Culture, "Command.Picture"),
+        Workspace.Of(run.Document), static _ => [], Commands)) { Refusal = GradeCommands.Refused };
 
     internal static Seq<Row<Workspace>> Commands => [
         new Field<Workspace, Option<Guid>>(new Property<Workspace, Option<Guid>>(new Key.Named(nameof(QueuedRender.View)), Wording.Write(LocalText.Culture, "Picture.View"), static workspace => Some(workspace.View.Entry)) {
@@ -395,8 +399,20 @@ internal static class Overlays {
 
     internal static Workspace At(Workspace workspace, UnitPoint place) => workspace with { View = workspace.View with { Spot = place } };
 
-    internal static CommandDefinition Command { get; } = new("DarkroomPicture", static run => run.Edit(Wording.Write(LocalText.Culture, "Command.Picture"),
-        Workspace.Of(run.Document), static _ => [], Commands)) { Refusal = GradeCommands.Refused };
+    private static RailTool Opening<TTool>(string icon, string label, Func<Workspace, TTool> tool, bool docked = false) where TTool : PictureTool {
+        return new(icon, Row.Run<Workspace>(Wording.Write(LocalText.Culture, label), workspace =>
+            from framed in Ready(workspace, workspace.Picture.Frame.IsSome, "Rail.NeedsPicture")
+            from idle in Ready(workspace, !workspace.RenderingPreview && !workspace.Run.InProgress, "Rail.AfterRender")
+            from standing in Ready(workspace, !workspace.Walking, "Picture.ReturnToCamera")
+            select FinishingPanel.Interface.Show(workspace.Document, expand: docked).Bind(shown => workspace.Write(live => live.Toggled(tool(live)))
+                >> shown.Arrange(static layout => layout with { Tool = PanelInterface.Picture })
+                >> shown.Session.Show(static state => state with { Hidden = false }))).Styled(icon: IconFor(icon)), Open);
+
+        static bool Open(WorkspaceView view) => view.Held<TTool>().IsSome;
+
+        static Fin<Unit> Ready(Workspace workspace, bool ready, string refusal)
+            => guard<Error>(ready || Open(workspace.View), () => Wording.Reason(LocalText.Culture, refusal)).ToFin();
+    }
 
     // --- [RAIL]
 
@@ -493,9 +509,9 @@ internal static class Overlays {
     internal static Group<Workspace> Folded(string key, string name, Seq<Row<Workspace>> rows)
         => new(rows) { Key = new Key.Named(key), Name = name, Folded = true, Shown = _ => !rows.IsEmpty };
 
+    internal static Command<Workspace>.Change Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));
+
     extension<TState>(Command<TState> command) where TState : notnull {
         internal Row<TState> Chosen(bool chosen) => command with { Emphasis = chosen ? Emphasis.Primary : Emphasis.Standard };
     }
-
-    internal static Command<Workspace>.Change Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));
 }

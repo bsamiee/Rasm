@@ -66,9 +66,9 @@ const actions = {
 
 class SwitcherEntry extends Schema.Opaque<SwitcherEntry>()(Schema.Struct({ ...Struct.Record(['key', 'title', 'url', 'host', 'path'], Schema.String), tab: Schema.optionalKey(OpenTab) })) {
     static readonly Action = Schema.Literals(Struct.keys(actions));
-    static readonly hotkeys = Record.map(actions, ({ hotkey }) => hotkey);
-
     static readonly List = Schema.Struct({ open: Schema.Array(SwitcherEntry), closed: Schema.Array(SwitcherEntry) });
+
+    static readonly hotkeys = Record.map(actions, ({ hotkey }) => hotkey);
 
     static readonly keyOf = (tabId: number): string => `tab:${tabId}`;
 
@@ -123,7 +123,6 @@ class SwitcherEntry extends Schema.Opaque<SwitcherEntry>()(Schema.Struct({ ...St
 // --- [READING]
 
 const getSessionApis = () => Array.fromNullishOr(browser.sessions);
-
 const getAddress = ({ url, pendingUrl }: Pick<chrome.tabs.Tab, 'url' | 'pendingUrl'>): string => [url, pendingUrl].find(Boolean) ?? '';
 
 const getPage = (tab: chrome.tabs.Tab) => {

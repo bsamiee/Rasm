@@ -58,7 +58,7 @@ struct Connect {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SESSION_STARTUP]
+// --- [STARTUP]
 
 impl Session {
     pub(crate) async fn open(

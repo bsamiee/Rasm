@@ -11,8 +11,8 @@ import { Array, Effect, Order, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CONFIGURATIONS = '**/metal.cfg';
 const BUILD_PLUGIN = 'MetalShaderPlugin';
+const CONFIGURATIONS = '**/metal.cfg';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ const Options = Schema.Struct({
     textures: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

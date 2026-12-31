@@ -9,6 +9,7 @@ const { it } = Workspace;
 
 const ENGINE = { MajorVersion: 5, MinorVersion: 6, PatchVersion: 0 };
 const GAME = { FileVersion: 3, EngineAssociation: '../Engine', Description: 'Game', Plugins: [{ Name: 'Marker', Enabled: true }] };
+
 const BASE_FILES = {
     'package.json': '{ "name": "repo", "private": true }',
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"], "production": ["default", "!{projectRoot}/**/*.spec.js"] } }',

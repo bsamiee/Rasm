@@ -6,7 +6,7 @@ import { Cause, Effect, Option } from 'effect';
 
 const OUTPUT = '.cloudflare/types/index.d.ts';
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 export default ({ includeRuntime, mode }: { readonly includeRuntime: boolean; readonly mode?: string }) => ({
     [OUTPUT]: {

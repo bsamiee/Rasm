@@ -273,6 +273,60 @@ fn unread(subject: &str, error: &DerangError) -> Row { Row::new([subject]).value
 
 // --- [STACK_TRACES]
 
+pub(super) async fn resolve_frames<'frame>(session: &Core, frames: &'frame [StackFrame]) -> Result<Vec<ResolvedFrame<'frame>>, DerangError> {
+    fn file(path: &str, reference: Option<u64>) -> Result<Option<Cow<'_, Utf8Path>>, Fault> {
+        let original = || Cow::Borrowed(Utf8Path::new(path));
+        match Url::parse(path) {
+            Ok(url) => Ok(Some(url.to_file_path().ok().and_then(|local| Utf8PathBuf::from_path_buf(local).ok()).map_or_else(original, Cow::Owned))),
+            Err(ParseError::RelativeUrlWithoutBase) => Ok(Some(original())),
+            Err(_) if reference.is_some() => Ok(None),
+            Err(source) => Err(Fault::Source { path: path.to_owned(), source }),
+        }
+    }
+    stream::iter(frames)
+        .then(async |frame| {
+            let reference = frame.source.as_ref().and_then(|source| source.source_reference).filter(|&reference| reference > 0);
+            let path = frame.source.as_ref().and_then(|source| source.path.as_deref()).map(|path| file(path, reference)).transpose()?.flatten().filter(|path| path.is_absolute());
+            let inside = path.as_ref().is_some_and(|path| session.roots.iter().any(|root| path.starts_with(root)));
+            let source = match (reference, path) {
+                (Some(reference), _) => Some(Either::Right(reference)),
+                (None, Some(path)) => match fs_err::tokio::metadata(path.as_ref()).await {
+                    Ok(metadata) => Ok(metadata.is_file().then_some(Either::Left(path))),
+                    Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
+                    Err(error) => Err(error),
+                }?,
+                (None, None) => None,
+            };
+            let subtle = matches!(frame.presentation_hint, Some(StackFramePresentationHint::Label | StackFramePresentationHint::Subtle | StackFramePresentationHint::Deemphasize))
+                || frame.source.as_ref().is_some_and(|held| held.presentation_hint == Some(SourcePresentationHint::Deemphasize));
+            let class = match (&source, subtle, inside) {
+                (None, ..) | (_, true, _) => FrameClass::Collapsed,
+                (Some(_), false, true) => FrameClass::Program,
+                (Some(_), false, false) => FrameClass::External,
+            };
+            Ok(ResolvedFrame { frame, class, source })
+        })
+        .try_collect()
+        .await
+}
+
+pub(super) fn frame_row(index: u64, ResolvedFrame { frame, class, source }: &ResolvedFrame<'_>, modules: &[Module]) -> Row {
+    let at = match (source, frame.source.as_ref().and_then(|held| held.path.as_ref())) {
+        (Some(Either::Left(file)), _) => Some(format!("{file}:{}", frame.line)),
+        (Some(Either::Right(reference)), Some(path)) => Some(format!("{path}:{} (ref {reference})", frame.line)),
+        (Some(Either::Right(reference)), None) => Some(format!("ref {reference}, line {}", frame.line)),
+        (None, path) => path.map(|path| format!("{path}:{}", frame.line)),
+    };
+    let library = (*class == FrameClass::External && source.as_ref().is_some_and(Either::is_left)).then(|| "library".to_owned());
+    let module = frame.module_id.as_ref().and_then(|id| modules.iter().find(|module| &module.id == id)).map(|module| format!("module {}", module.name));
+    Row::new([format_args!("frame {index}")]).value(&frame.name).facts(iter::chain(at, library).chain(module))
+}
+
+pub(super) fn more_frames(session: &Core, end: u64, known: u64, thread: Option<i64>, program: Option<usize>) -> Option<Row> {
+    let frames = Subject::Frames { thread: thread.map(Thread::Id), start: Some(end), count: None };
+    NonZero::new(known.saturating_sub(end)).map(|more| Row::new(["frames"]).value(format_args!("{more} more")).call(frames.call(session.id, program)))
+}
+
 async fn framed(session: &Core, stop: &Stop, debuggee: &Debuggee, thread: Option<i64>, previous: Option<Arc<PreviousStop>>) -> Result<Vec<Row>, DerangError> {
     const SHOWN_FRAMES: usize = 5;
     const SHOWN_LOCALS: usize = 60;
@@ -371,43 +425,6 @@ async fn framed(session: &Core, stop: &Stop, debuggee: &Debuggee, thread: Option
     Ok(rows)
 }
 
-pub(super) async fn resolve_frames<'frame>(session: &Core, frames: &'frame [StackFrame]) -> Result<Vec<ResolvedFrame<'frame>>, DerangError> {
-    fn file(path: &str, reference: Option<u64>) -> Result<Option<Cow<'_, Utf8Path>>, Fault> {
-        let original = || Cow::Borrowed(Utf8Path::new(path));
-        match Url::parse(path) {
-            Ok(url) => Ok(Some(url.to_file_path().ok().and_then(|local| Utf8PathBuf::from_path_buf(local).ok()).map_or_else(original, Cow::Owned))),
-            Err(ParseError::RelativeUrlWithoutBase) => Ok(Some(original())),
-            Err(_) if reference.is_some() => Ok(None),
-            Err(source) => Err(Fault::Source { path: path.to_owned(), source }),
-        }
-    }
-    stream::iter(frames)
-        .then(async |frame| {
-            let reference = frame.source.as_ref().and_then(|source| source.source_reference).filter(|&reference| reference > 0);
-            let path = frame.source.as_ref().and_then(|source| source.path.as_deref()).map(|path| file(path, reference)).transpose()?.flatten().filter(|path| path.is_absolute());
-            let inside = path.as_ref().is_some_and(|path| session.roots.iter().any(|root| path.starts_with(root)));
-            let source = match (reference, path) {
-                (Some(reference), _) => Some(Either::Right(reference)),
-                (None, Some(path)) => match fs_err::tokio::metadata(path.as_ref()).await {
-                    Ok(metadata) => Ok(metadata.is_file().then_some(Either::Left(path))),
-                    Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
-                    Err(error) => Err(error),
-                }?,
-                (None, None) => None,
-            };
-            let subtle = matches!(frame.presentation_hint, Some(StackFramePresentationHint::Label | StackFramePresentationHint::Subtle | StackFramePresentationHint::Deemphasize))
-                || frame.source.as_ref().is_some_and(|held| held.presentation_hint == Some(SourcePresentationHint::Deemphasize));
-            let class = match (&source, subtle, inside) {
-                (None, ..) | (_, true, _) => FrameClass::Collapsed,
-                (Some(_), false, true) => FrameClass::Program,
-                (Some(_), false, false) => FrameClass::External,
-            };
-            Ok(ResolvedFrame { frame, class, source })
-        })
-        .try_collect()
-        .await
-}
-
 async fn frame_excerpt(debuggee: &Debuggee, frame: &StackFrame, source: &Either<Cow<'_, Utf8Path>, u64>) -> Result<Vec<Row>, DerangError> {
     const CONTEXT: u64 = 2;
     let at = frame.line;
@@ -426,21 +443,4 @@ async fn frame_excerpt(debuggee: &Debuggee, frame: &StackFrame, source: &Either<
             Ok(iter::zip(1_u64.., answer.content.lines()).skip((first - 1).saturating_cast()).take(count).map(|(number, line)| row(number, line)).collect())
         }
     }
-}
-
-pub(super) fn frame_row(index: u64, ResolvedFrame { frame, class, source }: &ResolvedFrame<'_>, modules: &[Module]) -> Row {
-    let at = match (source, frame.source.as_ref().and_then(|held| held.path.as_ref())) {
-        (Some(Either::Left(file)), _) => Some(format!("{file}:{}", frame.line)),
-        (Some(Either::Right(reference)), Some(path)) => Some(format!("{path}:{} (ref {reference})", frame.line)),
-        (Some(Either::Right(reference)), None) => Some(format!("ref {reference}, line {}", frame.line)),
-        (None, path) => path.map(|path| format!("{path}:{}", frame.line)),
-    };
-    let library = (*class == FrameClass::External && source.as_ref().is_some_and(Either::is_left)).then(|| "library".to_owned());
-    let module = frame.module_id.as_ref().and_then(|id| modules.iter().find(|module| &module.id == id)).map(|module| format!("module {}", module.name));
-    Row::new([format_args!("frame {index}")]).value(&frame.name).facts(iter::chain(at, library).chain(module))
-}
-
-pub(super) fn more_frames(session: &Core, end: u64, known: u64, thread: Option<i64>, program: Option<usize>) -> Option<Row> {
-    let frames = Subject::Frames { thread: thread.map(Thread::Id), start: Some(end), count: None };
-    NonZero::new(known.saturating_sub(end)).map(|more| Row::new(["frames"]).value(format_args!("{more} more")).call(frames.call(session.id, program)))
 }

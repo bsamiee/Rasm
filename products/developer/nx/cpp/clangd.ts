@@ -16,15 +16,16 @@ import { ChildProcess } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LEVELS = ['error', 'warning', 'notice', 'hint'] as const;
-const HEADER_END = Buffer.from('\r\n\r\n');
 const CONTENT_LENGTH = /^content-length:\s*(?<length>\d+)/imv;
+const HEADER_END = Buffer.from('\r\n\r\n');
+const LEVELS = ['error', 'warning', 'notice', 'hint'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Dependencies = Schema.Struct({ 'file-deps': Schema.Array(Schema.String) });
-const Scan = Schema.fromJsonString(Schema.Struct({ modules: Schema.Array(Dependencies), 'translation-units': Schema.NonEmptyArray(Schema.Struct({ commands: Schema.NonEmptyArray(Dependencies) })) }));
 const Position = Schema.Struct({ start: Schema.Struct({ line: Schema.Int, character: Schema.Int }) });
+const Scan = Schema.fromJsonString(Schema.Struct({ modules: Schema.Array(Dependencies), 'translation-units': Schema.NonEmptyArray(Schema.Struct({ commands: Schema.NonEmptyArray(Dependencies) })) }));
+
 const Published = Schema.fromJsonString(
     Schema.Struct({
         method: Schema.Literal('textDocument/publishDiagnostics'),
@@ -48,12 +49,15 @@ const Published = Schema.fromJsonString(
 
 const decodePublished = Schema.decodeUnknownOption(Published);
 const decodeScan = Schema.decodeEffect(Scan);
-const ambiguous = (command: string) => (process.platform === 'win32' ? /['\\]|""/v.test(command) : /[\t\n\r]|\\$|[A-Za-z]:\\/v.test(command) || (command.includes('"') && /\\[^"$\\`]/v.test(command)));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const ambiguous = (command: string) => (process.platform === 'win32' ? /['\\]|""/v.test(command) : /[\t\n\r]|\\$|[A-Za-z]:\\/v.test(command) || (command.includes('"') && /\\[^"$\\`]/v.test(command)));
+
 const framed = (method: string, params: object, id?: number) => {
     const body = encodeJson({ jsonrpc: '2.0', method, params, ...(id !== undefined && { id }) });
     return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
 };
+
 const frames = (held: Buffer, piece: Uint8Array) => {
     const chunk = Buffer.concat([held, piece]);
     const messages = Array.unfold(0, (offset) => {
@@ -137,7 +141,9 @@ const Clangd = Effect.fnUntraced(function* (root: string, parallel: number, data
             );
         });
     });
+
     const workers = yield* Pool.makeWithTTL({ acquire: ScopedCache.make({ capacity: 1, lookup: openWorker }), min: 0, max: parallel, timeToLive: Duration.infinity });
+
     const diagnosed = Effect.fnUntraced(function* (file: string, config?: string) {
         const directory = UndefinedOr.map(config, (path) => dirname(resolve(root, path)));
         const { params } = yield* Pool.use(workers, (worker) =>

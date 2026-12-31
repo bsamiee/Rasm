@@ -12,9 +12,12 @@ const FAILURES = ['ERROR ', 'FATAL_ERROR ', 'Error: '] as const;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Status = Schema.Literals(['Installed', 'Reinstalled']);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const Failed = Schema.is(Schema.TemplateLiteral([Schema.Literals(FAILURES), Schema.String]));
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const installExecutor = executor(
     Schema.Struct({ blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender' })) }).annotate({

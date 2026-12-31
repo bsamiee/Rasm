@@ -11,13 +11,13 @@ import { expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const ARCHIVE = 'clipper/clipper.zip';
+const DASHBOARD = 'https://chrome.google.com/webstore/devconsole';
+
 const account = { publisher: 'publisher-7', credential: 'access-9', item: 'jpignaibiiemhngfjkcpokkamffknabf' };
 const extension = { manifest_version: 3, name: 'Clipper', version: '1.2.3' };
 const itemPath = `v2/publishers/${account.publisher}/items/${account.item}`;
 const request = { status: `GET /${itemPath}:fetchStatus`, upload: `POST /upload/${itemPath}:upload`, review: `POST /${itemPath}:publish` };
-
-const ARCHIVE = 'clipper/clipper.zip';
-const DASHBOARD = 'https://chrome.google.com/webstore/devconsole';
 
 const revision = (state: string, version: string) => ({ state, distributionChannels: [{ crxVersion: version }] });
 

@@ -7,22 +7,11 @@ import { ProcessTree } from '@rasm/process/tree';
 import { ByteSize, DateTime, Duration, Effect, FileSystem, Layer, Option, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const READY = 'echo ready >&2; read -r line';
 
-const start = Effect.fnUntraced(function* (script: string, ...words: readonly string[]) {
-    const child = yield* ChildProcess.make('/bin/sh', ['-c', script, 'sh', ...words], { detached: true, stdin: 'pipe', forceKillAfter: '1 second' });
-    assertSome(yield* child.stderr.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead), 'ready');
-    return child;
-});
-
-const cpuMicros = () => {
-    const { user, system } = process.cpuUsage();
-    return user + system;
-};
-
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, NodeServices>) =>
     it.layer(Layer.provideMerge(table, layer), { excludeTestServices: true })('process table contract', (suite) => {
@@ -109,6 +98,17 @@ const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, NodeServices>)
             }),
         );
     });
+
+const cpuMicros = () => {
+    const { user, system } = process.cpuUsage();
+    return user + system;
+};
+
+const start = Effect.fnUntraced(function* (script: string, ...words: readonly string[]) {
+    const child = yield* ChildProcess.make('/bin/sh', ['-c', script, 'sh', ...words], { detached: true, stdin: 'pipe', forceKillAfter: '1 second' });
+    assertSome(yield* child.stderr.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead), 'ready');
+    return child;
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

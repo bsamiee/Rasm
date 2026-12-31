@@ -14,15 +14,13 @@ namespace MaterialStudio.Library;
 
 internal sealed class MaterialLooks(HashMap<object, Option<Fin<PictureAppearance>>> measured) {
     private const int Batch = 16;
+
     private static readonly Ref<HashMap<object, Option<Fin<PictureAppearance>>>> s_measured = Ref(HashMap<object, Option<Fin<PictureAppearance>>>());
 
     internal static IO<MaterialLooks> Read => s_measured.ValueIO.Map(static held => new MaterialLooks(held));
-
     internal static HostEvent<Unit> Changed => HostEvent.Of(s_measured).Signal();
 
     internal Option<Fin<PictureAppearance>> Find(MaterialTile tile) => measured.Find(tile.Content).Bind(identity);
-
-    // --- [MEASURING]
 
     internal static IO<Unit> Know(Seq<(object Content, PictureAppearance Look)> looks)
         => s_measured.Exchange(held => looks.Fold(held, static (rows, row) => rows.AddOrUpdate(row.Content, Some(Fin.Succ(row.Look))))).Map(static _ => unit);
@@ -68,8 +66,6 @@ internal sealed class TileCatalog {
            }).Strict()))
            select new TileCatalog(materials, own);
 
-    private Option<MaterialTile> Tile(ListedMaterial material) => _tiles.Find(MaterialTile.KeyOf(material));
-
     // --- [SEARCH]
 
     internal Fin<FoundTiles> Find(MaterialSearch asked, MaterialLooks looks, Option<HashSet<Guid>> worn, Option<(Key Key, string Title, MaterialDesign Design)> held) {
@@ -92,12 +88,22 @@ internal sealed class TileCatalog {
             });
     }
 
+    private Option<MaterialTile> Tile(ListedMaterial material) => _tiles.Find(MaterialTile.KeyOf(material));
+
     private static Seq<string> Named(MaterialMatch match)
         => match.Why.Filter(static clue => clue is MaterialClue.Told { Kind: MaterialAnswerKind.Name }).Bind(static clue => clue.Words).Strict();
 
     private static bool Answers(MaterialMatch body, string word)
         => body.Why.Exists(clue => clue is MaterialClue.Told { Kind: MaterialAnswerKind.Name or MaterialAnswerKind.Look or MaterialAnswerKind.Layer }
             && clue.Words.Exists(held => string.Equals(held, word, StringComparison.Ordinal)));
+
+    private static FoundTiles Shown(Seq<(MaterialTile Tile, MaterialMatch Match)> found, Option<string> loose) {
+        Seq<(MaterialTile Tile, MaterialMatch Match)> rows = toSeq(found.DistinctBy(static row => row.Tile.Key)).Strict();
+        Option<string> missed = rows.Head.Filter(_ => rows.ForAll(static row => !row.Match.Missed.IsEmpty))
+            .Map(first => first.Match.Missed.Filter(word => rows.ForAll(row => row.Match.Missed.Exists(left => string.Equals(left, word, StringComparison.Ordinal)))).Strict())
+            .Map(static words => words.IsEmpty ? "No material answers all of these words. These come closest." : LocalText.Write("Nothing answers {words}. These come closest.", ("words", LocalText.Isolated(string.Join(", ", words)))));
+        return new(rows.Map(static row => row.Tile).Strict()) { Matches = toHashMap(rows.Map(static row => (row.Tile.Key, row.Match))), Note = loose || missed };
+    }
 
     // --- [LAYERS]
 
@@ -114,14 +120,4 @@ internal sealed class TileCatalog {
             var layers => MaterialTile.Laid(tile.Key, tile.Name, tile.Source, (tile.Content, match.Material.Design), layers,
                 () => match.Material.Open().Map(design => tile.Design.ToOption().Bind(static body => body.Origin).Map(design.At).IfNone(design))),
         };
-
-    // --- [WORDING]
-
-    private static FoundTiles Shown(Seq<(MaterialTile Tile, MaterialMatch Match)> found, Option<string> loose) {
-        Seq<(MaterialTile Tile, MaterialMatch Match)> rows = toSeq(found.DistinctBy(static row => row.Tile.Key)).Strict();
-        Option<string> missed = rows.Head.Filter(_ => rows.ForAll(static row => !row.Match.Missed.IsEmpty))
-            .Map(first => first.Match.Missed.Filter(word => rows.ForAll(row => row.Match.Missed.Exists(left => string.Equals(left, word, StringComparison.Ordinal)))).Strict())
-            .Map(static words => words.IsEmpty ? "No material answers all of these words. These come closest." : LocalText.Write("Nothing answers {words}. These come closest.", ("words", LocalText.Isolated(string.Join(", ", words)))));
-        return new(rows.Map(static row => row.Tile).Strict()) { Matches = toHashMap(rows.Map(static row => (row.Tile.Key, row.Match))), Note = loose || missed };
-    }
 }

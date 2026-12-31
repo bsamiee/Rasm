@@ -15,6 +15,7 @@ import { expect } from 'vitest';
 const { it } = Workspace;
 
 const MANIFEST = { name: 'lib', version: '1.0.0', type: 'module', files: ['dist', 'unit.d.ts'] };
+
 const PUBLISHED = {
     'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"], "license": "MIT", "repository": { "type": "git", "url": "https://example.com/root.git" } }',
     'package-lock.json': '{ "name": "root", "lockfileVersion": 3, "packages": {} }',

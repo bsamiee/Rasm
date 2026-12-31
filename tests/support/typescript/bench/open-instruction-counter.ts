@@ -6,8 +6,8 @@ import { assert } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PERF_EVENT_OPEN = { x64: 298n, arm64: 241n } as const;
 const PERF = { instructions: 1n, inherit: 1n << 1n, excludeKernel: 1n << 5n, excludeHypervisor: 1n << 6n } as const;
+const PERF_EVENT_OPEN = { x64: 298n, arm64: 241n } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

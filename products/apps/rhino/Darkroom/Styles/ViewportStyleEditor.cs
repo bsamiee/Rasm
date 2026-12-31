@@ -175,9 +175,6 @@ internal static class ViewportStyleEditor {
                 .Styled(icon: Overlays.IconFor("Undo")) with { Name = None, Help = "Style.FieldReset", Shown = stated }, static _ => false)),
         };
 
-    private static Workspace Drafted(Workspace state, StyleVariation style)
-        => state with { View = state.View with { StyleVariations = style.In(state.View.StyleVariations) } };
-
     // --- [EDITOR]
 
     internal static Option<View> Body(Workspace workspace, (PhysicalAxis Axis, float Height) layout, Form<Workspace> form)
@@ -218,7 +215,8 @@ internal static class ViewportStyleEditor {
             Folded = true,
         };
 
-    // --- [HEADER]
+    private static Workspace Drafted(Workspace state, StyleVariation style)
+        => state with { View = state.View with { StyleVariations = style.In(state.View.StyleVariations) } };
 
     private static View.Flex Header(Workspace workspace, ViewportComparison comparison, StyleVariation active, StateScope<Workspace, StyleVariation> scope, Form<Workspace> form) {
         QuantityFormat format = form.State.Format;
@@ -319,7 +317,7 @@ internal static class ViewportStyleEditor {
                 .Under<StyleStep>(static held => held.Style, static (held, style) => held with { Style = style })),
     ];
 
-    // --- [COMMAND]
+    // --- [COMMANDS]
 
     internal static CommandDefinition Command { get; } = new("DarkroomViewportStyle", static run => {
         RhinoDoc doc = run.Document;

@@ -7,6 +7,8 @@ import shlex
 import subprocess
 import sys
 
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
 args = ["ssh", *sys.argv[1:]]
 mode = os.environ.get("SSH_DISCONNECT")
 marked = Path(os.environ["SANDBOX"]).with_suffix(".cut")

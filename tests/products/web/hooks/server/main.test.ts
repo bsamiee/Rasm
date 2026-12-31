@@ -18,10 +18,7 @@ import { CorePaths } from 'miniflare';
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeItems = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String, attempts: Schema.Int, completed: Schema.BooleanFromBit })));
 
-const secret = 'tskey-webhook-kExample1CNTRL-0123456789abcdef';
-const event = (message: string) => encodeEvent([{ timestamp: '2022-09-21T13:37:51.658918-04:00', version: 1, type: 'test', tailnet: 'example.com', message, data: null }]);
-const sign = (timestamp: number, body: string, key = secret) => ({ 'tailscale-webhook-signature': `t=${timestamp},v1=${createHmac('sha256', key).update(`${timestamp}.${body}`).digest('hex')}` });
-const worked = (body: string) => [{ id: hash('sha256', body), attempts: 1, completed: true }];
+const queues = (folder: string) => Effect.sync(() => globSync(`.cloudflare/state/**/*ClusterDurableQueue/!(metadata).sqlite`, { cwd: folder }).map((file) => join(folder, file)));
 
 const query = Effect.fnUntraced(function* (file: string, statement: string) {
     const database = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(file, { timeout: 5000 })));
@@ -30,7 +27,10 @@ const query = Effect.fnUntraced(function* (file: string, statement: string) {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const queues = (folder: string) => Effect.sync(() => globSync(`.cloudflare/state/**/*ClusterDurableQueue/!(metadata).sqlite`, { cwd: folder }).map((file) => join(folder, file)));
+const secret = 'tskey-webhook-kExample1CNTRL-0123456789abcdef';
+const event = (message: string) => encodeEvent([{ timestamp: '2022-09-21T13:37:51.658918-04:00', version: 1, type: 'test', tailnet: 'example.com', message, data: null }]);
+const sign = (timestamp: number, body: string, key = secret) => ({ 'tailscale-webhook-signature': `t=${timestamp},v1=${createHmac('sha256', key).update(`${timestamp}.${body}`).digest('hex')}` });
+const worked = (body: string) => [{ id: hash('sha256', body), attempts: 1, completed: true }];
 
 const app = builtApp(import.meta.resolve('@rasm/hooks/package.json'));
 

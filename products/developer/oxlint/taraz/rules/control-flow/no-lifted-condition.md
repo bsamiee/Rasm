@@ -1,10 +1,10 @@
 # [NO_LIFTED_CONDITION]
 
-`taraz/no-lifted-condition` reports an already-held condition lifted solely to decide whether to run an effect or keep a value.
+`taraz/no-lifted-condition` reports a held condition lifted solely to decide whether to run an effect or keep a value.
 
 ## [01]-[REASON]
 
-`Effect.when(run, Effect.succeed(ready))` wraps the result in an `Option`. A caller that only runs the effect can choose the effect or `Effect.void` directly. An applied filter can choose once on a stable flag its predicate reads independently of each item. A deferred predicate can read a binding initialized later, and a general iterable can perform work while it is consumed. `liftPredicate` runs its predicate at once, so one that never reads its input is a ternary under any test.
+`Effect.when(run, Effect.succeed(ready))` wraps the result in an `Option`. Callers that only run the effect can choose the effect or `Effect.void` directly. Applied filters can choose once on a stable flag their predicate reads independently of each item. Deferred predicates can read bindings initialized later, and general iterables can perform work during consumption. `liftPredicate` runs its predicate at once. Predicates that never read their input become ternaries under any test.
 
 ## [02]-[REFUSED]
 
@@ -27,4 +27,4 @@ Effect.when(run, isReady);
 
 ## [04]-[FIX]
 
-`oxlint --fix` writes the ternary when the condition and the value it guards are both names.
+`oxlint --fix` writes the ternary for `Effect.when`, and for `filter` or `Option.liftPredicate` when both the condition and value are names.

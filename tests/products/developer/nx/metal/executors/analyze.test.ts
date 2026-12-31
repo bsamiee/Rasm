@@ -11,21 +11,27 @@ import { describe, expect, vi } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DRIVER = fileURLToPath(import.meta.resolve('@rasm/compilation/metal/compile'));
+const RECURSIVE = 'static int depth(device const int* tree, int node) { return node < 0 ? 0 : 1 + depth(tree, tree[node]) + depth(tree, tree[node + 1]); }\n[[kernel]] void walk(device const int* tree [[buffer(0)]], device int* output [[buffer(1)]]) { output[0] = depth(tree, 0); }\n';
 const SURFACE_192 = 'struct Surface { float4 a; float3 b; float4 rows[10]; };';
 const SURFACE_208 = 'struct Surface { float4 a; float3 b; float c; float4 rows[10]; };';
-const RECURSIVE = 'static int depth(device const int* tree, int node) { return node < 0 ? 0 : 1 + depth(tree, tree[node]) + depth(tree, tree[node + 1]); }\n[[kernel]] void walk(device const int* tree [[buffer(0)]], device int* output [[buffer(1)]]) { output[0] = depth(tree, 0); }\n';
 
-const shader = (name: string, ...declarations: readonly string[]) => ({ [`shaders/${name}.metal`]: `#include <metal_stdlib>\n${declarations.join('\n')}\n` });
 const kernel = (name: string, input: string, body: string, output = input) => `[[kernel]] void ${name}(const device ${input}* input [[buffer(0)]], device ${output}* output [[buffer(1)]], uint at [[thread_position_in_grid]]) { ${body} }`;
+const shader = (name: string, ...declarations: readonly string[]) => ({ [`shaders/${name}.metal`]: `#include <metal_stdlib>\n${declarations.join('\n')}\n` });
 const shared = (value: string, ...readers: readonly string[]) => ({ 'shaders/shared.h': `static inline float shared() { return ${value}; }\n`, ...Struct.Record(readers, '#include "shared.h"\n') });
 
-const SHARED = shared('1.0F', 'shaders/reader.metal');
+const native = (files: Record.ReadonlyRecord<string, string>, command = 'metal --config .config/metal.cfg -mllvm -inline-threshold=1000000') => ({
+    ...files,
+    'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'shaders', generator: 'Ninja', binaryDir: '${sourceDir}' }] }),
+    'build.ninja': [`rule CUSTOM_COMMAND\n  command = ${command}`, ...Record.keys(files).map((unit) => `build ${unit}.air: CUSTOM_COMMAND ${unit}`), ''].join('\n'),
+});
+
 const LARGE_PARAM = shader(
     'large_param',
     SURFACE_192,
     '[[gnu::noinline]] static float score(const Surface state) { float total = state.a.x + state.b.z; for (uint i = 0U; i < 10U; ++i) { total += metal::dot(state.rows[i], float4(1.0F)); } return total; }',
     kernel('measure', 'Surface', 'const Surface one = input[at]; const Surface two = input[at + 1U]; output[at] = score(one) + score(two);', 'float'),
 );
+
 const OUT_OF_LINE_NATURAL = shader(
     'unlined',
     SURFACE_192,
@@ -43,11 +49,7 @@ const OUT_OF_LINE_NATURAL = shader(
     kernel('pass_two', 'Surface', 'const Surface step = refine(input[at], 2.5F); output[at] = refine(step, 0.5F);'),
 );
 
-const native = (files: Record.ReadonlyRecord<string, string>, command = 'metal --config .config/metal.cfg -mllvm -inline-threshold=1000000') => ({
-    ...files,
-    'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'shaders', generator: 'Ninja', binaryDir: '${sourceDir}' }] }),
-    'build.ninja': [`rule CUSTOM_COMMAND\n  command = ${command}`, ...Record.keys(files).map((unit) => `build ${unit}.air: CUSTOM_COMMAND ${unit}`), ''].join('\n'),
-});
+const SHARED = shared('1.0F', 'shaders/reader.metal');
 
 const it = Workspace.it
     .extend('store', ({ workspace }) => join(workspace.root, '.cache', 'store'))

@@ -16,10 +16,13 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
     private sealed class LazyProperties(CompilationStart host) {
         private readonly Disposal _runtime = host.Table(static start => new Disposal(start));
         private readonly LanguageExtSymbols _package = LanguageExtSymbols.For(host);
+
         private readonly ImmutableArray<ISymbol> _values = host.Members(
             $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.Value)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.Value)}");
+
         private readonly ImmutableArray<ISymbol> _valueTests = host.Members(
             $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.IsValueCreated)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.IsValueCreated)}");
+
         private readonly ImmutableArray<ISymbol> _initializers = host.Members($"O:{typeof(LazyInitializer).FullName}.{nameof(LazyInitializer.EnsureInitialized)}");
 
         internal IEnumerable<Diagnostic> ReleaseConstructions(IOperation operation, OperationAnalysisContext analysis) {
@@ -76,7 +79,6 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
     }
 
     private const string TestFirst = "test `IsValueCreated` first";
-
     private const string KeepInField = "keep the value in a field the release can test";
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
@@ -127,13 +129,6 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
                 _ => null,
             } is { Type: { IsReferenceType: true } type } receiver && FinalizableTypes(type).Any() && !InheritsFrom(type, _critical) ? receiver : null;
 
-        private static IEnumerable<IMethodSymbol> Helpers(IOperation operation)
-            => operation is IInvocationOperation { Instance: IInstanceReferenceOperation, TargetMethod: var helper } && IsNonVirtual(helper) ? [helper] : [];
-
-        private static IEnumerable<ITypeSymbol> FinalizableTypes(ITypeSymbol type)
-            => BaseTypesAndSelf(type).Where(static ancestor => ancestor.SpecialType is not SpecialType.System_Object && ancestor.GetMembers(WellKnownMemberNames.DestructorName)
-                .Any(static member => member is IMethodSymbol { MethodKind: MethodKind.Destructor } or IMethodSymbol { IsOverride: true, Parameters: [] }));
-
         private IEnumerable<IOperation> Owners(IOperation origin)
             => origin switch {
                 IMemberReferenceOperation { Instance: { } owner and not IInstanceReferenceOperation } => [owner],
@@ -144,6 +139,13 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
                         && _ownership.ContainsDisposable(source.Type) => [source],
                 _ => [],
             };
+
+        private static IEnumerable<IMethodSymbol> Helpers(IOperation operation)
+            => operation is IInvocationOperation { Instance: IInstanceReferenceOperation, TargetMethod: var helper } && IsNonVirtual(helper) ? [helper] : [];
+
+        private static IEnumerable<ITypeSymbol> FinalizableTypes(ITypeSymbol type)
+            => BaseTypesAndSelf(type).Where(static ancestor => ancestor.SpecialType is not SpecialType.System_Object && ancestor.GetMembers(WellKnownMemberNames.DestructorName)
+                .Any(static member => member is IMethodSymbol { MethodKind: MethodKind.Destructor } or IMethodSymbol { IsOverride: true, Parameters: [] }));
     }
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
@@ -154,9 +156,7 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
 public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptors.UnremovedHandler) {
     private closed record SubscriptionFact {
         internal sealed record Added(IEventSymbol Event, Location Site, ImmutableArray<ISymbol> Handlers) : SubscriptionFact;
-
         internal sealed record Removed(IEventSymbol Event, ISymbol Handler) : SubscriptionFact;
-
         internal sealed record Stored(IFieldSymbol Field, ISymbol Handler) : SubscriptionFact;
     }
 

@@ -16,6 +16,7 @@ import type { Portfolio } from '#/model/portfolio';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const signOut = Labels.confirm('Sign out without saving', 'Edits stay on this device. Files not uploaded have to be added again');
+
 const profileFields = { name: { label: 'Display name', placeholder: 'Name or studio' }, introduction: { label: 'Introduction', placeholder: 'Optional', rows: 3 }, email: { label: 'Public contact email', placeholder: 'Optional', type: 'email' } } as const satisfies Record.ReadonlyRecord<
     typeof EditorState.ProfileField.Type,
     Pick<Extract<InputText<never>, { readonly value: string | null }>, 'label' | 'type' | 'placeholder' | 'rows'>

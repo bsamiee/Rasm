@@ -21,6 +21,7 @@ const sharedFindings = [`${crashed}: ${crash.failureText}`, `${sibling}: ${twin.
 const interruption = { restart: true, failures: [crash, twin], attachments: { 'original.ips': 'original crash payload' } };
 const assertion = { failures: [assertionFailure], status: 65, attachments: { 'assertion.txt': 'receiver state at failure' } };
 const serial = ['-parallel-testing-enabled', 'NO'];
+
 const it = test.extend('xcodebuild', ({ workspace, recordXcode }) =>
     (attempts: Parameters<typeof recordXcode>[0]) => {
         const recording = recordXcode(attempts);

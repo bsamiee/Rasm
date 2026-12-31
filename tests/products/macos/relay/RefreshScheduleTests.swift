@@ -8,20 +8,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RefreshScheduleTests {
-    private func schedule(savesEnergy: Bool = false, readAfter elapsed: TimeInterval = 0) -> RefreshSchedule {
-        var schedule = RefreshSchedule()
-        schedule.apply(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: savesEnergy))
-        schedule.openMenu(at: .testEpoch)
-        schedule.beginRead()
-        schedule.endRead(at: .testEpoch + elapsed)
-        return schedule
-    }
-
-    private func wait(_ schedule: RefreshSchedule, after elapsed: TimeInterval = 0, resets: [TimeInterval] = [], signInEnds: [TimeInterval] = []) -> Duration? {
-        let now = Date.testEpoch + elapsed
-        return schedule.next(resets: resets.map(now.addingTimeInterval), changes: signInEnds.map(now.addingTimeInterval), now: now)?.wait
-    }
-
     @Test(arguments: [(minutes: 1, rest: 5), (14, 5), (15, 15), (59, 15), (60, 30)]) func readsThinOutAfterTheMenuCloses(minutes: Int, rest: Int) {
         let elapsed = TimeInterval(60 * minutes)
         var (usual, saving) = (schedule(readAfter: elapsed), schedule(savesEnergy: true, readAfter: elapsed))
@@ -70,5 +56,19 @@ struct RefreshScheduleTests {
         expectNoDifference(wait(schedule, resets: [1]), nil)
         schedule.apply(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
         expectNoDifference(wait(schedule), .zero)
+    }
+
+    private func schedule(savesEnergy: Bool = false, readAfter elapsed: TimeInterval = 0) -> RefreshSchedule {
+        var schedule = RefreshSchedule()
+        schedule.apply(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: savesEnergy))
+        schedule.openMenu(at: .testEpoch)
+        schedule.beginRead()
+        schedule.endRead(at: .testEpoch + elapsed)
+        return schedule
+    }
+
+    private func wait(_ schedule: RefreshSchedule, after elapsed: TimeInterval = 0, resets: [TimeInterval] = [], signInEnds: [TimeInterval] = []) -> Duration? {
+        let now = Date.testEpoch + elapsed
+        return schedule.next(resets: resets.map(now.addingTimeInterval), changes: signInEnds.map(now.addingTimeInterval), now: now)?.wait
     }
 }

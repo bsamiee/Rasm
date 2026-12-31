@@ -20,15 +20,13 @@ namespace MaterialStudio.Editing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record WallMatch(double Length, double Height, double Upright, double Bed, MaterialPreset Bond, Unicolour Mortar, double Grain, double Contrast) {
-    public double Years { get; init; }
-    public bool Cleaned { get; init; }
-
     private readonly record struct Band(int Start, int End) {
         internal double Middle => (Start + End - 1) / 2d;
         internal int Width => End - Start;
     }
 
-    // --- [MEASUREMENT]
+    public double Years { get; init; }
+    public bool Cleaned { get; init; }
 
     internal static Fin<Option<WallMatch>> Read(Photo photo, PhotoRegion region, PictureAppearance look, double years)
         => from part in region.Within(photo.Pixels.Size, photo.FocalLength)
@@ -91,8 +89,6 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
         }
     }
 
-    // --- [DESIGN]
-
     internal Fin<MaterialDesign> Applied(MaterialDesign design, Blend blend, Seq<string> clays) {
         string fresh = Named("New");
         string standing = Named(Cleaned ? "As it stands" : "As it stands (weathered face)");
@@ -122,8 +118,6 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
 
         string Named(string name) => MaterialDesign.Unused(name, wanted => design.States.Exists(row => string.Equals(row.Name, wanted, StringComparison.Ordinal)));
     }
-
-    // --- [ROWS]
 
     internal static Group<WallMatch> Rows(Blend blend)
         => new(

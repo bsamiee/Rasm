@@ -1,14 +1,14 @@
 # [NO_LOGICAL_PHYSICAL_TRANSLATE]
 
-`taraz/no-logical-physical-translate` reports rules that place an element on the logical inline axis and translate it on the physical horizontal axis, which inverts in right-to-left writing. Reference: [CSS logical properties](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_logical_properties_and_values).
+`taraz/no-logical-physical-translate` reports rules that place an element on the logical inline axis and translate it on the physical horizontal axis; horizontal translation inverts in right-to-left writing. Reference: [CSS logical properties](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_logical_properties_and_values).
 
 ## [01]-[REPORTS]
 
 The rule looks for a nonzero horizontal percentage in `translate`, `translate()`, `translateX()` or `translate3d()` beside an active `inset-inline`, `inset-inline-start` or `inset-inline-end`. An explicit vertical or sideways writing mode puts the inline axis on the vertical axis. Class and attribute names alone establish no placement.
 
-Explicit `:dir()` selectors and matching overrides for the same transform property cover the movement. Overrides must reach the base selector and its conditional scope. Takes no options.
+Explicit `:dir()` selectors and matching overrides for the same transform property cover the movement. Overrides must reach the base selector and its conditional scope.
 
-A sign set under `:dir()` reaches the element from the document root, or from the host in a shadow stylesheet. The rule finds `:root` or `:host` as a selector of its own in a list, `:is()` and `:where()` included. A numeric value on the element itself shadows the inherited sign.
+Signs set under `:dir()` reach elements from the document root, or from the host in a Shadow DOM stylesheet. `:root` and `:host` match as standalone selectors in a list, `:is()` and `:where()` included. Numeric values on the element shadow the inherited sign.
 
 ## [02]-[EXAMPLES]
 

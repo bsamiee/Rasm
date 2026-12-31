@@ -35,14 +35,6 @@ internal static class VariationTool {
             .Map(next => when(next != effect, workspace.Apply(new EffectEdit.Replace(next))).As()
                 >> workspace.Write(live => live.Tooled(Some<PictureTool>(new PictureTool.Vary(effect.Id, setting)))));
 
-    private static Fin<EffectVariation> Varied(Effect effect, Key setting) => EffectVariation.Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting));
-
-    private static Property<Workspace, T> Held<T>(Guid effect, Property<Effect, T> property) where T : notnull
-        => property.Under<Workspace>(state => state.Stack.Find(effect), static (state, next) => state.Edited(next.Id, _ => next))
-            with { Key = property.Key.Under(Item.KeyOf(effect)) };
-
-    // --- [ROWS]
-
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, PictureTool.Vary tool, Effect effect) {
         QuantityFormat format = RhinoQuantities.Of(workspace.Document);
         CultureInfo culture = format.Culture;
@@ -109,8 +101,6 @@ internal static class VariationTool {
             });
     }
 
-    // --- [HANDLES]
-
     internal static Widget Drawn(WidgetState<Workspace> workspace, GradedFrame frame, Key setting, Effect effect) {
         QuantityFormat format = RhinoQuantities.Of(workspace.Document);
         return (from varied in EffectVariation.Of(effect, setting).Filter(static held => held.Axis.Exists(static axis => axis is VariationAxis.Place))
@@ -138,4 +128,10 @@ internal static class VariationTool {
             };
         }
     }
+
+    private static Fin<EffectVariation> Varied(Effect effect, Key setting) => EffectVariation.Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting));
+
+    private static Property<Workspace, T> Held<T>(Guid effect, Property<Effect, T> property) where T : notnull
+        => property.Under<Workspace>(state => state.Stack.Find(effect), static (state, next) => state.Edited(next.Id, _ => next))
+            with { Key = property.Key.Under(Item.KeyOf(effect)) };
 }

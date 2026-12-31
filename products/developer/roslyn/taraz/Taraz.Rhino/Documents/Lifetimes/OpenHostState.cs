@@ -23,6 +23,12 @@ file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, 
             && block.OperationBlocks.FirstOrDefault(static body => body is IBlockOperation or IMethodBodyOperation) is { } body
                 ? Facts(method, body, IsOneOf(callback, pairs.BeforeDraw), block) : [];
 
+    protected override IEnumerable<Diagnostic> Find(ImmutableArray<DrawFact> facts, SymbolAnalysisContext end)
+        => from stack in facts.ToLookup(static fact => fact.Close, DeclarationComparer.s_shared)
+           let available = stack.OfType<DrawFact.Pop>().Sum(static pop => pop.Minimum)
+           from push in stack.OfType<DrawFact.Push>().OrderByDescending(static push => push.Finding.Location.SourceSpan.Start).Skip(available)
+           select push.Finding;
+
     private IEnumerable<DrawFact> Facts(IMethodSymbol method, IOperation body, bool before, OperationBlockAnalysisContext block) {
         DataFlow? flow = null;
         DataFlow Paths() => flow ??= host.Flow(body, block.GetControlFlowGraph(body), block.CancellationToken);
@@ -43,12 +49,6 @@ file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, 
         => TraverseBreadthFirst([(Before: exit, Count: 0)], row => flow.Before(row.Before, step => pops.Contains(step.Syntax)).Nearest
                 .Select(prior => (Before: prior, Count: row.Count + 1)))
             .FirstOrDefault(row => row.Count >= pops.Count || flow.Before(row.Before, step => pops.Contains(step.Syntax)).FromEntry).Count;
-
-    protected override IEnumerable<Diagnostic> Find(ImmutableArray<DrawFact> facts, SymbolAnalysisContext end)
-        => from stack in facts.ToLookup(static fact => fact.Close, DeclarationComparer.s_shared)
-           let available = stack.OfType<DrawFact.Pop>().Sum(static pop => pop.Minimum)
-           from push in stack.OfType<DrawFact.Push>().OrderByDescending(static push => push.Finding.Location.SourceSpan.Start).Skip(available)
-           select push.Finding;
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

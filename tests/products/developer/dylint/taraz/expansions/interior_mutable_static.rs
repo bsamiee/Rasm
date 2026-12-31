@@ -28,7 +28,6 @@ mod tests {
 // --- [VALUES] --------------------------------------------------------------------------
 
 static GREETING: &str = "hello";
-
 static TABLE: LazyLock<Vec<u32>> = LazyLock::new(|| (1..4).collect());
 
 macro_rules! counter {
@@ -49,6 +48,7 @@ static SHARED: LazyLock<Arc<Mutex<Vec<u8>>>> = LazyLock::new(|| Arc::new(Mutex::
 thread_local! {
     //~v interior_mutable_static
     static VISITS: Cell<u32> = const { Cell::new(0) };
+
     static DEPTH: u32 = const { 1 };
 }
 

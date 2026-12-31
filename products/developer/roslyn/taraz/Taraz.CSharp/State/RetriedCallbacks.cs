@@ -16,9 +16,7 @@ namespace Taraz.CSharp.State;
 public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.RetriedEffect) {
     private closed record RetryFact {
         internal sealed record Call(CallGraph.Edge Edge) : RetryFact;
-
         internal sealed record Creation(Diagnostic Finding) : RetryFact;
-
         internal sealed record Callback(Location Site, string Method, ImmutableArray<IMethodSymbol> Targets) : RetryFact;
 
         internal sealed record Effect(ISymbol Caller, Location Site, ImmutableArray<ISymbol> Variables, bool IsLocalByAny) : RetryFact {
@@ -39,6 +37,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
             .. CallGraph.s_kinds, OperationKind.ExpressionStatement, OperationKind.SimpleAssignment, OperationKind.CoalesceAssignment, OperationKind.DeconstructionAssignment,
             OperationKind.VariableDeclarator,
         ];
+
         private readonly INamedTypeSymbol? _libraryImport = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
         private readonly Disposal _disposal = host.Table(static start => new Disposal(start));
         private readonly Ownership _ownership = host.Table(static start => new Ownership(start));
@@ -46,16 +45,17 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
         private readonly INamedTypeSymbol? _exception = host.Type(typeof(Exception));
         private readonly INamedTypeSymbol? _doesNotReturn = host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
         private readonly INamedTypeSymbol? _doesNotReturnIf = host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnIfAttribute");
+        private readonly Mutations _mutations = Mutations.For(host);
+        private readonly LanguageExtSymbols _package = LanguageExtSymbols.For(host);
+
         private readonly ImmutableArray<ISymbol> _checks = host.Members(
             $"O:{typeof(GC).FullName}.{nameof(GC.KeepAlive)}", "O:System.Threading.CancellationToken.ThrowIfCancellationRequested");
+
         private readonly ImmutableArray<ISymbol> _weakCaches = host.Members(
             "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.GetValue",
             "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.GetOrCreateValue",
             "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.GetOrAdd",
             "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.TryAdd");
-
-        private readonly Mutations _mutations = Mutations.For(host);
-        private readonly LanguageExtSymbols _package = LanguageExtSymbols.For(host);
 
         internal override ImmutableArray<OperationKind> Kinds => s_kinds;
 

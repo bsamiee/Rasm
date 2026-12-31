@@ -13,7 +13,6 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
     private const char Unknown = '\0';
 
     private static readonly char[] s_prefixes = ['_', '-', '\''];
-
     private static readonly char[] s_pathSeparators = ['/', '\\'];
 
     private static readonly Regex s_word = new("\\G\\s*(?<word>(?:\"[^\"]*\"|[^\\s\"])+)", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);

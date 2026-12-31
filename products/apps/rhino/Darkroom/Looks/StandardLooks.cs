@@ -21,6 +21,10 @@ internal static class StandardLooks {
     private static readonly Effect<GlareScene> s_halation = EffectCatalog.Standard.Kinds.OfType<EffectKind<GlareScene>>().Single(static kind => kind.State == GlareScene.Halation).First;
     private static readonly Effect<GradientMapping> s_toning = EffectCatalog.Standard.Kinds.OfType<EffectKind<GradientMapping>>().Single(static kind => kind.Stage == EffectStage.Display).First;
 
+    // --- [CATALOG]
+
+    internal static Seq<PresetEntry<SavedLook>> Presets { get; } = Looks.Map(static look => look.Preset.ThrowIfFail()).Strict();
+
     private static Seq<Look> Looks => [
         .. Varied(Stack("4631370d-7180-015b-4fb1-831a122a7177", "Dusk",
             Light(0.28f), Warmth(6250d),
@@ -117,7 +121,7 @@ internal static class StandardLooks {
             ContentKeys.Of(nameof(StandardLooks), hash => hash.Text(kind.Key).Text(look.Key)).Id, look.Name, None, look.Effect))),
     ];
 
-    internal static Seq<PresetEntry<SavedLook>> Presets { get; } = Looks.Map(static look => look.Preset.ThrowIfFail()).Strict();
+    // --- [BUILDERS]
 
     private static Look.Stack Stack(string id, string name, params Seq<Effect> effects) => new(new Guid(id), name, None, EffectChain.Validated(effects).ThrowIfFail());
 
@@ -136,7 +140,6 @@ internal static class StandardLooks {
         });
 
     private static Effect<SceneExposure> Light(float stops) => Stock(new SceneExposure(stops));
-
     private static Effect<WhiteBalance> Warmth(double kelvins) => Stock(new WhiteBalance(new(kelvins)));
 
     private static Effect<GradingPrimary> Primary(float contrast, float pivot = 0f, float vibrance = 0f, float saturation = 1f)

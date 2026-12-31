@@ -1,6 +1,6 @@
 # [TRAILING_JSON]
 
-Reports one-shot JSON reads that drop a deserializer built from a string or byte slice without consuming its input. The parser or a mutable borrow of it may be held in locals used only for the read.
+Reports one-shot JSON reads that drop a deserializer built from a string or byte slice without consuming its input. Parsers or mutable borrows of them can be held in locals used only for the read.
 
 ## [01]-[REASON]
 

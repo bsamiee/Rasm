@@ -7,11 +7,13 @@ import { Array, Effect, Equal, Number, Predicate, Record, Schema, Struct } from 
 
 const GENERATIONS = ['Gen0Collections', 'Gen1Collections', 'Gen2Collections'] as const;
 const MEMORY_METRICS = new Set(['Allocated Memory', ...GENERATIONS.map((_, index) => `Gen${index}Collects`)]);
+
 const DIAGNOSER_METRICS: Record.ReadonlyRecord<string, { readonly metric: string; readonly budget?: 'zero-tolerance'; readonly sampling?: 'exact' }> = {
     CompletedWorkItemCount: { metric: 'work_items' },
     LockContentionCount: { metric: 'lock_contentions' },
     ExceptionFrequency: { metric: 'exceptions', budget: 'zero-tolerance', sampling: 'exact' },
 };
+
 const SAMPLED_METRICS: Record.ReadonlyRecord<string, Omit<Case['metrics'][string], 'rounds' | 'samples'>> = {
     instructions: { budget: 'instructions' },
     cycles: { unit: 'cycles' },
@@ -25,6 +27,7 @@ const SAMPLED_METRICS: Record.ReadonlyRecord<string, Omit<Case['metrics'][string
 type Case = (typeof Suite.Case)['Encoded'];
 
 const Positive = Schema.Int.check(Schema.isGreaterThan(0));
+
 const Benchmark = Schema.Struct({
     ...Struct.Record(['DisplayInfo', 'FullName'], Schema.NonEmptyString),
     Statistics: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
@@ -32,6 +35,7 @@ const Benchmark = Schema.Struct({
     Memory: Schema.Struct({ ...Struct.Record(GENERATIONS, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))), TotalOperations: Positive, BytesAllocatedPerOperation: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.NullOr) }).pipe(Schema.NullOr, Schema.optionalKey),
     Metrics: Schema.Struct({ Value: Schema.Finite, Descriptor: Schema.Struct({ Id: Schema.NonEmptyString, Unit: Schema.NonEmptyString, TheGreaterTheBetter: Schema.Boolean }) }).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
 });
+
 const FullJson = Schema.fromJsonString(
     Schema.Struct({
         HostEnvironmentInfo: Schema.Struct({
@@ -43,15 +47,61 @@ const FullJson = Schema.fromJsonString(
         Benchmarks: Schema.Array(Benchmark),
     }),
 );
+
 const Samples = Schema.Struct({
     launches: Schema.Array(Positive).check(Schema.isMinLength(2)).pipe(Schema.optionalKey),
     series: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.Finite)),
     host: Schema.Struct({ p_core_ratio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) }),
     error: Schema.optionalKey(Schema.NonEmptyString),
 });
+
 const SampleFile = Schema.fromJsonString(Schema.Record(Schema.NonEmptyString, Samples));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeBenchmarkDotNet = Effect.fnUntraced(function* (
+    reports: readonly { readonly file: string; readonly text: string; readonly framework?: string; readonly samples?: readonly { readonly file: string; readonly text: string }[] }[],
+    { includeJob = false, required = [] }: { readonly includeJob?: boolean; readonly required?: readonly string[] } = {},
+) {
+    const decoded = yield* Effect.forEach(
+        reports,
+        Effect.fnUntraced(function* ({ file, text, framework, samples: files = [] }) {
+            const { HostEnvironmentInfo: host, Benchmarks } = yield* NxWorkspace.decode(FullJson, file)(text);
+            const samples = (yield* Effect.forEach(files, (each) => NxWorkspace.decode(SampleFile, each.file)(each.text))).flatMap(Record.toEntries);
+            const byName = Map.groupBy(samples, ([name]) => name);
+            const unmatched = Array.difference([...byName.keys()], Benchmarks.map(Struct.get('FullName')));
+            const cases = Benchmarks.map((benchmark) =>
+                measured(
+                    [...Array.fromNullishOr(framework), includeJob ? benchmark.DisplayInfo : benchmark.FullName].join(' :: '),
+                    benchmark,
+                    (byName.get(benchmark.FullName) ?? []).map(([, sample]) => sample),
+                    required,
+                ),
+            );
+            const faults = [
+                ...(host.HasAttachedDebugger || host.Configuration !== 'RELEASE' ? ['BenchmarkDotNet requires an optimized assembly run without an attached debugger'] : []),
+                ...unmatched.map((name) => `${name}: sample files have no corresponding benchmark in the full JSON report`),
+                ...(byName.size > 0 && new Set(Benchmarks.map(Struct.get('FullName'))).size < Benchmarks.length ? ['Sample files cannot distinguish multiple jobs with the same benchmark name'] : []),
+                ...cases.flatMap(Struct.get('faults')),
+            ];
+            yield* faults.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet reports disagree or lack measurements', findings: faults }, file);
+            return { host, benchmarks: cases.map(Struct.get('entry')), pCoreRatios: samples.flatMap(([, sample]) => Array.fromNullishOr(sample.host.p_core_ratio)) };
+        }),
+    );
+    const host = decoded[0]?.host;
+    const versions = [host?.RuntimeVersion, host?.BenchmarkDotNetVersion, host?.DotNetCliVersion];
+    const pCoreRatios = decoded.flatMap(Struct.get('pCoreRatios'));
+    const measurement: (typeof Suite.Measurement)['Encoded'] = {
+        host: {
+            ...(Predicate.isNotNullish(host?.ProcessorName) && { cpuModel: host.ProcessorName }),
+            ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }),
+            ...(versions.every(Predicate.isNotNullish) && { toolchain: versions.join(' / ') }),
+            ...(Array.isArrayNonEmpty(pCoreRatios) && { pCoreRatio: Array.min(pCoreRatios, Number.Order) }),
+        },
+        benchmarks: decoded.flatMap(Struct.get('benchmarks')),
+    };
+    return measurement;
+});
 
 const measured = (name: string, { Statistics, Measurements, Memory, Metrics }: typeof Benchmark.Type, samples: readonly (typeof Samples.Type)[], required: readonly string[]): { readonly entry: Case; readonly faults: readonly string[] } => {
     const rows = Measurements.filter(({ IterationMode, IterationStage }) => IterationMode === 'Workload' && IterationStage === 'Actual');
@@ -98,50 +148,6 @@ const measured = (name: string, { Statistics, Measurements, Memory, Metrics }: t
         ].map((fault) => `${name}: ${fault}`),
     };
 };
-
-const decodeBenchmarkDotNet = Effect.fnUntraced(function* (
-    reports: readonly { readonly file: string; readonly text: string; readonly framework?: string; readonly samples?: readonly { readonly file: string; readonly text: string }[] }[],
-    { includeJob = false, required = [] }: { readonly includeJob?: boolean; readonly required?: readonly string[] } = {},
-) {
-    const decoded = yield* Effect.forEach(
-        reports,
-        Effect.fnUntraced(function* ({ file, text, framework, samples: files = [] }) {
-            const { HostEnvironmentInfo: host, Benchmarks } = yield* NxWorkspace.decode(FullJson, file)(text);
-            const samples = (yield* Effect.forEach(files, (each) => NxWorkspace.decode(SampleFile, each.file)(each.text))).flatMap(Record.toEntries);
-            const byName = Map.groupBy(samples, ([name]) => name);
-            const unmatched = Array.difference([...byName.keys()], Benchmarks.map(Struct.get('FullName')));
-            const cases = Benchmarks.map((benchmark) =>
-                measured(
-                    [...Array.fromNullishOr(framework), includeJob ? benchmark.DisplayInfo : benchmark.FullName].join(' :: '),
-                    benchmark,
-                    (byName.get(benchmark.FullName) ?? []).map(([, sample]) => sample),
-                    required,
-                ),
-            );
-            const faults = [
-                ...(host.HasAttachedDebugger || host.Configuration !== 'RELEASE' ? ['BenchmarkDotNet requires an optimized assembly run without an attached debugger'] : []),
-                ...unmatched.map((name) => `${name}: sample files have no corresponding benchmark in the full JSON report`),
-                ...(byName.size > 0 && new Set(Benchmarks.map(Struct.get('FullName'))).size < Benchmarks.length ? ['Sample files cannot distinguish multiple jobs with the same benchmark name'] : []),
-                ...cases.flatMap(Struct.get('faults')),
-            ];
-            yield* faults.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet reports disagree or lack measurements', findings: faults }, file);
-            return { host, benchmarks: cases.map(Struct.get('entry')), pCoreRatios: samples.flatMap(([, sample]) => Array.fromNullishOr(sample.host.p_core_ratio)) };
-        }),
-    );
-    const host = decoded[0]?.host;
-    const versions = [host?.RuntimeVersion, host?.BenchmarkDotNetVersion, host?.DotNetCliVersion];
-    const pCoreRatios = decoded.flatMap(Struct.get('pCoreRatios'));
-    const measurement: (typeof Suite.Measurement)['Encoded'] = {
-        host: {
-            ...(Predicate.isNotNullish(host?.ProcessorName) && { cpuModel: host.ProcessorName }),
-            ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }),
-            ...(versions.every(Predicate.isNotNullish) && { toolchain: versions.join(' / ') }),
-            ...(Array.isArrayNonEmpty(pCoreRatios) && { pCoreRatio: Array.min(pCoreRatios, Number.Order) }),
-        },
-        benchmarks: decoded.flatMap(Struct.get('benchmarks')),
-    };
-    return measurement;
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

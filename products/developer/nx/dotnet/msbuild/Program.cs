@@ -11,12 +11,13 @@ namespace MsbuildAnalyzer;
 
 internal sealed record Outcome(string? Project, bool Success, string TerminalOutput, long StartTime, long EndTime);
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 public sealed class Outcomes : ILogger {
     private readonly ConcurrentDictionary<Option<string>, ConcurrentQueue<(bool Error, string Text)>> _said = new();
     private readonly ConcurrentDictionary<int, (bool Solution, bool Requested, DateTime Began)> _started = new();
 
     LoggerVerbosity ILogger.Verbosity { get => LoggerVerbosity.Minimal; set { } }
-
     string? ILogger.Parameters { get => null; set { } }
 
     public void Initialize(IEventSource eventSource) {
@@ -44,8 +45,6 @@ public sealed class Outcomes : ILogger {
 
     public void Shutdown() => toSeq(_said.Values).Bind(static group => toSeq(group)).Map(static line => line.Text).Distinct().Iter(Console.Error.WriteLine);
 }
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static class Program {
     private const int EvaluationPropertyReads = 4 | 8;

@@ -12,15 +12,18 @@ import { CMakeLists } from '#/cmake-lists';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HEADERS = ['**', `{*{${[...Includes.headers].join(',')},.modulemap,.apinotes},metal_*}`] as const;
 const BUILDSYSTEM_FILES = ['**/{.cmake,CMakeFiles,Testing}/**', '**/{*.ninja,.ninja_*,CMakeCache.txt,compile_commands.json,cmake_install.cmake,CTestTestfile.cmake}'] as const;
-const TRAVERSAL_COMMANDS = new Set(['add_subdirectory', 'foreach', 'include']);
+const HEADERS = ['**', `{*{${[...Includes.headers].join(',')},.modulemap,.apinotes},metal_*}`] as const;
+
+const METAL_ARCHIVE = 'target_metal_archive';
 const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);
 const TARGET_EDITS = /^(?:target_\w+|set_target_properties|add_dependencies)$/v;
-const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
-const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
 const TEST_COMMANDS = /^(?:add_test|\w+_(?:add|discover)_tests)$/v;
-const METAL_ARCHIVE = 'target_metal_archive';
+const TRAVERSAL_COMMANDS = new Set(['add_subdirectory', 'foreach', 'include']);
+
+const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
+const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
+
 const ARCHIVE_TIME = 946_684_800;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
 
@@ -34,9 +37,10 @@ const Options = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const describe = (description: string, command: string, ...args: string[]) => ({ description, help: Plugin.help(command, ...args) });
 const relativeFrom = (base: string, path: string) => posix.relative(base, path) || '.';
 const when = <A, B>(selected: readonly A[], make: (rows: Array.NonEmptyReadonlyArray<A>) => B) => Array.match(selected, { onEmpty: Array.empty<B>, onNonEmpty: (rows) => [make(rows)] });
-const describe = (description: string, command: string, ...args: string[]) => ({ description, help: Plugin.help(command, ...args) });
+
 const configurationsOf = <R extends { readonly name: string }, O extends Record.ReadonlyRecord<string, unknown>>(rows: Array.NonEmptyReadonlyArray<R>, optionsOf: (row: R) => O) => {
     const entries = Array.map(rows, (row) => [row.name, optionsOf(row)] as const);
     const [[defaultConfiguration, options]] = entries;
@@ -101,7 +105,6 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
     // --- [SYSTEMS]
 
     const files = new Map<string, Stats | undefined>();
-    const views = new Map<NodeJS.Platform, ReturnType<typeof inferPlatform>>();
     const inferPlatform = (system: NodeJS.Platform) => {
         const visible = workflowsBySystem[system] ?? [];
         const plans = plansOf(visible);
@@ -185,6 +188,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
             [...installs].filter((root) => byRoot[root]?.some(Struct.get('executable')) === true),
             (root) => (dependenciesByRoot[root] ?? []).filter((dependency) => installs.has(dependency)),
         );
+
         return {
             linking: Array.groupBy(linking, Struct.get('source')),
             projectOf: (member: (typeof members)[number]) => {
@@ -399,6 +403,10 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
             ),
         };
     };
+
+    // --- [GRAPH]
+
+    const views = new Map<NodeJS.Platform, ReturnType<typeof inferPlatform>>();
     const inferenceOf = (system: NodeJS.Platform) => views.getOrInsertComputed(system, inferPlatform);
     const platformRows = (platforms: typeof presets.platforms, select: (view: ReturnType<typeof inferPlatform>, system: NodeJS.Platform) => readonly Plugin['TargetRow'][]) => platforms.flatMap((system) => select(inferenceOf(system), system).map((row) => ({ ...row, platforms: [system] })));
     const inferred = members.map((member) => {
@@ -442,6 +450,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         ),
     ];
     const treeProject = projects[tree] ?? { name: title, targets: [] };
+
     return {
         projects: {
             ...Record.fromIterableWith(ports, ({ name, root, manifest }) => {

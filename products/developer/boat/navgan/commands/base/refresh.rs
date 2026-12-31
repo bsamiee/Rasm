@@ -42,18 +42,32 @@ impl Progress {
         }
     }
 
+    pub(in crate::commands) fn lines(&self) -> impl Iterator<Item = String> {
+        iter::chain(self.refreshing.then(|| "refreshing the base in the background".to_owned()), self.refresh_detail.as_ref().map(|detail| format!("last background base refresh failed ({detail})")))
+    }
+
     fn failed(code: &str, message: &str, at: u64, now: u64) -> Self {
         let recent = (Duration::from_millis(now.saturating_sub(at)) < Duration::from_hours(24)).then(|| (code.to_owned(), format!("{} after start: {message}", rfc3339(at))));
         let (last_refresh_error, refresh_detail) = recent.unzip();
         Self { refreshing: false, last_refresh_error, refresh_detail }
     }
-
-    pub(in crate::commands) fn lines(&self) -> impl Iterator<Item = String> {
-        iter::chain(self.refreshing.then(|| "refreshing the base in the background".to_owned()), self.refresh_detail.as_ref().map(|detail| format!("last background base refresh failed ({detail})")))
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn run(ctx: &Context, project: &str) -> Result<u8, AppError> {
+    let pool = Pool::open(ctx)?;
+    let lock = (pool.project.name == project).then(|| pool.store.try_lock(&super::lock_name(project))).transpose()?.flatten();
+    let stale = lock.as_ref().map(|_| due(&pool, &pool.store.load()?, system::now_ms())).transpose()?.flatten();
+    stale.map_or(Ok(0), |recipe| {
+        let record = |refresh| pool.store.update(|pool| pool.refresh = refresh);
+        record(Some(Refresh::Running { pid: process::id(), at: system::now_ms() }))?;
+        let built = logged(&pool, recipe);
+        let failure = built.as_ref().err().filter(|error| !matches!(error.cause.as_ref(), Failure::Pool(PoolError::StartsSpent { .. })));
+        record(failure.map(|error| Refresh::Failed { code: error.code.to_owned(), message: error.message.clone(), at: system::now_ms() }))?;
+        built.map(|()| 0)
+    })
+}
 
 pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
     let state = pool.store.load()?;
@@ -113,20 +127,6 @@ fn active_builder(pool: &Pool<'_>, name: &str) -> Result<Option<Sandbox>, rasm_b
         .sandboxes([(LABEL_ROLE, Role::Builder.into_str()), (LABEL_SNAPSHOT, name)], None)
         .filter_ok(Sandbox::owned)
         .process_results(|mut sandboxes| sandboxes.find(|sandbox| in_progress(sandbox, now)))
-}
-
-pub(crate) fn run(ctx: &Context, project: &str) -> Result<u8, AppError> {
-    let pool = Pool::open(ctx)?;
-    let lock = (pool.project.name == project).then(|| pool.store.try_lock(&super::lock_name(project))).transpose()?.flatten();
-    let stale = lock.as_ref().map(|_| due(&pool, &pool.store.load()?, system::now_ms())).transpose()?.flatten();
-    stale.map_or(Ok(0), |recipe| {
-        let record = |refresh| pool.store.update(|pool| pool.refresh = refresh);
-        record(Some(Refresh::Running { pid: process::id(), at: system::now_ms() }))?;
-        let built = logged(&pool, recipe);
-        let failure = built.as_ref().err().filter(|error| !matches!(error.cause.as_ref(), Failure::Pool(PoolError::StartsSpent { .. })));
-        record(failure.map(|error| Refresh::Failed { code: error.code.to_owned(), message: error.message.clone(), at: system::now_ms() }))?;
-        built.map(|()| 0)
-    })
 }
 
 fn logged(pool: &Pool<'_>, recipe: Recipe) -> Result<(), AppError> {

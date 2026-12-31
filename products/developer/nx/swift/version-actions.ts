@@ -7,8 +7,8 @@ import { XcodeProject } from '#/xcode-project';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const VERSION_KEY = 'CFBundleShortVersionString';
 const SPARKLE = 'http://www.andymatuschak.org/xml-namespaces/sparkle';
+const VERSION_KEY = 'CFBundleShortVersionString';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const writePlistVersion = Effect.fnUntraced(function* (text: string, version?: s
     return version === undefined ? currentVersion : `${text.slice(0, start)}<string>${version}</string>${text.slice(end)}`;
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SwiftVersionActions = versionActions({ options: Options, manifests: ({ manifest }) => Array.fromNullishOr(manifest), manifest: ({ text, file }) => (extname(file) === '.plist' ? Effect.map(writePlistVersion(text), String.trim) : XcodeProject.readVersion(text)) })({
     readVersion: ({ manifest }) => manifest,

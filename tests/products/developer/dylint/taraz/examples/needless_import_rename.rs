@@ -1,9 +1,10 @@
 #![cfg_attr(dylint_lib = "taraz", allow(discarded_error, forwarding_function, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
+extern crate core as language; //~ needless_import_rename
+
 use core::cell::UnsafeCell as Cell; //~ needless_import_rename
 use core::cmp::{Reverse as Flipped, *}; //~ needless_import_rename
 use core::fmt::{self as format, Error, Write as _}; //~ needless_import_rename
-extern crate core as language; //~ needless_import_rename
 
 #[rustfmt::skip]
 use core::hint::black_box as black_box; //~ needless_import_rename

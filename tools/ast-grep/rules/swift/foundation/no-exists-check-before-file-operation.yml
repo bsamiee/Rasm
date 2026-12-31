@@ -2,8 +2,8 @@ language: swift
 severity: error
 utils:
     subject: { any: [{ pattern: $SUBJECT.path }, { pattern: $SUBJECT.path() }, { pattern: '$SUBJECT.path(percentEncoded: $_)' }, { pattern: $SUBJECT }] }
-    first-subject: { has: { kind: value_arguments, has: { kind: value_argument, nthChild: { position: 1, ofRule: { kind: value_argument } }, has: { field: value, matches: subject } } } }
     executable: { all: [{ has: { kind: 'navigation_expression, prefix_expression', regex: '^((Subprocess(\.|::))?Executable)?\.path$' } }, { has: { stopBy: end, kind: value_argument, has: { field: value, matches: subject } } }] }
+    first-subject: { has: { kind: value_arguments, has: { kind: value_argument, nthChild: { position: 1, ofRule: { kind: value_argument } }, has: { field: value, matches: subject } } } }
     operation:
         kind: call_expression
         any:

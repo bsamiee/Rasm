@@ -30,12 +30,13 @@ internal closed record FileIdentity {
 internal closed record PlannedFile((NamePart Stem, OutputName Name) Name, FilePath Destination, long EstimatedBytes) {
     internal sealed record Print(KeptGeneration Source, OutputTarget Output, (NamePart Stem, OutputName Name) Name, FilePath Destination, long EstimatedBytes)
         : PlannedFile(Name, Destination, EstimatedBytes) {
-        public Guid View => Source.Entry;
-        public SequenceNumber Moment => Source.Moment;
         public required PrintResolution Resolution { get; init; }
         public Option<PixelExtent> Extent { get; init; }
         public Option<UnitsNet.Length> PaperWidth { get; init; }
         public Option<Seq<RenderChannel>> Channels { get; init; }
+
+        public Guid View => Source.Entry;
+        public SequenceNumber Moment => Source.Moment;
     }
 
     internal sealed record Auxiliary(OutputExport Export, (NamePart Stem, OutputName Name) Name, FilePath Destination, long EstimatedBytes)
@@ -50,18 +51,21 @@ internal closed record PlannedFile((NamePart Stem, OutputName Name) Name, FilePa
                 None: () => Export.Encoded(doc, grade, stream, Camera, window: Region)));
     }
 
+    public Option<FileReceipt> Receipt { get; init; }
+
     public Option<Guid> Entry => this is Print print ? Some(print.View) : None;
     public Option<Guid> Target => this is Print print ? Some(print.Output.Recipe) : None;
+    public string DisplayName => Path.GetFileName(Destination.To());
+
     internal FileIdentity Identity => this switch {
         Print print => new FileIdentity.Print(print.Source, print.Output.Recipe),
         Auxiliary auxiliary => new FileIdentity.Companion(auxiliary.Export, auxiliary.Source, auxiliary.Camera.Filter(_ => auxiliary.Source.IsNone)),
     };
+
     internal Option<KeptGeneration> Frame => this switch {
         Print print => Some(print.Source),
         Auxiliary auxiliary => auxiliary.Source,
     };
-    public string DisplayName => Path.GetFileName(Destination.To());
-    public Option<FileReceipt> Receipt { get; init; }
 }
 
 internal sealed record DeliverySize(int Count, int WrittenCount, long WrittenBytes, long RemainingBytes) : Monoid<DeliverySize> {
@@ -143,19 +147,9 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
 
     internal OutputCapture Capture => Request.Capture;
     internal DeliverySize Size => DeliverySize.Of(Files);
+
     internal Seq<Seq<PlannedFile.Print>> Series => toSeq(Files.OfType<PlannedFile.Print>()
         .GroupBy(static file => (file.View, file.Output.Recipe), static (_, files) => toSeq(files).Strict())).Strict();
-
-    internal Fin<EffectChain> Grade(PlannedFile file)
-        => file is PlannedFile.Print { Output.UsesGrade: false } ? EffectChain.Empty
-            : file.Frame.Bind(frame => Grades.Find(frame.Entry)).IfNone(() => Request.Stack);
-
-    internal IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, Func<RenderedView, IO<T>> read)
-        => KeptFrames.Reading(doc, kept, KeptSize.Print, shown => read(View(kept.Entry).Bind(static view => view.Entry.Series).Match(
-            Some: series => shown with { Shot = KeptFrames.Shot(series, Files.Choose(static file => file.Frame).Filter(frame => frame.Entry == kept.Entry).Distinct().Strict()).Map(Some) },
-            None: () => shown)));
-
-    internal Option<DeliveryView> View(Guid entry) => Request.Views.Find(view => view.Entry.Id == entry);
 
     // --- [PLANNING]
 
@@ -246,11 +240,6 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
 
     // --- [NAMES]
 
-    private IO<PublicationJournal> Standing(Option<PublicationJournal> noted)
-        => noted.Match(
-            Some: held => DeliveryJournals.Standing(Folder, held.Receipts).Map(standing => new PublicationJournal(held.Paths, standing)),
-            None: () => Reused.Bind(static plan => plan.Named));
-
     internal IO<PublicationJournal> Named {
         get {
             Seq<PlannedFile> missing = Files.Filter(static file => file.Receipt.IsNone).Strict();
@@ -261,6 +250,21 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
             });
         }
     }
+
+    internal DeliveryPlan At(PublicationJournal journal) {
+        HashMap<string, FileReceipt> written = toHashMap(journal.Written.Map(static receipt => (receipt.Key, receipt)));
+        return this with {
+            Files = Files.Zip(journal.Paths).Map(row => row.First with {
+                Destination = row.Second,
+                Receipt = Folder.RelativeKey(row.Second).ToOption().Bind(written.Find),
+            }).Strict(),
+        };
+    }
+
+    private IO<PublicationJournal> Standing(Option<PublicationJournal> noted)
+        => noted.Match(
+            Some: held => DeliveryJournals.Standing(Folder, held.Receipts).Map(standing => new PublicationJournal(held.Paths, standing)),
+            None: () => Reused.Bind(static plan => plan.Named));
 
     private IO<DeliveryPlan> Reused {
         get {
@@ -285,13 +289,16 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
                    .Map<OutputVersioning>(static number => new OutputVersioning.Pinned(number))
            select (file.Identity, (file.Name.Stem, file.Name.Name with { Version = version }), held.Receipt);
 
-    internal DeliveryPlan At(PublicationJournal journal) {
-        HashMap<string, FileReceipt> written = toHashMap(journal.Written.Map(static receipt => (receipt.Key, receipt)));
-        return this with {
-            Files = Files.Zip(journal.Paths).Map(row => row.First with {
-                Destination = row.Second,
-                Receipt = Folder.RelativeKey(row.Second).ToOption().Bind(written.Find),
-            }).Strict(),
-        };
-    }
+    // --- [READS]
+
+    internal Fin<EffectChain> Grade(PlannedFile file)
+        => file is PlannedFile.Print { Output.UsesGrade: false } ? EffectChain.Empty
+            : file.Frame.Bind(frame => Grades.Find(frame.Entry)).IfNone(() => Request.Stack);
+
+    internal IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, Func<RenderedView, IO<T>> read)
+        => KeptFrames.Reading(doc, kept, KeptSize.Print, shown => read(View(kept.Entry).Bind(static view => view.Entry.Series).Match(
+            Some: series => shown with { Shot = KeptFrames.Shot(series, Files.Choose(static file => file.Frame).Filter(frame => frame.Entry == kept.Entry).Distinct().Strict()).Map(Some) },
+            None: () => shown)));
+
+    internal Option<DeliveryView> View(Guid entry) => Request.Views.Find(view => view.Entry.Id == entry);
 }

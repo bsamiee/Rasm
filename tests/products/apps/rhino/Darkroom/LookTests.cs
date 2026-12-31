@@ -26,7 +26,7 @@ namespace Darkroom.Tests;
 public sealed class LookTests(Fixtures fixtures) {
     private static readonly Effect s_poster = EffectSamples.Entry(Posterize.Default);
 
-    // --- [PLACES]
+    // --- [STORAGE]
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
@@ -81,7 +81,24 @@ public sealed class LookTests(Fixtures fixtures) {
         _ = await Expect.FailReasonAsync(LookLibrary.Delete(doc, included).OnMainThread, RhinoReason.Unwritable);
     }
 
-    // --- [APPLYING]
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ARejectedDropNamesTheOffendingFileAndLeavesTheValidLookAvailableForASeparateDrop() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        FilePath file = FilePath.From(await fixtures.PathAsync("Sunroom.json")).ThrowIfFail();
+        FilePath foreign = file.With(FileExtension.Create(".3dm"));
+        EffectChain stack = EffectChain.Validated([s_poster with { Mix = 0.375f }]).ThrowIfFail();
+        await File.WriteAllBytesAsync(file.To(), JsonSerializer.SerializeToUtf8Bytes(stack, EffectCatalog.Standard.Info), TestContext.Current.CancellationToken);
+        Workspace room = Studio.Room(doc);
+
+        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), SkiaReason.Unfit).Subject);
+        LookLibrary library = await RhinoHost.RunAsync((IO.lift(room.Taking([file])).Flatten() >> LookLibrary.Read(doc)).OnMainThread);
+
+        Look.Stack loaded = Assert.Single(library.Stacks, static look => look.Location == Some<PresetLocation>(RenderSettingsSource.Stored));
+        Assert.Equal(("Sunroom", stack.Effects), (loaded.Name, loaded.Effects.Effects));
+    }
+
+    // --- [APPLICATION]
 
     [Fact]
     public async Task TheBareModelAndStackLooksHaveBandsButASingleFilmNeverReplacesThePicture() {
@@ -169,22 +186,5 @@ public sealed class LookTests(Fixtures fixtures) {
 
         Assert.Single(history.Split('\n'), line => line.Contains(Path.GetFileName(absent), StringComparison.Ordinal));
         Assert.Equal(Seq(tint with { On = false }, second with { On = false }, s_poster), grade.Stack.Effects);
-    }
-
-    [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ARejectedDropNamesTheOffendingFileAndLeavesTheValidLookAvailableForASeparateDrop() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        FilePath file = FilePath.From(await fixtures.PathAsync("Sunroom.json")).ThrowIfFail();
-        FilePath foreign = file.With(FileExtension.Create(".3dm"));
-        EffectChain stack = EffectChain.Validated([s_poster with { Mix = 0.375f }]).ThrowIfFail();
-        await File.WriteAllBytesAsync(file.To(), JsonSerializer.SerializeToUtf8Bytes(stack, EffectCatalog.Standard.Info), TestContext.Current.CancellationToken);
-        Workspace room = Studio.Room(doc);
-
-        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), SkiaReason.Unfit).Subject);
-        LookLibrary library = await RhinoHost.RunAsync((IO.lift(room.Taking([file])).Flatten() >> LookLibrary.Read(doc)).OnMainThread);
-
-        Look.Stack loaded = Assert.Single(library.Stacks, static look => look.Location == Some<PresetLocation>(RenderSettingsSource.Stored));
-        Assert.Equal(("Sunroom", stack.Effects), (loaded.Name, loaded.Effects.Effects));
     }
 }

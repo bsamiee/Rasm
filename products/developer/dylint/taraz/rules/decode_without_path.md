@@ -4,7 +4,7 @@ Reports untracked decodes into types other than primitives, text, dynamic docume
 
 ## [01]-[REASON]
 
-Untracked deserializers name a failure without its field path, so a nested decode error leaves its location unstated.
+Untracked deserializers name a failure without its field path. Nested decode errors leave their location unstated.
 
 ## [02]-[REWRITE]
 
@@ -18,5 +18,5 @@ fn decoded(value: serde_json::Value) -> Result<Port, serde_path_to_error::Error<
 
 - Dynamic documents (`serde_json::Value`, `plist::Value`, `rmpv::Value`, `serde::de::IgnoredAny`) hold no fields to name
 - `UnitDeserializer` and Serde map or sequence adapters over `core::iter::Empty` hold no fields or indices to track
-- `serde_saphyr` hands its deserializer to a `with_deserializer_*` closure, which calls `serde_path_to_error::deserialize`
+- `serde_saphyr` passes its deserializer to a `with_deserializer_*` closure for `serde_path_to_error::deserialize`
 - Diagnostics state the rewrite in their help, with no automatic fix

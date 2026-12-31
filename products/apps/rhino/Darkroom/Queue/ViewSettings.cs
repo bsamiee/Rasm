@@ -19,6 +19,9 @@ namespace Darkroom.Queue;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ViewSettings {
+
+    // --- [OVERRIDES]
+
     internal static Field<QueuedRender, Option<Guid>> Look(LookLibrary looks)
         => Held("Views.Look", Property.Of(static (QueuedRender entry) => entry.Look) with {
             Write = Some<Func<QueuedRender, Option<Guid>, Fin<QueuedRender>>>(static (entry, look) => entry.Wearing(look)),

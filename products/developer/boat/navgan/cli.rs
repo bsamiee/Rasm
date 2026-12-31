@@ -24,7 +24,6 @@ pub(crate) const HELPER: &str = "__helper";
 pub(crate) struct Cli {
     #[arg(long, global = true, help = "Write structured JSON to stdout, with one line per frame for run and serve")]
     pub json: bool,
-
     #[command(subcommand)]
     pub command: Command,
 }
@@ -64,10 +63,8 @@ pub(crate) enum Command {
 pub(crate) struct CommandLine {
     #[arg(long, value_name = "LINE", conflicts_with = "command", help = "Run this shell line as given instead of a quoted argument list")]
     sh: Option<String>,
-
     #[arg(value_name = "PROGRAM [ARGS]", allow_hyphen_values = true, conflicts_with = "sh", help = "A program and its arguments, run through `[run] script`")]
     words: Vec<String>,
-
     #[arg(last = true, value_name = "COMMAND", help = "The command to run, after `--`. Every word is quoted")]
     command: Vec<String>,
 }
@@ -167,13 +164,6 @@ pub(crate) struct ServeArgs {
     pub reserved: Vec<TcpListener>,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum, strum::IntoStaticStr)]
-#[strum(serialize_all = "kebab-case", const_into_str)]
-pub(crate) enum Task {
-    Base,
-    Supply,
-}
-
 #[derive(Debug, Args)]
 #[command(after_help = "A relative source path starts at the sandbox's checkout. An existing destination directory keeps the source name inside it. \
 Fetch replaces an existing file and requires --merge to update an existing directory. It follows symbolic links.")]
@@ -194,7 +184,13 @@ pub(crate) struct FetchArgs {
 pub(crate) struct RmArgs {
     #[arg(help = "The sandbox to delete (name or id); defaults to this workspace's")]
     pub member: Option<String>,
-
     #[arg(long, help = "Delete the project's base: its saved snapshot, its record and the builder sandbox. New sandboxes start blank until the next base build")]
     pub base: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, strum::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case", const_into_str)]
+pub(crate) enum Task {
+    Base,
+    Supply,
 }

@@ -12,8 +12,9 @@ import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const ROOT = 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nenable_testing()\n';
 const MAIN = 'int main() { return 0; }\n';
+const ROOT = 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nenable_testing()\n';
+
 const TREE = {
     'CMakeLists.txt': `${ROOT}add_subdirectory(core)\nadd_subdirectory(tool)\n`,
     'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n',
@@ -82,6 +83,7 @@ describe('install', () => {
             [`${name}/main.cpp`]: MAIN,
             ...Record.fromIterableWith(files, (file) => [`${name}/${file}`, name]),
         });
+
         const installProjects = async (files: Readonly<Record<string, string>>, ...projects: readonly string[]) => {
             const graph = await graphed({ 'CMakeLists.txt': `${ROOT}add_subdirectory(one)\nadd_subdirectory(two)\n`, '.gitignore': '.cache\nbuild\n', ...files }, { presets: { default: { CMAKE_INSTALL_PREFIX: '${sourceDir}/stage' } } });
             const commands = join(workspace.root, '.cache/hand-back');
@@ -97,6 +99,7 @@ describe('install', () => {
             execFileSync(...workspace.spawned('sh', [commands], { env: { DESTDIR: '' } }));
             return readdirSync(join(workspace.root, 'stage/share')).toSorted();
         };
+
         workspace.commands({ navgan: 'mkdir -p "$(dirname "$3")" && cp -R "kept/$2" "$3"' }).committed();
         const first = await installProjects({ ...shipped('one', 'kept.txt', 'moved.txt', 'retired.txt'), ...shipped('two', 'own.txt') }, 'one', 'two');
         workspace.write({ 'stage/share/foreign.txt': 'by hand' });
@@ -116,6 +119,7 @@ describe('test', () => {
 
     test('runs the tests of one project after its own build, unmoved by a failing sibling', async ({ workspace, graphed }) => {
         const tested = (name: string) => `project(${name} LANGUAGES CXX)\nadd_executable(${name} main.cpp)\nadd_test(NAME ${name} COMMAND ${name})\n`;
+
         const graph = await graphed({
             'CMakeLists.txt': `${ROOT}add_subdirectory(passing)\nadd_subdirectory(failing)\nadd_subdirectory(untested)\n`,
             'passing/CMakeLists.txt': tested('passing'),
@@ -125,6 +129,7 @@ describe('test', () => {
             'untested/CMakeLists.txt': 'project(untested LANGUAGES CXX)\nadd_executable(untested main.cpp)\n',
             'untested/main.cpp': MAIN,
         });
+
         const run = (project: string, target: string) => workspace.execute(cmakeExecutor, { graph, project, target });
 
         await run('passing', 'build');
@@ -173,6 +178,7 @@ describe('test', () => {
 describe('bench', () => {
     test('measures the Release presets of a project whose executable links Google Benchmark, through an interface library too', async ({ graphed }) => {
         const presets = { debug: { CMAKE_BUILD_TYPE: 'Debug' }, symbols: { CMAKE_BUILD_TYPE: 'RelWithDebInfo' }, release: { CMAKE_BUILD_TYPE: 'Release' }, portable: { CMAKE_BUILD_TYPE: 'Release' } };
+
         const { nodes } = await graphed(
             {
                 'CMakeLists.txt': `${ROOT}add_library(benchmark::benchmark INTERFACE IMPORTED)\nadd_subdirectory(kernels)\nadd_subdirectory(plain)\n`,
@@ -204,6 +210,7 @@ describe('clang-tidy', () => {
 
 describe('pack', () => {
     const archive = { name: 'archive', configurePreset: 'default', generators: ['TGZ'] };
+
     const packaged = {
         ...TREE,
         'tool/CMakeLists.txt': `${TREE['tool/CMakeLists.txt']}set(CPACK_PACKAGE_NAME \${PROJECT_NAME})\nset(CPACK_PACKAGE_VERSION \${PROJECT_VERSION})\nset(CPACK_INSTALL_CMAKE_PROJECTS "\${PROJECT_BINARY_DIR};\${PROJECT_NAME};ALL;/")\nset(CPACK_OUTPUT_CONFIG_FILE "\${PROJECT_BINARY_DIR}/CPackConfig.cmake")\nset(CPACK_SOURCE_OUTPUT_CONFIG_FILE "\${PROJECT_BINARY_DIR}/CPackSourceConfig.cmake")\ninclude(CPack)\n`,

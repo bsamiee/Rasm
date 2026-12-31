@@ -46,14 +46,17 @@ internal closed record PictureKind {
     internal sealed record Graded(EffectChain Stack) : PictureKind;
     internal sealed record Stops(EffectChain Stack) : PictureKind;
     internal sealed record Keyed(EffectChain Stack, FrameKey Key, CompareSide Against) : PictureKind;
+
     internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<OverlayHatch> Hatch = default) : PictureKind {
         internal const float Boundary = 0.5f;
 
         public Option<Guid> Effect { get; init; }
     }
+
     internal sealed record Film(EffectChain Stack, Guid Effect, DifferenceGain Gain, bool LightTheme) : PictureKind {
         internal Option<PixelExtent> Analysis { get; init; }
     }
+
     internal sealed record Channel(RenderChannel Source) : PictureKind;
 }
 
@@ -169,20 +172,22 @@ internal closed record PictureTool {
     internal sealed record Part(Guid Effect, CoverageSource By) : PictureTool {
         internal int Occurrence { get; init; }
     }
+
     internal sealed record Vary(Guid Effect, Key Setting) : PictureTool;
     internal sealed record HuePick(Guid Effect) : PictureTool;
     internal sealed record Changes : PictureTool;
+
     internal sealed record Layers : PictureTool {
         public HashSet<Key> Hidden { get; init; }
         public Option<RenderChannel> Channel { get; init; }
     }
 
     internal sealed record Styles(ViewportComparison Comparison) : PictureTool;
-
     internal sealed record Sheet(Option<Guid> Target = default) : PictureTool;
-
     internal sealed record Results : PictureTool;
 }
+
+internal enum LayerProof { Enabled, Bypassed, Difference }
 
 internal closed record PicturePreview {
     internal sealed record Chain(EffectChain Stack) : PicturePreview;
@@ -197,5 +202,3 @@ internal closed record PicturePreview {
                 .IfFail(stack),
         };
 }
-
-internal enum LayerProof { Enabled, Bypassed, Difference }

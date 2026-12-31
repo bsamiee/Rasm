@@ -1,6 +1,6 @@
 import { shareTools } from '@rasm/testing-nx/share-tools';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const setup = shareTools(shareTools.dotnet);
 

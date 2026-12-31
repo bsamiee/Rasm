@@ -9,19 +9,11 @@ namespace Taraz.Tests;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 public static class MetadataReferences {
-    private static string Metadata(string key) => typeof(MetadataReferences).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .Single(attribute => string.Equals(attribute.Key, key, StringComparison.Ordinal)).Value ?? throw new InvalidDataException(key);
-
     public static string TargetFramework { get; } = Metadata(nameof(TargetFramework));
-
     public static ImmutableArray<MetadataReference> Framework { get; } = References(nameof(Framework));
-
     public static ImmutableArray<MetadataReference> Standard { get; } = References(nameof(Standard));
-
     public static ImmutableArray<MetadataReference> Runtime { get; } = References(nameof(Runtime));
-
     public static ImmutableArray<MetadataReference> Packages { get; } = References(nameof(Packages));
-
     public static ImmutableArray<MetadataReference> Default { get; } = [.. Framework, .. Packages];
 
     public static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. DiagnosticAnalyzers(Files(nameof(Analyzers)).Select(Assembly.LoadFrom))];
@@ -35,6 +27,9 @@ public static class MetadataReferences {
             .Where(static type => !type.IsAbstract && type.IsDefined(typeof(DiagnosticAnalyzerAttribute), inherit: false))
             .Select(Activator.CreateInstance)
             .OfType<DiagnosticAnalyzer>();
+
+    private static string Metadata(string key) => typeof(MetadataReferences).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(attribute => string.Equals(attribute.Key, key, StringComparison.Ordinal)).Value ?? throw new InvalidDataException(key);
 
     private static IEnumerable<string> Files(string group)
         => Directory.EnumerateFiles(Path.Join(AppContext.BaseDirectory, "Fixtures", group), "*.dll").Order(StringComparer.Ordinal);

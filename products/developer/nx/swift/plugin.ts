@@ -12,17 +12,17 @@ import { XcodeProject } from '#/xcode-project';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PROJECT_MARKERS = '**/{Package.swift,*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}';
-const XCODE_VERSION = { runtime: 'xcodebuild -version' };
-const RUN_LIMIT = 600;
 const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
+const PROJECT_MARKERS = '**/{Package.swift,*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}';
+const RUN_LIMIT = 600;
 const UNCACHED_TIDY_FLAGS = ['@', '-M', '-save-temps', '-fmodule', '-fcxx-modules', '-fimplicit-modules', '-fprebuilt-module-path', '--precompile'] as const;
+const XCODE_VERSION = { runtime: 'xcodebuild -version' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type LocalPackage = Omit<SwiftPackage, 'targets'> & { readonly packageName: string; readonly root: string; readonly hasScheme: boolean; readonly targets: readonly PackageTarget[] };
-type PackageTarget = SwiftPackage['targets'][number] & { readonly root: string };
 type PackageNode = LocalPackage | PackageTarget;
+type PackageTarget = SwiftPackage['targets'][number] & { readonly root: string };
 type XcodeScheme = Effect.Success<ReturnType<typeof XcodeProject.read>>['containers'][number]['schemes'][number];
 
 interface ProjectPart {
@@ -42,17 +42,17 @@ const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'exportOptions', 'swiftlint'], Schema.optionalKey(Schema.NonEmptyString)),
     suiteArtifacts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ project: Schema.NonEmptyString, ...XcodeTestPlan.Artifact.fields })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
-const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: Schema.NonEmptyArray(Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: Schema.NonEmptyArray(Schema.String) }));
 const enabledTargets = (...rows: readonly (false | Plugin['TargetRow'])[]) => rows.filter((row) => row !== false);
 const isPackagePath = (path: string) => extname(path) !== '.xcodeproj';
-const rowName = ({ verb, merge, technology }: Plugin['TargetRow']) => [verb, ...(merge === true ? [technology] : [])].join('--');
-const productTargets = ({ products, targets }: LocalPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
 const joinDefined = (...words: readonly (string | undefined)[]) => words.filter(Predicate.isNotUndefined).join('-');
+const productTargets = ({ products, targets }: LocalPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
+const rowName = ({ verb, merge, technology }: Plugin['TargetRow']) => [verb, ...(merge === true ? [technology] : [])].join('--');
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
@@ -152,6 +152,7 @@ const plugin = Plugin({
         const inputsOf = (nodes: readonly PackageNode[]) => nodes.flatMap(Struct.get('inputs'));
         const projectContainers = new Map(containers.filter(Struct.get('released')).map((container) => [container.path, container] as const));
         const compilation = { weight: cores };
+
         const runTarget = (technology: ProjectPart['technology'] | 'swiftlint', verb: string, target: TargetConfiguration): Plugin['TargetRow'] => ({
             verb,
             technology,
@@ -161,6 +162,7 @@ const plugin = Plugin({
         });
 
         const installTarget = (technology: ProjectPart['technology'], target: TargetConfiguration): Plugin['TargetRow'] => ({ verb: 'install', technology, target: { executor: executor('install'), ...compilation, ...target } });
+
         const packTarget = (technology: ProjectPart['technology'], target: Pick<TargetConfiguration, 'inputs' | 'cache' | 'dependsOn'> & { readonly options: object }, outputs: readonly string[], released = outputs): Plugin['TargetRow'] => ({
             verb: 'pack',
             release: true,

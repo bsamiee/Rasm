@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Option.flatMap` and `Result.getOrElse` name the decision and leave the unchanged case to the combinator. A match remains where each arm computes a value. `effecttsgo/option-match-to-combinator` and `effecttsgo/option-match-boolean-to-predicate` report the `Option` matches that unwrap or fold to a boolean.
+`Option.flatMap` and `Result.getOrElse` name the decision and leave the unchanged case to the combinator. Matches remain where each arm computes a value. `effecttsgo/option-match-to-combinator` and `effecttsgo/option-match-boolean-to-predicate` report the `Option` matches that unwrap or fold to a boolean.
 
 ## [02]-[REFUSED]
 

@@ -99,6 +99,21 @@ pub(crate) struct RunInput<'run> {
     pub(crate) mode: RunMode<'run>,
 }
 
+pub(crate) struct LogSink<'run> {
+    pub(crate) log: &'run mut dyn Write,
+    pub(crate) failed_step: Option<String>,
+}
+
+impl Sink for LogSink<'_> {
+    fn stdout(&mut self, bytes: &[u8]) { io::stderr().lock().write_all(bytes).unwrap_or_else(crate::output::note); }
+
+    fn stderr(&mut self, bytes: &[u8]) { self.log.write_all(bytes).and_then(|()| self.log.flush()).unwrap_or_else(crate::output::note); }
+
+    fn event(&mut self, event: Event) { self.failed_step = event.try_as_failed_step().or(self.failed_step.take()); }
+
+    fn note(&mut self, message: core::fmt::Arguments<'_>) { self.stderr(format!("{SERVICE}: {message}\n").as_bytes()); }
+}
+
 enum Transfer {
     Empty,
     OverSsh { file: NamedTempFile, bytes: u64 },
@@ -222,21 +237,6 @@ impl Session<'_> {
     }
 }
 
-pub(crate) struct LogSink<'run> {
-    pub(crate) log: &'run mut dyn Write,
-    pub(crate) failed_step: Option<String>,
-}
-
-impl Sink for LogSink<'_> {
-    fn stdout(&mut self, bytes: &[u8]) { io::stderr().lock().write_all(bytes).unwrap_or_else(crate::output::note); }
-
-    fn stderr(&mut self, bytes: &[u8]) { self.log.write_all(bytes).and_then(|()| self.log.flush()).unwrap_or_else(crate::output::note); }
-
-    fn event(&mut self, event: Event) { self.failed_step = event.try_as_failed_step().or(self.failed_step.take()); }
-
-    fn note(&mut self, message: core::fmt::Arguments<'_>) { self.stderr(format!("{SERVICE}: {message}\n").as_bytes()); }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn mirror(host: &Host<'_>, request: &MirrorRequest<'_>, log: &mut dyn Write) -> Result<Outcome<String>, AppError> {
@@ -256,14 +256,6 @@ pub(crate) fn run_command(host: &Host<'_>, request: &MirrorRequest<'_>, run: &Ru
     }
 }
 
-fn failed(exchange: &Exchange) -> TransferError {
-    match exchange.status {
-        Some(255) => TransferError::Connection,
-        _ if exchange.runner_missing() => TransferError::RunnerMissing,
-        status => TransferError::NoResult { status },
-    }
-}
-
 pub(crate) fn fetch_patch(host: &Host<'_>, nonce: Uuid, patch_bytes: u64, file: &NamedTempFile) -> Result<(PackRoute, Option<AppError>), AppError> {
     let nonce = nonce.simple();
     let fetch = |target: Option<&Path>| {
@@ -277,6 +269,14 @@ pub(crate) fn fetch_patch(host: &Host<'_>, nonce: Uuid, patch_bytes: u64, file: 
             Ok((PackRoute::SignedUrl, None))
         }
         refused => fetch(Some(file.path())).map(|()| (PackRoute::Ssh, refused.and_then(Result::err))),
+    }
+}
+
+fn failed(exchange: &Exchange) -> TransferError {
+    match exchange.status {
+        Some(255) => TransferError::Connection,
+        _ if exchange.runner_missing() => TransferError::RunnerMissing,
+        status => TransferError::NoResult { status },
     }
 }
 

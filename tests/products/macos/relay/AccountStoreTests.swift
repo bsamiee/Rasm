@@ -90,14 +90,14 @@ private actor InMemoryClient: ProviderClient {
 
     func endLogin(of _: Account, in store: LoginStore) { logins[store] = nil }
 
-    func shutdown() {
-        events.append(.shutdown)
-        stopped.resolve()
-    }
-
     func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
         let login = try await read(store).login(of: account, in: store)
         return { [readUsage] () async throws(AccountError) in (login.identity, try await AccountError.catching { try await readUsage(account.id) }) }
+    }
+
+    func shutdown() {
+        events.append(.shutdown)
+        stopped.resolve()
     }
 }
 
@@ -106,6 +106,8 @@ private actor InMemoryClient: ProviderClient {
     let client: InMemoryClient
     let run: Task<Void, Never>
     let conditions: AsyncStream<RefreshSchedule.Conditions>.Continuation
+
+    var active: String? { store.accounts.first(where: \.isActive)?.account.identity.email }
 
     static func store(
         _ emails: [String], active: String? = nil, usage: AccountUsage = AccountUsage(observedAt: .testEpoch), signsInAs: String? = nil, refusesWrites: Bool = false, tracer: any Tracer = NoOpTracer(),
@@ -144,6 +146,7 @@ private actor InMemoryClient: ProviderClient {
     }
 
     static func saved() throws -> [String?] { try AccountStore(state: TemporaryFolder.current.url).accounts.map(\.account.identity.email) }
+    static func until(_ isMet: @escaping @MainActor @Sendable () -> Bool) async { _ = await Observations(isMet).contains(true) }
 
     func account(_ email: String) throws -> AccountModel { try #require(store.accounts.first { model in model.account.identity.email == email }) }
 
@@ -153,16 +156,13 @@ private actor InMemoryClient: ProviderClient {
         return intent
     }
 
-    var active: String? { store.accounts.first(where: \.isActive)?.account.identity.email }
-
-    static func until(_ isMet: @escaping @MainActor @Sendable () -> Bool) async { _ = await Observations(isMet).contains(true) }
-
     func settled(_ model: AccountModel) async { await Self.until { model.running == nil } }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct AccountStoreTests {
+    private enum Reader: CaseIterable, Codable { case activation, pull, watcher }
 
     // --- [SWITCHES]
 
@@ -431,8 +431,6 @@ private actor InMemoryClient: ProviderClient {
     }
 
     // --- [LIFECYCLE]
-
-    private enum Reader: CaseIterable, Codable { case activation, pull, watcher }
 
     @Test(arguments: Reader.allCases) private func quittingSavesAccountsAndEndsAHeldReadBeforeItsProvider(reader: Reader) async throws {
         let release = Deferred<Void, Never>()

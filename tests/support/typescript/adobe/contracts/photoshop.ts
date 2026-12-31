@@ -3,11 +3,7 @@ import type { action, app, constants, core, imaging } from 'photoshop';
 import type { Layer } from 'photoshop/dom/Layer';
 import { HostContract } from '#/host-contract';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-declare const resolve: (specifier: string) => Layer;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const photoshopContract = new HostContract({
     application: 'PHSP',
@@ -91,6 +87,10 @@ const photoshopContract = new HostContract({
         },
     ],
 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+declare const resolve: (specifier: string) => Layer;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

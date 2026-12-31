@@ -23,9 +23,7 @@ namespace MaterialStudio.Delivery;
 
 internal sealed record ViewedMaterial(MaterialResolution Found, MaterialResolution Ready) {
     internal Key Key => new Key.Named(string.Join('|', Found.Pictures)).Under(Item.KeyOf(Found.Material));
-
     private int Needed => int.Max(Ready.Enough.Width, Ready.Enough.Height);
-
     internal double Narrower => (double)Ready.Held.Width / Needed;
 
     internal bool CanNarrow(StudioState state)
@@ -88,16 +86,6 @@ internal static class ViewCheck {
             Help = "Renders with the renderer this model uses. Darkroom opens on the picture when it is installed.",
         }) { Name = "Render", Shown = static state => !state.Materials.IsEmpty };
 
-    // --- [CHECK]
-
-    private static IO<Seq<SceneView>> Seen(RhinoDoc doc, int density)
-        => IO.lift(() => Optional(doc.Views.ActiveView as RhinoPageView)).OnMainThread.Bind(active => active.Match(
-            Some: page => from extent in Layouts.Extent(page)
-                          from print in IO.lift(PagePrint.Validated(new PrintPaper(extent.Width, extent.Height), density))
-                          from views in SceneView.Printed(doc, page, print)
-                          select views,
-            None: () => SceneView.Of(doc, new RenderJob()).Map(static view => Seq(view))));
-
     private static IO<Unit> Checked(StudioState state)
         => from views in Seen(state.Document, state.Bench.Delivery.Density)
            from rows in MaterialResolution.Read(state.Document, views, share: Unseen)
@@ -112,6 +100,14 @@ internal static class ViewCheck {
            })
            select told;
 
+    private static IO<Seq<SceneView>> Seen(RhinoDoc doc, int density)
+        => IO.lift(() => Optional(doc.Views.ActiveView as RhinoPageView)).OnMainThread.Bind(active => active.Match(
+            Some: page => from extent in Layouts.Extent(page)
+                          from print in IO.lift(PagePrint.Validated(new PrintPaper(extent.Width, extent.Height), density))
+                          from views in SceneView.Printed(doc, page, print)
+                          select views,
+            None: () => SceneView.Of(doc, new RenderJob()).Map(static view => Seq(view))));
+
     private static IO<Unit> Narrowed(StudioState state, ViewedMaterial row)
         => from found in Calls.Of(() => state.Document.RenderMaterials.Find(row.Ready.Material)).OnMainThread
            from material in IO.lift(() => Conversions.Cast<DesignMaterial>(found, row.Ready.Material))
@@ -120,7 +116,4 @@ internal static class ViewCheck {
            }).Map(static _ => unit)).OnMainThread
            from again in Checked(state)
            select again;
-
-    // --- [RENDER]
-
 }

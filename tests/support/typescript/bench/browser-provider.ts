@@ -12,6 +12,8 @@ const DURATIONS = { layout_ns: 'LayoutDuration', style_ns: 'RecalcStyleDuration'
 
 const decodeSeconds = Schema.decodeUnknownSync(Schema.Struct(Record.map(DURATIONS, () => Schema.Finite)).pipe(Schema.encodeKeys(DURATIONS)));
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const provider: BenchmarkProvider = {
     run: async (group) => {
         const session: CDPSession = cdp();

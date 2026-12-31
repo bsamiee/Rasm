@@ -9,7 +9,7 @@ import { WebStoreItem } from '@rasm/web-extension/web-store/item';
 import { Array, Cause, Config, Console, Effect, Option, Schema } from 'effect';
 import { StoreCredentials } from '#/store-credentials';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const publishExecutor = executor(
     Schema.Struct({

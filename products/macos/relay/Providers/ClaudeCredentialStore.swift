@@ -30,9 +30,7 @@ nonisolated struct ClaudeOAuthToken: Sendable {
     }
 
     var expires: Date? { document.known.expiresAt.map { milliseconds in Date(timeIntervalSince1970: milliseconds / 1000) } }
-
     var refreshesSoon: Bool { expires.map { expiry in expiry < Date(timeIntervalSinceNow: 600) } ?? true }
-
     var loginEnds: Date? { document.known.refreshTokenExpiresAt.map { milliseconds in max(Date(timeIntervalSince1970: milliseconds / 1000), expires ?? .distantPast) } }
 }
 
@@ -88,6 +86,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     private var credentialFile: URL { directory.appending(path: ".credentials.json") }
+    private func item(_ service: String) -> KeychainItem { KeychainItem(service: service, account: username) }
 
     // --- [STORED_LOGIN]
 
@@ -121,7 +120,6 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     // --- [ACCOUNT_FILE]
 
     func identity() throws(AccountError) -> AccountIdentity? { try readAccount()?.known.identity(plan: nil) }
-
     func readAccount() throws(AccountError) -> JSONDocument<ClaudeOAuthAccount>? { try Self.decode(ClaudeAccountFile.self, from: existingConfigFile)?.oauthAccount }
 
     func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountError) {
@@ -149,8 +147,6 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     // --- [KEYCHAIN_ITEM]
-
-    private func item(_ service: String) -> KeychainItem { KeychainItem(service: service, account: username) }
 
     func readItem() async throws(AccountError) -> JSONDocument<ClaudeCredentialItem>? {
         let password: Data? =

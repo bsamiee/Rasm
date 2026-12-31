@@ -11,9 +11,9 @@ import { showToast } from '#/show-toast?function';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SHARE_ICONS: Partial<Record<chrome.runtime.PlatformInfo['os'], string>> = { [browser.runtime.PlatformOs.MAC]: iosShare, [browser.runtime.PlatformOs.WIN]: shareWindows };
-const SHAREABLE_URLS = new URLPattern({ protocol: 'http{s}?' });
 const BADGES = { unreadable: '✕', uncopied: '✕', unconfirmed: '✓' } as const satisfies Partial<Record<keyof typeof messages, string>>;
+const SHAREABLE_URLS = new URLPattern({ protocol: 'http{s}?' });
+const SHARE_ICONS: Partial<Record<chrome.runtime.PlatformInfo['os'], string>> = { [browser.runtime.PlatformOs.MAC]: iosShare, [browser.runtime.PlatformOs.WIN]: shareWindows };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

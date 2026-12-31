@@ -39,6 +39,7 @@ internal static class BaseAdjustments {
     private const double ArrowLength = 72d;
     private const double GripRadius = 4.6d;
     private const double GripStroke = 1.9d;
+
     private static readonly ColorBinding s_ground = new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue);
     private static readonly ColorBinding s_casing = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.4d);
     private static readonly ColorBinding s_white = new Unicolour(ColourSpace.Rgb, 1d);
@@ -46,11 +47,14 @@ internal static class BaseAdjustments {
     private static readonly ColorBinding s_gold = new Unicolour(ColourSpace.Rgb, 1d, 236d / byte.MaxValue, 200d / byte.MaxValue);
     private static readonly ColorBinding s_clear = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d);
     private static readonly ColorBinding s_caught = ThemeKey.Of(static () => SmartTrackSettings.ActivePointColor);
+
     private static readonly TimingCurve s_motion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160d), PanelInterface.Move.Easing);
+
     private static readonly Effect s_haze = Effect<Fog>.Basis switch {
         { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
         var fog => Fault.Of(FinishingReason.Missing, fog.Kind.Name).Throw<Effect>(),
     };
+
     private static readonly Effect s_bloom = Effect<GlareScene>.Basis;
 
     // --- [SETTINGS]
@@ -96,14 +100,14 @@ internal static class BaseAdjustments {
     private static Property<Workspace, TValue> Base<T, TValue>(Expression<Func<T, TValue>> member, Option<string> name = default) where T : class, IEffect<T> where TValue : notnull
         => Base(Property.Of(member), name);
 
-    private static Property<Workspace, float> Primary(Expression<Func<GradingPrimary.Linear, float>> member, Option<string> name = default)
-        => Base(Property.Of(member).Under<GradingPrimary>(static grade => grade is GradingPrimary.Linear light ? Some(light) : None, static (_, light) => light), name);
-
     private static Property<Workspace, TValue> Base<T, TValue>(Property<T, TValue> setting, Option<string> name) where T : class, IEffect<T> where TValue : notnull {
         Effect basis = Effect<T>.Basis;
         Property<Workspace, TValue> member = Prepared(Effect.Setting(setting), effect => effect.Plain && effect.Kind == basis.Kind, basis);
         return member with { Name = name.Map(static key => Wording.Write(LocalText.Culture, key)).IfNone(member.Name) };
     }
+
+    private static Property<Workspace, float> Primary(Expression<Func<GradingPrimary.Linear, float>> member, Option<string> name = default)
+        => Base(Property.Of(member).Under<GradingPrimary>(static grade => grade is GradingPrimary.Linear light ? Some(light) : None, static (_, light) => light), name);
 
     private static bool IsHaze(Effect effect) => effect is Effect<Fog> { State: Fog.Depth, Plain: true };
 

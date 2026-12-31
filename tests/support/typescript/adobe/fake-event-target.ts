@@ -5,6 +5,7 @@ import { Effect, Number, UndefinedOr } from 'effect';
 
 class FakeEventTarget extends EventTarget {
     readonly #events: ReadonlyMap<string, PromiseWithResolvers<void>>;
+
     readonly ready = Effect.promise(async () => {
         await Promise.all(this.#events.values().map(({ promise }) => promise));
     });

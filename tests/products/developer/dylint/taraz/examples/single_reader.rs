@@ -73,13 +73,9 @@ mod systemd {
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DEPTH: usize = 2; //~ single_reader
-
 const LIMIT: usize = 8; //~ single_reader
-
 const SHARED: usize = 2;
-
 const SIZE: usize = 2;
-
 const WIDTH: usize = 4;
 
 static BANNER: &str = "ports"; //~ single_reader
@@ -90,7 +86,6 @@ static KEPT: u8 = 4;
 static PORTS: LazyLock<Vec<u16>> = LazyLock::new(|| (1..=4).map(|step: u16| step.strict_mul(80)).collect()); //~ single_reader
 
 const SEED: u8 = seed();
-
 const STEPS: [fn() -> u8; 2] = [opened, closed];
 
 // --- [TYPES] ---------------------------------------------------------------------------

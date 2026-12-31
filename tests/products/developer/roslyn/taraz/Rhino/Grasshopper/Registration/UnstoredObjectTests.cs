@@ -8,6 +8,14 @@ namespace Taraz.Tests.Rhino.Grasshopper.Registration;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class UnstoredObjectTests : CodeFixVerifier<RegistrationRule, RhinoCodeFix, CSharpCodeFixTest<RegistrationRule, RhinoCodeFix>, DefaultVerifier> {
+    public static TheoryData<string, string> BrokenRoundTrips
+        => new() {
+            { "", "base.Store(writer);" },
+            { "internal Offset(IReader reader) : base(Nomen.Empty) { }", "base.Store(writer);" },
+            { "internal Offset(IReader reader) : base(reader) { }", "base.Store(Other);" },
+            { "internal Offset(IReader reader) : base(reader) { }", "if (Save) base.Store(writer);" },
+        };
+
     [Fact]
     public Task RegistrationRequiresAConstructedTypeAndRoundTripsStillRequireTheReaderAndWriter()
         => VerifyAnalyzerAsync("""
@@ -68,14 +76,6 @@ public sealed class UnstoredObjectTests : CodeFixVerifier<RegistrationRule, Rhin
             }
         }
         """);
-
-    public static TheoryData<string, string> BrokenRoundTrips
-        => new() {
-            { "", "base.Store(writer);" },
-            { "internal Offset(IReader reader) : base(Nomen.Empty) { }", "base.Store(writer);" },
-            { "internal Offset(IReader reader) : base(reader) { }", "base.Store(Other);" },
-            { "internal Offset(IReader reader) : base(reader) { }", "if (Save) base.Store(writer);" },
-        };
 
     [Theory]
     [MemberData(nameof(BrokenRoundTrips))]

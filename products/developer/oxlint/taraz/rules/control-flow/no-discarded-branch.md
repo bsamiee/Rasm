@@ -1,10 +1,10 @@
 # [NO_DISCARDED_BRANCH]
 
-`taraz/no-discarded-branch` reports a match or projection in statement position, which drops its value or lazy effect.
+`taraz/no-discarded-branch` reports a match or projection in statement position that drops its value or lazy effect.
 
 ## [01]-[REASON]
 
-Dropping the result of a projection leaves an `Effect` built in one arm unevaluated. Compose it into the owning effect. Remove unused value projections while preserving input evaluation. `typescript/strict-void-return` reports an `Effect` returned to a callback typed `void`.
+Dropping the result of a projection leaves an `Effect` built in one arm unevaluated. Compose it into the owning effect. Remove unused value projections and preserve input evaluation. `typescript/strict-void-return` reports an `Effect` returned to a callback typed `void`.
 
 ## [02]-[REFUSED]
 

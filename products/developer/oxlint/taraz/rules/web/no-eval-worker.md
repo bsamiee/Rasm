@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Worker source held in a string escapes type checking, linting, and bundling. This applies to Node's `eval` option, data URLs, and object URLs built from inline blob text. Pass the worker module as a URL so bundlers and checkers can read it. Blob URLs can still load a bundle fetched at runtime.
+Worker source held in a string escapes type checking, linting, and bundling. Checks report Node's `eval` option, data URLs, and object URLs built from inline blob text. Pass the worker module as a URL for bundlers and checkers to read it. Blob URLs can load bundles fetched at runtime.
 
 ## [02]-[REFUSED]
 

@@ -53,6 +53,7 @@ internal sealed record KeyPlanSnapshot(KeyPlanSnapshot.Site Model, Option<Camera
 
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<Plans>> s_plans = [];
     private static readonly Key s_live = new Key.Named(nameof(CameraPlan));
+
     internal static Size Points { get; } = new(276, 184);
     internal static Size Pixels { get; } = new(Points.Width * 2, Points.Height * 2);
     internal static Factor Aspect { get; } = Factor.Clamped((float)Points.Width / Points.Height);

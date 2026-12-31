@@ -18,5 +18,5 @@ use core::mem::take;
 
 - Qualify conflicting names with their owning modules
 - Export an item under its declared name
-- Anonymous imports put traits in method scope or request linkage
+- Anonymous imports bring traits into method scope or request linkage
 - Self imports under the declared crate name let macros name their own crate

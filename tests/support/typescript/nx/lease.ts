@@ -14,6 +14,7 @@ const {
     values: { remove },
     positionals: [program, ...args],
 } = parseArgs({ allowPositionals: true, options: { remove: { type: 'string', multiple: true, default: [] } } });
+
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'nx-')));
 const child = UndefinedOr.map(program, (name) => spawn(name, args, { cwd: folder, stdio: 'ignore', env: { ...process.env, TMPDIR: folder } }));
 process.send?.(folder);

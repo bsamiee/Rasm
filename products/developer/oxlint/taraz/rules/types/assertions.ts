@@ -6,21 +6,13 @@ import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SQL = /^(?:effect\/sql|@effect\/sql-[^\/]+)(?:\/|$)/v;
 const CONSTRUCTORS = { SqlClient: ['Base'], Statement: ['Constructor'] } satisfies Selector;
+const SQL = /^(?:effect\/sql|@effect\/sql-[^\/]+)(?:\/|$)/v;
 const USING_CLIENT = new Set(['use', 'useSync']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SQL_CLIENTS]
-
-const isClient = (program: Program, node: Node): boolean => {
-    const { module = '', name, source = '' } = program.member(node) ?? {};
-    return module === name && module.endsWith('Client') && SQL.test(source);
-};
-
-const isClientType = (program: Program, annotation: ESTree.TSType | undefined): boolean =>
-    Node.acyclic(false, (type, again) => isClient(program, Node.typeName(type)) || program.is(Node.typeName(type), CONSTRUCTORS) || (type.type === 'TSIntersectionType' && type.types.some((part) => again(part))) || again(Node.as(type, 'TSParenthesizedType')?.typeAnnotation))(annotation);
 
 const batchElement = (program: Program, node: Node): Node => {
     const { name, node: declaration } = program.definition(node) ?? {};
@@ -34,6 +26,14 @@ const batchElement = (program: Program, node: Node): Node => {
     const key = Node.key(Node.as(declarator?.id, 'ObjectPattern')?.properties.find((property) => property.type === 'Property' && property.value === name));
     return key === undefined ? arrayElement : program.property(Node.as(batch, 'ObjectExpression'), key);
 };
+
+const isClient = (program: Program, node: Node): boolean => {
+    const { module = '', name, source = '' } = program.member(node) ?? {};
+    return module === name && module.endsWith('Client') && SQL.test(source);
+};
+
+const isClientType = (program: Program, annotation: ESTree.TSType | undefined): boolean =>
+    Node.acyclic(false, (type, again) => isClient(program, Node.typeName(type)) || program.is(Node.typeName(type), CONSTRUCTORS) || (type.type === 'TSIntersectionType' && type.types.some((part) => again(part))) || again(Node.as(type, 'TSParenthesizedType')?.typeAnnotation))(annotation);
 
 const isStatement = (program: Program, callee: Node): boolean =>
     Node.acyclic(false, (node, again) => {

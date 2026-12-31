@@ -13,9 +13,6 @@ namespace MaterialStudio.Surfaces;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class FormedView {
-    [SupportedOSPlatformGuard("macos27.0")]
-    internal static bool Available => OperatingSystem.IsMacOSVersionAtLeast(27);
-
     [SupportedOSPlatform("macos27.0")]
     internal abstract class Renderer : IDefined<RenderEngine> {
         internal static DesignForming Forming { get; } = new MetalDesignForming(TimeProvider.System);
@@ -27,6 +24,9 @@ internal static class FormedView {
             Style = new() { Rendering = new() { Renderer = Definition.Viewport.Map(static viewport => viewport.Id) } },
         };
     }
+
+    [SupportedOSPlatformGuard("macos27.0")]
+    internal static bool Available => OperatingSystem.IsMacOSVersionAtLeast(27);
 
     internal static Row<StudioState> Show { get; } = Row.Run<StudioState>("Show Formed in the View", static state => Session.Product.Bind(product => Available
         ? Fin.Succ(DisplayModes.Of(state.Document, ViewportTarget.Active).Write(DisplayModes.Id(product, Renderer.Mode)))

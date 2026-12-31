@@ -5,7 +5,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Console, Effect, FileSystem, Schema, Struct } from 'effect';
 import { Clangd } from '#/clangd';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const clangdExecutor = executor(
     Schema.Struct({ database: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Compilation database produced by the configured lint preset' }) }).annotate({

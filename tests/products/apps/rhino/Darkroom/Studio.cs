@@ -34,8 +34,6 @@ namespace Darkroom.Tests;
 public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsyncLifetime {
     public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<DarkroomPlugIn>());
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
     internal static IO<Unit> DisableAutoSave => Scopes.Changed(SupportOptions.AutoSaveRenderings, SupportOptions.SetAutoSaveRenderings, value: false);
 
     internal static QueuedRender Shot(string name) => QueuedRender.Of(RenderView.Active) with { Name = Some(name) };
@@ -102,4 +100,6 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
             select (printed, picture.Saved)).OnMainThread);
         return (doc, camera, kept);
     }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

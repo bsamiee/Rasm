@@ -50,6 +50,36 @@ mod inspector;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum UxpError {
+    #[error("UXP Developer Tools connection")]
+    Connection(#[from] tungstenite::Error),
+    #[error("UXP Developer Tools connection")]
+    Io(#[from] io::Error),
+    #[error("UXP Developer Tools unanswered within {limit:?}")]
+    Unanswered { limit: Duration, source: time::error::Elapsed },
+    #[error("UXP Developer Tools closed the connection")]
+    Closed,
+    #[error("UXP runtime client {id} disconnected")]
+    Disconnected { id: u64 },
+    #[error("UXP session abandoned by its caller")]
+    Abandoned,
+    #[error("{action} refused: {error}")]
+    Refused { action: &'static str, error: String },
+    #[cfg(target_os = "macos")]
+    #[error("UXP Developer Tools is not installed")]
+    Uninstalled,
+    #[cfg(target_os = "macos")]
+    #[error("UXP Developer Tools did not start")]
+    Unstarted { source: Option<Retained<NSError>> },
+    #[error("Debugger.disable refused: {message}")]
+    Disable { message: String },
+    #[error("hosts {} unconnected, connected {}", wanted.iter().format(", "), connected.iter().format(", "))]
+    Host { wanted: Vec<String>, connected: Vec<String> },
+    #[error("{subject}")]
+    Decoded { subject: String, source: serde_path_to_error::Error<serde_json::Error> },
+}
+
 // --- [HOST]
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,16 +88,16 @@ pub(crate) enum Entry<'target> {
     Script { app: &'static str, folder: &'target Utf8Path, name: &'target str },
 }
 
+#[derive(Debug, Deserialize)]
+struct Host {
+    app: String,
+}
+
 #[serde_as]
 #[derive(Debug, Deserialize)]
 struct Manifest {
     #[serde_as(as = "OneOrMany<_>")]
     host: Vec<Host>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Host {
-    app: String,
 }
 
 #[serde_as]
@@ -239,17 +269,6 @@ impl Service {
         Ok(Self { socket, client, requests: 0 })
     }
 
-    fn replies(&mut self) -> impl Stream<Item = Result<(String, Map<String, Value>), UxpError>> + Unpin {
-        let (request, client) = (self.requests, self.client);
-        frames(&mut self.socket).try_filter_map(move |frame| {
-            ready(match frame {
-                Frame::Reply { request_id, error, answer } if request_id == request => Ok(Some((error, answer))),
-                Frame::DidRemoveRuntimeClient { id } if id == client => Err(UxpError::Disconnected { id }),
-                Frame::DidAddRuntimeClient { .. } | Frame::DidRemoveRuntimeClient { .. } | Frame::DidCompleteConnection | Frame::Reply { .. } | Frame::Other => Ok(None),
-            })
-        })
-    }
-
     async fn request<T>(&mut self, action: &'static str, fields: impl Serialize) -> Result<T, UxpError>
     where T: DeserializeOwned {
         self.requests = self.requests.strict_add(1);
@@ -260,36 +279,17 @@ impl Service {
     }
 
     async fn drain(&mut self) -> Result<(), UxpError> { self.replies().try_for_each(|_| ready(Ok(()))).await }
-}
 
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum UxpError {
-    #[error("UXP Developer Tools connection")]
-    Connection(#[from] tungstenite::Error),
-    #[error("UXP Developer Tools connection")]
-    Io(#[from] io::Error),
-    #[error("UXP Developer Tools unanswered within {limit:?}")]
-    Unanswered { limit: Duration, source: time::error::Elapsed },
-    #[error("UXP Developer Tools closed the connection")]
-    Closed,
-    #[error("UXP runtime client {id} disconnected")]
-    Disconnected { id: u64 },
-    #[error("UXP session abandoned by its caller")]
-    Abandoned,
-    #[error("{action} refused: {error}")]
-    Refused { action: &'static str, error: String },
-    #[cfg(target_os = "macos")]
-    #[error("UXP Developer Tools is not installed")]
-    Uninstalled,
-    #[cfg(target_os = "macos")]
-    #[error("UXP Developer Tools did not start")]
-    Unstarted { source: Option<Retained<NSError>> },
-    #[error("Debugger.disable refused: {message}")]
-    Disable { message: String },
-    #[error("hosts {} unconnected, connected {}", wanted.iter().format(", "), connected.iter().format(", "))]
-    Host { wanted: Vec<String>, connected: Vec<String> },
-    #[error("{subject}")]
-    Decoded { subject: String, source: serde_path_to_error::Error<serde_json::Error> },
+    fn replies(&mut self) -> impl Stream<Item = Result<(String, Map<String, Value>), UxpError>> + Unpin {
+        let (request, client) = (self.requests, self.client);
+        frames(&mut self.socket).try_filter_map(move |frame| {
+            ready(match frame {
+                Frame::Reply { request_id, error, answer } if request_id == request => Ok(Some((error, answer))),
+                Frame::DidRemoveRuntimeClient { id } if id == client => Err(UxpError::Disconnected { id }),
+                Frame::DidAddRuntimeClient { .. } | Frame::DidRemoveRuntimeClient { .. } | Frame::DidCompleteConnection | Frame::Reply { .. } | Frame::Other => Ok(None),
+            })
+        })
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

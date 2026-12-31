@@ -20,12 +20,12 @@ const Row = Schema.Struct({ ...Page.fields, id: Schema.String, group: Schema.opt
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [READING]
-
 const toPage = ({ title = '', url = '' }: { readonly title?: string | undefined; readonly url?: string | undefined }): typeof Page.Type => {
     const host = URL.parse(url)?.hostname ?? '';
     return { title: [title, host, url].find(Boolean) ?? '', url, host };
 };
+
+// --- [READING]
 
 const collect = <A, B>(subject: string, read: () => Promise<readonly A[]>, project: (items: readonly A[]) => readonly B[]): Effect.Effect<readonly B[]> =>
     ExtensionError.call(subject, read).pipe(

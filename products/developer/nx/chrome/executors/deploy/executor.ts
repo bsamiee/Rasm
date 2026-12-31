@@ -19,7 +19,7 @@ const resolveUrls = Effect.fnUntraced(function* (cwd: string) {
     return { homepage, privacy, support: new URL('issues', `${repository}/`).href };
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deployExecutor = executor(
     Schema.Struct({ dryRun: executor.dryRun, outputsOf: Schema.String.annotate({ description: 'Target whose dependency outputs on disk the run reads in place of its own, so a preview runs no build' }).pipe(Schema.optionalKey) }).annotate({

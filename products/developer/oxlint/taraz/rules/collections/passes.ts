@@ -11,6 +11,7 @@ const ENDS = new Map<unknown, 'first' | 'last'>([
     ['0', 'first'],
     [-1, 'last'],
 ]);
+
 const READERS: Partial<Record<string, 'first' | 'last'>> = { head: 'first', headNonEmpty: 'first', last: 'last', lastNonEmpty: 'last', take: 'first', takeRight: 'last' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -14,10 +14,11 @@ import { test } from '#/uv-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const BOUNDED = '[project]\nname = "my-lib"\nversion = "1.0.0"\ndependencies = ["dependency>=1.0,<2"]\n';
 const GRAPH = { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { lock: 'uv.lock' } } } } }, dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency' } } }, dependencies: {} } satisfies ProjectGraph;
 const MANIFEST = posix.join(GRAPH.nodes['my-lib'].data.root, 'pyproject.toml');
 const SPELLED = { alpha: 'a', beta: 'b', rc: 'rc' } as const;
-const BOUNDED = '[project]\nname = "my-lib"\nversion = "1.0.0"\ndependencies = ["dependency>=1.0,<2"]\n';
+
 const RELEASES = Arbitrary.schema(Schema.Struct({ release: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]), pre: Schema.UndefinedOr(Schema.Tuple([Schema.Literals(Struct.keys(SPELLED)), Schema.Natural])) })).pipe(
     Arbitrary.map(({ release, pre }) => ({ semver: [release.join('.'), ...Array.fromNullishOr(pre).map((prerelease) => prerelease.join('.'))].join('-'), pep440: [release.join('.'), ...Array.fromNullishOr(pre).map(([id, number]) => `${SPELLED[id]}${number}`)].join('') })),
 );

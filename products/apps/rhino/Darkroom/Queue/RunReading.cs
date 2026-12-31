@@ -33,23 +33,14 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
     // --- [RUN]
 
     public bool Running => Work.Exists(run => run.Active.IsSome || (Working && !run.Ended && run.Started.IsSome));
-
     public bool Paused => CurrentRender.Exists(static state => state.Status is RenderStatus.Paused) || Active.Exists(static job => job.Job.State is JobState.Rendering { Paused: true });
-
     internal bool InProgress => Running || Paused;
-
     internal bool Waiting => !InProgress && Work.Exists(static run => !run.Ended);
-
     public bool CanPause => CurrentRender.Exists(static state => state.CanPause);
-
     public bool CanResume => !Running && Work.Exists(run => run.Ended ? !run.Finished : !Working);
-
     public bool Delivering => Active.Exists(static job => job.Delivering);
-
     public Option<Guid> Rendering => Active.Map(static job => job.Entry.Id);
-
     public Option<SequenceNumber> Position => Active.Bind(static job => job.Job.State is JobState.Rendering { Frame: var frame } ? frame : None).Map(static frame => frame.Number);
-
     public Seq<QueuedRender> Entries => Work.Map(static run => run.Entries).IfNone([]);
 
     internal Option<double> Share => Work.Map(static run => (Saved: run.Jobs.Sum(static job => (long)job.Job.Saved), Total: run.Jobs.Sum(static job => (long)job.Job.Frames)))
@@ -59,16 +50,12 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
 
     // --- [VIEWS]
 
-    internal Option<ViewJob> JobOf(Guid entry) => Work.Bind(run => run.Find(entry));
-
-    public Option<string> Skipped(Guid entry) => JobOf(entry).Bind(static job => job.LeftOut);
-
-    public bool CanRetry(Guid entry) => JobOf(entry).Exists(job => job.Unfinished || (job.Job.State is JobState.Finished && !HasKept(entry)));
-
     internal Seq<QueuedRender> Failed => Entries.Filter(entry => CanRetry(entry.Id)).Strict();
 
+    internal Option<ViewJob> JobOf(Guid entry) => Work.Bind(run => run.Find(entry));
+    public Option<string> Skipped(Guid entry) => JobOf(entry).Bind(static job => job.LeftOut);
+    public bool CanRetry(Guid entry) => JobOf(entry).Exists(job => job.Unfinished || (job.Job.State is JobState.Finished && !HasKept(entry)));
     public bool CanMove(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended && !job.Active);
-
     public bool CanCancel(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended);
 
     public Option<Progress> Of(Guid entry)
@@ -103,79 +90,6 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
         => Work.Filter(_ => Waiting).Bind(run => Conversions.Present(CanResume, Wording.Write(culture, "Run.Unattended"))
             || run.Jobs.Find(static job => !job.Job.Ended).Bind(job => Wait(job.Entry.Id, zone, culture)));
 
-    // --- [PICTURES]
-
-    internal HashMap<Guid, KeptGeneration> AvailablePrints => Work.IsSome ? RunPrints : Kept;
-
-    public bool HasKept(Guid entry) => AvailablePrints.ContainsKey(entry);
-
-    public HashMap<Guid, HashMap<int, KeptGeneration>> Committed
-        => toHashMap(Work.ToSeq().Bind(static run => run.Jobs).Map(job => (job.Entry.Id, FramesOf(job))));
-
-    internal HashMap<int, KeptGeneration> FramesOf(ViewJob job)
-        => Chosen.Find(job.Entry.Id).IfNone([]).AsIterable().Fold(job.Committed, static (frames, chosen) => frames.TrySetItem(chosen.Key, chosen.Value));
-
-    public Option<KeptGeneration> Generation(Guid entry, int moment) => JobOf(entry).Bind(job => FramesOf(job).Find(moment));
-
-    public Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
-        => JobOf(entry.Id).Bind(static job => job.Work.Grade).Match(Some: ViewWork.Effects.Decode, None: () => entry.Stack(looks, stack));
-
-    internal HashMap<FileIdentity, (FolderPath Folder, Option<OutputTarget> Output, FileReceipt Receipt)> Published
-        => toHashMap(from run in Work.ToSeq()
-                     from job in run.Jobs
-                     from destination in job.Job.Destination.ToSeq()
-                     from shot in job.Job.Rendered
-                     from kept in job.Kept.Frames.Find(shot.Number.To()).ToSeq()
-                     let targets = job.Work.Output.Targets
-                     from file in targets.Zip(shot.Files).Map(row => (File: (FileIdentity)new FileIdentity.Print(kept, row.First.Recipe), Output: Some(row.First), Receipt: row.Second))
-                         + shot.Files.Skip(targets.Count).Choose(receipt => job.Work.Output.Beside
-                             .Find(export => export.Extension.Exists(extension => receipt.Key.EndsWith(extension.To(), StringComparison.OrdinalIgnoreCase)))
-                             .Map(export => (File: (FileIdentity)new FileIdentity.Companion(export, Some(kept), None), Output: Option<OutputTarget>.None, Receipt: receipt)))
-                     select (file.File, (destination.Folder, file.Output, file.Receipt)));
-
-    // --- [CHECKS]
-
-    public HashMap<Guid, Seq<RenderFinding>> Refusals => Checks.Refusals;
-
-    public HashMap<string, Seq<Guid>> Affected => Checks.Affected;
-
-    public Seq<RenderFinding> MissingAssets => Checks.MissingAssets;
-
-    public Option<string> Missing(Guid entry) => Refusals.Find(entry).Bind(static rows => rows.Head).Map(static found => found.Reason.Message);
-
-    public Option<(long MissingFrames, long MissingBytes)> SpaceShortage {
-        get {
-            long frames = PlannedFrames > 0 ? PlannedFrames : Planned.Count;
-            return Findings.Bind(finding => finding.Reason.FoldM(leaf => leaf is Fault<RhinoReason> {
-                Reason: var reason,
-                Subject: ValueTuple<FolderPath, long, long>(_, var free, var needed),
-            } && reason == Some(RhinoReason.Unwritable) && needed > free
-            ? Seq((
-                MissingFrames: PlannedBytes > 0 && PlannedFrames > 0
-                    ? long.Clamp(long.CreateSaturating(((Int128)(needed - free) * PlannedFrames + PlannedBytes - 1) / PlannedBytes), 1L, PlannedFrames)
-                    : long.Max(1L, frames),
-                MissingBytes: needed - free))
-            : []).As()).Head;
-        }
-    }
-
-    private CheckIndex Checks => _checks.Findings == Findings && _checks.Planned == Planned ? _checks.Index : Indexed(Findings, Planned);
-
-    private static CheckIndex Indexed(Seq<RenderFinding> findings, Seq<Guid> planned) {
-        Seq<(Guid Entry, RenderFinding Finding)> rows = findings
-            .Bind(finding => finding.Jobs.Choose(index => planned.At(index)).Map(entry => (entry, finding))).Strict();
-        return new CheckIndex(
-            toHashMap(rows.Filter(static row => row.Finding.Refuses)
-                .GroupBy(static row => row.Entry, static row => row.Finding).Select(static group => (group.Key, toSeq(group).Strict()))),
-            toHashMap(rows.Choose(static row => row.Finding.Asset.Map(asset => (Asset: asset, row.Entry)))
-                .GroupBy(static row => row.Asset, static row => row.Entry, StringComparer.Ordinal)
-                .Select(static group => (group.Key, toSeq(group).Distinct().Strict()))),
-            toSeq(findings.Filter(static finding => finding.Asset.IsSome && finding.Refuses)
-                .DistinctBy(static finding => finding.Asset)).Strict());
-    }
-
-    // --- [TIMELINE]
-
     internal RunTimeline Timeline(Seq<QueuedRender> entries, Instant now, TimelinePhase phase, Option<Instant> scheduled = default,
         HashSet<Guid> omitted = default) {
         Option<ViewRun> run = Work.Filter(_ => phase is not TimelinePhase.Plan);
@@ -196,6 +110,75 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
             forecast.Map(at => NodaTime.Duration.Max(NodaTime.Duration.Zero, at - now)),
             toHashMap(run.ToSeq().Bind(static held => held.Jobs).Map(static job => (job.Entry.Id, (job.Job.Starts, job.Job.Finishes)))));
     }
+
+    // --- [PICTURES]
+
+    internal HashMap<Guid, KeptGeneration> AvailablePrints => Work.IsSome ? RunPrints : Kept;
+
+    public HashMap<Guid, HashMap<int, KeptGeneration>> Committed
+        => toHashMap(Work.ToSeq().Bind(static run => run.Jobs).Map(job => (job.Entry.Id, FramesOf(job))));
+
+    internal HashMap<FileIdentity, (FolderPath Folder, Option<OutputTarget> Output, FileReceipt Receipt)> Published
+        => toHashMap(from run in Work.ToSeq()
+                     from job in run.Jobs
+                     from destination in job.Job.Destination.ToSeq()
+                     from shot in job.Job.Rendered
+                     from kept in job.Kept.Frames.Find(shot.Number.To()).ToSeq()
+                     let targets = job.Work.Output.Targets
+                     from file in targets.Zip(shot.Files).Map(row => (File: (FileIdentity)new FileIdentity.Print(kept, row.First.Recipe), Output: Some(row.First), Receipt: row.Second))
+                         + shot.Files.Skip(targets.Count).Choose(receipt => job.Work.Output.Beside
+                             .Find(export => export.Extension.Exists(extension => receipt.Key.EndsWith(extension.To(), StringComparison.OrdinalIgnoreCase)))
+                             .Map(export => (File: (FileIdentity)new FileIdentity.Companion(export, Some(kept), None), Output: Option<OutputTarget>.None, Receipt: receipt)))
+                     select (file.File, (destination.Folder, file.Output, file.Receipt)));
+
+    public bool HasKept(Guid entry) => AvailablePrints.ContainsKey(entry);
+
+    internal HashMap<int, KeptGeneration> FramesOf(ViewJob job)
+        => Chosen.Find(job.Entry.Id).IfNone([]).AsIterable().Fold(job.Committed, static (frames, chosen) => frames.TrySetItem(chosen.Key, chosen.Value));
+
+    public Option<KeptGeneration> Generation(Guid entry, int moment) => JobOf(entry).Bind(job => FramesOf(job).Find(moment));
+
+    public Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
+        => JobOf(entry.Id).Bind(static job => job.Work.Grade).Match(Some: ViewWork.Effects.Decode, None: () => entry.Stack(looks, stack));
+
+    // --- [CHECKS]
+
+    public HashMap<Guid, Seq<RenderFinding>> Refusals => Checks.Refusals;
+    public HashMap<string, Seq<Guid>> Affected => Checks.Affected;
+    public Seq<RenderFinding> MissingAssets => Checks.MissingAssets;
+
+    public Option<(long MissingFrames, long MissingBytes)> SpaceShortage {
+        get {
+            long frames = PlannedFrames > 0 ? PlannedFrames : Planned.Count;
+            return Findings.Bind(finding => finding.Reason.FoldM(leaf => leaf is Fault<RhinoReason> {
+                Reason: var reason,
+                Subject: ValueTuple<FolderPath, long, long>(_, var free, var needed),
+            } && reason == Some(RhinoReason.Unwritable) && needed > free
+            ? Seq((
+                MissingFrames: PlannedBytes > 0 && PlannedFrames > 0
+                    ? long.Clamp(long.CreateSaturating(((Int128)(needed - free) * PlannedFrames + PlannedBytes - 1) / PlannedBytes), 1L, PlannedFrames)
+                    : long.Max(1L, frames),
+                MissingBytes: needed - free))
+            : []).As()).Head;
+        }
+    }
+
+    private CheckIndex Checks => _checks.Findings == Findings && _checks.Planned == Planned ? _checks.Index : Indexed(Findings, Planned);
+
+    public Option<string> Missing(Guid entry) => Refusals.Find(entry).Bind(static rows => rows.Head).Map(static found => found.Reason.Message);
+
+    private static CheckIndex Indexed(Seq<RenderFinding> findings, Seq<Guid> planned) {
+        Seq<(Guid Entry, RenderFinding Finding)> rows = findings
+            .Bind(finding => finding.Jobs.Choose(index => planned.At(index)).Map(entry => (entry, finding))).Strict();
+        return new CheckIndex(
+            toHashMap(rows.Filter(static row => row.Finding.Refuses)
+                .GroupBy(static row => row.Entry, static row => row.Finding).Select(static group => (group.Key, toSeq(group).Strict()))),
+            toHashMap(rows.Choose(static row => row.Finding.Asset.Map(asset => (Asset: asset, row.Entry)))
+                .GroupBy(static row => row.Asset, static row => row.Entry, StringComparer.Ordinal)
+                .Select(static group => (group.Key, toSeq(group).Distinct().Strict()))),
+            toSeq(findings.Filter(static finding => finding.Asset.IsSome && finding.Refuses)
+                .DistinctBy(static finding => finding.Asset)).Strict());
+    }
 }
 
 internal sealed record OtherRun(Option<uint> DocumentSerial, string Name, string View, Option<QueuedRender> Entry, long Saved, long Total, Option<Instant> Finish);
@@ -206,18 +189,17 @@ internal sealed record RunTimeline(Seq<RunTimeline.Row> Rows, Option<NodaTime.Du
     Option<Instant> Started, Option<Instant> Scheduled, Option<Instant> CompletedAt, Option<Instant> Finish,
     Option<NodaTime.Duration> Remaining, HashMap<Guid, (Option<Instant> Start, Option<Instant> Finish)> Due) {
     internal sealed record Row(QueuedRender Entry, Option<ViewJob> Job, bool Excluded, Option<string> Omission, Option<NodaTime.Duration> Duration) {
-        private Option<int> Saved => Job.Map(static held => held.Job.Saved);
         internal int Work => !Entry.Active || Excluded ? 0 : Omission.IsSome ? Saved.IfNone(0) : Entry.Frames;
         internal float Share => (float)Saved.IfNone(Entry.Frames) / int.Max(1, Entry.Frames);
         internal bool Active => !Omitted && Job.Exists(static held => held.Active);
         internal bool Omitted => !Entry.Active || Excluded || Omission.IsSome;
+        private Option<int> Saved => Job.Map(static held => held.Job.Saved);
     }
 
     internal float OmissionShare { get; init; } = 0.07f;
     internal float OmissionLimit { get; init; } = 0.25f;
 
-    internal float Span(Row row) => row.Omitted || row.Work <= 0 ? 0f : Duration.IsSome
-        ? row.Duration.Map(static duration => (float)duration.TotalSeconds).IfNone(0f) : row.Work;
+    public Option<Instant> Opens => Started || Scheduled;
 
     internal HashMap<Guid, float> Weights {
         get {
@@ -231,5 +213,6 @@ internal sealed record RunTimeline(Seq<RunTimeline.Row> Rows, Option<NodaTime.Du
         }
     }
 
-    public Option<Instant> Opens => Started || Scheduled;
+    internal float Span(Row row) => row.Omitted || row.Work <= 0 ? 0f : Duration.IsSome
+        ? row.Duration.Map(static duration => (float)duration.TotalSeconds).IfNone(0f) : row.Work;
 }

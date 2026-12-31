@@ -22,14 +22,6 @@ const ENGINES = ['chromium', 'firefox', 'webkit'] as const;
 const BROWSER_SUFFIX = '.browser.test.ts';
 const RENDERS = /\bTestHost\b[^;]+\bfrom 'effect\/ui\/testing'/v;
 
-const linkedFiles: Plugin = {
-    name: 'linked-files',
-    configureServer({ config }) {
-        const { fs } = config.server;
-        fs.allow = [...new Set([...fs.allow, ...fs.allow.filter(existsSync).map((path) => normalizePath(realpathSync(path)))])];
-    },
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeManifest = Schema.Struct({
@@ -38,6 +30,7 @@ const decodeManifest = Schema.Struct({
     devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     imports: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 }).pipe(Schema.fromJsonString, Schema.decodeSync);
+
 const locate = (root: string, cache: string) => {
     const manifestFile = join(root, 'package.json');
     const { name, os, devDependencies, imports } = decodeManifest(readFileSync(manifestFile, 'utf-8'));
@@ -147,6 +140,14 @@ const vitestConfig = (folder: string, suites: { readonly packages: string; reado
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const linkedFiles: Plugin = {
+    name: 'linked-files',
+    configureServer({ config }) {
+        const { fs } = config.server;
+        fs.allow = [...new Set([...fs.allow, ...fs.allow.filter(existsSync).map((path) => normalizePath(realpathSync(path)))])];
+    },
+};
 
 process.env['RYUK_CONTAINER_IMAGE'] ??= manifest.nx.metadata.docker.images.ryuk;
 

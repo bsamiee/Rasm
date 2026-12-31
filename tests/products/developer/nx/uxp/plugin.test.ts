@@ -10,7 +10,6 @@ import { expect, vi } from 'vitest';
 const { it } = Workspace;
 
 const PANEL = { manifestVersion: 5, id: 'com.example.panel', name: 'Panel', version: '1.2.3', host: { app: 'PS', minVersion: '24.0.0' } };
-
 const FILES = { 'panel/manifest.json': Formatter.formatJson(PANEL), 'panel/project.json': '{ "name": "panel-plugin", "targets": { "compile": { "executor": "nx:noop" } } }' };
 
 // --- [TESTS] ---------------------------------------------------------------------------

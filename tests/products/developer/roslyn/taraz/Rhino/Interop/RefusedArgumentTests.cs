@@ -8,35 +8,8 @@ namespace Taraz.Tests.Rhino.Interop;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, RhinoCodeFix, CSharpCodeFixTest<RefusedArgumentRule, RhinoCodeFix>, DefaultVerifier> {
-    [Fact]
-    public Task ApplicationCurvatureStylesDoNotUseTheGeometryValues()
-        => VerifyAsync("""
-            using Rhino.ApplicationSettings;
-            using Rhino.Geometry;
 
-            internal static class Curvatures {
-                internal static void Compute(Mesh mesh, CurvatureAnalysisSettings.CurvatureStyle application) {
-                    mesh.ComputeCurvatureApproximation({|TNET0207:(int)application|}, out _);
-                    mesh.ComputeCurvatureApproximation((int)CurvatureStyle.GaussianCurvature, out _);
-                }
-            }
-            """);
-
-    [Fact]
-    public Task ADetailObjectIdCannotAddressItsViewport()
-        => VerifyAsync("""
-            using System;
-            using Rhino.DocObjects;
-
-            internal static class Layers {
-                internal static void Visibility(Layer layer, DetailViewObject detail) {
-                    layer.SetPerViewportVisible(visible: true, viewportId: {|TNET0207:detail.Id|});
-                    _ = layer.PerViewportIsVisible({|TNET0207:detail.Id|});
-                    layer.SetPerViewportVisible(detail.Viewport.Id, true);
-                    _ = layer.PerViewportIsVisible(Guid.Empty);
-                }
-            }
-            """);
+    // --- [RANGES]
 
     [Fact]
     public Task TheFirstAndLastCurvatureKindsAreBothValid()
@@ -50,39 +23,6 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
                     mesh.ComputeCurvatureApproximation(4, out _);
                     mesh.ComputeCurvatureApproximation({|TNET0207:4 + 1|}, out _);
                 }
-            }
-            """);
-
-    [Fact]
-    public Task ReportingOneInvalidBlendEndDoesNotImplicateTheOtherEnd()
-        => VerifyAsync("""
-            using Rhino.Geometry;
-
-            internal static class Blends {
-                internal static Curve Start(Curve start, Curve end)
-                    => Curve.CreateBlendCurve(
-                        curve1: end, t1: 0, reverse1: true, continuity1: BlendContinuity.Curvature,
-                        curve0: start, t0: 1, reverse0: false, continuity0: {|#0:BlendContinuity.G3|});
-
-                internal static Curve End(Curve start, Curve end)
-                    => Curve.CreateBlendCurve(start, 1, false, BlendContinuity.Curvature, end, 0, true, {|#1:BlendContinuity.G4|});
-            }
-            """,
-            Diagnostic().WithLocation(0).WithArguments("Curve.CreateBlendCurve", "BlendContinuity.G3", "continuity0", "blends with G0, G1, or G2 alone"),
-            Diagnostic().WithLocation(1).WithArguments("Curve.CreateBlendCurve", "BlendContinuity.G4", "continuity1", "blends with G0, G1, or G2 alone"));
-
-    [Fact]
-    public Task NeitherDocumentNorArchiveBakesCanBeFoundAgainWithAnEmptyKey()
-        => VerifyAsync("""
-            using System;
-            using Grasshopper2.Bake;
-            using Rhino;
-            using Rhino.FileIO;
-
-            internal static class Baking {
-                internal static BakeContext Live(RhinoDoc doc) => new("Frame", {|TNET0207:Guid.Empty|}, doc);
-                internal static BakeContext Archive(File3dm file) => new("Frame", {|TNET0207:new Guid()|}, file);
-                internal static BakeContext Named(Guid key, File3dm file) => new("Frame", key, file);
             }
             """);
 
@@ -138,16 +78,57 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
             """);
 
     [Fact]
-    public Task BaseRenderParameterWritesUseTheVariantTypes()
+    public Task AResidualToleranceCanBeZeroButCannotBeNegative()
         => VerifyAsync("""
-            using Rhino.Render;
+            using Rhino.Geometry;
 
-            internal abstract class Material : RenderMaterial {
-                internal bool Invalid(decimal amount) => base.SetParameter("amount", {|TNET0207:amount|});
-                internal bool Numeric(double amount) => base.SetParameter("amount", amount);
-                internal bool Pooled(byte[] bytes) => base.SetParameter("bytes", bytes);
+            internal static class Systems {
+                private const double Gap = 1.0 / 1024;
 
-                internal bool Arbitrary(RenderContent content, decimal amount) => content.SetParameter("amount", amount);
+                internal static double[]? Solve(Matrix matrix, double[] rhs)
+                    => matrix.BackSolve(b: rhs, zeroTolerance: {|TNET0207:-Gap|});
+
+                internal static Point3d[]? Solve(Matrix matrix, Point3d[] rhs)
+                    => matrix.BackSolvePoints({|TNET0207:double.NaN|}, rhs);
+
+                internal static double[]? Exact(Matrix matrix, double[] rhs) => matrix.BackSolve(-0.0, rhs);
+
+                internal static Point3d[]? Approximate(Matrix matrix, Point3d[] rhs) => matrix.BackSolvePoints(Gap, rhs);
+            }
+            """);
+
+    // --- [VALUES]
+
+    [Fact]
+    public Task ReportingOneInvalidBlendEndDoesNotImplicateTheOtherEnd()
+        => VerifyAsync("""
+            using Rhino.Geometry;
+
+            internal static class Blends {
+                internal static Curve Start(Curve start, Curve end)
+                    => Curve.CreateBlendCurve(
+                        curve1: end, t1: 0, reverse1: true, continuity1: BlendContinuity.Curvature,
+                        curve0: start, t0: 1, reverse0: false, continuity0: {|#0:BlendContinuity.G3|});
+
+                internal static Curve End(Curve start, Curve end)
+                    => Curve.CreateBlendCurve(start, 1, false, BlendContinuity.Curvature, end, 0, true, {|#1:BlendContinuity.G4|});
+            }
+            """,
+            Diagnostic().WithLocation(0).WithArguments("Curve.CreateBlendCurve", "BlendContinuity.G3", "continuity0", "blends with G0, G1, or G2 alone"),
+            Diagnostic().WithLocation(1).WithArguments("Curve.CreateBlendCurve", "BlendContinuity.G4", "continuity1", "blends with G0, G1, or G2 alone"));
+
+    [Fact]
+    public Task NeitherDocumentNorArchiveBakesCanBeFoundAgainWithAnEmptyKey()
+        => VerifyAsync("""
+            using System;
+            using Grasshopper2.Bake;
+            using Rhino;
+            using Rhino.FileIO;
+
+            internal static class Baking {
+                internal static BakeContext Live(RhinoDoc doc) => new("Frame", {|TNET0207:Guid.Empty|}, doc);
+                internal static BakeContext Archive(File3dm file) => new("Frame", {|TNET0207:new Guid()|}, file);
+                internal static BakeContext Named(Guid key, File3dm file) => new("Frame", key, file);
             }
             """);
 
@@ -164,6 +145,68 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
                     methods.CopySelection(ClipboardKind.Local);
                     methods.PasteFromClipboard(ClipboardKind.Global, behaviour);
                 }
+            }
+            """);
+
+    [Fact]
+    public Task TheOverloadWithExplicitObserversAlwaysSelectsSerialReduction()
+        => VerifyAsync("""
+            using System;
+            using System.Threading;
+            using Rhino.Geometry;
+
+            internal static class Reductions {
+                internal static bool RequestedWorker(Mesh mesh, CancellationToken token, IProgress<double> progress)
+                    => mesh.Reduce(500, true, 10, false, token, progress, out _, threaded: {|TNET0207:true|});
+
+                internal static bool RequestedSerial(Mesh mesh, CancellationToken token, IProgress<double> progress)
+                    => mesh.Reduce(500, true, 10, false, token, progress, out _, threaded: false);
+            }
+            """);
+
+    // --- [ORIGINS]
+
+    [Fact]
+    public Task ApplicationCurvatureStylesDoNotUseTheGeometryValues()
+        => VerifyAsync("""
+            using Rhino.ApplicationSettings;
+            using Rhino.Geometry;
+
+            internal static class Curvatures {
+                internal static void Compute(Mesh mesh, CurvatureAnalysisSettings.CurvatureStyle application) {
+                    mesh.ComputeCurvatureApproximation({|TNET0207:(int)application|}, out _);
+                    mesh.ComputeCurvatureApproximation((int)CurvatureStyle.GaussianCurvature, out _);
+                }
+            }
+            """);
+
+    [Fact]
+    public Task ADetailObjectIdCannotAddressItsViewport()
+        => VerifyAsync("""
+            using System;
+            using Rhino.DocObjects;
+
+            internal static class Layers {
+                internal static void Visibility(Layer layer, DetailViewObject detail) {
+                    layer.SetPerViewportVisible(visible: true, viewportId: {|TNET0207:detail.Id|});
+                    _ = layer.PerViewportIsVisible({|TNET0207:detail.Id|});
+                    layer.SetPerViewportVisible(detail.Viewport.Id, true);
+                    _ = layer.PerViewportIsVisible(Guid.Empty);
+                }
+            }
+            """);
+
+    [Fact]
+    public Task BaseRenderParameterWritesUseTheVariantTypes()
+        => VerifyAsync("""
+            using Rhino.Render;
+
+            internal abstract class Material : RenderMaterial {
+                internal bool Invalid(decimal amount) => base.SetParameter("amount", {|TNET0207:amount|});
+                internal bool Numeric(double amount) => base.SetParameter("amount", amount);
+                internal bool Pooled(byte[] bytes) => base.SetParameter("bytes", bytes);
+
+                internal bool Arbitrary(RenderContent content, decimal amount) => content.SetParameter("amount", amount);
             }
             """);
 
@@ -193,25 +236,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
             }
             """);
 
-    [Fact]
-    public Task AResidualToleranceCanBeZeroButCannotBeNegative()
-        => VerifyAsync("""
-            using Rhino.Geometry;
-
-            internal static class Systems {
-                private const double Gap = 1.0 / 1024;
-
-                internal static double[]? Solve(Matrix matrix, double[] rhs)
-                    => matrix.BackSolve(b: rhs, zeroTolerance: {|TNET0207:-Gap|});
-
-                internal static Point3d[]? Solve(Matrix matrix, Point3d[] rhs)
-                    => matrix.BackSolvePoints({|TNET0207:double.NaN|}, rhs);
-
-                internal static double[]? Exact(Matrix matrix, double[] rhs) => matrix.BackSolve(-0.0, rhs);
-
-                internal static Point3d[]? Approximate(Matrix matrix, Point3d[] rhs) => matrix.BackSolvePoints(Gap, rhs);
-            }
-            """);
+    // --- [NULLS]
 
     [Fact]
     public Task ASequenceWithAMissingMeshCannotReplaceSingleAppends()
@@ -266,22 +291,6 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
                 internal static bool Apply(ObjectAttributes? target, DisplayModeDescription mode)
                     => target?.SetDisplayModeOverride(mode) ?? false;
-            }
-            """);
-
-    [Fact]
-    public Task TheOverloadWithExplicitObserversAlwaysSelectsSerialReduction()
-        => VerifyAsync("""
-            using System;
-            using System.Threading;
-            using Rhino.Geometry;
-
-            internal static class Reductions {
-                internal static bool RequestedWorker(Mesh mesh, CancellationToken token, IProgress<double> progress)
-                    => mesh.Reduce(500, true, 10, false, token, progress, out _, threaded: {|TNET0207:true|});
-
-                internal static bool RequestedSerial(Mesh mesh, CancellationToken token, IProgress<double> progress)
-                    => mesh.Reduce(500, true, 10, false, token, progress, out _, threaded: false);
             }
             """);
 

@@ -28,7 +28,7 @@ namespace Darkroom.Queue;
 
 internal static class QueueSession {
 
-    // --- [NIGHT]
+    // --- [RUN]
 
     public static Items<Workspace, QueuedRender> RunEntries { get; } = ViewRows.Entries with {
         Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named(nameof(RunEntries)), Wording.Write(LocalText.Culture, "Queue.Title"),
@@ -42,56 +42,6 @@ internal static class QueueSession {
         Ordered = false,
         Renamed = None,
     };
-
-    internal static View.Flex Bar(Workspace workspace, RunTimeline.Row row, Sizing width, Fraction share, Option<Guid> chosen) {
-        QueuedRender entry = row.Entry;
-        bool selected = chosen == Some(entry.Id);
-        bool failed = (workspace.Run.InProgress || workspace.ShowsResults) && workspace.Run.Skipped(entry.Id).IsSome;
-        ColorValue color = failed ? new ColorValue.Hue(HueRole.Failed) : PanelInterface.Inked(selected ? Fraction.MaxValue : Fraction.Create(0.55f));
-        string name = Overlays.CameraName(workspace, Some(entry));
-        string time = row.Duration.Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
-        return new(PhysicalAxis.Horizontal, new View.Layers {
-            Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Paint>(color) })]) },
-            Width = new Sizing.Share(share), Height = Sizing.Fill,
-        }) {
-            Key = Item.KeyOf(entry.Id), Align = UnitPoint.Leading,
-            Width = width, Height = Sizing.Fill,
-            Behavior = Behavior.None with {
-                Interaction = new Interaction.Press(_ => workspace.Run.InProgress ? ViewRows.Select(workspace, entry) : ViewRows.Stand(workspace, entry)),
-                Help = PanelLayout.Note($"{name} · {time}"),
-            },
-            Accessibility = new() { Role = AccessibilityRole.Button, Label = name, Help = time },
-            Style = new(StyleRole.Well) {
-                Rules = new([(StyleRole.Well, new ViewStyle {
-                Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.12f))),
-                Strokes = selected ? Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) : Seq<Stroke>(),
-            })]),
-            },
-        };
-    }
-
-    internal static View Timeline(Workspace workspace, Snapshot<Workspace> state,
-        RunTimeline timeline, Option<Guid> chosen, Option<string> estimate) {
-        HashMap<Guid, float> weights = timeline.Weights;
-        Option<Guid> focus = state.Hovered.Bind(ViewRows.EntryId).Filter(weights.ContainsKey) || chosen;
-        Seq<View> bars = timeline.Rows.Map<View>(row => Bar(workspace, row, new Sizing.Grow(Factor.Clamped(weights[row.Entry.Id])),
-            Fraction.Clamped(row.Share), focus));
-        string caption = Wording.Write(LocalText.Culture, workspace.Run.InProgress ? "Run.Queue" : "Views.RenderTime");
-        Option<string> measure = timeline.Duration.IsSome || timeline.Rows.IsEmpty ? None
-            : Some(Wording.Write(LocalText.Culture, "Files.FrameCount", ("count", timeline.Rows.Sum(static row => (long)row.Work))));
-        Option<string> status = estimate || Conversions.Present(timeline.Finish.IsNone && !timeline.Rows.IsEmpty, Wording.Write(LocalText.Culture, "Queue.NoEstimate"));
-        return new View.Flex(PhysicalAxis.Vertical, [
-            new View.Flex(PhysicalAxis.Horizontal, [
-                new View.Text(caption) { Role = TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
-                .. status.Map<View>(PanelLayout.Note).ToSeq(),
-            ]) { Align = UnitPoint.Leading },
-            new View.Flex(PhysicalAxis.Horizontal, bars) {
-                Gap = new StyleLength(2f), Width = Sizing.Fill, Height = new Sizing.Fixed(new StyleLength { Controls = 0.25f }),
-            },
-            .. measure.Map<View>(PanelLayout.Note).ToSeq(),
-            .. timeline.Opens.Map(_ => ViewTimeline.Clock(timeline, DarkroomPlugIn.Zone, state.Format.Culture)).ToSeq(),
-        ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
-    }
 
     internal static View SessionPage(Workspace workspace, (PhysicalAxis Axis, float Height) layout, Form<Workspace> form) {
         RunReading run = workspace.Run;
@@ -213,13 +163,63 @@ internal static class QueueSession {
         }.Styled(picture: RunPicture(workspace, entry, grade));
     }
 
+    internal static View Timeline(Workspace workspace, Snapshot<Workspace> state,
+        RunTimeline timeline, Option<Guid> chosen, Option<string> estimate) {
+        HashMap<Guid, float> weights = timeline.Weights;
+        Option<Guid> focus = state.Hovered.Bind(ViewRows.EntryId).Filter(weights.ContainsKey) || chosen;
+        Seq<View> bars = timeline.Rows.Map<View>(row => Bar(workspace, row, new Sizing.Grow(Factor.Clamped(weights[row.Entry.Id])),
+            Fraction.Clamped(row.Share), focus));
+        string caption = Wording.Write(LocalText.Culture, workspace.Run.InProgress ? "Run.Queue" : "Views.RenderTime");
+        Option<string> measure = timeline.Duration.IsSome || timeline.Rows.IsEmpty ? None
+            : Some(Wording.Write(LocalText.Culture, "Files.FrameCount", ("count", timeline.Rows.Sum(static row => (long)row.Work))));
+        Option<string> status = estimate || Conversions.Present(timeline.Finish.IsNone && !timeline.Rows.IsEmpty, Wording.Write(LocalText.Culture, "Queue.NoEstimate"));
+        return new View.Flex(PhysicalAxis.Vertical, [
+            new View.Flex(PhysicalAxis.Horizontal, [
+                new View.Text(caption) { Role = TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
+                .. status.Map<View>(PanelLayout.Note).ToSeq(),
+            ]) { Align = UnitPoint.Leading },
+            new View.Flex(PhysicalAxis.Horizontal, bars) {
+                Gap = new StyleLength(2f), Width = Sizing.Fill, Height = new Sizing.Fixed(new StyleLength { Controls = 0.25f }),
+            },
+            .. measure.Map<View>(PanelLayout.Note).ToSeq(),
+            .. timeline.Opens.Map(_ => ViewTimeline.Clock(timeline, DarkroomPlugIn.Zone, state.Format.Culture)).ToSeq(),
+        ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
+    }
+
+    internal static View.Flex Bar(Workspace workspace, RunTimeline.Row row, Sizing width, Fraction share, Option<Guid> chosen) {
+        QueuedRender entry = row.Entry;
+        bool selected = chosen == Some(entry.Id);
+        bool failed = (workspace.Run.InProgress || workspace.ShowsResults) && workspace.Run.Skipped(entry.Id).IsSome;
+        ColorValue color = failed ? new ColorValue.Hue(HueRole.Failed) : PanelInterface.Inked(selected ? Fraction.MaxValue : Fraction.Create(0.55f));
+        string name = Overlays.CameraName(workspace, Some(entry));
+        string time = row.Duration.Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
+        return new(PhysicalAxis.Horizontal, new View.Layers {
+            Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Paint>(color) })]) },
+            Width = new Sizing.Share(share), Height = Sizing.Fill,
+        }) {
+            Key = Item.KeyOf(entry.Id), Align = UnitPoint.Leading,
+            Width = width, Height = Sizing.Fill,
+            Behavior = Behavior.None with {
+                Interaction = new Interaction.Press(_ => workspace.Run.InProgress ? ViewRows.Select(workspace, entry) : ViewRows.Stand(workspace, entry)),
+                Help = PanelLayout.Note($"{name} · {time}"),
+            },
+            Accessibility = new() { Role = AccessibilityRole.Button, Label = name, Help = time },
+            Style = new(StyleRole.Well) {
+                Rules = new([(StyleRole.Well, new ViewStyle {
+                Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.12f))),
+                Strokes = selected ? Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) : Seq<Stroke>(),
+            })]),
+            },
+        };
+    }
+
     internal static IO<Unit> Review(RhinoDoc doc)
         => from panel in FinishingPanel.Interface.Show(doc, expand: true)
            from opened in panel.Arrange(static layout => layout with { Tool = PanelInterface.Views })
            from shown in Workspace.Write(doc, static view => view with { Tool = Some<PictureTool>(new PictureTool.Results()) })
            select unit;
 
-    // --- [WALL]
+    // --- [SHEET]
 
     public static Items<Workspace, QueuedRender> SheetEntries { get; } = ViewRows.Entries
         .Styled(arrangement: new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(320f)), FillOdd = false, Spacing = Some(new StyleLength(20f)) }) with {
@@ -279,8 +279,7 @@ internal static class QueueSession {
                     .IfNone(static () => Wording.Write(LocalText.Culture, "Views.UnavailableLook"))),
         };
 
-    private static Option<int> SelectedMoment(Workspace workspace, QueuedRender entry)
-        => workspace.View.Entry.Filter(id => id == entry.Id).Map(_ => workspace.View.Moment);
+    // --- [PRINTS]
 
     internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Fin<EffectChain> grade) {
         Option<KeptGeneration> print = SelectedMoment(workspace, entry).Bind(at => workspace.Run.Generation(entry.Id, at)) || workspace.Run.AvailablePrints.Find(entry.Id);
@@ -304,4 +303,7 @@ internal static class QueueSession {
                 Preview = None,
             })
             select unit);
+
+    private static Option<int> SelectedMoment(Workspace workspace, QueuedRender entry)
+        => workspace.View.Entry.Filter(id => id == entry.Id).Map(_ => workspace.View.Moment);
 }

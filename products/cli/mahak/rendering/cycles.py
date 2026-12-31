@@ -26,6 +26,7 @@ from rasm.render.resolution.framing import pixel_region
 # --- [VALUES] ---------------------------------------------------------------------------
 
 SCENE_NAMESPACE: Final = "window"
+
 _MAX_SAMPLES: Final = 1024
 _MIN_SAMPLES: Final = 16
 _NOISE_THRESHOLD: Final = 0.6 * NormalDist().inv_cdf(0.5 + 0.5 ** (10.0 / 9.0)) * (float(srgb_eotf(srgb_oetf(GRAY) + 4.0 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)

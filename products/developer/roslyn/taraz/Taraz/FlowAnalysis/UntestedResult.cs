@@ -22,11 +22,8 @@ internal sealed record ResultFamily(
 
 internal sealed class TestSymbols(CompilationStart host) {
     internal INamedTypeSymbol? AllowNull { get; } = host.Type(typeof(AllowNullAttribute));
-
     internal INamedTypeSymbol? NotNull { get; } = host.Type(typeof(NotNullAttribute));
-
     internal INamedTypeSymbol? NotNullWhen { get; } = host.Type(typeof(NotNullWhenAttribute));
-
     internal INamedTypeSymbol? DoesNotReturnIf { get; } = host.Type(typeof(DoesNotReturnIfAttribute));
 
     internal ImmutableArray<ISymbol> Lengths { get; } = host.Members(
@@ -34,9 +31,7 @@ internal sealed class TestSymbols(CompilationStart host) {
         "P:System.Collections.Generic.ICollection`1.Count", "P:System.Collections.Generic.IReadOnlyCollection`1.Count");
 
     internal ImmutableArray<ISymbol> Counts { get; } = host.Members("O:System.Linq.Enumerable.Count", "O:System.Linq.Enumerable.LongCount");
-
     internal ImmutableArray<ISymbol> Existence { get; } = host.Members("O:System.Linq.Enumerable.Any");
-
     internal ImmutableArray<ISymbol> Presence { get; } = host.Members("P:System.Nullable`1.HasValue");
 
     internal ImmutableArray<ISymbol> Equalities { get; } = host.Members(
@@ -46,7 +41,6 @@ internal sealed class TestSymbols(CompilationStart host) {
         "F:System.Guid.Empty", "F:System.IntPtr.Zero", "F:System.UIntPtr.Zero", "F:System.TimeSpan.Zero", "F:System.DateTime.MinValue", "F:System.DateTimeOffset.MinValue");
 
     internal ImmutableArray<ISymbol> NegativeGuards { get; } = host.Members("O:System.ArgumentOutOfRangeException.ThrowIfNegative");
-
     internal ImmutableArray<ISymbol> PositiveGuards { get; } = host.Members("O:System.ArgumentOutOfRangeException.ThrowIfNegativeOrZero");
 
     internal ImmutableArray<IMethodSymbol> Elements { get; } = GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.First), nameof(Enumerable.Last), nameof(Enumerable.Single))
@@ -55,9 +49,7 @@ internal sealed class TestSymbols(CompilationStart host) {
     internal ImmutableArray<IMethodSymbol> PositionalElements { get; } = GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.ElementAt));
 
     internal INamedTypeSymbol? EmptyException { get; } = host.Type(typeof(InvalidOperationException));
-
     internal INamedTypeSymbol? PositionException { get; } = host.Type(typeof(ArgumentOutOfRangeException));
-
     internal INamedTypeSymbol? ArrayIndexException { get; } = host.Type(typeof(IndexOutOfRangeException));
 
     internal ImmutableArray<ISymbol> Positions { get; } = host.Members(
@@ -88,7 +80,6 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
         };
 
     internal bool Refutes(IOperation condition, bool outcome) => Truth(condition) is { } truth && truth != outcome;
-
     internal bool? Truth(IOperation? condition) => Value(condition) is { HasValue: true, Value: bool truth } ? truth : null;
 
     internal bool Stops(IOperation operation)

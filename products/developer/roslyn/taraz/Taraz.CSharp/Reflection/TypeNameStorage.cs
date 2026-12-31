@@ -13,17 +13,13 @@ namespace Taraz.CSharp.Reflection;
 public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.TypeNameText) {
     private closed record TextFlow {
         internal sealed record TypeName(SyntaxReference Site, ImmutableArray<ISymbol> Destinations) : TextFlow;
-
         internal sealed record Parameter(ISymbol Symbol, ImmutableArray<ISymbol> Destinations) : TextFlow;
-
         internal sealed record SerializedType(ISymbol Type) : TextFlow;
     }
 
     private sealed class TypeNames(CompilationStart host, INamedTypeSymbol type, LanguageExtSymbols package) : ScopeAnalyzer<TextFlow, CompilationAnalysisContext> {
         private readonly INamedTypeSymbol _string = host.Compilation.GetSpecialType(SpecialType.System_String);
-
         private readonly INamedTypeSymbol? _dataContract = host.Type("T:System.Runtime.Serialization.DataContractAttribute");
-
         private readonly INamedTypeSymbol? _jsonSerializable = host.Type("T:System.Text.Json.Serialization.JsonSerializableAttribute");
 
         private readonly ImmutableArray<IMethodSymbol> _transforms = GetMethods(

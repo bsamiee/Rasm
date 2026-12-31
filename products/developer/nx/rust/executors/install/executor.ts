@@ -5,7 +5,7 @@ import { executor } from '@rasm/nx/executor';
 import { Array, Effect, Schema } from 'effect';
 import { CargoConfig } from '#/cargo-config';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const installExecutor = executor(
     Schema.Struct({ cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }), programs: Schema.Array(Schema.NonEmptyString).annotate({ description: 'Names of the binary targets of the crate' }) }).annotate({

@@ -28,19 +28,13 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
     private readonly ConcurrentDictionary<IParameterSymbol, Layout> _layouts = new(DeclarationComparer.s_shared);
 
     private readonly INamedTypeSymbol? _access = host.Type("T:Grasshopper2.Parameters.Access");
-
     private readonly INamedTypeSymbol? _typedParameter = host.Type("T:Grasshopper2.Parameters.Parameter`1");
-
     private readonly ImmutableArray<IFieldSymbol> _treeAccess = [.. host.Members("F:Grasshopper2.Parameters.Access.Tree").OfType<IFieldSymbol>()];
-
     private readonly ImmutableArray<IFieldSymbol> _itemAccess = [.. host.Members("F:Grasshopper2.Parameters.Access.Item").OfType<IFieldSymbol>()];
 
     private readonly ImmutableArray<ISymbol> _topological = host.Members("O:Grasshopper2.Components.InputAdder.AddTopological");
-
     private readonly ImmutableArray<ISymbol> _random = host.Members("M:Grasshopper2.Components.InputAdder.AddRandom(System.String)");
-
     private readonly ImmutableArray<ISymbol> _fluentSetters = host.Members("O:Grasshopper2.Parameters.Parameter`1.Set");
-
     private readonly ImmutableArray<ISymbol> _accessOverrides = host.Members("O:Grasshopper2.Parameters.AbstractParameter.OverrideAccess");
 
     internal Slot? At(IMethodSymbol process, ImmutableArray<IMethodSymbol> declarations, int index, CancellationToken token)

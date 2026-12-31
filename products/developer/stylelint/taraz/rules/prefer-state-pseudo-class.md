@@ -1,6 +1,6 @@
 # [PREFER_STATE_PSEUDO_CLASS]
 
-`taraz/prefer-state-pseudo-class` reports attribute selectors with equivalent HTML pseudo-classes. `stylelint --fix` replaces the attribute selector. See [HTML pseudo-classes](https://html.spec.whatwg.org/multipage/semantics-other.html#pseudo-classes).
+`taraz/prefer-state-pseudo-class` reports attribute selectors with equivalent HTML pseudo-classes. `stylelint --fix` replaces the attribute selector. Reference: [HTML pseudo-classes](https://html.spec.whatwg.org/multipage/semantics-other.html#pseudo-classes).
 
 ## [01]-[REPORTS]
 
@@ -11,12 +11,12 @@ Presence selectors report when type selectors in the compound, its `:is()` lists
 |  [01]   | `[open]`     | `:open`     | `details`, `dialog`  |
 |  [02]   | `[required]` | `:required` | `select`, `textarea` |
 
-Attributes that match other states stay unreported:
-- `[open]` on a `select`, and `[required]` on an `input` whose type ignores it
-- `[checked]`, as checkedness changes independently of the attribute
-- `[disabled]`, as a control can inherit `:disabled` without the attribute
-- Elements of a foreign or unstated namespace (`svg|details`, `*|details`, a default `@namespace` other than HTML)
-- Rules inside `@supports selector()`, as they can serve browsers without the pseudo-class
+Other selectors stay unreported:
+- `[open]` on `select` and `[required]` on `input` — semantics differ for `select` and some input types
+- `[checked]` — checkedness changes independently of the attribute
+- `[disabled]` — controls can inherit `:disabled` without the attribute
+- Foreign or unstated namespaces (`svg|details`, `*|details`, non-HTML default `@namespace`) — non-HTML elements lack HTML state semantics
+- Rules inside `@supports selector()` — fallback rules for browsers without the pseudo-class
 
 ## [02]-[EXAMPLES]
 

@@ -59,6 +59,26 @@ public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
             Diagnostic("TNET0103").WithLocation(1).WithArguments("global::System", "System"));
 
     [Fact]
+    public Task OnlyTheImportInScopeAtTheQualifiedReadCanMakeANameAmbiguous()
+        => new CSharpCodeFixTest<ShadowedNameRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Imports.cs", """
+            using System;
+            using static System.Math;
+
+            internal static partial class Bounds {
+                internal static double Top(int PI) => {|TNET0103:Math.PI|} + PI;
+            }
+            """),
+                ("/Plain.cs", """
+            internal static partial class Bounds {
+                internal static double Bottom(int PI) => System.Math.PI - PI;
+            }
+            """),
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
+
+    [Fact]
     public Task KeepsReferencedTypesThatClashAndMembersNoImportReaches()
         => VerifyAnalyzerAsync(
             """
@@ -87,32 +107,14 @@ public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
                 }
                 """,
         };
+
         test.TestState.AdditionalProjects["Dependency"].DocumentationMode = DocumentationMode.Parse;
         test.TestState.AdditionalProjects["Dependency"].Sources.Add("""
             namespace Vendor;
             public sealed class System;
             """);
         test.TestState.AdditionalProjectReferences.Add("Dependency");
+
         return test.RunAsync(TestContext.Current.CancellationToken);
     }
-
-    [Fact]
-    public Task OnlyTheImportInScopeAtTheQualifiedReadCanMakeANameAmbiguous()
-        => new CSharpCodeFixTest<ShadowedNameRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Imports.cs", """
-            using System;
-            using static System.Math;
-
-            internal static partial class Bounds {
-                internal static double Top(int PI) => {|TNET0103:Math.PI|} + PI;
-            }
-            """),
-                ("/Plain.cs", """
-            internal static partial class Bounds {
-                internal static double Bottom(int PI) => System.Math.PI - PI;
-            }
-            """),
-            }, },
-        }.RunAsync(TestContext.Current.CancellationToken);
 }

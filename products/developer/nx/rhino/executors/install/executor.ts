@@ -9,7 +9,7 @@ import { runProcess } from '@rasm/process/run';
 import { Config, Console, Effect, FileSystem, flow, Option, Schema, String } from 'effect';
 import { findPlugInFolder } from '#/find-plug-in-folder';
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const installExecutor = executor(Schema.Struct({}).annotate({ description: 'Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager' }), function* ({ __unparsed__ }, { files, project, root }) {
     const fs = yield* FileSystem.FileSystem;

@@ -5,6 +5,7 @@ import { Option, Result, Schema, SchemaIssue } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const drawing = { id: '6f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f', kind: 'image', name: 'section.png', mime: 'image/png', size: 2048, width: 1600, height: 1000, renditions: [{ width: 320, size: 256, mime: 'image/jpeg' }] } as const;
+
 const set = {
     id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
     kind: 'pdf',
@@ -16,18 +17,21 @@ const set = {
         { width: 800, height: 600 },
     ],
 } as const;
+
 const film = { id: 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e', kind: 'video', name: 'walk.mp4', mime: 'video/mp4', size: 8192, width: 1920, height: 1080 } as const;
 const assets = { [drawing.id]: drawing, [set.id]: set, [film.id]: film };
 
 const TrimmedText = Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\S(?:.*\S)?$/v)));
 const Percent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 const texts = { caption: TrimmedText, alt: TrimmedText, description: TrimmedText };
+
 const StoredPlacement = Schema.Union([
     Schema.Struct({ ...texts, kind: Schema.Literal('image'), assetId: Schema.Literal(drawing.id), role: Schema.Literal('drawing') }),
     Schema.Struct({ ...texts, kind: Schema.Literal('image'), assetId: Schema.Literal(drawing.id), role: Schema.Literal('photograph'), framing: Schema.Union([Schema.Struct({ mode: Schema.Literal('contain') }), Schema.Struct({ mode: Schema.Literal('cover'), x: Percent, y: Percent })]) }),
     Schema.Struct({ ...texts, kind: Schema.Literal('pdf'), assetId: Schema.Literal(set.id), page: Schema.Literals([1, 2]) }),
     Schema.Struct({ ...texts, kind: Schema.Literal('video'), assetId: Schema.Literal(film.id), poster: Schema.optionalKey(Schema.Struct({ assetId: Schema.Literal(drawing.id) })) }),
 ]);
+
 const uuid = (index: number) => `7f1c2a4e-3b5d-4c6e-8f90-${index.toString(16).padStart(12, '0')}`;
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
 

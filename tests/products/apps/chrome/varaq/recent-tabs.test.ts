@@ -4,10 +4,6 @@ import { Array, Number, Option, Schema, Struct } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { Activated, Focused, Removed, Replaced } = RecentTabs.Change.cases;
-
-const tabsOf = (ids: readonly number[]) => ids.map((id) => ({ id, lastAccessed: 0 }));
-
 const looksOf = (changes: readonly (typeof RecentTabs.Change.Type)[]) =>
     changes.reduce<{ readonly active: ReadonlyMap<number, number>; readonly focused: number | undefined; readonly looks: readonly number[] }>(
         ({ active, focused, looks }, change) =>
@@ -22,8 +18,12 @@ const looksOf = (changes: readonly (typeof RecentTabs.Change.Type)[]) =>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const { Activated, Focused, Removed, Replaced } = RecentTabs.Change.cases;
+
 const Id = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 }));
 const Window = Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 12 }));
+
+const tabsOf = (ids: readonly number[]) => ids.map((id) => ({ id, lastAccessed: 0 }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

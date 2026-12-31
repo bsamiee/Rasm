@@ -21,9 +21,11 @@ const reference = <K extends (typeof Asset.Type)['kind']>(kind: K) =>
             encode: SchemaGetter.transform(({ id }) => id),
         }),
     );
+
 const text = Struct.Record(['caption', 'alt', 'description'], optionalText());
 const placementSchema = <K extends (typeof Asset.Type)['kind'], F extends Schema.Struct.Fields>(kind: K, fields: F) => Schema.Struct({ ...text, kind: Schema.Literal(kind), asset: reference(kind), ...fields }).pipe(Schema.encodeKeys({ asset: 'assetId' }));
 const percentage = Schema.Finite.check(Schema.isBetween(focalPointRange));
+
 const placements = Schema.revealCodec(
     Schema.Union([
         placementSchema('image', { role: Schema.Literal('drawing') }),
@@ -42,8 +44,6 @@ const placements = Schema.revealCodec(
         placementSchema('video', { poster: Schema.optionalKey(Schema.Struct({ assetId: reference('image') }).pipe(Schema.decodeTo(Schema.toType(Asset.cases.image), SchemaTransformation.transform({ decode: ({ assetId }) => assetId, encode: (assetId) => ({ assetId }) })))) }),
     ]),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const crop = (placement: typeof placements.Type) => (placement.kind === 'image' && placement.role === 'photograph' && placement.framing.mode === 'cover' ? placement.framing : undefined);
 const title = (placement: typeof placements.Type) => Labels.joinDetails([placement.caption ?? placement.asset.name, placement.kind === 'pdf' ? Asset.sheetLabel(placement.page, placement.asset) : undefined]);

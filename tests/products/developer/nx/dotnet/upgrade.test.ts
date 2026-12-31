@@ -18,6 +18,7 @@ const PINS: Record.ReadonlyRecord<string, { readonly requirement: string; readon
     Shared: { requirement: 'holds a package to the range another pinned package depends on', currentVersion: '1.0.0', listed: ['1.0.0', '1.1.0', '2.0.0'], expectedVersion: '1.1.0' },
     Dependent: { requirement: 'leaves a package at its newest release', currentVersion: '1.0.0', listed: ['1.0.0'], expectedVersion: '1.0.0' },
 };
+
 const DEPENDENCIES: Record.ReadonlyRecord<string, string> = { Dependent: '<group targetFramework="net10.0"><dependency id="Shared" version="[1.0.0, 2.0.0)" /></group>' };
 const LISTED = { ...Record.map(PINS, Struct.get('listed')), Host: ['1.0.0', '1.2.0', '2.0.0'], 'fixture.workload.Manifest-11.0.100': ['1.0.0', '1.4.0'] };
 
@@ -26,6 +27,7 @@ const catalog = (version: 'currentVersion' | 'expectedVersion', line: string) =>
     const column = Number.ReducerMax.combineAll(rows.map(String.length)) + 1;
     return `\uFEFF<Project>\r\n  <PropertyGroup>\r\n    <HostLine>${line}</HostLine>\r\n    <HostMinimum>$(HostLine.TrimStart(\`[\`).Split(\`,\`)[0])</HostMinimum>\r\n  </PropertyGroup>\r\n  <ItemGroup>\r\n${rows.map((row, index) => `    ${row.padEnd(column)}<!-- Row ${index} -->\r\n`).join('')}    <PackageVersion Include="Host" Version="$(HostMinimum)" />\r\n  </ItemGroup>\r\n</Project>\r\n`;
 };
+
 const initialCatalog = catalog('currentVersion', '[1.0.0, 2.0)');
 
 const it = test.extend('upgrade', { scope: 'file' }, async ({ fileWorkspace, msbuildAnalyzer }) => {

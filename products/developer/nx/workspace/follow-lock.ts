@@ -15,9 +15,11 @@ const Lock = Schema.fromJsonString(
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const lock = Schema.decodeSync(Lock)(readFileSync('flake.lock', 'utf-8'));
+const inputs = lock.nodes[lock.root]?.inputs ?? {};
+
 const resolveNode = (target: string | readonly string[] | undefined): Option.Option<string> =>
     typeof target === 'string' ? Option.some(target) : Option.flatMap(Option.fromUndefinedOr(target), (segments) => Array.reduce(segments, Option.some(lock.root), (current, segment) => Option.flatMap(current, (node) => resolveNode(lock.nodes[node]?.inputs?.[segment]))));
-const inputs = lock.nodes[lock.root]?.inputs ?? {};
+
 const rules = Record.values(inputs).flatMap((target) => {
     const locked = Option.getOrUndefined(Option.flatMapNullishOr(resolveNode(target), (node) => lock.nodes[node]?.locked));
     return locked?.type === 'github' && locked.owner !== undefined && locked.repo !== undefined && locked.rev !== undefined

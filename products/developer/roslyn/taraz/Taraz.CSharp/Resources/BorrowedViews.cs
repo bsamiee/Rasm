@@ -26,7 +26,6 @@ internal sealed class Views(CompilationStart host) {
     ]);
 
     internal ImmutableArray<ISymbol> Types { get; } = host.Members([.. s_types.Append(s_sequence).Select(static view => $"T:{view}")]);
-
     internal ImmutableArray<ISymbol> Writable { get; } = host.Members($"T:{typeof(Span<>).FullName}", $"T:{typeof(Memory<>).FullName}");
 
     internal ImmutableArray<ISymbol> Copies { get; } = host.Members([
@@ -54,14 +53,12 @@ internal sealed class Views(CompilationStart host) {
 public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descriptors.BorrowedMemoryEscape) {
     private sealed class Lifetimes(CompilationStart host) {
         private readonly Disposal _runtime = host.Table(static start => new Disposal(start));
-
         private readonly Views _views = host.Table(static start => new Views(start));
 
         private readonly ImmutableArray<ISymbol> _ownerViews = host.Members(
             $"T:{typeof(Memory<>).FullName}", $"T:{typeof(Span<>).FullName}", $"T:{typeof(ReadOnlySpan<>).FullName}");
 
         private readonly ImmutableArray<ISymbol> _owners = host.Members($"T:{typeof(IMemoryOwner<>).FullName}", $"T:{typeof(IBufferWriter<>).FullName}");
-
         private readonly ImmutableArray<ISymbol> _ownerMembers = host.Members($"P:{typeof(IMemoryOwner<>).FullName}.{nameof(IMemoryOwner<>.Memory)}");
 
         private readonly ImmutableArray<ISymbol> _deferredCalls = [

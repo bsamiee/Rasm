@@ -22,4 +22,5 @@ counter.rcu(|count| Arc::new(**count + 1));
 changed.notify_waiters();
 ```
 
-When an update may be a no-op, use the previous value returned by `rcu` to determine whether the successful attempt changed it.
+- When an update can be a no-op, use the previous value returned by `rcu` to check whether the successful attempt changed it
+- Diagnostics state the rewrite in their help, with no automatic fix

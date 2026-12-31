@@ -8,9 +8,7 @@ import { SwitcherPage } from '#/switcher-page';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const flatten = <N extends { readonly children?: readonly N[]; readonly shadowRoots?: readonly N[]; readonly pseudoElements?: readonly N[] }>(node: N): readonly N[] => [node, ...[node.children, node.shadowRoots, node.pseudoElements].flatMap((nested = []) => nested.flatMap(flatten))];
-
 const piercedNodes = (session: CDPSession) => session.send('DOM.getDocument', { depth: -1, pierce: true }).then(({ root }) => flatten(root));
-
 const isPopover = ({ attributes = [] }: { readonly attributes?: readonly string[] }) => attributes.some((name, index) => index % 2 === 0 && name === 'popover');
 
 const readSize = (surface: Element) => {

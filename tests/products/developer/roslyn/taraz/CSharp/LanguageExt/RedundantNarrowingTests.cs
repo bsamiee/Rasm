@@ -26,6 +26,7 @@ public sealed class RedundantNarrowingTests : CSharpRuleTest<RedundantNarrowingR
             }
         }
         """;
+
         return VerifyCodeFixAsync(
             $$"""
             using LanguageExt;

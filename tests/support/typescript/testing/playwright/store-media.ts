@@ -9,6 +9,7 @@ import { waitForPaint } from '#/playwright/wait-for-paint';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MESSAGE_KEY = /^__MSG_(?<key>\w+)__$/v;
+
 const TILES = [
     { name: 'small-promo-tile', width: 440, height: 280, axis: 'column', markScale: 3 / 7 },
     { name: 'marquee-promo-tile', width: 1400, height: 560, axis: 'row', markScale: 1 / 2 },

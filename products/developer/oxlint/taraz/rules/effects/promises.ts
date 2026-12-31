@@ -8,6 +8,7 @@ import { defineRules } from '#/define-rules';
 
 const SETTLERS = new Set(['catch', 'finally', 'then']);
 const PUBLISHES = { Queue: ['end', 'endUnsafe', 'fail', 'failCause', 'failCauseUnsafe', 'offer', 'offerAll', 'offerAllUnsafe', 'offerUnsafe'] } satisfies Selector;
+
 const OPTIONS: Partial<Record<string, Partial<Record<string, number>>>> = { events: { once: 2 }, 'fs/promises': { readFile: 1, writeFile: 2 }, 'stream/promises': { finished: 1 }, 'timers/promises': { setImmediate: 1, setTimeout: 2, wait: 1 } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -29,14 +30,6 @@ const requestSignal = (program: Program, input: Node): ReturnType<typeof signalO
         return isUrl ? null : inheritedSignal;
     })(input);
 
-const resolveElement = (program: Program, node: Node): ESTree.Node | undefined => {
-    const origin = program.origin(node);
-    const elements = origin?.type === 'MemberExpression' && origin.computed ? Node.as(origin.object, 'ArrayExpression')?.elements : undefined;
-    const index = origin?.type === 'MemberExpression' ? program.value(origin.property)?.value : undefined;
-    const element = elements !== undefined && typeof index === 'number' && !elements.some((item) => item?.type === 'SpreadElement') ? elements[index] : undefined;
-    return origin?.type === 'SequenceExpression' ? resolveElement(program, origin.expressions.at(-1)) : (element ?? origin);
-};
-
 const cancellableCall = (program: Program, node: ESTree.CallExpression) => {
     const callee = program.origin(node.callee);
     const { source = '', name = '' } = program.builtin(callee) ?? {};
@@ -45,6 +38,14 @@ const cancellableCall = (program: Program, node: ESTree.CallExpression) => {
     const options = index === undefined ? undefined : node.arguments[index];
     const own = index === undefined ? undefined : signalOf(program, options);
     return index === undefined || node.arguments.some((argument) => argument.type === 'SpreadElement') ? undefined : { name: isFetch ? 'fetch' : name, options, isLast: node.arguments.length === index, signal: isFetch && own === null ? requestSignal(program, node.arguments[0]) : own };
+};
+
+const resolveElement = (program: Program, node: Node): ESTree.Node | undefined => {
+    const origin = program.origin(node);
+    const elements = origin?.type === 'MemberExpression' && origin.computed ? Node.as(origin.object, 'ArrayExpression')?.elements : undefined;
+    const index = origin?.type === 'MemberExpression' ? program.value(origin.property)?.value : undefined;
+    const element = elements !== undefined && typeof index === 'number' && !elements.some((item) => item?.type === 'SpreadElement') ? elements[index] : undefined;
+    return origin?.type === 'SequenceExpression' ? resolveElement(program, origin.expressions.at(-1)) : (element ?? origin);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

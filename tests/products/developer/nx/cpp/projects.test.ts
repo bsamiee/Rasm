@@ -10,9 +10,11 @@ import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const BINARY = { generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' };
 const FLAGS: Record.ReadonlyRecord<string, string> = { darwin: 'APPLE', linux: 'LINUX', win32: 'WIN32' };
 const NAMES: Record.ReadonlyRecord<string, string> = { darwin: 'Darwin', linux: 'Linux', win32: 'Windows' };
-const BINARY = { generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' };
+const ROOTS = { kit: '.', core: 'libs/core', tool: 'libs/tool', examples: 'examples' };
+
 const TREE = {
     'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nforeach(member IN ITEMS core tool)\n    add_subdirectory(libs/${member})\nendforeach()\noption(EXAMPLES "" OFF)\nif(EXAMPLES)\n    add_subdirectory(examples)\nendif()\n',
     'libs/core/CMakeLists.txt': 'set(named core)\nproject(${named} LANGUAGES CXX)\nadd_library(${PROJECT_NAME} STATIC core.cpp)\n',
@@ -22,7 +24,6 @@ const TREE = {
     'examples/CMakeLists.txt': 'project(examples LANGUAGES CXX)\nadd_executable(example main.cpp)\n',
     'examples/main.cpp': 'int main() { return 0; }\n',
 };
-const ROOTS = { kit: '.', core: 'libs/core', tool: 'libs/tool', examples: 'examples' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -84,6 +85,7 @@ describe('projects', () => {
 });
 
 describe('platforms', () => {
+    const elsewhere = platform === 'win32' ? 'linux' : 'win32';
     const limited = { type: 'inList', string: '${hostSystemName}', list: [NAMES[platform]] };
 
     test.for([
@@ -102,8 +104,6 @@ describe('platforms', () => {
 
         expect(nodes['core']?.data.metadata?.['platforms']).toStrictEqual(platforms);
     });
-
-    const elsewhere = platform === 'win32' ? 'linux' : 'win32';
 
     test.for([
         { condition: `${FLAGS[platform]}`, platforms: [platform], isForeign: false },
@@ -227,12 +227,13 @@ describe('vcpkg overlay ports', () => {
 describe('build folders', () => {
     test('take each value of a variable, and go with a preset no presets file states any more', async ({ workspace, graphed }) => {
         const variant = { name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/$env{VARIANT}' };
+        const presets = [variant, { name: 'dropped', ...BINARY }];
+
         const configureVariant = async (value: string, configuration: string, configurePresets: readonly object[]) => {
             vi.stubEnv('VARIANT', value);
             await workspace.execute(cmakeExecutor, { graph: await graphed(TREE, { overrides: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } }), project: 'kit', target: 'configure', configuration });
             return readdirSync(join(workspace.root, 'build')).toSorted();
         };
-        const presets = [variant, { name: 'dropped', ...BINARY }];
 
         const initial = await configureVariant('one', 'dropped', presets);
         const first = await configureVariant('one', 'variant', presets);

@@ -18,10 +18,10 @@ import { test } from '#/msbuild-analyzer';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ACCESSIBILITY = 'root = true\n\n[*.cs]\ndotnet_style_require_accessibility_modifiers = always\ndotnet_diagnostic.IDE0040.severity = warning\n';
-const DEPENDENCY = 'namespace Nested;\n\nstatic class Dependency;\n';
-const FRAMEWORKS = ['net10.0', 'net11.0'] as const;
 const BENCHMARK = '<PackageReference Include="BenchmarkDotNet" />';
 const CORE_REFERENCE = '<ProjectReference Include="../../libs/Core/Core.csproj" />';
+const DEPENDENCY = 'namespace Nested;\n\nstatic class Dependency;\n';
+const FRAMEWORKS = ['net10.0', 'net11.0'] as const;
 
 const project = (properties: string, items: string) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>${properties}</PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
 

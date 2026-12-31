@@ -4,11 +4,15 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect, vi } from 'vitest';
 import { test } from '#/playwright-workspace';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CI = { CI: 'true' };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const hashed = (workspace: Workspace, graph: ProjectGraph, variables: NodeJS.ProcessEnv = CI) => workspace.hashed({ graph, project: 'e2e', target: 'test' }, variables);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const suite = (workspace: Workspace) =>
     workspace

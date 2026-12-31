@@ -11,18 +11,15 @@ import { BlenderManifest } from '#/manifest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const GPU_BACKENDS: Partial<Record.ReadonlyRecord<NodeJS.Platform, 'metal' | 'vulkan'>> = { darwin: 'metal', linux: 'vulkan' };
 const BENCHMARK_FLAGS = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const decodeSkipped = Schema.decodeUnknownEffect(Schema.Struct({ skipped: Schema.FiniteFromString }));
+const GPU_BACKENDS: Partial<Record.ReadonlyRecord<NodeJS.Platform, 'metal' | 'vulkan'>> = { darwin: 'metal', linux: 'vulkan' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeSkipped = Schema.decodeUnknownEffect(Schema.Struct({ skipped: Schema.FiniteFromString }));
 const flag = (name: string, value: string | number | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [name, `${entry}`] });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testHostExecutor = benchmarkExecutor(
     {

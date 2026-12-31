@@ -26,9 +26,7 @@ internal sealed class EffectSdk(CompilationStart host) {
         "O:LanguageExt.MonadExtensions.SelectMany");
 
     internal ImmutableArray<ISymbol> UninterruptibleScopes { get; } = host.Members("O:LanguageExt.Prelude.uninterruptible", "O:LanguageExt.IO`1.Uninterruptible");
-
     internal INamedTypeSymbol? Unit { get; } = host.Type("T:LanguageExt.Unit");
-
     internal ImmutableArray<ISymbol> Uses { get; } = host.Members("O:LanguageExt.Prelude.use");
 
     private ImmutableArray<ISymbol> Finalizers { get; } = [
@@ -53,9 +51,6 @@ internal sealed class EffectSdk(CompilationStart host) {
             _ => null,
         };
 
-    private bool IsEffect(ITypeSymbol? type)
-        => IsSame(type, _io) || (type is INamedTypeSymbol { TypeArguments: [var trait, _] } named && IsSame(named, _kind) && IsSame(trait, _ioTrait));
-
     internal (IOperation Earlier, IOperation Later)? Sequence(IOperation operation)
         => SkipConversions(operation) switch {
             ITranslatedQueryOperation query => Sequence(query.Operation),
@@ -79,6 +74,9 @@ internal sealed class EffectSdk(CompilationStart host) {
     internal (IOperation Body, IOperation Release)? Cleanup(IOperation operation)
         => operation is IInvocationOperation call && IsOneOf(call.TargetMethod, Finalizers) && Receiver(call) is { } body
             && Argument(call, call.TargetMethod.Parameters.Length - 1) is { } release ? (body, release) : null;
+
+    private bool IsEffect(ITypeSymbol? type)
+        => IsSame(type, _io) || (type is INamedTypeSymbol { TypeArguments: [var trait, _] } named && IsSame(named, _kind) && IsSame(trait, _ioTrait));
 }
 
 internal sealed class EffectSteps(EffectSdk effects, ClosingPairs pairs, DataFlow flow) {

@@ -37,6 +37,7 @@ internal static class ThrustSolutions {
 
     private static readonly ConditionalWeakTable<Arch, Lazy<Option<Section>>> s_inputs = [];
     private static readonly ConditionalWeakTable<Arch, Lazy<Seq<Complex>>> s_estimates = [];
+
     private static readonly Computations<Section, Fin<RingStability>> s_solved = new(new SemaphoreSlim(int.Max(1, Environment.ProcessorCount - 1)),
         static (section, token) => Try.lift(() => Assess(section, token)).Run());
 
@@ -46,9 +47,10 @@ internal static class ThrustSolutions {
 
     // --- [SECTIONS]
 
-    private static Complex Gravity(Arch arch) => new(-arch.Span.Frame.XAxis.Z, -arch.Up.Z);
-
     public static bool HasOutOfPlaneGravity(Arch arch) => double.Abs(arch.Span.Frame.ZAxis.Z) > ArchProfile.Tolerance;
+    public static bool SameSection(Arch first, Arch second) => Key(first) == Key(second);
+
+    private static Complex Gravity(Arch arch) => new(-arch.Span.Frame.XAxis.Z, -arch.Up.Z);
 
     private static bool UnsupportedWall(Arch arch) => arch.Wall.IsSome
         && (HasOutOfPlaneGravity(arch) || Gravity(arch).Imaginary >= -ArchProfile.Tolerance);
@@ -61,8 +63,6 @@ internal static class ThrustSolutions {
         return new(arch.Shape, ring, arch.Wall.Filter(_ => Complex.Abs(gravity) > ArchProfile.Tolerance).Map(wall => wall.Load(arch, gravity)),
             gravity, UnsupportedWall(arch));
     }
-
-    public static bool SameSection(Arch first, Arch second) => Key(first) == Key(second);
 
     // --- [SOLUTIONS]
 
@@ -77,13 +77,13 @@ internal static class ThrustSolutions {
     public static Widget Request(Arch arch, Func<Fin<RingStability>, Widget> draw, Func<Widget>? waiting = null)
         => Key(arch).Match(Some: section => s_solved.Draw(section, draw, waiting), None: () => draw(Missing));
 
-    private static Fin<RingStability> Missing => Fault.Of(ArchReason.Line, subject: null);
-
     public static Seq<Complex> Estimate(Arch arch)
         => s_estimates.GetValue(arch, static value => new(() => (from key in Key(value).Filter(static held => !held.UnsupportedWall)
                                                                  from section in value.Section
                                                                  from line in section.Loaded(key.Wall, key.Gravity).Bind(static ring => ring.Estimate()).ToOption()
                                                                  select line.Polygon.Vertices).IfNone([]))).Value;
+
+    private static Fin<RingStability> Missing => Fault.Of(ArchReason.Line, subject: null);
 
     private static Fin<RingStability> Assess(Section key, CancellationToken token)
         => Fault.Unless(!key.UnsupportedWall, MasonryReason.WallGravityOutsideSection, (object?)null)
@@ -108,16 +108,6 @@ internal static class ThrustSolutions {
             BedPressure.Departure => "Falls, as the thrust leaves the stones",
         };
 
-    internal static Readout Percent(double share) => Readout.Of(share, Scale.Percent.Notation);
-
-    internal static Readout Numbered(int number) => Readout.Of(number, new Notation.Number(0));
-
-    private static Readout Factor(double value) => value is double.PositiveInfinity ? "∞" : Readout.Of(value, new Notation.Number(2));
-
-    private static Readout Push(RingStability standing, Arch bay)
-        => double.Abs(bay.Foot(left: false).Z - bay.Foot(left: true).Z) <= Rhino.RhinoMath.SqrtEpsilon * bay.Length ? Readout.Of($"Pushes each foot out with {Percent(standing.Push)} of its weight")
-            : Readout.Of($"Pushes the lower foot out with {Percent(standing.Push)} of its weight");
-
     public static Readout Sentence(RingStability standing, Arch bay)
         => Readout.Of($"{Status(standing, bay)} · Safety factor {Factor(standing.SafetyFactor)}") + (standing.Stands ? " · " + Push(standing, bay) : new Readout());
 
@@ -134,7 +124,6 @@ internal static class ThrustSolutions {
     }
 
     public static Readout Name(BedThrust bed) => bed.Ordinal is 0 ? "Left foot" : bed.Ordinal == bed.Last ? "Right foot" : Readout.Of($"Joint {Numbered(bed.Ordinal)}");
-
     public static Readout Address(BedThrust bed, Option<int> bay) => bay.Map(at => Readout.Of($"Arch {Numbered(at + 1)} · {Name(bed)}")).IfNone(() => Name(bed));
 
     public static Readout Caption(BedThrust bed, RingStability standing, Arch arch, Option<int> bay) {
@@ -156,6 +145,15 @@ internal static class ThrustSolutions {
                     None: () => Readout.Of($"Any push from {Percent(range.Least)} up keeps it up"))).IfNone(new Readout())
                 + "\n" + basis + "\n" + Readout.Of($"Needs friction of {Factor(standing.Line.RequiredFriction)} · {limits}");
     }
+
+    internal static Readout Percent(double share) => Readout.Of(share, Scale.Percent.Notation);
+    internal static Readout Numbered(int number) => Readout.Of(number, new Notation.Number(0));
+
+    private static Readout Factor(double value) => value is double.PositiveInfinity ? "∞" : Readout.Of(value, new Notation.Number(2));
+
+    private static Readout Push(RingStability standing, Arch bay)
+        => double.Abs(bay.Foot(left: false).Z - bay.Foot(left: true).Z) <= Rhino.RhinoMath.SqrtEpsilon * bay.Length ? Readout.Of($"Pushes each foot out with {Percent(standing.Push)} of its weight")
+            : Readout.Of($"Pushes the lower foot out with {Percent(standing.Push)} of its weight");
 
     // --- [DETENTS]
 

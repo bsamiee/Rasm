@@ -34,14 +34,23 @@ const OPERATORS: Record.ReadonlyRecord<string, (value: string) => string> = {
 
 type Assignment = ReturnType<typeof assign>;
 
-const decodePair = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String, value: Schema.String }));
-const decodeInclude = Schema.decodeUnknownOption(Schema.Struct({ optional: Schema.UndefinedOr(Schema.String), path: Schema.String }));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locate = (base: string, rel: string): string => posix.join(isAbsolute(rel) || HOME.test(rel) ? '' : base, rel.replace(HOME, homedir()), '.');
+const decodeInclude = Schema.decodeUnknownOption(Schema.Struct({ optional: Schema.UndefinedOr(Schema.String), path: Schema.String }));
+const decodePair = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String, value: Schema.String }));
 
+const locate = (base: string, rel: string): string => posix.join(isAbsolute(rel) || HOME.test(rel) ? '' : base, rel.replace(HOME, homedir()), '.');
 const trimSuffix = (text: string, suffix: string) => (text.trimEnd().endsWith(suffix) ? text.trimEnd().slice(0, -suffix.length).trimEnd() : text.trimEnd());
+
+const assign = (key: string, value: string) => ({
+    name: (key.split('[', 1)[0] ?? '').trimEnd(),
+    value: trimSuffix(value.trimStart(), ';'),
+    conditions: Array.filterMap(
+        key.matchAll(CONDITION),
+        Filter.fromPredicateOption(({ groups }) => decodePair(groups)),
+    ),
+});
+
 const statements = (text: string) => {
     const lines = text.split(LINE_BREAK).map((line) => {
         const [statement = ''] = line.split('//', 1);
@@ -54,14 +63,6 @@ const statements = (text: string) => {
         .split('\n')
         .flatMap((line) => Array.fromNullishOr(STATEMENT.exec(line)?.groups));
 };
-const assign = (key: string, value: string) => ({
-    name: (key.split('[', 1)[0] ?? '').trimEnd(),
-    value: trimSuffix(value.trimStart(), ';'),
-    conditions: Array.filterMap(
-        key.matchAll(CONDITION),
-        Filter.fromPredicateOption(({ groups }) => decodePair(groups)),
-    ),
-});
 
 const read = (
     workspaceRoot: string,
@@ -89,9 +90,6 @@ const read = (
     });
 
 const Xcconfig = {
-    locate,
-    read: (workspaceRoot: string, file: string) => read(workspaceRoot, file),
-    releaseFlags: (files: readonly { readonly assignments: readonly Assignment[] }[]) => Option.toArray(Xcconfig.evaluate(files.flatMap(Struct.get('assignments')), { conditions: { config: 'Release' }, unstated: Function.constUndefined }).setting('SWIFT_OPTIMIZATION_LEVEL')).flatMap((level) => ['-Xswiftc', level]),
     assignments: (settings: Record.ReadonlyRecord<string, string | readonly string[]>) => Array.sortWith(Record.toEntries(settings), Struct.get(0), String.Order).map(([key, value]) => assign(key, Array.ensure(value).join(' '))),
     evaluate: (assignments: readonly Assignment[], { conditions = {}, unstated }: { readonly conditions?: Record.ReadonlyRecord<string, string>; readonly unstated: (name: string) => string | undefined }) => {
         const applicable = assignments.filter((row) => row.conditions.every(({ key, value }) => value === '*' || Glob.match(Glob.make(value), conditions[key] ?? '')));
@@ -113,6 +111,9 @@ const Xcconfig = {
         };
         return { setting: (name: string) => setting(name), expand: (text: string) => expand(text), states: (name: string) => applicable.some((row) => row.name === name) };
     },
+    locate,
+    read: (workspaceRoot: string, file: string) => read(workspaceRoot, file),
+    releaseFlags: (files: readonly { readonly assignments: readonly Assignment[] }[]) => Option.toArray(Xcconfig.evaluate(files.flatMap(Struct.get('assignments')), { conditions: { config: 'Release' }, unstated: Function.constUndefined }).setting('SWIFT_OPTIMIZATION_LEVEL')).flatMap((level) => ['-Xswiftc', level]),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -43,10 +43,11 @@ struct SwitchAccountIntent: AppIntent {
     static let supportedModes: IntentModes = [.background]
     static let title: LocalizedStringResource = "Switch Account"
     static let description: IntentDescription? = IntentDescription("Signs the command line tool and app of a service in with another account.")
-    static var parameterSummary: some ParameterSummary { Summary("Switch to \(\.$account)") }
 
     @Parameter(title: "Account", description: "The account to use from now on.") var account: AccountEntity
     @Dependency var store: AccountStore
+
+    static var parameterSummary: some ParameterSummary { Summary("Switch to \(\.$account)") }
 
     @MainActor func perform() async throws(AccountError) -> some IntentResult & ReturnsValue<AccountEntity> {
         let selected = try await store.switchAccount(to: account.id)
@@ -59,10 +60,11 @@ struct CheckUsageIntent: AppIntent {
     static let supportedModes: IntentModes = [.background]
     static let title: LocalizedStringResource = "Check Usage"
     static let description: IntentDescription? = IntentDescription("Reads how much of its limit an account has used.")
-    static var parameterSummary: some ParameterSummary { Summary("Check usage of \(\.$account)") }
 
     @Parameter(title: "Account", description: "The account to read.") var account: AccountEntity
     @Dependency private var store: AccountStore
+
+    static var parameterSummary: some ParameterSummary { Summary("Check usage of \(\.$account)") }
 
     func perform() async throws(AccountError) -> some IntentResult & ReturnsValue<Double> { .result(value: try await store.readUse(of: account.id)) }
 }
@@ -74,9 +76,9 @@ struct RelayShortcuts: AppShortcutsProvider {
     }
 }
 
-nonisolated extension AccountError: CustomLocalizedStringResourceConvertible { var localizedStringResource: LocalizedStringResource { "\(presentation)" } }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+nonisolated extension AccountError: CustomLocalizedStringResourceConvertible { var localizedStringResource: LocalizedStringResource { "\(presentation)" } }
 
 extension AccountStore {
     fileprivate var entities: [AccountEntity] {

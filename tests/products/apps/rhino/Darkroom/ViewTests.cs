@@ -43,8 +43,6 @@ public sealed class ViewTests(Fixtures fixtures) {
         Assert.Equal(selected.Cons(shots.Take(79)), moved.Queue.Entries);
     }
 
-    // --- [STRIPS]
-
     [Fact]
     public async Task TheEmptyViewsPageKeepsItsStripUntilThePanelHidesOrClosesOrAnotherPageOpens() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -76,8 +74,6 @@ public sealed class ViewTests(Fixtures fixtures) {
         Assert.True(Overlays.Sheet.Shown(results, Views));
         Assert.False(Overlays.Sheet.Shown(results, Views with { Panel = PanelState.Closed }));
     }
-
-    // --- [MARKS]
 
     [Fact]
     public async Task OnlyTheViewsPageHatchesOwnersOfMissingAssetsAndIgnoresOtherRefusals() {

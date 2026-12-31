@@ -34,6 +34,8 @@ use crate::command::{Command, Timeouts};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CALLERS]
+
 #[derive(Debug)]
 pub(super) struct Callback {
     pub(super) request: ServerRequest,
@@ -125,6 +127,8 @@ impl Caller {
     }
 }
 
+// --- [SERVICE]
+
 #[derive(Clone, Debug)]
 pub(super) struct Relay {
     pub(super) command: Arc<Command>,
@@ -138,6 +142,50 @@ pub(super) struct Relay {
 }
 
 impl Relay {
+    pub(super) fn finished(&self, generation: &Arc<Generation>, ended: &Termination) {
+        self.state.send_if_modified(|held| match &held.route {
+            Route::Active(current) if Arc::ptr_eq(current, generation) => {
+                held.launch = generation.launch.lock().clone();
+                held.route = match ended {
+                    Termination::Retired => Route::Idle,
+                    Termination::Stopped => Route::Stopped,
+                    Termination::Failed(cause) => {
+                        let down = Route::backoff(cause.clone(), held.failures);
+                        held.failures = held.failures.saturating_add(1);
+                        down
+                    }
+                };
+                true
+            }
+            Route::Active(_) | Route::Idle | Route::Down { .. } | Route::Stopped => {
+                held.draining.retain(|old| !Arc::ptr_eq(old, generation));
+                false
+            }
+        });
+    }
+
+    pub(super) fn follow(&self, requested: SubscriptionFilter) -> BoxFuture<'static, ()> {
+        Box::pin(
+            stream::unfold((self.state.subscribe(), self.notifier.clone(), requested), async |(mut state, notifier, filter)| {
+                let generation = state.wait_for(|held| held.route.active().is_some_and(|generation| generation.connection().is_some())).await.ok()?.route.active()?.clone();
+                let connection = generation.ready.get()?;
+                let changed = {
+                    let mut replaced = pin!(state.wait_for(|held| !held.route.active().is_some_and(|current| Arc::ptr_eq(current, &generation))).map(|changed| changed.is_ok()));
+                    let following = generation.stopping.run_until_cancelled(generation.follow(connection, &notifier, &filter));
+                    tokio::select! {
+                        changed = &mut replaced => changed,
+                        result = following => {
+                            result.and_then(|result| result.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "server subscription failed")).ok());
+                            replaced.await
+                        }
+                    }
+                };
+                changed.then_some(((), (state, notifier, filter)))
+            })
+            .for_each(ready),
+        )
+    }
+
     async fn forward(&self, mut incoming: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
         *incoming.get_meta_mut() = context.meta.clone();
         let target = match &incoming {
@@ -245,50 +293,6 @@ impl Relay {
             Route::Active(_) | Route::Stopped => false,
         });
     }
-
-    pub(super) fn finished(&self, generation: &Arc<Generation>, ended: &Termination) {
-        self.state.send_if_modified(|held| match &held.route {
-            Route::Active(current) if Arc::ptr_eq(current, generation) => {
-                held.launch = generation.launch.lock().clone();
-                held.route = match ended {
-                    Termination::Retired => Route::Idle,
-                    Termination::Stopped => Route::Stopped,
-                    Termination::Failed(cause) => {
-                        let down = Route::backoff(cause.clone(), held.failures);
-                        held.failures = held.failures.saturating_add(1);
-                        down
-                    }
-                };
-                true
-            }
-            Route::Active(_) | Route::Idle | Route::Down { .. } | Route::Stopped => {
-                held.draining.retain(|old| !Arc::ptr_eq(old, generation));
-                false
-            }
-        });
-    }
-
-    pub(super) fn follow(&self, requested: SubscriptionFilter) -> BoxFuture<'static, ()> {
-        Box::pin(
-            stream::unfold((self.state.subscribe(), self.notifier.clone(), requested), async |(mut state, notifier, filter)| {
-                let generation = state.wait_for(|held| held.route.active().is_some_and(|generation| generation.connection().is_some())).await.ok()?.route.active()?.clone();
-                let connection = generation.ready.get()?;
-                let changed = {
-                    let mut replaced = pin!(state.wait_for(|held| !held.route.active().is_some_and(|current| Arc::ptr_eq(current, &generation))).map(|changed| changed.is_ok()));
-                    let following = generation.stopping.run_until_cancelled(generation.follow(connection, &notifier, &filter));
-                    tokio::select! {
-                        changed = &mut replaced => changed,
-                        result = following => {
-                            result.and_then(|result| result.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "server subscription failed")).ok());
-                            replaced.await
-                        }
-                    }
-                };
-                changed.then_some(((), (state, notifier, filter)))
-            })
-            .for_each(ready),
-        )
-    }
 }
 
 impl Service<RoleServer> for Relay {
@@ -314,20 +318,10 @@ impl Service<RoleServer> for Relay {
 
 impl Publisher for Relay {
     fn notifications(&self) -> broadcast::Receiver<ServerNotification> { self.notifier.subscribe() }
-
     fn subscribe(&self, uri: &str) -> Result<BoxFuture<'static, ()>, McpError> { Ok(self.follow(SubscriptionFilter::builder().resource_subscription(uri).build())) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn server_config(info: &ServerPeerInfo) -> ServerConfig {
-    let server = info.server_info.clone().unwrap_or_else(|| rasm_mcp::implementation!());
-    let mut config = ServerConfig::new(info.capabilities.clone()).with_server_info(server);
-    config.capabilities.logging = None;
-    config.instructions.clone_from(&info.instructions);
-    config.meta.clone_from(&info.meta);
-    config
-}
 
 async fn ask(peer: &Peer<RoleServer>, request: ServerRequest, cancelled: impl Future<Output = ()>) -> Result<ClientResult, ServiceError> {
     let mut cancelled = pin!(cancelled);
@@ -337,4 +331,13 @@ async fn ask(peer: &Peer<RoleServer>, request: ServerRequest, cancelled: impl Fu
         opened = peer.send_cancellable_request(request, PeerRequestOptions::default()) => opened,
     }?;
     answer(opened, cancelled).await
+}
+
+fn server_config(info: &ServerPeerInfo) -> ServerConfig {
+    let server = info.server_info.clone().unwrap_or_else(|| rasm_mcp::implementation!());
+    let mut config = ServerConfig::new(info.capabilities.clone()).with_server_info(server);
+    config.capabilities.logging = None;
+    config.instructions.clone_from(&info.instructions);
+    config.meta.clone_from(&info.meta);
+    config
 }

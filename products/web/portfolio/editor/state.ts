@@ -17,41 +17,28 @@ const EDITS = 'portfolio/draft';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const RequestError = Schema.TaggedUnion({ SchemaError: Schema.StandardSchemaV1FailureResult.fields, PreconditionFailed: { revision: Api.Refusal.cases.PreconditionFailed.fields.revision }, UploadRefused: {}, Unauthorized: {}, Forbidden: {}, NotFound: {}, Conflict: {}, ServiceUnavailable: {}, HttpClientError: {} });
-
 const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnum({ Loading: {}, Loaded: loaded, Failed: { error: RequestError } });
 
 const UploadDestination = Schema.TaggedUnion({ Library: {}, Hero: {}, Entry: { id: Portfolio.Entry.fields.id } });
-
 const UploadProgress = { Converting: { progress: Schema.Finite }, Reading: {}, Uploading: { uploaded: Schema.ByteSize, total: Schema.ByteSize }, Saving: {}, Failed: { message: Schema.String } };
-
 const UploadStatus = Schema.TaggedUnion({ ...UploadProgress, Queued: {}, Waiting: {}, Done: { compositions: Schema.Array(Portfolio.Composition.fields.id) } });
-
 const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.File, destination: UploadDestination, status: UploadStatus });
-
 const Inspection = Schema.Union([UploadStatus.cases.Converting, UploadStatus.cases.Reading, Schema.TaggedStruct('Inspected', { asset: Schema.revealCodec(Schema.toType(Asset)), files: Schema.ReadonlyMap(Schema.String, Schema.instanceOf(Blob)) })]).pipe(Schema.toTaggedUnion('_tag'));
 
 const Compositions: Schema.Codec<readonly (typeof Portfolio.Composition.Type)[]> = Portfolio.Composition.pipe(Schema.toType, Schema.Array);
-
 const portfolioCodec = Schema.revealCodec(Schema.toType(Portfolio));
-
 const Draft = Schema.Struct({ portfolio: portfolioCodec, saved: portfolioCodec, assets: Schema.revealCodec(Schema.toType(Asset.Library.schema)), revision: Schema.Natural });
-
 const DraftLoad = Remote({ draft: Draft, conflict: Schema.optionalKey(RequestError) });
-
 const RecoveryLoad = Remote({ uploads: Schema.Array(Api.IncompleteUpload) });
-
-const SaveDraftOutcome = UiSchema.TaggedEnum({ Saved: { ...Struct.omit(Draft.fields, ['saved']), publish: Schema.Boolean }, Failed: { error: RequestError, portfolio: portfolioCodec } });
-
-const DeleteAssetOutcome = Schema.TaggedUnion({ Deleted: { id: Asset.Id }, Failed: { error: RequestError } });
-
 const UnsavedEdits = Schema.Struct({ portfolio: Portfolio.Stored, revision: Schema.Natural });
 
+const SaveDraftOutcome = UiSchema.TaggedEnum({ Saved: { ...Struct.omit(Draft.fields, ['saved']), publish: Schema.Boolean }, Failed: { error: RequestError, portfolio: portfolioCodec } });
+const DeleteAssetOutcome = Schema.TaggedUnion({ Deleted: { id: Asset.Id }, Failed: { error: RequestError } });
 const DiscardUploadOutcome = Schema.TaggedUnion({ Discarded: { upload: Api.IncompleteUpload }, Failed: { upload: Api.IncompleteUpload, error: RequestError } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const client = HttpApiClient.make(Api);
-
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 const toRequestError = Match.type<(typeof Api extends HttpApi.HttpApi<string, infer Groups> ? HttpApiEndpoint.Errors<HttpApiGroup.Endpoints<Groups>> : never) | HttpClientError.HttpClientError | Schema.SchemaError>().pipe(
@@ -89,6 +76,7 @@ const unsavedEdits = <A, E>(use: (store: KeyValueStore.SchemaStore<typeof Unsave
         Effect.provide(layerLocalStorage),
         Effect.catchDefect((cause) => Effect.fail(new KeyValueStore.KeyValueStoreError({ method: 'open', message: 'Browser refuses storage', cause }))),
     );
+
 const dropEdits = Effect.ignore(
     unsavedEdits(({ remove }) => remove(EDITS)),
     { log: 'Warn' },

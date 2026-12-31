@@ -35,6 +35,8 @@ internal static partial class QueueRun {
             + RenderEvents.EngineBusy.Signal(),
     };
 
+    internal static IO<Option<RenderSession>> Capture(RhinoDoc doc) => Local(doc).Bind(local => Drawing(doc, local));
+
     private static IO<RunReading> Read(RhinoDoc doc, bool review = false)
         => from settings in QueueSettings.Read
            from views in ViewList.Read(doc)
@@ -87,9 +89,7 @@ internal static partial class QueueRun {
     private static IO<Option<RenderSession>> Drawing(RhinoDoc doc, Option<QueuedJob> local)
         => local.Match(Some: static job => IO.pure(job.State is JobState.Rendering rendering ? rendering.Session : None), None: () => RenderJob.Current(doc));
 
-    internal static IO<Option<RenderSession>> Capture(RhinoDoc doc) => Local(doc).Bind(local => Drawing(doc, local));
-
-    // --- [ACTS]
+    // --- [ACTIONS]
 
     internal static IO<Unit> Repair(RhinoDoc doc, QueuedRender entry, KeptGeneration source, RenderRegion.Share region)
         => Shown(doc, source).Bind(job => RenderPreview.Repair(doc, entry, source, region, job));
@@ -120,7 +120,6 @@ internal static partial class QueueRun {
     private static Func<bool, IO<Unit>> Released(QueuedJob job) => done => IO.lift(Fault.Unless(done, FinishingReason.Busy, job.Title)) >> ViewRendering.Signal;
 
     internal static IO<Unit> MoveToFront(RhinoDoc doc, Guid entry) => Waiting(doc, entry).Bind(static held => held.Queue.MoveToFront(held.Job.Id).Bind(Released(held.Job)));
-
     internal static IO<Unit> Cancel(RhinoDoc doc, Guid entry) => Waiting(doc, entry).Bind(static held => held.Queue.Cancel(held.Job.Id).Map(unit)) >> ViewRendering.Signal;
 
     private static IO<(RenderQueue Queue, QueuedJob Job)> Waiting(RhinoDoc doc, Guid entry)
@@ -166,6 +165,17 @@ internal static partial class QueueRun {
     // --- [STARTS]
 
     internal static IO<Unit> Start(RhinoDoc doc, QueueTarget target) => ViewList.Read(doc).Bind(views => Started(doc, views with { Target = target }));
+
+    internal static Option<NodaTime.Duration> Delay(Option<LocalTime> at, Instant now)
+        => at.Bind(time => {
+            DateTimeZone zone = DarkroomPlugIn.Zone;
+            LocalDate date = now.InZone(zone).Date;
+            return Seq(date.At(time), date.PlusDays(1).At(time)).Bind(local => zone.MapLocal(local) switch {
+                { Count: 0 } => Seq(zone.AtLeniently(local).ToInstant()),
+                { Count: 2 } duplicate => Seq(duplicate.First().ToInstant(), duplicate.Last().ToInstant()),
+                var unique => Seq(unique.First().ToInstant()),
+            }).Find(start => start > now).Map(start => start - now);
+        });
 
     private static IO<Unit> Started(RhinoDoc doc, ViewList views, Option<Guid> run = default)
         => from camera in CameraNavigation.Stop(doc)
@@ -218,6 +228,9 @@ internal static partial class QueueRun {
            from quit in when(other.Quits, RhinoProcess.Quit.OnMainThread).As()
            select unit;
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
+    private static partial void Cautioned(ILogger logger, string caution);
+
     // --- [FOLDERS]
 
     public static IO<Unit> Follow => ViewRendering.Follow >> IO.lift(static () => ignore(Session.StartAsync(Offered)));
@@ -252,19 +265,5 @@ internal static partial class QueueRun {
             .MapM(static worker => string.Equals(worker.Host, Environment.MachineName, StringComparison.OrdinalIgnoreCase) ? worker.IsLocalAlive() : IO.pure(value: true))
             .Map(static alive => alive.Exists(identity));
 
-    internal static Option<NodaTime.Duration> Delay(Option<LocalTime> at, Instant now)
-        => at.Bind(time => {
-            DateTimeZone zone = DarkroomPlugIn.Zone;
-            LocalDate date = now.InZone(zone).Date;
-            return Seq(date.At(time), date.PlusDays(1).At(time)).Bind(local => zone.MapLocal(local) switch {
-                { Count: 0 } => Seq(zone.AtLeniently(local).ToInstant()),
-                { Count: 2 } duplicate => Seq(duplicate.First().ToInstant(), duplicate.Last().ToInstant()),
-                var unique => Seq(unique.First().ToInstant()),
-            }).Find(start => start > now).Map(start => start - now);
-        });
-
     private static Fin<string> Variable(string name) => Session.Activities.Map(activities => TraceEnvironment.Key(Some(activities.Name), name));
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
-    private static partial void Cautioned(ILogger logger, string caution);
 }

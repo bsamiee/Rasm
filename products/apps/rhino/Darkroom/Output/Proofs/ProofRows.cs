@@ -33,12 +33,12 @@ namespace Darkroom.Output.Proofs;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ProofRows {
-    internal static bool HasProof(Workspace workspace, SessionView session)
-        => workspace.View.OutputProof.IsSome || Previewed(workspace, session.Hover.Map(static held => held.Key)).IsSome;
-
     internal static Group<Workspace> Exploded { get; } = new() {
         Content = static (snapshot, _) => snapshot.Targets.Head.Map(workspace => Shown(workspace, snapshot)).IfNone([]),
     };
+
+    internal static bool HasProof(Workspace workspace, SessionView session)
+        => workspace.View.OutputProof.IsSome || Previewed(workspace, session.Hover.Map(static held => held.Key)).IsSome;
 
     private static Seq<Row<Workspace>> Shown(Workspace workspace, Snapshot<Workspace> snapshot) {
         CultureInfo culture = snapshot.Format.Culture;
@@ -70,6 +70,9 @@ internal static class ProofRows {
 
     private static Row<Workspace> Unavailable(Workspace workspace, OutputProof proof, CultureInfo culture)
         => Header(workspace, proof.Path, None, culture, Wording.Write(culture, "Files.Unavailable"));
+
+    private static Option<string> PrintDescription(PlannedFile.Print print, CultureInfo culture)
+        => print.Extent.Map(size => Wording.PrintSize(new(size.Width, size.Height), Some(print.Resolution), culture));
 
     // --- [HEADERS]
 
@@ -113,9 +116,6 @@ internal static class ProofRows {
         => (PanelLayout.Button(Wording.Write(culture, previous), items.Take(index).Last.Map(choose).ToFin(Wording.Reason(culture, "Refusal.First"))),
             PanelLayout.Button(Wording.Write(culture, next), items.At(index + 1).Map(choose).ToFin(Wording.Reason(culture, "Refusal.Last"))));
 
-    private static Option<string> PrintDescription(PlannedFile.Print print, CultureInfo culture)
-        => print.Extent.Map(size => Wording.PrintSize(new(size.Width, size.Height), Some(print.Resolution), culture));
-
     // --- [PRINTS]
 
     internal static CollectionView<Seq<PlannedFile.Print>> Listed(Workspace workspace, DeliveryPlan plan, Form<Workspace> form) {
@@ -130,13 +130,6 @@ internal static class ProofRows {
             Activated = Some(Activate),
         }.WithSelection(chosen, Activate);
     }
-
-    private static PlannedFile.Print Representative(Seq<PlannedFile.Print> files, Option<PlannedFile> selected)
-        => (selected.Bind(held => files.Find(file => file.Identity == held.Identity))
-            || files.Find(static file => file.Receipt.IsSome)).IfNone(() => files[0]);
-
-    private static Key KeyOf(Seq<PlannedFile.Print> files)
-        => new Key.Path([new Key.Named(files[0].View.ToString("N")), new Key.Named(files[0].Output.Recipe.ToString("N"))]);
 
     private static Item<Seq<PlannedFile.Print>> Listed(Workspace workspace, DeliveryPlan plan, Seq<PlannedFile.Print> files, PlannedFile.Print file) {
         FileProgress<PlannedFile.Print> status = new(workspace.Delivery, files);
@@ -169,6 +162,13 @@ internal static class ProofRows {
         static Option<string> Count(string key, int count)
             => Conversions.Present(count > 1, Wording.Write(LocalText.Culture, key, ("count", count)));
     }
+
+    private static PlannedFile.Print Representative(Seq<PlannedFile.Print> files, Option<PlannedFile> selected)
+        => (selected.Bind(held => files.Find(file => file.Identity == held.Identity))
+            || files.Find(static file => file.Receipt.IsSome)).IfNone(() => files[0]);
+
+    private static Key KeyOf(Seq<PlannedFile.Print> files)
+        => new Key.Path([new Key.Named(files[0].View.ToString("N")), new Key.Named(files[0].Output.Recipe.ToString("N"))]);
 
     // --- [COMPARISON]
 

@@ -23,6 +23,8 @@ impl Catalog {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl AsRef<Catalog> for [u8] {
     fn as_ref(&self) -> &Catalog {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -43,8 +45,6 @@ impl<'a> FromIterator<&'a Catalog> for Vec<&'a Catalog, System> {
         Self::new_in(System)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn observed(_: &&u8) { CALLS.fetch_add(1, Ordering::Relaxed); }
 

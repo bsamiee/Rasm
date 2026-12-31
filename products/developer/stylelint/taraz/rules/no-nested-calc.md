@@ -1,10 +1,10 @@
 # [NO_NESTED_CALC]
 
-`taraz/no-nested-calc` reports redundant `calc()` wrappers inside math functions and `calc-size()` in declarations and at-rule preludes. See [CSS calculation syntax](https://drafts.csswg.org/css-values-4/#calc-syntax) and [intrinsic size calculations](https://drafts.csswg.org/css-sizing-4/#calc-size).
+`taraz/no-nested-calc` reports redundant `calc()` wrappers inside math functions and `calc-size()` in declarations and at-rule preludes. Reference: [CSS calculation syntax](https://drafts.csswg.org/css-values-4/#calc-syntax) and [intrinsic size calculations](https://drafts.csswg.org/css-sizing-4/#calc-size).
 
 ## [01]-[REPORTS]
 
-Math functions take calc sums directly. A complete sum that fills an argument can drop its wrapper. Existing parentheses group a single operand. In other positions, the fix keeps parentheses around the sum to preserve precedence and contain runtime substitutions such as `var()`.
+Math functions take calc sums directly. Complete sums filling an argument can omit their wrapper. Existing parentheses group a single operand. In other positions, fixes keep parentheses around the sum to preserve precedence and contain runtime substitutions (`var()`).
 
 The rule leaves feature tests, [style queries](https://drafts.csswg.org/css-conditional-5/#style-container) and the custom properties they compare intact. Removing a wrapper can change a token comparison.
 

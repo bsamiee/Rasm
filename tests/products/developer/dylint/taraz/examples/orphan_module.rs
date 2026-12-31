@@ -4,6 +4,7 @@ use core::hint::black_box;
 
 #[path = "orphan_module/declared.rs"]
 mod declared;
+
 #[path = "orphan_module_target/shared.rs"]
 mod shared;
 

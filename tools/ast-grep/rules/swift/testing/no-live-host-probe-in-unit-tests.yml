@@ -1,12 +1,12 @@
 language: swift
 severity: error
 utils:
-    host-type: { regex: '^((OSLog(\.|::))?OSLogStore|(Foundation(\.|::))?Process|(Network(\.|::))?NWListener|(ScreenCaptureKit(\.|::))?SCShareableContent)$' }
     continuous-clock:
         any:
             - { kind: call_expression, has: { nthChild: 1, regex: '^((Swift|_Concurrency)(\.|::))?ContinuousClock(\.init)?$' } }
             - { kind: navigation_expression, regex: '^((Swift|_Concurrency)(\.|::))?ContinuousClock[\t-\r ]*\.continuous$' }
             - { kind: 'await_expression, try_expression', has: { field: expr, matches: continuous-clock } }
+    host-type: { regex: '^((OSLog(\.|::))?OSLogStore|(Foundation(\.|::))?Process|(Network(\.|::))?NWListener|(ScreenCaptureKit(\.|::))?SCShareableContent)$' }
 rule:
     pattern: $PROBE
     inside: { stopBy: end, kind: source_file, has: { kind: import_declaration, has: { kind: identifier, regex: '^Testing$' }, not: { has: { kind: modifiers, regex: '^public$' } } } }

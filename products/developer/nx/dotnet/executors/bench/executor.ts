@@ -13,8 +13,10 @@ import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 
 const FULL_REPORT = '-report-full.json';
 const SAMPLES = '-samples-';
+
 const RUNTIME_METRICS = ['alloc_bytes', 'alloc_count', 'gc_pause_ns', 'jit_ns', 'jit_methods'];
 const UNCOMPARED = { compared: false, hosted: true, includeJob: false, required: Array.empty<string>() };
+
 const PROFILES = {
     default: { ...UNCOMPARED, compared: true, required: [...RUNTIME_METRICS, 'live_bytes', ...(['linux', 'darwin'].includes(platform) ? ['footprint_bytes', 'footprint_growth_bytes'] : []), ...(platform === 'darwin' && arch === 'arm64' ? ['instructions', 'cycles'] : [])] },
     proxy: UNCOMPARED,
@@ -22,6 +24,7 @@ const PROFILES = {
     simd: { ...UNCOMPARED, hosted: false, includeJob: true },
     trace: { ...UNCOMPARED, required: RUNTIME_METRICS },
 };
+
 const STDIO = { stdout: 'inherit', stderr: 'inherit' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,7 +35,7 @@ type Checkout = { readonly root: string; readonly environment: Record.ReadonlyRe
 
 const runnable = (host?: string) => ({ ecosystem: host ?? 'dotnet', profiles: Record.keys(PROFILES).filter((profile) => host === undefined || PROFILES[profile].hosted) });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const benchExecutor = Object.assign(
     benchmarkExecutor(

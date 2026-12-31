@@ -10,8 +10,10 @@ import { BlenderManifest } from '#/manifest';
 
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
 const THREADS = { suite: 11, session: 2 } as const;
+
 const RENDERED = { gpuBackend: 'auto', minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } as const;
 const BENCHMARKS = { gpu: { ...RENDERED, debugCycles: true, channels: ['gpu'] }, viewport: { ...RENDERED, mode: 'viewport', channels: ['gpu', 'display'] } } as const;
+
 const SUITES = { test: 'tests', bench: 'benchmarks' } as const;
 const PATTERNS = posix.join('**', `{${Struct.keys(SUITES).join(',')}}_*.py`);
 
@@ -32,7 +34,7 @@ const Options = Schema.Struct({
 
 const globIn = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

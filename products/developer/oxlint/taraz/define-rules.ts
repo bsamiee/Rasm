@@ -12,6 +12,7 @@ type Finding<M extends string> = { readonly node: ESTree.Node; readonly messageI
 type Findings<M extends string> = Finding<M> | false | undefined | readonly Findings<M>[];
 type Handler<N, M extends string> = { check(node: N, program: Program, context: Context): Findings<M> }['check'];
 type Row<M extends string> = { readonly messageId: M; readonly from: string; readonly to?: string | undefined };
+
 type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> &
     Required<Pick<RuleMeta, 'type'>> & {
         readonly description: string;
@@ -28,18 +29,6 @@ type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> 
     };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const flatten = (findings: Findings<string>): readonly Finding<string>[] => {
-    const present = findings === false || findings === undefined ? [] : findings;
-    return 'node' in present ? [present] : present.flatMap(flatten);
-};
-
-const isInjected = (program: Program, node: ESTree.Node): boolean => {
-    const callable = Node.closest(node, Node.isCallable);
-    const variable = program.variable(Node.as(callable, 'FunctionDeclaration')?.id) ?? (callable && program.binding(callable));
-    const isScript = (site: ESTree.Node): boolean => Node.key(site.parent) === 'func' && Node.key(Node.owner(Node.owner(site.parent, 'ObjectExpression', 'properties'), 'CallExpression', 'arguments')?.callee) === 'executeScript';
-    return callable !== undefined && ([callable, ...program.reads(variable)].some(isScript) || isInjected(program, callable));
-};
 
 const defineRules = <const M extends Readonly<Record<string, string>>>(url: string, rules: { readonly [K in keyof M]: Definition<M[K]> }): Readonly<Record<string, CreateOnceRule>> =>
     Object.fromEntries(
@@ -94,6 +83,18 @@ const defineRules = <const M extends Readonly<Record<string, string>>>(url: stri
             ];
         }),
     );
+
+const flatten = (findings: Findings<string>): readonly Finding<string>[] => {
+    const present = findings === false || findings === undefined ? [] : findings;
+    return 'node' in present ? [present] : present.flatMap(flatten);
+};
+
+const isInjected = (program: Program, node: ESTree.Node): boolean => {
+    const callable = Node.closest(node, Node.isCallable);
+    const variable = program.variable(Node.as(callable, 'FunctionDeclaration')?.id) ?? (callable && program.binding(callable));
+    const isScript = (site: ESTree.Node): boolean => Node.key(site.parent) === 'func' && Node.key(Node.owner(Node.owner(site.parent, 'ObjectExpression', 'properties'), 'CallExpression', 'arguments')?.callee) === 'executeScript';
+    return callable !== undefined && ([callable, ...program.reads(variable)].some(isScript) || isInjected(program, callable));
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

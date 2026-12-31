@@ -9,13 +9,16 @@ import { defineRules } from '#/define-rules';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const OUTPUT = new Set(['lines', 'streamLines', 'streamString', 'string']);
+
 const LOCATIONS = new Set(['dirname', 'filename']);
+const PATTERN = /[*\{\}]|:\/\//v;
+
+const FS_ONLY = new Set([fs.createReadStream, fs.createWriteStream, fs.existsSync, fs.openAsBlob, fs.watchFile, fs.unwatchFile].map(({ name }) => name));
+const DESTINATIONS = new Set([fs.copyFile, fs.cp, fs.link, fs.rename, fs.symlink].map(({ name }) => name));
+
 const FILE_SCHEME = /^file:\/*$/iv;
 const fileRoot = pathToFileURL('/', { windows: false });
 const filePrefix = fileRoot.href.slice(0, -fileRoot.pathname.length);
-const FS_ONLY = new Set([fs.createReadStream, fs.createWriteStream, fs.existsSync, fs.openAsBlob, fs.watchFile, fs.unwatchFile].map(({ name }) => name));
-const DESTINATIONS = new Set([fs.copyFile, fs.cp, fs.link, fs.rename, fs.symlink].map(({ name }) => name));
-const PATTERN = /[*\{\}]|:\/\//v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,8 +26,6 @@ const readText = (program: Program, node: Node): string => {
     const value = program.value(node)?.value;
     return typeof value === 'string' ? value : '';
 };
-
-// --- [FILE_CALLS]
 
 const paths = (program: Program, input: ESTree.Node): readonly ESTree.Node[] =>
     program.uses(input).flatMap((use) => {
@@ -36,10 +37,7 @@ const paths = (program: Program, input: ESTree.Node): readonly ESTree.Node[] =>
         return member === undefined ? (call?.arguments.slice(0, isFile ? 1 + Number(DESTINATIONS.has(name)) : 0) ?? []) : paths(program, member);
     });
 
-// --- [FILE_URLS]
-
 const isModuleUrl = (program: Program, node: ESTree.Node | undefined): boolean => node !== undefined && Template.of('import.meta.url').match(program, node) !== undefined;
-
 const isConverted = (program: Program, use: ESTree.Node): boolean => program.isBuiltin(Node.argument(use, 0)?.callee, 'url', fileURLToPath.name);
 
 const isUnchanged = (program: Program, use: ESTree.Node): boolean => {

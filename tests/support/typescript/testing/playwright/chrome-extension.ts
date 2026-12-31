@@ -3,6 +3,10 @@ import { UnpackedExtension } from '@rasm/web-extension/unpacked.node';
 import { Array, Effect, Option, Predicate, Record, Scope } from 'effect';
 import { test } from '#/playwright/test';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type ChromeExtension = ReturnType<typeof promised> & { readonly openIncognito: () => Promise<{ readonly page: Page; readonly extension: ChromeExtension }> };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const promised = (extension: UnpackedExtension) => {
@@ -36,10 +40,6 @@ const withIncognito = (extension: UnpackedExtension, scope: Scope.Scope): Chrome
             Effect.runPromise,
         ),
 });
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type ChromeExtension = ReturnType<typeof promised> & { readonly openIncognito: () => Promise<{ readonly page: Page; readonly extension: ChromeExtension }> };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

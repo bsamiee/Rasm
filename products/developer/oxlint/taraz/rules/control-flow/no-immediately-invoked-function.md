@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Inline an immediately invoked function whose body returns one expression and needs no arguments or parameters. Bind its steps in the enclosing body when the call occupies an entire statement, return value, or single initializer. Branches or arguments may need to keep their evaluation order and scope. Async execution, generators, resource disposal, early returns, and reads of a function’s receiver or arguments can also require the boundary.
+Inline an immediately invoked function whose body returns one expression and needs no arguments or parameters. Bind its steps in the enclosing body when the call occupies an entire statement, return value, or single initializer. Branches or arguments can require their own evaluation order and scope. Async execution, generators, resource disposal, early returns, and reads of a function's receiver or arguments can require the boundary.
 
 ## [02]-[REFUSED]
 

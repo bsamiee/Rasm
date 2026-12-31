@@ -32,6 +32,8 @@ namespace Darkroom.Output.Proofs;
 internal static class ProofImages {
     private static readonly DisplayMapping.Coordinates s_coordinates = new(Some((Vector3.Zero, Vector3.One))) { UseAlpha = true };
 
+    // --- [PREVIEWS]
+
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
         => new((print.Identity, stack, print.Output, layer, difference, exposure, detail), size => {
@@ -72,20 +74,6 @@ internal static class ProofImages {
             from grade in IO.lift(plan.Grade(file))
             from pixels in OutputExport.Coordinates(camera, grade, extent, file.Region)
             select pixels, size, s_coordinates)), file.DisplayName, s_coordinates);
-
-    internal static Option<DisplayMapping> Mapping(OutputTarget target, LayerKey key) => key switch {
-        LayerKey.InverseDepth => DisplayMapping.For(PlaneRole.InverseDepth),
-        LayerKey.Position => Some<DisplayMapping>(new DisplayMapping.Coordinates { UseAlpha = true }),
-        LayerKey.Matte => Some<DisplayMapping>(new DisplayMapping.Color(None)),
-        LayerKey.Channel { Source: RenderChannel.Standard source } => toSeq(RenderGuide.Items).Find(guide => guide.Channel == source).Bind(static guide => DisplayMapping.For(guide.Plane))
-            || Some<DisplayMapping>(new DisplayMapping.Color(None)),
-        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage when target.BitDepth.Levels.IsNone || target.HighRange
-            => Some<DisplayMapping>(new DisplayMapping.Color(Some(ViewTransform.PbrNeutral)) { Unstated = Some(ColorEncoding.LinearSrgb) }),
-        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage or LayerKey.Channel => None,
-    };
-
-    internal static Option<DisplayMapping> Mapping(Option<DisplayMapping> whole, Option<string> channel)
-        => channel.Map<DisplayMapping>(name => DisplayMapping.ForChannel(name, whole)) || whole;
 
     // --- [SHEETS]
 
@@ -130,6 +118,22 @@ internal static class ProofImages {
             };
         }
     }
+
+    // --- [MAPPING]
+
+    internal static Option<DisplayMapping> Mapping(OutputTarget target, LayerKey key) => key switch {
+        LayerKey.InverseDepth => DisplayMapping.For(PlaneRole.InverseDepth),
+        LayerKey.Position => Some<DisplayMapping>(new DisplayMapping.Coordinates { UseAlpha = true }),
+        LayerKey.Matte => Some<DisplayMapping>(new DisplayMapping.Color(None)),
+        LayerKey.Channel { Source: RenderChannel.Standard source } => toSeq(RenderGuide.Items).Find(guide => guide.Channel == source).Bind(static guide => DisplayMapping.For(guide.Plane))
+            || Some<DisplayMapping>(new DisplayMapping.Color(None)),
+        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage when target.BitDepth.Levels.IsNone || target.HighRange
+            => Some<DisplayMapping>(new DisplayMapping.Color(Some(ViewTransform.PbrNeutral)) { Unstated = Some(ColorEncoding.LinearSrgb) }),
+        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage or LayerKey.Channel => None,
+    };
+
+    internal static Option<DisplayMapping> Mapping(Option<DisplayMapping> whole, Option<string> channel)
+        => channel.Map<DisplayMapping>(name => DisplayMapping.ForChannel(name, whole)) || whole;
 
     internal static string MappingNote(Option<DisplayMapping> mapping, CultureInfo culture)
         => Wording.Write(culture, mapping.Map(static display => display switch {

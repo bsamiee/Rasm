@@ -65,8 +65,6 @@ internal static class ArchDrawing {
                select name;
     }
 
-    // --- [SHEET]
-
     private static Fin<(Sheet Sheet, DrawingMarks Marks)> Laid(DocumentUnits units, DrawingScale scale, Arch arch) {
         DraftingConvention practice = units.Length.IsKnownUnitSystem(out UnitSystem system) && system is UnitSystem.Inches or UnitSystem.Feet ? DraftingConvention.Ncs : DraftingConvention.Iso;
         Seq<((Arch Bay, Seq<ArchStone> Stones) First, int Count)> elevations = toSeq(ArchGeometry.Shown(arch)
@@ -88,8 +86,6 @@ internal static class ArchDrawing {
                        (space.Right - style.TitleHeight, space.Bottom + style.TitleHeight), style.TitleHeight, LabelAnchor.Right)]));
         }).Head.ToFin(Fault.Of(ArchReason.SheetSmall, scale));
     }
-
-    // --- [ELEVATION]
 
     private static DrawingMarks Elevation(DocumentUnits units, StyleMetrics style, Arch arch, Seq<ArchStone> stones, int count) {
         double size = style.Scale.ToPaper(Quantities.From(arch.Length, units.Length)).Millimeters.ToDouble();
@@ -166,6 +162,5 @@ internal static class ArchDrawing {
     }
 
     private static Seq<Complex> Sides(Complex at) => GuideDrawing.OnAxis(at) ? [at] : [at, GuideDrawing.Reflect(at, -1d)];
-
     private static DrawingMarks Joined(Seq<DrawingMarks> parts) => parts.Fold(new DrawingMarks(), static (held, next) => held + next);
 }

@@ -41,6 +41,7 @@ internal static class DesignGraph {
     private static readonly Key s_field = new Key.Named("Field");
     private static readonly Key s_made = new Key.Named("Made");
     private static readonly Key s_on = new Key.Named("on");
+
     private static readonly GraphLayout s_layout = new() { Cell = new Vector2(200f, 22f), LayerGap = 56f };
 
     private static readonly Func<MaterialDesign, Graph> s_read = memo<MaterialDesign, Graph>(static design => {
@@ -72,6 +73,22 @@ internal static class DesignGraph {
                                                    : rows.Bind(static row => row.Preorder()).Filter(row => row is Group<StudioState> && row.Key.Exists(chosen.Contains))).IfNone([]),
     };
 
+    internal static Seq<Command<StudioState>> Actions { get; } = [
+        Row.Run<StudioState>("Pick a Stage", static state => Placement.Asked(state, "Pick a surface to open the stage visible there",
+            static hit => SurfaceTarget.Accepts(hit.Object), hit => Picked(state, hit))) with {
+            Help = "Click a joint to edit the pointing, or click a brick to see the stage that shows on its face.",
+        },
+        Row.Change<StudioState>("Take Along", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialDesign))).Bind(finish => finish.Design.Lifted(Nodes(state))).Map(part => state.With(bench => bench with { Graph = bench.Graph with { Taken = Some(part) } }))) with {
+            Shown = static state => !Nodes(state).IsEmpty,
+            Help = "Hold the chosen stages and fields, to lay them on another material.",
+        },
+        Row.Change<StudioState>("Lay Here", static state => state.Bench.Graph.Taken.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialDesign)))
+            .Bind(part => StudioState.Designed.Changed(state, design => Laid(design, part, state.Bench.Graph.Chosen.Lead)))) with {
+            Shown = static state => state.Bench.Graph.Taken.IsSome,
+            Help = "Lay what you took along on the chosen stage, or on top of all.",
+        },
+    ];
+
     private static IO<Unit> Picked(StudioState state, FaceHit hit)
         => (from material in new ReachedSurface(hit.Piece, [hit.Face]).Material(state.Document)
             from finish in IO.lift(() => MaterialFinish.Of(material).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))).OnMainThread
@@ -90,22 +107,6 @@ internal static class DesignGraph {
             from opened in StudioState.Picked(state.Document, material).OnMainThread
             from chosen in state.Bring(bench => bench with { Graph = bench.Graph with { Chosen = new Selection.Many([new Key.Named(stage.Key)]) } })
             select chosen).Bracket();
-
-    internal static Seq<Command<StudioState>> Actions { get; } = [
-        Row.Run<StudioState>("Pick a Stage", static state => Placement.Asked(state, "Pick a surface to open the stage visible there",
-            static hit => SurfaceTarget.Accepts(hit.Object), hit => Picked(state, hit))) with {
-            Help = "Click a joint to edit the pointing, or click a brick to see the stage that shows on its face.",
-        },
-        Row.Change<StudioState>("Take Along", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialDesign))).Bind(finish => finish.Design.Lifted(Nodes(state))).Map(part => state.With(bench => bench with { Graph = bench.Graph with { Taken = Some(part) } }))) with {
-            Shown = static state => !Nodes(state).IsEmpty,
-            Help = "Hold the chosen stages and fields, to lay them on another material.",
-        },
-        Row.Change<StudioState>("Lay Here", static state => state.Bench.Graph.Taken.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialDesign)))
-            .Bind(part => StudioState.Designed.Changed(state, design => Laid(design, part, state.Bench.Graph.Chosen.Lead)))) with {
-            Shown = static state => state.Bench.Graph.Taken.IsSome,
-            Help = "Lay what you took along on the chosen stage, or on top of all.",
-        },
-    ];
 
     // --- [READING]
 
@@ -140,7 +141,6 @@ internal static class DesignGraph {
     };
 
     private static string Named(Key key) => key is Key.Named { Name: var name } ? name : key.Identifier;
-
     private static Key.Named Kind(ListedMaterial material) => new(material.Name);
 
     private static Option<ListedMaterial> Listed(MaterialDesign design, GraphNode node)

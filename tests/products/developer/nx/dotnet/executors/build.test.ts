@@ -22,9 +22,6 @@ const BUILD_CHECK = {
     ].join('\n'),
 };
 
-const project = (properties: string, references: readonly string[] = []) =>
-    `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n${properties}  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference.replaceAll('&', '&amp;').replaceAll("'", '&apos;')}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
-
 const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>, configurations: Record.ReadonlyRecord<string, string> = {}) => ({
     ...BUILD_CHECK,
     ...Record.mapEntries(dependencies, (implicitDependencies, name) => [
@@ -32,6 +29,9 @@ const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>
         Formatter.formatJson({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'], options: { project: `${name}/${name}.csproj`, command: ['msbuild', '-restore', '-t:Build', `-p:Configuration=${configurations[name] ?? 'Debug'}`] } } } }),
     ]),
 });
+
+const project = (properties: string, references: readonly string[] = []) =>
+    `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n${properties}  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference.replaceAll('&', '&amp;').replaceAll("'", '&apos;')}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

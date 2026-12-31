@@ -11,9 +11,9 @@ import { Array, Cause, Effect, Function, Number, Option, Predicate, Record, Sche
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const REPORT_FOLDERS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
-const OWN_MODULES = new Set([import.meta.url, import.meta.resolve('@rasm/nx/evaluate')].map((url) => fileURLToPath(url)));
 const LAUNCHERS = [[], ['npx'], ['yarn'], ['bun'], ['bunx'], ['bun', 'x'], ['pnpm'], ['pnpm', 'exec'], ['pnpx']];
+const OWN_MODULES = new Set([import.meta.url, import.meta.resolve('@rasm/nx/evaluate')].map((url) => fileURLToPath(url)));
+const REPORT_FOLDERS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,11 +23,15 @@ const Server = Schema.Struct({
     env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     wait: Schema.optional(Schema.Struct(Struct.Record(['stdout', 'stderr'], Schema.optional(Schema.Unknown)))),
 });
+
 const Project = Schema.Struct({
     default: Schema.Boolean,
     fullyParallel: Schema.optional(Schema.Boolean),
     project: Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), workers: Schema.optional(Schema.Int), testMatch: Schema.optionalKey(Schema.Unknown), webServer: Schema.Array(Server) }),
 }).pipe(Schema.is, Schema.declare);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeLoader = Schema.decodeUnknownEffect(
     Schema.Struct({
         config: Schema.Struct({ defaultReporter: Schema.String }),
@@ -44,6 +48,7 @@ const decodeLoader = Schema.decodeUnknownEffect(
         }),
     }),
 );
+
 const decodeFull = Schema.decodeUnknownEffect(
     Schema.Struct({
         configDir: Schema.String,
@@ -53,9 +58,8 @@ const decodeFull = Schema.decodeUnknownEffect(
         projects: Schema.Array(Project),
     }),
 );
-const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir', 'outputFolder'], Schema.optionalKey(Schema.String))));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir', 'outputFolder'], Schema.optionalKey(Schema.String))));
 
 const task = (words: Array.NonEmptyReadonlyArray<string>) => {
     const [cli, verb = '', name = ''] = words.slice(-3);

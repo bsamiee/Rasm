@@ -9,13 +9,6 @@ namespace Darbast;
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static class Program {
-    private const string ArgumentsCode = "RUI0001";
-    private const string ArgumentsMessage = "expects <project> <plug-in> <toolbar file> <references> as full paths";
-    private const string UnloadableCode = "RUI0002";
-    private const string UnloadableMessage = "fails to load with its references";
-    private const string WriterKey = "RhinoToolbarWriter";
-    private const string WriterMethod = "WriteDiagnostics";
-
     private sealed class PlugInContext(string[] references, bool collectible) : AssemblyLoadContext(nameof(PlugInContext), isCollectible: collectible) {
         private static readonly FrozenSet<string> s_shared =
             $"{AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")}".Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
@@ -36,6 +29,13 @@ internal static class Program {
                 .Select(static path => NativeLibrary.TryLoad(path, out nint handle) ? handle : 0)
                 .FirstOrDefault(static handle => handle != 0);
     }
+
+    private const string ArgumentsCode = "RUI0001";
+    private const string ArgumentsMessage = "expects <project> <plug-in> <toolbar file> <references> as full paths";
+    private const string UnloadableCode = "RUI0002";
+    private const string UnloadableMessage = "fails to load with its references";
+    private const string WriterKey = "RhinoToolbarWriter";
+    private const string WriterMethod = "WriteDiagnostics";
 
     public static int Main(string[] args) => Run(args, Console.Error, collectible: false);
 

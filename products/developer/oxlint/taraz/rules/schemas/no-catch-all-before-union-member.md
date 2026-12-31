@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-With default `anyOf` matching, `Schema.Unknown`, `Schema.Any`, and `Schema.Void` accept every present input and prevent later members from decoding it. `oneOf` requires exactly one match, so its member order does not have this effect.
+With default `anyOf` matching, `Schema.Unknown`, `Schema.Any`, and `Schema.Void` accept every present input and prevent later members from decoding it. `oneOf` requires one match regardless of member order.
 
 ## [02]-[REFUSED]
 
@@ -24,4 +24,4 @@ Schema.Union([Schema.String, Schema.Unknown]);
 
 ## [04]-[FIX]
 
-Editors suggest moving the catch-all schema behind the last reachable member.
+Editors suggest moving the catch-all schema after the last reachable member.

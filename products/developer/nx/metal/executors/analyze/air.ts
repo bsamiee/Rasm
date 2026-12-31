@@ -3,15 +3,16 @@ import { Array, Graph, Number, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const VALUE_LIMIT = 128;
+
 const NAME = String.raw`"[^"]+"|[\w$\-.]+`;
+const ALLOCATION = /^ +value\.(?<callee>\d+)\.(?<slot>\d+)\[(?<bytes>\d+)\]:/gmv;
+const BY_VALUE = /^byval\((?<type>.+)\)$/v;
+const CALL = new RegExp(String.raw`\bcall\b[^\n@]*@(?<callee>${NAME})\(`, 'gv');
 const DEFINITION = new RegExp(String.raw`^define (?<internal>(?:internal|private) )?(?<result>[^\n@]*)@(?<name>${NAME})\((?<parameters>[^\n]*) \{\n`, 'gmv');
 const DELIMITER = /"[^"]*"|(?<open>[\(<\[\{])|(?<close>[\)>\]\}])|(?<gap>, | (?!addrspace\())/gv;
-const BY_VALUE = /^byval\((?<type>.+)\)$/v;
-const ALLOCATION = /^ +value\.(?<callee>\d+)\.(?<slot>\d+)\[(?<bytes>\d+)\]:/gmv;
-const VALUE_LIMIT = 128;
-const CALL = new RegExp(String.raw`\bcall\b[^\n@]*@(?<callee>${NAME})\(`, 'gv');
-const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"(?:, directory: "(?<directory>[^"]*)")?/gmv;
 const SCOPE = /^(?<scope>!\d+) = (?:distinct )?!DI(?:Subprogram|LexicalBlock\w*)\([^\n]*? file: (?<file>!\d+)(?:, line: (?<line>\d+))?/gmv;
+const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"(?:, directory: "(?<directory>[^"]*)")?/gmv;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,11 +37,14 @@ const allocations = ({ result = '', parameters = '' }: Readonly<Record<string, s
 };
 
 const Air = {
+    passes: ['-S', '-passes=function(print<stack-safety-local>)', '-o', '/dev/null', '-'],
     valueLimit: VALUE_LIMIT,
+
     layout: (air: string) => {
         const slots = groups(air, DEFINITION).flatMap(allocations);
         return slots.length > 0 ? [air, 'define private void @"call layout"() {', ...slots, '  ret void', '}'].join('\n') : air;
     },
+
     inspect: (air: string, stack: string) => {
         const files = new Map(groups(air, SOURCE).map(({ file, path = '', directory = '' }) => [file, isAbsolute(path) ? path : join(directory, path)]));
         const scopes = new Map(groups(air, SCOPE).map(({ scope, file, line }) => [scope, { path: files.get(file), line }]));
@@ -69,7 +73,6 @@ const Air = {
             .map((component) => component.map((index) => functions[index]?.place).find((place) => place !== undefined) ?? {});
         return { recursive, oversized };
     },
-    passes: ['-S', '-passes=function(print<stack-safety-local>)', '-o', '/dev/null', '-'],
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

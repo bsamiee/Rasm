@@ -1,10 +1,10 @@
 # [NO_NESTED_BACKDROP_FILTER]
 
-`taraz/no-nested-backdrop-filter` reports `backdrop-filter` under an ancestor that isolates a group, as the blur then reads that group in place of the page. Reference: [backdrop roots](https://drafts.csswg.org/filter-effects-2/#BackdropRoot).
+`taraz/no-nested-backdrop-filter` reports `backdrop-filter` under an ancestor that isolates a group; the blur reads that group in place of the page. Reference: [backdrop roots](https://drafts.csswg.org/filter-effects-2/#BackdropRoot).
 
 ## [01]-[REPORTS]
 
-An ancestor isolates a group through:
+Ancestors isolate a group through:
 - Active `backdrop-filter`, `filter`, `mask`, `clip-path` or `mix-blend-mode`
 - `opacity` below 1, including in a keyframe the ancestor uses. Naming `opacity` in a transition leaves its value unchanged
 - `will-change` naming one of these properties

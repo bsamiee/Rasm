@@ -5,13 +5,16 @@ import { runProcess } from '@rasm/process/run';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Effect, Schema } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeFindings = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ ruleId: Schema.String, file: Schema.String }))));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const ALIASES = '#define RELAY sdk::Size\ntypedef uint32_t Ordinal;\n';
 
 // --- [TESTS] ---------------------------------------------------------------------------

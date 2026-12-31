@@ -6,10 +6,12 @@ import { defineRules } from '#/define-rules';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const EVENT_TARGETS = ['document', 'navigation', 'process', 'visualViewport'];
+
 const DOM = new Map([
     ['addEventListener', true],
     ['removeEventListener', false],
 ]);
+
 const EMITTER = new Map([
     ['on', true],
     ['addListener', true],
@@ -19,6 +21,11 @@ const EMITTER = new Map([
 ]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const readFlag = (program: Program, options: Node, name: string): boolean | undefined => {
+    const option = program.option(options, name);
+    return option && Boolean(option.value);
+};
 
 // --- [WORKERS]
 
@@ -31,21 +38,7 @@ const leadingText = (program: Program, input: Node): string =>
 
 // --- [LISTENERS]
 
-const processes = (program: Program, statement: ESTree.Node): readonly ESTree.Node[] => {
-    const declaration = Node.as(statement, 'ImportDeclaration');
-    const isProcess = declaration !== undefined && declaration.importKind !== 'type' && /^(?:node:)?process$/v.test(declaration.source.value);
-    return (isProcess ? declaration.specifiers : []).flatMap((specifier) => {
-        const isDefault = specifier.type === 'ImportDefaultSpecifier' || (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && Node.name(specifier.imported) === 'default');
-        const reads = program.reads(specifier.local);
-        const defaults = reads.map((read) => Node.access(read)).flatMap(({ member, name }) => (member !== undefined && name === 'default' && specifier.type === 'ImportNamespaceSpecifier' ? [member] : []));
-        return isDefault ? reads : defaults;
-    });
-};
-
-const readFlag = (program: Program, options: Node, name: string): boolean | undefined => {
-    const option = program.option(options, name);
-    return option && Boolean(option.value);
-};
+const agrees = <A>(left: A | undefined, right: A | undefined): boolean => left === undefined || right === undefined || left === right;
 
 const isAborted = (program: Program, signal: Node): boolean => {
     const origin = program.origin(signal);
@@ -60,6 +53,17 @@ const isAborted = (program: Program, signal: Node): boolean => {
             }));
     const isOrphan = program.isGlobal(Node.as(controller, 'NewExpression')?.callee, 'AbortController') && !isOwned;
     return signal === undefined || (origin !== undefined && !isOrphan && program.value(origin) === undefined);
+};
+
+const processes = (program: Program, statement: ESTree.Node): readonly ESTree.Node[] => {
+    const declaration = Node.as(statement, 'ImportDeclaration');
+    const isProcess = declaration !== undefined && declaration.importKind !== 'type' && /^(?:node:)?process$/v.test(declaration.source.value);
+    return (isProcess ? declaration.specifiers : []).flatMap((specifier) => {
+        const isDefault = specifier.type === 'ImportDefaultSpecifier' || (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && Node.name(specifier.imported) === 'default');
+        const reads = program.reads(specifier.local);
+        const defaults = reads.map((read) => Node.access(read)).flatMap(({ member, name }) => (member !== undefined && name === 'default' && specifier.type === 'ImportNamespaceSpecifier' ? [member] : []));
+        return isDefault ? reads : defaults;
+    });
 };
 
 const readListener = (program: Program, callee: ESTree.Node, target: string) => {
@@ -83,8 +87,6 @@ const readListener = (program: Program, callee: ESTree.Node, target: string) => 
         ? []
         : [{ isAdded, call, target, handler, canDetach, identity: Node.isCallable(direct) || direct?.type === 'ObjectExpression' ? direct : reference, event: program.value(event)?.value, capture: settings === undefined || flag !== undefined ? Boolean(flag?.value) : readFlag(program, settings, 'capture') }];
 };
-
-const agrees = <A>(left: A | undefined, right: A | undefined): boolean => left === undefined || right === undefined || left === right;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

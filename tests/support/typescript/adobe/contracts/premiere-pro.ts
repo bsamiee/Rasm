@@ -3,12 +3,7 @@ import type uxp from 'adobe:uxp';
 import { Schema } from 'effect';
 import { HostContract } from '#/host-contract';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-declare const require: (id: 'uxp') => typeof uxp;
-declare const resolve: (specifier: string) => Sequence;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const premiereProContract = new HostContract({
     application: 'PPRO',
@@ -72,6 +67,11 @@ const premiereProContract = new HostContract({
         },
     ],
 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+declare const require: (id: 'uxp') => typeof uxp;
+declare const resolve: (specifier: string) => Sequence;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

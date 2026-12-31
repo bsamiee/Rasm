@@ -39,18 +39,6 @@ pub(crate) fn run(ctx: &Context, args: &RmArgs) -> Result<u8, AppError> {
     }
 }
 
-fn remove(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
-    let pool = Pool::open(ctx)?;
-    let held = pool.resolve(selected)?;
-    let deletion = pool.discard(&held, Removal::Rm)?;
-    let member = Named::from(&held);
-    ctx.out.report(Removed { project: &pool.project.name, member, deleted: deletion.is_some(), deletion: deletion.as_ref() }, || match deletion {
-        Some(_) => output::text(format_args!("deleted {member}")),
-        None => output::text(format_args!("dropped the record of {}", held.name)),
-    });
-    Ok(0)
-}
-
 pub(crate) fn release(ctx: &Context) -> Result<u8, AppError> {
     let cwd = current_directory()?;
     let workspace = Workspace::discover(&cwd)?;
@@ -85,4 +73,16 @@ pub(crate) fn release(ctx: &Context) -> Result<u8, AppError> {
             Ok(0)
         }
     }
+}
+
+fn remove(ctx: &Context, selected: Option<&str>) -> Result<u8, AppError> {
+    let pool = Pool::open(ctx)?;
+    let held = pool.resolve(selected)?;
+    let deletion = pool.discard(&held, Removal::Rm)?;
+    let member = Named::from(&held);
+    ctx.out.report(Removed { project: &pool.project.name, member, deleted: deletion.is_some(), deletion: deletion.as_ref() }, || match deletion {
+        Some(_) => output::text(format_args!("deleted {member}")),
+        None => output::text(format_args!("dropped the record of {}", held.name)),
+    });
+    Ok(0)
 }

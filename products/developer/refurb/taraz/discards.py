@@ -16,6 +16,7 @@ from refurb_taraz.symbols import classed, fullname, typed
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _CONSUMED = (*MATERIALIZED, "set(source)", "{*source}", "frozenset(source)", "collections.deque(source)", "collections.deque(source, maxlen=size)")
+
 _OUTCOMES = frozenset(map(fullname, (expression.Some, expression.Ok, expression.Error)))
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

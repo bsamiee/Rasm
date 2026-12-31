@@ -30,9 +30,7 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
         $"O:{typeof(Task).FullName}.{nameof(Task.ContinueWith)}", $"O:{typeof(Task<>).FullName}.{nameof(Task<>.ContinueWith)}");
 
     private readonly ImmutableArray<ISymbol> _defaultScheduler = host.Members($"P:{typeof(TaskScheduler).FullName}.{nameof(TaskScheduler.Default)}");
-
     private readonly ImmutableArray<ISymbol> _contextScheduler = host.Members($"M:{typeof(TaskScheduler).FullName}.{nameof(TaskScheduler.FromCurrentSynchronizationContext)}");
-
     private readonly INamedTypeSymbol? _scheduler = host.Type(typeof(TaskScheduler));
 
     private readonly ImmutableArray<ISymbol> _completed = host.Members(
@@ -40,12 +38,13 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
         "P:System.Threading.Tasks.ValueTask.CompletedTask", "O:System.Threading.Tasks.ValueTask.FromResult");
 
     private readonly ImmutableArray<ISymbol> _timerElapsed = host.Members("E:System.Timers.Timer.Elapsed");
-
     private readonly ImmutableArray<ISymbol> _timerSynchronization = host.Members("P:System.Timers.Timer.SynchronizingObject");
 
     private readonly ImmutableArray<ISymbol> _watcherConstructor = host.Members("M:Rhino.EventWatcher.#ctor(System.Boolean)");
 
     private readonly CallbackDispatch _dispatch = new(host, rhino);
+
+    // --- [OBSERVATIONS]
 
     internal IEnumerable<Observation.Call> Calls(IOperation operation, ImmutableArray<CallGraph.Edge> edges, bool changesThread, bool testsIterations, Func<DataFlow> flow, CancellationToken token) {
         (ExecutionThread thread, ISymbol? worker) = changesThread ? Context(operation, flow()) : default;
@@ -73,6 +72,44 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
         (ExecutionThread thread, ISymbol? worker) = Context(operation, flow());
         return new(parameter, thread, worker);
     }
+
+    private bool ExcludesSingleIteration(IOperation condition, bool outcome, DataFlow flow) {
+        bool Test(IOperation value, BinaryOperatorKind comparison, IOperation bound)
+            => flow.ReachingDefinitions(value) is [IPropertyReferenceOperation { Property: var property, Instance: { } receiver }]
+            && IsOneOf(property, grasshopper.Iterations)
+            && flow.ReachingDefinitions(receiver) is [IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol process }]
+            && OverriddenMembersAndSelf(process).Any(member => IsOneOf(member, grasshopper.Processes))
+            && ConstantNumber(bound) is double limit
+            && (comparison switch {
+                BinaryOperatorKind.Equals => limit == 1,
+                BinaryOperatorKind.NotEquals => limit != 1,
+                BinaryOperatorKind.LessThan => limit > 1,
+                BinaryOperatorKind.LessThanOrEqual => limit >= 1,
+                BinaryOperatorKind.GreaterThan => limit < 1,
+                BinaryOperatorKind.GreaterThanOrEqual => limit <= 1,
+                _ => (bool?)null,
+            }) is bool single && outcome != single;
+
+        return SkipConversions(condition) switch {
+            IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right, OperatorKind: var comparison }
+                => left.ConstantValue.HasValue ? Test(right, ReversedComparison(comparison), left) : Test(left, comparison, right),
+            IRelationalPatternOperation { Value: var limit, OperatorKind: var comparison } pattern when MatchedValue(pattern) is { } value => Test(value, comparison, limit),
+            IConstantPatternOperation { Value: var limit } pattern when MatchedValue(pattern) is { } value => Test(value, BinaryOperatorKind.Equals, limit),
+            _ => false,
+        };
+    }
+
+    private string? InterfaceKind(ISymbol member)
+        => member switch {
+            IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction } => null,
+            _ when rhino.Dispatchers.Contains(member) || IsOneOf(member, rhino.Headless) || IsOneOf(member, rhino.Serials) => null,
+            _ when InheritsFrom(member.ContainingType, rhino.Document) => "the Rhino document",
+            _ when rhino.IsControlMember(member) => "an Eto control",
+            _ when rhino.IsInterfaceType(member.ContainingType) => "a Rhino UI member",
+            _ when IsSame(member.ContainingType, rhino.App) && MemberType(member) is var type
+                && (rhino.IsInterfaceType(type) || InheritsFrom(type, rhino.Control)) => "a `RhinoApp` UI member",
+            _ => null,
+        };
 
     // --- [CALLBACKS]
 
@@ -166,45 +203,7 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
             || (source is IDefaultValueOperation or IObjectCreationOperation { Arguments: [] }
                 && IsOneOf(source.Type, _capturingTypes) && source.Type?.IsValueType is true));
 
-    private bool ExcludesSingleIteration(IOperation condition, bool outcome, DataFlow flow) {
-        bool Test(IOperation value, BinaryOperatorKind comparison, IOperation bound)
-            => flow.ReachingDefinitions(value) is [IPropertyReferenceOperation { Property: var property, Instance: { } receiver }]
-            && IsOneOf(property, grasshopper.Iterations)
-            && flow.ReachingDefinitions(receiver) is [IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol process }]
-            && OverriddenMembersAndSelf(process).Any(member => IsOneOf(member, grasshopper.Processes))
-            && ConstantNumber(bound) is double limit
-            && (comparison switch {
-                BinaryOperatorKind.Equals => limit == 1,
-                BinaryOperatorKind.NotEquals => limit != 1,
-                BinaryOperatorKind.LessThan => limit > 1,
-                BinaryOperatorKind.LessThanOrEqual => limit >= 1,
-                BinaryOperatorKind.GreaterThan => limit < 1,
-                BinaryOperatorKind.GreaterThanOrEqual => limit <= 1,
-                _ => (bool?)null,
-            }) is bool single && outcome != single;
-
-        return SkipConversions(condition) switch {
-            IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right, OperatorKind: var comparison }
-                => left.ConstantValue.HasValue ? Test(right, ReversedComparison(comparison), left) : Test(left, comparison, right),
-            IRelationalPatternOperation { Value: var limit, OperatorKind: var comparison } pattern when MatchedValue(pattern) is { } value => Test(value, comparison, limit),
-            IConstantPatternOperation { Value: var limit } pattern when MatchedValue(pattern) is { } value => Test(value, BinaryOperatorKind.Equals, limit),
-            _ => false,
-        };
-    }
-
     // --- [ACCESS]
-
-    private string? InterfaceKind(ISymbol member)
-        => member switch {
-            IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction } => null,
-            _ when rhino.Dispatchers.Contains(member) || IsOneOf(member, rhino.Headless) || IsOneOf(member, rhino.Serials) => null,
-            _ when InheritsFrom(member.ContainingType, rhino.Document) => "the Rhino document",
-            _ when rhino.IsControlMember(member) => "an Eto control",
-            _ when rhino.IsInterfaceType(member.ContainingType) => "a Rhino UI member",
-            _ when IsSame(member.ContainingType, rhino.App) && MemberType(member) is var type
-                && (rhino.IsInterfaceType(type) || InheritsFrom(type, rhino.Control)) => "a `RhinoApp` UI member",
-            _ => null,
-        };
 
     internal IEnumerable<Diagnostic> Find(
         CallGraph graph, ImmutableArray<Observation.Call> calls, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> commands,

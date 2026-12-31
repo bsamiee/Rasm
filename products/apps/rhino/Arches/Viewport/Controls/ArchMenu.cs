@@ -38,6 +38,7 @@ internal static class ArchMenu {
 
     private static readonly ICache<(Arch Arch, ArchType Type), Fin<Arch>> s_forms =
         new ConcurrentLruBuilder<(Arch, ArchType), Fin<Arch>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+
     private static readonly ConditionalWeakTable<Arch, Widget> s_numbers = [];
 
     private static readonly Property<ArchState, int> s_scroll = Property.Of(static (ArchState state) => state.Menu, static menu => menu.Row);
@@ -49,7 +50,7 @@ internal static class ArchMenu {
     private static readonly Key.Named s_trigger = new(nameof(ArchState.Menu));
     private static readonly WidgetStyle s_divider = new() { Stroke = WidgetStyleSheet.Tint(GuideDrawing.Ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d };
 
-    // --- [LAYOUT]
+    // --- [TRIGGER]
 
     public static (Widget Drawing, Seq<SKRect> Trigger, Seq<ArchState> Targets) At(WidgetState<ArchState> state, RhinoViewport viewport, CalloutViewport view) {
         ArchState current = state.Value;
@@ -99,21 +100,6 @@ internal static class ArchMenu {
         }
     }
 
-    private static bool OpenIn(Option<ProfileMenu> menu, Option<Guid> viewport) => menu.Exists(held => held.Viewport.ForAll(owner => viewport.ForAll(owner.Equals)));
-
-    private static Fin<Arch> Form(ArchState state, ArchType type)
-        => state.Type == type ? state.Arch : s_forms.GetOrAdd((state.Arch, type), proposal =>
-            state.Shaped(proposal.Arch.Shape.Taking(proposal.Type)).Map(static next => next.Arch));
-
-    private static Offer Edit(WidgetState<ArchState> state, WidgetStyle style, Key key, Readout label, Readout help,
-        Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
-        Fin<ArchState> Apply(ArchState held) => change(held).Map(next => next with { Menu = stay ? held.Menu : None });
-        Fin<Seq<ArchState>> proposal = reason.Match(static error => Error.New(error), () => state.Targets.Traverse(Apply).As());
-        Option<Seq<ArchState>> available = proposal.ToOption();
-        return new(Choice(key, label, proposal.Match(_ => help, static error => ArchReason.Said(error)),
-            available.Map(_ => state.Press((stay ? help : label).Written(RhinoQuantities.Of(state.Document)), Apply)), style), available);
-    }
-
     public static StateEdit Toggle(WidgetState<ArchState> state, Option<Guid> viewport = default) {
         ArchFamily family = state.Value.Type.Family;
         return new((picked, point, admitted) => {
@@ -123,6 +109,8 @@ internal static class ArchMenu {
             }).Ran(picked, point);
         });
     }
+
+    private static bool OpenIn(Option<ProfileMenu> menu, Option<Guid> viewport) => menu.Exists(held => held.Viewport.ForAll(owner => viewport.ForAll(owner.Equals)));
 
     private static Point3d Crown(Arch arch) => arch.Ring.IsNone ? arch.Top
         : arch.At(new Complex(0d, arch.Envelope.Max(static point => point.Imaginary)));
@@ -196,6 +184,10 @@ internal static class ArchMenu {
         return (strip, active.Filter(entry => strip.Parts.Exists(part => part.FocusKey == entry.Tile.Key)).Bind(static entry => entry.Proposal).IfNone(targets));
     }
 
+    private static Fin<Arch> Form(ArchState state, ArchType type)
+        => state.Type == type ? state.Arch : s_forms.GetOrAdd((state.Arch, type), proposal =>
+            state.Shaped(proposal.Arch.Shape.Taking(proposal.Type)).Map(static next => next.Arch));
+
     private static Seq<Offer> Options(WidgetState<ArchState> state, double size) {
         ArchState current = state.Value;
         WidgetStyle style = Lettered(s_quiet, size, selected: false);
@@ -222,6 +214,15 @@ internal static class ArchMenu {
             + (current.Type.Lobes.IsSome ? Count(ArchParameters.Lobes, "1 lobe", static count => Readout.Of($"{count} lobes")) : [])
             + (current.Arch.Ring.IsSome ? Count(ArchParameters.StoneCount, "1 stone", static count => Readout.Of($"{count} stones")) : [])
             + Count(ArchParameters.Bays, "1 arch", static count => Readout.Of($"{count} arches"))).Strict();
+    }
+
+    private static Offer Edit(WidgetState<ArchState> state, WidgetStyle style, Key key, Readout label, Readout help,
+        Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
+        Fin<ArchState> Apply(ArchState held) => change(held).Map(next => next with { Menu = stay ? held.Menu : None });
+        Fin<Seq<ArchState>> proposal = reason.Match(static error => Error.New(error), () => state.Targets.Traverse(Apply).As());
+        Option<Seq<ArchState>> available = proposal.ToOption();
+        return new(Choice(key, label, proposal.Match(_ => help, static error => ArchReason.Said(error)),
+            available.Map(_ => state.Press((stay ? help : label).Written(RhinoQuantities.Of(state.Document)), Apply)), style), available);
     }
 
     private static WidgetStyle Lettered(ColorBinding ink, double size, bool selected) {

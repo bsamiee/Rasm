@@ -18,15 +18,10 @@ using Rasm.RhinoCommon.Render;
 
 namespace Darkroom;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     internal static TimeProvider Clock { get; } = TimeProvider.System;
-    internal static Instant Now => Clock.GetCurrentInstant();
-    internal static DateTimeZone Zone => BclDateTimeZone.FromTimeZoneInfo(Clock.LocalTimeZone);
-    internal static LocalDate Today => Clock.GetLocalNow().DateTime.ToLocalDateTime().Date;
-
-    public static PlugInDefinition Definition => s_definition.Value;
 
     private static readonly Lazy<PlugInDefinition> s_definition = new(static () => new PlugInDefinition {
         Registered = [RenderRegistrations.DefinedEffect<GradeEffect>()],
@@ -42,4 +37,10 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
             DocumentEvents.Each(static doc => SkyLighting.Follow(doc)),
         ],
     });
+
+    internal static Instant Now => Clock.GetCurrentInstant();
+    internal static DateTimeZone Zone => BclDateTimeZone.FromTimeZoneInfo(Clock.LocalTimeZone);
+    internal static LocalDate Today => Clock.GetLocalNow().DateTime.ToLocalDateTime().Date;
+
+    public static PlugInDefinition Definition => s_definition.Value;
 }

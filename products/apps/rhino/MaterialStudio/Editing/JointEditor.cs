@@ -18,44 +18,12 @@ namespace MaterialStudio.Editing;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class JointEditor {
-    private static readonly float s_enlarged = 5f * (float)UnitsNet.Length.FromMeters(1).DtpPoints.ToDouble();
     private const float Behind = 0.014f;
     private const float Proud = 0.006f;
+
+    private static readonly float s_enlarged = 5f * (float)UnitsNet.Length.FromMeters(1).DtpPoints.ToDouble();
     private static readonly ElementStyle s_unit = Filled(0.3f);
     private static readonly ElementStyle s_mortar = Filled(0.12f);
-
-    private static ElementStyle Filled(float alpha) => ElementStyle.Styled(new StyleRole(), new ViewStyle {
-        Fills = Seq<Paint>(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Clamped(alpha) }),
-    });
-
-    // --- [SECTION]
-
-    extension(material_joint joint) {
-        private float Lined(float at, float width)
-            => joint.line.width > 0f ? joint.line.rise * float.Max(0f, 1f - float.Pow(float.Abs(at) * width / joint.line.width, float.Max(joint.line.fullness, 0.1f))) : 0f;
-
-        private float Depth(float at, float width)
-            => joint.recess + 0.5f * float.Abs(joint.splay) + joint.hollow * (1f - float.Pow(float.Abs(at), joint.fullness))
-                + 0.5f * joint.splay * at * float.Sin(joint.shed) - joint.Lined(at, width);
-
-        private material_joint Edged(float foot, float head) {
-            float shed = float.Abs(float.Sin(joint.shed)) > 0.5f ? joint.shed : float.Pi / 2f;
-            float splay = (head - foot) / float.Sin(shed);
-            return joint with { recess = foot - 0.5f * float.Abs(splay) + 0.5f * splay * float.Sin(shed), splay = splay, shed = shed };
-        }
-    }
-
-    private static Grips<material_joint> Points(float width) {
-        return Grips.Fixed(
-            Point(-1f, (joint, depth) => joint.Edged(depth, joint.Depth(1f, width))),
-            Point(0f, (joint, depth) => joint with { hollow = depth + joint.Lined(0f, width) - joint.recess - 0.5f * float.Abs(joint.splay) }),
-            Point(1f, (joint, depth) => joint.Edged(joint.Depth(-1f, width), depth)));
-
-        Lens<material_joint, Vector2> Point(float at, Func<material_joint, float, material_joint> moved)
-            => Lens<material_joint, Vector2>.New(joint => new Vector2(-joint.Depth(at, width), at * width / 2f), to => joint => moved(joint, -to.X));
-    }
-
-    // --- [DESIGNS]
 
     internal static Group<StudioState> Joints { get; } = new() {
         Name = nameof(Joints),
@@ -72,8 +40,6 @@ internal static class JointEditor {
             (Row.Of(joint.Property) with { Name = "Section", Help = "Drag an edge to rake or slope the joint, and its middle to hollow or round it." }).Drawn(held => Drawn(held, width)),
         ];
     }
-
-    // --- [DRAWING]
 
     private static View Drawn(Bound<material_joint> value, float width) {
         float joint = width / 2f;
@@ -96,5 +62,34 @@ internal static class JointEditor {
             => Closed(s_unit, [new Vector2(-Behind, low), new Vector2(0f, low), new Vector2(0f, high), new Vector2(-Behind, high)]);
 
         static View Closed(ElementStyle style, Seq<Vector2> corners) => new View.Mark(new Figure.Path(corners) { Closed = true }) { Inspect = false, Style = style };
+    }
+
+    private static Grips<material_joint> Points(float width) {
+        return Grips.Fixed(
+            Point(-1f, (joint, depth) => joint.Edged(depth, joint.Depth(1f, width))),
+            Point(0f, (joint, depth) => joint with { hollow = depth + joint.Lined(0f, width) - joint.recess - 0.5f * float.Abs(joint.splay) }),
+            Point(1f, (joint, depth) => joint.Edged(joint.Depth(-1f, width), depth)));
+
+        Lens<material_joint, Vector2> Point(float at, Func<material_joint, float, material_joint> moved)
+            => Lens<material_joint, Vector2>.New(joint => new Vector2(-joint.Depth(at, width), at * width / 2f), to => joint => moved(joint, -to.X));
+    }
+
+    private static ElementStyle Filled(float alpha) => ElementStyle.Styled(new StyleRole(), new ViewStyle {
+        Fills = Seq<Paint>(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Clamped(alpha) }),
+    });
+
+    extension(material_joint joint) {
+        private float Lined(float at, float width)
+            => joint.line.width > 0f ? joint.line.rise * float.Max(0f, 1f - float.Pow(float.Abs(at) * width / joint.line.width, float.Max(joint.line.fullness, 0.1f))) : 0f;
+
+        private float Depth(float at, float width)
+            => joint.recess + 0.5f * float.Abs(joint.splay) + joint.hollow * (1f - float.Pow(float.Abs(at), joint.fullness))
+                + 0.5f * joint.splay * at * float.Sin(joint.shed) - joint.Lined(at, width);
+
+        private material_joint Edged(float foot, float head) {
+            float shed = float.Abs(float.Sin(joint.shed)) > 0.5f ? joint.shed : float.Pi / 2f;
+            float splay = (head - foot) / float.Sin(shed);
+            return joint with { recess = foot - 0.5f * float.Abs(splay) + 0.5f * splay * float.Sin(shed), splay = splay, shed = shed };
+        }
     }
 }
