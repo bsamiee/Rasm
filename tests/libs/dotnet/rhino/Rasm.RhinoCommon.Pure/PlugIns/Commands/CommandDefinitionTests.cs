@@ -10,9 +10,7 @@ namespace Rasm.RhinoCommon.Pure.Tests.PlugIns.Commands;
 
 public sealed class CommandDefinitionTests {
     private sealed record Size(int Width, int Height);
-
     private sealed record Frame(Size Outer, Size Inner);
-
     private sealed record Wall(double Height);
 
     private static readonly Property<Wall, double> s_height = Property.Of(static (Wall wall) => wall.Height) with { Domain = static _ => new Domain<double>.Measured(Scale.Length) };

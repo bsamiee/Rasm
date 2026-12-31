@@ -14,6 +14,50 @@ namespace Rasm.Traversals;
 public static class GraphSearch {
     private readonly record struct Frontier<TVertex, TRead>(Seq<TVertex> Pending, Seq<Seq<TVertex>> Layers, HashMap<TVertex, Fin<TRead>> Readings) where TVertex : notnull;
 
+    private static Seq<Seq<TVertex>> Partitioned<TVertex>(IEnumerable<TVertex> vertices, Func<TVertex, int> label) {
+        ILookup<int, TVertex> groups = vertices.ToLookup(label);
+        return toSeq(Enumerable.Range(0, groups.Count).Select(index => toSeq(groups[index]).Strict())).Strict();
+    }
+
+    private static Option<TResult> WithinEndpoints<TVertex, TResult>(
+        IImplicitVertexSet<TVertex> vertices, TVertex source, TVertex target, TResult trivial, Func<Option<TResult>> search, CancellationToken cancellationToken) where TVertex : notnull {
+        cancellationToken.ThrowIfCancellationRequested();
+        return !vertices.ContainsVertex(source) || !vertices.ContainsVertex(target) ? None
+            : EqualityComparer<TVertex>.Default.Equals(source, target) ? Some(trivial) : search();
+    }
+
+    private static TSearch StopAt<TSearch, TVertex>(TSearch search, TVertex target, Action<TSearch, VertexAction<TVertex>> onVisit) where TSearch : class, IComputation {
+        onVisit(search, vertex => {
+            if (EqualityComparer<TVertex>.Default.Equals(vertex, target))
+                search.Abort();
+        });
+        return search;
+    }
+
+    private static void Compute(IComputation search, Action run, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        using CancellationTokenRegistration registration = cancellationToken.Register(search.Abort);
+        search.Started += (_, _) => {
+            if (cancellationToken.IsCancellationRequested)
+                search.Abort();
+        };
+        run();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private static Option<Seq<TEdge>> RunPath<TVertex, TEdge>(
+        IComputation search, Action run, IDisposable observation, TVertex target, TryFunc<TVertex, IEnumerable<TEdge>> path, CancellationToken cancellationToken) {
+        using (observation) {
+            Compute(search, run, cancellationToken);
+            return path(target, out IEnumerable<TEdge> edges) ? Some(toSeq(edges).Strict()) : None;
+        }
+    }
+
+    private static Option<(Seq<TEdge> Path, double Distance)> WeightedPath<TVertex, TEdge>(TVertex target, IDistancesCollection<TVertex> distances, Seq<TEdge> path)
+        => distances.TryGetDistance(target, out double total) && double.IsFinite(total) ? Some((Path: path, Distance: total)) : None;
+
+    // --- [DIRECTED]
+
     extension<TVertex, TEdge>(IVertexListGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
         public (Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Components {
             get {
@@ -124,6 +168,8 @@ public static class GraphSearch {
         }
     }
 
+    // --- [UNDIRECTED]
+
     extension<TVertex, TEdge>(IUndirectedGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
         public Seq<Seq<TVertex>> Components {
             get {
@@ -151,6 +197,8 @@ public static class GraphSearch {
             }, cancellationToken);
     }
 
+    // --- [IMPLICIT]
+
     public static IO<(Seq<TVertex> Vertices, HashMap<TVertex, Fin<TRead>> Readings)> Reach<TVertex, TRead>(
         Seq<TVertex> roots, Func<TVertex, IO<TRead>> read, Func<TVertex, TRead, Seq<TVertex>> neighbors,
         Option<int> maxDepth = default, Func<TVertex, int, Error, bool>? retainFailure = null) where TVertex : notnull {
@@ -175,46 +223,4 @@ public static class GraphSearch {
             => IO.liftVAsync(scope => read(vertex).RunAsync(scope)).Map(Fin.Succ)
                 | @catch(error => !error.Is(Errors.Cancelled) && retain(vertex, depth, error), static error => IO.pure(Fin.Fail<TRead>(error)));
     }
-
-    private static Seq<Seq<TVertex>> Partitioned<TVertex>(IEnumerable<TVertex> vertices, Func<TVertex, int> label) {
-        ILookup<int, TVertex> groups = vertices.ToLookup(label);
-        return toSeq(Enumerable.Range(0, groups.Count).Select(index => toSeq(groups[index]).Strict())).Strict();
-    }
-
-    private static Option<TResult> WithinEndpoints<TVertex, TResult>(
-        IImplicitVertexSet<TVertex> vertices, TVertex source, TVertex target, TResult trivial, Func<Option<TResult>> search, CancellationToken cancellationToken) where TVertex : notnull {
-        cancellationToken.ThrowIfCancellationRequested();
-        return !vertices.ContainsVertex(source) || !vertices.ContainsVertex(target) ? None
-            : EqualityComparer<TVertex>.Default.Equals(source, target) ? Some(trivial) : search();
-    }
-
-    private static TSearch StopAt<TSearch, TVertex>(TSearch search, TVertex target, Action<TSearch, VertexAction<TVertex>> onVisit) where TSearch : class, IComputation {
-        onVisit(search, vertex => {
-            if (EqualityComparer<TVertex>.Default.Equals(vertex, target))
-                search.Abort();
-        });
-        return search;
-    }
-
-    private static void Compute(IComputation search, Action run, CancellationToken cancellationToken) {
-        cancellationToken.ThrowIfCancellationRequested();
-        using CancellationTokenRegistration registration = cancellationToken.Register(search.Abort);
-        search.Started += (_, _) => {
-            if (cancellationToken.IsCancellationRequested)
-                search.Abort();
-        };
-        run();
-        cancellationToken.ThrowIfCancellationRequested();
-    }
-
-    private static Option<Seq<TEdge>> RunPath<TVertex, TEdge>(
-        IComputation search, Action run, IDisposable observation, TVertex target, TryFunc<TVertex, IEnumerable<TEdge>> path, CancellationToken cancellationToken) {
-        using (observation) {
-            Compute(search, run, cancellationToken);
-            return path(target, out IEnumerable<TEdge> edges) ? Some(toSeq(edges).Strict()) : None;
-        }
-    }
-
-    private static Option<(Seq<TEdge> Path, double Distance)> WeightedPath<TVertex, TEdge>(TVertex target, IDistancesCollection<TVertex> distances, Seq<TEdge> path)
-        => distances.TryGetDistance(target, out double total) && double.IsFinite(total) ? Some((Path: path, Distance: total)) : None;
 }

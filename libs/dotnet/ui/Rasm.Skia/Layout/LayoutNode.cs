@@ -26,21 +26,28 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait Timed = new(1u << 0, static layout => layout.Timed);
     public static readonly NodeTrait Expiring = new(1u << 1, static layout => layout.View.Behavior.Expires.IsSome);
     public static readonly NodeTrait Pointing = new(1u << 2, static layout => layout.View is View.Plotted { Pointed.IsSome: true } or View.Plotted { Crosshair.IsSome: true });
+
     public static readonly NodeTrait Watching = new(1u << 3, static layout => layout.View is { Behavior.Interaction.IsSome: true }
         or View.Plotted { Hovered.IsSome: true } or View.Plotted { Pointed.IsSome: true });
+
     public static readonly NodeTrait Highlighted = new(1u << 4, static layout => layout.View.Style.States.Contains(StyleState.Highlighted));
     public static readonly NodeTrait Scrolling = new(1u << 5, static layout => layout.View.Case<View.Scroll>().IsSome);
+
     public static readonly NodeTrait Shifting = new(1u << 6, static layout => layout.View is View.Scroll
         || layout.Children.Exists(static child => child.View.BoxSizing.Sticks.IsSome));
+
     public static readonly NodeTrait Listing = new(1u << 7, static layout => layout.View is View.List);
     public static readonly NodeTrait Hosting = new(1u << 8, static layout => layout.View is View.Native || (layout.View.Style.Role.IsSome && layout.Style.Backdrop.IsSome));
     public static readonly NodeTrait Transiting = new(1u << 9, static layout => layout.Style.Transition.Exists(static curve => curve.Animates));
     public static readonly NodeTrait Shortcut = new(1u << 10, static layout => layout.View.Accessibility.Shortcut.IsSome);
     public static readonly NodeTrait Blended = new(1u << 11, static layout => layout.Style.Cascaded.Blend.IsSome);
+
     public static readonly NodeTrait Extended = new(1u << 12, static layout =>
         layout.View is View.Image { Source.Info: { ColorType: SKColorType.RgbaF16 or SKColorType.RgbaF32 } or { ColorSpace.IsSrgb: false } });
+
     public static readonly NodeTrait LivePicture = new(1u << 13, static layout => layout.View is Controls.Images.LivePicture);
     public static readonly NodeTrait Opening = new(1u << 14, static layout => layout.View is View.Opening || !layout.View.Behavior.Menu.IsEmpty);
+
     public static readonly NodeTrait Realigning = new(1u << 15, static layout => layout.View is View.Plotted plot && layout.Style.Transition.IsNone
         && plot.Plane.Dimensions.Exists(static dimension => !dimension.Axis.Stops.IsEmpty) && Tweens.Timed(layout).Move.Animates);
 
@@ -118,23 +125,17 @@ internal closed record LayoutNode {
     internal Seq<LayoutNode> Members { get; init { field = value; HasSharedMembers = value.Exists(static member => member.HasSharedColumns); Settled = None; } }
     internal Seq<int> Ordinals { get; init; }
     private bool HasSharedMembers { get; init; }
+
     private Option<(Option<PlotFrame> Plot, Option<float> Rounded, SKRect Ink, SKRect Reach,
         SKRect Touch, uint Self, uint Subtree, HashMap<LayoutNode, float> StickyLimits)> Settled { get; init; }
+
+    internal bool HasSharedColumns => HasSharedMembers || View is View.Grid { Columns.Shared.IsSome: true };
 
     public virtual bool Equals([NotNullWhen(true)] LayoutNode? other) => ReferenceEquals(this, other);
 
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
 
-    internal bool HasSharedColumns => HasSharedMembers || View is View.Grid { Columns.Shared.IsSome: true };
-
     // --- [MEASUREMENT]
-
-    internal float Basis(PhysicalAxis along, float space) => Sized(along).Based(along.Of(Intrinsic), space, Cascade.Theme);
-
-    internal float Occupied(PhysicalAxis along, float space) {
-        (float basis, float most, float weight, float least, _) = Sized(along).Track(along.Of(Intrinsic), space, Cascade.Theme);
-        return float.Min(most, float.MaxNumber(least, weight > 0f ? space : float.Min(basis, space)));
-    }
 
     internal Lazy<float> Least => s_minimumWidths.GetValue(this, static node => new(
         () => Layouts.Measure(node, PhysicalAxis.Horizontal, float.PositiveInfinity, minimum: true)));
@@ -158,6 +159,13 @@ internal closed record LayoutNode {
             .Map(stack => Cascade.Theme.Points(stack.Gap))
             .IfNone(() => Style[LengthProperty.Gap]);
 
+    internal float Basis(PhysicalAxis along, float space) => Sized(along).Based(along.Of(Intrinsic), space, Cascade.Theme);
+
+    internal float Occupied(PhysicalAxis along, float space) {
+        (float basis, float most, float weight, float least, _) = Sized(along).Track(along.Of(Intrinsic), space, Cascade.Theme);
+        return float.Min(most, float.MaxNumber(least, weight > 0f ? space : float.Min(basis, space)));
+    }
+
     // --- [BOUNDS]
 
     internal SKRect ContentBox {
@@ -168,28 +176,22 @@ internal closed record LayoutNode {
     }
 
     internal float Inset => View.Style.Role.IsSome ? Style[LengthProperty.Inset] : 0f;
+    internal Seq<FilterEffect> Filters => View.Style.Role.IsSome ? Style.Filters : [];
+    internal SKRect Painted => FilterEffect.Expand(Filters, InkBounds);
+    internal SKRect SubtreeBounds => FilterEffect.Expand(Filters, LayerBounds);
+    internal SKRect Touch => Settled.Map(static held => held.Touch).IfNone(InkBounds);
+    internal SKRect LocalSubtreeBounds => NodePlace.Absolute(SubtreeBounds, SKPoint.Empty - Frame.Location);
+    internal SKRect LocalLayerBounds => NodePlace.Absolute(LayerBounds, SKPoint.Empty - Frame.Location);
 
     private float Overhang => View.Style.Role.IsSome || View.Traced.IsSome ? Style.Overhang : 0f;
+    private SKRect InkBounds => Settled.Map(static held => held.Ink).IfNone(() => Ink(None));
+    private SKRect LayerBounds => Settled.Map(static held => held.Reach).IfNone(InkBounds);
 
     private protected virtual SKRect Ink(Option<PlotFrame> plot) => SKRect.Inflate(Frame, Overhang, Overhang);
 
-    private SKRect InkBounds => Settled.Map(static held => held.Ink).IfNone(() => Ink(None));
-
-    private SKRect LayerBounds => Settled.Map(static held => held.Reach).IfNone(InkBounds);
-
-    internal Seq<FilterEffect> Filters => View.Style.Role.IsSome ? Style.Filters : [];
-
-    internal SKRect Painted => FilterEffect.Expand(Filters, InkBounds);
-
-    internal SKRect SubtreeBounds => FilterEffect.Expand(Filters, LayerBounds);
-
-    internal SKRect Touch => Settled.Map(static held => held.Touch).IfNone(InkBounds);
-
-    internal SKRect LocalSubtreeBounds => NodePlace.Absolute(SubtreeBounds, SKPoint.Empty - Frame.Location);
-
-    internal SKRect LocalLayerBounds => NodePlace.Absolute(LayerBounds, SKPoint.Empty - Frame.Location);
-
     // --- [PLACEMENT]
+
+    internal Option<SKMatrix> Transform => View.Style.Transform.Map(turn => Turned(turn, SKPoint.Empty));
 
     internal Sizing Sized(PhysicalAxis along) => along.Map(horizontal: View.Width, vertical: View.Height);
 
@@ -198,15 +200,12 @@ internal closed record LayoutNode {
 
     internal bool Adapts(LayoutPass pass, SKSize offer) => Scope.Exists(scope => scope.Adapts(Room(pass, offer)));
 
-    internal Option<SKMatrix> Transform => View.Style.Transform.Map(turn => Turned(turn, SKPoint.Empty));
-
     internal SKMatrix Turned(SKMatrix turn, SKPoint origin) {
         SKPoint pivot = new(origin.X + Frame.Width / 2f, origin.Y + Frame.Height / 2f);
         return SKMatrix.CreateTranslation(-pivot.X, -pivot.Y).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(pivot.X, pivot.Y));
     }
 
     internal Option<PlotFrame> Plotted(SKPoint origin) => View.Case<View.Plotted>().Map(plotted => plotted.Plane.In(Data).Translated(origin));
-
     internal SKRect Pictured(View.Image image) => image.Rules.Fitted(ContentBox, image.Source.Info.Size);
 
     internal SKRect Flowed(SKRect rect, bool mirrors) {
@@ -229,23 +228,11 @@ internal closed record LayoutNode {
     // --- [STYLING]
 
     internal float Alpha => (float)View.Style.Opacity * (ReferenceEquals(Style, Cascade.Enclosing) ? 1f : Style.Opacity);
-
     internal bool Visible => Alpha > 0f;
-
     internal bool Enabled => !Style.Phase.Has(StyleState.Disabled);
-
     internal Option<Drop> Drop => View.Behavior.Drop.Filter(_ => Enabled);
-
     internal bool HasBackground => View.Style.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
-
     internal bool ClipsContent => View.Style.Role.IsSome && Style.Cascaded.Clips.IfNone(noneValue: false);
-    internal bool Clips(View child) => View.Clips(child) || ClipsContent;
-
-    private HashSet<StyleState> States => View.Style.States.Union(Live);
-
-    internal RoleStyle Styled(StyleRole role) => Cascade.Resolve(role, States);
-
-    internal RoleStyle Within(StyleRole role) => Inner.Resolve(role, States);
 
     internal Seq<Icon.Art> Artwork
         => (View.Case<View.Glyph>().Map(static glyph => glyph.Icon).ToSeq()
@@ -257,14 +244,17 @@ internal closed record LayoutNode {
         => (View.Style.Role.IsSome && Style.Inputs.Timed) || View is View.Image { Source: ImageSource.Encoded { Animated: true } }
             || Artwork.Exists(art => art.AnimatedIn(Inner.Background));
 
+    internal bool Clips(View child) => View.Clips(child) || ClipsContent;
+    internal RoleStyle Styled(StyleRole role) => Cascade.Resolve(role, States);
+    internal RoleStyle Within(StyleRole role) => Inner.Resolve(role, States);
+
+    private HashSet<StyleState> States => View.Style.States.Union(Live);
+
     // --- [STRUCTURE]
 
     internal Seq<LayoutNode> Preorder => toSeq(SuperEnumerable.TraverseDepthFirst(this, static held => held.Children));
-
     internal bool IsHandle => Path.Last == Some(View.Handle);
-
     internal Option<Text> TextNode => this is Text text ? Some(text) : None;
-
     internal Option<Seq<Key>> Lead => View.Behavior.Interaction.Bind(part => part.Revealed(this));
 
     internal bool SameStructure(LayoutNode other) => ReferenceEquals(_structure, other._structure);
@@ -272,7 +262,6 @@ internal closed record LayoutNode {
     // --- [TRAITS]
 
     private uint SelfTraits => Settled.Map(static held => held.Self).IfNone(() => NodeTrait.Evaluate(this));
-
     private uint SubtreeTraits => Settled.Map(static held => held.Subtree).IfNone(() => SelfTraits);
 
     internal bool HasTrait(NodeTrait trait) => (SubtreeTraits & trait.Key) is not 0u;
@@ -317,14 +306,6 @@ internal closed record LayoutNode {
             };
         });
 
-    private HashMap<LayoutNode, float> StickyLimitsOf(Seq<LayoutNode> children) {
-        SKRect box = ContentBox;
-        return children.FoldBack((Limits: HashMap<LayoutNode, float>(), Next: new Vector2(Mirrors ? box.Left : box.Right, box.Bottom)),
-            (state, child) => child.View.BoxSizing.Sticks.Map(axis => (
-                Limits: state.Limits.AddOrUpdate(child, axis.Of(state.Next)),
-                Next: axis.With(state.Next, Mirrors && axis == PhysicalAxis.Horizontal ? child.Frame.Right : axis.Of(child.Frame.Location)))).IfNone(state)).Limits;
-    }
-
     internal LayoutNode Moved(PhysicalAxis along, float start)
         => along.Of(Frame.Location).CompareTo(start) is 0 ? this : this with { Frame = along.Spanned(Frame, start, along.Of(Frame.Size)) };
 
@@ -335,6 +316,14 @@ internal closed record LayoutNode {
 
     internal LayoutNode WithMembers(Seq<LayoutNode> members)
         => Members == members ? this : this with { Members = members, Children = Corresponding(Children, Members, members) };
+
+    private HashMap<LayoutNode, float> StickyLimitsOf(Seq<LayoutNode> children) {
+        SKRect box = ContentBox;
+        return children.FoldBack((Limits: HashMap<LayoutNode, float>(), Next: new Vector2(Mirrors ? box.Left : box.Right, box.Bottom)),
+            (state, child) => child.View.BoxSizing.Sticks.Map(axis => (
+                Limits: state.Limits.AddOrUpdate(child, axis.Of(state.Next)),
+                Next: axis.With(state.Next, Mirrors && axis == PhysicalAxis.Horizontal ? child.Frame.Right : axis.Of(child.Frame.Location)))).IfNone(state)).Limits;
+    }
 
     private static Seq<LayoutNode> Corresponding(Seq<LayoutNode> nodes, Seq<LayoutNode> before, Seq<LayoutNode> after) {
         return nodes == before ? after : nodes.IsEmpty || after.IsEmpty ? nodes : Replace();
@@ -357,11 +346,8 @@ internal sealed record NodePlace(SKPoint Origin, SKRect Clip, Option<PlotFrame> 
     internal SKMatrix Transform { get; init { field = value; _inverse = value.Inverse; } } = SKMatrix.Identity;
 
     internal static NodePlace Root(LayoutNode layout, SKRect window) => new NodePlace(SKPoint.Empty, window, None).Turned(layout);
-
     internal static SKRect Absolute(SKRect frame, SKPoint origin) => new(frame.Left + origin.X, frame.Top + origin.Y, frame.Right + origin.X, frame.Bottom + origin.Y);
-
     internal Option<SKPoint> Local(SKPoint at) => _inverse.Map(held => held.MapPoint(at));
-
     internal Option<PlotFrame> Plotted(LayoutNode layout) => layout.Plotted(Absolute(layout.Frame, Origin).Location) | Plot;
 
     internal NodePlace Within(LayoutNode parent, LayoutNode child, HashMap<Seq<Key>, float> offsets) {
@@ -386,7 +372,6 @@ internal sealed class Placements(HashMap<Seq<Key>, LayoutNode> index, HashMap<Se
             (Owner: this, Node: layout, Offsets: offsets, Window: window)));
 
     internal Option<NodePlace> Find(Seq<Key> path) => At(path).Map(static placed => placed.Place);
-
     internal Option<SKRect> Frame(Seq<Key> path) => At(path).Map(static placed => placed.Place.Transform.MapRect(placed.Frame));
 
     internal Seq<PlacedNode> PaintOrder(LayoutNode root)
@@ -398,7 +383,6 @@ internal sealed class Placements(HashMap<Seq<Key>, LayoutNode> index, HashMap<Se
 
 internal sealed record PlacedNode(LayoutNode Layout, NodePlace Place) {
     internal RoleStyle Style { get; init; } = Layout.Style;
-
     internal SKRect Frame { get; init; } = NodePlace.Absolute(Layout.Frame, Place.Origin);
 
     internal PlacedNode Within(LayoutNode child, HashMap<Seq<Key>, float> offsets)

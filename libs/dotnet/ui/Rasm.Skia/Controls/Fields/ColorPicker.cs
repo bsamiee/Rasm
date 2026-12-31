@@ -23,11 +23,13 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ColorChannels {
-    internal static double Turn { get; } = double.RadiansToDegrees(double.Tau);
-    private static readonly Scale s_hue = Scale.Angle.Within(0d, double.Tau) with { Curve = new ScaleCurve.Periodic(double.Tau) };
     internal const double OklabAxis = 0.4d;
     internal const double LchChroma = 150d;
     internal const double LabAxis = 125d;
+
+    internal static double Turn { get; } = double.RadiansToDegrees(double.Tau);
+
+    private static readonly Scale s_hue = Scale.Angle.Within(0d, double.Tau) with { Curve = new ScaleCurve.Periodic(double.Tau) };
 
     private readonly Configuration _gamut;
     private readonly (double, double, double) _initial;
@@ -154,18 +156,24 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         }).Showing(Value);
     }
 
+    // --- [PAINTS]
+
     internal static View Patched(params Seq<Paint> fills)
         => new Layers {
             Style = new(StyleRole.Field) { Rules = new([(StyleRole.Field, new ViewStyle { Fills = fills })]) },
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
         };
 
-    private ChoiceField<Unicolour> Choices(Seq<Unicolour> offered)
-        => new(Value) {
-            Kind = ControlKind.Swatches,
-            Offered = offered,
-            Face = static color => new Item<Unicolour>(ColorText.Written(color, ColourSpace.Rgb)).Styled(picture: new ItemPicture.Drawn(Patch(color))),
-        };
+    internal static Unicolour In(Unicolour color, Configuration gamut)
+        => color.Configuration == gamut ? color : color.ConvertToConfiguration(gamut);
+
+    internal static ColorRamp.Smooth Ramp(ColourSpace space, params Seq<Unicolour> colors)
+        => new(colors.Zip(Fraction.Partition(colors.Count), static (color, at) => new RampStop(color, at))) { Space = space };
+
+    internal static Paint.Gradient Spread(Unicolour from, Unicolour to, ColourSpace space = ColourSpace.Rgb, float angle = 0f)
+        => new(Ramp(space, from, to), new GradientShape.Linear(angle));
+
+    // --- [PICKER]
 
     internal Flex Picker(Unicolour color, Seq<Unicolour> offered, CultureInfo culture) {
         ColourSpace space = ActiveSpace(color);
@@ -205,6 +213,13 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
                 Style = ElementStyle.None with { Rules = s_channel },
             };
     }
+
+    private ChoiceField<Unicolour> Choices(Seq<Unicolour> offered)
+        => new(Value) {
+            Kind = ControlKind.Swatches,
+            Offered = offered,
+            Face = static color => new Item<Unicolour>(ColorText.Written(color, ColourSpace.Rgb)).Styled(picture: new ItemPicture.Drawn(Patch(color))),
+        };
 
     private Pad<UnitPoint> Plane(ColorChannels model, ControlKind kind, (int X, int Y, bool FlipY) axes, Seq<Paint> ground) {
         Scale x = model.Layout.Channels[axes.X].Scale;
@@ -260,15 +275,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
                 or (ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Hwb or ColourSpace.Rgb or ColourSpace.Rgb255, true) => Space,
             (_, var held) => held ? ColourSpace.Hsb : ColourSpace.Oklch,
         };
-
-    internal static Unicolour In(Unicolour color, Configuration gamut)
-        => color.Configuration == gamut ? color : color.ConvertToConfiguration(gamut);
-
-    internal static ColorRamp.Smooth Ramp(ColourSpace space, params Seq<Unicolour> colors)
-        => new(colors.Zip(Fraction.Partition(colors.Count), static (color, at) => new RampStop(color, at))) { Space = space };
-
-    internal static Paint.Gradient Spread(Unicolour from, Unicolour to, ColourSpace space = ColourSpace.Rgb, float angle = 0f)
-        => new(Ramp(space, from, to), new GradientShape.Linear(angle));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -333,6 +339,17 @@ internal static class ColorText {
         };
     }
 
+    internal static Fin<Unicolour> Read(string typed, Configuration gamut, CultureInfo culture) {
+        string input = typed.Trim();
+        int open = input.IndexOf('(', StringComparison.Ordinal);
+        return (open > 0 && input.EndsWith(')')
+            ? Function(input[..open].Trim(), QuantityFormat.DecimalDigits(input[(open + 1)..^1]), culture).ToFin(Fault.Of(SkiaReason.Unreadable, input))
+            : Optional(Css.FromName(input)).Match(
+                Some: static named => named,
+                None: () => Try.lift(() => new Unicolour(Expanded(input))).Run().MapFail(error => Fault.Of(SkiaReason.Unreadable, input, inner: error))))
+            .Map(color => ColorPicker.In(color, gamut));
+    }
+
     private static string Format(Unicolour color, ColourSpace space, string name, double alpha) {
         (double first, double second, double third) = color.GetTriplet(space);
         static double Shown(double value) => double.IsFinite(value) ? value : 0d;
@@ -343,17 +360,6 @@ internal static class ColorText {
             _ => string.Create(CultureInfo.InvariantCulture, $"{Shown(first):R} {Shown(second):R} {Shown(third):R}"),
         };
         return alpha < 1d ? string.Create(CultureInfo.InvariantCulture, $"{name}({body} / {alpha:R})") : $"{name}({body})";
-    }
-
-    internal static Fin<Unicolour> Read(string typed, Configuration gamut, CultureInfo culture) {
-        string input = typed.Trim();
-        int open = input.IndexOf('(', StringComparison.Ordinal);
-        return (open > 0 && input.EndsWith(')')
-            ? Function(input[..open].Trim(), QuantityFormat.DecimalDigits(input[(open + 1)..^1]), culture).ToFin(Fault.Of(SkiaReason.Unreadable, input))
-            : Optional(Css.FromName(input)).Match(
-                Some: static named => named,
-                None: () => Try.lift(() => new Unicolour(Expanded(input))).Run().MapFail(error => Fault.Of(SkiaReason.Unreadable, input, inner: error))))
-            .Map(color => ColorPicker.In(color, gamut));
     }
 
     private static string Expanded(string raw)

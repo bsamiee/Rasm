@@ -20,11 +20,8 @@ namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [NUMBERS]
-
 public readonly record struct Followed<T>(T Value) where T : notnull {
     public Option<Field> Field { get; init; }
-
     public Seq<(float At, T Value)> Points { get; init; }
 
     public static implicit operator Followed<T>(T value) => new(value);
@@ -46,8 +43,6 @@ internal readonly record struct FollowedRow(nint List, int Row, Seq<FieldPart.Fo
         => rows.Map((row, index) => new FollowedRow(list + 1, index, follows(row)));
 }
 
-// --- [SCENES]
-
 internal sealed record FollowingRecord(uint Type, Seq<FieldPart.Following> Follows, Func<BoundFields, PinnedMemory, nint> Record) {
     internal static unsafe FollowingRecord Of<T>(uint type, Seq<FieldPart.Following> follows, Func<BoundFields, T> record) where T : unmanaged
         => new(type, follows, (fields, pins) => (nint)pins.Of<T>(record(fields)));
@@ -56,6 +51,8 @@ internal sealed record FollowingRecord(uint Type, Seq<FieldPart.Following> Follo
 }
 
 internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown, IMTLTexture Texture)> Bound, Seq<FollowedRow> Rows) {
+    internal Func<Field, uint> Number { get; } = Fields.Numbered();
+
     internal Seq<KernelResource> Shown => Bound.Map(static held => held.Shown);
 
     internal static IO<BoundFields> Of(MetalRenderer renderer, Seq<SimulationShape> shapes, Seq<FollowedRow> rows) {
@@ -122,8 +119,6 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
     }
 
     // --- [NODES]
-
-    internal Func<Field, uint> Number { get; } = Fields.Numbered();
 
     internal unsafe simulation_fields Stated(PinnedMemory pins) {
         field_node[] nodes = Nodes(pins);

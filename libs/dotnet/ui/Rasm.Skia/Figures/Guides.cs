@@ -23,7 +23,6 @@ public sealed record ReferenceLine {
     public StyleRole Role { get; init; } = StyleRole.Crosshair;
 
     public ReferenceLine(float value) => Value = value;
-
     public ReferenceLine(Bound<float> bound) => (Value, Bound) = (bound.Value, Some(bound));
 
     internal Option<View> Handle(PlotPlane.Track track)
@@ -58,11 +57,9 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
     public Option<Bound<AxisRange>> Filter { get; init; }
 
     public Option<AxisRange> Window => Filter.Bind(static filter => filter.Value);
-
     public StyleSheet Rules => new(HashMap((StyleRole.Series, ViewStyle.Empty with { Scale = Ramp })));
 
     public bool Shows(double value) => Window.ForAll(range => Axis.Contains(range, (float)value));
-
     public DataSeries Placed(DataSeries series) => series with { Value = series.Value.Map(value => (double)Axis.Fraction((float)value)) };
 }
 
@@ -149,16 +146,6 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
 
     private sealed record LaidGuide(AxisGuide Guide, Axis Axis, PlotFrame Frame, float Gap, float Stem, Option<float> Spacing, Seq<(float Value, bool Major, float Share)> Ticks,
         Seq<(float Value, float Share, LayoutNode Layout)> Labels, Seq<(ReferenceLine Line, float Value, float Share, Option<LayoutNode> Label)> References, Option<LayoutNode> Title) {
-        private bool Polar => Frame.Plane is PlotPlane.Polar;
-
-        private bool Radial => Polar && Guide.Along == PhysicalAxis.Horizontal;
-
-        private bool Outward => Polar || (float)Guide.Edge > 0.5f;
-
-        private float Share => Radial && Guide.Edge == Fraction.MinValue ? 1f : (float)Guide.Edge;
-
-        private Vector2 Center => new(Frame.Box.MidX, Frame.Box.MidY);
-
         internal Seq<View> Handles => References.Choose(reference => reference.Line.Handle(new PlotPlane.Track(Guide.Along, Axis)));
 
         internal SKRect Reach
@@ -179,6 +166,14 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
                 return row + Title.Map(title => new Placement(title, Turned(title), Titled(Turned(title), row))).ToSeq();
             }
         }
+
+        private bool Polar => Frame.Plane is PlotPlane.Polar;
+        private bool Radial => Polar && Guide.Along == PhysicalAxis.Horizontal;
+        private bool Outward => Polar || (float)Guide.Edge > 0.5f;
+        private float Share => Radial && Guide.Edge == Fraction.MinValue ? 1f : (float)Guide.Edge;
+        private Vector2 Center => new(Frame.Box.MidX, Frame.Box.MidY);
+
+        // --- [LINES]
 
         internal Seq<Line> Lines
             => (Guide.Grid ? Ruled(AxisRange.Unit, AxisRange.Unit, Frame.Box) : [])
@@ -231,19 +226,29 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
 
     private static readonly View s_container = new View.Layers();
 
-    private static PlotMargins Outside(SKRect data, SKRect reach)
-        => new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location),
-            Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
-
-    private PlotMargins Max(PlotMargins other) => new(Vector2.Max(Start, other.Start), Vector2.Max(End, other.End));
-
-    private PlotMargins Along(PhysicalAxis axis) => new(axis.With(Vector2.Zero, axis.Of(Start)), axis.With(Vector2.Zero, axis.Of(End)));
-
-    private SKRect Inside(SKRect box) => SKRect.Create(box.Left + Start.X, box.Top + Start.Y, float.Max(0f, box.Width - Start.X - End.X), float.Max(0f, box.Height - Start.Y - End.Y));
+    private static LayoutNode Built(AvailableSpace available, Key layer, Key group, Option<Key> key, View node, HashMap<Seq<Key>, LayoutNode> earlier) {
+        Seq<Key> path = available.Layout.Path.Add(layer).Add(key.Map(held => held.Under(group)).IfNone(group));
+        return Layouts.Built(available.Pass, available.Layout.Inner, path, node, earlier.Find(path) || available.Pass.Prior.Find(path));
+    }
 
     // --- [PLOTS]
 
     internal static LayoutNode Plot(AvailableSpace available, View.Plotted plot) => new PlotMargins(Vector2.Zero, Vector2.Zero).Plotted(available, plot);
+
+    internal static Seq<LayoutNode> Shared(AvailableSpace available, Seq<LayoutNode> placed, PhysicalAxis axis, Func<int, int> line)
+        => available.Along.Switch(
+            (Room: available, Placed: placed, Axis: axis, Line: line),
+            horizontal: static held => held.Placed,
+            vertical: static held => {
+                Seq<(LayoutNode Child, Option<(View.Plotted View, int Line, PlotMargins Own)> Plot)> rows = held.Placed.Map((child, index) => (child,
+                    child.View.Case<View.Plotted>().Map(plot => (plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis)))));
+                HashMap<int, PlotMargins> widest = rows.Choose(static row => row.Plot)
+                    .Fold(HashMap<int, PlotMargins>(), static (lines, plot) => lines.AddOrUpdate(plot.Line, plot.Own.Max, plot.Own));
+                return rows.Map(row => (from plot in row.Plot
+                                        from shared in widest.Find(plot.Line)
+                                        where shared != plot.Own
+                                        select shared.Plotted(held.Room with { Layout = row.Child }, plot.View)).IfNone(row.Child));
+            });
 
     private LayoutNode Plotted(AvailableSpace available, View.Plotted plot) {
         LayoutNode layout = available.Layout;
@@ -282,20 +287,29 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
         }
     }
 
-    internal static Seq<LayoutNode> Shared(AvailableSpace available, Seq<LayoutNode> placed, PhysicalAxis axis, Func<int, int> line)
-        => available.Along.Switch(
-            (Room: available, Placed: placed, Axis: axis, Line: line),
-            horizontal: static held => held.Placed,
-            vertical: static held => {
-                Seq<(LayoutNode Child, Option<(View.Plotted View, int Line, PlotMargins Own)> Plot)> rows = held.Placed.Map((child, index) => (child,
-                    child.View.Case<View.Plotted>().Map(plot => (plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis)))));
-                HashMap<int, PlotMargins> widest = rows.Choose(static row => row.Plot)
-                    .Fold(HashMap<int, PlotMargins>(), static (lines, plot) => lines.AddOrUpdate(plot.Line, plot.Own.Max, plot.Own));
-                return rows.Map(row => (from plot in row.Plot
-                                        from shared in widest.Find(plot.Line)
-                                        where shared != plot.Own
-                                        select shared.Plotted(held.Room with { Layout = row.Child }, plot.View)).IfNone(row.Child));
-            });
+    private PlotMargins Max(PlotMargins other) => new(Vector2.Max(Start, other.Start), Vector2.Max(End, other.End));
+    private PlotMargins Along(PhysicalAxis axis) => new(axis.With(Vector2.Zero, axis.Of(Start)), axis.With(Vector2.Zero, axis.Of(End)));
+    private SKRect Inside(SKRect box) => SKRect.Create(box.Left + Start.X, box.Top + Start.Y, float.Max(0f, box.Width - Start.X - End.X), float.Max(0f, box.Height - Start.Y - End.Y));
+
+    private static PlotMargins Outside(SKRect data, SKRect reach)
+        => new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location),
+            Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
+
+    private static HashMap<Seq<Key>, LayoutNode> Pathed(Seq<LayoutNode> layouts) => toHashMap(layouts.Map(static layout => (layout.Path, layout)));
+
+    private static Seq<LayoutNode> Contained(AvailableSpace available, Key layer, Seq<(LayoutNode Layout, SKRect Frame)> placed)
+        => placed.Map(held => Layouts.Framed(available.Pass, held.Layout, SKRect.Create(held.Frame.Location - available.Layout.ContentBox.Location, held.Frame.Size))).Match(
+            Empty: static () => Seq<LayoutNode>(),
+            Seq: children => [new LayoutNode.Box {
+                Path = available.Layout.Path.Add(layer),
+                View = s_container,
+                Cascade = available.Layout.Inner,
+                Inner = available.Layout.Inner,
+                Style = available.Layout.Inner.Enclosing,
+                Frame = available.Layout.ContentBox,
+                Members = children,
+                Children = children,
+            }]);
 
     // --- [LABELS]
 
@@ -346,25 +360,4 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
     }
 
     private static SKSize Turned(LayoutNode text) => text.View.Style.Transform.Map(turn => turn.MapRect(SKRect.Create(text.Intrinsic)).Size).IfNone(text.Intrinsic);
-
-    private static HashMap<Seq<Key>, LayoutNode> Pathed(Seq<LayoutNode> layouts) => toHashMap(layouts.Map(static layout => (layout.Path, layout)));
-
-    private static LayoutNode Built(AvailableSpace available, Key layer, Key group, Option<Key> key, View node, HashMap<Seq<Key>, LayoutNode> earlier) {
-        Seq<Key> path = available.Layout.Path.Add(layer).Add(key.Map(held => held.Under(group)).IfNone(group));
-        return Layouts.Built(available.Pass, available.Layout.Inner, path, node, earlier.Find(path) || available.Pass.Prior.Find(path));
-    }
-
-    private static Seq<LayoutNode> Contained(AvailableSpace available, Key layer, Seq<(LayoutNode Layout, SKRect Frame)> placed)
-        => placed.Map(held => Layouts.Framed(available.Pass, held.Layout, SKRect.Create(held.Frame.Location - available.Layout.ContentBox.Location, held.Frame.Size))).Match(
-            Empty: static () => Seq<LayoutNode>(),
-            Seq: children => [new LayoutNode.Box {
-                Path = available.Layout.Path.Add(layer),
-                View = s_container,
-                Cascade = available.Layout.Inner,
-                Inner = available.Layout.Inner,
-                Style = available.Layout.Inner.Enclosing,
-                Frame = available.Layout.ContentBox,
-                Members = children,
-                Children = children,
-            }]);
 }

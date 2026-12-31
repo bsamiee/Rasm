@@ -20,8 +20,9 @@ public sealed class ValkeyTests(DurableValkey durable, EvictingValkey evicting) 
     private static readonly StoreCodec<int> s_number = new StoreCodec<int>.MsgPack();
 
     private ValkeyAddress Durable() => new(durable.ConnectionString, new ValkeyMode.DurableKeyValue(), $"{Guid.NewGuid():N}:");
-
     private ValkeyAddress Evicting() => new(evicting.ConnectionString, new ValkeyMode.Cache(), $"{Guid.NewGuid():N}:");
+
+    // --- [DURABLE_STORE]
 
     [Fact]
     public async Task AConcurrentChangeToAReadKeyAbortsTheWholeTransactionWithoutReplayingTheCallback() {
@@ -137,6 +138,8 @@ public sealed class ValkeyTests(DurableValkey durable, EvictingValkey evicting) 
         Assert.Equal(Seq("accepted"), keys);
         Assert.Equal(Some(0L), await writer.Run(ChangeNotice.Publish("orders", "after")).RunAsync(token));
     }
+
+    // --- [CACHE]
 
     [Fact(Timeout = 30_000)]
     public async Task IndependentClientsShareOneFillAndTagEvictionSurvivesReopeningBothConnections() {

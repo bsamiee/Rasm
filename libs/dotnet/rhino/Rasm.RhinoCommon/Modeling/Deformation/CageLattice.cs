@@ -17,14 +17,26 @@ public enum CageAxis { R, S, T }
 
 public sealed record CageLattice {
     public Transform ToParameters { get; }
-
     public ControlNet Net { get; }
-
     private Transform ToWorld { get; }
 
     private CageLattice(Transform toParameters, Transform toWorld, ControlNet net) => (ToParameters, ToWorld, Net) = (toParameters, toWorld, net);
 
     public Seq<Point3d> Corners => Grid(ToWorld, Net.Axes.Map(static axis => Seq(axis.Domain.Start, axis.Domain.End)).Strict());
+
+    internal rhino_cage Lowered {
+        get {
+            rhino_cage cage = new() { world_to_parameter = ToParameters };
+            (cage.order[0], cage.order[1], cage.order[2]) = (Net.Axes[0].Degree + 1, Net.Axes[1].Degree + 1, Net.Axes[2].Degree + 1);
+            (cage.cv_count[0], cage.cv_count[1], cage.cv_count[2]) = (Net.Axes[0].Count, Net.Axes[1].Count, Net.Axes[2].Count);
+            return cage;
+        }
+    }
+
+    private static Vector256<double> Homogeneous(ControlPoint point) => Vector256.Create(point.X, point.Y, point.Z, point.Weight);
+
+    private static Fin<ControlNet> Netted(Seq<KnotVector> axes, Seq<Vector256<double>> controls)
+        => ControlNet.Validated(axes, controls.Strict()).MapFail(static error => Fault.Contextualize(error, RhinoReason.Invalid, nameof(Net)));
 
     // --- [CREATION]
 
@@ -73,8 +85,19 @@ public sealed record CageLattice {
                  from r in at[0].AsEnumerable()
                  select toWorld * new Point3d(r, s, t)).Strict();
 
-    private static Fin<ControlNet> Netted(Seq<KnotVector> axes, Seq<Vector256<double>> controls)
-        => ControlNet.Validated(axes, controls.Strict()).MapFail(static error => Fault.Contextualize(error, RhinoReason.Invalid, nameof(Net)));
+    internal static Fin<CageLattice> Raised(rhino_cage cage, double[] points, double[] knots) {
+        int s = cage.order[0] + cage.cv_count[0] - 2;
+        int t = s + cage.order[1] + cage.cv_count[1] - 2;
+        Transform toParameters = cage.world_to_parameter;
+        Seq<Vector256<double>> controls = toSeq(MemoryMarshal.Cast<double, Vector256<double>>(points).ToArray());
+        return (Axis(cage.order[0], knots[..s]), Axis(cage.order[1], knots[s..t]), Axis(cage.order[2], knots[t..]))
+            .Apply(static (first, second, third) => Seq(first, second, third)).As()
+            .Bind(axes => Netted(axes, controls))
+            .Bind(net => Validated(toParameters, net));
+
+        static Fin<KnotVector> Axis(int order, double[] held)
+            => KnotVector.Validated(order - 1, toSeq([held[0], .. held, held[^1]])).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, order));
+    }
 
     // --- [EVALUATION]
 
@@ -123,36 +146,7 @@ public sealed record CageLattice {
             select sheet).Bind(static net => Calls.Of(() => SurfaceForm.Lowered(net))), static sheet => IO.lift(() => Calls.Validated<NurbsSurface>(sheet, nameof(Section))));
 
     private ControlPoint ControlAt(int index) => new(Net.Controls[index].ToPoint4d());
-
-    private static Vector256<double> Homogeneous(ControlPoint point) => Vector256.Create(point.X, point.Y, point.Z, point.Weight);
-
-    // --- [MARSHALING]
-
-    internal rhino_cage Lowered {
-        get {
-            rhino_cage cage = new() { world_to_parameter = ToParameters };
-            (cage.order[0], cage.order[1], cage.order[2]) = (Net.Axes[0].Degree + 1, Net.Axes[1].Degree + 1, Net.Axes[2].Degree + 1);
-            (cage.cv_count[0], cage.cv_count[1], cage.cv_count[2]) = (Net.Axes[0].Count, Net.Axes[1].Count, Net.Axes[2].Count);
-            return cage;
-        }
-    }
-
-    internal static Fin<CageLattice> Raised(rhino_cage cage, double[] points, double[] knots) {
-        int s = cage.order[0] + cage.cv_count[0] - 2;
-        int t = s + cage.order[1] + cage.cv_count[1] - 2;
-        Transform toParameters = cage.world_to_parameter;
-        Seq<Vector256<double>> controls = toSeq(MemoryMarshal.Cast<double, Vector256<double>>(points).ToArray());
-        return (Axis(cage.order[0], knots[..s]), Axis(cage.order[1], knots[s..t]), Axis(cage.order[2], knots[t..]))
-            .Apply(static (first, second, third) => Seq(first, second, third)).As()
-            .Bind(axes => Netted(axes, controls))
-            .Bind(net => Validated(toParameters, net));
-
-        static Fin<KnotVector> Axis(int order, double[] held)
-            => KnotVector.Validated(order - 1, toSeq([held[0], .. held, held[^1]])).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, order));
-    }
 }
-
-// --- [LOCALIZERS]
 
 public readonly union LocalizerShape(Point3d, Line, BoundingBox, Plane, Seq<Plane>) {
     internal Seq<Plane> Sides => this is Seq<Plane> sides ? sides : [];
@@ -184,8 +178,6 @@ public sealed record CageLocalizer(
             null => new rhino_localizer { kind = rhino_localizer_kind.control },
         }) with { support_distance = SupportDistance, falloff_distance = FalloffDistance };
 }
-
-// --- [SHAPES]
 
 public readonly union CageShape(CageLattice, (Curve Origin, Curve Target), (Surface Origin, Surface Target), (Mesh Origin, Mesh Target), MorphControl) {
     internal Seq<GeometryBase> Guides => this switch {

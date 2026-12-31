@@ -28,10 +28,6 @@ public sealed class FilmstripTests(RasterFixture raster) {
         public Seq<Key> Chosen { get; init; }
     }
 
-    private static CollectionView<Key> Strip(int count, Arrangement.Frames frames)
-        => new(Bound.ReadOnly<Seq<Key>>(new Key.Named("strip"), "Frames", [.. Enumerable.Range(0, count).Select(static index => new Key.Ordinal((uint)index))]),
-            static key => new Item<Key>(key.Identifier), identity) { Arrangement = frames };
-
     [Fact]
     public void ZeroHeightFramesFallBackToSquareCards() {
         SKRect frame = Framed(raster.Open(Strip(1, new Arrangement.Frames { Height = Fixed(0f), Rest = Fixed(80f) }), new SKSize(240f, 160f)), new Key.Ordinal(0u));
@@ -127,4 +123,8 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Assert.Equal(frame.Left - 29f, Framed(moved, second).Left, 0.5f);
         Assert.Equal(frame.Top, Framed(moved, second).Top);
     }
+
+    private static CollectionView<Key> Strip(int count, Arrangement.Frames frames)
+        => new(Bound.ReadOnly<Seq<Key>>(new Key.Named("strip"), "Frames", [.. Enumerable.Range(0, count).Select(static index => new Key.Ordinal((uint)index))]),
+            static key => new Item<Key>(key.Identifier), identity) { Arrangement = frames };
 }

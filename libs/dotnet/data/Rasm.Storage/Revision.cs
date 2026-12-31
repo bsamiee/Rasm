@@ -15,11 +15,8 @@ namespace Rasm.Storage;
 [TypeShape(Marshaler = typeof(KeyMarshaler<Revision, string, Fault<StorageReason>>))]
 public sealed partial class Revision : DomainType<Revision, string> {
     public static Fin<Revision> From(string value) => TryCreate(value, out Revision? item, out Fault<StorageReason>? fault) ? item : fault;
-
     public string To() => _value;
-
     public static Revision Of(ContentDigest digest) => new(digest.Hex);
-
     public static Revision Next(Instant at) => new(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()).ToString("D"));
 
     static partial void ValidateFactoryArguments(ref Fault<StorageReason>? validationError, ref string value)
@@ -34,11 +31,8 @@ public sealed partial class Revision : DomainType<Revision, string> {
 [JsonDerivedType(typeof(AtVersion), nameof(AtVersion))]
 public closed record Precondition {
     public sealed record Absent : Precondition;
-
     public sealed record Exists : Precondition;
-
     public sealed record Matching(Revision Revision) : Precondition;
-
     public sealed record AtVersion(long Version) : Precondition;
 
     public static Option<Precondition> Of(FileWriteMode mode)

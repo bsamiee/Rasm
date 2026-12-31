@@ -25,7 +25,6 @@ public closed record WarpMap {
     }
 
     public sealed record Faces(Seq<(Matrix4x4 Onto, Matrix4x4 Taken)> Planes) : WarpMap;
-
     public sealed record Lens(LensProjection Output, LensProjection Input, Quaternion Turn) : WarpMap;
 
     public closed record Pictured(Picture Plane) : WarpMap {
@@ -39,25 +38,18 @@ public closed record WarpMap {
     }
 
     public sealed record Slopes(Picture Plane, Matrix3x2 Gain, float Carried = 0f) : Pictured(Plane);
-
     public sealed record Motion(Picture Plane, shading_motion_field Field, float Seconds) : Pictured(Plane);
-
     public sealed record Lattice(int Columns, Seq<Vector2> Points) : WarpMap;
-
     public sealed record Landings(int Columns, Seq<Vector4> Crossings) : WarpMap;
-
     public sealed record Drawn(WarpShape Shape, HashSeed Seed = default, double Time = 0d) : WarpMap;
 
     public VaryingNumber Share { get; init; } = new(1f);
-
     public Option<(WrapMode Across, WrapMode Down)> Border { get; init; }
 }
 
 public closed record WarpEffect {
     private protected abstract Fin<Warp> Moving(EffectContext context);
-
     public Option<EffectReach> Reach(EffectContext context) => Moving(context).ToOption().Bind(warp => warp.Reach(context));
-
     public Fin<Option<EffectResult>> Pass(Picture _, EffectContext context) => Moving(context).Map(warp => warp.In(context).Result);
 }
 
@@ -65,28 +57,24 @@ public sealed record Warp {
     public static Warp Unmoved { get; } = new();
 
     public Seq<Seq<WarpMap>> Moments { get; }
-
     public Shutter Shutter { get; private init; } = Shutter.Instant;
-
     public Seq<Picture> Earlier { get; init; }
     public Sampler Sampler { get; init; } = Sampler.Default;
     public VaryingNumber Share { get; init; } = new(1f);
-
     public Option<(float Amount, float Power, Vector2 Axis)> Fringe { get; init; }
     public Option<Picture> Softened { get; init; }
-
     public float Dispersion { get; init; }
     public float Seam { get; init; }
-
     public int Taps { get; init; } = 64;
-
     public WarpSides Sides { get; init; }
-
     public Option<(PixelExtent Extent, Rectangle Part)> Window { get; init; }
 
     public Warp(params Seq<WarpMap> maps) => Moments = [maps.Strict()];
-
     private Warp(Warp held, Seq<Seq<WarpMap>> moments) : this(held) => Moments = moments.Map(static maps => maps.Strict()).Strict();
+
+    public bool Still => Softened.IsNone && Fringe.IsNone && Moments.ForAll(static maps => maps.IsEmpty);
+    public Option<EffectResult> Result => Still ? None : Some<EffectResult>(new EffectResult.Movement(this));
+    private bool Joins => Share.Whole && Softened.IsNone && Dispersion is 0f && Sides is WarpSides.Both && Sampler.Sampling is not Sampling.Nearest;
 
     public static Warp Exposed(Shutter shutter, int moments, Func<double, double, Seq<WarpMap>> maps) {
         double read = shutter.Read;
@@ -99,17 +87,11 @@ public sealed record Warp {
             })) { Shutter = held };
     }
 
-    public bool Still => Softened.IsNone && Fringe.IsNone && Moments.ForAll(static maps => maps.IsEmpty);
-
-    public Option<EffectResult> Result => Still ? None : Some<EffectResult>(new EffectResult.Movement(this));
-
     public Warp In(EffectContext context)
         => this with { Window = context.Region };
 
     public Option<EffectReach> Reach(EffectContext context)
         => Still ? new EffectReach(0) : context.Reach(new STMap(this with { Window = None }, context.Canvas));
-
-    // --- [CHAINS]
 
     internal Warp Shared(VaryingNumber share) {
         VaryingNumber placed = Window.Fold(share, static (held, window) => held.Within(window.Extent, window.Part));
@@ -134,8 +116,6 @@ public sealed record Warp {
     public (Warp First, Warp Then) Parted(int maps)
         => (new(this, Moments.Map(held => held.Skip(maps))), new(this with { Earlier = [], Fringe = None, Seam = 0f }, Moments.Map(held => held.Take(maps))));
 
-    private bool Joins => Share.Whole && Softened.IsNone && Dispersion is 0f && Sides is WarpSides.Both && Sampler.Sampling is not Sampling.Nearest;
-
     private Seq<WarpMap> Bounded(Seq<WarpMap> maps, Sampler before)
         => (Sampler.Across, Sampler.Down) == (before.Across, before.Down)
             ? maps
@@ -145,5 +125,4 @@ public sealed record Warp {
 }
 
 public sealed record STMap(Warp Warp, PixelExtent Source) : PictureGenerator;
-
 public sealed record TracedWarp(Warp Warp) : ImageFilter;

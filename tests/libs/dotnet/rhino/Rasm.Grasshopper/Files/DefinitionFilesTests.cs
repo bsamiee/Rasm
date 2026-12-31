@@ -23,13 +23,13 @@ namespace Rasm.Grasshopper.Tests.Files;
 public sealed class DefinitionFilesTests(Fixtures fixtures) {
     private static readonly Saving s_saving = new() { Contents = FileContents.Objects };
 
-    private async Task<FilePath> PathAsync(string name) => FilePath.From(await fixtures.PathAsync(name)).ThrowIfFail();
-
     private static IO<EditResult> Changed((Document Document, Component Component) graph, double stock)
         => graph.Document.Edit(("Change", "Stock"), DocumentEdit.SetData(graph.Component.Parameters.Input(0), Garden.TreeFromList([stock])));
 
     private static IO<double> Difference(Document document, Component original)
         => Definition.Solved<double>((document, document.Objects.FindComponent(original.InstanceId))).Map(static solved => Assert.Single(solved));
+
+    private async Task<FilePath> PathAsync(string name) => FilePath.From(await fixtures.PathAsync(name)).ThrowIfFail();
 
     // --- [SAVING]
 

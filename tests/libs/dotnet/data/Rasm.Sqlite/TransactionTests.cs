@@ -19,25 +19,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
     private static readonly DocumentSet<int> s_orders = new("orders", s_number);
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
 
-    [Fact(Timeout = 15000)]
-    public async Task AnExternalWriterRefusesTheWholeAppendAndReleasesTheSameStreamVersionForRetry() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        FilePath path = FilePath.From(await fixtures.PathAsync("contended.db")).ThrowIfFail();
-        SqliteAddress address = new(path, BusyTimeout: NodaTime.Duration.FromMilliseconds(20));
-        StreamKey stream = new(Guid.NewGuid());
-        await using Store writer = await address.Open(s_now).RunAsync(token);
-        _ = await writer.Run(Events.Append<Movement>(stream, [new(1)])).RunAsync(token);
-        await using (SqliteConnection external = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Pooling = false }.ConnectionString)) {
-            await external.OpenAsync(token);
-            await using SqliteTransaction claim = external.BeginTransaction(deferred: false);
-            _ = await Expect.FailReasonAsync(writer.Run(Events.Append<Movement>(stream, [new(2), new(3)], new Precondition.AtVersion(1))), StorageReason.Contended);
-        }
-
-        _ = await writer.Run(Events.Append<Movement>(stream, [new(-1)], new Precondition.AtVersion(1))).RunAsync(token);
-        await using Store reader = await address.Open(s_now).RunAsync(token);
-        Seq<RecordedEvent<Movement>> history = await reader.Run(Events.Read<Movement>(stream)).RunAsync(token);
-        Assert.Equal(Seq((1L, 1), (2L, -1)), history.Map(static row => (row.Version, row.Data.Delta)));
-    }
+    // --- [EXECUTION]
 
     [Fact]
     public async Task ContentionRetriesTheEntireTransactionWithoutReplayingItsInnerWriteInPlace() {
@@ -82,6 +64,28 @@ public sealed class TransactionTests(Fixtures fixtures) {
         Assert.NotEqual(default, parent);
         Assert.Equal(parent, seen);
     }
+
+    [Fact]
+    public async Task CancellationAfterTheFirstWriteRollsBackAndReleasesTheWriter() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        SqliteAddress address = new(FilePath.From(await fixtures.PathAsync("orders.db")).ThrowIfFail());
+        await using (Store store = await address.Open(s_now).RunAsync(token)) {
+            Operation<Unit> transaction = Operation.Transaction(tx =>
+                tx.Run(s_orders.Put("draft", 1)).Bind(_ => IO.liftVAsync(async env => {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                    env.Token.ThrowIfCancellationRequested();
+                    return unit;
+                })));
+            _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.Run(transaction).RunAsync(stop.Token).AsTask());
+            _ = await store.Run(s_orders.Put("next", 2, new Precondition.Absent())).RunAsync(token);
+        }
+
+        await using Store reopened = await address.Open(s_now).RunAsync(token);
+        Assert.Equal("next", Assert.Single(await reopened.Run(Document.List("orders")).RunAsync(token)).Key);
+    }
+
+    // --- [CLOCKS]
 
     [Fact]
     public async Task ATransactionPinsItsClockWhileAnotherReaderSeesOnlyTheLastCommit() {
@@ -131,26 +135,6 @@ public sealed class TransactionTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task CancellationAfterTheFirstWriteRollsBackAndReleasesTheWriter() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        SqliteAddress address = new(FilePath.From(await fixtures.PathAsync("orders.db")).ThrowIfFail());
-        await using (Store store = await address.Open(s_now).RunAsync(token)) {
-            Operation<Unit> transaction = Operation.Transaction(tx =>
-                tx.Run(s_orders.Put("draft", 1)).Bind(_ => IO.liftVAsync(async env => {
-                    await stop.CancelAsync().ConfigureAwait(false);
-                    env.Token.ThrowIfCancellationRequested();
-                    return unit;
-                })));
-            _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.Run(transaction).RunAsync(stop.Token).AsTask());
-            _ = await store.Run(s_orders.Put("next", 2, new Precondition.Absent())).RunAsync(token);
-        }
-
-        await using Store reopened = await address.Open(s_now).RunAsync(token);
-        Assert.Equal("next", Assert.Single(await reopened.Run(Document.List("orders")).RunAsync(token)).Key);
-    }
-
-    [Fact]
     public async Task AClockStepBackAndAReopenCannotReviveADeletedVersionsWriteRights() {
         CancellationToken token = TestContext.Current.CancellationToken;
         SqliteAddress address = new(FilePath.From(await fixtures.PathAsync("orders.db")).ThrowIfFail());
@@ -171,6 +155,8 @@ public sealed class TransactionTests(Fixtures fixtures) {
         _ = await Expect.FailReasonAsync(reopened.Run(Document.Delete("orders", "invoice", new Precondition.Matching(first))), StorageReason.Conflict);
         Assert.Equal(next, Assert.Single(await reopened.Run(Document.List("orders")).RunAsync(token)).Revision);
     }
+
+    // --- [REFUSALS]
 
     [Fact]
     public async Task AnInMemoryDatabaseCannotOfferAWalCheckpoint() {
@@ -213,6 +199,28 @@ public sealed class TransactionTests(Fixtures fixtures) {
         _ = Expect.FailedReason(store.Check(write.In(new Scope.WriteTransaction()).In(new Scope.WriteTransaction())), StorageReason.Invalid);
         _ = await Expect.FailReasonAsync(store.Run(Operation.Transaction(tx => tx.Run(Operation.Transaction(inner => inner.Run(write))))), StorageReason.Invalid);
         Assert.Empty(await store.Run(Document.List("orders")).RunAsync(token));
+    }
+
+    // --- [EVENTS]
+
+    [Fact(Timeout = 15000)]
+    public async Task AnExternalWriterRefusesTheWholeAppendAndReleasesTheSameStreamVersionForRetry() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FilePath path = FilePath.From(await fixtures.PathAsync("contended.db")).ThrowIfFail();
+        SqliteAddress address = new(path, BusyTimeout: NodaTime.Duration.FromMilliseconds(20));
+        StreamKey stream = new(Guid.NewGuid());
+        await using Store writer = await address.Open(s_now).RunAsync(token);
+        _ = await writer.Run(Events.Append<Movement>(stream, [new(1)])).RunAsync(token);
+        await using (SqliteConnection external = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Pooling = false }.ConnectionString)) {
+            await external.OpenAsync(token);
+            await using SqliteTransaction claim = external.BeginTransaction(deferred: false);
+            _ = await Expect.FailReasonAsync(writer.Run(Events.Append<Movement>(stream, [new(2), new(3)], new Precondition.AtVersion(1))), StorageReason.Contended);
+        }
+
+        _ = await writer.Run(Events.Append<Movement>(stream, [new(-1)], new Precondition.AtVersion(1))).RunAsync(token);
+        await using Store reader = await address.Open(s_now).RunAsync(token);
+        Seq<RecordedEvent<Movement>> history = await reader.Run(Events.Read<Movement>(stream)).RunAsync(token);
+        Assert.Equal(Seq((1L, 1), (2L, -1)), history.Map(static row => (row.Version, row.Data.Delta)));
     }
 
     [Fact]

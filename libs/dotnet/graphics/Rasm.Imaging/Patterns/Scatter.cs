@@ -23,6 +23,7 @@ public closed record Distribution {
     public sealed record Gamma(float Shape, float Scale) : Distribution;
     public sealed record Weibull(float Shape, float Scale) : Distribution;
     public sealed record Poisson(float Mean) : Distribution;
+
     public sealed record MarshallPalmer(
         float Rainfall,
         float PerMeter) : Distribution;
@@ -32,7 +33,6 @@ public closed record Distribution {
     public static Distribution One { get; } = new Fixed();
 
     public float Least { get; init; }
-
     public Option<float> Most { get; init; }
 
     public double End
@@ -40,13 +40,6 @@ public closed record Distribution {
             Tabulated { Shares: var rows } => double.Clamp(rows.Last.Map(static row => row.X).IfNone(0f), Least, Most.IfNone(float.PositiveInfinity)),
             Fixed or Uniform or Normal or LogNormal or Power or Gamma or Weibull or Poisson or MarshallPalmer => Most.IfNone(float.PositiveInfinity),
         };
-
-    public static Distribution Between(float least, float most) => new Uniform { Least = least, Most = most };
-
-    public static Distribution PerLevel(float stops, int levels) {
-        float span = float.Exp2(stops * levels);
-        return stops is 0f ? One : new Power(2f / stops) { Least = float.Min(1f, span), Most = float.Max(1f, span) };
-    }
 
     public bool IsValid
         => Least >= 0f && Most.ForAll(most => most >= Least) && this switch {
@@ -63,6 +56,13 @@ public closed record Distribution {
                 && rows.Head.Exists(static row => row.Y is 0f) && rows.Last.Exists(static row => row.Y is 1f),
         };
 
+    public static Distribution Between(float least, float most) => new Uniform { Least = least, Most = most };
+
+    public static Distribution PerLevel(float stops, int levels) {
+        float span = float.Exp2(stops * levels);
+        return stops is 0f ? One : new Power(2f / stops) { Least = float.Min(1f, span), Most = float.Max(1f, span) };
+    }
+
     private static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
 }
 
@@ -70,9 +70,7 @@ public sealed record Attitude {
     public static Attitude Facing { get; } = new();
 
     public Vector3 Turn { get; init; }
-
     public Vector3 Spread { get; init; }
-
     public Vector3 Rate { get; init; }
 
     public static Attitude Tumbling(float rate) => new() { Spread = new Vector3(float.Pi), Rate = new Vector3(rate) };
@@ -88,11 +86,8 @@ public sealed record PointScatter(Scatter Places, VaryingNumber Density, Varying
     public Option<Picture> Sites { get; init; }
     public Option<Picture> Stream { get; init; }
     public Option<UnitRect> StreamArea { get; init; }
-
     public Vector2 Travel { get; init; }
-
     public float Parallax { get; init; }
-
     public Option<float> Zoom { get; init; }
 
     public bool Uniform
@@ -164,8 +159,6 @@ public sealed record Scatter(
         DomainRule.Of(static (Scatter scatter) => scatter.Stream, static scatter => (PlaneRole.Known + scatter.Stream.ToSeq()).Distinct()),
     ];
 
-    // --- [PLACEMENT]
-
     [Range(0d, 1d)]
     public Varying<float> Density { get; init; } = 0.35f;
 
@@ -175,16 +168,13 @@ public sealed record Scatter(
     public float Evenness { get; init; }
 
     public Option<ShortSideLength> Separation { get; init; }
-
     public Option<UnitPoint> Anchor { get; init; }
-
     public Option<Relaxation> Relaxation { get; init; }
 
     [Range(0d, 1d)]
     public Option<float> Fade { get; init; }
 
     public Option<Coverage> Attractor { get; init; }
-
     public float Attraction { get; init; }
 
     [Range(1, 16)]
@@ -198,12 +188,8 @@ public sealed record Scatter(
 
     public int Seed { get; init; }
 
-    // --- [SIZE_AND_LIGHT]
-
     public Distribution Sizes { get; init; } = Distribution.One;
-
     public Varying<float> Brightness { get; init; } = 0f;
-
     public Distribution Lights { get; init; } = Distribution.One;
 
     [Range(-1d, 1d)]
@@ -219,19 +205,13 @@ public sealed record Scatter(
     public float PhaseByRank { get; init; }
 
     public float SizeVariation { get; init; }
-
     public float BrightnessVariation { get; init; }
 
-    // --- [ORIENTATION]
-
     public Attitude Attitude { get; init; } = Attitude.Facing;
-
     public Option<PlaneRole> Stream { get; init; }
 
     [Range(0d, 1d)]
     public float Alignment { get; init; }
-
-    // --- [LIFE]
 
     public Option<NodaTime.Duration> Life { get; init; }
 
@@ -239,17 +219,11 @@ public sealed record Scatter(
     public float Onset { get; init; } = 0.5f;
 
     public float Launch { get; init; }
-
     public Vector2 Fall { get; init; }
-
     public float Wander { get; init; }
-
     public float WanderRate { get; init; } = 0.25f;
 
-    // --- [STATE]
-
     public bool IsEmpty => Density.Value is 0f || (float)Size.Value is 0f || ExpectedCount.Exists(static count => count <= 0);
-
     internal Seq<Coverage> Followed => Seq(Size.Follows, Density.Follows, Brightness.Follows, Attractor.Filter(_ => Attraction is not 0f)).Somes();
 
     public EffectNeeds Needs

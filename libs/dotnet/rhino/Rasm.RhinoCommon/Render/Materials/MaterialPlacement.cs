@@ -205,8 +205,6 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
                select mapping;
     }
 
-    // --- [ROUND_SHAPES]
-
     private static IO<GeometryBase> Standing((GeometryBase Shape, Transform Motion) row)
         => row.Motion.IsIdentity ? IO.pure(row.Shape)
             : Scopes.Acquired(Calls.Copied(row.Shape)).Bind(copy => Scopes.Retained(copy, Step.Transformed<GeometryBase>(row.Motion).Run(copy)));

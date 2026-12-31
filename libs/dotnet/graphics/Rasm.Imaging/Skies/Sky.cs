@@ -34,13 +34,10 @@ public sealed record SkyLight(
         DomainRule.Of(static (SkyLight state) => state.Face, static _ => EffectFiles.Picture),
     ];
 
-    public SkyBody Body { get; init; } = SkyBody.Sun;
-
-    public Option<Vector3> Lit { get; init; }
-
-    public Vector3 North { get; init; } = Vector3.UnitZ;
-
     public Option<string> Face { get; init; }
+    public SkyBody Body { get; init; } = SkyBody.Sun;
+    public Option<Vector3> Lit { get; init; }
+    public Vector3 North { get; init; } = Vector3.UnitZ;
 }
 
 public sealed record SkyStar(
@@ -54,9 +51,7 @@ public sealed partial record SkyNight : IDomains<SkyNight> {
     ];
 
     public Quaternion Turn { get; init; } = Quaternion.Identity;
-
     public Seq<SkyStar> Catalog { get; init; }
-
     public Option<string> Galaxy { get; init; }
 }
 
@@ -90,6 +85,8 @@ public sealed record CloudFields {
 // --- [SKY]
 
 public sealed record Sky : IEffect<Sky> {
+    private static readonly Matrix4x4 s_middle = new(0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f);
+
     public static Sky Default { get; } = new();
     public static Sky Overcast { get; } = new() { Air = SkyAir.Earth.Hazed(3d), Clouds = [CloudDeck.Stratus] };
     public static Sky Fair { get; } = new() { Clouds = [CloudDeck.Humilis] };
@@ -99,33 +96,19 @@ public sealed record Sky : IEffect<Sky> {
     public static Sky Foggy { get; } = new() { Air = SkyAir.Earth.With(SkyMatter.Fog) };
     public static Sky Dusty { get; } = new() { Air = SkyAir.Earth.With(SkyMatter.Dust) };
     public static Sky Starlit { get; } = new() { Lights = [], Night = SkyNight.Clear, White = UnitsNet.Luminance.FromCandelasPerSquareMeter(1.25e-3d) };
-
     public static Sky PolarNight { get; } = Starlit with { Aurora = Skies.Aurora.Default, White = UnitsNet.Luminance.FromCandelasPerSquareMeter(0.03d) };
 
-    private static readonly Matrix4x4 s_middle = new(0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f);
-
     public SkyAir Air { get; init; } = SkyAir.Earth;
-
     public Seq<SkyLight> Lights { get; init; } = [new(new Vector3(-0.45f, -0.55f, 0.7f))];
-
     public bool Discs { get; init; } = true;
-
     public Seq<SkyTown> Towns { get; init; }
-
     public Option<SkyNight> Night { get; init; }
-
     public Option<Aurora> Aurora { get; init; }
-
     public Seq<CloudDeck> Clouds { get; init; }
-
     public bool Shades { get; init; } = true;
-
     public Option<int> ShadowCaster { get; init; }
-
     public UnitsNet.Length ShadowBias { get; init; }
-
     public Seq<EffectLamp> Lamps { get; init; }
-
     public Option<CloudDrawing> Drawing { get; init; }
 
     [Range(1e-9d, double.PositiveInfinity)]
@@ -141,7 +124,6 @@ public sealed record Sky : IEffect<Sky> {
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     private Seq<string> Maps => Clouds.Choose(static deck => deck.WorldMap).Distinct().Strict();
-
     private Seq<Option<string>> Faces => Discs ? Lights.Map(static light => light.Face) : [];
 
     public EffectNeeds Needs

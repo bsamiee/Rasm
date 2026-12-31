@@ -30,7 +30,6 @@ public sealed record FontPalette {
 
 public sealed record TextStyle : Monoid<TextStyle> {
     public static TextStyle Empty { get; } = new();
-
     public static TextStyle Tabular { get; } = new() { Features = HashMap((Tag.Parse("tnum"), 1u)) };
 
     public Option<string> Family { get; init; }
@@ -80,6 +79,13 @@ public sealed record TextStyle : Monoid<TextStyle> {
 }
 
 internal sealed record ResolvedStyle(TextStyle Stated) {
+    internal Option<CultureInfo> Language { get; init; }
+    internal Option<Script> Script { get; init; }
+    internal Option<float> Cell { get; init; }
+    internal Option<(int Columns, float Column)> Tab { get; init; }
+    internal Option<int> Source { get; init; }
+    internal Option<int> Group { get; init; }
+
     internal string FontFamily => Stated.Family.IfNone(static () => SKTypeface.Default.FamilyName);
     internal float FontSize => Stated.Size.Filter(static size => size > 0f).IfNone(16f);
     internal SKFontStyleWeight Weight => (SKFontStyleWeight)Stated.Weight.IfNone((int)SKFontStyleWeight.Normal);
@@ -90,12 +96,6 @@ internal sealed record ResolvedStyle(TextStyle Stated) {
     internal TextCase Case => Stated.Case.IfNone(TextCase.Written);
     internal FontPalette Palette => Stated.Palette.IfNone(FontPalette.Default);
     internal Option<char> Mask => Stated.Replacement.Filter(static mask => mask is not '\0');
-    internal Option<CultureInfo> Language { get; init; }
-    internal Option<Script> Script { get; init; }
-    internal Option<float> Cell { get; init; }
-    internal Option<(int Columns, float Column)> Tab { get; init; }
-    internal Option<int> Source { get; init; }
-    internal Option<int> Group { get; init; }
 
     internal static ResolvedStyle Of(FontCatalog fonts, TextStyle stated) {
         ResolvedStyle style = new(stated);

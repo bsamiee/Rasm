@@ -59,11 +59,8 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
         + DisplayView.Presets.Map(static preset => preset.Map(static view => new PlayedVideo { View = view }));
 
     public Option<VideoPath> Path { get; init; }
-
     public Option<Display> Display { get; init; }
-
     public Option<DisplayView> View { get; init; }
-
     public bool Fitted { get; init; } = true;
 
     [Unit(DurationUnit.JulianYear)]
@@ -72,14 +69,16 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     public float Wear { get; init; }
 
     public Seq<Clip> Drives { get; init; }
-
     public Option<string> Wall { get; init; }
-
     public Option<string> Tile { get; init; }
-
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public bool Idle => Path.IsNone && Display.IsNone;
+    private Option<VideoRaster> Raster => Path.Map(static path => path.Standard.Raster).Filter(static raster => raster.Lines > 0);
+    private Option<VideoRaster> Interlaced => Raster.Filter(static raster => raster.Active.Fields > 1);
+
+    public EffectNeeds Needs
+        => Drives.Fold(Clock.Needs with { Images = Wall.ToSeq() + Tile.ToSeq(), Shot = Interlaced.IsSome || Clock.Needs.Time }, static (needs, clip) => needs + EffectNeeds.FromSettings(clip));
 
     public PlayedVideo Over(PlayedVideo held) {
         Option<Display> display = Display || held.Display;
@@ -92,15 +91,6 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
             Tile = Tile || held.Tile,
         };
     }
-
-    private Option<VideoRaster> Raster => Path.Map(static path => path.Standard.Raster).Filter(static raster => raster.Lines > 0);
-
-    private Option<VideoRaster> Interlaced => Raster.Filter(static raster => raster.Active.Fields > 1);
-
-    private double Rate(Shot shot) => Raster.Map(raster => double.Abs(Clock.Pace) / ((float)raster.Line.TotalSeconds * (double)raster.Lines)).IfNone(shot.Rate);
-
-    public EffectNeeds Needs
-        => Drives.Fold(Clock.Needs with { Images = Wall.ToSeq() + Tile.ToSeq(), Shot = Interlaced.IsSome || Clock.Needs.Time }, static (needs, clip) => needs + EffectNeeds.FromSettings(clip));
 
     public Option<EffectReach> Reach(EffectContext context) => Raster.Map(static _ => new EffectReach(0));
 
@@ -176,22 +166,17 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
             let then = context.Numbered(now + raster.Line * ((double)raster.Lines / raster.Active.Fields / (Clock.Pace is 0f ? 1d : double.Abs(Clock.Pace))))
             where then != context.Number
             select then).Traverse(context.Neighbor).As().Map(found => found.Flatten().Map(next => next.Input.Converted(next.Context.Encoding, light)));
+
+    private double Rate(Shot shot) => Raster.Map(raster => double.Abs(Clock.Pace) / ((float)raster.Line.TotalSeconds * (double)raster.Lines)).IfNone(shot.Rate);
 }
 
 public sealed record PlayedFrame(PlayedVideo Settings, Picture Picture) : StreamFrame(Picture) {
     public NodaTime.Duration Held { get; init; }
-
     public NodaTime.Duration Since { get; init; }
-
     public Option<NodaTime.Duration> Period { get; init; }
-
     public Option<Picture> Later { get; init; }
-
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-
     public Seq<Picture> Drives { get; init; }
-
     public Option<Picture> Wall { get; init; }
-
     public Option<Picture> Tile { get; init; }
 }

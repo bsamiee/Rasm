@@ -13,7 +13,6 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 
 public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
     public sealed record Quads(QuadRemeshParameters Settings) : Remesh { public Seq<Curve> Guides { get; init; } }
-
     public sealed record ShrinkWrap(ShrinkWrapParameters Settings) : Remesh { public Option<MeshingParameters> Meshing { get; init; } }
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<GeometryBase> sources)
@@ -46,6 +45,44 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
         }).Map(mesh => new Shapes<Mesh>(mesh) { Sources = [toSeq(Range(0, sources.Count))] });
     }
 }
+
+public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
+    public sealed record Meshed : Tessellation {
+        public Option<MeshingParameters> Meshing { get; init; }
+        public bool Join { get; init; }
+
+        internal IO<Seq<Mesh>> Joined(Conditions conditions, Seq<Mesh> faces)
+            => faces.Count < 2 || !Join ? IO.pure(faces) : Scopes.Transfer(Scopes.Acquired(IO.pure(faces)).Bind(MeshCombination.Appended).Bracket(), whole =>
+                Calls.Accepted(() => whole.Vertices.Align(conditions.Tolerances.Absolute, onlyNaked: true, average: false) >= 0).Map(_ => Seq(whole)));
+    }
+
+    public sealed record ControlNet : Tessellation { public bool TextureCoordinates { get; init; } }
+    public sealed record Curvature(CurvatureAnalysisSettingsState Settings) : Tessellation { public Option<MeshingParameters> Meshing { get; init; } }
+
+    public IO<Shapes<Mesh>> Run(Conditions conditions, GeometryBase source) {
+        return Operations.Detached(Seq(source), held => (this, held[0]) switch {
+            (Meshed meshed, var solid) => conditions.Meshing(meshed.Meshing, meshing => solid switch {
+                Brep or BrepFace => BrepConversion.Scoped(solid).Bind(brep => Calls.Many(() => Mesh.CreateFromBrep(brep, meshing))).Bracket(),
+                Extrusion extrusion => One(() => Mesh.CreateFromExtrusion(extrusion, meshing)),
+                Surface surface => One(() => Mesh.CreateFromSurface(surface, meshing)),
+                SubD subd => use(meshing.SubDDisplayParameters).Bind(display => One(() => Mesh.CreateFromSubD(subd, (int)display.DisplayDensity(subd)))).Bracket(),
+                _ => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, solid.ObjectType)),
+            }).Bind(faces => meshed.Joined(conditions, faces)),
+            (Curvature curvature, var solid) =>
+                (from brep in BrepConversion.Scoped(solid)
+                 from meshing in curvature.Meshing.Match(Some: static parameters => IO.pure(parameters), None: static () => use(static () => MeshingParameters.DefaultAnalysisMesh))
+                 from meshes in Calls.Many(() => Brep.CreateCurvatureAnalysisMesh(brep, curvature.Settings, meshing))
+                 select meshes).Bracket(),
+            (ControlNet net, SubD subd) => One(() => net.TextureCoordinates ? Mesh.CreateFromSubDControlNetWithTextureCoordinates(subd) : Mesh.CreateFromSubDControlNet(subd)),
+            (ControlNet, Surface surface) => One(() => Mesh.CreateFromSurfaceControlNet(surface)),
+            (ControlNet, var other) => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, other.ObjectType)),
+        }).Map(static meshes => new Shapes<Mesh>(meshes));
+
+        static IO<Seq<Mesh>> One(Func<Mesh?> make, [CallerArgumentExpression(nameof(make))] string expression = "") => Calls.Of(make, expression).Map(static mesh => Seq(mesh));
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class MeshRefinement {
     internal static IO<(Mesh Mesh, Seq<int> Vertices)> Refined(Mesh mesh, MeshEdit.Refine refine, bool track) {
@@ -181,45 +218,6 @@ internal static class MeshRefinement {
     private static int[][] Incidence(Mesh mesh)
         => [.. Enumerable.Range(0, mesh.TopologyEdges.Count).Select(edge => mesh.TopologyEdges.GetConnectedFaces(edge))];
 }
-
-public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
-    public sealed record Meshed : Tessellation {
-        public Option<MeshingParameters> Meshing { get; init; }
-        public bool Join { get; init; }
-
-        internal IO<Seq<Mesh>> Joined(Conditions conditions, Seq<Mesh> faces)
-            => faces.Count < 2 || !Join ? IO.pure(faces) : Scopes.Transfer(Scopes.Acquired(IO.pure(faces)).Bind(MeshCombination.Appended).Bracket(), whole =>
-                Calls.Accepted(() => whole.Vertices.Align(conditions.Tolerances.Absolute, onlyNaked: true, average: false) >= 0).Map(_ => Seq(whole)));
-    }
-
-    public sealed record ControlNet : Tessellation { public bool TextureCoordinates { get; init; } }
-
-    public sealed record Curvature(CurvatureAnalysisSettingsState Settings) : Tessellation { public Option<MeshingParameters> Meshing { get; init; } }
-
-    public IO<Shapes<Mesh>> Run(Conditions conditions, GeometryBase source) {
-        return Operations.Detached(Seq(source), held => (this, held[0]) switch {
-            (Meshed meshed, var solid) => conditions.Meshing(meshed.Meshing, meshing => solid switch {
-                Brep or BrepFace => BrepConversion.Scoped(solid).Bind(brep => Calls.Many(() => Mesh.CreateFromBrep(brep, meshing))).Bracket(),
-                Extrusion extrusion => One(() => Mesh.CreateFromExtrusion(extrusion, meshing)),
-                Surface surface => One(() => Mesh.CreateFromSurface(surface, meshing)),
-                SubD subd => use(meshing.SubDDisplayParameters).Bind(display => One(() => Mesh.CreateFromSubD(subd, (int)display.DisplayDensity(subd)))).Bracket(),
-                _ => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, solid.ObjectType)),
-            }).Bind(faces => meshed.Joined(conditions, faces)),
-            (Curvature curvature, var solid) =>
-                (from brep in BrepConversion.Scoped(solid)
-                 from meshing in curvature.Meshing.Match(Some: static parameters => IO.pure(parameters), None: static () => use(static () => MeshingParameters.DefaultAnalysisMesh))
-                 from meshes in Calls.Many(() => Brep.CreateCurvatureAnalysisMesh(brep, curvature.Settings, meshing))
-                 select meshes).Bracket(),
-            (ControlNet net, SubD subd) => One(() => net.TextureCoordinates ? Mesh.CreateFromSubDControlNetWithTextureCoordinates(subd) : Mesh.CreateFromSubDControlNet(subd)),
-            (ControlNet, Surface surface) => One(() => Mesh.CreateFromSurfaceControlNet(surface)),
-            (ControlNet, var other) => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, other.ObjectType)),
-        }).Map(static meshes => new Shapes<Mesh>(meshes));
-
-        static IO<Seq<Mesh>> One(Func<Mesh?> make, [CallerArgumentExpression(nameof(make))] string expression = "") => Calls.Of(make, expression).Map(static mesh => Seq(mesh));
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class MeshingFidelity {
     extension(Conditions conditions) {

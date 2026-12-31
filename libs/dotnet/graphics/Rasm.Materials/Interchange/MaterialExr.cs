@@ -15,6 +15,20 @@ namespace Rasm.Materials.Interchange;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialExr : MaterialFormat {
+    internal sealed record Description(MaterialValues Values, Option<UnitsNet.Length> Pitch, Option<WrapMode> Across, Option<WrapMode> Down, Option<string> UvMap, Map<string, string> Fields) {
+        internal Fin<MaterialMaps> Completed(MaterialMaps maps, Seq<MaterialProperty> written)
+            => MaterialMaps.Of(Values.Omitted(written).Fold(maps.Values, static (held, row) => held.With(row.Channel.Property, row.Lane, row.Value)), toSeq(maps.Planes)).Map(Applied);
+
+        internal MaterialMaps Applied(MaterialMaps maps) {
+            MapPlacement placement = (maps.Placement, UvMap.IsSome) switch {
+                (MapPlacement.Constant constant, _) => constant,
+                (_, true) => new MapPlacement.Unwrapped(UvMap.Filter(static name => name.Length > 0), Pitch),
+                (_, false) => new MapPlacement.Tile(Pitch.Map(pitch => pitch * maps.Extent.Width)),
+            };
+            return maps with { Placement = placement with { Edges = (Across.IfNone(placement.Edges.Across), Down.IfNone(placement.Edges.Down)) }, Fields = Fields };
+        }
+    }
+
     private const string TexelAttribute = "material:texel";
     private const string ComponentsAttribute = "material:components";
     private const string PitchAttribute = "material:texel-meters";
@@ -23,17 +37,16 @@ public sealed record MaterialExr : MaterialFormat {
     private const string DownAttribute = "material:vaddressmode";
     private const string UvAttribute = "material:texcoord";
     private const string RangesAttribute = "material:ranges";
+
     private static readonly Lazy<string> s_properties = new(static () => {
         using JsonDocument listing = JsonDocument.Parse(MaterialListing.Source);
         return listing.RootElement.GetProperty("channels").GetRawText();
     });
 
     public bool Multipart { get; init; }
-
     public ExrCompression Compression { get; init; } = ExrCompression.Zip;
 
     public override string Name => "OpenEXR";
-
     public override Seq<string> Extensions => [ImageFormat.Exr.Extension];
 
     public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps) => FidelityTable.Exr.Of(maps);
@@ -104,20 +117,6 @@ public sealed record MaterialExr : MaterialFormat {
         return fields.AddOrUpdateRange(rows);
 
         static Seq<(string, string)> Edges((WrapMode Across, WrapMode Down) edges) => Seq((AcrossAttribute, AddressMode(edges.Across)), (DownAttribute, AddressMode(edges.Down)));
-    }
-
-    internal sealed record Description(MaterialValues Values, Option<UnitsNet.Length> Pitch, Option<WrapMode> Across, Option<WrapMode> Down, Option<string> UvMap, Map<string, string> Fields) {
-        internal Fin<MaterialMaps> Completed(MaterialMaps maps, Seq<MaterialProperty> written)
-            => MaterialMaps.Of(Values.Omitted(written).Fold(maps.Values, static (held, row) => held.With(row.Channel.Property, row.Lane, row.Value)), toSeq(maps.Planes)).Map(Applied);
-
-        internal MaterialMaps Applied(MaterialMaps maps) {
-            MapPlacement placement = (maps.Placement, UvMap.IsSome) switch {
-                (MapPlacement.Constant constant, _) => constant,
-                (_, true) => new MapPlacement.Unwrapped(UvMap.Filter(static name => name.Length > 0), Pitch),
-                (_, false) => new MapPlacement.Tile(Pitch.Map(pitch => pitch * maps.Extent.Width)),
-            };
-            return maps with { Placement = placement with { Edges = (Across.IfNone(placement.Edges.Across), Down.IfNone(placement.Edges.Down)) }, Fields = Fields };
-        }
     }
 
     internal static Fin<Description> Read(Map<string, string> fields)

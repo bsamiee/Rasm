@@ -15,13 +15,13 @@ public sealed record BoundaryCurve(Curve Curve) {
     public Option<Interval> Domain { get; init; }
     public Option<double> Seam { get; init; }
     public bool Reversed { get; init; }
+
     [Range(double.Epsilon, double.MaxValue)] public double Bulge { get; init; } = 1d;
 
-    public static implicit operator BoundaryCurve(Curve curve) => new(curve);
-
     internal Seq<GeometryBase> Held => [Curve, .. Face.ToSeq()];
-
     internal bool Continues => Continuity.Exists(static asked => asked is not BlendContinuity.Position);
+
+    public static implicit operator BoundaryCurve(Curve curve) => new(curve);
 
     internal Fin<BlendContinuity> Asked(BlendContinuity most, int index)
         => Continuity.ToFin(Fault.Of(RhinoReason.Missing, nameof(Continuity), index))

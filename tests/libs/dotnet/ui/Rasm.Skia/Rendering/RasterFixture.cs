@@ -10,6 +10,7 @@ using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
+
 [assembly: AssemblyFixture(typeof(RasterFixture))]
 
 namespace Rasm.Skia.Tests.Rendering;
@@ -17,6 +18,8 @@ namespace Rasm.Skia.Tests.Rendering;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class RasterFixture : IDisposable {
+    internal static Key Pane { get; } = new Key.Named(nameof(Pane));
+
     private readonly SKColorSpace _srgb = SKColorSpace.CreateSrgb();
     private readonly ViewFixture _views = new();
 
@@ -27,8 +30,6 @@ public sealed class RasterFixture : IDisposable {
     internal BuildContext Context => _views.Context;
     internal SKImageInfo Format => new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, _srgb);
 
-    internal static Key Pane { get; } = new Key.Named(nameof(Pane));
-
     internal static ElementStyle Styled(ViewStyle style) {
         StyleRole role = new();
         return new(role) { Rules = new StyleSheet(HashMap((role, style))) };
@@ -37,16 +38,16 @@ public sealed class RasterFixture : IDisposable {
     // --- [INPUT]
 
     internal static InputEvent.Pointer Pointer(EditPhase phase, SKPoint position, int clicks = 1) => new(phase, position, PointerButton.Primary, clicks);
-
     internal static T Latest<T>(Atom<Seq<Edit<T>>> events, T initial) where T : notnull => events.Value.Rev().Choose(static edit => edit.Value).Head.IfNone(initial);
-
     internal static SKRect Framed(Mount mount, Key key) => Assert.Single(mount.Accessibility[Pane].Flattened, node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key)).Frame;
+
+    // --- [LAYOUT]
 
     internal static Sizing.Fixed Fixed(float points) => new(new StyleLength(points));
 
     // --- [MOUNTING]
 
-    internal Mount Open(View view, SKSize size) => Show(Over(new Stage(SKRect.Create(size), 1f)), view, NodaTime.Duration.Zero);
+    internal static PaneContent Panel(View view) => new(Pane, new Place.Panel(), Tier.Panel, view) { Entrance = Some<Entrance>(new Entrance.Cut()) };
 
     internal static Mount Show(Mount mount, View view, NodaTime.Duration now)
         => mount.Show([new PaneContent(Pane, new Place.Floating(UnitPoint.Start), Tier.Panel, view) { Width = Sizing.Fill }], now)
@@ -63,10 +64,8 @@ public sealed class RasterFixture : IDisposable {
     }
 
     internal Mount Over(Stage stage, SolvedTheme? theme = null) => Mount.Over(stage, theme ?? Solved, Host.Fonts);
-
     internal Mount Stage(SKRect bounds, SolvedTheme? theme = null) => Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, theme);
-
-    internal static PaneContent Panel(View view) => new(Pane, new Place.Panel(), Tier.Panel, view) { Entrance = Some<Entrance>(new Entrance.Cut()) };
+    internal Mount Open(View view, SKSize size) => Show(Over(new Stage(SKRect.Create(size), 1f)), view, NodaTime.Duration.Zero);
 
     // --- [CAPTURE]
 

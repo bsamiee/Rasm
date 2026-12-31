@@ -16,7 +16,6 @@ public enum HybridFusion {
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SearchTerm(System.Range Span) {
     public sealed record Words(string Text, bool IsPhrase, System.Range Span) : SearchTerm(Span);
-
     public sealed record Field(string Name, string Value, System.Range Span, CompareOp Op = CompareOp.Eq) : SearchTerm(Span);
 
     public bool IsExcluded { get; init; }
@@ -61,15 +60,18 @@ public sealed record SearchGrammar(Seq<string> Scopes = default, HashMap<string,
 
 public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTerm> Terms) {
     private static readonly Parser<string> s_run = Prim.asString(Prim.many1(satisfy(static letter => !char.IsWhiteSpace(letter) && letter is not '"')));
+
     private static readonly Parser<string> s_quoted =
         from open in ch('"')
         from text in Prim.asString(Prim.many(Prim.either(Prim.attempt(from slash in ch('\\') from escaped in anyChar select escaped), noneOf("\""))))
         from close in Prim.either(from quote in ch('"') select unit, Prim.eof)
         select text;
+
     private static readonly Parser<CompareOp> s_relation = Prim.choice(
         Seq((Mark: ">=", Op: CompareOp.Ge), (Mark: "<=", Op: CompareOp.Le), (Mark: ">", Op: CompareOp.Gt), (Mark: "<", Op: CompareOp.Lt))
             .Map(static relation => Prim.attempt(from mark in str(relation.Mark) select relation.Op))
             .Add(Prim.result(CompareOp.Eq)));
+
     private static readonly Parser<SearchTerm> s_term = Prim.choice(
         Spanned(s_quoted, static (text, span) => new SearchTerm.Words(text, IsPhrase: true, span)),
         Spanned(
@@ -88,6 +90,7 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
             select (Name: name, value.Op, value.Value),
             static (field, span) => new SearchTerm.Field(field.Name, field.Value, span, field.Op)),
         Spanned(s_run, static (text, span) => new SearchTerm.Words(text, IsPhrase: false, span)));
+
     private static readonly Parser<Seq<SearchTerm>> s_terms =
         from lead in spaces
         from terms in Prim.many(
@@ -104,6 +107,12 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
         from end in Prim.eof
         select terms;
 
+    internal Seq<(string Text, bool IsPhrase, bool IsExcluded)> Lexemes
+        => Terms.Choose(static term => term is SearchTerm.Words { Text: var text, IsPhrase: var phrase }
+                ? Some((Text: SearchIndex.Folded(text).Replace(SearchIndex.Mark, "", StringComparison.Ordinal), IsPhrase: phrase, term.IsExcluded))
+                : None)
+            .Filter(static lexeme => !string.IsNullOrWhiteSpace(lexeme.Text));
+
     public static Fin<SearchQuery> Parse(string input, Option<SearchGrammar> grammar = default)
         => from terms in Prim.parse(s_terms, input).ToEither<Error>(message => Fault.Of(StorageReason.Invalid, (Input: input, Message: message))).ToFin()
            let rules = grammar.IfNone(static () => new SearchGrammar())
@@ -113,12 +122,6 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
                .PartitionSequence()
            from _ in guard<Error>(!parts.Lefts.IsEmpty || !parts.Rights.IsEmpty, () => Fault.Of(StorageReason.Invalid, input))
            select new SearchQuery(input, parts.Lefts.Distinct(), parts.Rights);
-
-    internal Seq<(string Text, bool IsPhrase, bool IsExcluded)> Lexemes
-        => Terms.Choose(static term => term is SearchTerm.Words { Text: var text, IsPhrase: var phrase }
-                ? Some((Text: SearchIndex.Folded(text).Replace(SearchIndex.Mark, "", StringComparison.Ordinal), IsPhrase: phrase, term.IsExcluded))
-                : None)
-            .Filter(static lexeme => !string.IsNullOrWhiteSpace(lexeme.Text));
 
     public Seq<System.Range> Highlight(string text) => Highlighter(Lexemes)(text);
 
@@ -197,13 +200,9 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
 
 public sealed record SearchRequest(Option<SearchQuery> Words = default, Option<ReadOnlyMemory<float>> Nearest = default) {
     public bool Exact { get; init; }
-
     public Option<int> Candidates { get; init; }
-
     public double VectorWeight { get; init; } = 0.5d;
-
     public HybridFusion Fusion { get; init; }
-
     public int RankConstant { get; init; } = 60;
 
     internal bool IsHybrid => Words.IsSome && Nearest.IsSome;

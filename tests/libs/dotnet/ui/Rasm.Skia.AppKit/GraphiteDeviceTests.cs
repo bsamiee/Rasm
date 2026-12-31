@@ -8,7 +8,6 @@ namespace Rasm.Skia.AppKit.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GraphiteDeviceTests {
-
     [Fact]
     public Task ARefusedBatchDoesNotDrawItsFirstTargetWhenTheNextBatchSubmits()
         => TestHost.RunAsync(static () => {

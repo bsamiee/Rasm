@@ -23,8 +23,6 @@ public sealed record ContentPreview(Size Size) {
 
     public IO<Unit> Each(RenderContent content, Func<Bitmap, Utilities.PreviewQuality, IO<Unit>> show) => Drawn(content, early: true, unit, (_, image, quality) => show(image, quality));
 
-    // --- [DRAWING]
-
     private IO<T> Drawn<T>(RenderContent content, bool early, T initial, Func<T, Bitmap, Utilities.PreviewQuality, IO<T>> show)
         => (from valid in IO.lift(Fault.Unless(Size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, Size))
             from signature in Scopes.Acquired(IO.lift(static () => new PreviewJobSignature()), static held => IO.lift(held.Dispose).OnMainThread)

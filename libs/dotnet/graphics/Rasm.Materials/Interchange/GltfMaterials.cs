@@ -26,15 +26,12 @@ public sealed record GltfMaterials : MaterialFormat {
     private const string Separate = ".gltf";
 
     public Option<MaterialShape> Shape { get; init; }
-
     public Option<UnitsNet.Information> Limit { get; init; }
 
     static GltfMaterials() => ExtensionsFactory.RegisterExtension<Material, Retroreflection>(Retroreflection.Schema, static _ => new Retroreflection());
 
     public override string Name => FidelityTable.Gltf.Reader;
-
     public override Seq<string> Extensions => [".glb", Separate];
-
     public override Seq<MaterialProperty> Properties => FidelityTable.Gltf.Stated;
 
     public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps) => FidelityTable.Gltf.Of(maps);
@@ -67,24 +64,34 @@ internal sealed class GltfAsset {
 
     private static readonly SurfacePicture s_color = new("basecolor", [.. SurfacePicture.Substrate, MaterialProperty.GeometryOpacity], static point => new Vector4(Vector3.Lerp(point.body, point.metal, point.metalness), point.opacity)) { Color = true };
     private static readonly SurfacePicture s_relief = SurfacePicture.Relief("height");
+
     private static readonly SurfacePicture s_surface = new("orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
         static point => new Vector4(point.visibility, shading_surface_roughness_narrow(point.roughness, point.stretch.Length()), point.metalness, 1f)) { Whole = Vector4.UnitX };
+
     private static readonly SurfacePicture s_coat = SurfacePicture.Coat(SurfaceModel.GltfCoatIndex);
+
     private static readonly SurfacePicture s_coatNormal = new("clearcoat_normal", [MaterialProperty.CoatSlope], static point => SurfacePicture.Facing(point.coat_slope)) { Whole = Vector4.One };
+
     private static readonly SurfacePicture s_clear = new("transmission", SurfacePicture.Clear,
         static point => new Vector4(point.transmission, point.thickness, 0f, 1f)) { Second = LaneFit.Peak };
+
     private static readonly SurfacePicture s_sheen = new("sheen", [MaterialProperty.Fuzz, MaterialProperty.FuzzRoughness], static point => new Vector4(point.sheen, point.sheen_roughness)) { Color = true };
+
     private static readonly SurfacePicture s_film = new("iridescence", [MaterialProperty.ThinFilmWeight, MaterialProperty.ThinFilmThickness],
         static point => new Vector4(point.film, point.film_thickness * NanometersPerMicrometer, 0f, 1f)) { Second = LaneFit.Span };
+
     private static readonly SurfacePicture s_grain = new("anisotropy", SurfacePicture.Highlight, static point => {
         (float sin, float cos) = float.SinCos(-0.5f * float.Atan2(point.stretch.Y, point.stretch.X));
         return new Vector4(0.5f + 0.5f * cos, 0.5f + 0.5f * sin, shading_surface_roughness_elongate(point.roughness, point.stretch.Length()), 1f);
     }) { Whole = Vector4.One };
+
     private static readonly SurfacePicture s_through = new("diffuse_transmission", [
         MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy, MaterialProperty.GeometryThinWalled, MaterialProperty.Coat, .. SurfacePicture.Glow,
     ],
         static point => new Vector4(point.passing, point.passed)) { Color = true };
+
     private static readonly SurfacePicture s_returned = new("retroreflection", [MaterialProperty.Retroreflection], static point => new Vector4(point.retroreflection, 0f, 0f, 1f));
+
     private static readonly Func<float, SurfacePicture> s_specular = static facing => new SurfacePicture(SpecularSuffix, [MaterialProperty.Specular, MaterialProperty.SpecularIor, .. SurfacePicture.Substrate],
         point => new Vector4(facing > 0f ? point.reflectance / facing : Vector3.One, 1f)) { Color = true, Colors = LaneFit.Peak };
 
@@ -112,6 +119,27 @@ internal sealed class GltfAsset {
 
     private GltfAsset(string name, MaterialMaps maps, Option<(MeshBody Mesh, ReadOnlyMemory<Vector4> Tangents)> mesh, FrozenDictionary<string, MeasuredPicture> pictures, Seq<Slot> textured)
         => (_name, _maps, _mesh, _pictures, _textured) = (name, maps, mesh, pictures, textured);
+
+    private bool IsSolid => _maps.Range(MaterialProperty.GeometryThinWalled).Least.X < 1f;
+    private bool IsDeep => IsSolid && Found(s_clear.Suffix).IsSome;
+    private Option<float> Depth => Some(Mean(MaterialProperty.TransmissionDepth).X).Filter(depth => IsDeep && depth > 0f);
+
+    private Seq<(string Channel, Vector4 Color)> Colors => [
+        .. Slots.Filter(static slot => slot is { Color: true, Port: not "emissive" }).Choose(slot => Found(slot.Picture).Map(picture => (slot.Channel,
+            Vector4.Clamp(new Vector4(picture.ColorVaries ? picture.Scale.AsVector3() : picture.Color, Factor(picture, 3)), Vector4.Zero, picture.Picture.Colors is LaneFit.Peak ? new Vector4(float.MaxValue) : Vector4.One)))),
+        .. Found(SurfacePicture.Light.Suffix).Map(static picture => ("Emissive", new Vector4(picture.ColorVaries ? Vector3.One : picture.Color / SurfaceModel.Largest(picture.Color), 1f))).ToSeq(),
+        .. Depth.Map(_ => ("VolumeAttenuation", Mean(MaterialProperty.Transmission))).ToSeq(),
+    ];
+
+    private Seq<(string Channel, string Factor, float Value)> Factors => [
+        .. Slots.Choose(slot => (Found(slot.Picture), slot.Factor).Apply((picture, factor) => (slot.Channel, factor, Factor(picture, slot.Lanes[0]))).As()),
+        .. Found(SurfacePicture.Light.Suffix).Map(static picture => ("Emissive", "EmissiveStrength", SurfaceModel.Largest(picture.Color))).ToSeq(),
+        .. Found(s_film.Suffix).ToSeq().Bind(picture => Seq(("IridescenceThickness", "Maximum", picture.Range.Most.Y), ("IridescenceThickness", "Minimum", picture.Range.Least.Y),
+            ("Iridescence", "IndexOfRefraction", Mean(MaterialProperty.ThinFilmIor).X))),
+        .. Found(s_grain.Suffix).ToSeq().Bind(static picture => Seq(("Anisotropy", "AnisotropyStrength", picture.IsMap ? 1f : picture.Value.Z),
+            ("Anisotropy", "AnisotropyRotation", picture.IsMap ? 0f : float.Atan2(picture.Value.Y * 2f - 1f, picture.Value.X * 2f - 1f)))),
+        .. Depth.Map(static depth => ("VolumeAttenuation", "AttenuationDistance", depth)).ToSeq(),
+    ];
 
     // --- [CREATION]
 
@@ -195,10 +223,6 @@ internal sealed class GltfAsset {
         return root;
     }
 
-    private bool IsSolid => _maps.Range(MaterialProperty.GeometryThinWalled).Least.X < 1f;
-
-    private bool IsDeep => IsSolid && Found(s_clear.Suffix).IsSome;
-
     private static TextureWrapMode Wrap(WrapMode mode)
         => mode switch {
             WrapMode.TransparentBlack or WrapMode.Clamp => TextureWrapMode.CLAMP_TO_EDGE,
@@ -206,34 +230,9 @@ internal sealed class GltfAsset {
             WrapMode.Mirror => TextureWrapMode.MIRRORED_REPEAT,
         };
 
-    // --- [CONSTANTS]
-
     private Option<MeasuredPicture> Found(string suffix) => Optional(_pictures.GetValueOrDefault(suffix));
-
     private Vector4 Mean(MaterialProperty property) => _maps.Plane(property).Map(static plane => plane.Mean).IfNone(() => _maps.Values.Texel.Values(property));
-
     private static float Factor(MeasuredPicture picture, int lane) => picture.Range.Varies(lane) ? picture.Scale[lane] : picture.Value[lane];
-
-    private Option<float> Depth => Some(Mean(MaterialProperty.TransmissionDepth).X).Filter(depth => IsDeep && depth > 0f);
-
-    private Seq<(string Channel, Vector4 Color)> Colors => [
-        .. Slots.Filter(static slot => slot is { Color: true, Port: not "emissive" }).Choose(slot => Found(slot.Picture).Map(picture => (slot.Channel,
-            Vector4.Clamp(new Vector4(picture.ColorVaries ? picture.Scale.AsVector3() : picture.Color, Factor(picture, 3)), Vector4.Zero, picture.Picture.Colors is LaneFit.Peak ? new Vector4(float.MaxValue) : Vector4.One)))),
-        .. Found(SurfacePicture.Light.Suffix).Map(static picture => ("Emissive", new Vector4(picture.ColorVaries ? Vector3.One : picture.Color / SurfaceModel.Largest(picture.Color), 1f))).ToSeq(),
-        .. Depth.Map(_ => ("VolumeAttenuation", Mean(MaterialProperty.Transmission))).ToSeq(),
-    ];
-
-    private Seq<(string Channel, string Factor, float Value)> Factors => [
-        .. Slots.Choose(slot => (Found(slot.Picture), slot.Factor).Apply((picture, factor) => (slot.Channel, factor, Factor(picture, slot.Lanes[0]))).As()),
-        .. Found(SurfacePicture.Light.Suffix).Map(static picture => ("Emissive", "EmissiveStrength", SurfaceModel.Largest(picture.Color))).ToSeq(),
-        .. Found(s_film.Suffix).ToSeq().Bind(picture => Seq(("IridescenceThickness", "Maximum", picture.Range.Most.Y), ("IridescenceThickness", "Minimum", picture.Range.Least.Y),
-            ("Iridescence", "IndexOfRefraction", Mean(MaterialProperty.ThinFilmIor).X))),
-        .. Found(s_grain.Suffix).ToSeq().Bind(static picture => Seq(("Anisotropy", "AnisotropyStrength", picture.IsMap ? 1f : picture.Value.Z),
-            ("Anisotropy", "AnisotropyRotation", picture.IsMap ? 0f : float.Atan2(picture.Value.Y * 2f - 1f, picture.Value.X * 2f - 1f)))),
-        .. Depth.Map(static depth => ("VolumeAttenuation", "AttenuationDistance", depth)).ToSeq(),
-    ];
-
-    // --- [GEOMETRY]
 
     private void Placed(ModelRoot root, Material material, MeshBody mesh, ReadOnlyMemory<Vector4> tangents) {
         MeshPrimitive primitive = root.CreateMesh(_name).CreatePrimitive();
@@ -272,43 +271,11 @@ internal sealed class GltfSource {
         _channels = material.Channels.ToFrozenDictionary(static channel => channel.Key, StringComparer.Ordinal);
     }
 
-    internal IO<MaterialImport> Read
-        => from read in MaterialX.Read(Document, Opened)
-           from import in IO.lift(read.Head.ToFin(Fault.Of(ImagingReason.Missing, _name)))
-           select import with { Unread = import.Unread + Unread };
-
     private Seq<string> Unread => [
         .. toSeq(_channels.Values).Exists(static channel => channel.TextureTransform is not null) ? Seq("KHR_texture_transform") : [],
         .. toSeq(_material.LogicalParent.ExtensionsUsed).Filter(static extension => extension.Contains("_materials_", StringComparison.Ordinal)
             && !ExtensionsFactory.SupportedExtensions.Contains(extension, StringComparer.Ordinal)),
     ];
-
-    // --- [PICTURES]
-
-    private static string FileOf(Texture texture) => string.Create(CultureInfo.InvariantCulture, $"{texture.PrimaryImage?.Name ?? "image"}_{texture.LogicalIndex}");
-
-    private IO<PixelFrame> Opened(string file)
-        => IO.lift(toSeq(_material.LogicalParent.LogicalTextures).Find(texture => string.Equals(FileOf(texture), file, StringComparison.Ordinal))
-                .Bind(static texture => Seq(Optional(texture.PrimaryImage), Optional(texture.FallbackImage)).Somes().Find(static image => image.Content is { IsPng: true } or { IsJpg: true } or { IsWebp: true }))
-                .ToFin(Fault.Of(ImagingReason.Unsupported, file)))
-            .Bind(image => PictureFile.Read(new(file, image.Content.Content), values: true));
-
-    private static MaterialExpression Picture(Texture texture, int chart, bool color) {
-        string type = color ? "color4" : "vector4";
-        MaterialExpression file = Value(FileOf(texture));
-        return Named($"ND_image_{type}", string.Create(CultureInfo.InvariantCulture, $"{FileOf(texture)}_{type}_{chart}"), [
-            ("file", color ? file.Encoded("srgb_texture") : file), ("uaddressmode", Value(MaterialExr.AddressMode(Edge(texture.Sampler?.WrapS)))), ("vaddressmode", Value(MaterialExr.AddressMode(Edge(texture.Sampler?.WrapT)))),
-            .. chart > 0 ? Seq(("texcoord", Apply("ND_geompropvalue_vector2", string.Create(CultureInfo.InvariantCulture, $"chart_{chart}"), Value(string.Create(CultureInfo.InvariantCulture, $"TEXCOORD_{chart}"))))) : [],
-        ]);
-
-        static WrapMode Edge(TextureWrapMode? mode) => mode switch {
-            TextureWrapMode.CLAMP_TO_EDGE => WrapMode.Clamp,
-            TextureWrapMode.MIRRORED_REPEAT => WrapMode.Mirror,
-            _ => WrapMode.Periodic,
-        };
-    }
-
-    // --- [DOCUMENT]
 
     private XDocument Document {
         get {
@@ -333,6 +300,34 @@ internal sealed class GltfSource {
                 new XElement("surfacematerial", new XAttribute("name", _name), new XAttribute("type", "material"), new XAttribute(StatementAttribute, statement.ToJsonString()),
                     new XElement("input", new XAttribute("name", "surfaceshader"), new XAttribute("type", "surfaceshader"), new XAttribute("nodename", "surface")))));
         }
+    }
+
+    internal IO<MaterialImport> Read
+        => from read in MaterialX.Read(Document, Opened)
+           from import in IO.lift(read.Head.ToFin(Fault.Of(ImagingReason.Missing, _name)))
+           select import with { Unread = import.Unread + Unread };
+
+    private static string FileOf(Texture texture) => string.Create(CultureInfo.InvariantCulture, $"{texture.PrimaryImage?.Name ?? "image"}_{texture.LogicalIndex}");
+
+    private IO<PixelFrame> Opened(string file)
+        => IO.lift(toSeq(_material.LogicalParent.LogicalTextures).Find(texture => string.Equals(FileOf(texture), file, StringComparison.Ordinal))
+                .Bind(static texture => Seq(Optional(texture.PrimaryImage), Optional(texture.FallbackImage)).Somes().Find(static image => image.Content is { IsPng: true } or { IsJpg: true } or { IsWebp: true }))
+                .ToFin(Fault.Of(ImagingReason.Unsupported, file)))
+            .Bind(image => PictureFile.Read(new(file, image.Content.Content), values: true));
+
+    private static MaterialExpression Picture(Texture texture, int chart, bool color) {
+        string type = color ? "color4" : "vector4";
+        MaterialExpression file = Value(FileOf(texture));
+        return Named($"ND_image_{type}", string.Create(CultureInfo.InvariantCulture, $"{FileOf(texture)}_{type}_{chart}"), [
+            ("file", color ? file.Encoded("srgb_texture") : file), ("uaddressmode", Value(MaterialExr.AddressMode(Edge(texture.Sampler?.WrapS)))), ("vaddressmode", Value(MaterialExr.AddressMode(Edge(texture.Sampler?.WrapT)))),
+            .. chart > 0 ? Seq(("texcoord", Apply("ND_geompropvalue_vector2", string.Create(CultureInfo.InvariantCulture, $"chart_{chart}"), Value(string.Create(CultureInfo.InvariantCulture, $"TEXCOORD_{chart}"))))) : [],
+        ]);
+
+        static WrapMode Edge(TextureWrapMode? mode) => mode switch {
+            TextureWrapMode.CLAMP_TO_EDGE => WrapMode.Clamp,
+            TextureWrapMode.MIRRORED_REPEAT => WrapMode.Mirror,
+            _ => WrapMode.Periodic,
+        };
     }
 
     private Option<float> Held(string channel, string factor) => _channels.TryGetValue(channel, out MaterialChannel held) ? Some(held.GetFactor(factor)) : None;

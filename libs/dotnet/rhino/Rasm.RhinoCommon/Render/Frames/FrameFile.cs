@@ -18,14 +18,6 @@ namespace Rasm.RhinoCommon.Render.Frames;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects) : IRenderedFrame, IDisposable {
-    private readonly AsyncSemaphore _gate = new(1);
-    private FileStream? Source { get; init; }
-    private Option<FileStamp> Stamp { get; init; }
-    public static FileExtension Extension { get; } = FileExtension.Create(".rimage");
-    public FilePath Path { get; } = path;
-    public Size Size { get; } = size;
-    public Seq<EffectEntry> Effects { get; } = effects;
-
     private const string StartMark = "[RIMAGE-START]";
     private const string BodyMark = "[RIMAGE-BODY]";
     private const string PlaneMark = "[RIMAGE-CHAN]";
@@ -33,8 +25,16 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
     private static readonly HashMap<string, PostEffectType> s_stages =
         HashMap(("early", PostEffectType.Early), ("tone-mapping", PostEffectType.ToneMapping), ("late", PostEffectType.Late));
 
-    public HashMap<Guid, HashMap<string, string>> Parameters { get; private init; }
+    public static FileExtension Extension { get; } = FileExtension.Create(".rimage");
 
+    private readonly AsyncSemaphore _gate = new(1);
+
+    private FileStream? Source { get; init; }
+    private Option<FileStamp> Stamp { get; init; }
+    public FilePath Path { get; } = path;
+    public Size Size { get; } = size;
+    public Seq<EffectEntry> Effects { get; } = effects;
+    public HashMap<Guid, HashMap<string, string>> Parameters { get; private init; }
     private HashMap<Guid, (long At, int PixelBytes)> Planes { get; init; }
 
     // --- [CHANNELS]
@@ -46,7 +46,6 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
             .Strict();
 
     IO<Size> IRenderedFrame.Size => IO.pure(Size);
-
     IO<FrameChannels> IRenderedFrame.Channels => IO.lift(() => FrameChannels.Of(Available.Map(RenderWindow.ChannelId).Strict()));
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
@@ -159,11 +158,8 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
                toHashMap(toSeq(entry.Element("state")?.Elements()).Map(static field => (field.Name.LocalName, field.Value))));
 
     private static Fin<bool> Flag(XElement parent, XName part) => Text(parent, part).Traverse(Parsed<bool>).As().Map(static found => found.IfNone(noneValue: false));
-
     private static Fin<T> Value<T>(XElement parent, XName part) where T : IParsable<T> => Text(parent, part).ToFin(Fault.Of(RhinoReason.Missing, part)).Bind(Parsed<T>);
-
     private static Option<string> Text(XElement parent, XName part) => Optional((string?)parent.Attribute(part) ?? (string?)parent.Element(part));
-
     private static Fin<T> Parsed<T>(string text) where T : IParsable<T> => T.TryParse(text, CultureInfo.InvariantCulture, out T? value) ? value : Fault.Of(RhinoReason.Unqualified, text);
 
     // --- [CLEANUP]

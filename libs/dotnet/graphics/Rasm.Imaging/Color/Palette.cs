@@ -14,18 +14,18 @@ namespace Rasm.Imaging.Color;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PaletteColor(Vector3 Oklab, float Share) {
-    public PaletteColor(Unicolour color, float share) : this(Gamut.Vector(color.ConvertToConfiguration(Configuration.Default).Oklab), share) { }
-
     public Option<Vector2> Place { get; init; }
+
+    public PaletteColor(Unicolour color, float share) : this(Gamut.Vector(color.ConvertToConfiguration(Configuration.Default).Oklab), share) { }
 
     public Unicolour Color => new(ColourSpace.Oklab, Oklab.X, Oklab.Y, Oklab.Z);
 }
 
 [JsonConverter(typeof(PaletteConverter))]
 public sealed record Palette {
-    internal Palette(Seq<PaletteColor> colors) => Colors = colors.Strict();
-
     public Seq<PaletteColor> Colors { get; }
+
+    internal Palette(Seq<PaletteColor> colors) => Colors = colors.Strict();
 
     public static Palette Of(Unicolour color, params ReadOnlySpan<Unicolour> others) {
         Unicolour[] colors = [color, .. others];
@@ -91,9 +91,7 @@ file sealed class PaletteConverter : JsonConverter<Palette> {
 
 public sealed record PaletteClustering(int Count = QuantizerConstants.MaxColors) {
     public uint Iterations { get; init; } = 20;
-
     public Option<uint> MaximumSamples { get; init; }
-
     public Option<Gamut> OklabSource { get; init; }
 }
 
@@ -122,8 +120,6 @@ public sealed record PaletteReduction(
 
     public EffectNeeds Needs => Clock.Reseeding;
 
-    private static PaletteReduction Stated(Seq<Unicolour> colors) => Default with { Colors = colors };
-
     public Option<EffectReach> Reach(EffectContext context)
         => Colors is Seq<Unicolour> stated ? context.Table(stated).ToOption().Bind(lights => Reduced(lights, context).Reach(context)) : None;
 
@@ -135,4 +131,6 @@ public sealed record PaletteReduction(
 
     private QuantizationScheme.Palettized Reduced(Either<PaletteClustering, Picture> colors, EffectContext context)
         => new(colors, Method, DitherStrength, Clock.At(context).Period) { First = context.Origin };
+
+    private static PaletteReduction Stated(Seq<Unicolour> colors) => Default with { Colors = colors };
 }

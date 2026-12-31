@@ -16,8 +16,23 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
+    private sealed class Drawing(Canvas canvas, Document document) {
+        private readonly Thread _thread = Thread.CurrentThread;
+
+        private Dictionary<(PointF Source, PointF Target), (IParameter Source, IParameter Target)> Pairs
+            => field ??= toSeq(document.Objects.AllWires).Choose(wire => Sockets(document, wire))
+                .GroupBy(static pair => (pair.Source.Outlet, pair.Target.Inlet), static pair => (pair.Source.Owner, pair.Target.Owner))
+                .Where(static group => group.Count() is 1).ToDictionary(static group => group.Key, static group => group.Single());
+
+        internal Option<(IParameter Source, IParameter Target)> Find(PointF source, PointF target)
+            => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document) && Pairs.TryGetValue((source, target), out (IParameter Source, IParameter Target) pair)
+                ? Some(pair) : None;
+    }
+
     private static readonly Atom<Option<WireRoute>> s_installed = Atom(Option<WireRoute>.None);
     private static readonly Func<Option<(IParameter Source, IParameter Target)>, float, float> s_opaque = static (_, _) => 1f;
+
+    public static WireRoute Straight { get; } = new(static (source, target) => [source.To3d(), target.To3d()]);
 
     private Atom<Option<Drawing>>? Active { get; init; }
     public float Radius { get; init; }
@@ -25,9 +40,9 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     public Func<Option<(IParameter Source, IParameter Target)>, float, float> Opacity { get; init; } = s_opaque;
     public Func<IParameter, IParameter, Option<Polyline>> Between { get; init; } = static (_, _) => None;
 
-    // --- [ROUTES]
+    internal static WireRoute Installed => s_installed.Value.IfNone(Straight);
 
-    public static WireRoute Straight { get; } = new(static (source, target) => [source.To3d(), target.To3d()]);
+    // --- [ROUTES]
 
     public static WireRoute Orthogonal(float stub = 60f, float flat = 3f, float slope = 0.01f) {
         (float clearance, float level, float grade) = (Measured(stub, nameof(stub)), Measured(flat, nameof(flat)), Measured(slope, nameof(slope)));
@@ -89,8 +104,6 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
 
     // --- [INSTALLATION]
 
-    internal static WireRoute Installed => s_installed.Value.IfNone(Straight);
-
     public IO<Unit> InstallOn(Canvas canvas)
         => Scopes.Attached(from active in atomIO(Option<Drawing>.None)
                            from installed in (this with { Active = active }).Install
@@ -100,18 +113,6 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
                            from released in Scopes.Released(IO.lift(canvas.ScheduleRedraw).OnMainThread)
                            from redraw in IO.lift(canvas.ScheduleRedraw)
                            select unit).OnMainThread;
-
-    private sealed class Drawing(Canvas canvas, Document document) {
-        private readonly Thread _thread = Thread.CurrentThread;
-        private Dictionary<(PointF Source, PointF Target), (IParameter Source, IParameter Target)> Pairs
-            => field ??= toSeq(document.Objects.AllWires).Choose(wire => Sockets(document, wire))
-                .GroupBy(static pair => (pair.Source.Outlet, pair.Target.Inlet), static pair => (pair.Source.Owner, pair.Target.Owner))
-                .Where(static group => group.Count() is 1).ToDictionary(static group => group.Key, static group => group.Single());
-
-        internal Option<(IParameter Source, IParameter Target)> Find(PointF source, PointF target)
-            => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document) && Pairs.TryGetValue((source, target), out (IParameter Source, IParameter Target) pair)
-                ? Some(pair) : None;
-    }
 
     public IO<Unit> Install
         => Scopes.Acquired(

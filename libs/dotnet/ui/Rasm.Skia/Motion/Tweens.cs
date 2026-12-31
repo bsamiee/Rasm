@@ -17,9 +17,9 @@ internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpola
 
     internal Tween(SKRect frame) : this(frame, Fraction.MaxValue) { }
 
-    internal static Tween Of(LayoutNode layout) => new(layout.Frame, layout.View.Style.Opacity);
-
     private Vector4 Edges => new(Frame.Left, Frame.Top, Frame.Right, Frame.Bottom);
+
+    internal static Tween Of(LayoutNode layout) => new(layout.Frame, layout.View.Style.Opacity);
 
     internal bool Alike(Tween other) => Alpha == other.Alpha && Vector4.LessThanAll(Vector4.Abs(Edges - other.Edges), new Vector4(Rounding));
 
@@ -39,16 +39,6 @@ internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpola
 internal readonly record struct TransformValue(Vector2 Scale, float Shear, float Angle, Vector2 Translation, Vector2 Perspective) : IInterpolated<TransformValue> {
     private const float SingularFloor = 1e-6f;
 
-    internal static Option<TransformValue> From(SKMatrix raw)
-        => Some(raw).Filter(Usable).Map(static held => held.Normalized).Filter(Usable).Map(static held => {
-            Vector2 across = new(held.ScaleX, held.SkewY);
-            Vector2 down = new(held.SkewX, held.ScaleY);
-            float length = (held.ScaleX < held.ScaleY && across.X * down.Y < across.Y * down.X ? -1f : 1f) * float.Hypot(across.X, across.Y);
-            Vector2 axis = length is 0f ? Vector2.UnitX : across / length;
-            return new TransformValue(new Vector2(length, Vector2.Dot(down, new Vector2(-axis.Y, axis.X))), Vector2.Dot(down, axis),
-                float.Atan2(axis.Y, axis.X), new Vector2(held.TransX, held.TransY), new Vector2(held.Persp0, held.Persp1));
-        });
-
     internal SKMatrix SKMatrix {
         get {
             (float sin, float cos) = float.SinCos(Angle);
@@ -64,7 +54,15 @@ internal readonly record struct TransformValue(Vector2 Scale, float Shear, float
         }
     }
 
-    private float Turn(TransformValue to) => float.Ieee754Remainder(to.Angle - Angle, float.Tau);
+    internal static Option<TransformValue> From(SKMatrix raw)
+        => Some(raw).Filter(Usable).Map(static held => held.Normalized).Filter(Usable).Map(static held => {
+            Vector2 across = new(held.ScaleX, held.SkewY);
+            Vector2 down = new(held.SkewX, held.ScaleY);
+            float length = (held.ScaleX < held.ScaleY && across.X * down.Y < across.Y * down.X ? -1f : 1f) * float.Hypot(across.X, across.Y);
+            Vector2 axis = length is 0f ? Vector2.UnitX : across / length;
+            return new TransformValue(new Vector2(length, Vector2.Dot(down, new Vector2(-axis.Y, axis.X))), Vector2.Dot(down, axis),
+                float.Atan2(axis.Y, axis.X), new Vector2(held.TransX, held.TransY), new Vector2(held.Persp0, held.Persp1));
+        });
 
     public Option<TransformValue> Toward(TransformValue to, float progress)
         => !float.IsFinite(progress) || ((Perspective != Vector2.Zero || to.Perspective != Vector2.Zero) && Facing != to.Facing) ? None
@@ -75,6 +73,8 @@ internal readonly record struct TransformValue(Vector2 Scale, float Shear, float
         => float.Hypot(new Vector4(to.Scale - Scale, to.Shear - Shear, Turn(to)).Length(),
             float.Hypot(Vector2.Distance(Translation, to.Translation), Vector2.Distance(Perspective, to.Perspective)));
 
+    private float Turn(TransformValue to) => float.Ieee754Remainder(to.Angle - Angle, float.Tau);
+
     private static bool Usable(SKMatrix matrix)
         => float.Abs(matrix.Persp2) > SingularFloor && matrix.Finite && matrix.IsInvertible;
 }
@@ -82,14 +82,19 @@ internal readonly record struct TransformValue(Vector2 Scale, float Shear, float
 internal abstract class AnimatedProperty {
     internal static AnimatedProperty<Tween> Frame { get; } = new(static layout => Tween.Of(layout), static (shown, tween) => (tween.Bounds(),
         shown.View.Style.Opacity == tween.Alpha ? shown.View : shown.View with { Style = shown.View.Style with { Opacity = tween.Alpha } }));
+
     internal static AnimatedProperty<TransformValue> Transform { get; } = new(
         static layout => TransformValue.From(layout.View.Style.Transform.IfNone(SKMatrix.Identity)),
         static (shown, value) => (shown.Frame, shown.View with { Style = shown.View.Style with { Transform = value.SKMatrix } }));
+
     internal static AnimatedProperty<PlotPlane> Plane { get; } = new(static layout => layout.View.Case<View.Plotted>().Map(static plot => plot.Plane),
         static (shown, plane) => (shown.Frame, shown.View is View.Plotted plot ? plot with { Plane = plane } : shown.View));
+
     internal static AnimatedProperty<Figure> Figure { get; } = new(static layout => layout.View.Traced,
         static (shown, figure) => (shown.Frame, shown.View is View.Mark mark ? mark with { Figure = figure } : shown.View));
+
     internal static Seq<AnimatedProperty> Stated { get; } = [Transform, Plane, Figure];
+
     private static readonly Seq<AnimatedProperty> s_all = [Frame, .. Stated];
 
     internal static (SKRect Frame, View View) Shown(LayoutNode layout, Func<AnimatedProperty, Option<Transition>> running, NodaTime.Duration now)
@@ -125,7 +130,6 @@ internal abstract record Transition {
 
 internal sealed record Transition<T>(AnimatedProperty<T> Property, Animation<T> Value) : Transition where T : IInterpolated<T> {
     internal override bool Settled(NodaTime.Duration now) => Value.Settled(now);
-
     internal override bool Reaches(LayoutNode layout) => Property.Read(layout) == Some(Value.To);
 
     internal override (SKRect Frame, View View) Shown((SKRect Frame, View View) shown, NodaTime.Duration now) => Property.Written(shown, Value.At(now));
@@ -151,6 +155,7 @@ internal sealed record Tweens {
     // --- [SAMPLING]
 
     internal bool Running => !Fades.IsEmpty || !Transitions.IsEmpty || !Panes.IsEmpty || !Leaving.IsEmpty;
+    internal Seq<Seq<Key>> AnimatedPaths => Transitions.Keys.ToSeq().Map(static at => at.Path).Distinct();
 
     internal static Timing Timed(LayoutNode layout) => layout.Cascade.Theme.Timing.At(layout.Style.Motion);
 
@@ -163,8 +168,6 @@ internal sealed record Tweens {
             .Fold(HashMap<Seq<Key>, HashMap<StyleState, float>>(),
                 static (held, entry) => held.AddOrUpdate(entry.key.Path, tones => tones.AddOrUpdate(entry.key.Tone, entry.Weight),
                     () => HashMap((entry.key.Tone, entry.Weight))));
-
-    internal Seq<Seq<Key>> AnimatedPaths => Transitions.Keys.ToSeq().Map(static at => at.Path).Distinct();
 
     internal PaneTree Sampled(PaneTree tree, NodaTime.Duration now)
         => tree.Sampled(AnimatedPaths.Filter(path => path.Head == Some(tree.Pane)),
@@ -212,12 +215,6 @@ internal sealed record Tweens {
             => prior.Index.Find(layout.Path).Bind(was => property.Started(Transitions.Find((layout.Path, property)), was, layout, now)).Map(held => ((layout.Path, property), held));
     }
 
-    private static Option<(SKPoint Shift, bool Kept)> Carried(PaneTree prior, PaneTree next, LayoutNode layout)
-        => from list in layout.View.Case<View.List>()
-           from was in prior.Index.Find(layout.Path).Bind(static held => held.View.Case<View.List>())
-           select (layout.Path.Inits.Rev().Choose(next.ScrollerAt).Find(held => held.Axis == list.Axis).Bind(held => prior.ScrollerAt(held.Owner)
-               .Map(before => (SKPoint)list.Axis.With(Vector2.Zero, held.Value - before.Value))).IfNone(SKPoint.Empty), Keyed.Same(was.Keys, list.Keys));
-
     internal Tweens Restyled(PaneTree prior, PaneTree next, NodaTime.Duration now)
         => ReferenceEquals(prior, next) || prior.Layout.Cascade.Theme.Equals(next.Layout.Cascade.Theme) || !Timed(next.Layout).Hue.Animates ? this
             : Left(prior, Fraction.MaxValue, Timed(next.Layout).Hue, now);
@@ -259,7 +256,6 @@ internal sealed record Tweens {
         };
 
     internal Tweens Sized(Key pane) => this with { Transitions = Transitions.Filter((at, _) => at.Property != AnimatedProperty.Frame || at.Path.Head != Some(pane)) };
-
     internal Tweens Flying(Key flight, Seq<Key> left, Tween from, Tween to, TimingCurve curve, NodaTime.Duration now) => Moved(flight, from, to, curve, now) with { Leaving = Leaving.Remove(left) };
 
     internal Tweens Closing(PaneTree tree, SKRect frame, Tween to, TimingCurve curve, NodaTime.Duration now) {
@@ -267,10 +263,16 @@ internal sealed record Tweens {
         return Moved(tree.Pane, start, to, curve, now).Left(tree, start.Alpha, curve, now);
     }
 
+    internal bool Closed(Key pane, NodaTime.Duration now) => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
+
+    private static Option<(SKPoint Shift, bool Kept)> Carried(PaneTree prior, PaneTree next, LayoutNode layout)
+        => from list in layout.View.Case<View.List>()
+           from was in prior.Index.Find(layout.Path).Bind(static held => held.View.Case<View.List>())
+           select (layout.Path.Inits.Rev().Choose(next.ScrollerAt).Find(held => held.Axis == list.Axis).Bind(held => prior.ScrollerAt(held.Owner)
+               .Map(before => (SKPoint)list.Axis.With(Vector2.Zero, held.Value - before.Value))).IfNone(SKPoint.Empty), Keyed.Same(was.Keys, list.Keys));
+
     private Tweens Left(PaneTree tree, Fraction from, TimingCurve curve, NodaTime.Duration now)
         => this with { Leaving = Leaving.AddOrUpdate(Seq(tree.Pane), new Departure(tree.Layout, NodePlace.Root(tree.Layout, tree.Window), from, now, curve)) };
-
-    internal bool Closed(Key pane, NodaTime.Duration now) => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
 
     private Option<Animation<Tween>> Moving(Seq<Key> path)
         => Transitions.Find((path, AnimatedProperty.Frame)).Bind(static held => held is Transition<Tween> open ? Some(open.Value) : None);

@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Drawing;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Display.Cameras;

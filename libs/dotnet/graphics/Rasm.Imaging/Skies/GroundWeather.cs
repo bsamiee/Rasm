@@ -21,7 +21,6 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
     public static GroundWeather WinterNight { get; } = new() { Storm = WeatherStorm.WinterNight, Start = NodaTime.Duration.FromHours(8) };
 
     public WeatherStorm Storm { get; init; } = WeatherStorm.Shower;
-
     public Ground Ground { get; init; } = Ground.Street;
 
     [Range(0d, double.PositiveInfinity)]
@@ -29,9 +28,7 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromMinutes(20);
 
     public Option<EffectLamp.Distant> Sun { get; init; }
-
     public Vector3 Sky { get; init; } = new(0.8f);
-
     public UnitsNet.Length Level { get; init; }
 
     [Range(1, 128)]
@@ -39,9 +36,7 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
     public int Steps { get; init; } = 32;
 
     public bool Sheltered { get; init; } = true;
-
     public Option<Coverage> Cover { get; init; }
-
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Cover.Map(static cover => cover.Needs).IfNone(EffectNeeds.None) + (Clock.Needs with { OptionalGuides = [PlaneRole.Depth] });

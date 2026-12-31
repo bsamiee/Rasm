@@ -7,15 +7,14 @@ namespace Rasm.Imaging.Relief;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ReliefGrid(UnitsNet.Length Width, UnitsNet.Length Height) {
-    public ReliefGrid(UnitsNet.Length side) : this(side, side) { }
-
     public WrapMode Across { get; init; } = WrapMode.Clamp;
     public WrapMode Down { get; init; } = WrapMode.Clamp;
+
+    public ReliefGrid(UnitsNet.Length side) : this(side, side) { }
 }
 
 public closed record ReliefSource {
     public sealed record Heights(int Channel = 0) : ReliefSource;
-
     public sealed record Normals(int Cycles = 2) : ReliefSource;
 }
 
@@ -23,7 +22,6 @@ public sealed record ReliefMesh(
     Picture Positions,
     Picture Charts) {
     public Option<(Picture Normals, Picture Tangents)> Axes { get; init; }
-
     public Option<KernelRows> Continuations { get; init; }
 }
 
@@ -35,7 +33,6 @@ public closed record ReliefMeasure {
     }
 
     public sealed record EdgeDistance(float Level = 0.5f) : ReliefMeasure;
-
     public sealed record Variance(int Halvings) : ReliefMeasure;
 
     public sealed record Sky(UnitsNet.Length Radius) : ReliefMeasure {

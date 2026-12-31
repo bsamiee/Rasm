@@ -18,30 +18,6 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<IterationResult>> Solved) {
-    private static readonly Outlet s_empty = new([], static (_, _) => new IterationResult(static _ => unit));
-    internal Seq<Error> Errors { get; private init; }
-    internal bool HasPreview { get; private init; }
-    internal bool Refines { get; private init; }
-    private Func<object?, Fin<object?>>? Project { get; init; }
-
-    internal static Func<object?, Fin<object?>>? Projection(StateShape shape) => shape.Read(new Result(new Slot())).Project;
-
-    private static Outlet Failed(Error error) => new([], (_, _) => error) { Errors = [error] };
-
-    internal static Outlet Of(Delegate function, PolyType.Abstractions.IFunctionTypeShape signature, Option<Type> whole, bool expand) {
-        MethodInfo? invoke = function.GetType().GetMethod(nameof(Action.Invoke));
-        return signature.ReturnType.Type switch {
-            _ when signature.IsVoidLike => s_empty,
-            var type when expand && StateShape.Of(type) is StateShape.Record output => Members(new Slot().Within(type), output.Members),
-            var type => StateShape.Of(type).Read(new Result(new Slot(),
-                Optional(invoke?.ReturnParameter.GetCustomAttribute<TupleElementNamesAttribute>()
-                    ?? (invoke?.ReturnType == function.Method.ReturnType ? function.Method.ReturnParameter.GetCustomAttribute<TupleElementNamesAttribute>() : null))
-                    .Map(static held => toSeq(held.TransformNames)).IfNone([]), whole)),
-        };
-    }
-
-    // --- [RESULTS]
-
     private sealed class Result(Slot slot, Seq<string?> names = default, Option<Type> whole = default) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
             => typeof(T) switch {
@@ -93,14 +69,6 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
         }
     }
 
-    private static Outlet Distributed(Outlet item, Type type)
-        => item with {
-            Solved = (environment, value) => Conversions.Cast<IEnumerable>(value, type)
-                .Map(rows => IterationResult.Over(toSeq(rows.Cast<object?>()).Map(row => item.Solved(environment, row)).Strict())),
-        };
-
-    // --- [ITEMS]
-
     private sealed class Carried(Slot slot, Type carrier) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Output).Map(codec => carrier switch {
@@ -116,13 +84,6 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
             => Single<TItem>(slot, codec, Access.Item, static held => Conversions.Cast<Tagged<TItem, T>>(held, typeof(TItem))
                 .Bind(static tagged => tagged.ToPear()).Map(static object? (pear) => pear));
     }
-
-    private static Outlet Single<T>(Slot slot, PortCodec codec, Access access, Func<object?, Fin<object?>> shape) where T : notnull {
-        Port<T> port = (slot with { Fallback = None }).Leaf<T>(access, Requirement.MayBeMissing, codec);
-        return new([port], (_, value) => shape(value).Map(held => new IterationResult(at => at.Assigned(port, held)))) { Project = shape };
-    }
-
-    // --- [COLLECTIONS]
 
     private sealed class Listed(Slot slot, Type carrier) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
@@ -161,9 +122,6 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
                     : Failed(slot.Missing(typeof(T))));
     }
 
-    private static Outlet Celled(Outlet branches, Type type)
-        => branches with { Solved = (environment, value) => Conversions.Cast<Seq<Option<object>>>(value, type).Bind(cells => branches.Solved(environment, cells.Somes().Strict())) };
-
     private sealed class Failures(Slot slot) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Output).Map(codec => {
@@ -178,6 +136,45 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
                     select new IterationResult(at => at.Notify(notices).RunSafe(at.Environment).Bind(_ => at.Assigned(port, items))));
             }).IfNone(() => Failed(slot.Missing(typeof(T))));
     }
+
+    private static readonly Outlet s_empty = new([], static (_, _) => new IterationResult(static _ => unit));
+
+    internal Seq<Error> Errors { get; private init; }
+    internal bool HasPreview { get; private init; }
+    internal bool Refines { get; private init; }
+    private Func<object?, Fin<object?>>? Project { get; init; }
+
+    internal static Func<object?, Fin<object?>>? Projection(StateShape shape) => shape.Read(new Result(new Slot())).Project;
+
+    private static Outlet Failed(Error error) => new([], (_, _) => error) { Errors = [error] };
+
+    internal static Outlet Of(Delegate function, PolyType.Abstractions.IFunctionTypeShape signature, Option<Type> whole, bool expand) {
+        MethodInfo? invoke = function.GetType().GetMethod(nameof(Action.Invoke));
+        return signature.ReturnType.Type switch {
+            _ when signature.IsVoidLike => s_empty,
+            var type when expand && StateShape.Of(type) is StateShape.Record output => Members(new Slot().Within(type), output.Members),
+            var type => StateShape.Of(type).Read(new Result(new Slot(),
+                Optional(invoke?.ReturnParameter.GetCustomAttribute<TupleElementNamesAttribute>()
+                    ?? (invoke?.ReturnType == function.Method.ReturnType ? function.Method.ReturnParameter.GetCustomAttribute<TupleElementNamesAttribute>() : null))
+                    .Map(static held => toSeq(held.TransformNames)).IfNone([]), whole)),
+        };
+    }
+
+    // --- [CARRIERS]
+
+    private static Outlet Distributed(Outlet item, Type type)
+        => item with {
+            Solved = (environment, value) => Conversions.Cast<IEnumerable>(value, type)
+                .Map(rows => IterationResult.Over(toSeq(rows.Cast<object?>()).Map(row => item.Solved(environment, row)).Strict())),
+        };
+
+    private static Outlet Single<T>(Slot slot, PortCodec codec, Access access, Func<object?, Fin<object?>> shape) where T : notnull {
+        Port<T> port = (slot with { Fallback = None }).Leaf<T>(access, Requirement.MayBeMissing, codec);
+        return new([port], (_, value) => shape(value).Map(held => new IterationResult(at => at.Assigned(port, held)))) { Project = shape };
+    }
+
+    private static Outlet Celled(Outlet branches, Type type)
+        => branches with { Solved = (environment, value) => Conversions.Cast<Seq<Option<object>>>(value, type).Bind(cells => branches.Solved(environment, cells.Somes().Strict())) };
 
     // --- [PROJECTIONS]
 

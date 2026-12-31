@@ -78,9 +78,7 @@ public closed record ValueTrack {
     public static ValueTrack Ring { get; } = new Arc(Fraction.MaxValue);
 
     public PlotPlane Plane => this switch { Line { Along: var along } => PlotPlane.Track.Unit(along), Arc => PlotPlane.Polar.Unit };
-
     public AxisRange Band => this switch { Line => AxisRange.Unit, Arc => s_rim };
-
     public PhysicalAxis Along => this switch { Line { Axis: var axis } => axis, Arc => PhysicalAxis.Horizontal };
 
     // --- [PLACES]

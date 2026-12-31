@@ -17,35 +17,14 @@ public sealed record Movement(int Delta);
 
 public abstract class RecordTests {
     protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));
+
     protected static StoreSchema Schema { get; } = StoreSchema.Empty.Entity<Position>(static map => map
         .HasAttribute(new TableAttribute("positions") { IsColumnAttributeRequired = false })
         .HasPrimaryKey(static row => row.Book, 0).HasPrimaryKey(static row => row.Lot, 1));
 
     protected abstract ValueTask<StoreAddress> AddressAsync();
 
-    [Fact]
-    public async Task TwoWritersAtOneStreamVersionCanCommitOnlyOneWholeAppend() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress address = await AddressAsync();
-        StreamKey stream = new(Guid.NewGuid());
-        Operation<StreamReceipt> Append(int sign) => Events.Append<Movement>(stream, [new(sign), new(2 * sign)], new Precondition.AtVersion(0));
-        int winner;
-        StreamReceipt receipt;
-        await using (Store left = await address.Open(Now).RunAsync(token))
-        await using (Store right = await address.Open(Now).RunAsync(token)) {
-            Fin<StreamReceipt>[] results = await Fixtures.TogetherAsync(
-                () => Expect.RunSafeAsync(left.Run(Append(-1))),
-                () => Expect.RunSafeAsync(right.Run(Append(1))));
-            _ = Expect.FailedReason(Assert.Single(results, static result => result.IsFail), StorageReason.Conflict);
-            receipt = Assert.Single(results, static result => result.IsSucc).ThrowIfFail();
-            winner = results[0].IsSucc ? -1 : 1;
-        }
-
-        await using Store reopened = await address.Open(Now).RunAsync(token);
-        Seq<RecordedEvent<Movement>> history = await reopened.Run(Events.Read<Movement>(stream)).RunAsync(token);
-        Assert.Equal(Seq((1L, winner), (2L, 2 * winner)), history.Map(static item => (item.Version, item.Data.Delta)));
-        Assert.Equal(new StreamReceipt(stream, 2, history[^1].Sequence), receipt);
-    }
+    // --- [TABLES]
 
     [Fact]
     public async Task UpsertKeepsTheLastChangeForEachCompositeKeyAcrossSuccessiveBatches() {
@@ -129,6 +108,8 @@ public abstract class RecordTests {
         Assert.Empty(await store.Run(Tables.Select<Position>()).RunAsync(token));
     }
 
+    // --- [EVENTS]
+
     [Fact]
     public async Task ARejectedLastWriteRollsBackTheWholeScopeIncludingTheEventLog() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -143,6 +124,30 @@ public abstract class RecordTests {
         _ = await Expect.FailReasonAsync(store.Run(transaction), StorageReason.Taken);
         Assert.Empty(await store.Run(Tables.Select<Position>()).RunAsync(token));
         Assert.Empty(await store.Run(Events.Read<Movement>(stream)).RunAsync(token));
+    }
+
+    [Fact]
+    public async Task TwoWritersAtOneStreamVersionCanCommitOnlyOneWholeAppend() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreAddress address = await AddressAsync();
+        StreamKey stream = new(Guid.NewGuid());
+        Operation<StreamReceipt> Append(int sign) => Events.Append<Movement>(stream, [new(sign), new(2 * sign)], new Precondition.AtVersion(0));
+        int winner;
+        StreamReceipt receipt;
+        await using (Store left = await address.Open(Now).RunAsync(token))
+        await using (Store right = await address.Open(Now).RunAsync(token)) {
+            Fin<StreamReceipt>[] results = await Fixtures.TogetherAsync(
+                () => Expect.RunSafeAsync(left.Run(Append(-1))),
+                () => Expect.RunSafeAsync(right.Run(Append(1))));
+            _ = Expect.FailedReason(Assert.Single(results, static result => result.IsFail), StorageReason.Conflict);
+            receipt = Assert.Single(results, static result => result.IsSucc).ThrowIfFail();
+            winner = results[0].IsSucc ? -1 : 1;
+        }
+
+        await using Store reopened = await address.Open(Now).RunAsync(token);
+        Seq<RecordedEvent<Movement>> history = await reopened.Run(Events.Read<Movement>(stream)).RunAsync(token);
+        Assert.Equal(Seq((1L, winner), (2L, 2 * winner)), history.Map(static item => (item.Version, item.Data.Delta)));
+        Assert.Equal(new StreamReceipt(stream, 2, history[^1].Sequence), receipt);
     }
 
     [Fact]

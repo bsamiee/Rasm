@@ -18,11 +18,8 @@ public enum GripOrigin { Original, Current }
 
 public closed record GripSet {
     public sealed record Off : GripSet;
-
     public sealed record ControlPoints : GripSet;
-
     public sealed record EditPoints : GripSet;
-
     public sealed record Custom(Guid Kind) : GripSet;
 
     public static GripSet Of(RhinoObject owner)
@@ -116,7 +113,6 @@ public closed record GripControlPoint {
 public sealed record GripPublication(
     uint DocumentSerial, Seq<(ObjectRevision Owner, Option<ObjectRevision> Installed)> Revisions, Seq<ObjectRevision> PendingRevisions, Option<Error> Refusal) {
     public Seq<Guid> Pending => PendingRevisions.Map(static revision => revision.Id).Strict();
-
     public Seq<Guid> Updated => Revisions.Choose(static row => row.Installed.Map(static installed => installed.Id)).Strict();
 }
 
@@ -127,9 +123,7 @@ public sealed record CustomGripsDefinition<T>(
     Func<RhinoObject, Fin<(T State, Seq<Point3d> Locations)>> Build,
     Func<T, Seq<Point3d>, Fin<GeometryBase>> Geometry) where T : notnull {
     public Option<Func<T, Seq<Point3d>, GripsDrawEventArgs, IO<Unit>>> Drawn { get; init; }
-
     public Option<Func<T, MeshType, IO<Unit>>> UpdatedMesh { get; init; }
-
     public Option<Func<T, int, (int Dr, int Ds, int Dt), bool, Option<int>>> Neighbor { get; init; }
 
     public IO<Unit> Register<TGrips>(Func<T, Seq<Point3d>, TGrips> create) where TGrips : DefinedObjectGrips<TGrips, T>, IDefined<CustomGripsDefinition<T>>
@@ -197,14 +191,6 @@ public static unsafe class ObjectGrips {
         internal ObjectRevision Owner => new(Address.OwnerId, Address.OwnerSerial);
     }
 
-    // --- [RESOLUTION]
-
-    public static IO<Seq<GripReference>> Read(RhinoDoc doc, ObjectTarget owners)
-        => owners.In(doc).Map(static found => found.Bind(GripReference.Available).Map(static row => row.Reference).Strict()).OnMainThread;
-
-    public static IO<Seq<GripReference.Installed>> Capture(RhinoDoc doc, Seq<GripReference> grips)
-        => IO.lift(() => Resolved(doc, grips).Bind(found => Calls.Each(found, static (grip, index) => Installed(grip, index)))).OnMainThread;
-
     private static Fin<GripReference.Installed> GripAt(RhinoDoc doc, uint serial, Option<int> index = default)
         => RhinoObject.FromRuntimeSerialNumber(serial) is GripObject { IsDeleted: false } found ? Installed(found, index)
                 .Bind(address => Fault.Unless(address.DocumentSerial == doc.RuntimeSerialNumber, RhinoReason.Mismatched, address, index).Map(_ => address))
@@ -217,6 +203,22 @@ public static unsafe class ObjectGrips {
         => from owners in Calls.Each(grips.Map(static grip => grip.OwnerId).Distinct(), (id, index) => Conversions.Required(doc.Objects.FindId(id), index, id))
            from rows in GripReference.Resolve(grips, owners)
            select rows.Map(static row => row.Grip).Strict();
+
+    private static Fin<Unit> Active(RhinoDoc doc)
+        => Fault.Unless(DocumentSource.Active.Open.Exists(active => active.RuntimeSerialNumber == doc.RuntimeSerialNumber), RhinoReason.Unsupported, doc.RuntimeSerialNumber);
+
+    private static Fin<(Transform Value, bool Full)> ReadTransformation(RhinoDoc doc, GripObject grip, Option<bool> watched = default)
+        => Native.Value<rhino_grip_xform>(grip.RuntimeSerialNumber, row => Native.Sent(watched,
+            enabled => NativeMethods.rhino_grip_xform_set(doc.RuntimeSerialNumber, grip.RuntimeSerialNumber, enabled, row)))
+            .Map(static row => (row.value, row.full));
+
+    // --- [RESOLUTION]
+
+    public static IO<Seq<GripReference>> Read(RhinoDoc doc, ObjectTarget owners)
+        => owners.In(doc).Map(static found => found.Bind(GripReference.Available).Map(static row => row.Reference).Strict()).OnMainThread;
+
+    public static IO<Seq<GripReference.Installed>> Capture(RhinoDoc doc, Seq<GripReference> grips)
+        => IO.lift(() => Resolved(doc, grips).Bind(found => Calls.Each(found, static (grip, index) => Installed(grip, index)))).OnMainThread;
 
     // --- [PUBLICATION]
 
@@ -240,9 +242,6 @@ public static unsafe class ObjectGrips {
             : IO.pure(made));
 
     private static Seq<RhinoObject> HeldFirst(Seq<RhinoObject> owners) => toSeq(owners.OrderBy(static owner => owner is MorphControlObject));
-
-    private static Fin<Unit> Active(RhinoDoc doc)
-        => Fault.Unless(DocumentSource.Active.Open.Exists(active => active.RuntimeSerialNumber == doc.RuntimeSerialNumber), RhinoReason.Unsupported, doc.RuntimeSerialNumber);
 
     private static Fin<GripPublication> PublishOwners(RhinoDoc doc, Seq<ObjectRevision> owners, GripCommit commit, bool keepStationary) {
         GripPublication empty = new(doc.RuntimeSerialNumber, [], [], None);
@@ -440,11 +439,6 @@ public static unsafe class ObjectGrips {
 
     public static IO<(Transform Value, bool Full)> Transformation(RhinoDoc doc, GripReference grip)
         => grip.Find(doc).Bind(found => IO.lift(() => ReadTransformation(doc, found))).OnMainThread;
-
-    private static Fin<(Transform Value, bool Full)> ReadTransformation(RhinoDoc doc, GripObject grip, Option<bool> watched = default)
-        => Native.Value<rhino_grip_xform>(grip.RuntimeSerialNumber, row => Native.Sent(watched,
-            enabled => NativeMethods.rhino_grip_xform_set(doc.RuntimeSerialNumber, grip.RuntimeSerialNumber, enabled, row)))
-            .Map(static row => (row.value, row.full));
 
     public static IO<Unit> WatchTransformation(RhinoDoc doc, GripReference grip, bool enabled = true)
         => grip.Find(doc).Bind(found => IO.lift(() => ReadTransformation(doc, found, enabled))).Map(static _ => unit).OnMainThread;

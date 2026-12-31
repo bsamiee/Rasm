@@ -17,11 +17,9 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 public sealed record ObjectModes {
     public static ObjectModes Respected { get; } = new(ignores: false);
-
     public static ObjectModes Ignored { get; } = new(ignores: true);
 
     internal bool Ignores { get; }
-
     public bool Quiet { get; init; } = true;
 
     private ObjectModes(bool ignores) => Ignores = ignores;
@@ -33,6 +31,33 @@ public sealed record ObjectModes {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class ObjectEdits {
+    private static Fin<RhinoObject> Current(RhinoDoc doc, ObjectRevision held)
+        => from live in Conversions.Required(doc.Objects.FindId(held.Id), subject: held.Id)
+           from same in Fault.Unless(live.RuntimeSerialNumber == held.RuntimeSerialNumber, RhinoReason.Mismatched, held.Id)
+           select live;
+
+    private static Error Located(Guid id, int index, Error error)
+        => Error.Many(error.FoldM(leaf => Seq(leaf is { IsExceptional: true } or { IsCancellation: true }
+            ? leaf
+            : new Fault<RhinoReason>(id, leaf is Fault<RhinoReason> fault ? fault.Reason : None, index, leaf))).As());
+
+    private static EditStage<T> Staging<T>(RhinoDoc doc) where T : GeometryBase {
+        EditStage<T> stage = EditStage.Geometry<T>();
+        return stage with {
+            Copy = live => Scopes.Transfer(stage.Copy(live), staged => Parented(doc, live, staged)),
+            Unchanged = ComponentContent.Same,
+            Commit = (live, staged) => staged is AnnotationBase { TextIsWrapped: true } text
+                ? IO.lift(text.WrapText).Bind(_ => stage.Commit(live, staged))
+                : stage.Commit(live, staged),
+        };
+    }
+
+    private static IO<T> Parented<T>(RhinoDoc doc, T live, T staged) where T : GeometryBase
+        => (live, staged) switch {
+            (AnnotationBase annotation, AnnotationBase copy)
+                => DimensionStyles.Parent(doc, annotation).Bind(parent => IO.lift(() => copy.ParentDimensionStyle = parent)).Map(_ => staged),
+            _ => IO.pure(staged),
+        };
 
     // --- [LIFECYCLE]
 
@@ -107,16 +132,6 @@ public static unsafe class ObjectEdits {
     private static IO<Guid> Rewritten(RhinoDoc doc, RhinoObject found, GeometryBase made, ObjectModes modes, bool preserveGrips)
         => IO.lift(() => Current(doc, ObjectRevision.Of(found))).Bind(_ => Replace(doc, found.Id, made, modes, preserveGrips));
 
-    private static Fin<RhinoObject> Current(RhinoDoc doc, ObjectRevision held)
-        => from live in Conversions.Required(doc.Objects.FindId(held.Id), subject: held.Id)
-           from same in Fault.Unless(live.RuntimeSerialNumber == held.RuntimeSerialNumber, RhinoReason.Mismatched, held.Id)
-           select live;
-
-    private static Error Located(Guid id, int index, Error error)
-        => Error.Many(error.FoldM(leaf => Seq(leaf is { IsExceptional: true } or { IsCancellation: true }
-            ? leaf
-            : new Fault<RhinoReason>(id, leaf is Fault<RhinoReason> fault ? fault.Reason : None, index, leaf))).As());
-
     public static IO<Seq<T>> Each<T>(
         RhinoDoc doc, ObjectTarget target, Func<RhinoObject, Option<IO<T>>> edit, Option<ObjectModes> modes = default, [CallerMemberName] string operation = "") {
         ObjectModes mode = modes.IfNone(ObjectModes.Respected);
@@ -188,26 +203,6 @@ public static unsafe class ObjectEdits {
              from added in IO.lift(() => Conversions.Present(doc.Objects.Add(geometry, attributes)).ToFin(Fault.Of(RhinoReason.Declined, found.Id)))
              select added).Bracket());
 
-    private static EditStage<T> Staging<T>(RhinoDoc doc) where T : GeometryBase {
-        EditStage<T> stage = EditStage.Geometry<T>();
-        return stage with {
-            Copy = live => Scopes.Transfer(stage.Copy(live), staged => Parented(doc, live, staged)),
-            Unchanged = ComponentContent.Same,
-            Commit = (live, staged) => staged is AnnotationBase { TextIsWrapped: true } text
-                ? IO.lift(text.WrapText).Bind(_ => stage.Commit(live, staged))
-                : stage.Commit(live, staged),
-        };
-    }
-
-    private static IO<T> Parented<T>(RhinoDoc doc, T live, T staged) where T : GeometryBase
-        => (live, staged) switch {
-            (AnnotationBase annotation, AnnotationBase copy)
-                => DimensionStyles.Parent(doc, annotation).Bind(parent => IO.lift(() => copy.ParentDimensionStyle = parent)).Map(_ => staged),
-            _ => IO.pure(staged),
-        };
-
-    // --- [BACKGROUND]
-
     public static IO<Seq<(Guid Id, Fin<Unit> Outcome)>> EditInBackground<T>(
         RhinoDoc doc, string name, ObjectTarget target, Func<T, IO<T>> edit, Option<ObjectModes> modes = default, bool preserveGrips = false,
         Option<Redraw> redraw = default, Option<int> workers = default, Option<IProgress<double>> progress = default) where T : GeometryBase {
@@ -250,8 +245,6 @@ public static unsafe class ObjectEdits {
                 from dropped in IO.lift(made.Dispose)
                 select written).Try().runFin.As().Map(outcome => (owner.Id, outcome.MapFail(error => Located(owner.Id, index, error))));
     }
-
-    // --- [PLACEMENT]
 
     public static IO<Seq<Guid>> Transform(RhinoDoc doc, ObjectTarget target, Transform transform, bool deleteOriginal = true, Option<ObjectModes> modes = default) {
         return IO.lift(() => Fault.Unless(transform.IsValid, RhinoReason.Invalid, transform))

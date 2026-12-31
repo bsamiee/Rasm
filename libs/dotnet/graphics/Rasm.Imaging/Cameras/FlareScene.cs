@@ -18,7 +18,6 @@ public sealed record FlareSource(LampPlace Place) {
     public bool Foremost { get; init; }
 
     public EffectNeeds Needs => Place.Needs + (Place is LampPlace.Seen ? new EffectNeeds { OptionalGuides = Occluders } : new EffectNeeds { Guides = Occluders });
-
     private Seq<PlaneRole> Occluders => Foremost ? [] : [PlaneRole.Depth];
 
     internal Fin<Option<PlacedLamp>> Located(EffectContext context, Lamp unstated) {
@@ -48,16 +47,13 @@ public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareSce
     ];
 
     public Seq<FlareSource> Lamps { get; init; } = [FlareSource.Default];
-
     public Coverage From { get; init; } = Coverage.Whole;
-
     public Option<string> Opening { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     private bool Casts => Shafts.Light != Vector3.Zero || Shafts.Shade is not 0f;
     private bool Gathers => Casts || Ghosts.Count > 0;
     private Seq<FlareSource> Shining => Casts || !Glass.Faces.IsEmpty || Elements.Exists(static element => element.Light != Vector3.Zero) ? Lamps : [];
-
     public bool Idle => Ghosts.Count is 0 && Shining.IsEmpty;
 
     public EffectNeeds Needs

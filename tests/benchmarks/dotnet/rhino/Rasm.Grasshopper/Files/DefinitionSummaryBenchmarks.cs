@@ -44,15 +44,15 @@ public class DefinitionSummaryBenchmarks {
     [Benchmark]
     public DefinitionSummary Of() => DefinitionSummary.Of(DigestValidator.Required(_archive)).ThrowIfFail();
 
-    [GlobalCleanup]
-    public void Close() {
-        Verify();
-        RhinoBenchHost.CloseSession(ref _scope);
-    }
-
     private void Verify()
         => DigestValidator.Require("Every recorded file is listed in object order",
             Of().Files.Map(static file => file.Recorded).SequenceEqual(Enumerable.Range(0, Objects).Select(Recorded), StringComparer.Ordinal));
 
     private static string Recorded(int index) => string.Create(CultureInfo.InvariantCulture, $"/studio/panels/{index}.3dm");
+
+    [GlobalCleanup]
+    public void Close() {
+        Verify();
+        RhinoBenchHost.CloseSession(ref _scope);
+    }
 }

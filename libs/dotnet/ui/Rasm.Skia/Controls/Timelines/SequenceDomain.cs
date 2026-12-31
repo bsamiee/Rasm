@@ -25,6 +25,7 @@ public closed record SequenceDomain {
             => (First, Count, Rate, Centered) = (first, count, rate, centered);
 
         public long Last => First + (Count - 1L);
+
         public long Origin {
             get {
                 float furthest = (float)double.MaxMagnitude(First, Last);
@@ -53,8 +54,6 @@ public closed record SequenceDomain {
 
         public float Coordinate(long index) => (float)Offset(long.Clamp(index, First, Last));
 
-        internal double Offset(long index) => (double)((Int128)index - Origin);
-
         public long Advance(long index, long steps)
             => (long)Int128.Clamp((Int128)long.Clamp(index, First, Last) + steps, First, Last);
 
@@ -72,6 +71,8 @@ public closed record SequenceDomain {
             return (First + before, First + (long)decimal.Ceiling(position), (double)(position - before));
         }
 
+        internal double Offset(long index) => (double)((Int128)index - Origin);
+
         private decimal Position(NodaTime.Duration elapsed)
             => elapsed <= NodaTime.Duration.Zero || Count is 1 ? 0m
                 : elapsed.TotalSeconds * Rate > Count ? Count - 1L
@@ -79,13 +80,14 @@ public closed record SequenceDomain {
     }
 
     public sealed record Timed : SequenceDomain {
-        public Instant Origin => Clock.Map(static clock => clock.Origin).IfNone(NodaConstants.UnixEpoch);
         public NodaTime.Duration Length { get; }
         public Option<NodaTime.Duration> Step { get; }
         public Option<(Instant Origin, DateTimeZone Zone)> Clock { get; }
 
         private Timed(NodaTime.Duration length, Option<NodaTime.Duration> step, Option<(Instant Origin, DateTimeZone Zone)> clock)
             => (Length, Step, Clock) = (length, step, clock);
+
+        public Instant Origin => Clock.Map(static clock => clock.Origin).IfNone(NodaConstants.UnixEpoch);
 
         public SequenceCoordinates<NodaTime.Duration> Elapsed
             => new(at => NodaTime.Duration.Min(NodaTime.Duration.Max(at, NodaTime.Duration.Zero), Length), static at => (float)at.TotalSeconds,
@@ -112,8 +114,6 @@ public closed record SequenceDomain {
                 : Fault.Of(SkiaReason.Range, rate);
     }
 
-    public static implicit operator SequenceDomain(Scale scale) => new Continuous(scale);
-
     public MidpointRounding Rounding { get; init; } = MidpointRounding.ToEven;
 
     public Option<AxisRange> Range => Grid.Extent.Bind(static ends => AxisRange.Validated((float)ends.From, (float)ends.To).ToOption());
@@ -135,6 +135,8 @@ public closed record SequenceDomain {
             Sampled sampled => (Some((sampled.Offset(sampled.First), sampled.Offset(sampled.Last))), sampled.Offset(sampled.First), 1d),
             Timed timed => (Some((0d, timed.Length.TotalSeconds)), 0d, timed.Step.Map(static step => step.TotalSeconds).IfNone(0d)),
         };
+
+    public static implicit operator SequenceDomain(Scale scale) => new Continuous(scale);
 
     // --- [AXES]
 
@@ -181,18 +183,18 @@ public closed record SequenceDomain {
         return (sign > 0 ? current < end : current > end) ? end : At(sign > 0 ? high : low, (low, high), 0d);
     }
 
+    public Option<AxisRange> Window(float from, float to, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
+        => AxisRange.Validated(Quantize(from, display, bounds, snap), Quantize(to, display, bounds, snap)).ToOption().Filter(Fits);
+
+    public Option<float> At(MotionCycle cycle, NodaTime.Duration elapsed, AxisRange span)
+        => cycle.At(elapsed).Map(progress => Quantize(double.Lerp(span.From, span.To, (float)progress), span, span));
+
     internal float Adjusted(float current, Adjustment change, AxisRange display, Option<AxisRange> bounds)
         => change switch {
             Adjustment.Step step => StepBy(current, step.Count, step.StepSize, display, bounds, step.StepSize != StepSize.Fine),
             Adjustment.End end => EndOf(current, end.Sign, display, bounds),
             double number => Quantize(number, display, bounds),
         };
-
-    public Option<AxisRange> Window(float from, float to, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
-        => AxisRange.Validated(Quantize(from, display, bounds, snap), Quantize(to, display, bounds, snap)).ToOption().Filter(Fits);
-
-    public Option<float> At(MotionCycle cycle, NodaTime.Duration elapsed, AxisRange span)
-        => cycle.At(elapsed).Map(progress => Quantize(double.Lerp(span.From, span.To, (float)progress), span, span));
 
     internal bool Fits(AxisRange range) {
         double width = (double)range.High - range.Low;
@@ -227,11 +229,8 @@ public sealed record SequenceCoordinates<T> where T : notnull {
         => (_bounded, _coordinate, _value) = (bounded, coordinate, value);
 
     public float Coordinate(T value) => _coordinate(_bounded(value));
-
     public T ValueAt(double coordinate) => _bounded(_value(coordinate));
-
     public T Seek(T current, float to) => Coordinate(current).Equals(to) ? _bounded(current) : ValueAt(to);
-
     public Cue.Point PointAt(T value, Option<StyleRole> role = default) => new(Coordinate(value)) { Role = role.IfNone(StyleRole.Needle) };
 
     public Option<Cue.Clip> ClipBetween(T start, T end)

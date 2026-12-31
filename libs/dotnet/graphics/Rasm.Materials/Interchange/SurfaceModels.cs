@@ -23,14 +23,18 @@ internal sealed record SurfaceModel(
     private static readonly Seq<MaterialProperty> s_coat = [
         MaterialProperty.Coat, MaterialProperty.CoatRoughness, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening, MaterialProperty.CoatSlope,
     ];
+
     private static readonly Seq<MaterialProperty> s_seen = [
         MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.Specular, MaterialProperty.SpecularRoughness, MaterialProperty.SpecularIor, MaterialProperty.GeometryOpacity,
         MaterialProperty.Slope, MaterialProperty.Visibility,
     ];
+
     private static readonly Seq<TexelChannel> s_ports = material_texel.Stored.Filter(static channel => !channel.Inputs.IsEmpty).Strict();
+
     private static readonly SurfaceModel s_openPbr = new(static (start, port, _) => OpenPbr(start, port), FidelityTable.OpenPbr.Own.Filter(static property => property is not (
         MaterialProperty.Height or MaterialProperty.CoatHeight or MaterialProperty.Haze or MaterialProperty.HazeRoughness or MaterialProperty.HazeAnisotropy or MaterialProperty.HazeWithin or
         MaterialProperty.Fluorescence or MaterialProperty.FluorescenceBand)).Strict());
+
     private static readonly SurfaceModel s_gltf = new(Gltf, s_seen,
         ("anisotropy_strength", [MaterialProperty.Anisotropy]), ("emissive", [MaterialProperty.Emission]), ("retroreflection", [MaterialProperty.Retroreflection]), ("clearcoat", s_coat),
         ("transmission", [MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Dispersion, MaterialProperty.Thickness, MaterialProperty.GeometryThinWalled]),
@@ -64,7 +68,7 @@ internal sealed record SurfaceModel(
 
     internal Seq<MaterialProperty> Stated(Func<string, bool> gives) => Always + Given.Filter(row => gives(row.Port)).Bind(static row => row.Properties);
 
-    // --- [OPEN_PBR]
+    // --- [SHADERS]
 
     private static material_texel OpenPbr(material_texel start, Func<string, Vector4> port) {
         material_texel read = s_ports.Fold(start, (held, channel) => held.With(channel.Property, Vector4.Clamp(
@@ -101,8 +105,6 @@ internal sealed record SurfaceModel(
         return shading_surface_properties.SlopeMoment(Share(strength), Angle.FromRadians(-turn));
     }
 
-    // --- [STANDARD_SURFACE]
-
     private static Vector4 Widened(float roughness, float anisotropy) {
         float narrowing = 1f - float.Clamp(anisotropy, 0f, 0.98f);
         return new Vector4(roughness * float.Pow(0.5f * (narrowing + 1f / narrowing), 0.25f));
@@ -110,8 +112,6 @@ internal sealed record SurfaceModel(
 
     private static Vector4 Turned(Vector4 tangent, Vector4 normal, float turns)
         => new(Vector3.Transform(tangent.AsVector3(), Quaternion.CreateFromAxisAngle(Unit(normal), float.Tau * turns)), 0f);
-
-    // --- [GLTF]
 
     private static material_texel Gltf(material_texel start, Func<string, Vector4> port, Option<shading_surface_properties> coated) {
         (float index, float facing) = port("ior").X is > 0f and var stated ? (float.Max(stated, 1f), shading_surface_index_reflect(float.Max(stated, 1f))) : (GltfCoatIndex, 1f);
@@ -165,8 +165,6 @@ internal sealed record SurfaceModel(
         }, coated);
     }
 
-    // --- [PREVIEW_SURFACE]
-
     private static material_texel Preview(material_texel start, Func<string, Vector4> port, Option<shading_surface_properties> coated) {
         bool split = port("useSpecularWorkflow").X > 0f;
         (Vector3 seen, Vector3 mirrored, float index) = (port("diffuseColor").AsVector3(), port("specularColor").AsVector3(), float.Max(port("ior").X, 1f));
@@ -209,7 +207,7 @@ internal sealed record SurfaceModel(
         return (Vector3.Clamp(Vector3.Lerp(body, metal, metalness), Vector3.Zero, Vector3.One), metalness);
     }
 
-    // --- [ONE_HIGHLIGHT]
+    // --- [COMBINING]
 
     internal static Option<shading_surface_properties> Coated(MaterialValues stated)
         => Some(stated.Texel.surface).Filter(_ => stated.Includes(MaterialProperty.CoatIor) && stated.Includes(MaterialProperty.CoatDarkening) && MaterialProperty.Coat.Floats.Take(3).All(stated.Lanes.Contains));
@@ -279,8 +277,6 @@ internal sealed record SurfaceModel(
         static float Fourth(float value) => value * value * (value * value);
     }
 
-    // --- [MIXED]
-
     internal static material_texel Mixed(material_texel under, material_texel over, float share) {
         (shading_surface_properties a, shading_surface_properties b) = (under.surface, over.surface);
         (shading_surface_properties bodies, shading_surface_properties metals) = (Between(Part(1f - a.conductor[3], 1f - b.conductor[3])).surface, Between(Part(a.conductor[3], b.conductor[3])).surface);
@@ -332,10 +328,7 @@ internal sealed record SurfaceModel(
     // --- [ARITHMETIC]
 
     internal static float Largest(Vector3 color) => float.Max(color.X, float.Max(color.Y, color.Z));
-
     private static Vector2 SlopeOf(Vector4 normal) => new Vector2(-normal.X, normal.Y) / float.Max(normal.Z, 1e-3f);
-
     private static Vector3 Unit(Vector4 value) => value.AsVector3() is var held && held.Length() is > 0f and var length ? held / length : Vector3.Zero;
-
     private static float Share(Vector4 value) => float.Clamp(value.X, 0f, 1f);
 }

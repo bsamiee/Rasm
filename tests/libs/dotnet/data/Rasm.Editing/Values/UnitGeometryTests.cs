@@ -9,8 +9,6 @@ namespace Rasm.Editing.Tests.Values;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class UnitGeometryTests {
-    private static Vector2 Largest(Vector2 box, int wide, int tall) => Vector2.Min(box, new Vector2(box.Y * wide / tall, box.X * tall / wide));
-
     [Fact]
     public void AFrameOfAProportionIsTheLargestThatFitsThePictureAndStandsInItsMiddle()
         => Gen.Int[1, 8192].Select(Gen.Int[1, 8192], Gen.Int[1, 8], Gen.Int[1, 8]).Sample(static (width, height, wide, tall) => {
@@ -46,4 +44,6 @@ public sealed class UnitGeometryTests {
         Assert.Equal(new UnitRect(UnitPoint.Start, At(1f, 1f)), Dragged(At(1f, 1f), Some(Factor.Unit)));
         Assert.All(Seq(Dragged(At(0.5f, 512f)), Dragged(At(512f, 0.5f)), Dragged(At(2f, 2f), Some(Factor.Clamped(8f)))), static kept => Assert.Equal(UnitRect.Unit, kept));
     }
+
+    private static Vector2 Largest(Vector2 box, int wide, int tall) => Vector2.Min(box, new Vector2(box.Y * wide / tall, box.X * tall / wide));
 }

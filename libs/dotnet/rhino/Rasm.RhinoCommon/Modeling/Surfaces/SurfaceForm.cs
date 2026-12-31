@@ -29,9 +29,7 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
     public sealed record Spline(ControlNet Net) : SurfaceForm;
 
     public sealed record Hermite(Seq<double> U, Seq<double> V, Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> Stations) : SurfaceForm;
-
     public sealed record Ruled(Func<double, Point3d> Directrix, Func<double, Vector3d> Ruling, Interval U, Interval V) : SurfaceForm;
-
     public sealed record Function(Func<Point2d, Point3d> Point, Interval U, Interval V) : SurfaceForm;
 
     public IO<Surface> Run(Conditions conditions, Plane frame)

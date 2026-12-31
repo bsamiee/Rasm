@@ -51,6 +51,19 @@ public class GeometryBooleanBatchBenchmarks {
     [Benchmark]
     public BooleanShapes<Brep> Difference() => _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_difference));
 
+    private static double Shared((Interval X, Interval Z) brick) {
+        const int Slices = 4096;
+        double step = brick.X.Length / Slices;
+        return toSeq(Range(0, Slices)).Sum(slice => {
+            double x = brick.X.T0 + (slice + 0.5d) * step;
+            double rise = double.Sqrt(double.Max(0d, Radius * Radius - x * x));
+            return step * double.Clamp(rise - brick.Z.T0, 0d, brick.Z.Length);
+        });
+    }
+
+    private static double Reach((Interval X, Interval Z) brick)
+        => double.Hypot(double.Clamp(0d, brick.X.T0, brick.X.T1), brick.Z.T0);
+
     [IterationCleanup]
     public void Verify() {
         using BooleanShapes<Brep> cut = DigestValidator.Required(Interlocked.Exchange(ref _cut, value: null));
@@ -65,18 +78,5 @@ public class GeometryBooleanBatchBenchmarks {
     public void Release() {
         using BooleanShapes<Brep>? remaining = Interlocked.Exchange(ref _cut, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
-    }
-
-    private static double Reach((Interval X, Interval Z) brick)
-        => double.Hypot(double.Clamp(0d, brick.X.T0, brick.X.T1), brick.Z.T0);
-
-    private static double Shared((Interval X, Interval Z) brick) {
-        const int Slices = 4096;
-        double step = brick.X.Length / Slices;
-        return toSeq(Range(0, Slices)).Sum(slice => {
-            double x = brick.X.T0 + (slice + 0.5d) * step;
-            double rise = double.Sqrt(double.Max(0d, Radius * Radius - x * x));
-            return step * double.Clamp(rise - brick.Z.T0, 0d, brick.Z.Length);
-        });
     }
 }

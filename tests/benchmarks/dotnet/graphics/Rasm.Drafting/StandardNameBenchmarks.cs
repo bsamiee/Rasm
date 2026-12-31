@@ -1,7 +1,7 @@
-using Rasm.Drafting.Naming;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.Drafting.Naming;
 
 namespace Rasm.Drafting.Benchmarks;
 

@@ -23,8 +23,6 @@ public closed record SolvedScene(NodaTime.Duration Interval) {
     internal NodaTime.Duration Moment(NodaTime.Duration time) => Interval * (long)double.Round(double.Max(time / Interval, 0d), MidpointRounding.AwayFromZero);
 }
 
-// --- [CACHE]
-
 public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong history) : IDisposable {
     private sealed record Standing<TSolver>(SimulationWorld World, TSolver Solver, Seq<IDisposable> Parts) : IDisposable {
         internal UInt128 Name { get; } = MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray());
@@ -129,6 +127,8 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
 
     private static IScopedAsyncCache<TScene, Standing<TSolver>> Kept<TScene, TSolver>(int capacity) where TScene : SolvedScene
         => new ConcurrentLruBuilder<TScene, Standing<TSolver>>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+
+    // --- [CLEANUP]
 
     public void Clear() {
         _flows.Clear();

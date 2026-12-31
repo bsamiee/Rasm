@@ -24,12 +24,18 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
     ];
 
-    // --- [TABLES]
-
     internal ManifestTable Manifest => this switch {
         RhinoDoc document => document.Manifest,
         File3dm file => file.Manifest,
     };
+
+    internal int CurrentLayer => this switch {
+        RhinoDoc document => document.Layers.CurrentLayerIndex,
+        File3dm file => (Optional(file.AllLayers.FindId(file.Settings.CurrentLayerId)).Filter(static current => !current.IsDeleted)
+            || toSeq(file.AllLayers).Find(static current => !current.IsDeleted)).Map(static current => current.Index).IfNone(0),
+    };
+
+    // --- [TABLES]
 
     internal ObjectAttributes CreateAttributes() => this switch {
         RhinoDoc document => document.CreateDefaultAttributes(),
@@ -40,12 +46,6 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         ManifestTable rows = Manifest;
         return id.Bind(held => Optional(rows.FindId<T>(held))).Filter(static row => !row.IsDeleted).Map(static row => row.Index);
     }
-
-    internal int CurrentLayer => this switch {
-        RhinoDoc document => document.Layers.CurrentLayerIndex,
-        File3dm file => (Optional(file.AllLayers.FindId(file.Settings.CurrentLayerId)).Filter(static current => !current.IsDeleted)
-            || toSeq(file.AllLayers).Find(static current => !current.IsDeleted)).Map(static current => current.Index).IfNone(0),
-    };
 
     internal IO<int> LayerNamed(string path, EditTransaction staging)
         => this switch {

@@ -28,10 +28,12 @@ internal sealed record Instance<TState>(WidgetItem<TState> Item, TState Linked, 
     internal Key Selection { get; } = Item.Target.Under(new Key.Named(Guid.NewGuid().ToString("D")));
     internal Option<ParameterBinding> Origin { get; init; }
     internal HashMap<Key, ParameterBinding> Bindings { get; init; }
-    internal bool InputsMatch(Func<ParameterBinding, bool> matches) => Origin.ForAll(matches) && Bindings.Values.All(matches);
     internal Option<TState> Pose { get; init; }
     internal Option<NodaTime.Duration> Playback { get; init; }
+
     internal TState State => Pose.IfNone(Linked);
+
+    internal bool InputsMatch(Func<ParameterBinding, bool> matches) => Origin.ForAll(matches) && Bindings.Values.All(matches);
 
     internal bool Same(Instance<TState> other)
         => ReferenceEquals(Graph, other.Graph) && Origin.Match(Some: held => other.Origin.Exists(held.Same), None: () => other.Origin.IsNone)
@@ -44,18 +46,15 @@ internal abstract class WidgetInstances(Component owner) {
     protected Component Owner { get; } = owner;
 
     public abstract BoundingBox Bounds { get; }
+    public virtual bool Animates => false;
+    public virtual bool Held => false;
+    internal abstract Option<HashMap<Key, WidgetPresentation>> Receipts { get; }
 
     public abstract IO<BoundingBox> BoundsIn(RhinoDoc model, Guid viewport);
 
     internal abstract Unit Drawn(SolutionData result, DisplayBag bag, CancellationToken token);
 
     internal virtual Fin<object?> ReadArgument(Solving solving, object? value) => value;
-
-    public virtual bool Animates => false;
-
-    public virtual bool Held => false;
-
-    internal abstract Option<HashMap<Key, WidgetPresentation>> Receipts { get; }
 
     public virtual Fin<Seq<Knob>> Knobs(Option<PoseFrame> frame) => Seq<Knob>();
 
@@ -71,8 +70,6 @@ internal abstract class WidgetInstances(Component owner) {
     public abstract IO<Unit> Detached { get; }
 
     public abstract IO<Unit> Closing(uint model);
-
-    // --- [VALIDITY]
 
     protected bool Live(Document graph, ObjectSolutionState state)
         => ReferenceEquals(graph, Owner.Document) && Open(graph) && ReferenceEquals(Owner.State, state);
@@ -105,7 +102,9 @@ internal sealed class WidgetInstances<TState>(
     private sealed record EditScope(WidgetInstances<TState> Widget, Option<(Instance<TState> Solve, uint Model, object Ticket)> Local = default) {
         internal Seq<Instance<TState>> Rows => Local.Match(static mount => Seq(mount.Solve),
             () => Widget._presented.Value.Map(view => Ordered(toSeq(view.Rows.Values).Map(static row => row.Solve))).IfNone([]));
+
         internal bool Ready(Instance<TState> row) => Local.Match(mount => Widget.Interactive(row, mount.Model), () => Widget.Ready(row));
+
         internal bool Owns(Instance<TState> row) => Ready(row) && Local.ForAll(mount => Widget.Owns(row.Identity, mount.Ticket))
             && Widget._presented.Value.Exists(static view => view.Accepted.IsSome);
 
@@ -131,17 +130,16 @@ internal sealed class WidgetInstances<TState>(
 
     public StateSource<TState> State => Across(Owner, [this]);
 
-    internal static StateSource<TState> Across(Component owner, Seq<WidgetInstances<TState>> widgets)
-        => Edits(owner, toSeq(widgets.OrderBy(static held => held._id, StringComparer.Ordinal)).Map(static held => new EditScope(held)).Strict(),
-            Source.merge(widgets.Map(static held => HostEvent.Of(held._presented)
-                .Choose(static view => Conversions.Present(view.ForAll(static current => current.Accepted.IsSome), unit)).Feed)));
-
     internal override Option<HashMap<Key, WidgetPresentation>> Receipts
         => _presented.Value.Bind(static view => view.Accepted).Map(static accepted => accepted.Receipts);
 
     public override bool Held => Receipts.Exists(static current => current.Values.Any(static receipt => receipt.IsHeld));
-
     private bool Playing => frame.Value.Exists(sample => sample.Holds(Owner.Document));
+
+    internal static StateSource<TState> Across(Component owner, Seq<WidgetInstances<TState>> widgets)
+        => Edits(owner, toSeq(widgets.OrderBy(static held => held._id, StringComparer.Ordinal)).Map(static held => new EditScope(held)).Strict(),
+            Source.merge(widgets.Map(static held => HostEvent.Of(held._presented)
+                .Choose(static view => Conversions.Present(view.ForAll(static current => current.Accepted.IsSome), unit)).Feed)));
 
     // --- [SOLUTION]
 

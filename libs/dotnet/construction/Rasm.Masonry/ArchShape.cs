@@ -17,7 +17,6 @@ public sealed record RiseRange(double Low, double High) {
     public bool Varies => Low < High;
 
     public bool Holds(double rise) => Low <= rise && rise <= High;
-
     public double Nearest(double rise) => double.Clamp(rise, Low, High);
 }
 
@@ -35,7 +34,6 @@ public sealed record ArchShape {
     public ArchCrown Crown { get; }
     public int Lobes { get; }
     public double Rise { get; }
-
     public double Slope { get; init; }
 
     [JsonConstructor]
@@ -46,6 +44,9 @@ public sealed record ArchShape {
         Lobes = type.Lobes.IsNone ? 1 : int.Clamp(lobes, 2, MaximumLobes);
         Rise = double.CopySign(type.Rises.Map(range => range.Nearest(double.Abs(held))).IfNone(() => ProfileAt(0d).Rise), held);
     }
+
+    [JsonIgnore]
+    public ArchProfile Profile => ProfileAt(Type.Rises.IsSome ? double.Abs(Rise) : 0d);
 
     public static Fin<ArchShape> Of(string name) => ArchName.Search(name).Head.Map(static found => found.Shape).ToFin(Fault.Of(MasonryReason.NameUnknown, name));
 
@@ -65,25 +66,14 @@ public sealed record ArchShape {
 
     public static ArchShape First(ArchType type) => new(type, type.Crowns[0], type.Lobes.IfNone(1), type.Start);
 
-    [JsonIgnore]
-    public ArchProfile Profile => ProfileAt(Type.Rises.IsSome ? double.Abs(Rise) : 0d);
-
-    private ArchProfile ProfileAt(double rise)
-        => s_profiles.GetOrAdd((Type, Crown, Lobes, rise, Slope), static key => key.Type.Struck(key.Crown, key.Lobes, key.Rise).Inclined(key.Slope));
-
     public ArchShape Taking(ArchType type, Option<double> rise = default)
         => new(type, Crown, type.Lobes.Exists(_ => Lobes > 1) ? Lobes : type.Lobes.IfNone(1),
             rise.IfNone(() => double.CopySign(type.Rises.Exists(range => range.Holds(double.Abs(Rise))) ? double.Abs(Rise) : type.Start, Rise))) { Slope = Slope };
 
     public ArchShape Risen(double rise) => new(Type.At(double.Abs(rise)), Crown, Lobes, rise) { Slope = Slope };
-
     public ArchShape Oriented(double sign) => new(Type, Crown, Lobes, double.CopySign(Rise, sign)) { Slope = Slope };
-
     public ArchShape Crowned(ArchCrown crown) => new(Type, crown, Lobes, Rise) { Slope = Slope };
-
     public ArchShape Lobed(int lobes) => new(Type, Crown, lobes, Rise) { Slope = Slope };
-
-    // --- [NAMES]
 
     public Seq<(ArchName Name, ArchShape Shape, double Apart)> Named(double within = ArchProfile.Tolerance) {
         ProfileLine line = Profile.Line.Level;
@@ -95,10 +85,6 @@ public sealed record ArchShape {
         double Apart(ProfileLine other) => ProfileLine.Sampling(0d, 1d, line, other)
             .FoldWhile(0d, (apart, at) => double.Max(apart, Complex.Abs(line.At(at) - other.At(at))), pair => pair.State <= within);
     }
-
-    // --- [SETTING_OUT]
-
-    private static bool OnAxis(Complex center) => double.Abs(center.Real) <= ArchProfile.Tolerance;
 
     public Seq<Mark> Marks(Option<RingSection> section = default) {
         ArchProfile profile = Profile;
@@ -132,6 +118,9 @@ public sealed record ArchShape {
             : [];
     }
 
+    private ArchProfile ProfileAt(double rise)
+        => s_profiles.GetOrAdd((Type, Crown, Lobes, rise, Slope), static key => key.Type.Struck(key.Crown, key.Lobes, key.Rise).Inclined(key.Slope));
+
     private Seq<(double Rise, Complex Center)> Locus(RiseRange range, double rise, Complex live, double reach, int intervals) {
         double high = double.Min(range.High, double.Max(2d, double.Ceiling(rise) + 1d));
         Seq<(double Rise, Complex Center)> locus = s_loci.GetOrAdd(
@@ -152,4 +141,6 @@ public sealed record ArchShape {
                 : (row.Index > 0 ? runs[row.Index - 1].Last.ToSeq() : []) + row.Run + (row.Index + 1 < runs.Count ? runs[row.Index + 1].Head.ToSeq() : []))
             .IfNone([]);
     }
+
+    private static bool OnAxis(Complex center) => double.Abs(center.Real) <= ArchProfile.Tolerance;
 }

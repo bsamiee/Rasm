@@ -82,7 +82,6 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
            };
 
     internal static Seq<LayoutNode> Panes(LayoutNode owner) => owner.Children.Filter(static child => !child.IsHandle);
-
     internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
 
     internal static HashMap<Seq<Key>, float> Anchored(HashMap<Seq<Key>, LayoutNode> prior, LayoutNode root, HashMap<Seq<Key>, float> offsets)

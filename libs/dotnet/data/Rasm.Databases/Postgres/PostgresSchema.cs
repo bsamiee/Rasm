@@ -27,9 +27,7 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
     private readonly Function _raiser = Raising(address);
 
     internal Seq<TablePlan> Tables { get; } = tables;
-
     internal Seq<string> Extensions { get; } = tables.Bind(static table => table.Extensions).Distinct().Strict();
-
     internal Seq<ISchemaObject> Events { get; } = events;
 
     // --- [SEARCH]

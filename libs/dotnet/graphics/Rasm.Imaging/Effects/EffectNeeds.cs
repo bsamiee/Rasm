@@ -43,18 +43,17 @@ public sealed record EffectNeeds {
 
     public Seq<PlaneRole> Guides { get; init; }
     public Seq<PlaneRole> OptionalGuides { get; init; }
-    public Seq<PlaneRole> RequestedGuides => (Guides + OptionalGuides).Distinct();
     public Seq<Guid> Lights { get; init; }
     public Seq<Guid> Owners { get; init; }
     public Seq<string> Images { get; init; }
     public Seq<string> Luts { get; init; }
     public Seq<string> Clips { get; init; }
     public bool Subject { get; init; }
-
     public bool Regions { get; init; }
     public bool Time { get; init; }
-
     public bool Shot { get; init; }
+
+    public Seq<PlaneRole> RequestedGuides => (Guides + OptionalGuides).Distinct();
 
     internal static EffectNeeds FromSettings(object state) => Read(state, ImmutableHashSet.Create<object>(ReferenceEqualityComparer.Instance));
 

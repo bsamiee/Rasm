@@ -65,7 +65,6 @@ public abstract record Row {
     // --- [COMMANDS]
 
     public static Command<TState>.Change Change<TState>(string name, Func<TState, Fin<TState>> change) where TState : notnull => new(change) { Name = name };
-
     public static Command<TState>.Run Run<TState>(string name, Func<TState, Fin<IO<Unit>>> run) where TState : notnull => new(run) { Name = name };
 
     public static Command<TState>.Choose<T> Choose<TState, T>(string name, Func<TState, Seq<T>> offered, Func<TState, T, Fin<TState>> change) where TState : notnull where T : notnull
@@ -75,16 +74,14 @@ public abstract record Row {
 public closed record Row<TState> : Row where TState : notnull {
     public Func<TState, bool> Shown { get; init; } = static _ => true;
 
-    public virtual Seq<Row<TState>> Children => [];
-
     private protected Row() { }
 
+    public virtual Seq<Row<TState>> Children => [];
     private protected sealed override Assembly Home => typeof(TState).Assembly;
 
     public Seq<Row<TState>> Preorder() => toSeq(SuperEnumerable.TraverseDepthFirst(this, static row => row.Children));
 
     public abstract Row<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope) where TOuter : notnull;
-
     internal abstract override Row<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change);
 
     private protected TRow Lifted<TOuter, TRow>(TRow lifted, StateScope<TOuter, TState> scope) where TOuter : notnull where TRow : Row<TOuter>
@@ -108,7 +105,6 @@ public abstract record Display<TState> : Row<TState> where TState : notnull {
     private protected Display() { }
 
     public abstract override Display<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
-
     internal sealed override Display<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change) => this;
 }
 

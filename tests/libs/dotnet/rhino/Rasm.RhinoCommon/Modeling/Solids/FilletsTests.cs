@@ -9,11 +9,6 @@ namespace Rasm.RhinoCommon.Tests.Modeling.Solids;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EdgeFilletTests {
-    private static Brep Brick(double length, double width, double height) => Assert.IsType<Brep>(new BoundingBox(0, 0, 0, length, width, height).ToBrep());
-
-    private static int Upright(Brep brick, double x, double y)
-        => Assert.Single(brick.Edges, edge => edge.PointAtStart.X == x && edge.PointAtEnd.X == x && edge.PointAtStart.Y == y && edge.PointAtEnd.Y == y).EdgeIndex;
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -49,6 +44,11 @@ public sealed class EdgeFilletTests {
         Point3d corner = new(0, 0, 50);
         Assert.InRange(rounded.ClosestPoint(corner).DistanceTo(corner), 2.9 * (double.Sqrt(2d) - 1d), 3.1 * (double.Sqrt(2d) - 1d));
     }
+
+    private static Brep Brick(double length, double width, double height) => Assert.IsType<Brep>(new BoundingBox(0, 0, 0, length, width, height).ToBrep());
+
+    private static int Upright(Brep brick, double x, double y)
+        => Assert.Single(brick.Edges, edge => edge.PointAtStart.X == x && edge.PointAtEnd.X == x && edge.PointAtStart.Y == y && edge.PointAtEnd.Y == y).EdgeIndex;
 }
 
 public sealed class FaceFilletTests {

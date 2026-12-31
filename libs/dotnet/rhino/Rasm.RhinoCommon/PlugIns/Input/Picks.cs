@@ -113,10 +113,6 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
 }
 
 public sealed record PickRequest {
-    public PickRequest(System.Drawing.Point client) => (Style, Client) = (PickStyle.PointPick, new System.Drawing.Rectangle(client, System.Drawing.Size.Empty));
-
-    public PickRequest(System.Drawing.Rectangle client, bool crossing = false) => (Style, Client) = (crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, client);
-
     public PickStyle Style { get; }
     public System.Drawing.Rectangle Client { get; }
     public ViewportTarget Viewport { get; init; } = ViewportTarget.Active;
@@ -125,6 +121,9 @@ public sealed record PickRequest {
     public Option<bool> PickGroupsEnabled { get; init; }
     public Option<bool> SubObjectSelectionEnabled { get; init; }
     public Option<Func<ObjRef, int>> Selection { get; init; }
+
+    public PickRequest(System.Drawing.Point client) => (Style, Client) = (PickStyle.PointPick, new System.Drawing.Rectangle(client, System.Drawing.Size.Empty));
+    public PickRequest(System.Drawing.Rectangle client, bool crossing = false) => (Style, Client) = (crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, client);
 }
 
 public readonly ref struct PickCandidate {
@@ -133,29 +132,21 @@ public readonly ref struct PickCandidate {
     internal PickCandidate(ref readonly rhino_pick_filter_event candidate) => _candidate = ref candidate;
 
     public Option<RhinoObject> Object => Optional(RhinoObject.FromRuntimeSerialNumber(_candidate.@object));
-
     public ObjectType ObjectType => _candidate.object_type;
-
     public Option<RhinoView> View => Optional(RhinoView.FromRuntimeSerialNumber(_candidate.view));
-
     public PickStyle PickStyle => _candidate.style;
-
     public PickMode PickMode => _candidate.mode;
-
     public bool PickGroupsEnabled => _candidate.flags.HasFlag(rhino_pick_flags.pick_groups);
-
     public bool SubObjectSelectionEnabled => _candidate.flags.HasFlag(rhino_pick_flags.sub_object_selection);
-
     public bool IgnoresSelection => _candidate.flags.HasFlag(rhino_pick_flags.ignore_selection);
-
     public bool IgnoresLayerLocking => _candidate.flags.HasFlag(rhino_pick_flags.ignore_layer_locking);
-
     public bool IgnoresLayerVisibility => _candidate.flags.HasFlag(rhino_pick_flags.ignore_layer_visibility);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Picks {
+
     // --- [CONTEXTS]
 
     public static IO<T> Within<T>(RhinoDoc doc, PickRequest request, Func<PickContext, IO<T>> body)

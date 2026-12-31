@@ -20,9 +20,7 @@ public sealed class WireGraph {
     private readonly Lazy<Seq<SEquatableEdge<Guid>>> _redundant;
 
     public ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph { get; }
-
     public Seq<Seq<Guid>> Cycles { get; }
-
     public IReadOnlyDictionary<Guid, int> Ranks { get; }
 
     public WireGraph(Connectivity connectivity, int seed = 0) {
@@ -43,6 +41,9 @@ public sealed class WireGraph {
             return toSeq(Graph.Edges.Where(shortcuts.Contains)).Strict();
         });
     }
+
+    public Seq<SEquatableEdge<Guid>> Redundant => _redundant.Value;
+    public Seq<Seq<Guid>> Layers => _layers.Value;
 
     private (FrozenDictionary<Guid, int> Ranks, Lazy<Seq<Seq<Guid>>> Layers) Ranked<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph, int seed)
         where TVertex : class, IVertexSet<Guid> where TEdge : IEdge<TVertex> {
@@ -79,10 +80,6 @@ public sealed class WireGraph {
                 .Filter(source => Connectivity.GetConnectiveId(document, source) == pair.Source)
                 .Map(source => new WireEnds(source, parameter.InstanceId)))
             .Strict();
-
-    public Seq<SEquatableEdge<Guid>> Redundant => _redundant.Value;
-
-    public Seq<Seq<Guid>> Layers => _layers.Value;
 
     public string Dot(GraphvizRankDirection direction = GraphvizRankDirection.LR)
         => Graph.ToGraphviz(algorithm => {

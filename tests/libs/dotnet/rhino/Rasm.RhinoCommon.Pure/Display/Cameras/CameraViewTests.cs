@@ -15,6 +15,7 @@ public sealed class CameraViewTests {
     private static readonly CameraView s_view = new(
         Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4),
         new FrustumWindow(-1, 4, -2, 1, 1, 50), new(5, 3), default);
+
     private static readonly Tolerances s_tolerances = Tolerances.Validated(1e-6d, 1e-6d, 1e-6d).ThrowIfFail();
 
     [Fact]

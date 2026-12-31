@@ -15,7 +15,6 @@ public sealed class UndoHistory(int depth = int.MaxValue) {
         => new(_entries.ValueIO.Map(static held => (held.Done.Map(static entry => entry.Name).Strict(), held.Undone.Map(static entry => entry.Name).Strict())), _changes.Source);
 
     public IO<Unit> Undo => Stepped(static held => held.Done.Head.Map(entry => (entry.Undo, (held.Done.Tail, entry.Cons(held.Undone)))));
-
     public IO<Unit> Redo => Stepped(static held => held.Undone.Head.Map(entry => (entry.Redo, (entry.Cons(held.Done), held.Undone.Tail))));
 
     public StateSource<T> Recorded<T>(StateSource<T> source) where T : notnull

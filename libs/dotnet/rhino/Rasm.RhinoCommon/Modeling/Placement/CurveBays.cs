@@ -36,8 +36,6 @@ public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
         => Fault.Unless(edges.Count > steps.Count, RhinoReason.OutOfRange, steps.Count)
             .Map(_ => steps.Choose((index, step) => step.Open ? Some(new Line(edges[index], edges[index + 1])) : None).Strict());
 
-    // --- [ARCS]
-
     private Fin<Seq<Line>> Around(Arc circle, int sharing) {
         return from stated in Stated.Traverse(Turn).As()
                from shared in sharing > 0
@@ -54,8 +52,6 @@ public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
             return Fault.Unless(ratio is >= 0d and <= 1d + RhinoMath.ZeroTolerance, RhinoReason.OutOfRange, across).Map(_ => 2d * double.Asin(double.Min(1d, ratio)));
         }
     }
-
-    // --- [CURVES]
 
     private Fin<double> Fitted(Curve curve, double widest) {
         double tolerance = widest * RhinoMath.SqrtEpsilon;

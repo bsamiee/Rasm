@@ -47,7 +47,6 @@ public sealed partial class CodecKind {
 
 public sealed record EncodedBytes(CodecKind Kind, ReadOnlyMemory<byte> Bytes) {
     public bool Equals([NotNullWhen(true)] EncodedBytes? other) => other is not null && Kind == other.Kind && Bytes.Span.SequenceEqual(other.Bytes.Span);
-
     public override int GetHashCode() => HashCode.Combine(Kind, XxHash3.HashToUInt64(Bytes.Span));
 }
 
@@ -88,7 +87,6 @@ public closed record StoreCodec<T> {
         private static readonly Lazy<ITypeShape<T>> s_shape = new(static () => TypeShapeResolver.ResolveDynamic<T>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<T>());
 
         private ITypeShape<T> Shape => Shapes.Match(Some: static provider => provider.GetTypeShapeOrThrow<T>(), None: static () => s_shape.Value);
-
         private MessagePackSerializer Resolved => Serializer.IfNone(static () => StoreCodec.MessagePack());
 
         internal byte[] Encoded(T value) => Resolved.Serialize(in value, Shape, Resolved.StartingContext.CancellationToken);
@@ -152,14 +150,25 @@ public closed record StoreCodec<T> {
         }
     }
 
-    public static implicit operator StoreCodec<T>(JsonTypeInfo<T> info) => new Json(info);
-
     public CodecKind Kind
         => this switch {
             Json => CodecKind.Json,
             MsgPack => CodecKind.MsgPack,
             Cbor => CodecKind.Cbor,
         };
+
+    public static implicit operator StoreCodec<T>(JsonTypeInfo<T> info) => new Json(info);
+
+    private Fin<TResult> Guarded<TResult>(StorageReason reason, Func<Fin<TResult>> body) => Try.lift(body).Run().MapFail(error => Classified(reason, error));
+
+    private Error Classified(StorageReason reason, Error error)
+        => StorageReason.Any(error, static _ => true)
+            || StorageReason.IsCancelled(error)
+            || (error.HasException<IOException>() && !error.HasException<EndOfStreamException>())
+            ? error
+            : Fault.Of(reason, (Codec: Kind, Value: typeof(T)), inner: error);
+
+    // --- [ENCODING]
 
     public Fin<EncodedBytes> Encode(T value)
         => Guarded(StorageReason.Invalid, () => Present(value).Map(held => new EncodedBytes(Kind, this switch {
@@ -184,11 +193,14 @@ public closed record StoreCodec<T> {
             })
             .MapFail(error => Classified(StorageReason.Invalid, error));
 
+    private Fin<T> Present(T value) => value is null ? Fault.Of(StorageReason.Invalid, (Codec: Kind, Value: typeof(T))) : value;
+
     private static IO<LanguageExt.Unit> Flushed(PipeWriter writer)
         => IO.liftVAsync(env => writer.FlushAsync(env.Token)).Bind(static result => result.IsCanceled ? IO.fail<LanguageExt.Unit>(Errors.Cancelled) : IO.pure(unit));
 
-    public Fin<T> Decode(EncodedBytes bytes) => Decoding(bytes.Kind, new ReadOnlySequence<byte>(bytes.Bytes));
+    // --- [DECODING]
 
+    public Fin<T> Decode(EncodedBytes bytes) => Decoding(bytes.Kind, new ReadOnlySequence<byte>(bytes.Bytes));
     public Fin<T> Decode(CodecKind kind, in ReadOnlySequence<byte> bytes) => Decoding(kind, bytes);
 
     public IO<T> Read(Stream stream)
@@ -206,7 +218,6 @@ public closed record StoreCodec<T> {
             .MapFail(error => Classified(StorageReason.Unreadable, error));
 
     internal Fin<T> Required(T? value) => value is null ? Fault.Of(StorageReason.Unreadable, (Codec: Kind, Value: typeof(T))) : value;
-
     internal Fault<StorageReason> Trailing(long count) => Fault.Of(StorageReason.Unreadable, (Codec: Kind, Value: typeof(T), Trailing: count));
 
     private Fin<T> Decoding(CodecKind kind, ReadOnlySequence<byte> data)
@@ -217,17 +228,6 @@ public closed record StoreCodec<T> {
         }));
 
     private Fin<LanguageExt.Unit> Accepted(CodecKind kind) => Fault.Unless(kind == Kind, StorageReason.Unreadable, (Codec: Kind, Bytes: kind));
-
-    private Fin<T> Present(T value) => value is null ? Fault.Of(StorageReason.Invalid, (Codec: Kind, Value: typeof(T))) : value;
-
-    private Fin<TResult> Guarded<TResult>(StorageReason reason, Func<Fin<TResult>> body) => Try.lift(body).Run().MapFail(error => Classified(reason, error));
-
-    private Error Classified(StorageReason reason, Error error)
-        => StorageReason.Any(error, static _ => true)
-            || StorageReason.IsCancelled(error)
-            || (error.HasException<IOException>() && !error.HasException<EndOfStreamException>())
-            ? error
-            : Fault.Of(reason, (Codec: Kind, Value: typeof(T)), inner: error);
 }
 
 file sealed class ComplexJson : JsonConverter<Complex> {
@@ -279,7 +279,6 @@ public static class StoreCodec {
 #endif
 
     internal static MethodInfo Family(Delegate family) => family.Method.GetGenericMethodDefinition();
-
     internal static TDelegate Closed<TDelegate>(MethodInfo family, Type[] arguments) where TDelegate : Delegate => family.MakeGenericMethod(arguments).CreateDelegate<TDelegate>();
 
     internal static Option<Type[]> KeyedBy(Type type)

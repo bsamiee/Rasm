@@ -17,15 +17,6 @@ namespace Rasm.Imaging.Color;
 public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     private static readonly Transfer s_linear = new Transfer.Linear();
 
-    public static ColorEncoding Srgb { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
-    public static ColorEncoding LinearSrgb { get; } = Linear(Gamut.StandardRgb);
-
-    public static ColorEncoding Linear(Gamut gamut) => new(gamut, s_linear);
-
-    public XxHash128 AppendDigest(XxHash128 hash) => hash.Matrix(Gamut.ToXyz).Text(Transfer.ToValue());
-
-    // --- [CICP]
-
     private static readonly Seq<(Transfer Function, Seq<CicpTransferCharacteristics> Codes)> s_characteristics = [
         (s_linear, [CicpTransferCharacteristics.Linear]),
         (Transfer.Gamma.Srgb, [CicpTransferCharacteristics.Iec61966_2_1]),
@@ -41,6 +32,19 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         (Transfer.Pq.High, [CicpTransferCharacteristics.SmpteSt2084]),
         (Transfer.Hlg.High, [CicpTransferCharacteristics.AribStdB67]),
     ];
+
+    private static readonly Vector3 s_d50 = new(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z);
+    private static readonly Configuration s_pcs = new(xyzConfig: new XyzConfiguration(new WhitePoint(s_d50.X, s_d50.Y, s_d50.Z)));
+    private static readonly Func<Gamut, Matrix4x4> s_colorants = memo(static (Gamut gamut) => Gamut.Columns(gamut.Configuration, ColourSpace.RgbLinear, s_pcs, ColourSpace.Xyz));
+
+    public static ColorEncoding Srgb { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
+    public static ColorEncoding LinearSrgb { get; } = Linear(Gamut.StandardRgb);
+
+    public static ColorEncoding Linear(Gamut gamut) => new(gamut, s_linear);
+
+    public XxHash128 AppendDigest(XxHash128 hash) => hash.Matrix(Gamut.ToXyz).Text(Transfer.ToValue());
+
+    // --- [CICP]
 
     internal Option<CicpProfile> Cicp
         => (Gamut.Cicp,
@@ -58,7 +62,6 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     // --- [TRANSFORMS]
 
     public ColorTransform Encode => Transfer.Transform(decode: false, Gamut);
-
     public ColorTransform Decode => Transfer.Transform(decode: true, Gamut);
 
     public ColorTransform To(ColorEncoding target)
@@ -80,9 +83,13 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     // --- [ICC]
 
-    private static readonly Vector3 s_d50 = new(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z);
-    private static readonly Configuration s_pcs = new(xyzConfig: new XyzConfiguration(new WhitePoint(s_d50.X, s_d50.Y, s_d50.Z)));
-    private static readonly Func<Gamut, Matrix4x4> s_colorants = memo(static (Gamut gamut) => Gamut.Columns(gamut.Configuration, ColourSpace.RgbLinear, s_pcs, ColourSpace.Xyz));
+    private Option<byte[]> Trc
+        => Transfer switch {
+            Transfer.Linear => Fixed(IccTypeSignature.ParametricCurve, [1f], 0u),
+            Transfer.Gamma { Offset: 0f } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent], 0u),
+            Transfer.Gamma { Curve: var curve } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent, curve.Scale, curve.Shift, curve.Slope, curve.Joint], 3u << 16),
+            Transfer.Pq or Transfer.Hlg or Transfer.Log => None,
+        };
 
     public static Option<ColorEncoding> Of(IccProfile profile)
         => from source in Try.lift(() => {
@@ -140,14 +147,6 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         ], created);
 
     internal Option<IccProfile> Gray(Option<DateTimeOffset> created) => Assembled(IccColorSpaceType.Gray, [([IccProfileTag.GrayTrc], Trc)], created);
-
-    private Option<byte[]> Trc
-        => Transfer switch {
-            Transfer.Linear => Fixed(IccTypeSignature.ParametricCurve, [1f], 0u),
-            Transfer.Gamma { Offset: 0f } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent], 0u),
-            Transfer.Gamma { Curve: var curve } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent, curve.Scale, curve.Shift, curve.Slope, curve.Joint], 3u << 16),
-            Transfer.Pq or Transfer.Hlg or Transfer.Log => None,
-        };
 
     private Option<IccProfile> Assembled(IccColorSpaceType space, Seq<(Seq<IccProfileTag> Tags, Option<byte[]> Data)> channels, Option<DateTimeOffset> created) {
         Matrix4x4 adaptation = Matrix4x4.Transpose(Adapted(Gamut.Configuration.Rgb.WhitePoint));

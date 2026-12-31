@@ -29,6 +29,8 @@ internal closed record ArtKey {
 internal sealed class LoadedArtwork(IDisposable source, Option<Func<NodaTime.Duration, double>> clock, Func<double, Option<SKPicture>> frame) : IDisposable {
     private readonly Lock _gate = new();
 
+    internal bool Animated => clock.IsSome;
+
     internal static LoadedArtwork Played(Animation animation) {
         NodaTime.Duration period = animation.Duration.ToDuration();
         SKRect bounds = SKRect.Create(animation.Size);
@@ -51,8 +53,6 @@ internal sealed class LoadedArtwork(IDisposable source, Option<Func<NodaTime.Dur
 
         Option<SKPicture> Drawn() => Optional(svg.Picture).Filter(static picture => picture.CullRect is { Width: > 0f, Height: > 0f });
     }
-
-    internal bool Animated => clock.IsSome;
 
     internal Option<double> Sample(NodaTime.Duration now) => clock.Map(sample => sample(now));
 
@@ -121,9 +121,9 @@ internal abstract class Decoded : IDisposable {
         }
     }
 
-    internal abstract long ApproximateBytes { get; }
-
     private Decoded() { }
+
+    internal abstract long ApproximateBytes { get; }
 
     internal abstract Option<SKImage> At(ResourceLease resources, NodaTime.Duration now);
 
@@ -161,15 +161,15 @@ internal sealed class Reel(SKCodec codec, SKImageInfo raw, Option<(SKImageInfo O
                 }),
             None: () => this));
 
-    private Fin<NodaTime.Duration> Duration(int index)
-        => codec.GetFrameInfo(index, out SKCodecFrameInfo info)
-            ? NodaTime.Duration.FromMilliseconds(int.Max(0, info.Duration))
-            : Fault.Of(SkiaReason.Unreadable, index);
-
     internal Fin<SKImage> Frame(int index)
         => Read(index).Bind(_ => _surface is { } surface
             ? Decoding.Captured(surface, _pixels, sampling)
             : Optional(SKImage.FromBitmap(_pixels)).ToFin(Fault.Of(SkiaReason.Refused, raw)));
+
+    private Fin<NodaTime.Duration> Duration(int index)
+        => codec.GetFrameInfo(index, out SKCodecFrameInfo info)
+            ? NodaTime.Duration.FromMilliseconds(int.Max(0, info.Duration))
+            : Fault.Of(SkiaReason.Unreadable, index);
 
     private Fin<Unit> Read(int index) {
         int prior = codec.GetFrameInfo(index, out SKCodecFrameInfo next) && next.RequiredFrame >= 0 && _previous >= next.RequiredFrame
@@ -201,9 +201,6 @@ internal sealed class Decoding {
                 .Choose(family => fonts.Match(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
     }
 
-    private readonly SKSvgSettings _settings;
-    private readonly SKFontManager _fonts;
-
     internal static Seq<(ColorValue Token, Seq<string> Keywords)> Keywords { get; } = [
         (new ColorValue.Ground(), ["Canvas", "Window"]),
         (new ColorValue.Ink(Ink.Strong), ["CanvasText", "WindowText", "ButtonText", "FieldText"]),
@@ -214,6 +211,9 @@ internal sealed class Decoding {
         (new ColorValue.Contrasting(new ColorValue.Hue(HueRole.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]),
             ["AccentColorText", "HighlightText", "SelectedItemText"]),
     ];
+
+    private readonly SKSvgSettings _settings;
+    private readonly SKFontManager _fonts;
 
     internal Decoding(SKImageInfo target, FontCatalog fonts) {
         _fonts = fonts.Manager;
@@ -244,10 +244,6 @@ internal sealed class Decoding {
             ArtKey.Vector vector => Vector(vector),
         };
 
-    private static Fin<TResult> Loaded<T, TResult>(Func<T?> open, object source, Func<T, Fin<TResult>> decode) where T : class, IDisposable
-        => Try.lift(() => Optional(open()).ToFin(Fault.Of(SkiaReason.Unreadable, source))).Run()
-            .Bind(resource => Try.lift(() => decode(resource)).Run().MapFail(error => resource.Using(_ => error)));
-
     internal static Fin<Decoded> Decode(DecodedKey key)
         => key.Source.Animated
             ? key.Source.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, key.Source.Info)).Bind(held =>
@@ -261,6 +257,10 @@ internal sealed class Decoding {
             return Optional(codec).ToFin(Fault.Of(SkiaReason.Unreadable, source.Data.Size)).Bind(read => StillPixels(read, key, cancellation));
         }));
     }
+
+    private static Fin<TResult> Loaded<T, TResult>(Func<T?> open, object source, Func<T, Fin<TResult>> decode) where T : class, IDisposable
+        => Try.lift(() => Optional(open()).ToFin(Fault.Of(SkiaReason.Unreadable, source))).Run()
+            .Bind(resource => Try.lift(() => decode(resource)).Run().MapFail(error => resource.Using(_ => error)));
 
     private static Fin<Decoded> Animated(ImageSource.Encoded held, SKCodec codec, DecodedKey key)
         => OpenReel(codec, key).Bind(reel => Try.lift(() => reel.Ends.Bind(ends =>
@@ -310,6 +310,18 @@ internal sealed class Decoding {
 
     // --- [DECODING]
 
+    internal static Fin<SKImage> Captured(SKSurface surface, SKBitmap pixels, SKSamplingOptions sampling) {
+        surface.Canvas.DrawBitmap(pixels, 0f, 0f, sampling, PaintCache.SourcePaint);
+        return Optional(surface.Snapshot()).ToFin(Fault.Of(SkiaReason.Refused, pixels.Info));
+    }
+
+    internal static Fin<bool> Read(SKCodec codec, SKImageInfo raw, SKBitmap into, SKCodecOptions options)
+        => codec.GetPixels(raw, into.GetPixels(), into.RowBytes, options) switch {
+            SKCodecResult.Success => true,
+            SKCodecResult.IncompleteInput => false,
+            var result => Fault.Of(SkiaReason.Unreadable, result),
+        };
+
     private static Fin<Decoded> StillPixels(SKCodec codec, DecodedKey key, CancellationToken cancellation) {
         SKEncodedOrigin origin = codec.EncodedOrigin;
         SKImageInfo native = codec.Info is { AlphaType: SKAlphaType.Opaque } opaque ? opaque : codec.Info.WithAlphaType(SKAlphaType.Premul);
@@ -348,18 +360,6 @@ internal sealed class Decoding {
             ? orientation
             : orientation.PostConcat(ImageFit.Mapping(SKRect.Create(shown), SKRect.Create(pixels)));
     }
-
-    internal static Fin<SKImage> Captured(SKSurface surface, SKBitmap pixels, SKSamplingOptions sampling) {
-        surface.Canvas.DrawBitmap(pixels, 0f, 0f, sampling, PaintCache.SourcePaint);
-        return Optional(surface.Snapshot()).ToFin(Fault.Of(SkiaReason.Refused, pixels.Info));
-    }
-
-    internal static Fin<bool> Read(SKCodec codec, SKImageInfo raw, SKBitmap into, SKCodecOptions options)
-        => codec.GetPixels(raw, into.GetPixels(), into.RowBytes, options) switch {
-            SKCodecResult.Success => true,
-            SKCodecResult.IncompleteInput => false,
-            var result => Fault.Of(SkiaReason.Unreadable, result),
-        };
 
     private static Color Drawn(SKColor color) => Color.FromArgb(color.Alpha, color.Red, color.Green, color.Blue);
 }

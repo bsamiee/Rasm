@@ -1,4 +1,3 @@
-using Rhino.DocObjects;
 using System.Runtime.Versioning;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
@@ -8,6 +7,7 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Materials;

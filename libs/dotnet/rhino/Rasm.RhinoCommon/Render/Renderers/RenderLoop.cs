@@ -39,6 +39,8 @@ internal sealed record PassState(CameraView Camera, uint Frame) {
     internal SceneChanges Changes { get; init; } = SceneChanges.None;
     internal int Restarts { get; init; }
 
+    internal PassState Drawn => this with { Scene = Scene.Map(static motion => motion.Drawn), Previous = Some(Camera), Changes = SceneChanges.None };
+
     internal static bool Overlap(CameraView before, CameraView now) {
         return before.Unit == now.Unit && (before.Lens is CameraLens.Parallel) == (now.Lens is CameraLens.Parallel)
             && before.Frame.ZAxis * now.Frame.ZAxis > double.Cos(double.Pi / 4d)
@@ -72,8 +74,6 @@ internal sealed record PassState(CameraView Camera, uint Frame) {
             Changes = Changes,
             Motions = Scene.Map(static motion => motion.Motions).IfNone(HashMap<uint, InstanceMotion>()),
         };
-
-    internal PassState Drawn => this with { Scene = Scene.Map(static motion => motion.Drawn), Previous = Some(Camera), Changes = SceneChanges.None };
 }
 
 internal sealed class RenderLoop {
@@ -95,12 +95,13 @@ internal sealed class RenderLoop {
     private readonly Atom<RenderProgress> _progress;
     private readonly AsyncAutoResetEvent _turns;
 
+    internal RenderWork Work { get; }
+
     private RenderLoop(RenderOpening opening, RenderFrame frame, SceneQueue scene, RenderWork work, Atom<RenderProgress> progress, AsyncAutoResetEvent turns)
         => (_opening, _frame, _scene, Work, _progress, _turns) = (opening, frame, scene, work, progress, turns);
 
-    internal RenderWork Work { get; }
-
     internal RenderProgress Progress => _progress.Value;
+    private IO<Unit> Woken => IO.liftAsync(environment => _turns.WaitAsync(environment.Token).ToUnit());
 
     internal static IO<RenderLoop> Started(RenderOpening opening)
         => Scopes.Started<RenderLoop>(ready => Opened(opening).OnMainThread
@@ -127,8 +128,6 @@ internal sealed class RenderLoop {
                use(() => new EffectControl(progress, work)).Bind(control => IO.lift(() => opening.Window.RegisterPostEffectExecutionControl(control)))).As()
            select new RenderLoop(opening, frame, scene, work, progress, turns);
 
-    // --- [CONTROL]
-
     internal IO<Unit> Change(Func<RenderProgress, Instant, RenderProgress> change)
         => from now in IO.lift(_opening.Engine.Clock.GetCurrentInstant)
            from prior in _progress.ValueIO
@@ -137,8 +136,6 @@ internal sealed class RenderLoop {
            from woken in IO.lift(_turns.Set)
            from shown in _opening.Shown(next)
            select unit;
-
-    // --- [PASSES]
 
     private IO<Unit> Rendered
         => Monad.recur(new PassState(_opening.Camera, _opening.Frame(_opening.View)), Turn).As()
@@ -163,8 +160,6 @@ internal sealed class RenderLoop {
         => held.PausedAt.IsSome
             ? Change(static (paused, now) => paused.Changed(now)).Bind(_ => _progress.ValueIO)
             : IO.lift(_opening.Engine.Clock.GetCurrentInstant).Bind(now => _progress.SwapIO(running => running.Changed(now)));
-
-    private IO<Unit> Woken => IO.liftAsync(environment => _turns.WaitAsync(environment.Token).ToUnit());
 
     private IO<Next<PassState, Unit>> Drawn(PassState state, RenderProgress progress)
         => from sized in when(_opening.Window.Size() != progress.Size, IO.lift(() => _opening.Window.SetSize(progress.Size))).As()

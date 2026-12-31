@@ -34,6 +34,79 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private enum Activation { Gesture, Click, Alternate }
 
+    private sealed class PartControl(OverlayHost<TState> host) : ViewControl<(Contact Contact, Activation Activation)> {
+        private Option<(Contact Contact, Activation Activation)> _armed;
+        private Option<(uint View, PointF At)> _sampled;
+
+        private static bool Takes(WidgetPart part, MouseButton button) => button switch {
+            MouseButton.None => true,
+            MouseButton.Left => part.Input is not PartInput.Passive || part.Click.IsSome,
+            MouseButton.Right => part.Secondary.IsSome,
+            _ => false,
+        };
+
+        private Option<Contact> Target(MouseState mouse, bool observe = false, bool capture = false, MouseButton button = MouseButton.None)
+            => mouse.At((site, viewport, client) => host.Hit(site, viewport, client, mouse.DpiScale, observe, capture, part => Takes(part, button)));
+
+        private Option<(Contact Contact, Activation Activation)> Over(MouseState mouse, (Contact Contact, Activation Activation) press) {
+            MouseButton button = press.Activation is Activation.Alternate ? MouseButton.Right : MouseButton.Left;
+            return Target(mouse, capture: true, button: button)
+                .Filter(hit => (mouse.Button is MouseButton.None || mouse.Button == button) && press.Contact.Same(hit))
+                .Map(hit => (hit with { Part = press.Contact.Part, Scope = press.Contact.Scope }, press.Activation));
+        }
+
+        internal bool Disarm(Func<Contact, bool> matches) {
+            bool armed = _armed.Exists(press => matches(press.Contact));
+            _armed = armed ? None : _armed;
+            return Take(press => matches(press.Contact)).IsSome || armed;
+        }
+
+        protected override bool IsMouseOver(MouseState mouse) {
+            Option<Contact> target = Target(mouse, observe: true);
+            Option<(uint View, PointF At)> sample = Optional(mouse.View).Map(view => (view.RuntimeSerialNumber, mouse.DeviceLocation));
+            bool deliberate = mouse.Button is not MouseButton.None || (_sampled.IsSome && sample != _sampled);
+            _sampled = sample;
+            _armed = _armed.Filter(press => mouse.Button is not MouseButton.None || Over(mouse, press).IsSome);
+            _ = host._navigated && deliberate ? host.RetireNavigation() : unit;
+            _ = host._navigated && !deliberate ? unit : host.Hovered(target);
+            Tooltip = Conversions.Unset(host._hovered.Value.Bind(static hit => hit.Part.Tooltip | hit.Part.Input.Held.Bind(static bound => bound.Text)));
+            return target.Exists(hit => host._current.Value.Live(hit.Part) && Takes(hit.Part, mouse.Button));
+        }
+
+        protected override void OnMouseLeave(MouseState mouse)
+            => host._hovered.Value.Filter(hit => Optional(mouse.View).ForAll(left => left.RuntimeSerialNumber == hit.Site.View)
+                    || mouse.At(static (_, viewport, client) => Viewports.Screen(viewport).Filter(screen => ViewportFrame.Contains(viewport, screen, client))).IsSome)
+                .Iter(_ => ignore(host.Hovered(None)));
+
+        protected override void OnMouseDown(MouseState mouse) {
+            _ = host._navigated && mouse.Button is not MouseButton.None ? host.RetireNavigation() : unit;
+            _armed = Target(mouse, capture: true, button: mouse.Button).Bind(hit => mouse.Button switch {
+                MouseButton.Right when hit.Part.Secondary.IsSome => Some((hit, Activation.Alternate)),
+                MouseButton.Left when hit.Part is { Input: PartInput.Press or PartInput.Choose } or { Click.IsSome: true } => Some((hit, Activation.Click)),
+                MouseButton.Left when hit.Part.Input is not PartInput.Passive => Submit(mouse, (hit, Activation.Gesture)).Return(Option<(Contact, Activation)>.None),
+                _ => None,
+            });
+        }
+
+        protected override void OnMouseMove(MouseState mouse)
+            => _armed.Filter(ticket => mouse.Button.HasFlag(MouseButton.Left) && ticket is { Activation: Activation.Click, Contact.Part.Input: PartInput.Hold }
+                && mouse.At((site, _, client) => Conversions.Present(ticket.Contact.Site == site
+                    && ticket.Contact.Client.DistanceTo(client) > ModelAidSettings.MousePickboxRadius * ticket.Contact.Dpi, unit)).IsSome).Iter(ticket => {
+                        _armed = None;
+                        _ = Submit(mouse, (ticket.Contact, Activation.Gesture));
+                    });
+
+        protected override void OnMouseUp(MouseState mouse) {
+            Option<(Contact Contact, Activation Activation)> down = _armed;
+            _armed = None;
+            down.Bind(press => Over(mouse, press)).Iter(press => Submit(mouse, press));
+        }
+
+        protected override IO<Unit> Ran(RhinoDoc doc, (Contact Contact, Activation Activation) work)
+            => IO.lift(() => Fault.Unless(host.Eligible(doc, work.Contact), RhinoReason.Declined, work.Contact.Site.Id))
+                .Bind(_ => host.RunAccepted(doc, work.Contact, work.Activation));
+    }
+
     private readonly WidgetSource<TState>.State _source;
     private readonly RhinoDoc _document;
     private readonly IO<(Widget Widget, WidgetState<TState> State)> _defined;
@@ -48,10 +121,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private readonly Paintings _paintings;
     private readonly WidgetFocus _focus;
     private readonly Lazy<PartControl> _control;
+
     private readonly IScopedCache<Paintings.RasterArea, DisplayBitmap> _bitmaps
         = new ConcurrentLruBuilder<Paintings.RasterArea, DisplayBitmap>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().Build();
+
     private bool _closed;
     private bool _navigated;
+
+    private ScalarScope Scope { get; }
 
     private OverlayHost(WidgetSource<TState>.State source, RhinoDoc document,
         IO<(Widget Widget, WidgetState<TState> State)> defined, CameraPresentation cameras,
@@ -68,15 +145,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         _current = Atom(Frame(first, state, palette, new object()));
     }
 
+    internal Seq<WidgetPart> GripParts => Shown.Parts.Filter(_current.Value.Live);
+    internal object Request => _current.Value.Request;
+    private Widget Shown => _current.Value.Shown;
+    private WidgetPresence Presence => _current.Value.Presence;
+
     private ViewportFrame Frame(Widget widget, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette, object request)
         => new(_document, widget, state.Presence, palette, Scope, _source.Pointer,
             (viewport, part, style) => Stated(Some(viewport), part, style), state.Theme, state.Fonts, Presented, request);
-
-    private Widget Shown => _current.Value.Shown;
-
-    private WidgetPresence Presence => _current.Value.Presence;
-
-    private ScalarScope Scope { get; }
 
     private bool Stated(Option<Guid> viewport, WidgetPart part, WidgetStyleState state)
         => state.Lowered switch {
@@ -101,9 +177,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             && DisplayIdentity.Same(active.Part.Group.IfNone(active.Part), part.Group.IfNone(part)));
 
     // --- [HOSTING]
-
-    internal Seq<WidgetPart> GripParts => Shown.Parts.Filter(_current.Value.Live);
-    internal object Request => _current.Value.Request;
 
     internal static IO<(OverlayHost<TState> Host, ShownWidget Shown, IO<Unit> Refreshed)> Open(WidgetSource<TState>.State source,
         RhinoDoc document, (Widget Widget, WidgetState<TState> State) first, IO<(Widget Widget, WidgetState<TState> State)> defined,
@@ -379,79 +452,4 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private static Unit DrawBitmap(DisplayBitmap bitmap, DisplayPipeline pipeline, Rectangle area)
         => fun(() => pipeline.DrawBitmap(bitmap, area.X, area.Y, area.Width, area.Height))();
-
-    // --- [OBJECTS]
-
-    private sealed class PartControl(OverlayHost<TState> host) : ViewControl<(Contact Contact, Activation Activation)> {
-        private Option<(Contact Contact, Activation Activation)> _armed;
-        private Option<(uint View, PointF At)> _sampled;
-
-        private static bool Takes(WidgetPart part, MouseButton button) => button switch {
-            MouseButton.None => true,
-            MouseButton.Left => part.Input is not PartInput.Passive || part.Click.IsSome,
-            MouseButton.Right => part.Secondary.IsSome,
-            _ => false,
-        };
-
-        private Option<Contact> Target(MouseState mouse, bool observe = false, bool capture = false, MouseButton button = MouseButton.None)
-            => mouse.At((site, viewport, client) => host.Hit(site, viewport, client, mouse.DpiScale, observe, capture, part => Takes(part, button)));
-
-        private Option<(Contact Contact, Activation Activation)> Over(MouseState mouse, (Contact Contact, Activation Activation) press) {
-            MouseButton button = press.Activation is Activation.Alternate ? MouseButton.Right : MouseButton.Left;
-            return Target(mouse, capture: true, button: button)
-                .Filter(hit => (mouse.Button is MouseButton.None || mouse.Button == button) && press.Contact.Same(hit))
-                .Map(hit => (hit with { Part = press.Contact.Part, Scope = press.Contact.Scope }, press.Activation));
-        }
-
-        internal bool Disarm(Func<Contact, bool> matches) {
-            bool armed = _armed.Exists(press => matches(press.Contact));
-            _armed = armed ? None : _armed;
-            return Take(press => matches(press.Contact)).IsSome || armed;
-        }
-
-        protected override bool IsMouseOver(MouseState mouse) {
-            Option<Contact> target = Target(mouse, observe: true);
-            Option<(uint View, PointF At)> sample = Optional(mouse.View).Map(view => (view.RuntimeSerialNumber, mouse.DeviceLocation));
-            bool deliberate = mouse.Button is not MouseButton.None || (_sampled.IsSome && sample != _sampled);
-            _sampled = sample;
-            _armed = _armed.Filter(press => mouse.Button is not MouseButton.None || Over(mouse, press).IsSome);
-            _ = host._navigated && deliberate ? host.RetireNavigation() : unit;
-            _ = host._navigated && !deliberate ? unit : host.Hovered(target);
-            Tooltip = Conversions.Unset(host._hovered.Value.Bind(static hit => hit.Part.Tooltip | hit.Part.Input.Held.Bind(static bound => bound.Text)));
-            return target.Exists(hit => host._current.Value.Live(hit.Part) && Takes(hit.Part, mouse.Button));
-        }
-
-        protected override void OnMouseLeave(MouseState mouse)
-            => host._hovered.Value.Filter(hit => Optional(mouse.View).ForAll(left => left.RuntimeSerialNumber == hit.Site.View)
-                    || mouse.At(static (_, viewport, client) => Viewports.Screen(viewport).Filter(screen => ViewportFrame.Contains(viewport, screen, client))).IsSome)
-                .Iter(_ => ignore(host.Hovered(None)));
-
-        protected override void OnMouseDown(MouseState mouse) {
-            _ = host._navigated && mouse.Button is not MouseButton.None ? host.RetireNavigation() : unit;
-            _armed = Target(mouse, capture: true, button: mouse.Button).Bind(hit => mouse.Button switch {
-                MouseButton.Right when hit.Part.Secondary.IsSome => Some((hit, Activation.Alternate)),
-                MouseButton.Left when hit.Part is { Input: PartInput.Press or PartInput.Choose } or { Click.IsSome: true } => Some((hit, Activation.Click)),
-                MouseButton.Left when hit.Part.Input is not PartInput.Passive => Submit(mouse, (hit, Activation.Gesture)).Return(Option<(Contact, Activation)>.None),
-                _ => None,
-            });
-        }
-
-        protected override void OnMouseMove(MouseState mouse)
-            => _armed.Filter(ticket => mouse.Button.HasFlag(MouseButton.Left) && ticket is { Activation: Activation.Click, Contact.Part.Input: PartInput.Hold }
-                && mouse.At((site, _, client) => Conversions.Present(ticket.Contact.Site == site
-                    && ticket.Contact.Client.DistanceTo(client) > ModelAidSettings.MousePickboxRadius * ticket.Contact.Dpi, unit)).IsSome).Iter(ticket => {
-                        _armed = None;
-                        _ = Submit(mouse, (ticket.Contact, Activation.Gesture));
-                    });
-
-        protected override void OnMouseUp(MouseState mouse) {
-            Option<(Contact Contact, Activation Activation)> down = _armed;
-            _armed = None;
-            down.Bind(press => Over(mouse, press)).Iter(press => Submit(mouse, press));
-        }
-
-        protected override IO<Unit> Ran(RhinoDoc doc, (Contact Contact, Activation Activation) work)
-            => IO.lift(() => Fault.Unless(host.Eligible(doc, work.Contact), RhinoReason.Declined, work.Contact.Site.Id))
-                .Bind(_ => host.RunAccepted(doc, work.Contact, work.Activation));
-    }
 }

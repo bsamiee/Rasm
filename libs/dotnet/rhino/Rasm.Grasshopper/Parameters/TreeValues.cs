@@ -32,6 +32,9 @@ public readonly union Sites(SiteRule, string) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class TreeValues {
+
+    // --- [TREES]
+
     extension(IParameter parameter) {
         public Fin<Tree<T>> Solved<T>(CancellationToken cancellationToken = default) where T : notnull
             => cancellationToken.IsCancellationRequested ? Errors.Cancelled
@@ -84,29 +87,6 @@ public static class TreeValues {
         public IO<Tree<T>> Modified(Func<Modifiers, Modifiers> modifiers) => IO.lift(environment => modifiers(Modifiers.Empty).Apply(tree, environment.Token));
     }
 
-    extension<T>(Twig<T> twig) where T : notnull {
-        public Fin<Twig<TOut>> MapPears<TOut>(Func<int, Pear<T>, Fin<Pear<TOut>>> map, CancellationToken cancellationToken = default) where TOut : notnull
-            => MapTwig(twig, twig.Pears, map, cancellationToken);
-    }
-
-    extension(ITwig twig) {
-        internal ITwig WithValues(ITwig values, bool compact)
-            => compact && twig.NullCount > 0 && values.NullCount is 0
-                ? Garden.ITwigFromPears(toSeq(twig.Pears).Scan((Next: 0, Pear: (IPear?)null), (row, prior) => prior is null
-                    ? (row.Next, Pear: null)
-                    : (Next: row.Next + 1, Pear: row.Next < values.LeafCount ? prior.WithItem(values.ItemAt(row.Next)) : null))
-                    .Tail.Map(static row => row.Pear).Concat(values.Pears.Skip(twig.ItemCount)))
-                : twig.LeafCount == values.LeafCount ? values.MergeMetaData(twig, MergeBehaviour.Keep)
-                : twig.MetaCount is 0 ? values : Garden.ITwigFromPears(values.Pears.Select((pear, index) =>
-                    pear is not null && index < twig.LeafCount && twig[index] is { } prior ? prior.WithItem(pear.Item) : pear));
-
-        public Fin<Twig<T>> MapPears<T>(Func<int, IPear, Fin<Pear<T>>> map, CancellationToken cancellationToken = default) where T : notnull
-            => MapTwig(twig, twig.Pears, map, cancellationToken);
-
-        internal Fin<ITwig> MapPears(Func<int, IPear, Fin<IPear>> map, CancellationToken cancellationToken)
-            => Mapped(twig.Pears, map, cancellationToken).Map(static pears => Garden.ITwigFromPears(pears));
-    }
-
     extension(ITree tree) {
         internal Site FirstSite(Access access)
             => access is Access.Item && tree.LeafCount > 0
@@ -154,6 +134,31 @@ public static class TreeValues {
                 : tree is Tree<T> typed ? typed : tree.MapPears((site, pear) => pear.Converted<T>(site, maximum), cancellationToken);
     }
 
+    // --- [ELEMENTS]
+
+    extension<T>(Twig<T> twig) where T : notnull {
+        public Fin<Twig<TOut>> MapPears<TOut>(Func<int, Pear<T>, Fin<Pear<TOut>>> map, CancellationToken cancellationToken = default) where TOut : notnull
+            => MapTwig(twig, twig.Pears, map, cancellationToken);
+    }
+
+    extension(ITwig twig) {
+        internal ITwig WithValues(ITwig values, bool compact)
+            => compact && twig.NullCount > 0 && values.NullCount is 0
+                ? Garden.ITwigFromPears(toSeq(twig.Pears).Scan((Next: 0, Pear: (IPear?)null), (row, prior) => prior is null
+                    ? (row.Next, Pear: null)
+                    : (Next: row.Next + 1, Pear: row.Next < values.LeafCount ? prior.WithItem(values.ItemAt(row.Next)) : null))
+                    .Tail.Map(static row => row.Pear).Concat(values.Pears.Skip(twig.ItemCount)))
+                : twig.LeafCount == values.LeafCount ? values.MergeMetaData(twig, MergeBehaviour.Keep)
+                : twig.MetaCount is 0 ? values : Garden.ITwigFromPears(values.Pears.Select((pear, index) =>
+                    pear is not null && index < twig.LeafCount && twig[index] is { } prior ? prior.WithItem(pear.Item) : pear));
+
+        public Fin<Twig<T>> MapPears<T>(Func<int, IPear, Fin<Pear<T>>> map, CancellationToken cancellationToken = default) where T : notnull
+            => MapTwig(twig, twig.Pears, map, cancellationToken);
+
+        internal Fin<ITwig> MapPears(Func<int, IPear, Fin<IPear>> map, CancellationToken cancellationToken)
+            => Mapped(twig.Pears, map, cancellationToken).Map(static pears => Garden.ITwigFromPears(pears));
+    }
+
     extension(IPear pear) {
         public Fin<Pear<T>> Converted<T>(object? subject = null, Merit maximum = Merit.Weird) where T : notnull
             => pear is Pear<T> typed ? typed : ConversionServer.ConvertPear(pear, out Pear<T> converted, out Merit merit, out string explanation)
@@ -162,6 +167,8 @@ public static class TreeValues {
                     : Fault.Of(RhinoReason.Mismatched, (subject, pear.Type, Target: typeof(T), merit),
                         inner: Optional(explanation).Map(static reason => Error.New(reason)));
     }
+
+    // --- [SITES]
 
     private static ITree UpsertPear(ITree tree, Site site, IPear pear) {
         ITwig twig = tree.Paths.Exists(site.Path) ? tree.Twigs[site.Path] : Garden.ITwigEmpty();
@@ -226,6 +233,8 @@ public static class TreeValues {
                 ? pear
                 : item < twig.LeafCount ? twig[item] : null)),
         };
+
+    // --- [MAPPING]
 
     private static Fin<Twig<TOut>> MapTwig<TIn, TOut>(ITwig twig, IEnumerable<TIn?> pears, Func<int, TIn, Fin<Pear<TOut>>> map, CancellationToken cancellationToken)
         where TIn : class, IPear where TOut : notnull

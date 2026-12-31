@@ -16,9 +16,7 @@ namespace Rasm.Benchmarking;
 
 internal sealed record CaseReading {
     public ImmutableSortedDictionary<string, double> Totals { get; init; } = ImmutableSortedDictionary<string, double>.Empty;
-
     public ImmutableSortedDictionary<string, ImmutableArray<double>> Series { get; init; } = ImmutableSortedDictionary<string, ImmutableArray<double>>.Empty;
-
     public ImmutableSortedDictionary<string, double> Host { get; init; } = ImmutableSortedDictionary<string, double>.Empty;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -34,17 +32,12 @@ internal sealed class CaseDiagnoser<THandler>(Func<BenchmarkCase, string?>? conf
     private readonly Dictionary<BenchmarkCase, CaseReading> _readings = [];
 
     public string Name => typeof(THandler).Name;
-
     public IEnumerable<string> Ids => [Name];
-
     public IEnumerable<IExporter> Exporters => [this];
-
     public IEnumerable<IAnalyser> Analysers => [];
 
     public RunMode GetRunMode(BenchmarkCase benchmarkCase) => RunMode.NoOverhead;
-
     public InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(THandler), configure?.Invoke(benchmarkCase));
-
     public ValueTask HandleAsync(HostSignal signal, DiagnoserActionParameters parameters, CancellationToken cancellationToken) => default;
 
     public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults)

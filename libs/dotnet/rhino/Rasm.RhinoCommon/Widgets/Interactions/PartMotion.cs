@@ -74,6 +74,19 @@ public closed record PartMotion {
     public bool GripFrame { get; init; }
     public bool Ruled { get; init; } = true;
 
+    private (Plane Frame, Axes Axes) Basis
+        => this switch {
+            Translate move => (move.Plane, move.Axes),
+            Rotate turn => (turn.Plane, turn.Axes),
+            Scale scale => (scale.Plane, scale.Axes),
+            Along => (Plane.WorldXY, Axes.X),
+            Outward outward => (outward.Plane, Axes.Z),
+        };
+
+    internal Plane Frame => Basis.Frame;
+    internal bool MovesPlane => By is Bound<Plane> && this is Translate or Rotate or Scale;
+    internal bool TurnsAboutOrigin => By is Bound<Plane> && this is Rotate { Origin.IsSome: true };
+
     public PartMotion Times(Scalar factor)
         => factor is Scalar.Constant { Amount: 1d } ? this : this with {
             Spans = (Spans + By.Rows.Map(rows => rows.Skip(Spans.Count).Map(static row => (From: (Scalar)row.Finite.T0, To: (Scalar)row.Finite.T1))).IfFail([]))
@@ -91,21 +104,6 @@ public closed record PartMotion {
             Translate or Rotate or Scale => IO.pure(stable),
         };
     }
-
-    private (Plane Frame, Axes Axes) Basis
-        => this switch {
-            Translate move => (move.Plane, move.Axes),
-            Rotate turn => (turn.Plane, turn.Axes),
-            Scale scale => (scale.Plane, scale.Axes),
-            Along => (Plane.WorldXY, Axes.X),
-            Outward outward => (outward.Plane, Axes.Z),
-        };
-
-    internal Plane Frame => Basis.Frame;
-
-    internal bool MovesPlane => By is Bound<Plane> && this is Translate or Rotate or Scale;
-
-    internal bool TurnsAboutOrigin => By is Bound<Plane> && this is Rotate { Origin.IsSome: true };
 
     // --- [TRACKS]
 

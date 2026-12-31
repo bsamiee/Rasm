@@ -47,8 +47,6 @@ public sealed class ClippingPlanesTests(Fixtures fixtures) {
         Assert.Equal((true, false, true), (before, excluded, other));
     }
 
-    // --- [FILLS]
-
     [Fact]
     public async Task EachPieceInsideMirroredBlocksIsCutAtBothFacesOfASlabAndFilledInItsOwnStyle()
         => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>

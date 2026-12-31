@@ -8,8 +8,6 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record TextureProjection(TextureWrapType Wrap) {
-    public Vector3d Rotation { get; init; }
-
     public sealed record Mapped(int Channel, TextureWrapType Wrap) : TextureProjection(Wrap) {
         public Vector3d Repeat { get; init; } = new(1d, 1d, 1d);
         public Vector3d Offset { get; init; }
@@ -17,14 +15,18 @@ public closed record TextureProjection(TextureWrapType Wrap) {
 
     public sealed record Boxed(UnitsNet.Length Width, UnitsNet.Length Height) : TextureProjection(TextureWrapType.Repeating) {
         private readonly Option<UnitsNet.Length> _depth;
-        public UnitsNet.Length Depth { get => _depth.IfNone(Width); init => _depth = Some(value); }
+
         public Vector3d OffsetMeters { get; init; }
+
+        public UnitsNet.Length Depth { get => _depth.IfNone(Width); init => _depth = Some(value); }
         internal Vector3d Repeat => new(1d / Width.Meters.ToDouble(), 1d / Height.Meters.ToDouble(), 1d / Depth.Meters.ToDouble());
     }
 
     public sealed record Projected(TextureProjectionMode Mode, TextureWrapType Wrap, Vector3d Repeat, Vector3d Offset) : TextureProjection(Wrap) {
         public Option<TextureEnvironmentMappingMode> Environment { get; init; }
     }
+
+    public Vector3d Rotation { get; init; }
 
     private (TextureProjectionMode Mode, Vector3d Repeat, Vector3d Offset) Placement => this switch {
         Mapped map => (TextureProjectionMode.MappingChannel, map.Repeat, map.Offset),
@@ -38,6 +40,24 @@ public closed record TextureProjection(TextureWrapType Wrap) {
                 new Vector3d(offset.X * repeat.X, offset.Y * repeat.Y, offset.Z * repeat.Z)),
         (_, var repeat, var offset) => (repeat, offset),
     };
+
+    public Step<RenderContent> Applied
+        => Step.Write<RenderContent>(content => IO.lift(() => Conversions.Cast<RenderTexture>(content, content.Id).Map(texture => {
+            RenderContent.ChangeContexts context = Contents.Context(texture);
+            (TextureProjectionMode mode, Vector3d repeat, Vector3d offset) = Placement;
+            Set(texture.GetProjectionMode(), mode, texture.SetProjectionMode);
+            Set(texture.GetWrapType(), Wrap, texture.SetWrapType);
+            _ = Optional(this as Mapped).Iter(map => Set(texture.GetMappingChannel(), map.Channel, texture.SetMappingChannel));
+            _ = Optional(this as Projected).Bind(static view => view.Environment)
+                .Iter(value => Set(texture.GetInternalEnvironmentMappingMode(), value, texture.SetEnvironmentMappingMode));
+            Set(texture.GetRepeat(), repeat, texture.SetRepeat);
+            Set(texture.GetOffset(), offset, texture.SetOffset);
+            Set(texture.GetRotation(), Rotation, texture.SetRotation);
+            return unit;
+
+            void Set<T>(T current, T value, Action<T, RenderContent.ChangeContexts> write)
+                => _ = Conversions.Present(!Conversions.Same(current, value), value).Iter(next => write(next, context));
+        })));
 
     public Mapped OnChannel(int channel) {
         (Vector3d repeat, Vector3d offset) = Normalized;
@@ -77,24 +97,6 @@ public closed record TextureProjection(TextureWrapType Wrap) {
 
         static UnitsNet.Length Meters(double value) => UnitsNet.Length.FromMeters(Quantities.Exact(value));
     }
-
-    public Step<RenderContent> Applied
-        => Step.Write<RenderContent>(content => IO.lift(() => Conversions.Cast<RenderTexture>(content, content.Id).Map(texture => {
-            RenderContent.ChangeContexts context = Contents.Context(texture);
-            (TextureProjectionMode mode, Vector3d repeat, Vector3d offset) = Placement;
-            Set(texture.GetProjectionMode(), mode, texture.SetProjectionMode);
-            Set(texture.GetWrapType(), Wrap, texture.SetWrapType);
-            _ = Optional(this as Mapped).Iter(map => Set(texture.GetMappingChannel(), map.Channel, texture.SetMappingChannel));
-            _ = Optional(this as Projected).Bind(static view => view.Environment)
-                .Iter(value => Set(texture.GetInternalEnvironmentMappingMode(), value, texture.SetEnvironmentMappingMode));
-            Set(texture.GetRepeat(), repeat, texture.SetRepeat);
-            Set(texture.GetOffset(), offset, texture.SetOffset);
-            Set(texture.GetRotation(), Rotation, texture.SetRotation);
-            return unit;
-
-            void Set<T>(T current, T value, Action<T, RenderContent.ChangeContexts> write)
-                => _ = Conversions.Present(!Conversions.Same(current, value), value).Iter(next => write(next, context));
-        })));
 
     public Transform Local(RhinoDoc doc) {
         using SimulatedTexture placement = new(doc);

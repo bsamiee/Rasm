@@ -9,7 +9,6 @@ namespace Rasm.Editing.Values;
 
 public readonly record struct CellPlace(int Column, int Row) {
     public static CellPlace operator +(CellPlace at, CellPlace by) => new(at.Column + by.Column, at.Row + by.Row);
-
     public static CellPlace operator -(CellPlace at, CellPlace from) => new(at.Column - from.Column, at.Row - from.Row);
 
     public Seq<CellPlace> To(CellPlace end) {
@@ -27,7 +26,6 @@ public sealed record CellSpan(CellPlace First, int Columns, int Rows) {
     public int Rows { get; init => field = int.Max(1, value); } = int.Max(1, Rows);
 
     public CellPlace Last => First + new CellPlace(Columns - 1, Rows - 1);
-
     public Seq<CellPlace> Places => toSeq(Range(0, Columns * Rows)).Map(at => First + new CellPlace(at % Columns, at / Columns)).Strict();
 
     public static CellSpan Between(CellPlace start, CellPlace end)
@@ -79,13 +77,11 @@ public sealed partial class CellSymmetry {
     public static readonly CellSymmetry MirrorDown = new([[CellTransform.Same], [CellTransform.MirrorDown]]);
     public static readonly CellSymmetry MirrorBoth = new([[CellTransform.Same, CellTransform.MirrorAcross], [CellTransform.MirrorDown, CellTransform.HalfTurn]]);
     public static readonly CellSymmetry HalfTurn = new([[CellTransform.Same, CellTransform.HalfTurn]]);
-
     public static readonly CellSymmetry QuarterTurn = new([[CellTransform.Same, CellTransform.QuarterTurn], [CellTransform.ThreeQuarterTurn, CellTransform.HalfTurn]]);
 
     internal Seq<Seq<CellTransform>> Tiles { get; }
 
     public bool Mirrors => this == MirrorAcross || this == MirrorDown || this == MirrorBoth;
-
     internal bool Squares => Tiles.Exists(static row => row.Exists(static tile => tile.Turns));
 }
 
@@ -95,12 +91,17 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
     public ImmutableArray<T> Cells { get; } = Cells[..^(Cells.Length % int.Max(1, Columns))];
 
     public int Rows => Cells.Length / Columns;
-
     public CellSpan Whole => new(default, Columns, Rows);
 
     public Option<T> At(CellPlace at) => Holds(at) ? Cells[Index(at)] : Option<T>.None;
-
     public bool Holds(CellPlace at) => at.Column >= 0 && at.Column < Columns && at.Row >= 0 && at.Row < Rows;
+
+    private CellGrid<T> Changed(Seq<(CellPlace At, T Kind)> squares) {
+        Dictionary<int, T> kinds = squares.DistinctBy(static square => square.At).ToDictionary(square => Index(square.At), static square => square.Kind);
+        return kinds.Count is 0 ? this : new(Columns, [.. Cells.Select((kind, at) => kinds.GetValueOrDefault(at, kind))]);
+    }
+
+    private int Index(CellPlace at) => at.Row * Columns + at.Column;
 
     // --- [DRAWING]
 
@@ -123,6 +124,9 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
         bool Fresh(CellPlace next)
             => Holds(next) && next != at && !seen[Index(next)] && At(next) == At(at) && (seen[Index(next)] = true);
     }
+
+    private Seq<CellPlace> Through(CellLine line, CellPlace at)
+        => toSeq(Range(0, line.Along(Whole.Last) + 1)).Map(along => line.At(line.Of(at), along));
 
     // --- [ARRANGING]
 
@@ -170,40 +174,28 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
         Option<int> Kept(int held) => held < from ? Some(held) : held < from + opened ? None : Some(held - opened);
     }
 
-    public bool Equals([NotNullWhen(true)] CellGrid<T>? other)
-        => other is not null && Columns == other.Columns && Cells.AsSpan().SequenceEqual(other.Cells.AsSpan(), EqualityComparer<T>.Default);
-
-    public override int GetHashCode() => Cells.Aggregate(HashCode.Combine(Columns, Cells.Length), static (hash, cell) => HashCode.Combine(hash, cell));
-
-    private CellGrid<T> Changed(Seq<(CellPlace At, T Kind)> squares) {
-        Dictionary<int, T> kinds = squares.DistinctBy(static square => square.At).ToDictionary(square => Index(square.At), static square => square.Kind);
-        return kinds.Count is 0 ? this : new(Columns, [.. Cells.Select((kind, at) => kinds.GetValueOrDefault(at, kind))]);
-    }
-
-    private Seq<CellPlace> Through(CellLine line, CellPlace at)
-        => toSeq(Range(0, line.Along(Whole.Last) + 1)).Map(along => line.At(line.Of(at), along));
-
     private static ImmutableArray<int> Lines(Seq<int> lines, int count)
         => lines.IsEmpty ? [.. Enumerable.Range(0, count)] : [.. lines];
-
-    private int Index(CellPlace at) => at.Row * Columns + at.Column;
 
     private static CellGrid<T> Arranged(int columns, int rows, Func<CellPlace, T> cell)
         => new(columns, [.. Enumerable.Range(0, columns * rows).Select(at => cell(new(at % columns, at / columns)))]);
 
     private static int Wrapped(long at, int length) => (int)((at % length + length) % length);
+
+    // --- [EQUALITY]
+
+    public bool Equals([NotNullWhen(true)] CellGrid<T>? other)
+        => other is not null && Columns == other.Columns && Cells.AsSpan().SequenceEqual(other.Cells.AsSpan(), EqualityComparer<T>.Default);
+
+    public override int GetHashCode() => Cells.Aggregate(HashCode.Combine(Columns, Cells.Length), static (hash, cell) => HashCode.Combine(hash, cell));
 }
 
 [SmartEnum]
 public sealed partial class CellTool {
     public static readonly CellTool Pen = new(static (stroke, _) => stroke);
-
     public static readonly CellTool Line = new(static (stroke, _) => Between(stroke, static (start, end) => start.To(end)));
-
     public static readonly CellTool Box = new(static (stroke, _) => Between(stroke, static (start, end) => CellSpan.Between(start, end).Places));
-
     public static readonly CellTool Fill = new(static (stroke, region) => stroke.Last.Map(region).IfNone([]));
-
     public static readonly CellTool Part = new(static (_, _) => []);
 
     [UseDelegateFromConstructor]
@@ -215,15 +207,10 @@ public sealed partial class CellTool {
 
 public sealed record CellPen<T>(T Kind) where T : notnull {
     public CellTool Tool { get; init; } = CellTool.Pen;
-
     public Option<CellSpan> Part { get; init; }
-
     public CellSymmetry Symmetry { get; init; } = CellSymmetry.None;
-
     public bool SharesLine { get; init; }
-
     public int Step { get; init; }
-
     public bool Repeats { get; init; }
 
     public CellSpan Chosen(CellGrid<T> grid) => Part.Map(part => part.Within(grid.Whole)).IfNone(grid.Whole);

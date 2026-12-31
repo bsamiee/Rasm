@@ -27,6 +27,8 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         public void Report(double value) => report(value);
     }
 
+    // --- [SHADERS]
+
     [Fact]
     public void EveryKernelTheRendererNamesIsInItsCompiledLibrary() {
         Assembly shaders = KernelRecord.Shaders;
@@ -47,6 +49,8 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
                 ? MTLFunctionType.Fragment : MTLFunctionType.Vertex, function.FunctionType);
         });
     }
+
+    // --- [COLORS]
 
     public static TheoryData<ColorTransform, Vector4> StitchedColors { get; } = new() {
         { ColorTransform.Of([
@@ -109,6 +113,8 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         Assert.All(pixels.Zip(pixels.Skip(1)), static pair => Assert.True(
             pair.Second.X > pair.First.X, string.Create(CultureInfo.InvariantCulture, $"Exposure ramp fell from {pair.First.X} to {pair.Second.X}.")));
     }
+
+    // --- [SUBMISSIONS]
 
     [Fact(Timeout = 15000)]
     public async Task ProgressReportsIntermediateWorkAndReachesOneWithoutGoingBackwards() {

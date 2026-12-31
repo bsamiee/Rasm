@@ -9,6 +9,7 @@ namespace Rasm.Geometry.Benchmarks.Curves;
 [BenchmarkCategory("Curves")]
 public class ParametricCurveBenchmarks {
     private const int Samples = 256;
+
     private ParametricCurve? _curve;
     private ImmutableArray<double> _parameters = [];
 
@@ -41,6 +42,7 @@ public class ParametricCurveBenchmarks {
 [BenchmarkCategory("Curves")]
 public class CurveCrossingBenchmarks {
     private const double Tolerance = 1e-4d;
+
     private ParametricCurve? _sine;
     private ParametricCurve? _cosine;
 

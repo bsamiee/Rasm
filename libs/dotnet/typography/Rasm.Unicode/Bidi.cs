@@ -38,8 +38,6 @@ public sealed class Bidi {
 
     private Bidi(Bidi whole, int start, byte[] levels) => (_text, _ends, _bases, _start, _levels) = (whole._text, whole._ends, whole._bases, start, levels);
 
-    private static bool IsSeparator(char value) => UnicodeProperties.GetBidiClass(value) is UnicodeBidirectionalCategory.ParagraphSeparator;
-
     // --- [RESOLUTION]
 
     private byte Resolved(int first, int end, CultureInfo culture, TextDirection direction, Seq<(int Start, int End, TextDirection Direction)> isolates) {
@@ -89,12 +87,13 @@ public sealed class Bidi {
             }, destination);
     }
 
+    private static bool IsSeparator(char value) => UnicodeProperties.GetBidiClass(value) is UnicodeBidirectionalCategory.ParagraphSeparator;
+
     // --- [LEVELS]
 
     public static TextDirection Direction(byte level) => (level & 1) is 1 ? TextDirection.RightToLeft : TextDirection.LeftToRight;
 
     public TextDirection ParagraphDirection(int offset) => Direction(ParagraphLevel(offset));
-
     public byte LevelAt(int offset) => _levels[offset - _start];
 
     public Bidi Line(int start, int end) {

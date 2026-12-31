@@ -11,13 +11,15 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Panorama : WarpEffect, IEffect<Panorama> {
+    public static Panorama Default { get; } = new() { Heading = Angle.FromDegrees(5) };
+
     public PanoramaProjection Output { get; init; } = new PanoramaProjection.Rectilinear();
+
     [Usual(-double.Pi, double.Pi)] public Angle Heading { get; init; } = Angle.Zero;
+
     public Angle Elevation { get; init; } = Angle.Zero;
     public Angle Roll { get; init; } = Angle.Zero;
     public Sampler Sampler { get; init; } = Sampler.Default;
-
-    public static Panorama Default { get; } = new() { Heading = Angle.FromDegrees(5) };
 
     private protected override Fin<Warp> Moving(EffectContext context)
         => (from camera in context.WholeView.ToOption()
@@ -34,7 +36,6 @@ public sealed record Panorama : WarpEffect, IEffect<Panorama> {
 
 public closed record PanoramaProjection {
     public sealed record Rectilinear : PanoramaProjection;
-
     public sealed record Equirectangular : PanoramaProjection;
 
     public sealed record Cylindrical(float Height = 0f) : PanoramaProjection {
@@ -46,9 +47,9 @@ public closed record PanoramaProjection {
     }
 
     public sealed record Equisolid(float FullTurn = 2f * 10.5f / 12f) : PanoramaProjection {
-        public Angle Sweep { get; init; } = Angle.FromDegrees(180);
-
         public static Equisolid MirrorBall { get; } = new(FullTurn: 1f) { Sweep = Angle.FromDegrees(360) };
+
+        public Angle Sweep { get; init; } = Angle.FromDegrees(180);
     }
 
     public sealed record Stereographic : PanoramaProjection {

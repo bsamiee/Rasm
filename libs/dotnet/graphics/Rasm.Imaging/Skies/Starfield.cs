@@ -39,6 +39,7 @@ public sealed record StarInstrument(
     public int Vanes { get; init; }
 
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length VaneWidth { get; init; } = UnitsNet.Length.FromMillimeters(1d);
+
     public Angle VaneAngle { get; init; }
 
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public Vector3 Bands { get; init; } = new(610f, 550f, 465f);
@@ -53,7 +54,6 @@ public sealed record StarInstrument(
     public int Samples { get; init; } = 16;
 
     public double Airy => 1.21967d * 550e-9d / Aperture.Meters.ToDouble() * Resolution / (2d * Field.Radians.ToDouble());
-
     internal Fin<Unit> Valid => Fault.Unless(Edges is 0 or >= 3 && Resolution >= 16 && Vanes * VaneWidth.Meters < Aperture.Meters, ImagingReason.Range, (Edges, Resolution, Vanes, VaneWidth, Aperture));
 }
 
@@ -130,15 +130,6 @@ public sealed record Starfield : IEffect<Starfield> {
         SkyExposure = -9f,
     };
 
-    public static Scatter Magnitudes(int count, float faintest, float brightest, float slope = 0.5f, float reference = 3f) {
-        const float Decades = 0.4f;
-        return new(ShortSideLength.Create(1f), ShortSideLength.Create(0.0007f)) {
-            ExpectedCount = count,
-            Levels = 7,
-            Lights = new Distribution.Power(slope / Decades) { Least = float.Exp10(Decades * (reference - faintest)), Most = float.Exp10(Decades * (reference - brightest)) },
-        };
-    }
-
     public Scatter Stars { get; init; } = new(ShortSideLength.Create(1f / 130f), ShortSideLength.Create(0.0009f)) {
         Brightness = -5.8f,
         Levels = 8,
@@ -147,7 +138,6 @@ public sealed record Starfield : IEffect<Starfield> {
     };
 
     public Option<Clustering> Clusters { get; init; }
-
     public Option<StarInstrument> Instrument { get; init; }
 
     [Range(0d, double.Pi, MinimumIsExclusive = true)] public Angle View { get; init; } = Angle.FromDegrees(40d);
@@ -167,6 +157,7 @@ public sealed record Starfield : IEffect<Starfield> {
     public float Warm { get; init; } = 0.25f;
 
     public Option<ColorRamp> StarColors { get; init; }
+    public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
 
     [Range(0d, 1d)]
     public float Halo { get; init; } = 0.02f;
@@ -209,6 +200,8 @@ public sealed record Starfield : IEffect<Starfield> {
 
     [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
 
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
     public NoiseSource Nebula { get; init; } = NoiseSource.Default with {
         Octaves = new Octaves { Detail = 6f, Roughness = 0.56f },
         Distortion = 0.168f,
@@ -223,21 +216,21 @@ public sealed record Starfield : IEffect<Starfield> {
     public float NebulaDensity { get; init; } = 0.5f;
 
     public Option<float> NebulaExposure { get; init; }
-
     public float Dust { get; init; }
-
     public Option<NoiseSource> DustNoise { get; init; }
     public Option<Coverage> NebulaCoverage { get; init; }
     public Option<Coverage> DustCoverage { get; init; }
+
     [Range(0d, 1d)]
     public Vector2 DustBand { get; init; } = new(0.17f, 0.98f);
-    [Range(0d, double.PositiveInfinity)] public Vector3 Extinction { get; init; } = new(0.8f, 1f, 1.3f);
-    [Range(0d, double.PositiveInfinity)][Usual(0d, 6d)] public float NebulaPower { get; init; } = 2f;
-    [Range(0f, 1f)] public float NebulaAlignment { get; init; } = 1f;
-    [Range(0f, 1f)] public float DustAlignment { get; init; } = 1f;
 
-    public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
-    public EffectClock Clock { get; init; } = EffectClock.Default;
+    [Range(0d, double.PositiveInfinity)] public Vector3 Extinction { get; init; } = new(0.8f, 1f, 1.3f);
+
+    [Range(0d, double.PositiveInfinity)][Usual(0d, 6d)] public float NebulaPower { get; init; } = 2f;
+
+    [Range(0f, 1f)] public float NebulaAlignment { get; init; } = 1f;
+
+    [Range(0f, 1f)] public float DustAlignment { get; init; } = 1f;
 
     public Vector2 Velocity {
         get {
@@ -247,7 +240,6 @@ public sealed record Starfield : IEffect<Starfield> {
     }
 
     public bool UsesNebulaNoise => Glowing || (Dust > 0f && DustNoise.IsNone);
-
     private bool Glowing => NebulaExposure.IsSome && NebulaDensity > 0f;
     private bool Dark => Stars.IsEmpty && !Glowing && SkyExposure is 0f;
     private Option<Coverage> EmissionMask => Glowing ? NebulaCoverage : default;
@@ -280,6 +272,15 @@ public sealed record Starfield : IEffect<Starfield> {
               select Some<EffectResult>(new EffectResult.Layer(context.Generated(field).Converted(ColorEncoding.Linear(context.Working), context.Encoding)) {
                   AddsLight = true, Backdrop = SkyExposure is 0f ? None : Some(input.Exposed(SkyExposure)),
               });
+
+    public static Scatter Magnitudes(int count, float faintest, float brightest, float slope = 0.5f, float reference = 3f) {
+        const float Decades = 0.4f;
+        return new(ShortSideLength.Create(1f), ShortSideLength.Create(0.0007f)) {
+            ExpectedCount = count,
+            Levels = 7,
+            Lights = new Distribution.Power(slope / Decades) { Least = float.Exp10(Decades * (reference - faintest)), Most = float.Exp10(Decades * (reference - brightest)) },
+        };
+    }
 }
 
 public sealed record StarfieldLayer(

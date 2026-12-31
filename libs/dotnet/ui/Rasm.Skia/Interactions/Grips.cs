@@ -13,7 +13,6 @@ public readonly record struct Grip(Key Key, Vector2 At);
 
 public readonly union Adjustment(Adjustment.Step, Adjustment.End, double) {
     public sealed record Step(int Count, StepSize StepSize);
-
     public sealed record End(int Sign);
 }
 
@@ -23,13 +22,9 @@ public sealed record GripEdit<T>(T Value, HashMap<Key, Option<Key>> Renames = de
 
 public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyModifiers, GripEdit<T>> Moved) where T : notnull {
     public Option<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>> Placed { get; init; }
-
     public Option<Func<T, Seq<Key>, Option<GripEdit<T>>>> Removed { get; init; }
-
     public bool DraggedOut { get; init; }
-
     public Option<Func<T, Key, float, Option<T>>> Spread { get; init; }
-
     public Option<Func<T, Key, Adjustment, Option<T>>> Adjusted { get; init; }
 
     public Grips<T> Grasped()
@@ -94,18 +89,6 @@ public static class Grips {
     public static Grips<Response<T>> Knots<T>(PhysicalAxis axis, Scale along) where T : notnull
         => Knotted<T>(axis, along, knot => axis.With(UnitPoint.Center.Vector, along.Share(knot.At)), static (knot, _) => knot);
 
-    private static Grips<Response<T>> Knotted<T>(PhysicalAxis axis, Scale along, Func<Knot<T>, Vector2> at, Func<Knot<T>, Vector2, Knot<T>> valued) where T : notnull {
-        return Listed(
-            static (Response<T> response) => response.Knots,
-            at,
-            (knot, to) => Some(valued(knot, to) with { At = Placed(to) }),
-            static (response, knots) => knots.Count < int.Min(2, response.Knots.Count) ? None : Some(response with { Knots = knots }),
-            (response, to) => response.At(Placed(to)).Map(value => new Knot<T>(Placed(to), value)),
-            Some<Comparison<Knot<T>>>(static (left, right) => left.At.CompareTo(right.At)));
-
-        double Placed(Vector2 to) => along.Positioned(axis.Of(to), StepSize.Fine);
-    }
-
     public static Grips<Shares> Shares(PhysicalAxis along, double least = 0d) {
         return Of<Shares>(
             shares => Numbered(shares.Edges.Tail.Init.Map(edge => along.With(UnitPoint.Center.Vector, (float)edge))),
@@ -120,6 +103,18 @@ public static class Grips {
 
         Option<Shares> Traded(Shares shares, Key key, Func<double, double> amount)
             => Index(key).Filter(held => held + 1 < shares.Rows.Count).Bind(index => shares.Traded(index, amount(shares.Edges[index + 1]), least).ToOption());
+    }
+
+    private static Grips<Response<T>> Knotted<T>(PhysicalAxis axis, Scale along, Func<Knot<T>, Vector2> at, Func<Knot<T>, Vector2, Knot<T>> valued) where T : notnull {
+        return Listed(
+            static (Response<T> response) => response.Knots,
+            at,
+            (knot, to) => Some(valued(knot, to) with { At = Placed(to) }),
+            static (response, knots) => knots.Count < int.Min(2, response.Knots.Count) ? None : Some(response with { Knots = knots }),
+            (response, to) => response.At(Placed(to)).Map(value => new Knot<T>(Placed(to), value)),
+            Some<Comparison<Knot<T>>>(static (left, right) => left.At.CompareTo(right.At)));
+
+        double Placed(Vector2 to) => along.Positioned(axis.Of(to), StepSize.Fine);
     }
 
     // --- [FORMS]
@@ -185,8 +180,6 @@ public static class Grips {
     }
 
     internal static Seq<Grip> Numbered(Seq<Vector2> values) => values.Map(static (at, index) => new Grip(Keyed(index), at));
-
     internal static Key Keyed(int index) => new Key.Ordinal((uint)index);
-
     internal static Option<int> Index(Key key) => key is Key.Ordinal { Index: <= int.MaxValue and var index } ? Some((int)index) : None;
 }

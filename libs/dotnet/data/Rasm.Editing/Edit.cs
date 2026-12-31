@@ -16,8 +16,6 @@ public sealed partial class EditPhase {
 }
 
 public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : notnull {
-    public Edit(EditPhase phase, T value) : this(phase, _ => value) => (Value, Replaces) = (value, true);
-
     public Func<T, Fin<T>> Change {
         get;
         init => (field, Replaces) = (value, false);
@@ -29,9 +27,9 @@ public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : 
     internal Option<HashSet<Key>> Selection { get; init; }
     public HashSet<Key> Fields { get; init; }
 
-    public Fin<T> From(Option<T> current) => Input(current).Bind(Change);
+    public Edit(EditPhase phase, T value) : this(phase, _ => value) => (Value, Replaces) = (value, true);
 
-    private Fin<T> Input(Option<T> current) => (current || Value).ToFin(Fault.Of(EditingReason.Missing, typeof(T)));
+    public Fin<T> From(Option<T> current) => Input(current).Bind(Change);
 
     public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull
         => Lifted<TOuter>((outer, change) => Input(read(outer)).Bind(change).Bind(next => write(outer, next)));
@@ -42,6 +40,8 @@ public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : 
             Fields = Fields,
             Border = Border.Map<Func<TOuter, Fin<TOuter>>>(border => outer => rewrite(outer, border)),
         };
+
+    private Fin<T> Input(Option<T> current) => (current || Value).ToFin(Fault.Of(EditingReason.Missing, typeof(T)));
 }
 
 public abstract class StagedEdit {
@@ -64,17 +64,20 @@ public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<U
 
     internal Option<Func<Property<T>, Edit<T>, StagedEdit>> Staging { get; init; }
     internal Option<Seq<T>> Undrafted { get; init; }
-    public Seq<T> Committed => Undrafted.IfNone(Targets);
+
     public Option<HashSet<Key>> Selection {
         get;
         init => (field, Staging) = (value, field == value ? Staging : None);
     }
+
     public Option<T> Default { get; init; }
     public HashMap<Key, Error> Refused { get; init; }
     public Option<Key> Hovered { get; init; }
     public Option<Key> Held { get; init; }
     public HashSet<Key> Locked { get; init; }
     public QuantityFormat Format { get; init; } = new(CultureInfo.InvariantCulture);
+
+    public Seq<T> Committed => Undrafted.IfNone(Targets);
 
     public Option<StagedEdit> Stage(Property<T> property, Edit<T> edit) => Staging.Map(stage => stage(property, edit));
 

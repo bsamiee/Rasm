@@ -35,21 +35,15 @@ public sealed record CodeView(string Source) : View.Component {
     public Seq<System.Range> Folds { get; init; }
     public Option<Bound<HashSet<Key>>> Closed { get; init; }
 
-    // --- [FINDING]
-
     public Search Find { get; init; } = Search.Everything;
     public Option<Bound<string>> Query { get; init; }
     public bool Searchable { get; init; } = true;
-
-    // --- [CHOOSING]
 
     public Option<Bound<TextSelection>> Selection { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
     public Option<Func<Key, IO<Unit>>> Activated { get; init; }
     public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
     public Option<Key> Anchor { get; init; }
-
-    // --- [DRAWING]
 
     public bool Wrap { get; init; }
     public bool Numbered { get; init; } = true;
@@ -61,7 +55,6 @@ public sealed record CodeView(string Source) : View.Component {
     public static Key LineKey(int line) => new Key.Ordinal((uint)int.Max(0, line));
 
     public Key KeyAt(int offset) => LineKey(SourceText.Of(Source).PartAt(offset));
-
     public Seq<System.Range> Matches(Search find, CultureInfo culture) => SourceText.Of(Source).Matches(find, culture);
 
     public override View Build(BuildContext context) {
@@ -84,6 +77,7 @@ public sealed record CodeView(string Source) : View.Component {
 
 internal sealed class CodeLines(CodeView view, BuildContext context, Reader reader, Option<Bound<TextSelection>> selection) {
     private static readonly StyleRole s_rightToLeft = new();
+
     private static readonly Func<(TextDirection Direction, int Tab), StyleSheet> s_sheets = memoUnsafe<(TextDirection Direction, int Tab), StyleSheet>(static given => new([
         (StyleRole.Line, ViewStyle.Empty with { TextStyle = new TextStyle { Direction = given.Direction, Tab = given.Tab } }),
         (s_rightToLeft, ViewStyle.Empty with { TextStyle = new TextStyle { Direction = TextDirection.RightToLeft } }),
@@ -93,6 +87,7 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
     private readonly bool _glyphs = view.Marks.Exists(static mark => mark.Glyph.IsSome);
 
     internal SourceText Source { get; } = context.Remembered(view.Source, SourceText.Of);
+
     internal Option<Bound<TextSelection>> TextSelection => selection;
     internal Option<int> Anchor => view.Anchor.Bind(LineOf);
     internal Option<int> Caret => selection.Bind(static bound => bound.Value).Filter(static held => held.Range.End > 0).Map(held => Source.PartAt(held.Focus));
@@ -137,6 +132,13 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
         };
     }
 
+    internal View Choosable(View row, int at)
+        => view.Chosen.IsNone && view.Activated.IsNone && view.Hovered.IsNone ? row
+            : Choosing(Source.Lines).Drawn(mark => new View.Layers(mark(row, CodeView.LineKey(at))) { Behavior = Behavior.None with { Lift = Lift } }.Stretched(PhysicalAxis.Horizontal));
+
+    internal Seq<View> Chevron(Folding folding, int row, int line)
+        => Reader.Chevron(folding, row, count => reader.Say("Lines", ("first", line + 1), ("last", line + count)));
+
     private Seq<Span> Isolated(Seq<Span> spans)
         => view.Direction is not TextDirection.LeftToRight ? spans : spans.Bind(static span => {
             if (UnicodeBidi.GetParagraphLevel(span.Text) is 0) return Seq(span);
@@ -145,13 +147,6 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
             Span isolated = span with { Text = span.Text[first..], Role = span.Role.Map(s_rightToLeft.Over).IfNone(s_rightToLeft) };
             return first is 0 ? Seq(isolated) : Seq(span with { Text = span.Text[..first] }, isolated);
         });
-
-    internal View Choosable(View row, int at)
-        => view.Chosen.IsNone && view.Activated.IsNone && view.Hovered.IsNone ? row
-            : Choosing(Source.Lines).Drawn(mark => new View.Layers(mark(row, CodeView.LineKey(at))) { Behavior = Behavior.None with { Lift = Lift } }.Stretched(PhysicalAxis.Horizontal));
-
-    internal Seq<View> Chevron(Folding folding, int row, int line)
-        => Reader.Chevron(folding, row, count => reader.Say("Lines", ("first", line + 1), ("last", line + count)));
 
     // --- [SCROLLING]
 

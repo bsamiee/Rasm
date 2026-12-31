@@ -16,7 +16,7 @@ public sealed class MaterialListingTests {
 
     [Fact]
     public void AListingReadsWithWhatALaterVersionAddsPassedOver() {
-        MaterialListing listing = MaterialListing.Read(/*lang=json,strict*/ """
+        MaterialListing listing = MaterialListing.Read("""
             { "records": [{ "name": "wall", "title": "Wall", "size": 12, "parameters": [
                 { "path": "color", "title": "Color", "kind": "color", "offset": 0, "scalar": "float32", "lanes": 3, "unit": 0, "code": "1", "later": 1 }] }], "later": {} }
             """u8);

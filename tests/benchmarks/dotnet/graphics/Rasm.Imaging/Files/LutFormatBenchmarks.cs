@@ -15,6 +15,8 @@ namespace Rasm.Imaging.Benchmarks.Files;
 
 [BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
 public class LutFormatBenchmarks {
+    public static IEnumerable<LutFormat> Formats => [LutFormat.Cube, LutFormat.Autodesk, LutFormat.Clf, LutFormat.DirectDrawSurface];
+
     private RecyclableMemoryStream? _stream;
     private ColorTransform? _transform;
     private ReadOnlyMemory<byte> _source;
@@ -26,8 +28,6 @@ public class LutFormatBenchmarks {
 
     [ParamsSource(nameof(Formats))]
     public LutFormat Format { get; init; } = LutFormat.Cube;
-
-    public static IEnumerable<LutFormat> Formats => [LutFormat.Cube, LutFormat.Autodesk, LutFormat.Clf, LutFormat.DirectDrawSurface];
 
     [GlobalSetup]
     public void Prepare() {

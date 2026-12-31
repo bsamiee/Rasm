@@ -22,7 +22,6 @@ public enum DragFrameRegime {
 }
 
 internal sealed record BaySlot(double Offset);
-
 internal sealed record BaySpan(Seq<BaySlot> Slots);
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -107,15 +106,6 @@ public class DisplayListBenchmarks {
         return RhinoBenchHost.Run(peer.Refreshed, cancellation);
     }
 
-    [GlobalCleanup]
-    public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(environment => {
-            ValidateCurrent(environment.Token);
-            _ = Drag(environment.Token);
-            ValidateCurrent(environment.Token);
-            return unit;
-        }));
-
     private Widget Build(WidgetState<BaySpan> state) {
         Seq<Bound<double>> bounds = state
             .Each(static span => span.Slots, static (_, slots) => new BaySpan(slots))
@@ -150,4 +140,13 @@ public class DisplayListBenchmarks {
         DigestValidator.Require(nameof(Drag), shown.IsPresented);
         return RhinoBenchHost.Run(shown.Bounds, cancellation);
     }
+
+    [GlobalCleanup]
+    public void Verify()
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(environment => {
+            ValidateCurrent(environment.Token);
+            _ = Drag(environment.Token);
+            ValidateCurrent(environment.Token);
+            return unit;
+        }));
 }

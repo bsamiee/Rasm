@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;

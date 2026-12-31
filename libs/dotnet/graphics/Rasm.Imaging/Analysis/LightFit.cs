@@ -9,8 +9,6 @@ namespace Rasm.Imaging.Analysis;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [SETUPS]
-
 public sealed record ReferencePicture(LightingSetup Lighting) : PictureGenerator;
 
 public sealed partial record LightRigDistribution {
@@ -47,13 +45,9 @@ public sealed partial record LightRigDistribution {
     }
 }
 
-// --- [FITTING]
-
 internal sealed class LightFit {
     private readonly record struct Glow(int Scale, int Row, int Column);
-
     private sealed record Scale(double Sharpness, Matrix<double> Down, Matrix<double> Across, Matrix<double> Power);
-
     private sealed record Fitted(Arr<Glow> Glows, Seq<double[]> Shares, Seq<Matrix<double>> Left, double Error);
 
     private readonly record struct Glare(Vector2 At, Vector3 Light) {
@@ -123,8 +117,6 @@ internal sealed class LightFit {
         Vector3 Fit(int at) => new((float)found.Shares[0][at], (float)found.Shares[1][at], (float)found.Shares[2][at]);
     }
 
-    private Vector2 Place(int row, int column) => new((float)_across[column], (float)_down[row]);
-
     private (Vector2 Center, float Sharpness, Vector3 Light) Sun(Seq<Glare> near, float level) {
         Vector2 center = near.Fold(Vector2.Zero, static (sum, cell) => sum + cell.Level * cell.At) / level;
         float spread = near.Sum(cell => cell.Level * Vector2.DistanceSquared(cell.At, center)) / level;
@@ -133,6 +125,10 @@ internal sealed class LightFit {
             (row, column) => double.Exp(-sharpness * Vector2.DistanceSquared(Place(row, column), center))));
         return (center, sharpness, near.Fold(Vector3.Zero, static (sum, cell) => sum + cell.Light) / (float)glow);
     }
+
+    private Vector2 Place(int row, int column) => new((float)_across[column], (float)_down[row]);
+    private static Matrix<double> Seen(Matrix<double> down, Matrix<double> plane, Matrix<double> across) => down.TransposeThisAndMultiply(plane).Multiply(across);
+    private static double Dot(Matrix<double> first, Matrix<double> second) => first.PointwiseMultiply(second).RowSums().Sum();
 
     // --- [LAMPS]
 
@@ -182,8 +178,4 @@ internal sealed class LightFit {
             _ => DenseVector.OfIndexedEnumerable(seen.Length, kept.AsEnumerable().Zip(solved)).Values,
         };
     }
-
-    private static Matrix<double> Seen(Matrix<double> down, Matrix<double> plane, Matrix<double> across) => down.TransposeThisAndMultiply(plane).Multiply(across);
-
-    private static double Dot(Matrix<double> first, Matrix<double> second) => first.PointwiseMultiply(second).RowSums().Sum();
 }

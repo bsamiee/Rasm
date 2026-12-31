@@ -25,10 +25,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     private readonly Lazy<(DataExtent Extent, int FiniteCount)> _extent;
     private readonly Lazy<int> _hash;
 
-    public ImmutableArray<float> Items => _items.Value;
-
-    public Option<Func<float, float>> Function => _source.Map(static source => source.Read);
-
     public Samples(ReadOnlyMemory<float> values) : this(values.ToArray()) { }
 
     private Samples(float[] owned) : this(new(Canonicalized(owned)), None) { }
@@ -56,15 +52,17 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         });
     }
 
-    public static Samples Of<T>(IEnumerable<T> values) where T : INumberBase<T> => new([.. values.Select(static value => float.CreateSaturating(value))]);
-
-    public static implicit operator Samples(float level) => new([level]);
-
+    public ImmutableArray<float> Items => _items.Value;
+    public Option<Func<float, float>> Function => _source.Map(static source => source.Read);
     public DataExtent Extent => _extent.Value.Extent;
-
     public int FiniteCount => _extent.Value.FiniteCount;
 
     internal AxisRange Indexed => new(0f, int.Max(1, Items.Length - 1));
+
+    private int BlockSize => int.Max(1, (int)double.Sqrt(Items.Length));
+
+    public static Samples Of<T>(IEnumerable<T> values) where T : INumberBase<T> => new([.. values.Select(static value => float.CreateSaturating(value))]);
+    public static implicit operator Samples(float level) => new([level]);
 
     public bool Equals([NotNullWhen(true)] Samples? other)
         => other is not null && _source == other._source && (_source.IsSome || Items == other.Items
@@ -73,11 +71,8 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
                 && MemoryMarshal.AsBytes(Items.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(other.Items.AsSpan()))));
 
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is Samples other && Equals(other);
-
     public override int GetHashCode() => _hash.Value;
-
     public static bool operator ==(Samples? left, Samples? right) => Equals(left, right);
-
     public static bool operator !=(Samples? left, Samples? right) => !Equals(left, right);
 
     internal static float Canonical(float value) => value switch { float.NaN => float.NaN, 0f => 0f, _ => value };
@@ -118,6 +113,8 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     // --- [POSITIONS]
 
+    public double Spacing(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
+
     internal Samples On(Option<Axis> axis)
         => axis.Filter(held => Extent.Range.Exists(range => !float.IsFinite(held.Fraction(range.From)) || !float.IsFinite(held.Fraction(range.To)))).Map(held => {
             float[] placed = [.. Items];
@@ -127,9 +124,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         }).IfNone(this);
 
     internal Option<float> At(int index) => index switch { >= 0 when index < Items.Length => Items[index], >= 0 when Items.Length is 1 => Items[0], _ => None };
-
-    public double Spacing(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
-
     internal float Across(AxisRange domain, int index) => Canonical((float)(domain.From + index * Spacing(domain)));
 
     internal DataExtent Spanned(AxisRange domain, double slots)
@@ -137,6 +131,11 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             0 => DataExtent.Empty,
             var count => DataExtent.Of((float)(domain.From - slots * Spacing(domain)), (float)(domain.From + (count - 1 + slots) * Spacing(domain))),
         };
+
+    internal Seq<DataPoint> Data(AxisRange domain) => toSeq(Range(0, Items.Length)).Choose(index => DatumAt(domain, index));
+
+    internal int IndexAt(AxisRange domain, float across)
+        => int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Items.Length - 1));
 
     private double Position(AxisRange domain, float across) => ((double)across - domain.From) / Spacing(domain);
 
@@ -149,11 +148,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     private Option<DataPoint> DatumAt(AxisRange domain, int index)
         => At(index).Filter(float.IsFinite).Map(_ => new DataPoint(index, PointAt(domain, index)));
-
-    internal Seq<DataPoint> Data(AxisRange domain) => toSeq(Range(0, Items.Length)).Choose(index => DatumAt(domain, index));
-
-    internal int IndexAt(AxisRange domain, float across)
-        => int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Items.Length - 1));
 
     // --- [QUERIES]
 
@@ -259,8 +253,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         return index >= 0 ? Some((index, Items[index])) : None;
     }
 
-    private int BlockSize => int.Max(1, (int)double.Sqrt(Items.Length));
-
     private (int Low, int High) Spread(int start, int end) {
         int width = BlockSize;
         (int first, int last) = (start > 0 ? (start - 1) / width + 1 : 0, end / width);
@@ -291,16 +283,14 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 }
 
 public sealed record DataExtent {
-    private readonly float _least;
-
     public static DataExtent Empty { get; } = new(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
+
+    private readonly float _least;
 
     public float Low { get; }
     public float High { get; }
 
     private DataExtent(float low, float high, float least) => (Low, High, _least) = (Samples.Canonical(low), Samples.Canonical(high), Samples.Canonical(least));
-
-    public static DataExtent Of(params ReadOnlySpan<float> values) => Measured(values).Extent;
 
     public Option<AxisRange> Range
         => (High - Low) switch {
@@ -310,16 +300,7 @@ public sealed record DataExtent {
 
     public Option<AxisRange> Positive => AxisRange.Around(_least, High);
 
-    internal static (DataExtent Extent, int FiniteCount) Measured(ReadOnlySpan<float> values) {
-        (float low, float high, float least, int count) = (float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity, 0);
-        foreach (float value in values) {
-            if (!float.IsFinite(value)) continue;
-            (low, high, least, count) = (float.Min(low, value), float.Max(high, value), value > 0f ? float.Min(least, value) : least, count + 1);
-        }
-
-        return (new(low, high, least), count);
-    }
-
+    public static DataExtent Of(params ReadOnlySpan<float> values) => Measured(values).Extent;
     public DataExtent Joined(DataExtent other) => new(float.Min(Low, other.Low), float.Max(High, other.High), float.Min(_least, other._least));
 
     public Seq<float> Breaks(float share)
@@ -331,4 +312,14 @@ public sealed record DataExtent {
             where count is > 0d and < int.MaxValue
             select toSeq(Enumerable.Range(0, (int)count + 1)
                 .Select(index => Samples.Canonical(float.CreateSaturating(double.Clamp((first + index) * nice.Step, -float.MaxValue, float.MaxValue)))).Distinct()).Strict()).IfNone([]);
+
+    internal static (DataExtent Extent, int FiniteCount) Measured(ReadOnlySpan<float> values) {
+        (float low, float high, float least, int count) = (float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity, 0);
+        foreach (float value in values) {
+            if (!float.IsFinite(value)) continue;
+            (low, high, least, count) = (float.Min(low, value), float.Max(high, value), value > 0f ? float.Min(least, value) : least, count + 1);
+        }
+
+        return (new(low, high, least), count);
+    }
 }

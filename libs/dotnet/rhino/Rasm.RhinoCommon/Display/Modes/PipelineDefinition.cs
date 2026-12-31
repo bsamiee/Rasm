@@ -26,7 +26,6 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
     public bool Wireframe { get; init; } = true;
     public bool Shaded { get; init; } = true;
     public Seq<(PipelineStages At, Func<DisplayPipeline, Fin<Unit>> Draw, bool Replaces)> Stages { get; init; }
-
     public Option<(Func<DisplayPipeline, BoundingBox, Fin<BoundingBox>> Measure, bool Replaces)> Bounds { get; init; }
 
     public unsafe IO<Unit> Register() {

@@ -20,6 +20,22 @@ namespace Rasm.RhinoCommon.Widgets.Interactions;
 internal sealed record DragReading(Bound Binding, Seq<double> Initial, Seq<double> Requested, Seq<double> Resolved);
 
 public sealed record Drag(params Seq<PartMotion> Motions) {
+    private sealed record PointerReading(PointPick Pointer, Seq<DragReading> Values, Option<Transform> Preview);
+
+    private sealed record TypedNumber(Bound Value, double Number, Rhino.LengthUnit Unit) : IShapeReader<Fin<double>> {
+        public Fin<double> Read<T>() where T : notnull
+            => Value is Bound<T> typed && typed.InBaseCoordinates() is { Domain: Domain<T>.Measured { Scale.Notation: var notation } } basis
+                ? Domain.Numbered(basis.Value, notation.Based(Number, Unit)).IfNone(() => Fault.Of(RhinoReason.Unsupported, Value.Key))
+                    .Bind(typed.FromBaseCoordinates).Bind(value => Domain.Number(value).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))
+                : Fault.Of(RhinoReason.Unsupported, Value.Key);
+    }
+
+    private readonly record struct Draft(ScalarScope Scope, Point3d Start, Point3d End, Seq<DragReading> Readings, Transform Placement, Option<Point3d> Base);
+
+    private sealed record PhaseEdit(Bound Bound, EditPhase Phase) : IShapeReader<IO<Unit>> {
+        public IO<Unit> Read<T>() where T : notnull => ((Bound<T>)Bound).Edited(new Edit<T>(Phase, static value => value));
+    }
+
     private static readonly Guide s_guide = new();
 
     public Guide Guide { get; init; } = s_guide;
@@ -31,13 +47,11 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
     public Seq<Point3d> ConstructionPoints { get; init; }
     public Seq<Guid> Previews { get; init; }
     public Option<Bound> Pressure { get; init; }
-
-    internal Option<(Seq<Factor> Steps, StyleLength Pitch)> Scrub { get; init; }
-    internal Option<Primitive.Ruler> Ruler { get; init; }
-
     public bool GridSnap { get; init; }
     public bool AcrossViewports { get; init; }
     public Option<(Seq<Graduation> Steps, bool Enabled)> Ruling { get; init; }
+    internal Option<(Seq<Factor> Steps, StyleLength Pitch)> Scrub { get; init; }
+    internal Option<Primitive.Ruler> Ruler { get; init; }
 
     public Drag Lanes(Seq<Factor> steps, StyleLength pitch) => this with { Scrub = Some((steps.Strict(), pitch)) };
 
@@ -94,8 +108,6 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
         };
 
     // --- [REQUESTS]
-
-    private sealed record PointerReading(PointPick Pointer, Seq<DragReading> Values, Option<Transform> Preview);
 
     internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(PartHold held, Rhino.RhinoDoc doc, bool onMouseUp)
         => (from supported in IO.lift(() => Fault.Unless(Pressure.IsNone, RhinoReason.Unsupported, Pressure))
@@ -326,14 +338,6 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
             .Bind(state => state.Drag.Solved(state.Scope, state.inverse * held.Anchor, state.inverse * to, snapped: false, None, [],
                 Base.Map(place => place.Value(state.Scope))));
 
-    private sealed record TypedNumber(Bound Value, double Number, Rhino.LengthUnit Unit) : IShapeReader<Fin<double>> {
-        public Fin<double> Read<T>() where T : notnull
-            => Value is Bound<T> typed && typed.InBaseCoordinates() is { Domain: Domain<T>.Measured { Scale.Notation: var notation } } basis
-                ? Domain.Numbered(basis.Value, notation.Based(Number, Unit)).IfNone(() => Fault.Of(RhinoReason.Unsupported, Value.Key))
-                    .Bind(typed.FromBaseCoordinates).Bind(value => Domain.Number(value).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))
-                : Fault.Of(RhinoReason.Unsupported, Value.Key);
-    }
-
     private Fin<Seq<DragReading>> Typed(ScalarScope scope, Bound binding, double requested)
         => (from writable in Fault.Unless(binding.Settable, RhinoReason.Declined, binding.Key)
             from scalar in Fault.Unless(binding is not Bound<Plane>, RhinoReason.Unsupported, binding.Key)
@@ -375,12 +379,6 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
     private static Fin<Seq<T>> Encoded<T>(Seq<DragReading> readings, Func<BoundComponents, ReadOnlySpan<double>, Fin<T>> encode)
         => readings.Filter(static row => row.Binding.Settable).TraverseM(row => BoundComponents.For(row.Binding)
             .Bind(codec => encode(codec, row.Resolved.AsSpan()))).As();
-
-    private readonly record struct Draft(ScalarScope Scope, Point3d Start, Point3d End, Seq<DragReading> Readings, Transform Placement, Option<Point3d> Base);
-
-    private sealed record PhaseEdit(Bound Bound, EditPhase Phase) : IShapeReader<IO<Unit>> {
-        public IO<Unit> Read<T>() where T : notnull => ((Bound<T>)Bound).Edited(new Edit<T>(Phase, static value => value));
-    }
 
     private Fin<Draft> Carried(Draft outer, (PartMotion Motion, bool Last) step, bool snapped,
         Option<(RhinoViewport Viewport, HeldKey Keys, Transform Placement)> ruling, Seq<DragReading> previous)

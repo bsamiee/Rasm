@@ -22,14 +22,12 @@ public sealed record MaterialAtlas(
     private const uint Reach = 8u;
 
     public Option<SurfaceTexture> Charts { get; init; }
-
     public Option<(SurfaceTexture Names, uint Slot)> Slots { get; init; }
-
     public ReadOnlyMemory<imaging_continuation> Continuations { get; init; }
-
     public Option<string> UvMap { get; init; }
-
     public uint Padding { get; init; } = Reach;
+
+    internal Seq<SurfaceTexture> Textures => Positions.Cons(Charts.ToSeq() + Slots.Map(static slots => slots.Names).ToSeq());
 
     public static IO<MaterialAtlas> Of(MaterialLibrary library, MeshBody mesh, PixelExtent extent, uint padding = Reach)
         => use(IO.lift(mesh.Pin)).Bind(pinned => MaterialLibrary.Apart(_ => Laid(library, pinned.Body,
@@ -54,15 +52,12 @@ public sealed record MaterialAtlas(
             }
         });
 
-    internal Seq<SurfaceTexture> Textures => Positions.Cons(Charts.ToSeq() + Slots.Map(static slots => slots.Names).ToSeq());
-
     public void Dispose() => ignore(Textures.Iter(static texture => texture.Dispose()));
 }
 
 public sealed record MaterialSupply(SurfaceTexture Texture,
     params Seq<TextureLane> Lanes) {
     public Option<UnitsNet.Length> Radius { get; init; }
-
     public MaterialSupplyBasis Basis { get; init; }
 
     public MaterialSupply(SurfaceTexture texture, MaterialProperty property) : this(texture, TextureLane.Every(property)) { }
@@ -83,21 +78,13 @@ public sealed record MaterialSupply(SurfaceTexture Texture,
 public sealed record DrawnUnit(
     VectorPath Outline) {
     public Option<uint> Element { get; init; }
-
     public Option<LayoutPlace> Place { get; init; }
-
     public bool Unfired { get; init; }
-
     public Option<LayoutEntry> Kind { get; init; }
-
     public Option<LayoutEntry> Lot { get; init; }
-
     public double Standing { get; init; }
-
     public UnitsNet.Length Projection { get; init; } = UnitsNet.Length.Zero;
-
     public (double Left, double Right, double Foot, double Head) Splay { get; init; }
-
     public Option<(Complex Middle, Complex Along, (double Length, double Height, double Depth) Size)> Whole { get; init; }
 
     public static DrawnUnit Of(MaterialPiece piece) => new(VectorPath.Of(piece.Outline)) {
@@ -123,19 +110,14 @@ public sealed record DrawnUnit(
 public closed record GivenOutline {
     public sealed record Mask(SurfaceTexture Texture) : GivenOutline {
         public uint Channel { get; init; }
-
         public float Level { get; init; } = 0.5f;
-
         public bool Diagonal { get; init; }
-
         public Option<uint> Capacity { get; init; }
     }
 
     public sealed record Drawing(params Seq<DrawnUnit> Units) : GivenOutline {
         public VectorFillRule Rule { get; init; }
-
         public Option<UnitsNet.Length> Flatness { get; init; }
-
         public Seq<string> Unmatched { get; private init; }
 
         public static Drawing Of(MaterialDesign design, Seq<(VectorPath Outline, Seq<string> Words)> pieces, uint seed = 0u) {
@@ -192,13 +174,9 @@ public sealed record MaterialWash(
     private const float Unlimited = 1e6f;
 
     public int Lane { get; init; }
-
     public UnitsNet.Angle Turn { get; init; }
-
     public Option<UnitsNet.Length> Decay { get; init; }
-
     public Option<int> Steps { get; init; }
-
     public Option<bool> Highest { get; init; }
 
     internal material_wash Parameters => new() {
@@ -213,23 +191,12 @@ public sealed record MaterialWash(
 
 public sealed record MaterialSurroundings {
     public Seq<MaterialSupply> Supplies { get; init; }
-
-    // --- [WEATHERING]
-
     public Option<ReliefErosion> Erosion { get; init; }
-
     public Option<MaterialWash> Wash { get; init; }
-
-    // --- [MEASURES]
-
     public Option<ReliefMeasure.Sky> SkyView { get; init; }
-
     public Option<UnitsNet.Length> Finest { get; init; }
-
     public Option<int> HeightCycles { get; init; }
-
     public Option<(MaterialProperty Property, RegionRule Rule)> Grouping { get; init; }
-
     public Option<GivenOutline> Outline { get; init; }
 
     internal Seq<SurfaceTexture> Textures
@@ -258,24 +225,17 @@ public sealed record MaterialSurroundings {
 public closed record MaterialDomain {
     public sealed record Tile(PixelExtent Extent) : MaterialDomain {
         public Option<UnitsNet.Length> Width { get; init; }
-
         public (WrapMode Across, WrapMode Down) Edges { get; init; } = (WrapMode.Periodic, WrapMode.Periodic);
-
         public Option<UnitsNet.Length> Overlap { get; init; }
-
         public Option<UnitsNet.Length> Feather { get; init; }
-
         public Option<float> Stretch { get; init; }
     }
 
     public sealed record Object(MaterialAtlas Atlas) : MaterialDomain;
 
     public Vector3 OriginMeters { get; init; }
-
     public Quaternion Turn { get; init; } = Quaternion.Identity;
-
     public MaterialInstance Instance { get; init; } = new();
-
     public MaterialSurroundings Surroundings { get; init; } = new();
 
     internal unsafe material_domain Parameters(MaterialProgram program, PinnedMemory pins) {

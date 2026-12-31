@@ -32,12 +32,12 @@ public enum RegionOutput {
 }
 
 public readonly union Renderer(Guid, RenderEngine) {
-    public static Renderer Current => default;
-
     public static Preference<Guid> Chosen { get; } = Preference.Of(
         IO.lift(static () => Utilities.DefaultRenderPlugInId),
         static id => Calls.Accepted(() => Utilities.SetDefaultRenderPlugIn(id)),
         Some(ApplicationEvents.RendererChanged));
+
+    public static Renderer Current => default;
 
     public IO<Guid> Id
         => this switch {
@@ -71,9 +71,9 @@ internal sealed record RenderSource(RhinoDoc Document, Option<CameraView> Camera
 }
 
 public sealed record MaterialOverride(Func<RhinoDoc, IO<RenderMaterial>> Made) {
-    public MaterialOverride(RenderMaterial material) : this(_ => IO.pure(material)) { }
-
     public Option<Guid> Replaces { get; init; }
+
+    public MaterialOverride(RenderMaterial material) : this(_ => IO.pure(material)) { }
 
     public static MaterialOverride Shaded(Action<Material> shade, bool linear = false)
         => new(doc =>
@@ -139,6 +139,7 @@ public sealed unsafe record RenderJob {
 
     private sealed record Invocation(RenderJob Job, CancellationTokenSource Scope) {
         internal Option<RenderWatch> Open { get; init; }
+
         internal IO<Option<RenderSession>> Current => Open.Map(static watch => watch.Read).IfNone(IO.pure(Option<RenderSession>.None));
     }
 
@@ -149,29 +150,9 @@ public sealed unsafe record RenderJob {
         internal Guid Started { get; init; }
         internal Option<Size> Pixels { get; init; }
 
-        internal IO<Unit> Listen(RhinoDoc doc)
-            => from ends in RenderEvents.Finished.In(doc).Within(ended =>
-                   _changes.SwapIO(held => (ended.Succeeded ? held.Failed.Remove(ended.Session) : held.Failed.TryAdd(ended.Session), held.Clones, held.Closed)).Bind(_ => Changed))
-               from clones in RenderEvents.WindowCloned.Within(clone =>
-                   _changes.SwapIO(held => Traced(held.Clones, clone.NewSessionId) == clone.OldSessionId ? held : (held.Failed, held.Clones.AddOrUpdate(clone.OldSessionId, clone.NewSessionId), held.Closed)).Bind(_ => Changed))
-               from closing in DocumentEvents.Closing.In(doc).Signal().Within(_ => _changes.SwapIO(held => (held.Failed, held.Clones, true)).Bind(_ => Changed))
-               select unit;
-
         private IO<Unit> Changed => IO.lift(_turns.Set);
-
         internal Guid Id => Traced(_changes.Value.Clones, Started);
-
-        private static Guid Traced(HashMap<Guid, Guid> clones, Guid session) {
-            while (clones.TryGetValue(session, out Guid next))
-                session = next;
-            return session;
-        }
-
         internal IO<Option<RenderSession>> Read => IO.lift(() => Id).Bind(RenderSession.Find);
-
-        internal IO<Unit> Release(bool stop, bool close)
-            => when(stop || close, Read.Bind(found => found.Traverse(held =>
-                when(stop, held.Control(SessionControl.Stop).Map(unit)).As().Ensuring(when(close, held.Control(SessionControl.Close).Map(unit)).As())).As().Map(unit))).As();
 
         internal IO<RenderSession> Follow
             => (from id in IO.lift(() => Id)
@@ -183,6 +164,24 @@ public sealed unsafe record RenderJob {
                         ? IO.pure(Option<RenderSession>.None) : IO.fail<Option<RenderSession>>(error)).As()
                 select done).RepeatUntil(static found => found.IsSome)
                 .Bind(found => IO.lift(Conversions.Required(found, subject: Started)));
+
+        internal IO<Unit> Listen(RhinoDoc doc)
+            => from ends in RenderEvents.Finished.In(doc).Within(ended =>
+                   _changes.SwapIO(held => (ended.Succeeded ? held.Failed.Remove(ended.Session) : held.Failed.TryAdd(ended.Session), held.Clones, held.Closed)).Bind(_ => Changed))
+               from clones in RenderEvents.WindowCloned.Within(clone =>
+                   _changes.SwapIO(held => Traced(held.Clones, clone.NewSessionId) == clone.OldSessionId ? held : (held.Failed, held.Clones.AddOrUpdate(clone.OldSessionId, clone.NewSessionId), held.Closed)).Bind(_ => Changed))
+               from closing in DocumentEvents.Closing.In(doc).Signal().Within(_ => _changes.SwapIO(held => (held.Failed, held.Clones, true)).Bind(_ => Changed))
+               select unit;
+
+        private static Guid Traced(HashMap<Guid, Guid> clones, Guid session) {
+            while (clones.TryGetValue(session, out Guid next))
+                session = next;
+            return session;
+        }
+
+        internal IO<Unit> Release(bool stop, bool close)
+            => when(stop || close, Read.Bind(found => found.Traverse(held =>
+                when(stop, held.Control(SessionControl.Stop).Map(unit)).As().Ensuring(when(close, held.Control(SessionControl.Close).Map(unit)).As())).As().Map(unit))).As();
 
         private IO<Option<RenderSession>> Observe(RenderSession current)
             => current.Changed(RenderWindowChange.State).Within(_ => Changed)
@@ -207,12 +206,13 @@ public sealed unsafe record RenderJob {
 
     private static readonly Atom<HashMap<uint, Invocation>> s_running = Atom(HashMap<uint, Invocation>());
 
+    public static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_running).Signal();
+
     private readonly Option<bool> _closes;
     private readonly Option<RegionOutput> _output;
 
     public Renderer Renderer { get; init; }
     public Option<RenderView> View { get; init; }
-
     public Option<RenderRegion> Region { get; init; }
 
     public RegionOutput Output {
@@ -222,13 +222,11 @@ public sealed unsafe record RenderJob {
 
     public Option<RenderSize> Size { get; init; }
     public Option<CameraView> Camera { get; init; }
-
     public double Overscan { get; init; }
-
     public Option<PictureTiles> Tiles { get; init; }
+
     public Seq<MaterialOverride> Materials { get; init; }
     public Seq<Step<RenderSettings>> Settings { get; init; }
-
     public Seq<Step<RenderSettings>> Staged { get; init; }
     public RunMode Mode { get; init; } = RunMode.Scripted;
     public bool Preview { get; init; }
@@ -254,15 +252,14 @@ public sealed unsafe record RenderJob {
 
     // --- [FRAMING]
 
+    private Option<RenderRegion> Borrowed => Region.Filter(_ => Output is not RegionOutput.Enlarged);
+    private Fin<Unit> Framing => Fault.Unless(Overscan is >= 0d and <= 1d && ((Overscan is 0d && Tiles.IsNone) || Borrowed.IsNone), RhinoReason.OutOfRange, (Region, Output, Overscan, Tiles));
+
     public IO<Size> Extent(RhinoDoc doc) => Inspect(doc, static (pixels, _) => IO.pure(pixels));
 
     internal Fin<Size> Largest(Size picture)
         => Tiles.Traverse(tiles => tiles.Of(picture)).As().Map(cut => cut.Map(static tiles => tiles.Fold(new Size(1, 1), static (largest, tile) =>
             new Size(int.Max(largest.Width, tile.Drawn.Width), int.Max(largest.Height, tile.Drawn.Height)))).IfNone(picture));
-
-    private Option<RenderRegion> Borrowed => Region.Filter(_ => Output is not RegionOutput.Enlarged);
-
-    private Fin<Unit> Framing => Fault.Unless(Overscan is >= 0d and <= 1d && ((Overscan is 0d && Tiles.IsNone) || Borrowed.IsNone), RhinoReason.OutOfRange, (Region, Output, Overscan, Tiles));
 
     private bool Moves(RenderView view)
         => Camera.IsSome || Overscan > 0d || (Region.IsSome && (Borrowed.IsNone || view.Source is RenderSettings.RenderingSources.NamedView));
@@ -315,8 +312,6 @@ public sealed unsafe record RenderJob {
             placement.Camera.Map(camera => (Camera: camera, Viewport: placement.View.Target)).ToFin(Fault.Of(RhinoReason.Missing, placement.View)))));
 
     // --- [RUNS]
-
-    public static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_running).Signal();
 
     public static IO<Seq<(RhinoDoc Document, RenderJob Job, Option<RenderSession> Session)>> Running
         => s_running.ValueIO.Bind(static running => running.AsIterable().ChooseM(static row => row.Value.Current.Map(session =>

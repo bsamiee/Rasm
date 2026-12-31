@@ -95,7 +95,7 @@ public static class GrasshopperLog {
         return unit;
     }
 
-    // --- [TIMING]
+    // --- [SPANS]
 
     extension<T>(IO<T> body) {
         public IO<(T Value, NodaTime.Duration Elapsed)> Timed(string name, Option<NodaTime.Duration> threshold = default, ActivitySource? source = null)

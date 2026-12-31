@@ -19,7 +19,6 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
     private readonly byte[] _data;
 
     public int Version { get; }
-
     public uint OpenNurbs { get; }
 
     private RhinoArchive(int version, uint openNurbs, byte[] data) => (Version, OpenNurbs, _data) = (version, openNurbs, data);
@@ -37,7 +36,6 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
     public static Fin<RhinoArchive> FromObject(CommonObject value, Option<SerializationOptions> options = default) => Serialized(value, options).Bind(FromJson);
 
     public string ToJson() => JsonSerializer.Serialize(new HostArchive(Version, unchecked((int)OpenNurbs), _data), HostArchives.Default.HostArchive);
-
     public Fin<T> ToObject<T>() where T : CommonObject => Read<T>(() => CommonObject.FromBase64String(Version, unchecked((int)OpenNurbs), Convert.ToBase64String(_data)));
 
     public bool Equals([NotNullWhen(true)] RhinoArchive? other)

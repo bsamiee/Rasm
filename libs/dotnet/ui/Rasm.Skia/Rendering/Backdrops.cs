@@ -73,6 +73,8 @@ internal static class Backdrops {
         }
         """, out _);
 
+    // --- [SAMPLING]
+
     internal static Unit Drawn(SKCanvas canvas, PaintPass pass, LayoutNode node, PaintContext context, SKRect frame)
         => (from source in pass.Backdrop
             from placed in pass.Painting.Backed.Find(node.Path)
@@ -153,6 +155,18 @@ internal static class Backdrops {
             () => FilterEffect.Chained(filters, fill.Target, FilterEffect.ExpandInput(filters, fill.Frame), SKShaderTileMode.Clamp));
     }
 
+    private static Unit Sampled(SKCanvas canvas, SKShader behind, Option<SKImageFilter> filter) {
+        using SKImageFilter? composed = filter.Bind(filtered => {
+            using SKImageFilter? source = SKImageFilter.CreateShader(behind);
+            return source is null ? None : Optional(SKImageFilter.CreateCompose(filtered, source));
+        }).ValueUnsafe();
+        using SKPaint paint = new() { Shader = composed is null ? behind : null, ImageFilter = composed };
+        canvas.DrawPaint(paint);
+        return unit;
+    }
+
+    // --- [GLASS]
+
     private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKShader behind, Backdrop.Glass glass) {
         float scale = PaintCache.Scales(held.Context.Device, held.Frame).Maximum;
         float corner = held.Layout.Corners.Largest;
@@ -193,16 +207,6 @@ internal static class Backdrops {
         using SKShader shader = s_lamp.ToShader(uniforms, children);
         using SKPaint paint = new() { Shader = shader, BlendMode = SKBlendMode.Screen };
         canvas.DrawPaint(paint);
-    }
-
-    private static Unit Sampled(SKCanvas canvas, SKShader behind, Option<SKImageFilter> filter) {
-        using SKImageFilter? composed = filter.Bind(filtered => {
-            using SKImageFilter? source = SKImageFilter.CreateShader(behind);
-            return source is null ? None : Optional(SKImageFilter.CreateCompose(filtered, source));
-        }).ValueUnsafe();
-        using SKPaint paint = new() { Shader = composed is null ? behind : null, ImageFilter = composed };
-        canvas.DrawPaint(paint);
-        return unit;
     }
 
     private static Option<Paint.Image> Sloped(FillContext held, Outline shape, float sigma, float density) {

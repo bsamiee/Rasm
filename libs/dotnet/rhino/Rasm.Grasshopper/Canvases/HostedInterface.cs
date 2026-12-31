@@ -46,8 +46,9 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private bool _dirty = true;
 
     public Responses Responder => this;
-
     private Presentation Shown => _opened?.Host.Shown ?? Presentation.Empty;
+    private bool Attached => !_disposed && _canvas?.Document is { } document && ReferenceEquals(owner.Document, document);
+    private bool Owns => Shown.KeyboardOwner.IsSome || _opened is { Host.Dragging: true };
 
     // --- [LIFECYCLE]
 
@@ -74,15 +75,6 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         }
     }
 
-    public void Dispose() {
-        try {
-            _ = Close();
-        } finally {
-            _disposed = true;
-            _fonts.Dispose();
-        }
-    }
-
     private Unit Close() {
         EnvIO? scope = _opened?.Scope;
         try {
@@ -98,8 +90,6 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
 
         return unit;
     }
-
-    private bool Attached => !_disposed && _canvas?.Document is { } document && ReferenceEquals(owner.Document, document);
 
     private Unit Open(Canvas canvas, Stage stage) {
         _ = Close();
@@ -123,6 +113,15 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
             .Match(Succ: opened => ignore(_opened = opened), Fail: error => ignore(_error = Some(error)));
         return unit;
     }
+
+    private IO<Unit> Requested(HostRequest request)
+        => request switch {
+            HostRequest.Copy copy => IO.lift(() => EtoTransfer.Copy(copy.Transfer)),
+            HostRequest.Paste paste => IO.lift(static () => EtoTransfer.Copied).Bind(read => read.Map(paste.Answer).IfNone(unitIO)),
+            HostRequest.Browse browse => IO.lift(() => Application.Instance.AsyncInvoke(() => Optional(_canvas).Filter(_ => Attached)
+                .Bind(canvas => canvas.Browse(browse.Rules, browse.Current)).Iter(path => ignore(Session.Run(browse.Answer(path)))))),
+            HostRequest.Drag or HostRequest.Announce or HostRequest.Haptic => unitIO,
+        };
 
     private void Ended() {
         Option<EtoTextInput> text = _text;
@@ -202,17 +201,6 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         return unit;
     }
 
-    // --- [REQUESTS]
-
-    private IO<Unit> Requested(HostRequest request)
-        => request switch {
-            HostRequest.Copy copy => IO.lift(() => EtoTransfer.Copy(copy.Transfer)),
-            HostRequest.Paste paste => IO.lift(static () => EtoTransfer.Copied).Bind(read => read.Map(paste.Answer).IfNone(unitIO)),
-            HostRequest.Browse browse => IO.lift(() => Application.Instance.AsyncInvoke(() => Optional(_canvas).Filter(_ => Attached)
-                .Bind(canvas => canvas.Browse(browse.Rules, browse.Current)).Iter(path => ignore(Session.Run(browse.Answer(path)))))),
-            HostRequest.Drag or HostRequest.Announce or HostRequest.Haptic => unitIO,
-        };
-
     // --- [INPUT]
 
     public Cursor? CursorAt(PointF local) => Shown.Hit(new SKPoint(local.X, local.Y), Touches.None).Map(_ => Shown.Cursor.Cursor).ValueUnsafe();
@@ -225,8 +213,6 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private SKPoint Local(PointF point) => new(point.X - _box.Left, point.Y - _box.Top);
 
     private bool Sent(InputEvent input) => Attached && _opened is { } live && Session.Run(live.Host.Send(input)).IfFail(alternative: false);
-
-    private bool Owns => Shown.KeyboardOwner.IsSome || _opened is { Host.Dragging: true };
 
     private Response Pressed(ResponseMouseArgs args, int clicks) {
         if (_pressed.IsSome) return Response.Handled;
@@ -248,15 +234,10 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         };
 
     public override Response MouseDown(ResponseMouseArgs e) => Pressed(e, 1);
-
     public override Response MouseDrag(ResponseMouseArgs e) => Moved(EditPhase.Step, e);
-
     public override Response MouseUp(ResponseMouseArgs e) => Moved(EditPhase.Commit, e);
-
     public override Response MouseDoubleClick(ResponseMouseArgs e) => Pressed(e, 2);
-
     public override void MouseOver(ResponseMouseArgs e) => _ = Sent(new InputEvent.Hover(Local(e.ContentLocation)) { Modifiers = e.Modifiers.KeyModifiers });
-
     public override void MouseLeave() => _ = Sent(new InputEvent.Hover(None));
 
     public override Response MouseWheel(ResponseMouseArgs e)
@@ -283,5 +264,16 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         bool struck = _struck.Contains(e.Key);
         _struck = _struck.Remove(e.Key);
         return struck && e.Stroke.Exists(held => Sent(new InputEvent.Released(held.Key) { Modifiers = held.Modifiers })) ? Response.Handled : Response.Ignored;
+    }
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        try {
+            _ = Close();
+        } finally {
+            _disposed = true;
+            _fonts.Dispose();
+        }
     }
 }

@@ -176,7 +176,6 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     public Vector2 Center => Value(new SKPoint(0.5f, 0.5f));
 
     internal float Bandwidth => Ruler(PhysicalAxis.Horizontal).Bandwidth;
-
     internal bool Separable => this is Cartesian or Track;
 
     // --- [AXES]
@@ -191,10 +190,20 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         };
 
     public Axis Ruler(PhysicalAxis along) => Dimension(along).IfNone(Cartesian.Unit.X);
+    public float Value(PhysicalAxis along, float fraction) => Ruler(along).Value(fraction);
+    public string Spoken(Vector2 at, QuantityFormat format) => format.Listed(Dimensions.Map(held => held.Axis.Spoken(held.Along.Of(at), format)));
+    public Vector2 Constrained(Vector2 value) => Dimensions.Fold(value, static (at, held) => held.Along.With(at, held.Axis.Constrained(held.Along.Of(at))));
+
+    public UnitPoint ReadoutAlign(Vector2 data)
+        => this switch {
+            Track track => track.Along.Switch(
+                track.Axis.Fraction(track.Along.Of(data)),
+                horizontal: static fraction => fraction < 0.5f ? UnitPoint.Trailing : UnitPoint.Leading,
+                vertical: static fraction => fraction < 0.5f ? UnitPoint.Top : UnitPoint.Bottom),
+            Cartesian or Polar or Mapped => ProjectedUnit(data).X < 0.5f ? UnitPoint.TopTrailing : UnitPoint.Start,
+        };
 
     internal float Fraction(PhysicalAxis along, float value) => Ruler(along).Fraction(value);
-
-    public float Value(PhysicalAxis along, float fraction) => Ruler(along).Value(fraction);
 
     internal bool Contains(PhysicalAxis along, Option<AxisRange> band, float value) {
         Axis axis = Ruler(along);
@@ -209,32 +218,22 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             Cartesian or Track or Mapped => 1f,
         };
 
-    public string Spoken(Vector2 at, QuantityFormat format) => format.Listed(Dimensions.Map(held => held.Axis.Spoken(held.Along.Of(at), format)));
-
-    public Vector2 Constrained(Vector2 value) => Dimensions.Fold(value, static (at, held) => held.Along.With(at, held.Axis.Constrained(held.Along.Of(at))));
-
     internal Option<Vector2> Rotated(Vector2 value, float radians)
         => this switch {
             Polar { Angle: var angle } => Some(value with { X = angle.Constrained(value.X + radians / MathF.Tau * angle.Domain.Span) }),
             Cartesian or Track or Mapped => None,
         };
 
-    public UnitPoint ReadoutAlign(Vector2 data)
-        => this switch {
-            Track track => track.Along.Switch(
-                track.Axis.Fraction(track.Along.Of(data)),
-                horizontal: static fraction => fraction < 0.5f ? UnitPoint.Trailing : UnitPoint.Leading,
-                vertical: static fraction => fraction < 0.5f ? UnitPoint.Top : UnitPoint.Bottom),
-            Cartesian or Polar or Mapped => ProjectedUnit(data).X < 0.5f ? UnitPoint.TopTrailing : UnitPoint.Start,
-        };
-
     // --- [DOMAINS]
 
     public Option<PlotPlane> Shifted(Vector2 delta) => Over((along, axis) => axis.Domain.Shifted(along.Of(delta)).Bind(axis.WithDomain));
-
     public Option<PlotPlane> Scaled(Vector2 from, Vector2 to, Vector2 factors) => Over((along, axis) => axis.Domain.Scaled(along.Of(from), along.Of(to), along.Of(factors)).Bind(axis.WithDomain));
-
     public Option<PlotPlane> WithDomain(PhysicalAxis along, AxisRange domain) => Over((held, axis) => held == along ? axis.WithDomain(domain) : Some(axis));
+
+    public Option<PlotPlane> Toward(PlotPlane to, float progress)
+        => to.Over((along, _) => Dimension(along)).Filter(same => same == this).Bind(_ => Over((along, axis) => to.Dimension(along).Bind(other => axis.Toward(other, progress))));
+
+    public float Distance(PlotPlane to) => Dimensions.Choose(held => to.Dimension(held.Along).Map(held.Axis.Distance)).Fold(0f, float.Hypot);
 
     public Option<PlotPlane> WithBounds(SKRect bounds, Option<Factor> aspect = default) {
         SKRect box = bounds.Standardized;
@@ -247,11 +246,6 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             return AxisRange.Validated(center - half, center + half).ToOption().Bind(axis.WithDomain);
         });
     }
-
-    public Option<PlotPlane> Toward(PlotPlane to, float progress)
-        => to.Over((along, _) => Dimension(along)).Filter(same => same == this).Bind(_ => Over((along, axis) => to.Dimension(along).Bind(other => axis.Toward(other, progress))));
-
-    public float Distance(PlotPlane to) => Dimensions.Choose(held => to.Dimension(held.Along).Map(held.Axis.Distance)).Fold(0f, float.Hypot);
 
     internal Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
         => this switch {
@@ -290,10 +284,13 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         return point[0];
     }
 
+    public Seq<Vector2> Valued(Vector2[] fractions) {
+        Valued(fractions.AsSpan());
+        return toSeq(fractions);
+    }
+
     internal virtual void Projected(Span<Vector2> fractions) { }
-
     internal virtual void Unprojected(Span<Vector2> square) => Valued(square);
-
     internal void Wrapped(Span<Vector2> values) => OnAxes(values, static (axis, lane) => axis.Wrapped(axis.Fractions(lane)));
 
     internal Vector2[] Wrapped(Seq<Vector2> values) {
@@ -305,11 +302,6 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     internal Vector2[] Fractions(Vector2[] values) {
         OnAxes(values, static (axis, lane) => axis.Fractions(lane));
         return values;
-    }
-
-    public Seq<Vector2> Valued(Vector2[] fractions) {
-        Valued(fractions.AsSpan());
-        return toSeq(fractions);
     }
 
     private protected void Valued(Span<Vector2> fractions) => OnAxes(fractions, static (axis, lane) => axis.Values(lane));

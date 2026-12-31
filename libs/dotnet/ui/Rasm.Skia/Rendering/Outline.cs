@@ -23,15 +23,18 @@ internal sealed class Outline(SKPath path) : IDisposable {
     internal SKPath Path => path;
     internal SKPath Inverted => _inverted.Value;
 
-    // --- [CONSTRUCTION]
-
     internal static Outline Of(Action<SKPathBuilder> trace) => new(Built(trace));
-
     internal static Option<Outline> Keyed(PaintCache cache, ResourceLease resources, OutlineKey key) => cache.Outlines.GetOrAdd(resources, key, () => Built(key)).ToOption();
 
     internal static bool Covers(ResourceCache<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float reach, SKPoint at) {
         OutlineKey key = OutlineKey.Of(layout.Style.Shape, layout, frame, reach);
         return outlines.Use(key, () => Built(key), outline => Figure.Placeable(at) && outline.Path.Contains(at.X, at.Y)).IfFail(alternative: false);
+    }
+
+    internal static SKPath Built(Action<SKPathBuilder> trace) {
+        using SKPathBuilder builder = new();
+        trace(builder);
+        return builder.Detach();
     }
 
     private static Fin<Outline> Built(OutlineKey key)
@@ -84,12 +87,6 @@ internal sealed class Outline(SKPath path) : IDisposable {
     }
 
     private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op) => Optional(first.Op(second, op)).ToFin(Fault.Of(SkiaReason.Refused, (op, first.Bounds, second.Bounds)));
-
-    internal static SKPath Built(Action<SKPathBuilder> trace) {
-        using SKPathBuilder builder = new();
-        trace(builder);
-        return builder.Detach();
-    }
 
     // --- [CONTINUOUS]
 

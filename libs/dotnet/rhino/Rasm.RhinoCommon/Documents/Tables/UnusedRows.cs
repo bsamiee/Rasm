@@ -35,10 +35,7 @@ public sealed record UnusedRows {
     ];
 
     public ArrayBidirectionalGraph<ComponentIdentity, ComponentRelation> Relations { get; }
-
     public Seq<(ComponentIdentity Identity, string Name)> Rows { get; }
-
-    public HashMap<ModelComponentType, int> Counts => LanguageExt.HashMap.createRange(Rows.CountBy(static row => row.Identity.Type));
 
     private UnusedRows(
         IBidirectionalGraph<ComponentIdentity, ComponentRelation> relations, Seq<(ComponentIdentity Identity, string Name)> rows, Func<ComponentIdentity, bool> kept) {
@@ -49,9 +46,9 @@ public sealed record UnusedRows {
             .ToBidirectionalGraph(row => relations.OutEdges(row).Where(edge => !used.Contains(edge.Target)), allowParallelEdges: true).ToArrayBidirectionalGraph();
     }
 
-    public UnusedRows Keeping(Func<ComponentIdentity, bool> kept) => new(Relations, Rows, kept);
+    public HashMap<ModelComponentType, int> Counts => LanguageExt.HashMap.createRange(Rows.CountBy(static row => row.Identity.Type));
 
-    // --- [READS]
+    public UnusedRows Keeping(Func<ComponentIdentity, bool> kept) => new(Relations, Rows, kept);
 
     public static IO<UnusedRows> Read(RhinoDoc doc)
         => IO.lift(() => {
@@ -70,6 +67,14 @@ public sealed record UnusedRows {
                 .Concat(relations[s_document].Select(static relation => relation.Target)).ToFrozenSet();
             return new UnusedRows(rows.Map(static row => row.Identity).ToBidirectionalGraph(row => relations[row], allowParallelEdges: true), rows, kept.Contains);
         }).OnMainThread;
+
+    public IO<Seq<ComponentIdentity>> Purge(RhinoDoc doc)
+        => (from current in Read(doc)
+            let gone = current.Keeping(row => !Relations.ContainsVertex(row))
+            from removed in unless(gone.Rows.IsEmpty, Commits.Write(doc, gone.Relations.Components.All
+                .Bind(static component => toSeq(component.OrderBy(static row => row.Type is not ModelComponentType.DimStyle)))
+                .IterM(row => s_tables.First(table => table.Type == row.Type).Remove(doc, row.Id)))).As()
+            select gone.Rows.Map(static row => row.Identity).Strict()).OnMainThread;
 
     internal static Func<ModelComponent, bool> Used(RhinoDoc doc, ModelComponentType type) {
         Lazy<FrozenSet<Either<int, Guid>>> links = new(() => Uses(doc, s_tables.Bind(table => table.Live(doc)).Map(static row => row.Row).Strict())
@@ -115,14 +120,4 @@ public sealed record UnusedRows {
 
     private static Seq<DanglingLink> Indexed(ComponentIdentity user, RelationKind kind, int index)
         => Conversions.Present(index).Map(held => new DanglingLink(user.Id, kind, held)).ToSeq();
-
-    // --- [REMOVAL]
-
-    public IO<Seq<ComponentIdentity>> Purge(RhinoDoc doc)
-        => (from current in Read(doc)
-            let gone = current.Keeping(row => !Relations.ContainsVertex(row))
-            from removed in unless(gone.Rows.IsEmpty, Commits.Write(doc, gone.Relations.Components.All
-                .Bind(static component => toSeq(component.OrderBy(static row => row.Type is not ModelComponentType.DimStyle)))
-                .IterM(row => s_tables.First(table => table.Type == row.Type).Remove(doc, row.Id)))).As()
-            select gone.Rows.Map(static row => row.Identity).Strict()).OnMainThread;
 }

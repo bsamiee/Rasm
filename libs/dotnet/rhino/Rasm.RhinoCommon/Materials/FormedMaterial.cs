@@ -14,9 +14,7 @@ namespace Rasm.RhinoCommon.Materials;
 
 internal sealed record FormedSurface(Guid Design, Seq<SurfaceTarget> Wearers) {
     public int Channel { get; init; }
-
     public UnitsNet.Length Texel { get; init; }
-
     public UInt128 Sheet { get; init; }
 
     internal bool Covers(Seq<SurfaceTarget> targets) => Wearers.Head.Exists(first => targets.Exists(target => target == first));
@@ -41,6 +39,8 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
         Embedded = Pictures,
     };
 
+    private bool _prepared;
+
     public static ContentDefinition<FormedSurface> Definition => BaseDefinition with { Icon = DesignMaterial.RegisteredIcon };
 
     private static Option<SurfaceTarget> Wearer(string text) => text.Split(':') switch {
@@ -50,8 +50,6 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
                                          select new SurfaceTarget(owner, new ComponentIndex((ComponentIndexType)kind, face)),
         _ => None,
     };
-
-    private bool _prepared;
 
     internal static Seq<FormedMaterial> Of(RhinoDoc doc, Guid design)
         => Contents.Listed<FormedMaterial>(doc).Filter(held => held.Binding.Read().ToOption().Exists(surface => surface.Design == design)).Strict();
@@ -65,6 +63,8 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
             Some: static design => design.Binding.Read(),
             None: () => DesignMaterial.Source(this).Bind(held => held.ToFin(Fault.Of(RhinoReason.Missing, nameof(DesignMaterial)))));
 
+    public Option<Guid> Follows => Source.Map(static design => design.Id);
+
     internal IO<DesignMaterial> Restored(RhinoDoc doc)
         => Source.Match(Some: IO.pure, None: () => (
             from finish in IO.lift(() => Finish)
@@ -74,8 +74,6 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
             from named in IO.lift(() => design.Id = surface.Design)
             from attached in Commits.Commit(doc, Name, Contents.Attach(doc, design))
             select design).Bracket().OnMainThread);
-
-    public Option<Guid> Follows => Source.Map(static design => design.Id);
 
     // --- [APPEARANCE]
 

@@ -45,8 +45,6 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
         });
     }
 
-    // --- [READING]
-
     public static Fin<EmpiricalDistribution> Spread(Seq<MeasuredSurface> surfaces, MaterialProperty property, int lane = 0) {
         return surfaces.Traverse(surface => surface.Plane(property).Map(plane => Areas(surface, plane))).As().ToFin(Fault.Of(ImagingReason.Missing, property))
             .Bind(static rows => EmpiricalDistribution.Of(rows.AsEnumerable().SelectMany(static row => row)));

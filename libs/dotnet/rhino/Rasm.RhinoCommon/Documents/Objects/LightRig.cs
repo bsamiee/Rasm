@@ -14,27 +14,20 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 public closed record RigEmitter {
     public sealed record PointLight : RigEmitter;
-
     public sealed record SpotLight(Angle Angle, double HotSpot) : RigEmitter;
-
     public sealed record DirectionalLight : RigEmitter;
-
     public sealed record RectangularLight(double Aspect = 1d) : RigEmitter;
-
     public sealed record LinearLight(Angle Width) : RigEmitter;
-
     public sealed record AmbientLight : RigEmitter;
 }
 
 public sealed record RigLight(string Slot, string Name, RigEmitter Emitter, Angle Azimuth, Angle Elevation, double Distance, Angle Size, double Stops, LightColor Color, Vector3d Falloff) {
     public double ShadowIntensity { get; init; } = 1d;
-
     public Option<LightPower> Power { get; init; }
 }
 
 public closed record RigTarget {
     public sealed record Subjects(IterableNE<Guid> Ids) : RigTarget;
-
     public sealed record Fixed(Point3d Focus, double Radius) : RigTarget;
 
     public IO<Fixed> Resolved(RhinoDoc doc)
@@ -49,9 +42,7 @@ public closed record RigTarget {
 
 public closed record RigBasis {
     public sealed record World : RigBasis;
-
     public sealed record View(Guid Viewport) : RigBasis;
-
     public sealed record Frame(Guid Object) : RigBasis;
 
     public IO<Plane> At(RhinoDoc doc, Point3d focus)
@@ -67,6 +58,10 @@ public closed record RigBasis {
 }
 
 public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, double Level, Angle Rotation, Angle Elevation, Seq<RigLight> Lights) {
+    private static IO<(RigTarget.Fixed Target, Plane Basis)> Located(RhinoDoc doc, RigTarget subject, RigBasis facing)
+        => (from target in subject.Resolved(doc)
+            from basis in facing.At(doc, target.Focus)
+            select (target, basis)).OnMainThread;
 
     // --- [PLACEMENT]
 
@@ -133,11 +128,6 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
     // --- [RECONCILIATION]
 
     public IO<RowChanges> Reconcile(RhinoDoc doc) => Located(doc, Target, Basis).Bind(located => Reconciled(doc, located));
-
-    private static IO<(RigTarget.Fixed Target, Plane Basis)> Located(RhinoDoc doc, RigTarget subject, RigBasis facing)
-        => (from target in subject.Resolved(doc)
-            from basis in facing.At(doc, target.Focus)
-            select (target, basis)).OnMainThread;
 
     private IO<RowChanges> Reconciled(RhinoDoc doc, (RigTarget.Fixed Target, Plane Basis) located)
         => Commits.Write(doc,

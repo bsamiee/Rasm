@@ -66,6 +66,23 @@ public static class Exporters {
         }
     }
 
+    private static (Seq<T> Chosen, Seq<SettingRejection> Rejected) Select<T>(
+        IConfiguration configuration, string variable, Func<HashMap<EqStringOrdinalIgnoreCase, string, T>> available, Option<string> unset = default) {
+        string[] names = (Stated(configuration, variable) | unset)
+            .Map(static text => text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).IfNone([]);
+        if (names.Length is 0)
+            return ([], []);
+
+        HashMap<EqStringOrdinalIgnoreCase, string, T> choices = available();
+        (Seq<(string Name, Option<T> Value)> known, Seq<(string Name, Option<T> Value)> unknown) =
+            toSeq(names.Distinct(StringComparer.OrdinalIgnoreCase)).Map(name => (Name: name, Value: choices.Find(name))).Partition(static item => item.Value.IsSome);
+        string accepted = unknown.IsEmpty ? "" : string.Join(", ", Enumerable.Order(choices.Keys, StringComparer.OrdinalIgnoreCase));
+        return (known.Choose(static item => item.Value).Strict(), unknown.Map(item => new SettingRejection(variable, item.Name, accepted)).Strict());
+    }
+
+    private static Option<string> Stated(IConfiguration configuration, string variable)
+        => Optional(configuration[variable]).Filter(static text => !string.IsNullOrWhiteSpace(text));
+
     extension(IOpenTelemetryBuilder builder) {
         public IOpenTelemetryBuilder UseExporters(IConfiguration configuration, params ReadOnlySpan<SignalExporter> exporters)
             => builder.Apply(Plan(configuration, exporters));
@@ -90,22 +107,5 @@ public static class Exporters {
             _ = plan.Logs.Iter(configure => builder.WithLogging(configure));
             return builder;
         }
-    }
-
-    private static Option<string> Stated(IConfiguration configuration, string variable)
-        => Optional(configuration[variable]).Filter(static text => !string.IsNullOrWhiteSpace(text));
-
-    private static (Seq<T> Chosen, Seq<SettingRejection> Rejected) Select<T>(
-        IConfiguration configuration, string variable, Func<HashMap<EqStringOrdinalIgnoreCase, string, T>> available, Option<string> unset = default) {
-        string[] names = (Stated(configuration, variable) | unset)
-            .Map(static text => text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).IfNone([]);
-        if (names.Length is 0)
-            return ([], []);
-
-        HashMap<EqStringOrdinalIgnoreCase, string, T> choices = available();
-        (Seq<(string Name, Option<T> Value)> known, Seq<(string Name, Option<T> Value)> unknown) =
-            toSeq(names.Distinct(StringComparer.OrdinalIgnoreCase)).Map(name => (Name: name, Value: choices.Find(name))).Partition(static item => item.Value.IsSome);
-        string accepted = unknown.IsEmpty ? "" : string.Join(", ", Enumerable.Order(choices.Keys, StringComparer.OrdinalIgnoreCase));
-        return (known.Choose(static item => item.Value).Strict(), unknown.Map(item => new SettingRejection(variable, item.Name, accepted)).Strict());
     }
 }

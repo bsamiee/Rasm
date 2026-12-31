@@ -21,8 +21,6 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MATERIALS]
-
 [SupportedOSPlatform("macos27.0")]
 public readonly union MaterialFormation(MaterialDesign, MaterialProgram);
 
@@ -42,7 +40,6 @@ public closed record SceneMaterial {
     public sealed record Even(MaterialValues Values) : SceneMaterial;
 
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Extent { get; init; }
-
     public uint Identity { get; init; }
     public float Depth { get; init; } = 1f;
 
@@ -67,20 +64,18 @@ public closed record SceneMaterial {
     }
 }
 
-// --- [SHAPES]
-
 [SupportedOSPlatform("macos27.0")]
 public sealed record Fiber(
     float Roughness,
     float Spread,
     float Ior) {
-    public UnitsNet.Angle Tilt { get; init; }
-
     public static Fiber Hair { get; } = Of(ShadingTypes.shading_surface_fiber_hair);
 
-    internal static Fiber Of(shading_surface_fiber fiber) => new(fiber.roughness, fiber.spread, fiber.ior) { Tilt = UnitsNet.Angle.FromRadians(fiber.tilt) };
+    public UnitsNet.Angle Tilt { get; init; }
 
     internal shading_surface_fiber Parameters => new() { roughness = Roughness, spread = Spread, ior = Ior, tilt = (float)Tilt.Radians };
+
+    internal static Fiber Of(shading_surface_fiber fiber) => new(fiber.roughness, fiber.spread, fiber.ior) { Tilt = UnitsNet.Angle.FromRadians(fiber.tilt) };
 }
 
 [SupportedOSPlatform("macos27.0")]
@@ -96,11 +91,10 @@ public closed record SceneForm {
     }
 
     public sealed record Positions(Picture Meters) : SceneForm {
-        public Positions(TextureLease meters) : this(Picture.Of(meters, new PixelContent.Values())) { }
-
-        public Positions(IMTLTexture meters) : this(TextureLease.Lent(meters)) { }
-
         public uint Revision { get; init; }
+
+        public Positions(TextureLease meters) : this(Picture.Of(meters, new PixelContent.Values())) { }
+        public Positions(IMTLTexture meters) : this(TextureLease.Lent(meters)) { }
     }
 
     public sealed record Mesh(MeshBody Body) : SceneForm;
@@ -139,18 +133,12 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
         Seq<(Option<MaterialSurroundings> Surroundings, Option<(NativeHandle Texture, uint Revision)> Rows)> Materials);
 
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Size { get; init; }
-
     public Vector2 OriginMeters { get; init; }
     public Vector3 CenterMeters { get; init; }
     public Quaternion Turn { get; init; } = Quaternion.Identity;
     public Option<uint> Cells { get; init; }
     public uint Object { get; init; }
     public uint Cut { get; init; }
-
-    internal static Vector2 Meters(Option<(UnitsNet.Length Width, UnitsNet.Length Height)> size)
-        => size.Map(static stated => new Vector2((float)stated.Width.Meters, (float)stated.Height.Meters)).IfNone(Vector2.Zero);
-
-    internal static MeshBody Placeless(MeshBody body) => body with { Origin = default };
 
     internal Contents Held => new(
         Form is SceneForm.Mesh mesh ? Some(mesh.Body with { Origin = default, Frame = default }) : None,
@@ -161,6 +149,11 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
             SceneMaterial.Baked baked => (Option<MaterialSurroundings>.None, Some((baked.Rows.Handle, baked.Revision))),
             SceneMaterial.Even => (Option<MaterialSurroundings>.None, Option<(NativeHandle, uint)>.None),
         }).Strict());
+
+    internal static Vector2 Meters(Option<(UnitsNet.Length Width, UnitsNet.Length Height)> size)
+        => size.Map(static stated => new Vector2((float)stated.Width.Meters, (float)stated.Height.Meters)).IfNone(Vector2.Zero);
+
+    internal static MeshBody Placeless(MeshBody body) => body with { Origin = default };
 
     internal unsafe Fin<material_shape> Parameters(PinnedMemory pins, HashMap<MaterialDesign, MaterialProgram> programs, HashMap<MeshBody, PinnedMesh> meshes,
         HashMap<SceneForm.Positions, TextureLease> sheets, Vector3 offset, ulong contents)
@@ -197,8 +190,6 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
         });
 }
 
-// --- [CAMERAS]
-
 [SupportedOSPlatform("macos27.0")]
 public sealed record SceneFraming(Vector3 Toward) {
     public static SceneFraming Face { get; } = Of(NativeMethods.material_view_face);
@@ -210,15 +201,13 @@ public sealed record SceneFraming(Vector3 Toward) {
     public float Distance { get; init; }
     public float Share { get; init; } = 1f;
 
-    private static SceneFraming Of(material_view view) => new(view.toward) { Distance = view.distance, Share = view.share };
-
     internal material_view Parameters => new() { toward = Toward, up = Up.IfNone(Vector3.Zero), distance = Distance, share = Share };
+
+    private static SceneFraming Of(material_view view) => new(view.toward) { Distance = view.distance, Share = view.share };
 }
 
 [SupportedOSPlatform("macos27.0")]
 public readonly union SceneCamera(SceneFraming, Camera);
-
-// --- [SAMPLING]
 
 [SupportedOSPlatform("macos27.0")]
 public closed record SceneMethod {
@@ -238,9 +227,9 @@ public closed record SceneMethod {
 
 [SupportedOSPlatform("macos27.0")]
 public sealed record SceneSampling {
-    private readonly material_sampling _held = NativeMethods.material_sampling_quick;
-
     public static SceneSampling Moving { get; } = new() { Method = new SceneMethod.Denoised(), Samples = NativeMethods.material_usual_settled };
+
+    private readonly material_sampling _held = NativeMethods.material_sampling_quick;
 
     public SceneMethod Method { get; init; } = new SceneMethod.Traced();
     public uint Samples { get => _held.samples; init => _held.samples = value; }
@@ -271,13 +260,27 @@ public sealed record SceneSampling {
     }
 }
 
-// --- [SCENES]
-
 [SupportedOSPlatform("macos27.0")]
 public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
     public SceneLighting Light { get; init; } = SceneLighting.Photographic;
     public Seq<SceneCamera> Cameras { get; init; } = [SceneFraming.Face];
     public Option<(double X, double Y, double Z)> Origin { get; init; }
+
+    public Model Model
+        => new(Shapes.Choose(static shape => shape is { Cut: 0u, Form: SceneForm.Mesh { Body: var body } }
+            ? Some(new ModelBody(body with { Frame = body.Frame * Matrix4x4.CreateFromQuaternion(shape.Turn) * Matrix4x4.CreateTranslation(shape.CenterMeters) }) {
+                Object = Some(shape.Object), Materials = shape.Materials.Map(static material => material.Identity).Strict(),
+            }) : None).Strict()) { Origin = Some(Place) };
+
+    private Seq<MeshBody> Bodies => Shapes.Choose(static shape => shape.Form is SceneForm.Mesh mesh ? Some(mesh.Body) : None);
+    internal (double X, double Y, double Z) Place => Origin.IfNone(() => Bodies.Head.Map(static body => body.Origin).IfNone(default((double X, double Y, double Z))));
+    internal Seq<MeshBody> Meshes => Bodies.Map(SceneShape.Placeless).Distinct().Strict();
+    internal Seq<SceneForm.Positions> Sheets => Shapes.Choose(static shape => Optional(shape.Form as SceneForm.Positions)).Distinct().Strict();
+
+    internal Seq<MaterialFormation> Formations
+        => Shapes.Bind(static shape => shape.Materials).Choose(static material => material is SceneMaterial.Formed formed ? Some(formed.Formation) : None);
+
+    internal Seq<MaterialDesign> Designs => Formations.Choose(static formation => formation is MaterialDesign design ? Some(design) : None).Distinct().Strict();
 
     public static MaterialScene Swatch(MaterialFormation material, UnitsNet.Length width, PixelExtent extent, float margin = 0f) {
         float whole = 1f + 2f * margin;
@@ -298,27 +301,6 @@ public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
                 return shape with { CenterMeters = Vector3.Transform(shape.CenterMeters + offset, turn) - offset, Turn = turn * shape.Turn };
             }).Strict(),
         };
-
-    public Model Model
-        => new(Shapes.Choose(static shape => shape is { Cut: 0u, Form: SceneForm.Mesh { Body: var body } }
-            ? Some(new ModelBody(body with { Frame = body.Frame * Matrix4x4.CreateFromQuaternion(shape.Turn) * Matrix4x4.CreateTranslation(shape.CenterMeters) }) {
-                Object = Some(shape.Object), Materials = shape.Materials.Map(static material => material.Identity).Strict(),
-            }) : None).Strict()) { Origin = Some(Place) };
-
-    // --- [SHAPES]
-
-    private Seq<MeshBody> Bodies => Shapes.Choose(static shape => shape.Form is SceneForm.Mesh mesh ? Some(mesh.Body) : None);
-
-    internal (double X, double Y, double Z) Place => Origin.IfNone(() => Bodies.Head.Map(static body => body.Origin).IfNone(default((double X, double Y, double Z))));
-
-    internal Seq<MeshBody> Meshes => Bodies.Map(SceneShape.Placeless).Distinct().Strict();
-
-    internal Seq<SceneForm.Positions> Sheets => Shapes.Choose(static shape => Optional(shape.Form as SceneForm.Positions)).Distinct().Strict();
-
-    internal Seq<MaterialFormation> Formations
-        => Shapes.Bind(static shape => shape.Materials).Choose(static material => material is SceneMaterial.Formed formed ? Some(formed.Formation) : None);
-
-    internal Seq<MaterialDesign> Designs => Formations.Choose(static formation => formation is MaterialDesign design ? Some(design) : None).Distinct().Strict();
 
     internal Vector3 Offset(SceneShape shape)
         => shape.Form is SceneForm.Mesh { Body.Origin: var origin } && Place is var place

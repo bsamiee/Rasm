@@ -31,9 +31,7 @@ public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<File
     public long Reserve { get; init; } = 256L << 20;
     public long Required { get; init; }
     public double MemoryShare { get; init; } = 0.8d;
-
     public bool Unattended { get; init; }
-
     private Func<RhinoDoc, IO<LinkClosure>> ReadLinks { get; init; } = OpenLinks;
     private Func<RhinoDoc, IO<DefinitionGraph>> ReadDefinitions { get; init; } = DefinitionGraph.Read;
 
@@ -58,13 +56,13 @@ public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<File
 }
 
 public sealed record RenderFinding(Error Reason, bool Refuses = false) {
-    internal RenderFinding(string message, Error cause) : this(Error.New(cause.Code, message, cause)) { }
-
     public Option<string> Asset { get; init; }
     public Option<string> Owner { get; init; }
     public Option<(string Caption, IO<Unit> Run)> Remedy { get; init; }
     public Seq<int> Jobs { get; init; }
     public Seq<Guid> Objects { get; init; }
+
+    internal RenderFinding(string message, Error cause) : this(Error.New(cause.Code, message, cause)) { }
 
     public static Fin<Unit> Accepted(Seq<RenderFinding> found)
         => found.Filter(static row => row.Refuses).Map(static row => row.Reason) switch {

@@ -22,25 +22,20 @@ namespace Rasm.RhinoCommon.Materials;
 
 public sealed record MeasuredObject(
     Seq<Guid> Path, Transform Placement, Seq<ComponentIndex> Faces, Mesh Mesh, MeasuredSurface Surface, UInt128 Alone, UInt128 Among) : IDisposable {
-    public Guid Owner => Path[0];
-
     internal Option<Guid> WallIdentity { get; init; }
-    internal Guid Identity => WallIdentity.IfNone(Owner);
     internal Option<ComponentIndex> Part { get; init; }
+    public Seq<UInt128> Earlier { get; private init; }
+
+    public Guid Owner => Path[0];
+    internal Guid Identity => WallIdentity.IfNone(Owner);
 
     internal IO<PlacedObject> Current(RhinoDoc doc) => Instances.Current(doc, Owner, Part);
-
-    public Seq<UInt128> Earlier { get; private init; }
 
     internal MeasuredObject After(MeasuredObject earlier, Func<MaterialProperty, float> error) {
         MeasuredSurface surface = Surface.After(earlier.Surface, error);
         bool stands = surface.Planes.ForAll(plane => earlier.Surface.Plane(plane.Property, plane.Radius).Exists(values => values.Digest == plane.Values.Digest));
         return this with { Surface = surface, Earlier = stands ? earlier.Among.Cons(earlier.Earlier).Distinct().Strict() : [] };
     }
-
-    public void Dispose() => Mesh.Dispose();
-
-    // --- [COLORS]
 
     public static IO<ColorScale> Show(RhinoDoc document, Seq<MeasuredObject> walls, MaterialProperty property, ColorScale colors, int lane = 0, float radius = 0f)
         => from drawn in Colored(walls, property, colors, lane, radius)
@@ -56,26 +51,22 @@ public sealed record MeasuredObject(
                 from shaded in (row.Second with { Colors = fitted }).On(mesh)
                 select (Graphic)new Graphic.Held(new DrawState { ModelTransform = row.First.Placement, StandsFor = row.First.Path }, [shaded]))
             select (fitted, (Graphic)new Graphic.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, graphics))).OffMainThread;
+
+    public void Dispose() => Mesh.Dispose();
 }
 
 public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures Measures) {
-    private static readonly uint[] s_levelTriangles = [0u, 1u, 2u, 0u, 2u, 3u];
     private sealed record Wall(BoundedObject Body, Guid Identity, Seq<ComponentIndex> Faces, double Texel, UInt128 Alone, UInt128 Among);
-
     private sealed record Scene(Tolerances Tolerances, double Meters, Neighbors Neighbors, Option<double> Ground, Seq<BoundedObject> Bodies, Seq<Option<Wall>> Walls);
-
     private readonly record struct Standing(PlacedMesh Placed, Transform Stretch, Transform Turn);
-
     private sealed record Unwrapped(Wall Wall, Seq<MaterialProperty> Properties, int Index, Standing Own, AtlasMesh Atlas, MeshShape Shape);
 
+    private static readonly uint[] s_levelTriangles = [0u, 1u, 2u, 0u, 2u, 3u];
+
     public int Most { get; init; } = 1 << 10;
-
     public ObjectTarget Shelter { get; init; } = ObjectTarget.All.Shaped;
-
     public Option<Guid> Viewport { get; init; }
-
     public bool GroundPlane { get; init; } = true;
-
     public Option<UnitsNet.Length> Ground { get; init; }
 
     public IO<Option<double>> Level(RhinoDoc doc)

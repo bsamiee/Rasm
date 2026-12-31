@@ -28,39 +28,29 @@ public enum BedPressure {
 
 public readonly record struct BedThrust(int Ordinal, JointThrust Result, BedPressure Pressure, int Last) {
     public JointThrust Governing => Result.Governing();
-
     public bool IsBearing => Ordinal is 0 || Ordinal == Last;
 }
 
 public readonly record struct StoneThird(BedPressure Pressure, double Station, Seq<Complex> Inside, Seq<Complex> Outside);
 
 public sealed class RingStability {
-    private readonly Lazy<Seq<StoneThird>> _thirds;
-    private readonly Lazy<Seq<(BedPressure Pressure, Seq<Complex> Points)>> _traces;
-
     private static readonly Seq<(ThrustBand Band, BedPressure Pressure)> s_pressure =
         [(ThrustBand.MiddleThird, BedPressure.Central), (ThrustBand.Create(0.9d), BedPressure.Eccentric), (ThrustBand.Ring, BedPressure.Edge)];
 
     internal static Seq<ThrustBand> Bands { get; } = s_pressure.Map(static row => row.Band).Strict();
 
+    private readonly Lazy<Seq<StoneThird>> _thirds;
+    private readonly Lazy<Seq<(BedPressure Pressure, Seq<Complex> Points)>> _traces;
+
     public ThrustLine Line { get; }
-
     public double Weight { get; }
-
     public Option<WallLoad> Wall { get; }
-
     public bool Mortared { get; }
-
     public double SafetyFactor { get; }
-
     public double Push { get; }
-
     public Option<(double Least, Option<double> Greatest)> PushRange { get; }
-
     public Option<ThrustBand> LeastWithin { get; }
-
     public BedPressure Limiting { get; }
-
     public Seq<BedThrust> Beds { get; }
 
     internal RingStability(ThrustAssessment assessment, RigidBlockRing ring, RingSection section, Option<WallLoad> wall, double gravity) {
@@ -80,11 +70,8 @@ public sealed class RingStability {
     }
 
     public bool Stands => Limiting is not BedPressure.Departure;
-
     public Fin<RingStability> Standing => Fault.Unless(Stands, MasonryReason.Unstable, (object?)null).Map(_ => this);
-
     public Seq<StoneThird> Thirds => _thirds.Value;
-
     public Seq<(BedPressure Pressure, Seq<Complex> Points)> Traces => _traces.Value;
 
     public Option<(double Eccentricity, BedPressure Pressure)> Meeting(Joint line)

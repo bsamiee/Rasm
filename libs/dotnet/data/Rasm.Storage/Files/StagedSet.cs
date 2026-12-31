@@ -41,11 +41,8 @@ public sealed record StagedSet(Guid StageId, string StagePrefix, Seq<StageEntry>
         => new StageRequest.Prepare(stageId, prefix, entries, pointer).Single;
 
     public Operation<StagedSet> Seal(DigestKind digest) => new StageRequest.Seal(StageId, StagePrefix, digest).Single;
-
     public Operation<StagedSet> Commit(Option<Precondition> when = default) => new StageRequest.Commit(StageId, StagePrefix, when).Single;
-
     public Operation<Unit> Discard() => new StageRequest.Discard(StageId, StagePrefix).Every.Map(static _ => unit);
-
     public static Operation<Option<StagedSet>> Lookup(Guid stageId, string prefix) => new StageRequest.Lookup(stageId, prefix).Every.Map(static found => found.Head);
 
     public Operation<Option<StagedSet>> Recover(Option<Precondition> when = default)
@@ -91,15 +88,10 @@ public sealed record StagedSet(Guid StageId, string StagePrefix, Seq<StageEntry>
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record StageRequest {
     internal sealed record Prepare(Guid StageId, string Prefix, Seq<(string RelativeName, string DestinationKey)> Entries, Option<StagePointer> Pointer) : StageRequest;
-
     internal sealed record Lookup(Guid StageId, string Prefix) : StageRequest;
-
     internal sealed record Seal(Guid StageId, string Prefix, DigestKind Digest) : StageRequest;
-
     internal sealed record Commit(Guid StageId, string Prefix, Option<Precondition> When) : StageRequest;
-
     internal sealed record Discard(Guid StageId, string Prefix) : StageRequest;
-
     internal sealed record Recover(string Prefix, NodaTime.Duration StaleAfter, Option<Precondition> When, Option<Guid> Stage) : StageRequest;
 
     internal Operation<Seq<StagedSet>> Every
@@ -117,8 +109,9 @@ public abstract class StageBackend {
 
     protected abstract StringComparer EntryComparer { get; }
 
-    protected abstract Fin<Seq<StageEntry>> Validate(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries);
+    // --- [HOOKS]
 
+    protected abstract Fin<Seq<StageEntry>> Validate(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries);
     protected abstract Fin<Unit> ValidateCondition(Option<Precondition> when);
 
     protected virtual Fin<Unit> ValidatePointer(StagePointer pointer, Seq<StageEntry> entries)
@@ -131,15 +124,10 @@ public abstract class StageBackend {
         => Gate(stageId, prefix, StageGate.Release, body);
 
     protected abstract IO<Option<StagedSet>> Read(Guid stageId, string prefix);
-
     protected abstract IO<StagedSet> Write(StagedSet set);
-
     protected abstract IO<Seq<FileReceipt>> SealEntries(Guid stageId, string prefix, Seq<StageEntry> entries, DigestKind digest);
-
     protected abstract IO<(Seq<FileReceipt> Receipts, Option<Revision> PointerRevision)> Publish(StagedSet committed);
-
     protected abstract IO<Unit> Cleanup(Guid stageId, string prefix);
-
     protected abstract IO<Seq<Guid>> DiscoverStale(string prefix, Option<Instant> cutoff);
 
     // --- [REQUESTS]

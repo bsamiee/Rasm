@@ -10,12 +10,6 @@ namespace Rasm.Skia.Tests.Hosting;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlacedControlsTests(RasterFixture raster) {
-    private PresentedPane Pane(params Seq<(Key Key, (SKRect Frame, SKRect Clip) At)> placed) {
-        SKRect area = SKRect.Create(200f, 100f);
-        PresentedPane pane = Assert.Single(raster.Stage(area).Show([RasterFixture.Panel(View.Empty)], NodaTime.Duration.Zero).ThrowIfFail().Next.Panes);
-        return pane with { Controls = toHashMap(placed) };
-    }
-
     [Fact]
     public async Task AClipChangeKeepsTheSurvivingControlAndReleasesItsNeighbourFirst() {
         Key kept = new Key.Ordinal(1);
@@ -59,5 +53,11 @@ public sealed class PlacedControlsTests(RasterFixture raster) {
 
         Assert.Equal(requests.Value[1], failure.Subject);
         Assert.Equal(requests.Value[0], Assert.Single(removed.Value));
+    }
+
+    private PresentedPane Pane(params Seq<(Key Key, (SKRect Frame, SKRect Clip) At)> placed) {
+        SKRect area = SKRect.Create(200f, 100f);
+        PresentedPane pane = Assert.Single(raster.Stage(area).Show([RasterFixture.Panel(View.Empty)], NodaTime.Duration.Zero).ThrowIfFail().Next.Panes);
+        return pane with { Controls = toHashMap(placed) };
     }
 }

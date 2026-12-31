@@ -25,7 +25,6 @@ internal sealed class ChartDrawing {
         internal Marks Marks { get; } = Placed.IfFail(static _ => Seq<Observation>());
 
         internal Seq<Key> Keys => Marks.Traced.IsSome ? [Series.Key] : Marks.Observations.Map(static held => held.Key);
-
         internal Figure Spoken => field ??= Marks.Traced.IfNone(() => new Figure.Points(Marks.Observations.Choose(static held => held.Center).Strict()));
     }
 
@@ -70,6 +69,14 @@ internal sealed class ChartDrawing {
 
     internal Seq<(Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color)> Plots => _shown.Map(layer => (layer.Series, layer.Frame, layer.Ordinal, _color));
 
+    private bool HasAxes
+        => _layers.IsEmpty || _layers.Exists(layer => layer.Series.Placement.Match(
+            Some: static placement => placement.Measured,
+            None: () => layer.Series.Marks.Current.IsSome || _chart.Plane.IsSome || Seq(_chart.X, _chart.Y, layer.Series.X, layer.Series.Y).Exists(static fit => fit is not null)
+                || _chart.Tools.Exists(static tool => tool is Interaction.Navigate { Plane: { Value.IsSome: true } or { Default.IsSome: true } })));
+
+    private StyleSheet Rules => _color.Map(static color => color.Rules).IfNone(StyleSheet.Empty);
+
     private PlotPlane Following(PlotPlane own)
         => own is PlotPlane.Cartesian ? own.Dimensions.Filter(held => _rest.Dimension(held.Along) == Some(held.Axis)).Fold(own, (plane, held) =>
             _plane.Dimension(held.Along).Bind(axis => plane.WithDomain(held.Along, axis.Domain)).IfNone(plane)) : own;
@@ -86,6 +93,9 @@ internal sealed class ChartDrawing {
         float height = float.IsFinite(room.Height) ? float.Max(1f, room.Height) : width / plane.Aspect.Map(static ratio => (float)ratio).IfNone(1f);
         return plane.In(SKRect.Create(width, height));
     }
+
+    private static Seq<Positioned> Covering(Seq<View> views) => views.Map<Positioned>(static view => view);
+    private static Positioned Labeled(Vector2 at, View label) => new(at, label) { Align = UnitPoint.Center };
 
     // --- [PLOT]
 
@@ -141,18 +151,6 @@ internal sealed class ChartDrawing {
         View charted = panels.IsEmpty ? plot : new View.Layers(plot.Cons(panels));
         return strips.IsEmpty ? charted : new View.Flex(_primary.Along.Cross, charted.Grown().Cons(strips)).Grown();
     }
-
-    private bool HasAxes
-        => _layers.IsEmpty || _layers.Exists(layer => layer.Series.Placement.Match(
-            Some: static placement => placement.Measured,
-            None: () => layer.Series.Marks.Current.IsSome || _chart.Plane.IsSome || Seq(_chart.X, _chart.Y, layer.Series.X, layer.Series.Y).Exists(static fit => fit is not null)
-                || _chart.Tools.Exists(static tool => tool is Interaction.Navigate { Plane: { Value.IsSome: true } or { Default.IsSome: true } })));
-
-    private StyleSheet Rules => _color.Map(static color => color.Rules).IfNone(StyleSheet.Empty);
-
-    private static Seq<Positioned> Covering(Seq<View> views) => views.Map<Positioned>(static view => view);
-
-    private static Positioned Labeled(Vector2 at, View label) => new(at, label) { Align = UnitPoint.Center };
 
     // --- [LAYERS]
 
@@ -309,7 +307,7 @@ internal sealed class ChartDrawing {
 
     private static View.Mark Line(PhysicalAxis along, float at) => new(Figure.Grid.At(along, at)) { Inspect = false, Style = StyleRole.Crosshair };
 
-    // --- [MEASURING]
+    // --- [MEASURES]
 
     private Notation Lengths
         => (_chart.DistanceNotation || _plane.Dimension(_plane is PlotPlane.Polar ? PhysicalAxis.Vertical : _primary.Along).Bind(static axis => axis.Notation))
@@ -345,6 +343,21 @@ internal sealed class ChartDrawing {
 
     // --- [PANELS]
 
+    private Option<View> Listing {
+        get {
+            Seq<LegendEntry> entries = toSeq(_layers.Filter(layer => Listed(layer.Series)).OrderBy(static layer => layer.Ordinal)).Map(layer => new LegendEntry(layer.Series.Key, layer.Series.Name) {
+                Figure = (layer.Series.Legend || layer.Marks.Traced).IfNone(static () => new Figure.Region()),
+                Role = layer.Series.Role,
+                Color = layer.Series.Color,
+                Value = layer.Series.Value.Filter(_ => _color.IsNone),
+            }).Strict();
+            return Some(new Legend(entries.Count > 1 || _chart.Shown.IsSome ? entries : []) {
+                Color = _chart.Color,
+                Shown = _chart.Shown.IfNone(() => Bound.ReadOnly(new Key.Named(nameof(Chart.Shown)), _title, _visible)) with { Value = _visible },
+            }).Filter(static legend => legend.Color.IsSome || !legend.Entries.IsEmpty).Map<View>(static legend => legend);
+        }
+    }
+
     private Seq<View> Panels(BuildContext context, Option<Nearest> cursor) {
         Seq<View> choices = _navigation.Filter(_ => !_chart.Saved.IsEmpty).Map<View>(navigation => new ChoiceField<PlotPlane>(navigation.Plane) {
             Offered = _chart.Saved.Map(static saved => saved.Plane),
@@ -371,21 +384,6 @@ internal sealed class ChartDrawing {
             return listed.IsEmpty || hud.IsEmpty ? Stacked(Sizing.Content)
                 : new View.Fitted(Stacked(Sizing.Content), Stacked(Sizing.Fill)) { Along = PhysicalAxis.Vertical }.Grown();
         }).Strict();
-    }
-
-    private Option<View> Listing {
-        get {
-            Seq<LegendEntry> entries = toSeq(_layers.Filter(layer => Listed(layer.Series)).OrderBy(static layer => layer.Ordinal)).Map(layer => new LegendEntry(layer.Series.Key, layer.Series.Name) {
-                Figure = (layer.Series.Legend || layer.Marks.Traced).IfNone(static () => new Figure.Region()),
-                Role = layer.Series.Role,
-                Color = layer.Series.Color,
-                Value = layer.Series.Value.Filter(_ => _color.IsNone),
-            }).Strict();
-            return Some(new Legend(entries.Count > 1 || _chart.Shown.IsSome ? entries : []) {
-                Color = _chart.Color,
-                Shown = _chart.Shown.IfNone(() => Bound.ReadOnly(new Key.Named(nameof(Chart.Shown)), _title, _visible)) with { Value = _visible },
-            }).Filter(static legend => legend.Color.IsSome || !legend.Entries.IsEmpty).Map<View>(static legend => legend);
-        }
     }
 
     // --- [OVERVIEW]

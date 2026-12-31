@@ -22,6 +22,11 @@ internal static class AppKitBackdrop {
         return next;
     }
 
+    internal static void Removed(NSView view) {
+        view.RemoveFromSuperview();
+        view.Dispose();
+    }
+
     private static NSView Configured(Option<NSView> prior, BackdropShape shape, bool floating) {
         float radius = shape.Corners.Uniform.IfNone(0f);
         if (shape.Backdrop is Backdrop.Glass glass) {
@@ -37,10 +42,5 @@ internal static class AppKitBackdrop {
         blur.BlendingMode = floating ? NSVisualEffectBlendingMode.BehindWindow : NSVisualEffectBlendingMode.WithinWindow;
         Optional(blur.Layer).Iter(layer => (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) = (radius, CACornerCurve.Continuous, radius > 0f));
         return blur;
-    }
-
-    internal static void Removed(NSView view) {
-        view.RemoveFromSuperview();
-        view.Dispose();
     }
 }

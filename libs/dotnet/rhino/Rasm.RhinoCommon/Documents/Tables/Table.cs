@@ -17,28 +17,37 @@ public abstract class Table<T> where T : ModelComponent, new() {
 
     private readonly Lazy<Seq<(Func<T, object?> Read, Func<T, Step<T>> Take)>> _settings;
 
+    public virtual IEqualityComparer<string> Names { get; } = ComponentRef.Names<T>();
+
     protected Table()
         => _settings = new(() => (ComponentContent.Settings(typeof(T)).Map(static property => (
                 Read: new Func<T, object?>(property.GetValue),
                 Take: new Func<T, Step<T>>(prior => Step.Write<T>(row => IO.lift(() => property.SetValue(row, property.GetValue(prior))), property.Name))))
             + Contents).Strict());
 
+    private static Func<Guid, Option<T>> Found(RhinoDoc doc) => id => Optional(doc.Manifest.FindId<T>(id));
+    private static bool Same(Seq<object?> left, Seq<object?> right) => left.Zip(right).ForAll(static pair => Conversions.Same(pair.First, pair.Second));
+
+    private bool Same(T live, T staged) {
+        return ReferenceEquals(live, staged) || Alike();
+
+        bool Alike() {
+            using T held = Copy(live);
+            return Same(Content(held), Content(staged));
+        }
+    }
+
+    private Func<T, bool> Used(RhinoDoc doc, Prune prune) => prune == Prune.Purge ? static _ => false : InUse(doc);
+    private Fin<Func<RhinoDoc, T, bool>> Removal(Prune prune) => prune.Map(delete: Fin.Succ(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
+
     // --- [ROWS]
 
-    public virtual IEqualityComparer<string> Names { get; } = ComponentRef.Names<T>();
-
     protected abstract RhinoDocCommonTable<T> Host(RhinoDoc doc);
-
     protected internal virtual Seq<T> Live(RhinoDoc doc) => Conversions.Rows(Host(doc)).Filter(static row => !row.IsDeleted).Strict();
-
     public IO<Seq<T>> Rows(RhinoDoc doc) => IO.lift(() => Live(doc)).OnMainThread;
-
     protected virtual string Key(T row) => row.Name;
-
     protected virtual (Option<string> Above, string Name) Place(string key) => (None, key);
-
     protected virtual Option<Guid> Parent(T row) => None;
-
     protected virtual Seq<Step<T>> At(Guid parent, string name) => [Step.Set(static (T row) => row.Name, name)];
 
     protected virtual IO<Option<T>> Located(RhinoDoc doc, ComponentRef<T> address, bool deleted)
@@ -48,8 +57,6 @@ public abstract class Table<T> where T : ModelComponent, new() {
 
     public IO<T> Find(RhinoDoc doc, ComponentRef<T> address, bool deleted = false)
         => Located(doc, address, deleted).Bind(found => IO.lift(found.ToFin(address.Missing)));
-
-    private static Func<Guid, Option<T>> Found(RhinoDoc doc) => id => Optional(doc.Manifest.FindId<T>(id));
 
     // --- [CONTENT]
 
@@ -74,32 +81,16 @@ public abstract class Table<T> where T : ModelComponent, new() {
     internal Seq<object?> Content(T row)
         => _settings.Value.Map(setting => setting.Read(row)).Add(ComponentContent.Digest(row).Match<object?>(Some: static digest => digest, None: () => ComponentContent.UserData(row))).Strict();
 
-    private static bool Same(Seq<object?> left, Seq<object?> right) => left.Zip(right).ForAll(static pair => Conversions.Same(pair.First, pair.Second));
-
-    private bool Same(T live, T staged) {
-        return ReferenceEquals(live, staged) || Alike();
-
-        bool Alike() {
-            using T held = Copy(live);
-            return Same(Content(held), Content(staged));
-        }
-    }
-
     // --- [WRITES]
 
-    protected virtual T Fresh() => new();
-
-    protected abstract T Copy(T live);
-
-    protected abstract string FreeName(RhinoDoc doc);
-
-    protected abstract int Insert(RhinoDoc doc, T row);
-
-    protected abstract bool Write(RhinoDoc doc, T row, int index);
-
     protected virtual Option<Func<RhinoDoc, T, int>> Reference => None;
-
     protected virtual Option<Func<RhinoDoc, int, bool>> Restore => None;
+
+    protected virtual T Fresh() => new();
+    protected abstract T Copy(T live);
+    protected abstract string FreeName(RhinoDoc doc);
+    protected abstract int Insert(RhinoDoc doc, T row);
+    protected abstract bool Write(RhinoDoc doc, T row, int index);
 
     public IO<T> Put(RhinoDoc doc, ComponentRef<T> address, Seq<Step<T>> edits, bool reference = false)
         => Commits.Write(doc, Insertion(reference).Bind(insert => address.Put(
@@ -179,9 +170,7 @@ public abstract class Table<T> where T : ModelComponent, new() {
     protected virtual Option<Func<RhinoDoc, T, bool>> Purge => None;
 
     protected internal virtual bool Stays(RhinoDoc doc, T row) => false;
-
     protected internal virtual Func<T, bool> InUse(RhinoDoc doc) => static _ => false;
-
     protected virtual bool Delete(RhinoDoc doc, T row) => Host(doc).Delete(row);
 
     public IO<ComponentIdentity> Remove(RhinoDoc doc, ComponentRef<T> address, Prune prune)
@@ -190,10 +179,6 @@ public abstract class Table<T> where T : ModelComponent, new() {
             from free in IO.lift(() => Fault.Unless(!Used(doc, prune)(row), RhinoReason.Taken, Key(row)))
             from removed in Removed(doc, row, prune)
             select removed);
-
-    private Func<T, bool> Used(RhinoDoc doc, Prune prune) => prune == Prune.Purge ? static _ => false : InUse(doc);
-
-    private Fin<Func<RhinoDoc, T, bool>> Removal(Prune prune) => prune.Map(delete: Fin.Succ(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
 
     internal IO<ComponentIdentity> Removed(RhinoDoc doc, T row, Prune prune)
         => from remove in IO.lift(() => Removal(prune))
@@ -385,7 +370,6 @@ public abstract class Table<T> where T : ModelComponent, new() {
 
 public abstract class CurrentTable<T> : Table<T> where T : ModelComponent, new() {
     protected abstract int CurrentIndex(RhinoDoc doc);
-
     protected internal override bool Stays(RhinoDoc doc, T row) => row.Index == CurrentIndex(doc);
 
     protected internal override Func<T, bool> InUse(RhinoDoc doc) {
@@ -394,9 +378,7 @@ public abstract class CurrentTable<T> : Table<T> where T : ModelComponent, new()
     }
 
     protected abstract bool Activate(RhinoDoc doc, int index);
-
     protected virtual IO<Unit> Opened(RhinoDoc doc, T row) => unitIO;
-
     public IO<T> Current(RhinoDoc doc) => IO.lift(() => CurrentIndex(doc)).Bind(index => Find(doc, index)).OnMainThread;
 
     public IO<Unit> MakeCurrent(RhinoDoc doc, ComponentRef<T> address) {

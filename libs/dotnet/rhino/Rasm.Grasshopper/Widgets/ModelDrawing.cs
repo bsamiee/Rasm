@@ -76,8 +76,10 @@ internal sealed class ModelDrawing {
     private readonly Ref<Seq<MaterialSurfaces>> _surfaces = Ref(Seq<MaterialSurfaces>());
     private readonly Atom<Seq<Graphic>> _graphics = Atom(Seq<Graphic>());
     private readonly Ref<Option<Owned<uint>>> _conduit = Ref(Option<Owned<uint>>.None);
+
     private readonly Ref<HashMap<MaterialAppearance, Owned<Ref<Option<Owned<DisplayMaterial>>>>>> _materials =
         Ref(HashMap<MaterialAppearance, Owned<Ref<Option<Owned<DisplayMaterial>>>>>());
+
     private readonly Ref<HashMap<TextureLayout, Owned<HashMap<SurfacePiece, Seq<Mesh>>>>> _meshes = Ref(HashMap<TextureLayout, Owned<HashMap<SurfacePiece, Seq<Mesh>>>>());
 
     internal BoundingBox Bounds => _graphics.Value.Fold(BoundingBox.Empty, static (box, graphic) => BoundingBox.Union(box, graphic.Bounds));

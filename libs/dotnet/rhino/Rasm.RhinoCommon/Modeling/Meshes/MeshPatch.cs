@@ -9,9 +9,7 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
     public static MeshPatch Polygon { get; } = new Plain();
 
     private sealed record Plain : MeshPatch { public override string ToString() => nameof(Polygon); }
-
     public sealed record Boundary : MeshPatch { public Option<MeshingParameters> Meshing { get; init; } }
-
     public sealed record Lines(int MaximumSides) : MeshPatch;
 
     public sealed record Filled : MeshPatch {

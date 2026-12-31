@@ -18,18 +18,15 @@ public sealed class PlotGeometryTests {
     private static readonly PlotColumns s_level = new(3, PlotColumn.Index, PlotColumn.Constant(1d));
 
     private static BufferLease Leased<T>(params ReadOnlySpan<T> values) where T : unmanaged => TestHost.Renderer.Textures.Leased(values).ThrowIfFail();
-
     private static PlotColumn Column(BufferLease values, Option<(BufferLease Bits, int Offset)> present = default) => PlotColumn.Of<float>(values, 0, present: present).ThrowIfFail();
-
     private static ReducedLines Reduced(params Seq<PlotColumns> lines) => s_drawing.Reduced(lines).ThrowIfFail();
+    private static float[] Coverage(Vector4[] pixels, int row) => [.. pixels.Skip(row * s_drawing.Size.Width).Take(s_drawing.Size.Width).Select(static pixel => pixel.W)];
 
     private static async Task<Vector4[]> BandedAsync(ReducedLines lines, Option<int> lower = default) {
         Picture band = lines.Band(s_drawing.Size.Solid(Vector4.Zero), 0, PlotResponse.Color(Vector4.One), lower).ThrowIfFail();
         PixelFrame drawn = await TestHost.Renderer.Rendered(band).RunAsync(TestContext.Current.CancellationToken);
         return [.. drawn.View.Span];
     }
-
-    private static float[] Coverage(Vector4[] pixels, int row) => [.. pixels.Skip(row * s_drawing.Size.Width).Take(s_drawing.Size.Width).Select(static pixel => pixel.W)];
 
     // --- [COLUMNS]
 
@@ -63,6 +60,8 @@ public sealed class PlotGeometryTests {
         Assert.Equal((1f, -1f, 3u, number), (buckets.size, buckets.first, buckets.count, buckets.number));
     }
 
+    // --- [LINES]
+
     [Fact]
     public void LinesKeepEveryRowUnlessTheirOrderIsCertain()
         => Assert.Equal([44, 16_777_218], Seq(16_777_217, 16_777_218).Map(static rows => Reduced(s_level with { Count = rows }).Joints.Count));
@@ -78,8 +77,6 @@ public sealed class PlotGeometryTests {
         _ = Expect.FailedReason(line.RunRange(1), ImagingReason.Range);
         _ = Expect.FailedReason(line.Band(s_drawing.Size.Solid(Vector4.Zero), 0, PlotResponse.Color(Vector4.One), lower: -1), ImagingReason.Range);
     }
-
-    // --- [LINES]
 
     [Fact]
     public void EachLineKeepsRoomForItsOwnRows() {

@@ -10,6 +10,8 @@ namespace Rasm.Imaging.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class VectorDrawingTests {
+    private static readonly Unicolour s_black = new(ColourSpace.Rgb, 0d, 0d, 0d);
+
     [Fact]
     public void AStemMeetsTheRoundOfALetterInACornerSoThatAToolCutsItStraight() {
         UnitsNet.Length tolerance = UnitsNet.Length.FromMillimeters(0.01d);
@@ -44,10 +46,6 @@ public sealed class VectorDrawingTests {
         Assert.Equal<(double, double)>([(1d, 1d), (39d, 1d), (61d, 1d), (99d, 1d)], Millimeters(line));
         Assert.Equal<uint>([ShadingTypes.field_none, 0u, ShadingTypes.field_none, 2u], line.Waypoints(UnitsNet.Length.FromMicrometers(1)).ThrowIfFail().Map(static place => place.from));
     }
-
-    // --- [FIXTURES]
-
-    private static readonly Unicolour s_black = new(ColourSpace.Rgb, 0d, 0d, 0d);
 
     private static VectorDrawing.Shape Drawn(VectorStroke stroke) => new(VectorPath.From("M0 0H100").ThrowIfFail(), stroke) { Unit = UnitsNet.Length.FromMillimeters(1) };
 

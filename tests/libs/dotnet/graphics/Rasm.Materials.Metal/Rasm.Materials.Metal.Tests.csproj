@@ -4,6 +4,7 @@
 
     <PropertyGroup>
         <Description>Textures and commands of an Apple silicon GPU a material is formed into</Description>
+
         <TestHost>metal</TestHost>
     </PropertyGroup>
 

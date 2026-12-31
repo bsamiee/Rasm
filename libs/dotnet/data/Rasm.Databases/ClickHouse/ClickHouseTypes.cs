@@ -17,11 +17,12 @@ namespace Rasm.Databases.ClickHouse;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class ClickHouseTypes {
-    internal static IDataProvider Provider { get; } = ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver);
-
     private const string Instants = "DateTime64(7, 'UTC')";
+    private const string Segment = """(?<part>[A-Za-z0-9_$]+|`(?:[^`\\]|\\[`\\]|``)+`|"(?:[^"\\]|\\["\\]|"")+")""";
 
     private static readonly NumberFormatInfo s_numbers = new() { NaNSymbol = "nan", PositiveInfinitySymbol = "inf", NegativeInfinitySymbol = "-inf" };
+
+    internal static IDataProvider Provider { get; } = ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver);
 
     internal static MappingSchema Schema { get; } = Seq(
             Scalar(new DbDataType(typeof(DateTime), DataType.DateTime64, Instants)),
@@ -57,17 +58,13 @@ internal static partial class ClickHouseTypes {
                 Vector))
         .Fold(new MappingSchema(), static (schema, register) => register(schema));
 
+    [GeneratedRegex(@"\A" + Segment + @"(?:\." + Segment + @")?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Reference { get; }
+
+    // --- [NAMES]
+
     internal static string Quoted(string name) => $"`{name.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("`", @"\`", StringComparison.Ordinal)}`";
-
     internal static string Qualified(string database, string name) => $"{Quoted(database)}.{Quoted(name)}";
-
-    internal static string StringLiteral(string value)
-        => $"'{value
-            .Replace(@"\", @"\\", StringComparison.Ordinal)
-            .Replace("'", @"\'", StringComparison.Ordinal)
-            .Replace("\0", @"\0", StringComparison.Ordinal)
-            .Replace("\r", @"\r", StringComparison.Ordinal)
-            .Replace("\n", @"\n", StringComparison.Ordinal)}'";
 
     internal static Fin<string> ValidateIdentifier(string? identifier)
         => !string.IsNullOrWhiteSpace(identifier) && identifier.All(static c => c is >= ' ' and not '\x7F')
@@ -79,11 +76,6 @@ internal static partial class ClickHouseTypes {
             ? format
             : Fault.Of(StorageReason.Invalid, Optional(format));
 
-    private const string Segment = """(?<part>[A-Za-z0-9_$]+|`(?:[^`\\]|\\[`\\]|``)+`|"(?:[^"\\]|\\["\\]|"")+")""";
-
-    [GeneratedRegex(@"\A" + Segment + @"(?:\." + Segment + @")?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex Reference { get; }
-
     internal static Fin<string> FormatReference(string? name, bool qualified)
         => string.IsNullOrWhiteSpace(name) ? Fault.Of(StorageReason.Invalid, Optional(name))
             : Reference.Match(name.Trim()).Groups["part"].Captures switch {
@@ -91,11 +83,6 @@ internal static partial class ClickHouseTypes {
                 [var database, var table] when qualified => (Identifier(database.Value), Identifier(table.Value)).Apply(Qualified).As(),
                 _ => Fault.Of(StorageReason.Invalid, name),
             };
-
-    private static Fin<string> Identifier(string part)
-        => ValidateIdentifier(part[0] is '`' or '"'
-            ? Regex.Unescape(part[1..^1].Replace(new string(part[0], 2), part[0].ToString(), StringComparison.Ordinal))
-            : part);
 
     internal static Fin<string> TableName(EntityDescriptor entity)
         => string.IsNullOrEmpty(entity.DatabaseName)
@@ -110,6 +97,30 @@ internal static partial class ClickHouseTypes {
                 ? $"Nullable({type})"
                 : type);
     }
+
+    private static Fin<string> Identifier(string part)
+        => ValidateIdentifier(part[0] is '`' or '"'
+            ? Regex.Unescape(part[1..^1].Replace(new string(part[0], 2), part[0].ToString(), StringComparison.Ordinal))
+            : part);
+
+    // --- [LITERALS]
+
+    internal static string StringLiteral(string value)
+        => $"'{value
+            .Replace(@"\", @"\\", StringComparison.Ordinal)
+            .Replace("'", @"\'", StringComparison.Ordinal)
+            .Replace("\0", @"\0", StringComparison.Ordinal)
+            .Replace("\r", @"\r", StringComparison.Ordinal)
+            .Replace("\n", @"\n", StringComparison.Ordinal)}'";
+
+    private static void Timestamp(StringBuilder sql, DateTime utc) => sql.Append(CultureInfo.InvariantCulture, $"CAST('{utc:yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})");
+
+    private static void Vector(StringBuilder sql, ReadOnlyMemory<float> vector)
+        => sql.Append("CAST([")
+            .AppendJoin(", ", MemoryMarshal.ToEnumerable(vector).Select(static value => value.ToString("R", s_numbers)))
+            .Append("] AS Array(Float32))");
+
+    // --- [FILTERS]
 
     internal static Fin<string> FilterSql<T>(MappingSchema mapping, Filter<T> filter) where T : class
         => filter.Bind(
@@ -155,12 +166,7 @@ internal static partial class ClickHouseTypes {
             NodaTime.Duration span => string.Create(CultureInfo.InvariantCulture, $"toInt128('{span.ToBigIntegerNanoseconds()}')"),
         };
 
-    private static void Timestamp(StringBuilder sql, DateTime utc) => sql.Append(CultureInfo.InvariantCulture, $"CAST('{utc:yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})");
-
-    private static void Vector(StringBuilder sql, ReadOnlyMemory<float> vector)
-        => sql.Append("CAST([")
-            .AppendJoin(", ", MemoryMarshal.ToEnumerable(vector).Select(static value => value.ToString("R", s_numbers)))
-            .Append("] AS Array(Float32))");
+    // --- [MAPPINGS]
 
     private static Func<MappingSchema, MappingSchema> Literal<TValue, TBound>(Func<TValue, TBound> bind, Action<StringBuilder, TBound> write)
         => schema => schema.SetValueToSqlConverter(typeof(TValue), (sql, _, _, value) => write(sql, bind((TValue)value)));

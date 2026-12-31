@@ -23,6 +23,8 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
     private Seq<Type> Open { get; init; }
     internal bool Vacant { get; init; }
 
+    // --- [DERIVATION]
+
     internal static Slot Parameter(IParameterShape parameter, ParameterInfo? source) {
         Option<string> name = Conversions.Present(source?.Name) || Conversions.Present(parameter.Name);
         return new(
@@ -39,15 +41,10 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             (Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))).Run().ToOption());
 
     internal Name Named(Type type) => Key.IfNone(() => new Name(type.Name));
-
     internal string Category(Type type) => Title.IfNone(() => StateShape.Worded(type.Name));
-
     internal Slot Within(Type type) => this with { Open = Open.Add(type) };
-
     internal bool Holds(Type type) => Open.Exists(held => held == type);
-
     internal Fault<RhinoReason> Missing(Type type) => Fault.Of(RhinoReason.Missing, (Named(type), type));
-
     internal Fault<RhinoReason> Repeated(Type type) => Fault.Of(RhinoReason.Repeated, (Named(type), type));
 
     internal Slot Under(Type owner, string identifier)
@@ -64,6 +61,8 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             Help = member.Help,
             Range = range || member.Range,
         };
+
+    // --- [PORTS]
 
     internal Port<T> Leaf<T>(Access access, Requirement requirement, PortCodec codec) where T : notnull {
         Option<T> stated = Fallback.Bind(static held => held switch { T value => Some(value), Option<T> option => option, _ => None });
@@ -93,6 +92,8 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
     internal static Seq<Port> Placed(Seq<Port> ports, Placement.Optional placement)
         => ports.Map(port => port with { Placement = placement, Requirement = Requirement.MayBeMissing }).Strict();
 
+    // --- [CARRIERS]
+
     internal static Option<Type> Argument(Type type, Type definition)
         => type.IsConstructedGenericType && type.GetGenericTypeDefinition() == definition ? Some(type.GenericTypeArguments[0]) : None;
 
@@ -103,6 +104,8 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
 
     internal static Access AccessOf<T>(Type container) where T : notnull
         => container == typeof(Tree<T>) ? Access.Tree : container == typeof(Twig<T>) ? Access.Twig : Access.Item;
+
+    // --- [CHOICES]
 
     internal static PortCodec<T> Selected<T>() where T : notnull {
         Seq<Preset<T>> presets = DerivedDefaults<T>.Presets;

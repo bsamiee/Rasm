@@ -28,10 +28,15 @@ public sealed record ColorMatch(
 
     public Seq<string> References { get; init; }
     public Option<string> Measured { get; init; }
+
     [Range(0.01f, 2f)] public float Limit { get; init; } = 0.25f;
+
     [Range(0.001f, 1f)][Usual(0.01d, 0.1d)] public float NeutralReach { get; init; } = 0.03f;
+
     public Unicolour ProtectedColor { get; init; } = new(ColourSpace.Oklab, 0.7d, 0.05d, 0.06d);
+
     [Range(0.01f, 1f)] public float ProtectedReach { get; init; } = 0.1f;
+
     public MatchFit Fit { get; init; } = MatchFit.Default;
     public Option<Coverage> Kept { get; init; }
     public Seq<ColorAnchor> Anchors { get; init; }
@@ -72,13 +77,16 @@ public sealed record MatchedPart(Coverage Where, Option<string> Reference = defa
     public static Seq<DomainRule<MatchedPart>> Domains { get; } = [DomainRule.Of(static (MatchedPart state) => state.Reference, static _ => EffectFiles.Picture)];
 
     public Seq<string> References { get; init; }
+
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float Strength { get; init; } = 0.65f;
+
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float Tone { get; init; } = 1f;
+
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float Color { get; init; } = 1f;
+
     public Seq<ColorAnchor> Anchors { get; init; }
 
     internal Seq<string> Pictures => Reference.ToSeq() + References;
-
     internal bool Inactive => Anchors.IsEmpty && (Strength is 0f || (Tone is 0f && Color is 0f));
 }
 

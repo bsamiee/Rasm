@@ -45,8 +45,6 @@ public sealed record PushTopic(Uri Server, string Name) {
     public NodaTime.Duration Within { get; init; } = NodaTime.Duration.FromMinutes(1);
     public int Attempts { get; init; } = 6;
 
-    // --- [DELIVERY]
-
     public IO<Unit> Send(PushMessage message, TimeProvider clock, Option<HttpClient> client = default)
         => from absolute in IO.lift(Fault.Unless(Server.IsAbsoluteUri, RhinoReason.Unqualified, Server))
            let address = new Uri(Server, Uri.EscapeDataString(Name))

@@ -105,14 +105,6 @@ internal readonly record struct CalloutSite(Vector2d Offset) : IInterpolated<Cal
 }
 
 internal readonly record struct Box2d(Interval X, Interval Y) {
-    internal static Box2d Around(double radius) => new(new Interval(-radius, radius), new Interval(-radius, radius));
-
-    internal static Box2d Spanning(Seq<Vector2d> corners)
-        => corners.Fold(new Box2d(new Interval(double.PositiveInfinity, double.NegativeInfinity), new Interval(double.PositiveInfinity, double.NegativeInfinity)),
-            static (box, corner) => new(
-                new Interval(double.Min(box.X.T0, corner.X), double.Max(box.X.T1, corner.X)),
-                new Interval(double.Min(box.Y.T0, corner.Y), double.Max(box.Y.T1, corner.Y))));
-
     internal bool IsEmpty => !(X.T1 > X.T0 && Y.T1 > Y.T0);
 
     internal SKRect Enclosure => new(float.BitDecrement((float)X.T0), float.BitDecrement((float)Y.T0),
@@ -122,14 +114,18 @@ internal readonly record struct Box2d(Interval X, Interval Y) {
         => Seq((From: new Vector2d(X.T0, Y.T0), To: new Vector2d(X.T1, Y.T0)), (From: new Vector2d(X.T1, Y.T0), To: new Vector2d(X.T1, Y.T1)),
             (From: new Vector2d(X.T1, Y.T1), To: new Vector2d(X.T0, Y.T1)), (From: new Vector2d(X.T0, Y.T1), To: new Vector2d(X.T0, Y.T0)));
 
+    internal static Box2d Around(double radius) => new(new Interval(-radius, radius), new Interval(-radius, radius));
+
+    internal static Box2d Spanning(Seq<Vector2d> corners)
+        => corners.Fold(new Box2d(new Interval(double.PositiveInfinity, double.NegativeInfinity), new Interval(double.PositiveInfinity, double.NegativeInfinity)),
+            static (box, corner) => new(
+                new Interval(double.Min(box.X.T0, corner.X), double.Max(box.X.T1, corner.X)),
+                new Interval(double.Min(box.Y.T0, corner.Y), double.Max(box.Y.T1, corner.Y))));
+
     internal bool Includes(Vector2d point) => X.IncludesParameter(point.X) && Y.IncludesParameter(point.Y);
-
     internal Box2d Shifted(Vector2d by) => new(new Interval(X.T0 + by.X, X.T1 + by.X), new Interval(Y.T0 + by.Y, Y.T1 + by.Y));
-
     internal Box2d Scaled(double factor) => new(new Interval(X.T0 * factor, X.T1 * factor), new Interval(Y.T0 * factor, Y.T1 * factor));
-
     internal Box2d Inflated(double margin) => new(new Interval(X.T0 - margin, X.T1 + margin), new Interval(Y.T0 - margin, Y.T1 + margin));
-
     internal Vector2d Clamp(Vector2d site) => new(double.Clamp(site.X, X.T0, X.T1), double.Clamp(site.Y, Y.T0, Y.T1));
 
     internal Box2d Union(Box2d other)
@@ -137,9 +133,7 @@ internal readonly record struct Box2d(Interval X, Interval Y) {
             : new(new Interval(double.Min(X.T0, other.X.T0), double.Max(X.T1, other.X.T1)), new Interval(double.Min(Y.T0, other.Y.T0), double.Max(Y.T1, other.Y.T1)));
 
     internal double Support(Vector2d axis) => double.Max(X.T0 * axis.X, X.T1 * axis.X) + double.Max(Y.T0 * axis.Y, Y.T1 * axis.Y);
-
     internal Interval Project(Vector2d axis) => new(-Support(-axis), Support(axis));
-
     internal double Depth(Vector2d at) => double.Min(double.Min(at.X - X.T0, X.T1 - at.X), double.Min(at.Y - Y.T0, Y.T1 - at.Y));
 
     internal double Overlap(Box2d other)
@@ -172,10 +166,10 @@ internal sealed class LensOutline {
 
     private readonly Seq<(Vector2d From, Vector2d Along)> _edges;
 
+    internal Box2d Bounds { get; }
+
     private LensOutline(Seq<(Vector2d From, Vector2d Along)> edges)
         => (_edges, Bounds) = (edges, Box2d.Spanning(edges.Map(static edge => edge.From)));
-
-    internal Box2d Bounds { get; }
 
     internal Seq<Vector2d> Vertices => _edges.Map(static edge => edge.From);
 
@@ -198,6 +192,8 @@ internal sealed class LensOutline {
                 .Bind(static polyline => Of(toSeq(polyline).Map(static at => new Vector2d(2d * at.X - 1d, 1d - 2d * at.Y)))),
             clip);
     }
+
+    // --- [QUERIES]
 
     internal double Support(Vector2d axis) => Vertices.Map(point => point * axis).Max(double.NegativeInfinity);
 
@@ -251,6 +247,8 @@ internal sealed class LensOutline {
             .Map(point => double.Max(0d, double.Max(double.Abs(point.X) - margin.X, double.Abs(point.Y) - margin.Y))).Min(1d);
     }
 
+    // --- [SEGMENTS]
+
     private Seq<double> Exits(Vector2d origin, Vector2d direction)
         => _edges.Choose(edge => Intersection(origin, direction, edge.From, edge.Along)).Filter(static reach => reach > 0d);
 
@@ -284,9 +282,7 @@ internal sealed class LensOutline {
 
 internal sealed record CalloutFootprint(double Radius, Option<LensOutline> Outline, Box2d Caption) {
     internal Box2d Body => Outline.Map(outline => outline.Bounds.Scaled(Radius)).IfNone(() => Box2d.Around(Radius));
-
     internal Box2d Extent => Body.Union(Caption);
-
     internal Seq<Box2d> Boxes => Radius <= 0d ? [Caption] : Caption.IsEmpty ? [Body] : [Body, Caption];
 
     internal double Support(Vector2d axis)
@@ -321,10 +317,6 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
     private readonly SpatialIndex<(Vector2d From, Vector2d To)> _obstacles = Index(Obstacles);
 
     public Seq<(Vector2d From, Vector2d To)> Obstacles { get; init => (field, _obstacles) = (value, Index(value)); } = Obstacles;
-
-    private static SpatialIndex<(Vector2d From, Vector2d To)> Index(Seq<(Vector2d From, Vector2d To)> segments)
-        => SpatialIndex.Of(segments.Map(static segment => (Box2d.Spanning([segment.From, segment.To]).Enclosure, segment)));
-
     internal Seq<(Vector2d From, Vector2d To)> ProtectedLines { get; init; }
     internal Seq<Vector2d> Protected { get; init; }
     internal Seq<Vector2d> Clear { get => field.IsEmpty ? Protected : field; init; }
@@ -345,12 +337,17 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
         }
     }
 
+    private static SpatialIndex<(Vector2d From, Vector2d To)> Index(Seq<(Vector2d From, Vector2d To)> segments)
+        => SpatialIndex.Of(segments.Map(static segment => (Box2d.Spanning([segment.From, segment.To]).Enclosure, segment)));
+
     internal bool Admits(Vector2d site) => Bounds.Exists(bounds => Admits(bounds, site));
 
     private bool Admits(Box2d bounds, Vector2d site)
         => site.IsValid && bounds.Includes(site) && Protected.ForAll(point => Footprint.Depth(point - site) < 0d)
             && !Occupied.Exists(other => Footprint.Overlaps(other.Shifted(-site)))
             && !ProtectedLines.Exists(line => Footprint.Crossing(line.From - site, line.To - site, LeaderRadius) > 0d);
+
+    // --- [LEADERS]
 
     internal Seq<Vector2d> Lead(Vector2d site)
         => Seq(Option<Vector2d>.None, Some(new Vector2d(site.X, 0d)), Some(new Vector2d(0d, site.Y)))
@@ -385,6 +382,8 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
 
         double Distance((Vector2d From, Vector2d To) line) => LensOutline.Separation(from, step, line.From, line.To - line.From);
     }
+
+    // --- [SEARCH]
 
     internal Option<Vector2d> Sited(Seq<Vector2d> sites, Option<Vector2d> prior, double hold)
         => Best(Fits(sites, prior, lead: false, hold), static fit => fit, hold).Map(static fit => fit.At);
@@ -460,6 +459,8 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
 
         return (within, farthest);
     }
+
+    // --- [SCORING]
 
     private (double Length, double Angle, double Direction, double Cost) Turned(Vector2d site) {
         double length = CalloutSite.Length(site);

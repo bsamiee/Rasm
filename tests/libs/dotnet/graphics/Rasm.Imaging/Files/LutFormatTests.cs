@@ -15,6 +15,29 @@ namespace Rasm.Imaging.Tests.Files;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LutFormatTests(Fixtures fixtures) {
+    private static readonly float[] s_volume = [.. from blue in Enumerable.Range(0, 2) from green in Enumerable.Range(0, 2) from red in Enumerable.Range(0, 2)
+                                                   from value in new[] { red, green / 3f, blue / 5f } select value];
+
+    private static string Rows(bool redFirst, float white, bool numbered = false)
+        => string.Join('\n', Enumerable.Range(0, 8).Select(row => {
+            (int first, int last) = (row % 2, row / 4);
+            (int red, int blue) = redFirst ? (first, last) : (last, first);
+            string colors = string.Create(CultureInfo.InvariantCulture, $"{red * white} {row / 2 % 2 * white / 3f} {blue * white / 5f}");
+            return numbered ? string.Create(CultureInfo.InvariantCulture, $"{row} {colors}") : colors;
+        }));
+
+    private static byte[] VolumeDds() {
+        byte[] file = new byte[148 + 8 * sizeof(uint)];
+        "DDS "u8.CopyTo(file);
+        "DX10"u8.CopyTo(file.AsSpan(84));
+        (int Offset, uint Value)[] words = [
+            (4, 124), (8, 0x80100F), (12, 2), (16, 2), (20, 8), (24, 2),
+            (76, 32), (80, 4), (108, 0x1008), (112, 0x200000), (128, 67), (132, 4), (140, 1),
+            (148, 0x89010100), (176, 0x7C010040),
+        ];
+        toSeq(words).Iter(word => BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(word.Offset), word.Value));
+        return file;
+    }
 
     // --- [CUBE]
 
@@ -184,17 +207,6 @@ public sealed class LutFormatTests(Fixtures fixtures) {
 
     // --- [VOLUMES]
 
-    private static readonly float[] s_volume = [.. from blue in Enumerable.Range(0, 2) from green in Enumerable.Range(0, 2) from red in Enumerable.Range(0, 2)
-                                                   from value in new[] { red, green / 3f, blue / 5f } select value];
-
-    private static string Rows(bool redFirst, float white, bool numbered = false)
-        => string.Join('\n', Enumerable.Range(0, 8).Select(row => {
-            (int first, int last) = (row % 2, row / 4);
-            (int red, int blue) = redFirst ? (first, last) : (last, first);
-            string colors = string.Create(CultureInfo.InvariantCulture, $"{red * white} {row / 2 % 2 * white / 3f} {blue * white / 5f}");
-            return numbered ? string.Create(CultureInfo.InvariantCulture, $"{row} {colors}") : colors;
-        }));
-
     public static TheoryData<LutFormat, string, string> Volumes { get; } = new() {
         { LutFormat.Itx, "LUT_3D_SIZE 2\n\n", Rows(redFirst: true, 1f) },
         { LutFormat.PanasonicVlt, "# panasonic vlt file version 1.0\n# source vlt file \"look\"\nLUT_3D_SIZE 2\n\n", Rows(redFirst: true, 4095f) },
@@ -310,19 +322,6 @@ public sealed class LutFormatTests(Fixtures fixtures) {
 
     // --- [DDS]
 
-    private static byte[] VolumeDds() {
-        byte[] file = new byte[148 + 8 * sizeof(uint)];
-        "DDS "u8.CopyTo(file);
-        "DX10"u8.CopyTo(file.AsSpan(84));
-        (int Offset, uint Value)[] words = [
-            (4, 124), (8, 0x80100F), (12, 2), (16, 2), (20, 8), (24, 2),
-            (76, 32), (80, 4), (108, 0x1008), (112, 0x200000), (128, 67), (132, 4), (140, 1),
-            (148, 0x89010100), (176, 0x7C010040),
-        ];
-        toSeq(words).Iter(word => BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(word.Offset), word.Value));
-        return file;
-    }
-
     [Fact]
     public async Task ASharedExponentVolumeReadsWithoutClippingHdrAndIsWrittenBackByteForByte() {
         ColorTransform decoded = LutFormat.DirectDrawSurface.Decode(VolumeDds()).ThrowIfFail();
@@ -376,10 +375,10 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         { LutFormat.ColorCorrection, new ColorTransform.Cdl(Vector3.One, Vector3.Zero, Vector3.One, 1f, Inverted: true) },
     };
 
-    private static ColorTransform.Cube Corner(float value) => ColorTransform.Cube.From(2, (float[])[.. new float[23], value], Vector3.Zero, Vector3.One).ThrowIfFail();
-
     [Theory]
     [MemberData(nameof(Unwritable), DisableDiscoveryEnumeration = true)]
     public void ATransformAFormatCannotHoldIsNotWritten(LutFormat format, ColorTransform transform)
         => _ = Expect.FailedReason(format.Encode(transform, "look", FileMetadata.Empty), ImagingReason.Unsupported);
+
+    private static ColorTransform.Cube Corner(float value) => ColorTransform.Cube.From(2, (float[])[.. new float[23], value], Vector3.Zero, Vector3.One).ThrowIfFail();
 }

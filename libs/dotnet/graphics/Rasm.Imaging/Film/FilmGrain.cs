@@ -26,13 +26,15 @@ public sealed record FilmGrain(
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     [Unit(RatioUnit.DecimalFraction)][Range(0d, 4d)] public Vector3 Speeds { get; init; } = Vector3.One;
+
     [Range(0d, 10d)][Usual(0.5d, 3d)] public float CrystalSize { get; init; } = 1f;
+
     public FilmDevelopment Development { get; init; } = FilmDevelopment.Default;
     public Option<string> Scan { get; init; }
+
     [Range(1e-3d, 0.3d)] public UnitsNet.Length ScanWidth { get; init; } = FilmGauge.Super35.PictureWidth;
 
     public bool Idle => Intensity is 0f || Speeds == Vector3.Zero;
-
     public EffectNeeds Needs => (Gauge.Runs ? Clock.Needs : EffectNeeds.None) with { Images = Scan.ToSeq() };
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);

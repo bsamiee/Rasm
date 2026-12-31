@@ -48,8 +48,6 @@ internal sealed partial class ScriptWord {
 
     private static string Stripped(string raw) => string.Concat(raw.EnumerateRunes().Where(static rune => Rune.IsLetterOrDigit(rune) || rune.Value == '_'));
 
-    // --- [OPTIONS]
-
     internal static Fin<LocalizeStringPair> OptionName(string english, params Seq<string> said) => Paired(isValue: false, english, [english, .. said]);
 
     internal static Fin<LocalizeStringPair> OptionName<TState>(Property<TState> property) where TState : notnull {
@@ -84,6 +82,15 @@ internal sealed partial class ScriptWord {
 internal sealed record BaseQuantity(double Value);
 
 internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQuantity) {
+    private sealed record MaybeValue(object Value) : IShapeReader<ScriptValue> {
+        public ScriptValue Read<TInner>() where TInner : notnull
+            => Value switch {
+                Option<TInner> option => option.Match(Some: Of, None: static () => ScriptWord.None),
+                TInner inner => Of(inner),
+                _ => ScriptWord.None,
+            };
+    }
+
     public override string ToString() => Text().IfFail(static error => error.Message);
 
     internal Fin<string> Text(Option<Notation> notation = default)
@@ -107,6 +114,9 @@ internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQua
 
     // --- [ENCODING]
 
+    internal ScriptValue Based => this is double number ? new BaseQuantity(number) : this;
+    internal Option<string> Word => this is ScriptWord word ? Some<string>(word) : None;
+
     internal static ScriptValue Of<T>(T value) where T : notnull
         => ((value, StateShape.Of<T>()) switch {
             (bool flag, StateShape.Value) => Some<ScriptValue>(flag ? ScriptWord.Yes : ScriptWord.No),
@@ -118,20 +128,7 @@ internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQua
             (_, StateShape.Record or StateShape.Sequence or StateShape.Mapping) => Option<ScriptValue>.None,
         }).IfNone(() => string.Create(CultureInfo.InvariantCulture, $"{value}"));
 
-    internal ScriptValue Based => this is double number ? new BaseQuantity(number) : this;
-
-    internal Option<string> Word => this is ScriptWord word ? Some<string>(word) : None;
-
     private static Option<ScriptValue> Worded(string name) => ScriptWord.Validated(name).ToOption().Map<ScriptValue>(static word => word);
-
-    private sealed record MaybeValue(object Value) : IShapeReader<ScriptValue> {
-        public ScriptValue Read<TInner>() where TInner : notnull
-            => Value switch {
-                Option<TInner> option => option.Match(Some: Of, None: static () => ScriptWord.None),
-                TInner inner => Of(inner),
-                _ => ScriptWord.None,
-            };
-    }
 
     // --- [DECODING]
 
@@ -152,7 +149,6 @@ internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQua
     }
 
     private static Option<T> Offered<T>(Seq<T> items, ScriptValue value) where T : notnull => items.Find(item => Equals(Of(item).Value, value.Value));
-
     private static Option<T> Typed<T>(object value) => value is T held ? Some(held) : None;
 
     internal static Fin<Unit> Fits(FileRules rules, string option, string path)
@@ -170,7 +166,6 @@ public sealed record MacroStep {
 
     internal Option<string> Option { get; }
     internal ScriptValue Value { get; }
-
     internal Option<object> Given { get; private init; }
 
     private MacroStep(Option<string> option, ScriptValue value) => (Option, Value) = (option, value);
@@ -181,18 +176,14 @@ public sealed record MacroStep {
             None: () => Value.Text());
 
     public static MacroStep Word(string name) => new(None, ScriptWord.Create(name));
-
     public static MacroStep Of<T>(T value) where T : notnull => new(None, ScriptValue.Of(value));
-
     public static MacroStep Of<T>(string option, T value) where T : notnull => new(option, ScriptValue.Of(value));
 
     public static MacroStep Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull
         => new(ScriptWord.Option(property), ScriptValue.Of(value).Based) { Given = Some<object>(value) };
 
     public static implicit operator MacroStep(string text) => new(None, text);
-
     public static implicit operator MacroStep(double number) => new(None, number);
-
     public static implicit operator MacroStep(Point3d point) => new(None, point);
 }
 
@@ -203,7 +194,6 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps = default) {
     public Option<CommandDefinition> Definition { get; private init; }
 
     public Seq<Macro> Chain => toSeq(SuperEnumerable.TraverseDepthFirst(this, static macro => macro.Then.ToSeq())).Strict();
-
     public Fin<string> Text => Script.Map(static script => script.Text);
 
     internal Fin<(string Text, string Last)> Script {
@@ -230,10 +220,7 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps = default) {
     public IO<Unit> Completed(RhinoDoc doc, Option<string> display = default, bool echo = false)
         => RhinoCommands.Completed(doc, this, display, echo).Bind(result => IO.lift(result.ToFin(Command)));
 
-    // --- [KEYS]
-
     public IO<bool> OfferAlias(string alias, bool instant = false) => Offered(alias, AppSettings.Alias(alias), text => (text, instant));
-
     public IO<bool> OfferShortcut(KeyboardKey key, ModifierKey modifier = ModifierKey.None) => Offered($"{modifier} {key}", AppSettings.Shortcut(key, modifier), identity);
 
     private IO<bool> Offered<T>(string name, Preference<Option<T>> setting, Func<string, T> entry) where T : notnull

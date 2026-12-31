@@ -66,15 +66,16 @@ internal readonly record struct ProgramKey(Assembly Library, string Entry, Seq<(
 internal readonly record struct RenderKey(PassAttachments Pass, string Vertex, ProgramKey Fragment, Option<MTLBlendFactor> Blend = default);
 
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
-    private const int PipelineCapacity = 256;
-
     private readonly record struct Constant(uint Index, MTLDataType Type, bool Required);
+
+    private const int PipelineCapacity = 256;
 
     private readonly ConcurrentDictionary<(Assembly Library, string Entry), Option<Seq<Constant>>> _stitchable = new();
     private readonly HeldResource<PipelineArchive> _archive = new(() => PipelineArchive.Open(device));
     private readonly IScopedCache<Assembly, IMTLLibrary> _libraries = Scoped<Assembly, IMTLLibrary>(32);
     private readonly IScopedCache<ProgramKey, ComputeProgram> _kernels = Scoped<ProgramKey, ComputeProgram>(PipelineCapacity);
     private readonly IScopedCache<RenderKey, IMTLRenderPipelineState> _draws = Scoped<RenderKey, IMTLRenderPipelineState>(PipelineCapacity);
+
     private readonly IScopedCache<(MTLCompareFunction Compare, bool Writes), IMTLDepthStencilState> _depths =
         Scoped<(MTLCompareFunction, bool), IMTLDepthStencilState>(2 * Enum.GetValues<MTLCompareFunction>().Length);
 
@@ -140,7 +141,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     internal static IScopedCache<TKey, T> Scoped<TKey, T>(int capacity) where TKey : notnull where T : IDisposable
         => new ConcurrentLruBuilder<TKey, T>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().Build();
 
-    // --- [FUNCTIONS]
+    // --- [SHADER_FUNCTIONS]
 
     private Fin<T> Compiled<T>(ProgramKey program, Func<IMTLLibrary, PipelineArchive, MTL4FunctionDescriptor, Fin<T>> compile)
         => WithLibrary(program.Library, library => _archive.Value.Bind(archive =>
@@ -319,6 +320,8 @@ internal sealed class PipelineArchive(IMTLDevice device, IMTL4Compiler compiler,
                 return binaries.SerializeAsArchiveAndFlush(location, out _);
             }).Run().Map(static _ => unit);
     }
+
+    // --- [CLEANUP]
 
     public void Dispose() {
         _ = Saved(_compiled);

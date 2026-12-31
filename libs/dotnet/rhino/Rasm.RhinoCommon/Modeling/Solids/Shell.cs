@@ -52,7 +52,6 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
     }
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Brep brep) => Attempt(conditions, brep).Bind(static made => made.Whole);
-
     public IO<Shapes<Brep>> Attempt(Conditions conditions, Brep brep) => Operations.Abandonable(Seq(brep), held => Made(conditions, held[0]).Map(Settled));
 
     private static TShapes Settled<TShapes>(TShapes made) where TShapes : Shapes
@@ -77,8 +76,6 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
                  select new Shapes<Brep>(oriented) { Findings = Opened(tolerances, [oriented], brep.IsSolid) }).BracketFail(),
         };
     }
-
-    // --- [OFFSETS]
 
     internal static IO<EditShapes> Thickened(Conditions conditions, GeometryEdit.Offset offset, Brep brep) {
         Tolerances tolerances = conditions.Tolerances;

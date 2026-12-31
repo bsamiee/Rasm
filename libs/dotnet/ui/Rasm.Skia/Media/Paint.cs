@@ -41,6 +41,8 @@ public closed record Paint {
 
         private Effect(RuntimeEffect<SKShader> effect) => _effect = effect;
 
+        internal override PaintInputs Inputs => _effect.Inputs;
+
         [MethodShape]
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, LengthProperty> lengths = default,
             HashMap<string, Paint> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
@@ -48,17 +50,15 @@ public closed record Paint {
             => RuntimeEffect<SKShader>.Validated(SKRuntimeEffect.CreateShader, static (program, values, effects, local) => program.ToShader(values, effects, local),
                 sksl, colors, lengths, children, uniforms, nativeChildren).Map(static effect => new Effect(effect));
 
-        internal override PaintInputs Inputs => _effect.Inputs;
-
         internal override Option<SKShader> Shader(PaintTarget target) => _effect.Bound(target, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
     }
 
     public sealed record Hatch(ColorValue Color, HatchFill Fill, LineWidth Pen) : Paint {
+        internal float Screening => Fill is HatchFill.Tinted { Screening: var screening } ? (float)screening.DecimalFractions.ToDouble() : 1f;
+
         public static Fin<Hatch> Lines(ColorValue color, float angle, float spacing, float width)
             => (HatchFill.Lined.Parallel(Angle.FromDegrees(-angle), UnitsNet.Length.FromDtpPoints(spacing)), LineWidth.Validated(UnitsNet.Length.FromDtpPoints(width)))
                 .Apply((fill, pen) => new Hatch(color, fill, pen)).As();
-
-        internal float Screening => Fill is HatchFill.Tinted { Screening: var screening } ? (float)screening.DecimalFractions.ToDouble() : 1f;
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => target.Resolve(Color).Bind(color => Pictured(target.Frame, canvas => {
@@ -103,7 +103,6 @@ public closed record Paint {
         }
 
         private static (UnitsNet.Length X, UnitsNet.Length Y) Paper(float x, float y) => (UnitsNet.Length.FromDtpPoints(x), UnitsNet.Length.FromDtpPoints(-y));
-
         private static float Points(UnitsNet.Length length) => (float)length.DtpPoints.ToDouble();
     }
 
@@ -169,13 +168,20 @@ public closed record Paint {
                 .Bind(picture => Optional(picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect, Transform), picture.CullRect)));
     }
 
-    public static implicit operator Paint(ColorValue color) => new Solid(color);
-
     internal virtual PaintInputs Inputs => default;
-
     internal Option<ColorValue> Plain => this is Solid { Color: var color } ? Some(color) : None;
 
+    public static implicit operator Paint(ColorValue color) => new Solid(color);
+
     internal abstract Option<SKShader> Shader(PaintTarget target);
+
+    internal static Option<SKShader> Placed(SKShader? shader, SKMatrix matrix)
+        => matrix.IsIdentity ? Optional(shader) : Optional(shader).Bind(held => held.Using(owned => Optional(owned.WithLocalMatrix(matrix))));
+
+    private static SKMatrix Placed(SKRect frame, SKRect natural, Option<Matrix3x2> transform)
+        => transform.Match(
+            Some: held => ToMatrix(held).PostConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)),
+            None: () => ImageFit.Mapping(natural, frame));
 
     private static Option<SKShader> Pictured(SKRect frame, Action<SKCanvas> draw)
         => ImageRules.FinitePositive(frame.Size)
@@ -183,14 +189,6 @@ public closed record Paint {
             : None;
 
     private static SKMatrix ToMatrix(Matrix3x2 matrix) => new(matrix.M11, matrix.M21, matrix.M31, matrix.M12, matrix.M22, matrix.M32, 0f, 0f, 1f);
-
-    private static SKMatrix Placed(SKRect frame, SKRect natural, Option<Matrix3x2> transform)
-        => transform.Match(
-            Some: held => ToMatrix(held).PostConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)),
-            None: () => ImageFit.Mapping(natural, frame));
-
-    internal static Option<SKShader> Placed(SKShader? shader, SKMatrix matrix)
-        => matrix.IsIdentity ? Optional(shader) : Optional(shader).Bind(held => held.Using(owned => Optional(owned.WithLocalMatrix(matrix))));
 }
 
 public closed record GradientShape {
@@ -218,7 +216,6 @@ public closed record GradientShape {
         };
 
         SKPoint Point(UnitPoint at) => new(frame.Left + size.X * (float)at.X, frame.Top + size.Y * (float)at.Y);
-
         float Reach(UnitPoint at) => (Vector2.Max(at.Vector, Vector2.One - at.Vector) * size).Length();
 
         SKShader? Directed(float angle) {

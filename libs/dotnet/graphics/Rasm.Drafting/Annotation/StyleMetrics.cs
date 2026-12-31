@@ -16,36 +16,36 @@ public sealed partial class LetteringForm {
     public static readonly LetteringForm TypeA = new(QuantityValue.FromTerms(1, 14), QuantityValue.FromTerms(10, 14));
     public static readonly LetteringForm TypeB = new(QuantityValue.FromTerms(1, 10), QuantityValue.FromTerms(7, 10));
 
+    public static QuantityValue LineSpacingRatio { get; } = QuantityValue.FromTerms(3, 2);
+    public static Clause Source { get; } = Publication.Iso3098.At("Tables 1 and 2");
+
     public QuantityValue StrokeRatio { get; }
     public QuantityValue LowercaseRatio { get; }
-    public static QuantityValue LineSpacingRatio { get; } = QuantityValue.FromTerms(3, 2);
-
-    public static Clause Source { get; } = Publication.Iso3098.At("Tables 1 and 2");
 }
 
 public sealed record Lettering {
-    private Lettering(SizeTable<UnitsNet.Length> height, SizeTable<UnitsNet.Length> titleHeight, LetteringForm form) => (Height, TitleHeight, Form) = (height, titleHeight, form);
+    public static readonly Lettering As1100 = new(
+        new(UnitsNet.Length.FromMillimeters(2.5m), (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(3.5m))),
+        new(UnitsNet.Length.FromMillimeters(5), (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(7))),
+        LetteringForm.TypeB) { Source = Publication.As1100Part101.At("Table 4.1") };
+
+    public static readonly Lettering AsmeY14 = new(
+        UnitsNet.Length.FromInches(0.12m),
+        new(UnitsNet.Length.FromInches(0.12m), (SheetSize.AnsiC.Sides.Short, UnitsNet.Length.FromInches(0.24m))),
+        LetteringForm.TypeB) { Source = Publication.AsmeY14Part2.At("Table I-1") };
+
+    public static readonly Lettering Ncs = new(
+        UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 32)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(7, 32)),
+        LetteringForm.TypeB) { Source = Publication.Ncs.At("UDS 4.2, Graphic Conventions for Text and Notes") };
+
+    public static Seq<UnitsNet.Length> Series { get; } = Seq(1.8m, 2.5m, 3.5m, 5m, 7m, 10m, 14m, 20m).Map(static height => UnitsNet.Length.FromMillimeters(height)).Strict();
 
     public SizeTable<UnitsNet.Length> Height { get; }
     public SizeTable<UnitsNet.Length> TitleHeight { get; }
     public LetteringForm Form { get; }
     public Option<Clause> Source { get; private init; }
 
-    public static Seq<UnitsNet.Length> Series { get; } = Seq(1.8m, 2.5m, 3.5m, 5m, 7m, 10m, 14m, 20m).Map(static height => UnitsNet.Length.FromMillimeters(height)).Strict();
-
-    // --- [PUBLISHED]
-
-    public static readonly Lettering As1100 = new(
-        new(UnitsNet.Length.FromMillimeters(2.5m), (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(3.5m))),
-        new(UnitsNet.Length.FromMillimeters(5), (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(7))),
-        LetteringForm.TypeB) { Source = Publication.As1100Part101.At("Table 4.1") };
-    public static readonly Lettering AsmeY14 = new(
-        UnitsNet.Length.FromInches(0.12m),
-        new(UnitsNet.Length.FromInches(0.12m), (SheetSize.AnsiC.Sides.Short, UnitsNet.Length.FromInches(0.24m))),
-        LetteringForm.TypeB) { Source = Publication.AsmeY14Part2.At("Table I-1") };
-    public static readonly Lettering Ncs = new(
-        UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 32)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(7, 32)),
-        LetteringForm.TypeB) { Source = Publication.Ncs.At("UDS 4.2, Graphic Conventions for Text and Notes") };
+    private Lettering(SizeTable<UnitsNet.Length> height, SizeTable<UnitsNet.Length> titleHeight, LetteringForm form) => (Height, TitleHeight, Form) = (height, titleHeight, form);
 
     [MethodShape]
     public static Fin<Lettering> Validated(SizeTable<UnitsNet.Length> height, SizeTable<UnitsNet.Length> titleHeight, LetteringForm form)
@@ -55,6 +55,16 @@ public sealed record Lettering {
 }
 
 public sealed record StyleMetrics {
+    public SheetSize Size { get; }
+    public DrawingScale Scale { get; }
+    public DraftingConvention Convention { get; }
+    public LineGroup Lines { get; }
+    public LetteringForm Form { get; }
+    public UnitsNet.Length Height { get; }
+    public UnitsNet.Length LineThickness { get; }
+    public UnitsNet.Length BaselineSpacing { get; }
+    public DimensionMetrics Dimensions { get; }
+
     public StyleMetrics(SheetSize size, DrawingScale scale, Option<DraftingConvention> convention = default)
         : this(size, scale, convention.IfNone(() => DraftingConvention.Of(size)), None, None, None) { }
 
@@ -67,14 +77,6 @@ public sealed record StyleMetrics {
         Dimensions = dimensions.IfNone(() => DimensionMetrics.From(convention.Dimensions, Lines.Stroke(LineRole.Dimension).Width, Height, LineThickness, BaselineSpacing));
     }
 
-    public SheetSize Size { get; }
-    public DrawingScale Scale { get; }
-    public DraftingConvention Convention { get; }
-    public LineGroup Lines { get; }
-    public LetteringForm Form { get; }
-    public UnitsNet.Length Height { get; }
-    public UnitsNet.Length LineThickness { get; }
-    public UnitsNet.Length BaselineSpacing { get; }
     public UnitsNet.Length TitleHeight => Convention.Lettering.TitleHeight.At(Size);
     public UnitsNet.Length LowercaseHeight => Height * Form.LowercaseRatio;
     public UnitsNet.Length DescenderHeight => Height - LowercaseHeight;
@@ -82,15 +84,7 @@ public sealed record StyleMetrics {
     public UnitsNet.Length WordSpacing => LineThickness * 6;
     public UnitsNet.Length Resolution => Scale.ToModel(LineThickness);
     public UnitsNet.Length MinimumParallelSpacing => LineWidth.Spacing(LineThickness);
-
-    public DimensionMetrics Dimensions { get; }
-
-    public StrokeStyle Outline(UnitsNet.Length behindCut)
-        => behindCut < UnitsNet.Length.Zero
-            ? Lines.Stroke(LineRole.InFront)
-            : toSeq(Convention.Depth.Filter(step => step.Beyond <= behindCut).OrderBy(static step => step.Beyond)).Last.Match(
-                Some: step => new StrokeStyle(LineType.Continuous, Lines.Width(step.Weight)) { Screening = step.Screening },
-                None: () => Lines.Stroke(LineRole.Outline));
+    public SheetBounds Swatch => new(UnitsNet.Length.Zero, UnitsNet.Length.Zero, BaselineSpacing * 4, BaselineSpacing * 2);
 
     [MethodShape]
     public static Fin<StyleMetrics> Validated(SheetSize size, DrawingScale scale, DraftingConvention convention, UnitsNet.Length height,
@@ -99,10 +93,16 @@ public sealed record StyleMetrics {
             Fault.Unless(dimensions.Bind(static held => held.Refused).IsNone, DraftingReason.Range, dimensions))
             .Apply((_, _) => new StyleMetrics(size, scale, convention, height, form, dimensions)).As();
 
+    public StrokeStyle Outline(UnitsNet.Length behindCut)
+        => behindCut < UnitsNet.Length.Zero
+            ? Lines.Stroke(LineRole.InFront)
+            : toSeq(Convention.Depth.Filter(step => step.Beyond <= behindCut).OrderBy(static step => step.Beyond)).Last.Match(
+                Some: step => new StrokeStyle(LineType.Continuous, Lines.Width(step.Weight)) { Screening = step.Screening },
+                None: () => Lines.Stroke(LineRole.Outline));
+
     // --- [PRECISION]
 
     public int DecimalPlaces(LengthUnit unit, int maximum = 8) => Steps(int.Max(0, maximum), unit, static digits => QuantityValue.FromPowerOfTen(1, -digits));
-
     public int FractionalDenominator(LengthUnit unit, int maxPower = 8) => 1 << Steps(int.Clamp(maxPower, 0, 30), unit, static power => QuantityValue.FromTerms(1, 1 << power));
 
     public UnitsNet.Length PrecisionStep(LengthUnit unit, bool fractional = false, int maximum = 8)
@@ -111,15 +111,6 @@ public sealed record StyleMetrics {
     private int Steps(int most, LengthUnit unit, Func<int, QuantityValue> size) => Enumerable.Range(0, most).TakeWhile(step => UnitsNet.Length.From(size(step), unit) > Resolution).Count();
 
     // --- [MARKS]
-
-    internal DrawingLabel Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height, Option<LabelAnchor> anchor = default)
-        => anchor.IfNone(() => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft ? LabelAnchor.Right : LabelAnchor.Left) switch {
-            LabelAnchor.Center => new(text, (area.Center.X, y), height, LabelAnchor.Center),
-            LabelAnchor.Right => new(text, (area.Right - LineThickness * 4, y), height, LabelAnchor.Right),
-            LabelAnchor.Left => new(text, (area.Left + LineThickness * 4, y), height, LabelAnchor.Left),
-        };
-
-    public SheetBounds Swatch => new(UnitsNet.Length.Zero, UnitsNet.Length.Zero, BaselineSpacing * 4, BaselineSpacing * 2);
 
     public DrawingMarks Legend(Seq<(string Name, DrawingMarks Sample)> key)
         => toSeq(key.DistinctBy(static entry => entry.Name, StringComparer.Ordinal)).Map((entry, index) => (entry.Name, entry.Sample, Bottom: BaselineSpacing * 3 * -index - Swatch.Height))
@@ -143,6 +134,13 @@ public sealed record StyleMetrics {
                     toSeq(Enumerable.Range(0, divisions)).Filter(int.IsEvenInteger).Map<(HatchFill, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>>)>(at => (
                         HatchFill.Tinted.Solid, [new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline])));
             }).As();
+
+    internal DrawingLabel Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height, Option<LabelAnchor> anchor = default)
+        => anchor.IfNone(() => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft ? LabelAnchor.Right : LabelAnchor.Left) switch {
+            LabelAnchor.Center => new(text, (area.Center.X, y), height, LabelAnchor.Center),
+            LabelAnchor.Right => new(text, (area.Right - LineThickness * 4, y), height, LabelAnchor.Right),
+            LabelAnchor.Left => new(text, (area.Left + LineThickness * 4, y), height, LabelAnchor.Left),
+        };
 
     public DrawingMarks Dimension(
         (UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, UnitsNet.Length offset, string text)
@@ -185,7 +183,6 @@ public sealed record StyleMetrics {
     }
 
     private (StrokeStyle, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>) Stroked(Complex from, Complex to) => (Lines.Stroke(LineRole.Dimension), [OnPaper(from), OnPaper(to)]);
-
     private static (UnitsNet.Length X, UnitsNet.Length Y) OnPaper(Complex millimeters) => (UnitsNet.Length.FromMillimeters(millimeters.Real), UnitsNet.Length.FromMillimeters(millimeters.Imaginary));
 
     // --- [PLACEMENT]

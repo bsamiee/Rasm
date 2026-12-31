@@ -24,6 +24,19 @@ namespace Rasm.Skia.Tests.Figures;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlottingTests(RasterFixture ui) {
+    private static bool Inked(SKColor pixel) => pixel.Red > pixel.Green + 80 && pixel.Red > pixel.Blue + 80;
+
+    private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
+        StyleSheet strokes = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
+            Lengths = [(LengthProperty.Stroke, new StyleLength(4f))],
+            Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
+        })));
+        View plot = new View.Plotted(plane, new Positioned(Vector2.Zero, new View.Mark(figure) { Style = StyleRole.Series })) {
+            Style = ElementStyle.None with { Rules = strokes },
+        }.Grown();
+        SKRect bounds = SKRect.Create(size.Width, size.Height);
+        return ui.Still(plot, bounds).Image(ui.Format, scale).RunAsync(TestContext.Current.CancellationToken).AsTask();
+    }
 
     // --- [AXES]
 
@@ -253,18 +266,4 @@ public sealed class PlottingTests(RasterFixture ui) {
         Assert.True(first.Height > ui.Solved.Typed(TypeRole.Label).Size);
         Assert.InRange(Framed(scrolled, Row(39)).Bottom, first.Bottom, room.Height);
     }
-
-    private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
-        StyleSheet strokes = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
-            Lengths = [(LengthProperty.Stroke, new StyleLength(4f))],
-            Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
-        })));
-        View plot = new View.Plotted(plane, new Positioned(Vector2.Zero, new View.Mark(figure) { Style = StyleRole.Series })) {
-            Style = ElementStyle.None with { Rules = strokes },
-        }.Grown();
-        SKRect bounds = SKRect.Create(size.Width, size.Height);
-        return ui.Still(plot, bounds).Image(ui.Format, scale).RunAsync(TestContext.Current.CancellationToken).AsTask();
-    }
-
-    private static bool Inked(SKColor pixel) => pixel.Red > pixel.Green + 80 && pixel.Red > pixel.Blue + 80;
 }

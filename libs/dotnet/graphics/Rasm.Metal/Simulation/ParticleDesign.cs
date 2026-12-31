@@ -18,8 +18,6 @@ namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [FORCES]
-
 public readonly union ParticleForce(
     ParticleGravity, ParticleAir, ParticleWater, ParticleTurbulence, ParticleAttraction, ParticleFlock, ParticleLimit, ParticleBurning, ParticleHeat, ParticleMove, ParticleCollision, ParticleEnd) {
     internal FollowingRecord Stated
@@ -39,8 +37,6 @@ public readonly union ParticleForce(
         };
 }
 
-// --- [SOURCES]
-
 public closed record ParticleSource(ParticleBirth Birth) {
     public sealed record Emitted(SimulationShape Shape, ParticleEmission Emission, ParticleBirth Birth) : ParticleSource(Birth) {
         public bool Even { get; init; } = true;
@@ -52,7 +48,6 @@ public closed record ParticleSource(ParticleBirth Birth) {
 
     public sealed record Children(Seq<int> Parents, ParticleBirth Birth) : ParticleSource(Birth) {
         public static Children SteelBurst { get; } = Of(ParticleChildSourcePresets.SteelBurst.Value, ParticleChildSourcePresets.SteelBurstBirth);
-
         public static Seq<Preset<Children>> Presets { get; } = [ParticleChildSourcePresets.SteelBurst.Map(static _ => SteelBurst)];
 
         public Option<NodaTime.Duration> Every { get; init; }
@@ -92,8 +87,6 @@ public closed record ParticleSource(ParticleBirth Birth) {
     }
 }
 
-// --- [DESIGN]
-
 public sealed record ParticleDesign {
     public static ParticleDesign Sparks { get; } = new() {
         Sources = [new ParticleSource.Emitted(SimulationShape.Ball(Vector3.Zero, UnitsNet.Length.FromMillimeters(4)), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(1500) }, ParticleBirth.Spark)],
@@ -118,15 +111,10 @@ public sealed record ParticleDesign {
     };
 
     public AmbientFluid Medium { get; init; } = AmbientFluid.Air;
-
     public ParticleOverflow Overflow { get; init; }
-
     public bool Flat { get; init; }
-
     public uint Seed { get; init; }
-
     public Seq<ParticleSource> Sources { get; init; }
-
     public Seq<ParticleForce> Forces { get; init; }
 
     public static Field Reading(ParticleQuantity quantity, uint seed = 0u) => Field.Of(new simulation_particle_reading { quantity = quantity, seed = seed });
@@ -145,11 +133,8 @@ public sealed record ParticleDesign {
     }
 }
 
-// --- [VIEW]
-
 public sealed record ParticleView(Camera Camera) {
     public Seq<ParticleLook> Looks { get; init; } = [ParticleLook.Dust];
-
     public Option<Camera> Opened { get; init; }
     public Option<EffectLamp.Distant> Sun { get; init; }
     public DomeLight Sky { get; init; } = new();

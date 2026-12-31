@@ -10,8 +10,6 @@ namespace Rasm.Editing.Properties;
 internal static class ClosedRecord {
     private static readonly Func<Type, Seq<(string Name, string Identifier, object Item)>> s_members = memoUnsafe(static (Type root) => Held(root));
 
-    // --- [TYPES]
-
     internal static Seq<Type> Below(Type root, LanguageExt.HashSet<Type> seen = default)
         => seen.Contains(root) ? [] : Derived(root).Bind(held => held.Cons(held.IsAbstract ? Below(held, seen.TryAdd(root)) : [])).Strict();
 
@@ -33,8 +31,6 @@ internal static class ClosedRecord {
         => held.DeclaringType is { } holder && Derives(holder, root) ? $"{Identifier(root, holder)}.{held.Name}" : held.Name;
 
     private static bool Derives(Type held, Type root) => held.BaseType is { } parent && (parent.HasSameMetadataDefinitionAs(root) || Derives(parent, root));
-
-    // --- [MEMBERS]
 
     internal static Seq<(string Name, string Identifier, object Item)> Members(Type root) => s_members(root);
 

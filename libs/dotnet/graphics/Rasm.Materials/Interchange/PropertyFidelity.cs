@@ -17,14 +17,10 @@ internal enum FidelityCondition { Varies, ColorVaries, Even, Mixed, AboveOne, Ti
 public sealed record PropertyFidelity(Fidelity Fidelity) {
     public string Reader { get; init; } = "";
     public MaterialProperty Property { get; init; }
-
     public Option<string> As { get; init; }
-
     public Option<string> Unit { get; init; }
     public Option<string> Extension { get; init; }
-
     public Option<string> Conversion { get; init; }
-
     public Option<string> Reason { get; init; }
 
     [JsonInclude]

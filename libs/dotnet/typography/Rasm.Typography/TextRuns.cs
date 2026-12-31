@@ -13,11 +13,9 @@ namespace Rasm.Typography;
 
 public sealed record TextRun(string Text, Option<TextStyle> TextStyle = default) {
     public Option<CultureInfo> Language { get; init; }
-
     public Option<int> Group { get; init; }
 
     public static implicit operator TextRun(string text) => new(text);
-
     public static implicit operator TextRun((string Text, TextStyle TextStyle) run) => new(run.Text, run.TextStyle);
 }
 
@@ -32,6 +30,13 @@ internal static class TextRuns {
     private const string EmojiScript = "und-Zsye";
 
     private static readonly Feature[] s_separated = [new(Tag.Parse("liga"), 0u), new(Tag.Parse("clig"), 0u)];
+
+    private static bool Holds(ReadOnlySpan<char> text, Func<Rune, bool> matches) {
+        foreach (Rune rune in text.EnumerateRunes())
+            if (matches(rune))
+                return true;
+        return false;
+    }
 
     // --- [ITEMIZATION]
 
@@ -83,13 +88,6 @@ internal static class TextRuns {
         return toSeq(clusters).Strict();
     }
 
-    private static bool Holds(ReadOnlySpan<char> text, Func<Rune, bool> matches) {
-        foreach (Rune rune in text.EnumerateRunes())
-            if (matches(rune))
-                return true;
-        return false;
-    }
-
     private static bool Covers(Font font, ReadOnlySpan<char> text)
         => !Holds(text, rune => !Rune.IsControl(rune) && !UnicodeProperties.IsDefaultIgnorable(rune.Value) && !font.TryGetGlyph(rune.Value, out uint _));
 
@@ -134,10 +132,6 @@ internal static class TextRuns {
         bool Exact(Font font) => System.Array.TrueForAll(variations, pair => font.TryGetVariationGlyph(pair.Base, (uint)pair.Mark, out uint _));
         static bool Regional(int point) => UnicodeProperties.GetGraphemeClusterBreak(point) is UnicodeGraphemeClusterBreak.RegionalIndicator;
     }
-
-    // --- [MEASUREMENT]
-
-    internal static float Width(Seq<GlyphRun> runs) => runs.Sum(static run => run.Kind is RunKind.TrailingWhitespace ? 0f : run.Width);
 
     // --- [SHAPING]
 
@@ -274,10 +268,6 @@ internal static class TextRuns {
         }
     }
 
-    private static Option<int> Position(Font font, OpenTypeMetricsTag tag) => font.OpenTypeMetrics.TryGetPosition(tag, out int units) ? Some(units) : None;
-
-    internal static float PerUnit(SKTypeface typeface, float size) => typeface.UnitsPerEm is > 0 and var units ? size / units : 0f;
-
     internal static SKFont FontAt(SKTypeface typeface, float size, SKSurfaceProperties? surface = null, bool embeddedBitmaps = false) => new(typeface, size) {
         EmbeddedBitmaps = embeddedBitmaps,
         LinearMetrics = true,
@@ -285,4 +275,11 @@ internal static class TextRuns {
         Edging = surface?.PixelGeometry is null or SKPixelGeometry.Unknown ? SKFontEdging.Antialias : SKFontEdging.SubpixelAntialias,
         Hinting = surface switch { null => SKFontHinting.Normal, { IsUseDeviceIndependentFonts: true } => SKFontHinting.None, _ => SKFontHinting.Slight },
     };
+
+    private static Option<int> Position(Font font, OpenTypeMetricsTag tag) => font.OpenTypeMetrics.TryGetPosition(tag, out int units) ? Some(units) : None;
+
+    // --- [MEASUREMENT]
+
+    internal static float Width(Seq<GlyphRun> runs) => runs.Sum(static run => run.Kind is RunKind.TrailingWhitespace ? 0f : run.Width);
+    internal static float PerUnit(SKTypeface typeface, float size) => typeface.UnitsPerEm is > 0 and var units ? size / units : 0f;
 }

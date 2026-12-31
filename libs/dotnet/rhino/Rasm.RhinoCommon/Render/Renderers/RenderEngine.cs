@@ -17,29 +17,22 @@ public sealed record RenderEngine(
     LocalizeStringPair Caption, TimeProvider Clock,
     Func<EngineStart, IO<RenderWork>> Open) {
     public Seq<RenderChannel> Channels { get; init; }
-
     public bool HostWireframe { get; init; }
     public Option<RenderChannel> InitialChannel { get; init; }
     public Option<int> ConfirmationSeconds { get; init; }
-
     public Func<RenderTarget, QueuePolicy> Scene { get; init; } = QueuePolicy.Of;
-
     public Func<CameraView, CameraView, bool> KeepsHistory { get; init; } = PassState.Overlap;
     public Option<ViewportMode> Viewport { get; init; }
 
     internal Fin<ViewportMode> ViewportMode => Viewport.ToFin(Fault.Of(RhinoReason.Missing, typeof(ViewportMode)));
-
     internal Seq<RenderChannel> RenderChannels => toSeq((Channels + InitialChannel.ToSeq()).DistinctBy(static channel => channel.Id));
-
     internal Seq<Guid> SupportedChannels => RenderChannels.Bind(static channel => channel.ComponentIds).Distinct();
 }
 
 public closed record RenderTarget {
     public sealed record Window(bool Preview) : RenderTarget {
         public Option<RegionOutput> Region { get; init; }
-
         public Option<Size> Quiet { get; init; }
-
         public Option<CameraView> Previous { get; init; }
     }
 
@@ -48,10 +41,8 @@ public closed record RenderTarget {
 
 public sealed record EngineStart(RhinoDoc Document, RenderTarget Target, CameraView Camera, RenderFrame Frame, SceneQueue Scene) {
     public Seq<RenderChannel> Channels { get; init; }
-
     public Seq<Guid> Unfilled { get; init; }
     public required Func<string, IO<Unit>> Status { get; init; }
-
     public required IO<Unit> Restart { get; init; }
 
     public bool Fills(Guid channel) => Channels.Exists(held => held.Ids.Exists(id => id == channel));
@@ -70,27 +61,18 @@ public sealed record EngineStart(RhinoDoc Document, RenderTarget Target, CameraV
 public sealed record RenderWork(
     Func<RenderPass, IO<Option<double>>> Pass) {
     public Option<int> Passes { get; init; }
-
     public Option<Size> Area { get; init; }
-
     public bool EffectsOncePerPass { get; init; }
-
     public Option<Func<Guid, IO<bool>>> EffectReady { get; init; }
 
     public Option<Func<RenderControl, IO<Unit>>> Controlled { get; init; }
-
-    // --- [VIEWPORT]
-
     public Option<Func<HudControl, HudGesture, IO<Unit>>> Clicked { get; init; }
+
     public Option<Func<DisplayPipelineAttributes, IO<Unit>>> Settings { get; init; }
     public Option<Func<DisplayPipeline, IO<Unit>>> Framebuffer { get; init; }
-
     public Option<Func<DisplayPipeline, IO<Unit>>> Middleground { get; init; }
-
     public Option<Func<Seq<(Mesh Mesh, Material Material)>, IO<Unit>>> DynamicMeshes { get; init; }
-
     public Option<Func<DisplayPipeline, IO<Unit>>> BeforeObjects { get; init; }
-
     public Option<Func<DisplayPipeline, IO<Unit>>> AfterObjects { get; init; }
 
     internal Fin<Unit> Valid(Option<bool> drawsObjects)
@@ -105,13 +87,10 @@ public sealed record RenderWork(
 
 public sealed record RenderPass(int Number, Rectangle Area, CameraView Camera) {
     public Option<CameraView> Previous { get; init; }
-
     public SceneChanges Changes { get; init; } = SceneChanges.None;
-
     public HashMap<uint, InstanceMotion> Motions { get; init; }
 
     public bool Opens => Area.Location == System.Drawing.Point.Empty;
-
     public bool Closes => Area.Right == Camera.Pixels.Width && Area.Bottom == Camera.Pixels.Height;
 
     internal RenderPass In(Rectangle area) => (this with { Area = area }) switch {
@@ -145,15 +124,11 @@ public sealed record RenderProgress(Size Size, Instant Started, int Pass, Option
     internal int Restarts { get; init; }
 
     public RenderControl Control => new(PausedAt.IsSome, Locked, Effects, Limit);
-
     public bool Converged => Done.Exists(static done => done >= 1d);
-
     public bool Completed => Failed || (!Locked && Frame.IsSome && Pass > 0 && (Converged || Limit.Map(limit => Pass >= limit).IfNone(ForCapture && Done.IsNone)));
-
     public Option<double> Share => Done || Limit.Map(limit => limit switch { > 0 => double.Clamp((Pass + Portion) / limit, 0d, 1d), _ => 1d });
 
     internal bool Listens => !Locked && Size is { Width: > 0, Height: > 0 };
-
     internal bool Rests => !Listens || PausedAt.IsSome || Completed;
 
     internal RenderProgress With(RenderControl control, Instant now)
@@ -166,10 +141,7 @@ public sealed record RenderProgress(Size Size, Instant Started, int Pass, Option
         };
 
     internal RenderProgress Changed(Instant now) => this with { Started = now, PausedAt = None, Pass = 0, Portion = 0d, Done = None };
-
     internal RenderProgress Restarted(Instant now) => Changed(now) with { Restarts = Restarts + 1 };
-
     internal RenderProgress Resized(Size size, Instant now) => Restarted(now) with { Size = size, Frame = None };
-
     internal RenderProgress Passed(Option<double> done, uint frame) => this with { Pass = Pass + 1, Portion = 0d, Frame = Some(frame), Done = done.Map(static share => double.Clamp(share, 0d, 1d)) };
 }

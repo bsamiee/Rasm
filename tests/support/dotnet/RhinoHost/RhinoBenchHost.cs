@@ -19,12 +19,10 @@ public static class RhinoBenchHost {
         private readonly EnvIO _environment = EnvIO.New(token: cancellationToken);
 
         internal CancellationToken Token => _environment.Token;
+        internal IO<Unit> Released => IO.lift(_environment.DisposeResources).OnMainThread.Ensuring(IO.lift(_environment.DisposeNonResources));
 
         internal T Run<T>(IO<T> work) => Session.Run(IO.liftVAsync(() => RanAsync(work))).ThrowIfFail();
-
         internal IO<T> Within<T>(IO<T> work) => work.Scoped(Some(_environment));
-
-        internal IO<Unit> Released => IO.lift(_environment.DisposeResources).OnMainThread.Ensuring(IO.lift(_environment.DisposeNonResources));
 
         private async ValueTask<T> RanAsync<T>(IO<T> work) {
             using EnvIO environment = _environment.LocalResources;
@@ -32,10 +30,13 @@ public static class RhinoBenchHost {
         }
     }
 
+    public static IO<Unit> Native => RhinoProcess.Native.OnMainThread;
+
+    internal static IO<RhinoDoc> HeadlessDocument
+        => Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Headless), RhinoProcess.Closed).OnMainThread;
+
     public static T Run<T>(IO<T> effect, CancellationToken cancellationToken)
         => Session.Run(cancellationToken.CanBeCanceled ? IO.liftVAsync(() => effect.RunAsync(cancellationToken)) : effect).ThrowIfFail();
-
-    public static IO<Unit> Native => RhinoProcess.Native.OnMainThread;
 
     internal static (T Value, Scope Scope) OpenSession<T>(IO<T> setup, Action<T, CancellationToken>? validate = null, CancellationToken cancellationToken = default) {
         Scope scope = new(cancellationToken);
@@ -48,14 +49,22 @@ public static class RhinoBenchHost {
     internal static void CloseSession(ref Scope? scope, IO<Unit>? verify = null)
         => Optional(Interlocked.Exchange(ref scope, value: null)).Iter(held => Session.Run(
             verify is { } check && !held.Token.IsCancellationRequested ? held.Within(check).Ensuring(held.Released) : held.Released).ThrowIfFail());
-
-    internal static IO<RhinoDoc> HeadlessDocument
-        => Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Headless), RhinoProcess.Closed).OnMainThread;
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
+    private sealed class LicenseValidator : IValidator {
+        public bool TreatsWarningsAsErrors => true;
+
+        public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) => LicensedAsync(CancellationToken.None);
+
+        private static async IAsyncEnumerable<ValidationError> LicensedAsync([EnumeratorCancellation] CancellationToken cancellationToken) {
+            _ = await BootAsync(cancellationToken).ConfigureAwait(false);
+            yield break;
+        }
+    }
+
     private static async partial Task<int> RunAsync(string[] args) {
         try {
             return new BenchHost.Rhino().Run(typeof(RhinoBenchHost).Assembly, args, ManualConfig.CreateEmpty()
@@ -65,17 +74,6 @@ internal static partial class RhinoProcess {
                     (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS")))));
         } finally {
             _ = await Finished("after benchmarks", Console.Error.WriteLine).RunAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-    }
-
-    private sealed class LicenseValidator : IValidator {
-        public bool TreatsWarningsAsErrors => true;
-
-        public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) => LicensedAsync(CancellationToken.None);
-
-        private static async IAsyncEnumerable<ValidationError> LicensedAsync([EnumeratorCancellation] CancellationToken cancellationToken) {
-            _ = await BootAsync(cancellationToken).ConfigureAwait(false);
-            yield break;
         }
     }
 }

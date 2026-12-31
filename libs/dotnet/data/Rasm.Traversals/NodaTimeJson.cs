@@ -11,6 +11,7 @@ namespace Rasm.Traversals;
 public sealed class NodaTimeJson : IJsonTypeInfoResolver {
     private static readonly Seq<JsonConverter> s_converters = toSeq(
         new JsonSerializerOptions { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb).Converters).Strict();
+
     private static readonly Func<JsonSerializerOptions, JsonConverter, JsonTypeInfo> s_value = JsonMetadataServices.CreateValueInfo<object>;
 
     public static NodaTimeJson Instance { get; } = new();

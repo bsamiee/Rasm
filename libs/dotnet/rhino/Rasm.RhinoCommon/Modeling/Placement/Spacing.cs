@@ -33,11 +33,8 @@ public readonly union Law(double, (double Start, double End), Func<double, doubl
 
 public sealed record LawPlacement {
     public Law Twist { get; init; } = 0d;
-
     public Law Scale { get; init; } = 1d;
-
     public Law OffsetX { get; init; } = 0d;
-
     public Law OffsetY { get; init; } = 0d;
 
     public Transform At(Plane basis, Plane frame, double t) {
@@ -48,19 +45,25 @@ public sealed record LawPlacement {
 }
 
 public closed record Spacing {
+    public Option<Interval> Within { get; init; }
+    public Option<Spacing> Restarts { get; init; }
+    public bool Centered { get; init; }
 
     // --- [FEATURES]
 
     public static Spacing CurvatureMaxima { get; } = new Plain(nameof(CurvatureMaxima), static curve =>
         curve.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters));
+
     public static Spacing Greville { get; } = new Plain(nameof(Greville), static curve => {
         using NurbsCurve? converted = curve is NurbsCurve ? null : curve.ToNurbsCurve();
         return curve is NurbsCurve nurbs ? toSeq(nurbs.GrevilleParameters())
             : Conversions.Required(converted).Bind(path => Calls.Each(toSeq(path.GrevilleParameters()), (greville, index) =>
                 Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(greville, out double t), RhinoReason.Declined, greville, index).Map(_ => t)));
     });
+
     public static Spacing Inflections { get; } = new Plain(nameof(Inflections), static curve =>
         curve.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters));
+
     public static Spacing Spans { get; } = new Plain(nameof(Spans), static curve => Conversions.Required(curve.SpanVector()).Map(static divided => toSeq(divided)));
 
     private sealed record Plain(string Name, Func<Curve, Fin<Seq<double>>> Found) : Spacing {
@@ -73,7 +76,6 @@ public closed record Spacing {
 
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {
         public bool FromEnd { get; init; }
-
         public bool Fitted { get; init; }
     }
 
@@ -84,22 +86,13 @@ public closed record Spacing {
     public sealed record Contour(Point3d From, Point3d To, [property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing;
 
     public sealed record Stations(CurveMeasure Measure, Seq<double> Values) : Spacing;
-
     public sealed record Extremes(Vector3d Direction) : Spacing;
 
     public sealed record Discontinuities : Spacing {
         public Option<Continuity> Kind { get; init; }
-
         public Option<double> Angle { get; init; }
-
         public Option<double> RadiusRatio { get; init; }
     }
-
-    public Option<Interval> Within { get; init; }
-
-    public Option<Spacing> Restarts { get; init; }
-
-    public bool Centered { get; init; }
 
     // --- [STATIONS]
 

@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render.Materials;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed record CornerBuilding(Guid Sill, Guid Screen, Guid Window, Guid Masonry, Guid Old) {
     internal static CornerBuilding Of(RhinoDoc doc) {

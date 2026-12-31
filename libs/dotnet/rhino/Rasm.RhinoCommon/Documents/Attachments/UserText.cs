@@ -207,67 +207,6 @@ public static class UserText {
     private sealed record Entries(
         Func<string, Fin<Option<string>>> Get, Func<HashMap<EqStringOrdinalIgnoreCase, string, string>> Read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> Write);
 
-    public static HashMap<EqStringOrdinalIgnoreCase, string, string> Of(NameValueCollection bag)
-        => toHashMap<EqStringOrdinalIgnoreCase, string, string>(Conversions.Rows(bag.AllKeys).Choose(key => Conversions.Present(bag[key]).Map(value => (key, value))));
-
-    public static HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> Replacing(
-        HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, string> desired)
-        => held.Map(static _ => Option<string>.None).Union(desired.Map(static value => Some(value)), static (_, _, value) => value);
-
-    // --- [READS]
-
-    public static IO<Seq<KeyName>> Sections(TextOwner owner)
-        => Hosted(owner, IO.lift(() => owner switch {
-            RhinoDoc doc => Conversions.Rows(doc.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
-            File3dm file => Conversions.Rows(file.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
-            RhinoObject or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
-                or InstanceDefinitionGeometry or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
-                => Fault.Of(RhinoReason.Unsupported, (Owner: owner, Sections: true)),
-        }));
-
-    public static IO<Option<string>> Get(TextOwner owner, string key, Option<KeyName> section = default)
-        => Hosted(owner, IO.lift(() => Opened(owner, section).Bind(entries => entries.Get(key))));
-
-    public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> Read(TextOwner owner, Option<KeyName> section = default)
-        => Hosted(owner, IO.lift(() => Opened(owner, section).Map(static entries => entries.Read())));
-
-    // --- [WRITES]
-
-    public static IO<Unit> Write(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section = default)
-        => Apply(owner, edits, section).Map(unit);
-
-    public static IO<Unit> Write(RhinoDoc doc, Material live, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => (from staged in use(static () => new Material())
-            from copied in IO.lift(() => staged.CopyFrom(live))
-            from changed in Apply(staged, edits, None)
-            from saved in when(changed, Calls.Accepted(() => doc.Materials.Modify(staged, live.Index, quiet: true))).As()
-            select unit).Bracket().OnMainThread;
-
-    public static Step<T> Staged<T>(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : class
-        => new(target => Apply(owner(target), edits, None).Map(_ => target), edits) {
-            Holds = target => Opened(owner(target), None).Exists(entries => Changed(entries.Read(), edits).IsEmpty),
-        };
-
-    internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
-        => Hosted(owner,
-            from entries in IO.lift(() => Opened(owner, section))
-            from held in IO.lift(entries.Read)
-            let changes = Changed(held, edits)
-            let write = entries.Write(changes)
-            from written in unless(changes.IsEmpty, owner is RhinoDoc
-                ? EditTransaction.Recorded(write, _ => entries.Write(changes.Map(edit => (edit.Key, held.Find(edit.Key))).Strict()))
-                : write).As()
-            select !changes.IsEmpty);
-
-    private static Seq<(string Key, Option<string> Value)> Changed(
-        HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => toSeq<(string Key, Option<string> Value)>(edits)
-            .Map(static edit => (edit.Key, Value: edit.Value.Bind(Conversions.Present)))
-            .Filter(edit => held.Find(edit.Key) != edit.Value)
-            .Strict();
-
-    // --- [ACCESS]
-
     private static IO<T> Hosted<T>(TextOwner owner, IO<T> work) => owner is File3dm or File3dmNamedSnapshot ? work : work.OnMainThread;
 
     private static Fin<Entries> Opened(TextOwner owner, Option<KeyName> section) {
@@ -337,4 +276,65 @@ public static class UserText {
             => IO.lift(() => changes.Traverse(static edit => Qualified(edit.Key)).As()
                 .Map(_ => changes.Iter(edit => ignore(edit.Value.Match(Some: text => set(edit.Key, text), None: () => delete(edit.Key))))));
     }
+
+    // --- [MAPS]
+
+    public static HashMap<EqStringOrdinalIgnoreCase, string, string> Of(NameValueCollection bag)
+        => toHashMap<EqStringOrdinalIgnoreCase, string, string>(Conversions.Rows(bag.AllKeys).Choose(key => Conversions.Present(bag[key]).Map(value => (key, value))));
+
+    public static HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> Replacing(
+        HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, string> desired)
+        => held.Map(static _ => Option<string>.None).Union(desired.Map(static value => Some(value)), static (_, _, value) => value);
+
+    // --- [READS]
+
+    public static IO<Seq<KeyName>> Sections(TextOwner owner)
+        => Hosted(owner, IO.lift(() => owner switch {
+            RhinoDoc doc => Conversions.Rows(doc.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
+            File3dm file => Conversions.Rows(file.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
+            RhinoObject or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
+                or InstanceDefinitionGeometry or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
+                => Fault.Of(RhinoReason.Unsupported, (Owner: owner, Sections: true)),
+        }));
+
+    public static IO<Option<string>> Get(TextOwner owner, string key, Option<KeyName> section = default)
+        => Hosted(owner, IO.lift(() => Opened(owner, section).Bind(entries => entries.Get(key))));
+
+    public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> Read(TextOwner owner, Option<KeyName> section = default)
+        => Hosted(owner, IO.lift(() => Opened(owner, section).Map(static entries => entries.Read())));
+
+    // --- [WRITES]
+
+    public static IO<Unit> Write(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section = default)
+        => Apply(owner, edits, section).Map(unit);
+
+    public static IO<Unit> Write(RhinoDoc doc, Material live, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => (from staged in use(static () => new Material())
+            from copied in IO.lift(() => staged.CopyFrom(live))
+            from changed in Apply(staged, edits, None)
+            from saved in when(changed, Calls.Accepted(() => doc.Materials.Modify(staged, live.Index, quiet: true))).As()
+            select unit).Bracket().OnMainThread;
+
+    public static Step<T> Staged<T>(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : class
+        => new(target => Apply(owner(target), edits, None).Map(_ => target), edits) {
+            Holds = target => Opened(owner(target), None).Exists(entries => Changed(entries.Read(), edits).IsEmpty),
+        };
+
+    internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
+        => Hosted(owner,
+            from entries in IO.lift(() => Opened(owner, section))
+            from held in IO.lift(entries.Read)
+            let changes = Changed(held, edits)
+            let write = entries.Write(changes)
+            from written in unless(changes.IsEmpty, owner is RhinoDoc
+                ? EditTransaction.Recorded(write, _ => entries.Write(changes.Map(edit => (edit.Key, held.Find(edit.Key))).Strict()))
+                : write).As()
+            select !changes.IsEmpty);
+
+    private static Seq<(string Key, Option<string> Value)> Changed(
+        HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => toSeq<(string Key, Option<string> Value)>(edits)
+            .Map(static edit => (edit.Key, Value: edit.Value.Bind(Conversions.Present)))
+            .Filter(edit => held.Find(edit.Key) != edit.Value)
+            .Strict();
 }

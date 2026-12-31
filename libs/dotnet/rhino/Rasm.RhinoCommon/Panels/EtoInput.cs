@@ -38,14 +38,6 @@ public sealed class EtoTextInput : IDisposable {
         return unit;
     }
 
-    [SupportedOSPlatform("windows")]
-    private void EnableInputMethod(bool enabled) {
-        if (_surface.ControlObject is System.Windows.DependencyObject element) {
-            System.Windows.Input.InputMethod.SetIsInputMethodEnabled(element, enabled);
-            System.Windows.Input.InputMethod.SetIsInputMethodSuspended(element, !enabled && _editor.IsSome);
-        }
-    }
-
     public void Cancel() {
         bool marked = _marked;
         (_marked, _ending) = (false, None);
@@ -65,6 +57,14 @@ public sealed class EtoTextInput : IDisposable {
         return _current().Match(
             Some: session => !session.ReadOnly && Sent(session, session.Stamp(input with { Unmark = session.IsComposing })),
             None: () => _send(input));
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void EnableInputMethod(bool enabled) {
+        if (_surface.ControlObject is System.Windows.DependencyObject element) {
+            System.Windows.Input.InputMethod.SetIsInputMethodEnabled(element, enabled);
+            System.Windows.Input.InputMethod.SetIsInputMethodSuspended(element, !enabled && _editor.IsSome);
+        }
     }
 
     private bool Sent(TextSession session, InputEvent input) => _send(input with { Pane = session.Pane });
@@ -184,8 +184,6 @@ public static class EtoInput {
                 @default: CursorType.Default, pointer: CursorType.Pointer, text: CursorType.IBeam, crosshair: CursorType.Crosshair, move: CursorType.SizeAll,
                 grab: CursorType.Move, grabbing: CursorType.Move, columnResize: CursorType.VerticalSplit, rowResize: CursorType.HorizontalSplit, notAllowed: CursorType.NotAllowed));
     }
-
-    // --- [FILES]
 
     extension(Control owner) {
         public Option<string> Browse(FileRules rules, Option<string> current)

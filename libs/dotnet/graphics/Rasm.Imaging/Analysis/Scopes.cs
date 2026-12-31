@@ -15,11 +15,8 @@ public sealed record HistogramScale {
     private readonly float _reference;
 
     public int Bins { get; }
-
     public int Below { get; }
-
     public LevelRange Stops { get; }
-
     public float BinsPerStop { get; }
 
     private HistogramScale(int bins, int below, LevelRange stops, float binsPerStop, float reference)
@@ -66,7 +63,6 @@ public closed record VideoScope {
     public sealed record Vectorscope : VideoScope {
         public YbrConfiguration Ybr { get; }
         public float Magnification { get; }
-
         public Matrix4x4 ToYpbpr { get; }
 
         private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(plot, planes: 1) {

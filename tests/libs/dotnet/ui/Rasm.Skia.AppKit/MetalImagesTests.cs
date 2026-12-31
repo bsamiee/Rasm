@@ -102,8 +102,6 @@ public sealed class MetalImagesTests {
         Assert.Equal(texels, Stored(read, texel));
     }
 
-    // --- [FIXTURES]
-
     private static byte[] Texels(int stride) => [.. Enumerable.Range(0, stride * s_size.Height).Select(static at => byte.CreateTruncating(at * 7))];
 
     private static MTLTextureDescriptor Descriptor(MTLPixelFormat format, MTLTextureUsage usage, MTLStorageMode storage)

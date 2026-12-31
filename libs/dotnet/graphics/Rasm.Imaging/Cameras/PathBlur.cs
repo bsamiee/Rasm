@@ -14,32 +14,39 @@ namespace Rasm.Imaging.Cameras;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PathBlur : IEffect<PathBlur> {
-    [Usual(-0.1d, 0.1d)] public Vector2 Travel { get; init; }
-    [Usual(-0.1d, 0.1d)] public float Zoom { get; init; }
-    [Usual(-0.1d, 0.1d)] public float Spin { get; init; }
-    [Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
-    [Range(0f, 8f)][Usual(0d, 3d)] public float Order { get; init; } = 1f;
-    [Range(0f, 1f)] public float Roundness { get; init; } = 1f;
-    [Range(0f, float.MaxValue)][Usual(0d, 2d)] public Varying<float> Amount { get; init; } = 1f;
-
-    public Shutter Shutter { get; init; } = Shutter.Instant;
-    public ShortSideLength Farthest { get; init; } = FlowSettings.Default.Reach;
-
-    [Range(0.2f, 16f)][Usual(0.3d, 1d)] public float Softness { get; init; } = 16f;
-    [Range(0f, 1f)] public float Dispersion { get; init; }
-    [Range(0f, 1f)] public float Steadiness { get; init; }
-    public Option<WrapMode> Border { get; init; } = WrapMode.Clamp;
-
     public static PathBlur Default { get; } = new() { Travel = new Vector2(0.02f, 0f) };
     public static PathBlur Wheel { get; } = new() { Spin = 0.06f };
     public static PathBlur ZoomBurst { get; } = new() { Zoom = 0.08f };
     public static PathBlur Prism { get; } = new() { Zoom = 0.02f, Order = 2f, Dispersion = 1f };
     public static PathBlur Clip { get; } = new() { Shutter = Shutter.Cine };
 
+    [Usual(-0.1d, 0.1d)] public Vector2 Travel { get; init; }
+
+    [Usual(-0.1d, 0.1d)] public float Zoom { get; init; }
+
+    [Usual(-0.1d, 0.1d)] public float Spin { get; init; }
+
+    [Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
+
+    [Range(0f, 8f)][Usual(0d, 3d)] public float Order { get; init; } = 1f;
+
+    [Range(0f, 1f)] public float Roundness { get; init; } = 1f;
+
+    [Range(0f, float.MaxValue)][Usual(0d, 2d)] public Varying<float> Amount { get; init; } = 1f;
+
+    public Shutter Shutter { get; init; } = Shutter.Instant;
+    public ShortSideLength Farthest { get; init; } = FlowSettings.Default.Reach;
+
+    [Range(0.2f, 16f)][Usual(0.3d, 1d)] public float Softness { get; init; } = 16f;
+
+    [Range(0f, 1f)] public float Dispersion { get; init; }
+
+    [Range(0f, 1f)] public float Steadiness { get; init; }
+
+    public Option<WrapMode> Border { get; init; } = WrapMode.Clamp;
+
     private bool Follows => Shutter.Seconds > NodaTime.Duration.Zero;
-
     public bool Idle => Amount.Value is 0f || (this is { Travel: { X: 0f, Y: 0f }, Zoom: 0f, Spin: 0f } && !Follows);
-
     public EffectNeeds Needs => EffectNeeds.FromSettings(this) + (Follows ? new EffectNeeds { Shot = true, Time = true } : EffectNeeds.None);
 
     public Option<EffectReach> Reach(EffectContext context)

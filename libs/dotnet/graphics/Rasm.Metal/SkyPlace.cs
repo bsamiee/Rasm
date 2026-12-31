@@ -13,15 +13,10 @@ namespace Rasm.Metal;
 public sealed record SkyPlace(
     Instant Time, Angle Latitude, Angle Longitude) {
     public UnitsNet.Length Elevation { get; init; }
-
     public Angle North { get; init; }
-
     public Pressure Pressure { get; init; } = Pressure.FromKilopascals(101d);
-
     public UnitsNet.Temperature Temperature { get; init; } = UnitsNet.Temperature.FromKelvins(283d);
-
     public float Haze { get; init; }
-
     public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(69.2d);
 
     public unsafe Sky Sky {

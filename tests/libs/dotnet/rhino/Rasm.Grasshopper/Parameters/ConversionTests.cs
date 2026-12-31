@@ -17,7 +17,6 @@ namespace Rasm.Grasshopper.Tests.Parameters;
 
 internal closed record Wear {
     public sealed record Even(double Share) : Wear;
-
     public sealed record Edged(Brep Body) : Wear;
 }
 
@@ -54,8 +53,6 @@ public sealed class ConversionTests {
             });
             Assert.All([-0.5, int.MaxValue + 0.5], static outside => Assert.False(ConversionServer.ConvertTQ<double, SequenceNumber>(outside, out _)));
         }));
-
-    // --- [STORED_SOCKETS]
 
     [Fact]
     public Task ASocketThatWasANumberKeepsItsWireValueAndLabelWhenTheComponentReopens()

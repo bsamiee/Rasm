@@ -29,10 +29,7 @@ namespace Rasm.Skia.Tests.Sessions;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MountTests(RasterFixture raster) {
-    private Mount Over(float width = 360f, float height = 240f) => raster.Over(new Stage(SKRect.Create(width, height), 1f));
-
     private static Presentation Shown(Mount mount) => mount.Presenting(mount, Presentation.Empty, [], animates: false);
-
     private static Presentation Presented(Mount before, Mount after, Dispatch turn) => after.Presenting(before, Shown(before), turn.Damaged, animates: false);
 
     private static PaneContent Floating(Key pane, View content)
@@ -47,13 +44,15 @@ public sealed class MountTests(RasterFixture raster) {
             Accessibility = new() { Role = AccessibilityRole.Button },
         };
 
-    private Mount Opened(View content, SolvedTheme? theme = null)
-        => raster.Over(new Stage(SKRect.Create(360f, 240f), 1f), theme).Show([Floating(Pane, content)], NodaTime.Duration.Zero).ThrowIfFail().Next;
-
     private static IO<Unit> Counted(Atom<int> calls) => calls.SwapIO(static count => count + 1).Map(static _ => unit);
 
     private static async Task RanAsync(params Seq<Dispatch> turns)
         => await turns.Bind(static turn => turn.Effects).MapM(identity).RunAsync(TestContext.Current.CancellationToken);
+
+    private Mount Over(float width = 360f, float height = 240f) => raster.Over(new Stage(SKRect.Create(width, height), 1f));
+
+    private Mount Opened(View content, SolvedTheme? theme = null)
+        => raster.Over(new Stage(SKRect.Create(360f, 240f), 1f), theme).Show([Floating(Pane, content)], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
     // --- [PLACEMENT]
 

@@ -53,6 +53,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
 
     private static readonly WidgetStyle s_frame = new() { Reveal = WidgetReveal.Always, HaloWidth = 1d, OccludedOpacity = 1d };
     private static readonly CalloutSiting s_siting = new() { Toward = Some(new Vector2d(0d, 1d)) };
+
     private static readonly ICache<(View Drawing, SolvedTheme Theme, float Side, float Dpi), DisplayImage.Pixels> s_pictures =
         new ConcurrentLruBuilder<(View, SolvedTheme, float, float), DisplayImage.Pixels>().WithCapacity(32).Build();
 
@@ -76,12 +77,10 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
 
     private Option<Curve> Mask => Clip || Model.Bind(static model => model.Clip);
 
+    // --- [PLACEMENT]
+
     public Fin<Widget> In(RhinoViewport? viewport, SolvedTheme theme) => Place(viewport, theme).Map(Shown);
-
     public Fin<Widget> In<TState>(WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull => Place(widget, viewport).Map(Shown);
-
-    private static Widget Shown(Option<CalloutPlacement> placed) => placed.Map(static held => held.Widget).IfNone(Widget.Empty);
-
     public Fin<Option<CalloutPlacement>> Place(RhinoViewport? viewport, SolvedTheme theme) => Arrange([this], viewport, theme).Bind(static rows => rows[0]);
 
     public Fin<Option<CalloutPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
@@ -98,6 +97,8 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
             .Bind(theme => Arrange(callouts, view, Optional(screen) || CalloutViewport.Of(view), Some(widget.Document), theme, widget.Presence,
                 new Recall(key => widget.Destination<CalloutSite>(key).Map(static site => site.Offset),
                     (key, site, timing, admits) => widget.Sample(key, new CalloutSite(site), timing, accepts: sample => admits(sample.Offset)).Value.Offset), occupied));
+
+    private static Widget Shown(Option<CalloutPlacement> placed) => placed.Map(static held => held.Widget).IfNone(Widget.Empty);
 
     private static Fin<Seq<Fin<Option<CalloutPlacement>>>> Absent(Seq<Callout> callouts)
         => callouts.Map(static _ => Fin.Succ(Option<CalloutPlacement>.None));
@@ -119,6 +120,9 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
                    held.Reserved + (accepted.Occupied + accepted.Destination).Distinct(), held.Leaders + accepted.Leader))
                    .IfNone((held.Callouts.Add(result), held.Reserved, held.Leaders));
            }).Callouts;
+
+    private static Fin<Func<ColorBinding, Fin<Unicolour>>> Colors()
+        => RhinoTheme.HostPalette.RunSafe().Map(static palette => new Func<ColorBinding, Fin<Unicolour>>(binding => binding.Resolved(palette)));
 
     private Fin<Option<CalloutPlacement>> Placed(Arrangement layout, Recall recall, Seq<SKRect> accepted, Seq<(Point2d From, Point2d To)> leaders)
         => from valid in Fault.Unless(Source.IsValid && Radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (Source, Radius))
@@ -172,8 +176,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         });
     }
 
-    private static Fin<Func<ColorBinding, Fin<Unicolour>>> Colors()
-        => RhinoTheme.HostPalette.RunSafe().Map(static palette => new Func<ColorBinding, Fin<Unicolour>>(binding => binding.Resolved(palette)));
+    // --- [DRAWING]
 
     private Fin<DisplayImage.Pixels> Pictures(Arrangement layout, CalloutFootprint footprint, Func<ColorBinding, Fin<Unicolour>> paint)
         => new CalloutSheet(Radius, footprint.Outline, layout.Theme, TextStyle, TextPaint, paint, layout.Format)
@@ -317,11 +320,9 @@ file sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, Solv
     private static readonly StyleRole s_traced = new();
     private static readonly StyleRole s_lettered = new();
 
-    private static SKSize LetterSize(TextLayout text) {
-        (SKSize advance, SKRect painted) = (text.Size, text.Bounds);
-        return text.InkBounds.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(-painted.Left, painted.Right - advance.Width),
-            advance.Height + 2f * float.Max(-painted.Top, painted.Bottom - advance.Height));
-    }
+    private static Positioned Traced(Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
+    private static ElementStyle Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
+    private static Vector2 At(Point2d point) => new((float)point.X, (float)point.Y);
 
     // --- [DRAWING]
 
@@ -455,9 +456,9 @@ file sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, Solv
         }
     }
 
-    private static Positioned Traced(Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
-
-    private static ElementStyle Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
-
-    private static Vector2 At(Point2d point) => new((float)point.X, (float)point.Y);
+    private static SKSize LetterSize(TextLayout text) {
+        (SKSize advance, SKRect painted) = (text.Size, text.Bounds);
+        return text.InkBounds.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(-painted.Left, painted.Right - advance.Width),
+            advance.Height + 2f * float.Max(-painted.Top, painted.Bottom - advance.Height));
+    }
 }

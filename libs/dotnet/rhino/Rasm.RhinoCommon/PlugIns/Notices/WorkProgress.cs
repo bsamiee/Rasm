@@ -25,11 +25,8 @@ public sealed class WorkProgress<T>(long total) : IProgress<int>, IProgress<(int
     public HostEvent<Unit> Changed => HostEvent.Of(_work).Signal();
 
     void IProgress<int>.Report(int value) => Report(value);
-
     void IProgress<(int Done, string Stage)>.Report((int Done, string Stage) value) => Report((value.Done, value.Stage));
-
     public void Report(long done) => Report(done, None);
-
     public void Report((long Done, string Stage) value) => Report(value.Done, Some(value.Stage));
 
     private void Report(long done, Option<string> stage)

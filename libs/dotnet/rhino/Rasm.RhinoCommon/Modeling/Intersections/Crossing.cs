@@ -19,41 +19,34 @@ public enum ContactKind { Transverse, Tangent, Overlap }
 public readonly union ContactPlace(Interval, (Interval U, Interval V), Curve, int);
 
 public sealed record Contact(Option<ContactKind> Kind, Point3d Start, Point3d End) {
-    internal Contact(Option<ContactKind> kind, Point3d at) : this(kind, at, at) { }
-
-    internal Contact(Option<ContactKind> kind, Curve along) : this(kind, along.PointAtStart, along.PointAtEnd) => Curve = along;
-
     public int Subject { get; init; }
-
     public int Other { get; init; }
-
     public Option<Curve> Curve { get; init; }
-
     public Option<ContactPlace> OnSubject { get; init; }
-
     public Option<ContactPlace> OnOther { get; init; }
+
+    internal Contact(Option<ContactKind> kind, Point3d at) : this(kind, at, at) { }
+    internal Contact(Option<ContactKind> kind, Curve along) : this(kind, along.PointAtStart, along.PointAtEnd) => Curve = along;
 
     public Option<Interval> Span => OnSubject.Bind(static place => place is Interval span ? Some(span) : None);
 }
 
 public sealed record CrossingShapes : Shapes<Curve> {
     public Seq<Contact> Contacts { get; }
-
     public Seq<Mesh> OverlapMeshes { get; init; }
 
-    public Seq<Point3d> Points => Contacts.Filter(static contact => contact.Curve.IsNone && contact.Kind != ContactKind.Overlap).Map(static contact => contact.Start).Strict();
+    internal CrossingShapes(Seq<Contact> contacts) : base(contacts.Choose(static contact => contact.Curve).Strict()) {
+        Contacts = contacts.Strict();
+        Sources = contacts.Filter(static contact => contact.Curve.IsSome).Map(static contact => Seq(contact.Subject)).Strict();
+    }
 
+    public Seq<Point3d> Points => Contacts.Filter(static contact => contact.Curve.IsNone && contact.Kind != ContactKind.Overlap).Map(static contact => contact.Start).Strict();
     public override Seq<GeometryBase> Geometry => [.. Values, .. OverlapMeshes];
 
     protected override IEnumerable<IDisposable> Owned => [
         .. Geometry,
         .. Contacts.Bind(static contact => contact.OnSubject.ToSeq() + contact.OnOther.ToSeq()).Choose(static place => place is Curve drawn ? Some(drawn) : None),
     ];
-
-    internal CrossingShapes(Seq<Contact> contacts) : base(contacts.Choose(static contact => contact.Curve).Strict()) {
-        Contacts = contacts.Strict();
-        Sources = contacts.Filter(static contact => contact.Curve.IsSome).Map(static contact => Seq(contact.Subject)).Strict();
-    }
 
     internal static CrossingShapes Joined(Seq<((int First, int Second) Pair, CrossingShapes Made)> rows, Seq<(Seq<int> At, Error Error)> refused = default)
         => new(rows.Bind(static row => row.Made.Contacts.Map(contact => contact with { Subject = row.Pair.First, Other = row.Pair.Second })).Strict()) {
@@ -75,21 +68,15 @@ public sealed record CrossingShapes : Shapes<Curve> {
 }
 
 public sealed record Crossing(Option<Operand> Other = default) : IOperation<Operand, CrossingShapes> {
-    public Crossing(Operand other) : this(Some(other)) { }
-
     public (Option<Interval> U, Option<Interval> V) Within { get; init; }
-
     public (Option<Interval> U, Option<Interval> V) WithinOther { get; init; }
-
     public bool Join { get; init; } = true;
-
     public bool Overlaps { get; init; }
-
     public bool OverlapMesh { get; init; }
-
     public Option<double> OverlapTolerance { get; init; }
-
     public Option<double> FittingTolerance { get; init; }
+
+    public Crossing(Operand other) : this(Some(other)) { }
 
     public IO<CrossingShapes> Run(Conditions conditions, Operand subject) => Attempt(conditions, subject).Bind(static found => found.Whole);
 

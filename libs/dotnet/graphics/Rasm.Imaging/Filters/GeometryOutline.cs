@@ -21,21 +21,18 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
         DomainRule.Of(static (GeometryOutline state) => state.Outer.Width.Value, static _ => Scale.Free with { Usual = Some((0.001d, 0.015d)) }),
     ];
 
+    public static GeometryOutline Default { get; } = new();
+
     public Angle CreaseAngle { get; init; } = Angle.FromDegrees(45.6m);
     public ContourStroke Outer { get; init; } = ContourStroke.Default;
     public ContourStroke Inner { get; init; } = ContourStroke.Default with { Width = ShortSideLength.Create(PixelExtent.Reference.Share(1.8d)) };
-
     public Option<LineClass> Silhouette { get; init; } = LineClass.Outer;
-
     public Option<LineClass> Crease { get; init; } = LineClass.Inner;
     public Option<LineClass> Object { get; init; } = LineClass.Outer;
     public Option<LineClass> Material { get; init; }
-
     public Option<MaskOutline> Mask { get; init; }
     public Option<OutlineTaper> Taper { get; init; }
     public Option<Unicolour> Paper { get; init; }
-
-    public static GeometryOutline Default { get; } = new();
 
     private Seq<(PlaneRole Role, ContourMarks Marks, LineClass Line)> Surfaces
         => Seq<(PlaneRole Role, ContourMarks Marks, Option<LineClass> Line)>(
@@ -44,18 +41,12 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
             .Choose(row => row.Line.Filter(Shows).Map(line => (row.Role, row.Marks, Line: line)));
 
     private Option<MaskOutline> Masked => Mask.Filter(mask => Shows(mask.Line));
-
     private Seq<ContourStroke> Strokes => (Surfaces.Map(static row => row.Line) + Masked.Map(static mask => mask.Line).ToSeq()).Distinct().Map(line => Drawn(line).Stroke).Strict();
-
     private bool Measured => !Surfaces.IsEmpty || (Masked.IsSome && Taper.IsSome) || Strokes.Exists(static stroke => stroke.World.IsSome);
 
     public EffectNeeds Needs
         => Strokes.Fold(Masked.Map(static mask => mask.Place.Needs).IfNone(EffectNeeds.None), static (needs, stroke) => needs + stroke.Needs)
             + new EffectNeeds { Guides = ((Measured ? Seq(PlaneRole.Depth) : []) + Surfaces.Map(static row => row.Role)).Distinct() };
-
-    private (ContourStroke Stroke, float Alignment) Drawn(LineClass line) => line.Map(outer: (Outer, Alignment), inner: (Inner, 0f));
-
-    private bool Shows(LineClass line) => Drawn(line).Stroke is var stroke && (float)stroke.Width.Value > 0f && stroke.World.ForAll(static across => across != UnitsNet.Length.Zero);
 
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
@@ -90,6 +81,9 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                 Depth = depth, Lens = lens, Paper = Paper.Map(context.Working.Linear).IfNone(Vector4.Zero), Window = context.Window,
             });
     }
+
+    private (ContourStroke Stroke, float Alignment) Drawn(LineClass line) => line.Map(outer: (Outer, Alignment), inner: (Inner, 0f));
+    private bool Shows(LineClass line) => Drawn(line).Stroke is var stroke && (float)stroke.Width.Value > 0f && stroke.World.ForAll(static across => across != UnitsNet.Length.Zero);
 }
 
 public sealed record MaskOutline(Coverage Place) {
@@ -99,10 +93,11 @@ public sealed record MaskOutline(Coverage Place) {
 }
 
 public sealed record ContourStroke {
+    public static ContourStroke Default { get; } = new();
+
     public Varying<ShortSideLength> Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3d));
     public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Option<UnitsNet.Length> World { get; init; }
-
     public Varying<ShortSideLength> Wobble { get; init; } = ShortSideLength.Create(0f);
 
     [Range(0d, 1d)]
@@ -112,10 +107,7 @@ public sealed record ContourStroke {
     public float Unevenness { get; init; }
 
     public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(0.018f);
-
     public int Seed { get; init; }
-
-    public static ContourStroke Default { get; } = new();
 
     internal EffectNeeds Needs => Width.Needs + Wobble.Needs + Breaks.Needs;
 

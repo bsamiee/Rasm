@@ -11,14 +11,13 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 public sealed class ReadModel<TState>(HostEvent<uint> marks, Func<RhinoDoc, IO<TState>> read) where TState : notnull {
     public HostEvent<uint> Marks { get; } = marks;
-
     public Func<RhinoDoc, IO<TState>> Read { get; } = doc => IO.lift(() => read(doc)).Flatten();
 
     public HostEvent<Unit> AllDocuments { get; init; } = HostEvent.Empty<Unit>();
-
     public Func<RhinoDoc, HostEvent<Func<TState, IO<TState>>>> Updates { get; init; } = static _ => HostEvent.Empty<Func<TState, IO<TState>>>();
-
     public int MaxRefreshAttempts { get; init; } = 8;
+
+    private IO<object> Key => Session.Owner.Map<object>(owner => (this, owner));
 
     public IO<LiveModel<TState>> In(RhinoDoc doc)
         => (from key in Key
@@ -34,8 +33,6 @@ public sealed class ReadModel<TState>(HostEvent<uint> marks, Func<RhinoDoc, IO<T
                 .Bind(live => live.Fold(Read(doc), static (read, model) => model.ReadCurrent(read)))
                 .OnMainThread,
             Changed(doc).Signal().Feed);
-
-    private IO<object> Key => Session.Owner.Map<object>(owner => (this, owner));
 }
 
 public sealed class LiveModel<TState> where TState : notnull {
@@ -56,7 +53,6 @@ public sealed class LiveModel<TState> where TState : notnull {
     internal LiveModel() { }
 
     public Option<TState> Value => _reading.Value.Current;
-
     public HostEvent<(TState Before, TState After)> Changed => HostEvent.Of(_reading).Choose(static reading => reading.Change);
 
     internal IO<TState> ReadCurrent(IO<TState> read) => _reading.ValueIO.Bind(state => state.Read(read));

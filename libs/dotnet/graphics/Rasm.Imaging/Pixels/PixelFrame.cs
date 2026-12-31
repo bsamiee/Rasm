@@ -28,14 +28,11 @@ public sealed partial class PixelExtent {
     public int Width { get; }
     public int Height { get; }
 
-    internal static int MaximumPixels => System.Array.MaxLength / (Unsafe.SizeOf<Vector4>() / sizeof(float));
-
     public int ShortSide => int.Min(Width, Height);
     public PixelExtent Transposed => new(Height, Width);
+    internal static int MaximumPixels => System.Array.MaxLength / (Unsafe.SizeOf<Vector4>() / sizeof(float));
 
     public PixelExtent Reduced(int factor) => factor <= 1 ? this : new((Width - 1) / factor + 1, (Height - 1) / factor + 1);
-
-    internal static int Center(int index, int count, int size) => (int)((2L * index + 1L) * size / (2L * count));
 
     public Vector2 Point(Vector2 position) => position * new Vector2(Width, Height);
 
@@ -60,7 +57,6 @@ public sealed partial class PixelExtent {
     }
 
     public float Share(double pixels) => (float)(pixels / ShortSide);
-
     public float Across(float share) => share * ((float)int.Max(Width, Height) / ShortSide);
 
     public PixelExtent Fitted(PixelExtent bound)
@@ -73,6 +69,8 @@ public sealed partial class PixelExtent {
     [MethodShape]
     public static Fin<PixelExtent> Validated(int width, int height)
         => Fault.Unless(width >= 1 && height >= 1, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
+
+    internal static int Center(int index, int count, int size) => (int)((2L * index + 1L) * size / (2L * count));
 }
 
 [ValueObject<float>(
@@ -82,9 +80,7 @@ public sealed partial class PixelExtent {
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class ShortSideLength {
     public static Fin<ShortSideLength> Of(double pixels, PixelExtent at) => Validated(at.Share(pixels));
-
     public static Fin<ShortSideLength> Across(float share, PixelExtent at) => Validated(at.Across(share));
-
     internal static Fin<ShortSideLength> Validated(float share) => TryCreate(share, out ShortSideLength? length, out Fault<ImagingReason>? fault) ? length : fault;
 
     public double Pixels(PixelExtent extent) => (double)_value * extent.ShortSide;
@@ -196,24 +192,12 @@ public sealed class PixelFrame {
             new Lazy<bool>(() => Size == Extent && !TensorPrimitives.IsNaNAny(Block)));
 
     public UInt128 Digest => _digest.Value;
-
     public bool Complete => _complete.Value;
-
-    private UInt128 Digested() {
-        XxHash128 digest = new XxHash128().Integer(Origin.X).Integer(Origin.Y).Integer(Size.Width).Integer(Size.Height).Integer(Extent.Width).Integer(Extent.Height);
-        Content.AppendDigest(digest);
-        for (int y = 0; y < Size.Height; y++)
-            digest.Append(MemoryMarshal.AsBytes(View.Span.GetRowSpan(y)));
-        ReadOnlyMemory2D<uint> samples = UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>));
-        for (int y = 0; y < samples.Height; y++)
-            digest.Append(MemoryMarshal.AsBytes(samples.Span.GetRowSpan(y)));
-        return digest.GetCurrentHashAsUInt128();
-    }
-
     public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
     public Vector4 this[int index] => _pixels[index];
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
+
     public (Vector4 Low, Vector4 High) Bounds
         => _pixels.Aggregate((Low: new Vector4(float.PositiveInfinity), High: new Vector4(float.NegativeInfinity)),
             static (bounds, sample) => (Vector4.MinNumber(bounds.Low, sample), Vector4.MaxNumber(bounds.High, sample)));
@@ -226,23 +210,18 @@ public sealed class PixelFrame {
         }
     }
 
-    internal (float Most, double Sum) Light(int top, int bottom) {
-        Func<Vector3, Vector3> light = Content.Encoding.Map(static encoding => encoding.Transfer.Response(encoding.Gamut).Light).IfNone(static signal => signal);
-        (float Most, double Sum)[] rows = new (float, double)[bottom - top];
-        _ = Parallel.For(top, bottom, y => {
-            using SpanOwner<float> samples = SpanOwner<float>.Allocate(3 * Extent.Width);
-            Samples(y, samples.Span);
-            (float most, double sum) = (0f, 0d);
-            foreach (Vector3 signal in MemoryMarshal.Cast<float, Vector3>(samples.Span)) {
-                Vector3 color = light(signal);
-                float level = float.MaxNumber(0f, float.MaxNumber(color.X, float.MaxNumber(color.Y, color.Z)));
-                (most, sum) = (float.Max(most, level), sum + level);
-            }
-
-            rows[y - top] = (most, sum);
-        });
-        return rows.Aggregate((Most: 0f, Sum: 0d), static (held, row) => (float.Max(held.Most, row.Most), held.Sum + row.Sum));
+    private UInt128 Digested() {
+        XxHash128 digest = new XxHash128().Integer(Origin.X).Integer(Origin.Y).Integer(Size.Width).Integer(Size.Height).Integer(Extent.Width).Integer(Extent.Height);
+        Content.AppendDigest(digest);
+        for (int y = 0; y < Size.Height; y++)
+            digest.Append(MemoryMarshal.AsBytes(View.Span.GetRowSpan(y)));
+        ReadOnlyMemory2D<uint> samples = UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>));
+        for (int y = 0; y < samples.Height; y++)
+            digest.Append(MemoryMarshal.AsBytes(samples.Span.GetRowSpan(y)));
+        return digest.GetCurrentHashAsUInt128();
     }
+
+    private PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
 
     // --- [CREATION]
 
@@ -302,10 +281,7 @@ public sealed class PixelFrame {
 
     // --- [CONVERSIONS]
 
-    private PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
-
     public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels, UInt32Samples) { Damage = Damage };
-
     public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : Placed(default, Size);
 
     internal PixelFrame Turned(int orientation) {
@@ -437,6 +413,24 @@ public sealed class PixelFrame {
             convert?.Invoke(colors);
         }));
 
+    internal (float Most, double Sum) Light(int top, int bottom) {
+        Func<Vector3, Vector3> light = Content.Encoding.Map(static encoding => encoding.Transfer.Response(encoding.Gamut).Light).IfNone(static signal => signal);
+        (float Most, double Sum)[] rows = new (float, double)[bottom - top];
+        _ = Parallel.For(top, bottom, y => {
+            using SpanOwner<float> samples = SpanOwner<float>.Allocate(3 * Extent.Width);
+            Samples(y, samples.Span);
+            (float most, double sum) = (0f, 0d);
+            foreach (Vector3 signal in MemoryMarshal.Cast<float, Vector3>(samples.Span)) {
+                Vector3 color = light(signal);
+                float level = float.MaxNumber(0f, float.MaxNumber(color.X, float.MaxNumber(color.Y, color.Z)));
+                (most, sum) = (float.Max(most, level), sum + level);
+            }
+
+            rows[y - top] = (most, sum);
+        });
+        return rows.Aggregate((Most: 0f, Sum: 0d), static (held, row) => (float.Max(held.Most, row.Most), held.Sum + row.Sum));
+    }
+
     internal void Samples(int y, Span<float> samples) {
         if (samples.Length == 4 * Extent.Width) {
             Scanline(y, MemoryMarshal.Cast<float, Vector4>(samples), AlphaConvention.Straight);
@@ -466,9 +460,7 @@ public sealed class PixelFrame {
 
 public closed record PixelSource {
     public sealed record Frame(PixelFrame Data) : PixelSource;
-
     public sealed record Held(IGpuResource Resource, PixelContent Content) : PixelSource;
-
     public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelReader> Opened) : PixelSource;
 }
 

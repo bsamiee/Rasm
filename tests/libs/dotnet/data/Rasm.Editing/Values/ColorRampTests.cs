@@ -12,6 +12,12 @@ public sealed class ColorRampTests {
         public override Unicolour Map(double x) => Css.Red.Mix(Css.Blue, ColourSpace.Rgb, x);
     }
 
+    public static TheoryData<float, Unicolour> BandEdges
+        => new() {
+            { float.BitDecrement(0.5f), Css.Blue },
+            { 0.5f, Css.Green },
+        };
+
     [Fact]
     public void RestoppingAMappedRampKeepsTheMapsRgbInterpolation() {
         ColorRamp mapped = new ColorRamp.Mapped(new RedToBlue());
@@ -19,12 +25,6 @@ public sealed class ColorRampTests {
 
         Assert.Equal(Some((0.5d, 0d, 0.5d)), restopped.At(Fraction.Half).Map(static color => color.Rgb.Tuple));
     }
-
-    public static TheoryData<float, Unicolour> BandEdges
-        => new() {
-            { float.BitDecrement(0.5f), Css.Blue },
-            { 0.5f, Css.Green },
-        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(BandEdges))]

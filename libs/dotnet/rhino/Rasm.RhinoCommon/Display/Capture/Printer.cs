@@ -14,6 +14,10 @@ namespace Rasm.RhinoCommon.Display.Capture;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Printer(string Name) {
+    public static Preference<Seq<PrintedPageDefinition>> PdfPages { get; } = Preference.Of(
+        IO.lift(static () => toSeq(FilePdf.GetCustomPages()).Strict()).OnMainThread, static pages => IO.lift(() => FilePdf.SetCustomPages([.. pages])).OnMainThread,
+        same: Some<Func<Seq<PrintedPageDefinition>, Seq<PrintedPageDefinition>, bool>>(static (left, right) => left.Map(Stated) == right.Map(Stated)));
+
     public int Copies { get; init; } = 1;
 
     public static IO<Seq<Printer>> Installed => IO.lift(static () => Conversions.Rows(HostUtils.GetPrinterNames()).Map(static name => new Printer(name)).Strict());
@@ -32,20 +36,6 @@ public sealed record Printer(string Name) {
             return Fault.Unless(across is > 0d and < double.PositiveInfinity && up is > 0d and < double.PositiveInfinity, RhinoReason.Declined, (Name, across, up))
                 .Map(_ => (Across: across, Up: up));
         });
-
-    public static Preference<Seq<PrintedPageDefinition>> PdfPages { get; } = Preference.Of(
-        IO.lift(static () => toSeq(FilePdf.GetCustomPages()).Strict()).OnMainThread, static pages => IO.lift(() => FilePdf.SetCustomPages([.. pages])).OnMainThread,
-        same: Some<Func<Seq<PrintedPageDefinition>, Seq<PrintedPageDefinition>, bool>>(static (left, right) => left.Map(Stated) == right.Map(Stated)));
-
-    private static (string Description, double Width, double Height, UnitSystem Units) Stated(PrintedPageDefinition page)
-        => (Conversions.Unset(Optional(page.Description)), page.Width, page.Height, page.Units);
-
-    private static PrintPaper Reached(PrintPaper paper, UnitsNet.Length left, UnitsNet.Length top, UnitsNet.Length right, UnitsNet.Length bottom)
-        => paper with { Printable = new SheetBounds(left, bottom, paper.Width - right, paper.Height - top) };
-
-    private static UnitsNet.Length Millimeters(double value) => UnitsNet.Length.FromMillimeters(Quantities.Exact(value));
-
-    // --- [PRINTING]
 
     public IO<Unit> Print(RhinoDoc doc, params Seq<PageCapture> pages)
         => (from counted in IO.lift(Fault.Unless(Copies > 0, RhinoReason.OutOfRange, Copies))
@@ -86,4 +76,12 @@ public sealed record Printer(string Name) {
 
     internal static IO<Unit> Collated<T>(Seq<T> runs, int copies, Func<T, int, IO<Unit>> job)
         => runs.Count is 1 ? job(runs[0], copies) : toSeq(Range(0, copies)).IterM(_ => runs.IterM(run => job(run, 1)));
+
+    private static (string Description, double Width, double Height, UnitSystem Units) Stated(PrintedPageDefinition page)
+        => (Conversions.Unset(Optional(page.Description)), page.Width, page.Height, page.Units);
+
+    private static PrintPaper Reached(PrintPaper paper, UnitsNet.Length left, UnitsNet.Length top, UnitsNet.Length right, UnitsNet.Length bottom)
+        => paper with { Printable = new SheetBounds(left, bottom, paper.Width - right, paper.Height - top) };
+
+    private static UnitsNet.Length Millimeters(double value) => UnitsNet.Length.FromMillimeters(Quantities.Exact(value));
 }

@@ -34,8 +34,6 @@ public sealed record DistanceProgram(Seq<field_instruction> Steps, int Depth) {
                select new DistanceProgram(steps, outline.Depth) { Distances = pictures.Head };
     }
 
-    // --- [STEPS]
-
     private static Trampoline<Outline> Lowered(DistanceField field, Matrix3x2 frame, Seq<field_instruction> copies)
         => Trampoline.More(() => field switch {
             DistanceField.Empty => Leaf(frame, copies, (shading_distance_field.empty, default, default)),

@@ -13,20 +13,14 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Glass : IEffect<Glass> {
-    // --- [PANES]
-
     public static Glass Default { get; } = new();
     public static Glass Blocks { get; } = new() { Front = FieldPressing.Blocks };
     public static Glass Woven { get; } = new() { Front = FieldPressing.Basket, Pitch = ShortSideLength.Create(0.0425f) };
     public static Glass Lenses { get; } = new() { Front = FieldPressing.Cushion };
     public static Glass Frosted { get; } = new() { Front = None, Grain = GlassGrain.Default, Roughness = 0.3f };
 
-    // --- [SIDES]
-
     public Option<FieldPressing> Front { get; init; } = FieldPressing.Reeded;
-
     public Option<FieldPressing> Back { get; init; }
-
     public Option<GlassGrain> Grain { get; init; }
 
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
@@ -40,8 +34,6 @@ public sealed record Glass : IEffect<Glass> {
     [Range(0d, 1d)]
     [Usual(0d, 0.6d)]
     public float BackRoughness { get; init; }
-
-    // --- [PANE]
 
     [Usual(0d, 0.5d)]
     public ShortSideLength Distance { get; init; } = ShortSideLength.Create(0.15f);
@@ -66,9 +58,7 @@ public sealed record Glass : IEffect<Glass> {
     public ShortSideLength Bezel { get; init; } = ShortSideLength.Create(0f);
 
     public WrapMode Across { get; init; } = WrapMode.Mirror;
-
     public WrapMode Down { get; init; } = WrapMode.Mirror;
-
     public Seq<EffectLamp> Lamps { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context)

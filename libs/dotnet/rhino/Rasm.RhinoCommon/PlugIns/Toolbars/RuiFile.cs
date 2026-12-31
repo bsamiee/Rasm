@@ -29,12 +29,10 @@ public sealed partial class FlyoutStyle {
 
 public sealed record ToolbarDefinition(CommandPresentation Presentation, Seq<Seq<CommandItem<Macro>>> Groups) {
     public Option<Guid> Tab { get; init; }
-
     public bool AsMenu { get; init; }
     public Option<ToolbarContainer> Sidebar { get; init; }
 
     public Guid Id(Guid file) => Uuid.NewNameBased(file, $"tool_bar/{Presentation.Name}");
-
     public Guid TabId(Guid container, int index) => Tab.IfNone(() => RuiFile.ItemId(container, "tool_bar_group_item", index));
 }
 
@@ -47,28 +45,12 @@ public sealed record ToolbarContainer(CommandPresentation Presentation, Iterable
     public Option<ToolbarDefinition> Selected { get; init; }
 
     public Guid Id(Guid file) => Uuid.NewNameBased(file, $"tool_bar_group/{Presentation.Name}");
-
     public Guid DockBarId(Guid file) => DockBarOf(Id(file));
 
     internal static Guid DockBarOf(Guid container) => Uuid.NewNameBased(container, "dock_bar");
 }
 
 public sealed record RuiFile {
-    public Seq<ToolbarContainer> Containers { get; init; }
-    public Seq<ToolbarDefinition> Toolbars { get; init; }
-    public Seq<MenuExtension> Extensions { get; init; }
-    public Seq<CommandItem<Macro>> Menus { get; init; }
-
-    // --- [IDENTIFIERS]
-
-    public static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
-
-    public static Guid MenuId(Guid file, CommandItem<Macro> menu) => Uuid.NewNameBased(file, $"menu/{menu.Presentation.Name}");
-
-    public static Guid ItemId(Guid parent, string scope, int index) => Uuid.NewNameBased(parent, string.Create(CultureInfo.InvariantCulture, $"{scope}/{index}"));
-
-    // --- [REGISTRATION]
-
     private sealed class ActiveFile(HostSession owner, FrozenDictionary<(Guid Menu, Guid Item), (CommandItem<Macro> Item, bool Exclusive)> items) {
         private readonly Atom<bool> _closed = Atom(value: false);
 
@@ -86,6 +68,19 @@ public sealed record RuiFile {
 
     private static readonly System.Collections.Generic.HashSet<(Guid File, Guid Menu, Guid Item)> s_registered = [];
     private static readonly ConcurrentDictionary<Guid, ActiveFile> s_active = [];
+
+    public Seq<ToolbarContainer> Containers { get; init; }
+    public Seq<ToolbarDefinition> Toolbars { get; init; }
+    public Seq<MenuExtension> Extensions { get; init; }
+    public Seq<CommandItem<Macro>> Menus { get; init; }
+
+    // --- [IDENTIFIERS]
+
+    public static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
+    public static Guid MenuId(Guid file, CommandItem<Macro> menu) => Uuid.NewNameBased(file, $"menu/{menu.Presentation.Name}");
+    public static Guid ItemId(Guid parent, string scope, int index) => Uuid.NewNameBased(parent, string.Create(CultureInfo.InvariantCulture, $"{scope}/{index}"));
+
+    // --- [REGISTRATION]
 
     public IO<Unit> Register
         => unless(IO.lift(static () => RhinoApp.IsRunningHeadless), Scopes.Owned(

@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
@@ -31,10 +30,6 @@ file sealed class CopyingDenoiser(Atom<Seq<(float Scale, Size Size)>> asked) : I
         => asked.SwapIO(held => held.Add((filter.InputScale, new Size((int)picture.Width, (int)picture.Height))))
             .Bind(_ => output.Traverse(target => IO.lift(() => Copied(picture, target))).As()).Map(unit);
 
-    public Fin<EffectReach> Reach(GuidePrefilter prefilter) => new EffectReach(24, 16);
-
-    public void Dispose() { }
-
     private static Unit Copied(IMTLTexture picture, IMTLTexture target) {
         using IMTLCommandQueue queue = Assert.IsType<IMTLCommandQueue>(picture.Device.CreateCommandQueue(), exactMatch: false);
         using IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(queue.CommandBuffer(), exactMatch: false);
@@ -45,6 +40,10 @@ file sealed class CopyingDenoiser(Atom<Seq<(float Scale, Size Size)>> asked) : I
         commands.WaitUntilCompleted();
         return unit;
     }
+
+    public Fin<EffectReach> Reach(GuidePrefilter prefilter) => new EffectReach(24, 16);
+
+    public void Dispose() { }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -65,8 +64,6 @@ public sealed class StackRunTests(Fixtures fixtures) {
         Assert.True(definition.Runs(definition.Start));
         Assert.Equal(EffectCatalog.Standard.Initial, definition.Start);
     }
-
-    // --- [WINDOWS]
 
     [Fact]
     public async Task GlareDrawnInWindowsMatchesTheWholeGradeAndRefusesNoLargeFrame() {
@@ -116,8 +113,6 @@ public sealed class StackRunTests(Fixtures fixtures) {
             select unit).Bracket()));
         _ = await Expect.FailReasonAsync(RhinoHost.Native(noisy.Drawable(s_large)), RhinoReason.Unsupported);
     }
-
-    // --- [FIXTURES]
 
     private static EffectChain Chain(Type effect)
         => EffectChain.Validated(EffectCatalog.Standard.Kinds.Filter(kind => kind.StateType == effect).Map(static kind => kind.First).Strict()).ThrowIfFail();

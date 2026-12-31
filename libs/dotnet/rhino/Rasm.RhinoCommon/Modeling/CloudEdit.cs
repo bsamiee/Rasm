@@ -8,9 +8,7 @@ namespace Rasm.RhinoCommon.Modeling;
 
 public closed record CloudEdit : GeometryEdit {
     public sealed record Normals(int Neighbors) : CloudEdit;
-
     public sealed record Subsample(int Points) : CloudEdit;
-
     public sealed record Merge(PointCloud Other) : CloudEdit;
 
     internal override bool SelfContained => this is not Merge;
@@ -46,8 +44,6 @@ public closed record CloudEdit : GeometryEdit {
         });
 
     private static unsafe void Gathered<T>(T* channel, int length, int[] kept) where T : unmanaged => kept.TakeWhile(index => index < length).ForEach((index, at) => channel[at] = channel[index]);
-
-    // --- [NORMALS]
 
     private static Fin<Vector3d[]> Estimated(PointCloud cloud, int count, double tolerance, CancellationToken token) {
         Point3d[] points = cloud.GetPoints() ?? [];

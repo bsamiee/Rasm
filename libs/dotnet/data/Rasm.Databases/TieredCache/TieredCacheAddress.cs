@@ -27,22 +27,33 @@ public sealed record TieredCacheAddress(
     Option<CacheEntryPolicy> DefaultPolicy = default,
     Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress, IHostedStoreAddress {
     public bool InvalidateAcrossNodes { get; init; } = true;
-
     public Option<long> MemorySizeLimit { get; init; } = 10_000L;
-
     public Option<Action<ConfigurationOptions>> ConfigureConnection { get; init; }
-
     public bool AllowAdHocCodecs { get; init; }
 
     internal Seq<RegisteredCodec> Codecs { get; init; }
-
     internal Option<CacheTiers> Shared { get; init; }
-
     internal Option<ILoggerFactory> Loggers { get; init; }
-
     internal Option<StackExchangeRedisInstrumentation> Tracing { get; init; }
 
     internal Option<string> Invalidation => Backplane || (InvalidateAcrossNodes ? Distributed.Map(static held => held.Configuration) : None);
+
+    TelemetryPlan IHostedStoreAddress.Telemetry
+        => new(Redis: Distributed.IsSome || Invalidation.IsSome,
+            CacheTraces: new CacheLevels(Memory: false, Distributed: true, Backplane: Invalidation.IsSome),
+            CacheMetrics: new CacheLevels(Memory: true, Distributed: Distributed.IsSome, Backplane: Invalidation.IsSome));
+
+    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with {
+        Loggers = Optional(provider.GetService<ILoggerFactory>()),
+        Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
+    };
+
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now)
+        => Shared.Match(
+            Some: held => IO.pure<StoreInterpreter>(new TieredCacheInterpreter(now, held)),
+            None: () => CacheTiers.Open(this)
+                .Map<StoreInterpreter>(built => new TieredCacheInterpreter(now, built, Some(built.DisposeAsync)))
+                .MapFail(ValkeyConnection.Faulted));
 
     public TieredCacheAddress WithCodec<TValue>(string region, StoreCodec<TValue> codec, Option<string> identity = default)
         => this with {
@@ -71,21 +82,4 @@ public sealed record TieredCacheAddress(
             .Match<Fin<Unit>>(
                 Some: conflict => Fault.Of(StorageReason.Invalid, (Name, conflict.Region, conflict.ValueType, conflict.Identity)),
                 None: static () => unit);
-
-    TelemetryPlan IHostedStoreAddress.Telemetry
-        => new(Redis: Distributed.IsSome || Invalidation.IsSome,
-            CacheTraces: new CacheLevels(Memory: false, Distributed: true, Backplane: Invalidation.IsSome),
-            CacheMetrics: new CacheLevels(Memory: true, Distributed: Distributed.IsSome, Backplane: Invalidation.IsSome));
-
-    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with {
-        Loggers = Optional(provider.GetService<ILoggerFactory>()),
-        Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
-    };
-
-    protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => Shared.Match(
-            Some: held => IO.pure<StoreInterpreter>(new TieredCacheInterpreter(now, held)),
-            None: () => CacheTiers.Open(this)
-                .Map<StoreInterpreter>(built => new TieredCacheInterpreter(now, built, Some(built.DisposeAsync)))
-                .MapFail(ValkeyConnection.Faulted));
 }

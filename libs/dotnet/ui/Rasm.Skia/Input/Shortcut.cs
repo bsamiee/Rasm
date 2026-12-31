@@ -29,47 +29,24 @@ public closed record Shortcut(KeyEquivalent Key) {
     internal bool Rests
         => (Modifiers & ~KeyModifiers.Shift) is KeyModifiers.None && Key.Canonical is not (ConsoleKey and >= ConsoleKey.F1 and <= ConsoleKey.F24);
 
-    // --- [MATCHING]
-
-    public virtual bool Equals([NotNullWhen(true)] Shortcut? other)
-        => other is not null && EqualityContract == other.EqualityContract && Modifiers == other.Modifiers && Key.Canonical == other.Key.Canonical;
-
-    public override int GetHashCode() => HashCode.Combine(EqualityContract, Modifiers, Key.Canonical);
-
     public Seq<(KeyEquivalent Key, KeyModifiers Modifiers)> Sequence
         => this switch {
             Pressed pressed => pressed.Strokes.Map(static chord => (Key: chord.Key.Canonical, chord.Modifiers)),
             Held => [(Key.Canonical, Modifiers)],
         };
 
+    internal string Spelled => Spell();
+
+    public virtual bool Equals([NotNullWhen(true)] Shortcut? other)
+        => other is not null && EqualityContract == other.EqualityContract && Modifiers == other.Modifiers && Key.Canonical == other.Key.Canonical;
+
+    public override int GetHashCode() => HashCode.Combine(EqualityContract, Modifiers, Key.Canonical);
+
     public bool Struck(KeyEquivalent key, KeyModifiers modifiers, ModifierConvention? convention = null)
         => Matches((Key, Modifiers), (key, modifiers), convention ?? ModifierConvention.Current);
 
     public bool ConflictsWith(Shortcut other, ModifierConvention? convention = null)
         => Sequence.Zip(other.Sequence).ForAll(pair => Matches(pair.First, pair.Second, convention ?? ModifierConvention.Current));
-
-    private static bool Matches((KeyEquivalent Key, KeyModifiers Modifiers) first, (KeyEquivalent Key, KeyModifiers Modifiers) second, ModifierConvention convention)
-        => convention.Normalize(first.Modifiers) == convention.Normalize(second.Modifiers) && first.Key.Canonical == second.Key.Canonical;
-
-    // --- [CHORDS]
-
-    public static (Seq<TTarget> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advance<TTarget>(
-        Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, KeyEquivalent key, KeyModifiers modifiers, ModifierConvention? convention = null) {
-        (Seq<(TTarget Target, Shortcut Keys)> fired, Seq<(TTarget Target, Pressed Next)> next) = Advanced(bindings, armed, keys => keys.Struck(key, modifiers, convention));
-        return (fired.Map(static row => row.Target), next);
-    }
-
-    internal static (Seq<(TTarget Target, Shortcut Keys)> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advanced<TTarget>(
-        Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, Func<Shortcut, bool> struck) {
-        Seq<(TTarget Target, Shortcut Keys)> continued = armed.Map(static row => (row.Target, Keys: (Shortcut)row.Pending)).Filter(row => struck(row.Keys)).Strict();
-        return (continued.IsEmpty ? bindings.Filter(row => struck(row.Keys)).Strict() : continued).Partition(static row => row.Keys is Pressed { Then.IsSome: true }) switch {
-            (var pending, var fired) => (fired, pending.Choose(static row => row.Keys is Pressed { Then: var then } ? then.Map(rest => (row.Target, rest)) : None).Strict()),
-        };
-    }
-
-    // --- [SPELLING]
-
-    internal string Spelled => Spell();
 
     public string Spell(ModifierConvention? convention = null, CultureInfo? culture = null, Messages? messages = null) {
         ModifierConvention host = convention ?? ModifierConvention.Current;
@@ -87,6 +64,23 @@ public closed record Shortcut(KeyEquivalent Key) {
                     ? catalog.Localized(culture ?? CultureInfo.CurrentUICulture, $"{nameof(ConsoleKey)}.{named}", plain) : plain;
             });
     }
+
+    public static (Seq<TTarget> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advance<TTarget>(
+        Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, KeyEquivalent key, KeyModifiers modifiers, ModifierConvention? convention = null) {
+        (Seq<(TTarget Target, Shortcut Keys)> fired, Seq<(TTarget Target, Pressed Next)> next) = Advanced(bindings, armed, keys => keys.Struck(key, modifiers, convention));
+        return (fired.Map(static row => row.Target), next);
+    }
+
+    internal static (Seq<(TTarget Target, Shortcut Keys)> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advanced<TTarget>(
+        Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, Func<Shortcut, bool> struck) {
+        Seq<(TTarget Target, Shortcut Keys)> continued = armed.Map(static row => (row.Target, Keys: (Shortcut)row.Pending)).Filter(row => struck(row.Keys)).Strict();
+        return (continued.IsEmpty ? bindings.Filter(row => struck(row.Keys)).Strict() : continued).Partition(static row => row.Keys is Pressed { Then.IsSome: true }) switch {
+            (var pending, var fired) => (fired, pending.Choose(static row => row.Keys is Pressed { Then: var then } ? then.Map(rest => (row.Target, rest)) : None).Strict()),
+        };
+    }
+
+    private static bool Matches((KeyEquivalent Key, KeyModifiers Modifiers) first, (KeyEquivalent Key, KeyModifiers Modifiers) second, ModifierConvention convention)
+        => convention.Normalize(first.Modifiers) == convention.Normalize(second.Modifiers) && first.Key.Canonical == second.Key.Canonical;
 }
 
 internal sealed record PendingChord<TTarget>(Seq<(TTarget Target, Shortcut.Pressed Next)> Armed, NodaTime.Duration Due) {

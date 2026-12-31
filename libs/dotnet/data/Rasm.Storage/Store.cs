@@ -9,7 +9,6 @@ namespace Rasm.Storage;
 
 public abstract record StoreAddress {
     public IO<Store> Open(IO<Instant> now, Option<ExecutionPolicy> policy = default) => Connect(now).Map(interpreter => new Store(interpreter, policy, None));
-
     public IO<T> Use<T>(IO<Instant> now, Func<Store, IO<T>> body, Option<ExecutionPolicy> policy = default) => Open(now, policy).Using(body);
 
     protected internal abstract IO<StoreInterpreter> Connect(IO<Instant> now);
@@ -22,10 +21,10 @@ public sealed class Store : IAsyncDisposable {
     private Task? _closing;
     private int _disposed;
 
+    internal StoreInterpreter Interpreter { get; }
+
     internal Store(StoreInterpreter interpreter, Option<ExecutionPolicy> policy, Option<Scope> scope)
         => (Interpreter, _policy, _scope) = (interpreter, policy, scope);
-
-    internal StoreInterpreter Interpreter { get; }
 
     public Fin<Unit> Check<T>(Operation<T> op) => Try.lift(() => Prepare(op).Map(static _ => unit)).Run();
 

@@ -13,6 +13,9 @@ namespace Rasm.RhinoCommon.Pure.Tests.Documents.Settings;
 public sealed class ValueHistoryTests {
     private readonly FakeTimeProvider _clock = new();
 
+    private HistoryBinding History(params Seq<ValueBinding> bindings)
+        => new(Guid.NewGuid(), nameof(Exposure), Monoid.combine(bindings), IO.lift(_clock.GetCurrentInstant));
+
     // --- [UNDO_POINTS]
 
     [Fact]
@@ -41,10 +44,7 @@ public sealed class ValueHistoryTests {
                 Assert.Single(history.Toward(entry.Serial).ToSeq()).Recalled("gain", -1).ThrowIfFail().State));
         });
 
-    // --- [HISTORY_EDITS]
-
-    private HistoryBinding History(params Seq<ValueBinding> bindings)
-        => new(Guid.NewGuid(), nameof(Exposure), Monoid.combine(bindings), IO.lift(_clock.GetCurrentInstant));
+    // --- [EDITS]
 
     [Fact]
     public Task APartialPresetKeepsEachCamerasBiasAndUndoRestoresEachOriginalGain()

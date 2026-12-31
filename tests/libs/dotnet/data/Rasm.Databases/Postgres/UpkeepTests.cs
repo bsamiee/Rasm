@@ -27,6 +27,8 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         => StoreSchema.Empty.Entity(static map => map.HasAttribute(new TableAttribute("readings") { IsColumnAttributeRequired = false })
             .HasPrimaryKey(static row => row.Id, 0).HasPrimaryKey(static row => row.CapturedAt, 1), specs, retirements);
 
+    // --- [SCHEMA]
+
     [Fact]
     public async Task AReservationMaySpanAdjacentPeriodsButCannotOutliveEvenOneMicrosecondOfCoverage() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -139,6 +141,8 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
             """);
         Assert.True(Assert.IsType<bool>(await access.ExecuteScalarAsync(token)));
     }
+
+    // --- [MAINTENANCE]
 
     [Theory(Timeout = 60_000)]
     [InlineData(true)]

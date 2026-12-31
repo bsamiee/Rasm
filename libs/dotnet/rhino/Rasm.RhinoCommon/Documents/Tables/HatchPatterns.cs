@@ -14,22 +14,27 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class HatchPatterns : CurrentTable<HatchPattern> {
-    private HatchPatterns() { }
-
     public static HatchPatterns Table { get; } = new();
+
+    private HatchPatterns() { }
 
     // --- [ROWS]
 
+    protected override Seq<(Func<HatchPattern, object?> Read, Func<HatchPattern, Step<HatchPattern>> Take)> Contents => [
+        (static row => toSeq(row.HatchLines).Map(static held => {
+            using HatchLine line = held;
+            return (line.Angle, line.BasePoint, line.Offset, toSeq(Range(0, line.DashCount)).Map(dash => line.DashAt(dash)).Strict());
+        }).Strict(),
+            static prior => Step.Write<HatchPattern>(row => Scopes.Acquired(IO.lift(() => toSeq(prior.HatchLines).Strict()))
+                .Bind(lines => IO.lift(() => Fault.Unless(row.SetHatchLines(lines) == lines.Count, RhinoReason.Declined, lines.Count))).Bracket())),
+        Texts(static row => row.GetUserStrings(), static row => row),
+    ];
+
     protected override RhinoDocCommonTable<HatchPattern> Host(RhinoDoc doc) => doc.HatchPatterns;
-
     protected override HatchPattern Copy(HatchPattern live) => new(live);
-
     protected override string FreeName(RhinoDoc doc) => doc.HatchPatterns.GetUnusedHatchPatternName();
-
     protected override int Insert(RhinoDoc doc, HatchPattern row) => doc.HatchPatterns.Add(row);
-
     protected override bool Write(RhinoDoc doc, HatchPattern row, int index) => doc.HatchPatterns.Modify(row, index, quiet: true);
-
     protected override int CurrentIndex(RhinoDoc doc) => doc.HatchPatterns.CurrentHatchPatternIndex;
 
     protected override bool Activate(RhinoDoc doc, int index) {
@@ -42,24 +47,10 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
         return base.Stays(doc, row) || string.Equals(row.Name, solid.Name, StringComparison.Ordinal);
     }
 
-    // --- [CONTENT]
-
-    protected override Seq<(Func<HatchPattern, object?> Read, Func<HatchPattern, Step<HatchPattern>> Take)> Contents => [
-        (static row => toSeq(row.HatchLines).Map(static held => {
-            using HatchLine line = held;
-            return (line.Angle, line.BasePoint, line.Offset, toSeq(Range(0, line.DashCount)).Map(dash => line.DashAt(dash)).Strict());
-        }).Strict(),
-            static prior => Step.Write<HatchPattern>(row => Scopes.Acquired(IO.lift(() => toSeq(prior.HatchLines).Strict()))
-                .Bind(lines => IO.lift(() => Fault.Unless(row.SetHatchLines(lines) == lines.Count, RhinoReason.Declined, lines.Count))).Bracket())),
-        Texts(static row => row.GetUserStrings(), static row => row),
-    ];
-
     // --- [STANDARD]
 
     public static string Name(LineGroup lines) => StyleSets.Sized("ISO 128-50", lines.Stroke(LineRole.Hatching).Width);
-
     public static string Name(SectionMaterial material, DrawingScale scale) => $"{material.Name} {scale}";
-
     public static RowSpec<HatchPattern> Standard(LineGroup lines) => Filled(Name(lines), lines.Hatching().Families, trueSize: false);
 
     public static Option<RowSpec<HatchPattern>> Standard(SectionMaterial material, StyleMetrics style)
@@ -101,7 +92,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
                      select added.Index).Bracket()))
             .OnMainThread;
 
-    // --- [PREVIEW]
+    // --- [RENDERING]
 
     public static IO<Seq<(Vector2 From, Vector2 To)>> Preview(HatchPattern pattern, UnitsNet.Angle angle, Size pixels)
         => IO.lift(() => Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels)

@@ -49,9 +49,6 @@ public class CrossingBenchmarks {
     [Benchmark]
     public Seq<Contact> Pairs() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_pairs));
 
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
-
     private ulong Digest(Seq<Contact> found) {
         int pairs = Density switch {
             ClashDensity.Paired => Meshes / 2,
@@ -61,4 +58,7 @@ public class CrossingBenchmarks {
             && found.Map(static contact => (int.Min(contact.Subject, contact.Other), int.Max(contact.Subject, contact.Other))).Order().SequenceEqual(Enumerable.Range(0, pairs).Select(index => (index, index + pairs))));
         return DigestValidator.HashSpan([.. found.Select(static contact => contact.Start).OrderBy(static point => (point.X, point.Y, point.Z))]);
     }
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

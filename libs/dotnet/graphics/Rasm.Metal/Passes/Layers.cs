@@ -15,7 +15,6 @@ internal sealed record LaidPicture(imaging_layer Settings, Picture Picture) {
     internal Option<FieldChain> Fields { get; init; }
 
     internal Seq<Picture> Named => Picture.Cons(Transmission.ToSeq() + Mask.ToSeq()).Strict();
-
     internal Seq<Picture> Followed => Fields.ToSeq().Bind(static chain => chain.Pictures).Strict();
 }
 

@@ -27,9 +27,7 @@ internal sealed class JointType : IDefined<TypeDefinition> {
 
 public sealed class StoredFormTests {
     private sealed record Sample(Guid Piece, float Weight, long Order, decimal Price);
-
     private sealed record Crack(double Width);
-
     private sealed record Fissure(double Width, double Depth);
 
     private readonly record struct DeepJoint(double Width, double Depth);

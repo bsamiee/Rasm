@@ -50,7 +50,6 @@ public sealed partial class DigestKind {
     internal partial (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Start();
 
     private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(XxHash128 hash) => (hash.Append, hash.GetCurrentHash, Thinktecture.Empty.Disposable());
-
     private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(IncrementalHash hash) => (hash.AppendData, hash.GetCurrentHash, hash);
 }
 
@@ -73,7 +72,6 @@ public sealed partial class ContentDigest {
         => bytes.Length == kind.Size ? new ContentDigest(kind, [.. bytes]) : Fault.Of(StorageReason.Corrupt, (Kind: kind, bytes.Length));
 
     public static ContentDigest Compute(DigestKind kind, ReadOnlySpan<byte> data) => Hashed(kind, kind.Hash(data));
-
     public static IO<ContentDigest> Compute(DigestKind kind, Stream stream) => IO.liftVAsync(env => kind.HashAsync(stream, env.Token)).Map(bytes => Hashed(kind, bytes));
 
     public static IO<ContentDigest> Compute(DigestKind kind, Stream stream, long exactLength)
@@ -109,7 +107,6 @@ internal sealed class ByteSequence : IEqualityComparerAccessor<ImmutableArray<by
 
 public static class ContentKeys {
     public static UInt128 Of(string scope, Func<XxHash128, XxHash128> fields) => fields(new XxHash128().Text(scope)).GetCurrentHashAsUInt128();
-
     public static UInt128 Of(string scope, ReadOnlySpan<byte> bytes) => new XxHash128().Text(scope).Bytes(bytes).GetCurrentHashAsUInt128();
 
     extension(UInt128 value) {
@@ -148,13 +145,9 @@ public static class ContentKeys {
         }
 
         public XxHash128 Number(double value) => hash.Integer(BitConverter.DoubleToInt64Bits(value switch { double.NaN => double.NaN, 0d => 0d, _ => value }));
-
         public XxHash128 Single(float value) => hash.Integer(BitConverter.SingleToUInt32Bits(value switch { float.NaN => float.NaN, 0f => 0f, _ => value }));
-
         public XxHash128 Flag(bool value) => hash.Integer(value ? (byte)1 : (byte)0);
-
         public XxHash128 Vector(Vector3 value) => hash.Raw(value);
-
         public XxHash128 Matrix(Matrix4x4 value) => hash.Raw(value);
 
         private XxHash128 Raw<T>(T value) where T : unmanaged {
@@ -163,7 +156,6 @@ public static class ContentKeys {
         }
 
         public XxHash128 Optional<T>(Option<T> option, Func<XxHash128, T, XxHash128> row) => hash.Rows(option.ToSeq(), row);
-
         public XxHash128 Rows<TRow>(Seq<TRow> rows, Func<XxHash128, TRow, XxHash128> row) => rows.Fold(hash.Integer(rows.Count), row);
     }
 }

@@ -35,16 +35,10 @@ public sealed class SpatialIndex<T> where T : notnull {
     public int Count => _entries.Length;
 
     public Seq<T> Query(SKPoint point) => Figure.Placeable(point) ? Within(BoxOf(point, 0d)).Map(static entry => entry.Item) : [];
-
     public Seq<T> Query(SKRect region) => QueryEntries(region).Map(static entry => entry.Item);
 
     public Seq<(SKRect Bounds, T Item, int Order)> QueryEntries(SKRect region)
         => Figure.Placeable(region) ? Within(BoxOf(region)).Map(static entry => (entry.Bounds, entry.Item, entry.Order)) : [];
-
-    private Seq<Entry> Within(Envelope region)
-        => _tree.Match(
-            Some: tree => toSeq(tree.Query(region).OrderBy(static entry => entry.Order)).Strict(),
-            None: () => toSeq(_entries.Where(entry => entry.Box.Intersects(region))));
 
     public bool Overlaps(SKRect region) {
         SKRect box = region.Standardized;
@@ -63,6 +57,11 @@ public sealed class SpatialIndex<T> where T : notnull {
                 ? Within(BoxOf(point, nearest)).Filter(entry => entry.Box.Distance(probe) == nearest).Last.Map(static entry => entry.Item) : None;
         }
     }
+
+    private Seq<Entry> Within(Envelope region)
+        => _tree.Match(
+            Some: tree => toSeq(tree.Query(region).OrderBy(static entry => entry.Order)).Strict(),
+            None: () => toSeq(_entries.Where(entry => entry.Box.Intersects(region))));
 
     private static Envelope BoxOf(SKRect rect) => new(rect.Left, rect.Right, rect.Top, rect.Bottom);
 

@@ -36,13 +36,9 @@ public sealed record GripPoint<TPart>(TPart Part, Point3d Point) where TPart : n
 
 public abstract record Grip<T> where T : notnull {
     public Option<Func<T, DragRay, Option<Point3d>>> Body { get; init; }
-
     public Action<DisplayPipeline, DragHit> Highlight { get; init; } = GripTool.Draw;
-
     public Option<Func<T, Seq<Curve>>> Guides { get; init; }
-
     public Option<Func<T, Seq<Curve>>> Active { get; init; }
-
     public Option<Func<T, BoundingBox>> Bounds { get; init; }
 
     internal virtual Seq<Point3d> Handles(T value) => [];

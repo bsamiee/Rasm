@@ -22,9 +22,7 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 public sealed record DefinitionMetadata(string Name) {
     public Option<string> Description { get; init => field = value.Bind(Conversions.Present); }
-
     public Option<string> Url { get; init => field = value.Bind(Conversions.Present); }
-
     public Option<string> UrlDescription { get; init => field = value.Bind(Conversions.Present); }
 
     public static DefinitionMetadata Of(InstanceDefinitionGeometry definition)
@@ -33,13 +31,9 @@ public sealed record DefinitionMetadata(string Name) {
 
 public sealed record DefinitionGraph {
     public ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Nesting { get; }
-
     public HashMap<Guid, Seq<Guid>> Placements { get; }
-
     public HashMap<Guid, Seq<Guid>> ArrowBlocks { get; }
-
     public HashMap<Guid, string> EmptyLinked { get; }
-
     public Seq<(Guid Container, Guid Member, Guid Definition)> Dangling { get; }
 
     private DefinitionGraph(
@@ -138,7 +132,6 @@ public static class Definitions {
 
     extension(InstanceDefinition definition) {
         public bool Hidden => definition.Name.StartsWith('*');
-
         public IO<bool> ClippingDrawing => IO.lift(() => ClippingDrawingTags.IsDrawing(definition)).OnMainThread;
 
         public IO<UInt128> Key(RhinoDoc doc)
@@ -429,7 +422,7 @@ public static class Definitions {
 
     public static IO<Unit> Compact(RhinoDoc doc, bool ignoreUndoRecords = false) => Commits.Write(doc, IO.lift(() => doc.InstanceDefinitions.Compact(ignoreUndoRecords)));
 
-    // --- [PLANNING]
+    // --- [RECONCILIATION]
 
     public static IO<Seq<RowPlan<InstanceDefinition, PlannedDefinition>>> Plan(RhinoDoc doc, Seq<PlannedDefinition> definitions, Option<Prune> prune = default)
         => (from rows in Live(doc)
@@ -457,8 +450,6 @@ public static class Definitions {
                     : DefinitionGraph.Of(doc, rows).Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find);
             })
             select (pending + removed.Map<RowPlan<InstanceDefinition, PlannedDefinition>>(static remove => remove)).Strict()).Bracket().OnMainThread;
-
-    // --- [CHANGES]
 
     public static IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<InstanceDefinition, PlannedDefinition>> plan)
         => RowPlan.Apply(doc, plan,
@@ -501,8 +492,6 @@ public static class Definitions {
                     select made),
         };
     }
-
-    // --- [COMPARISON]
 
     private static IO<(bool Same, Seq<Option<RhinoObject>> Origins)> Stored(RhinoDoc doc, InstanceDefinition live, PlannedDefinition planned)
         => planned switch {

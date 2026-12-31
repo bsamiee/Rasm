@@ -95,28 +95,12 @@ public sealed record EffectVariation {
 
     private readonly Slots _slots;
 
-    private EffectVariation(Effect effect, Slots slots) => (Effect, _slots) = (effect, slots);
-
     public Effect Effect { get; private init; }
 
-    // --- [READINGS]
-
-    public static Option<EffectVariation> Of(Effect effect, Key setting)
-        => (effect.Read(new SlotReader(setting)) || effect.Kind.Main.Filter(main => main.Key == setting).Map(static main => new Slots(main,
-                Property.Of(static (Effect held) => held.Mix.Follows), Property.Of(static (Effect held) => held.Mix.Least))))
-            .Map(slots => new EffectVariation(effect, slots));
-
-    public static Property<Effect, (double First, double Second)> EndsOf(Property<Effect> setting)
-        => new(setting.Key, setting.Name, effect => Of(effect, setting.Key).Bind(static varied => varied.Ends)) {
-            Domain = effect => new Domain<(double First, double Second)>.Measured(setting.Measure(effect).IfNone(Scale.Free)),
-            Write = Some<Func<Effect, (double First, double Second), Fin<Effect>>>((effect, ends) =>
-                Of(effect, setting.Key).ToFin(Fault.Of(ImagingReason.Missing, setting.Key)).Bind(varied => varied.WithEnds(ends))),
-        };
+    private EffectVariation(Effect effect, Slots slots) => (Effect, _slots) = (effect, slots);
 
     public Property<Effect> Setting => _slots.Value;
-
     public bool Applies => Effect.Kind.Mixes && Setting.Number(Effect).IsSome;
-
     public Seq<Property<Effect, float>> Elements => Effect.Read(new ElementReader(Setting.Key));
 
     public Option<VariationAxis> Axis
@@ -133,19 +117,30 @@ public sealed record EffectVariation {
                 select (First: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MinValue)),
                         Second: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MaxValue))));
 
+    private Option<MotionCurve> Moving => Effect.Motions.Find(motion => motion.Setting == Setting.Key).Map(static motion => motion.Curve);
+    private Option<MotionCurve.Keys> Keys => Moving.Bind(static curve => curve is MotionCurve.Keys { Points.Count: >= 2 } keys ? Some(keys) : None);
+    private bool Differs => Moving.IsNone && Elements.Exists(element => element.Read(Effect).Exists(static value => value is not 0f));
+    private float Least => _slots.Least.Read(Effect).IfNone(0f);
+
+    // --- [READINGS]
+
+    public static Option<EffectVariation> Of(Effect effect, Key setting)
+        => (effect.Read(new SlotReader(setting)) || effect.Kind.Main.Filter(main => main.Key == setting).Map(static main => new Slots(main,
+                Property.Of(static (Effect held) => held.Mix.Follows), Property.Of(static (Effect held) => held.Mix.Least))))
+            .Map(slots => new EffectVariation(effect, slots));
+
+    public static Property<Effect, (double First, double Second)> EndsOf(Property<Effect> setting)
+        => new(setting.Key, setting.Name, effect => Of(effect, setting.Key).Bind(static varied => varied.Ends)) {
+            Domain = effect => new Domain<(double First, double Second)>.Measured(setting.Measure(effect).IfNone(Scale.Free)),
+            Write = Some<Func<Effect, (double First, double Second), Fin<Effect>>>((effect, ends) =>
+                Of(effect, setting.Key).ToFin(Fault.Of(ImagingReason.Missing, setting.Key)).Bind(varied => varied.WithEnds(ends))),
+        };
+
     public Option<MotionCurve> Over(NodaTime.Duration length)
         => (Ends || Setting.Number(Effect).Map(value => (First: Setting.Measure(Effect).IfNone(Scale.Free).Nearest(value * Least).At, Second: value)))
             .Map<MotionCurve>(ends => new MotionCurve.Keys([
                 new MotionKey(NodaTime.Duration.Zero, ends.First, Easing.Linear), new MotionKey(length, ends.Second, Easing.Linear),
             ]));
-
-    private Option<MotionCurve> Moving => Effect.Motions.Find(motion => motion.Setting == Setting.Key).Map(static motion => motion.Curve);
-
-    private Option<MotionCurve.Keys> Keys => Moving.Bind(static curve => curve is MotionCurve.Keys { Points.Count: >= 2 } keys ? Some(keys) : None);
-
-    private bool Differs => Moving.IsNone && Elements.Exists(element => element.Read(Effect).Exists(static value => value is not 0f));
-
-    private float Least => _slots.Least.Read(Effect).IfNone(0f);
 
     // --- [EDITS]
 
@@ -199,8 +194,6 @@ public sealed record EffectVariation {
             .Bind(changed => _slots.Least.Written(changed, share)).Bind(static changed => changed.Supported)
             .Bind(changed => (this with { Effect = changed }).Leading(layer => Whole(layer, reversed)));
     }
-
-    // --- [RESPONSES]
 
     private static Fin<CoverageLayer> Whole(CoverageLayer layer, bool reversed) {
         float before = (float)layer.At(Fraction.MinValue);

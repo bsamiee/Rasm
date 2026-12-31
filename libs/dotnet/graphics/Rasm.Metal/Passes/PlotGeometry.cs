@@ -56,19 +56,6 @@ public static class PlotGeometry {
         (chart_flow_role.paths, Unsafe.SizeOf<vector_ribbon_path>()), (chart_flow_role.trails, Unsafe.SizeOf<vector_ribbon>()), (chart_flow_role.paints, Unsafe.SizeOf<vector_paint>()),
     ];
 
-    private static bool Ordered(chart_frame frame, chart_rows row) {
-        return row.count is 0 || (frame is { across: { period: 0f, strength: > 0f }, up: { period: 0f, strength: > 0f } } && Placed(0d) && Placed(row.count - 1d));
-
-        bool Placed(double at) => float.IsFinite(Vector2.Dot(ChartGeometry.chart_frame_place(frame, Local(row.across, at), Local(row.up, at)), Vector2.One));
-
-        static float Local(chart_column column, double at)
-            => (column.scalar, at - column.origin.X - column.origin.Y) switch {
-                (chart_scalar.constant, _) => column.number,
-                (chart_scalar.row, >= -16_777_216d and <= 16_777_216d and var local) when double.IsInteger(local) => (float)local,
-                _ => float.NaN,
-            };
-    }
-
     extension(PlotDrawing drawing) {
         public Fin<ReducedLines> Reduced(Seq<PlotColumns> lines, float pixel = 1f, Option<object> stream = default, Option<KernelRows> ribbons = default) {
             chart_frame frame = drawing.Frame;
@@ -115,5 +102,18 @@ public static class PlotGeometry {
                    (chart_flow_role.strength, light), (chart_flow_role.knots, table.Knots),
                ])
                select (run.Values(), run.Rows(1), run.Rows(2), run.Rows(3), run.Rows(4), run.Rows(5), run.Rows(6));
+    }
+
+    private static bool Ordered(chart_frame frame, chart_rows row) {
+        return row.count is 0 || (frame is { across: { period: 0f, strength: > 0f }, up: { period: 0f, strength: > 0f } } && Placed(0d) && Placed(row.count - 1d));
+
+        bool Placed(double at) => float.IsFinite(Vector2.Dot(ChartGeometry.chart_frame_place(frame, Local(row.across, at), Local(row.up, at)), Vector2.One));
+
+        static float Local(chart_column column, double at)
+            => (column.scalar, at - column.origin.X - column.origin.Y) switch {
+                (chart_scalar.constant, _) => column.number,
+                (chart_scalar.row, >= -16_777_216d and <= 16_777_216d and var local) when double.IsInteger(local) => (float)local,
+                _ => float.NaN,
+            };
     }
 }

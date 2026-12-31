@@ -10,6 +10,11 @@ public sealed record StandardName : IComparable<StandardName> {
     private readonly Seq<(System.Range Slot, Option<int> Rank)> _parts;
     private readonly int _hashCode;
 
+    public NamingStandard Standard { get; }
+    public string Text { get; }
+    private (NamingStandard Standard, string Prefix) Series { get; }
+    private Option<((NamingStandard Standard, string Prefix) Series, int Value)> Place { get; }
+
     private StandardName(NamingStandard standard, string text, Seq<(System.Range Slot, Option<int> Rank)> parts, Option<string> prefix = default) {
         (Standard, Text, _parts) = (standard, text, parts);
         Series = (standard, prefix.IfNone(() => text[..parts.Take(standard.SequenceAt).Map(static part => part.Slot.End.Value).Max(0)]));
@@ -17,16 +22,7 @@ public sealed record StandardName : IComparable<StandardName> {
         _hashCode = HashCode.Combine(standard, StringComparer.Ordinal.GetHashCode(text));
     }
 
-    public NamingStandard Standard { get; }
-    public string Text { get; }
-
     public Seq<(NameField Field, string Value)> Fields => _parts.Choose((index, part) => part.Rank.Map(_ => (Standard.Fields[index], Text[part.Slot]))).Strict();
-
-    public Option<string> Find(string key) => Standard.FieldIndex(key).Filter(at => _parts[at].Rank.IsSome).Map(at => Text[_parts[at].Slot]);
-
-    public Option<string> Meaning(string key)
-        => Standard.FieldIndex(key).Bind(at => _parts[at].Rank.Bind(rank => Standard.Fields[at].Codes.At(rank))).Map(static row => row.Meaning);
-
     public Option<int> Sequence => Place.Map(static place => place.Value);
 
     public Seq<StandardName> Path {
@@ -38,9 +34,31 @@ public sealed record StandardName : IComparable<StandardName> {
         }
     }
 
+    [MethodShape]
+    public static Fin<StandardName> Validated(NamingStandard standard, HashMap<string, string> fields)
+        => toSeq(fields.Keys).Traverse(key => Fault.Unless(standard.FieldIndex(key).IsSome, DraftingReason.Undeclared, key)).As()
+            .Bind(_ => From(standard, standard.Layout.Compose(standard.Fields, fields)))
+            .Bind(name => Fault.Unless(Keyed(name.Fields) == fields, DraftingReason.Ambiguous, name.Text).Map(_ => name));
+
+    public static Fin<StandardName> From(NamingStandard standard, string text)
+        => Parsed(standard, text).Match<Fin<StandardName>>(
+            Some: static name => name,
+            None: () => Error.Many(standard.Layout.Refusals(standard.Fields, text).Map<Error>(refusal => refusal.In(text))));
+
+    public static Option<StandardName> Detect(Seq<NamingStandard> standards, string text)
+        => standards.Choose(standard => Parsed(standard, text)).Head;
+
+    private static Option<StandardName> Parsed(NamingStandard standard, string text)
+        => standard.Layout.Parse(standard, text).Map(parts => new StandardName(standard, text, parts));
+
     private static HashMap<string, string> Keyed(Seq<(NameField Field, string Value)> fields) => toHashMap(fields.Map(static entry => (entry.Field.Key, entry.Value)));
 
-    // --- [FIELDS]
+    // --- [NAME_FIELDS]
+
+    public Option<string> Find(string key) => Standard.FieldIndex(key).Filter(at => _parts[at].Rank.IsSome).Map(at => Text[_parts[at].Slot]);
+
+    public Option<string> Meaning(string key)
+        => Standard.FieldIndex(key).Bind(at => _parts[at].Rank.Bind(rank => Standard.Fields[at].Codes.At(rank))).Map(static row => row.Meaning);
 
     public Fin<StandardName> WithField(string key, Option<string> value)
         => Validated(Standard, value.Match(Some: text => Keyed(Fields).AddOrUpdate(key, text), None: () => Keyed(Fields).Remove(key)));
@@ -63,27 +81,7 @@ public sealed record StandardName : IComparable<StandardName> {
             },
             None: () => Fault.Of(DraftingReason.Missing, Text));
 
-    [MethodShape]
-    public static Fin<StandardName> Validated(NamingStandard standard, HashMap<string, string> fields)
-        => toSeq(fields.Keys).Traverse(key => Fault.Unless(standard.FieldIndex(key).IsSome, DraftingReason.Undeclared, key)).As()
-            .Bind(_ => From(standard, standard.Layout.Compose(standard.Fields, fields)))
-            .Bind(name => Fault.Unless(Keyed(name.Fields) == fields, DraftingReason.Ambiguous, name.Text).Map(_ => name));
-
-    public static Fin<StandardName> From(NamingStandard standard, string text)
-        => Parsed(standard, text).Match<Fin<StandardName>>(
-            Some: static name => name,
-            None: () => Error.Many(standard.Layout.Refusals(standard.Fields, text).Map<Error>(refusal => refusal.In(text))));
-
-    private static Option<StandardName> Parsed(NamingStandard standard, string text)
-        => standard.Layout.Parse(standard, text).Map(parts => new StandardName(standard, text, parts));
-
-    public static Option<StandardName> Detect(Seq<NamingStandard> standards, string text)
-        => standards.Choose(standard => Parsed(standard, text)).Head;
-
     // --- [SERIES]
-
-    private (NamingStandard Standard, string Prefix) Series { get; }
-    private Option<((NamingStandard Standard, string Prefix) Series, int Value)> Place { get; }
 
     public static Fin<Seq<(TSheet Sheet, StandardName Number)>> Renumber<TSheet>(Seq<(TSheet Sheet, StandardName Number)> ordered, Seq<StandardName> others) {
         Dictionary<((NamingStandard Standard, string Prefix) Series, int Value), int> places = ordered.Choose(static entry => entry.Number.Place).Distinct()

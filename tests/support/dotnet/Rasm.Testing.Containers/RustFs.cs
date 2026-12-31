@@ -12,7 +12,10 @@ namespace Rasm.Testing.Containers;
 
 public sealed class RustFs : ContainerFixture<ContainerBuilder, IContainer> {
     private const ushort Port = 9000;
+
     private readonly Lazy<AmazonS3Client> _client;
+
+    public BasicAWSCredentials Credentials { get; } = new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
 
     public RustFs(IMessageSink sink) : base(sink)
         => _client = new(() => new AmazonS3Client(Credentials, new AmazonS3Config {
@@ -22,8 +25,6 @@ public sealed class RustFs : ContainerFixture<ContainerBuilder, IContainer> {
             RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
             ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
         }));
-
-    public BasicAWSCredentials Credentials { get; } = new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
 
     public AmazonS3Client Client => _client.Value;
 

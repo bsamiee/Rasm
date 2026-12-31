@@ -36,15 +36,6 @@ public sealed class ScalerTests(TestHost host) {
         Expect.Close(quadrants, interiors, 0.03f);
     }
 
-    private static Picture Plane(PixelExtent extent, Vector4 value) => extent.Solid(value).Opaque;
-
-    private static ViewReconstruction.Temporal Still() => new(Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f)), Plane(s_low, new(0f, 0f, 0f, 1f)), new shading_camera_view {
-        camera = new shading_camera_pose { view_to_world = Matrix4x4.Identity, lens = new shading_camera_lens { kind = shading_camera_projection.rectilinear, size = new Vector2(2f) } },
-        depth = new shading_camera_depth { scale = 10f, reciprocal = 1u },
-    }) {
-        Exposure = Some(Plane(PixelExtent.Single, Vector4.One)),
-    };
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -107,4 +98,13 @@ public sealed class ScalerTests(TestHost host) {
         Assert.Contains("output", $"{(await Expect.FailReasonAsync(Rendered(wider), MetalReason.Invalid)).Subject}", StringComparison.Ordinal);
         Assert.Contains("output", $"{(await Expect.FailReasonAsync(Rendered(narrower), MetalReason.Invalid)).Subject}", StringComparison.Ordinal);
     }
+
+    private static Picture Plane(PixelExtent extent, Vector4 value) => extent.Solid(value).Opaque;
+
+    private static ViewReconstruction.Temporal Still() => new(Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f)), Plane(s_low, new(0f, 0f, 0f, 1f)), new shading_camera_view {
+        camera = new shading_camera_pose { view_to_world = Matrix4x4.Identity, lens = new shading_camera_lens { kind = shading_camera_projection.rectilinear, size = new Vector2(2f) } },
+        depth = new shading_camera_depth { scale = 10f, reciprocal = 1u },
+    }) {
+        Exposure = Some(Plane(PixelExtent.Single, Vector4.One)),
+    };
 }

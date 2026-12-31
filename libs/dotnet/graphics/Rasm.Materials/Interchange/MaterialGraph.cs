@@ -25,12 +25,15 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
     private static readonly XElement s_surface = Library("open_pbr_surface.mtlx");
     private static readonly XElement s_standard = Library("stdlib_defs.mtlx");
     private static readonly ImmutableArray<XElement> s_libraries = [s_surface, s_standard, Library("pbrlib_defs.mtlx"), Library("standard_surface.mtlx"), Library("gltf_pbr.mtlx"), Library("usd_preview_surface.mtlx")];
+
     private static readonly ImmutableArray<XElement> s_definitions = [
         .. s_libraries.SelectMany(static library => library.Elements("nodedef").Select(node => Inherited(library, node))).OrderByDescending(static node => (bool?)node.Attribute("isdefaultversion") ?? true),
     ];
+
     private static readonly FrozenDictionary<string, XElement> s_named = s_definitions.ToFrozenDictionary(Name, StringComparer.Ordinal);
     private static readonly ILookup<string, XElement> s_categories = s_definitions.ToLookup(static node => MaterialLibrary.Text(Optional((string?)node.Attribute("node"))), StringComparer.Ordinal);
     private static readonly Seq<XElement> s_graphs = toSeq(s_libraries).Bind(Implementations).Strict();
+
     private static readonly FrozenDictionary<string, double> s_units = s_standard.Elements("unitdef").SelectMany(static node => node.Elements("unit"))
         .ToFrozenDictionary(Name, static node => (double?)node.Attribute("scale") ?? 1d, StringComparer.Ordinal);
 
@@ -54,9 +57,7 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
     // --- [DEFINITIONS]
 
     internal static string Name(XElement element) => element.Attribute("name")?.Value ?? throw new InvalidDataException(element.Name.LocalName);
-
     internal static Option<XElement> Described(string identifier) => Optional(s_named.GetValueOrDefault(identifier)) || toSeq(s_categories[identifier.Split('_')[0]]).Head;
-
     internal static Option<string> Category(string definition) => Optional(s_named.GetValueOrDefault(definition)).Bind(static node => Optional((string?)node.Attribute("node")));
 
     internal static Option<XElement> Port(XElement node, string name)
@@ -108,19 +109,16 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
     private static MaterialExpression Literal(string text) => new([new XAttribute("value", text)], []) { Constant = Parsed(text) };
 
     internal static MaterialExpression Value(string text) => new([new XAttribute("value", text)], []);
-
     internal static MaterialExpression Value(bool value) => Literal(value ? "true" : "false");
+    internal static MaterialExpression Value(Vector3 value) => Value(value.X, value.Y, value.Z);
 
     internal static MaterialExpression Value(params ReadOnlySpan<float> lanes)
         => Literal(string.Join(", ", lanes.ToArray().Select(static lane => lane.ToString("R", CultureInfo.InvariantCulture))));
-
-    internal static MaterialExpression Value(Vector3 value) => Value(value.X, value.Y, value.Z);
 
     internal bool IsDefault(XElement definition, string port)
         => Nodes.IsEmpty && Attributes.Count is 1 && Constant.IsSome && Port(definition, port).Bind(static input => Optional((string?)input.Attribute("value"))).Bind(Parsed) == Constant;
 
     internal MaterialExpression Distance() => this with { Attributes = [.. Attributes, new XAttribute("unittype", "distance"), new XAttribute("unit", "meter")] };
-
     internal MaterialExpression Encoded(string space) => this with { Attributes = Attributes.Add(new XAttribute("colorspace", space)) };
 
     // --- [NODES]
@@ -280,9 +278,7 @@ internal sealed class MaterialGraph {
     private static Option<ColorEncoding> Transformed(XElement node) => Some(node).Filter(IsColor).Bind(static held => Port(held, "file")).Map(Written).Bind(Space);
 
     private static bool IsColor(XElement element) => (string?)element.Attribute("type") is "color3" or "color4";
-
     private static Option<string> Stated(XElement element) => Optional(element.AncestorsAndSelf().Select(static held => (string?)held.Attribute("colorspace")).FirstOrDefault(static space => space is not null));
-
     private static Option<ColorEncoding> Space(XElement element) => Stated(element).Bind(static name => Optional(s_spaces.GetValueOrDefault(name)));
 
     // --- [SIGNALS]
@@ -307,7 +303,6 @@ internal sealed class MaterialGraph {
            select port;
 
     private static XElement Written(XElement input) => Interface(input).Map(Written).IfNone(input);
-
     private static XElement? Scope(XElement input) => input.Name.LocalName is "output" ? input.Parent : input.Parent?.Parent;
 
     private static Option<XElement> Child(XElement? scope, string name)
@@ -362,13 +357,9 @@ internal sealed class MaterialGraph {
     }
 
     private static Vector4 Each(Vector4 value, Func<float, float> change) => new(change(value.X), change(value.Y), change(value.Z), change(value.W));
-
     private static Vector4 Paired(Vector4 first, Vector4 second, Func<float, float, float> join) => new(join(first.X, second.X), join(first.Y, second.Y), join(first.Z, second.Z), join(first.W, second.W));
-
     private static Vector4 Kept(Vector4 value, int lanes) => new(value.X, lanes > 1 ? value.Y : 0f, lanes > 2 ? value.Z : 0f, lanes > 3 ? value.W : 0f);
-
     private static Vector4 Unit(Vector4 value) => value.Length() switch { > 0f and var length => value / length, _ => Vector4.Zero };
-
     private static Vector4 Facing(Vector4 encoded, Vector4 scale) => Unit(new Vector4((encoded.AsVector3() * 2f - Vector3.One) * new Vector3(scale.X, scale.Y, 1f), 0f));
 
     // --- [PLACEMENT]
@@ -401,6 +392,8 @@ internal sealed class MaterialGraph {
 
     // --- [MATERIALS]
 
+    internal Fin<Seq<MaterialImport>> Materials => Fault.Unless(!_roots.IsEmpty, ImagingReason.NoSamples, "surfacematerial").Bind(_ => _roots.Traverse(Formed).As());
+
     private static Seq<Root> Roots(XDocument document) {
         Seq<XElement> materials = toSeq(document.Descendants("surfacematerial")).Strict();
         Option<XElement> occlusion = materials.Count is 1
@@ -412,8 +405,6 @@ internal sealed class MaterialGraph {
             : materials.Choose(material => Port(material, "surfaceshader").Bind(Shown).Map(shader =>
                 new Root(Name(material), shader, Port(material, "displacementshader").Bind(Shown), Some(material), occlusion))).Strict();
     }
-
-    internal Fin<Seq<MaterialImport>> Materials => Fault.Unless(!_roots.IsEmpty, ImagingReason.NoSamples, "surfacematerial").Bind(_ => _roots.Traverse(Formed).As());
 
     private static Option<XElement> Shown(XElement input)
         => Referenced(input).Bind(found => found.Name.LocalName is "nodegraph" ? Outlet(found, (string?)input.Attribute("output")).Bind(Shown) : Some(found));

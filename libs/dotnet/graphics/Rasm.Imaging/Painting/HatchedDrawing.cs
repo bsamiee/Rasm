@@ -17,13 +17,13 @@ namespace Rasm.Imaging.Painting;
 public sealed record HatchedDrawing(
     Seq<HatchLayer> Layers)
     : IEffect<HatchedDrawing>, IDomains<HatchedDrawing> {
-    // --- [HANDS]
-
     public static HatchedDrawing Default { get; } = new([HatchLayer.Engraved, HatchLayer.EngravedCrossing]);
     public static HatchedDrawing AlongForm { get; } = Default with { Form = Some(new FormGuides()), Toning = 1f };
+
     public static HatchedDrawing DotAndLozenge { get; } = AlongForm with {
         Layers = [HatchLayer.Engraved, HatchLayer.EngravedCrossing with { Marks = HatchLayer.EngravedCrossing.Marks with { Breaking = 0.7f }, Counted = 1 }, HatchLayer.EngravedDots],
     };
+
     public static HatchedDrawing Pen { get; } = AlongForm with { Layers = [HatchLayer.Pen, HatchLayer.Pen with { Marks = HatchLayer.Pen.Marks with { Onset = 0.25f }, Angle = Angle.FromRadians(0.9d) }] };
     public static HatchedDrawing Sketch { get; } = AlongForm with { Layers = [HatchLayer.Sketched] };
     public static HatchedDrawing Dots { get; } = AlongForm with { Layers = [HatchLayer.Dotted] };
@@ -34,13 +34,10 @@ public sealed record HatchedDrawing(
         DomainRule.Of(static (HatchedDrawing state) => state.Map, static _ => EffectFiles.Picture),
     ];
 
-    // --- [SETTINGS]
-
     [Usual(0.002d, 0.03d)] public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
 
     public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Unicolour Paper { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
-
     public Option<FormGuides> Form { get; init; }
 
     [Range(0f, 1f)] public float Following { get; init; } = 1f;
@@ -52,14 +49,11 @@ public sealed record HatchedDrawing(
     [Range(0f, 1f)] public float Toning { get; init; }
 
     public Option<string> Map { get; init; }
-
     public HatchRelief Relief { get; init; } = HatchRelief.Height;
 
     [Range(double.NegativeInfinity, double.PositiveInfinity)] public float Bend { get; init; } = 1f;
 
     public int Seed { get; init; }
-
-    // --- [DRAWING]
 
     public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Map.ToSeq() };
 

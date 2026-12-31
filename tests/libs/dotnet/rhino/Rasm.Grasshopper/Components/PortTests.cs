@@ -25,7 +25,6 @@ internal sealed class MatchingText : IDefined<ObjectDefinition> {
 }
 
 internal sealed record Frame(int Count);
-
 internal sealed record Grid(int Count);
 
 internal sealed class Spacing : IDefined<ObjectDefinition> {
@@ -70,7 +69,6 @@ internal sealed class CutLength : IDefined<ObjectDefinition> {
 }
 
 internal sealed record Digits(Seq<int> Places);
-
 internal sealed record Dial(Digits Number);
 
 internal sealed class Dialed : IDefined<ObjectDefinition> {
@@ -94,7 +92,6 @@ internal sealed class Reach : IDefined<ObjectDefinition> {
 }
 
 internal sealed record Even(double Share);
-
 internal sealed record Beside(Curve Edge, double Reach = 0.5);
 
 internal readonly union Fade(Even, Beside);
@@ -109,11 +106,10 @@ internal sealed class Fading : IDefined<ObjectDefinition> {
 }
 
 internal closed record Swing {
-    public static Swing Level { get; } = new Plain(nameof(Level));
-
     private sealed record Plain(string Name) : Swing { public override string ToString() => Name; }
-
     internal sealed record Angle(double Radians) : Swing;
+
+    public static Swing Level { get; } = new Plain(nameof(Level));
 }
 
 internal sealed class Bend : IDefined<ObjectDefinition> {

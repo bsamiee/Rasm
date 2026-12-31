@@ -36,6 +36,7 @@ public sealed record QueuedFrame(SequenceNumber Number, WorkerId By, Instant Sin
     public NodaTime.Duration Render { get; init; }
     public NodaTime.Duration Save { get; init; }
     public Seq<FileReceipt> Files { get; init; }
+
     public NodaTime.Duration Spent => Setup + Render + Save;
 }
 
@@ -44,32 +45,41 @@ public sealed record QueuedJob(string Program, int Version, string Title, int Fr
     public Guid Submission { get; init; }
     public Option<FilePath> Source { get; init; }
     public Option<WorkerId> Author { get; init; }
-    [JsonInclude] internal uint Document { get; init; }
-    [JsonInclude] internal int Together { get; init; }
     public Option<string> Key { get; init; }
-    [JsonIgnore] public int Priority { get; init; }
-    [JsonIgnore] public NodaTime.Duration Delay { get; init; }
-
-    // --- [PROGRESS]
-
     public Option<Instant> Started { get; init; }
     public Seq<QueuedFrame> Rendered { get; init; }
     public Option<OutputAddress> Destination { get; init; }
     public Option<OutputVersion> OutputVersion { get; init; }
     public Option<string> Failure { get; init; }
+
+    [JsonInclude] internal uint Document { get; init; }
+
+    [JsonInclude] internal int Together { get; init; }
+
+    [JsonIgnore] public int Priority { get; init; }
+
+    [JsonIgnore] public NodaTime.Duration Delay { get; init; }
+
     [JsonInclude] internal Option<QueuedFrame> Frame { get; init; }
+
     [JsonInclude] internal Option<StagedFrame> Pending { get; init; }
+
     [JsonInclude] internal Option<EncodedBytes> Kept { get; init; }
+
     [JsonInclude] internal int Attempt { get; init; }
+
     [JsonInclude] internal bool Paused { get; init; }
 
-    // --- [READING]
-
     [JsonIgnore] public Guid Id { get; init; }
+
     [JsonIgnore] public JobState State { get; init; } = new JobState.Waiting([]);
+
     [JsonIgnore] public Option<RhinoDoc> Origin { get; init; }
+
     [JsonIgnore] public Option<Instant> Starts { get; init; }
+
     [JsonIgnore] public Option<Instant> Finishes { get; init; }
+
     [JsonIgnore] public Option<NodaTime.Duration> Left { get; init; }
 
     public bool Ended => State is JobState.Finished or JobState.Failed or JobState.Cancelled;

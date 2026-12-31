@@ -20,16 +20,6 @@ namespace Rasm.Skia.Tests.Controls.Collections;
 public sealed class TableTests(RasterFixture ui) {
     internal sealed record Sample(string Name, double Count, Option<LocalDate> Taken);
 
-    private static CollectionView<T> Tabled<T>(Seq<T> rows, Func<T, Key> identity, params Seq<Column<T>> columns) where T : notnull
-        => new(Bound.ReadOnly(Pane, "Rows", rows), Item.Of, identity) { Arrangement = new Arrangement.Table(), Columns = columns };
-
-    private Seq<string> Sorted(Seq<Sample> samples, params Seq<(Field<Sample> By, ListSortDirection Direction)> sorts) {
-        CollectionView<Sample> table = Tabled(samples, static sample => new Key.Named(sample.Name), sorts.Map(static sort => new Column<Sample>(sort.By))) with {
-            Sort = Bound.ReadOnly(new Key.Named("sort"), "Sort", sorts.Map(static sort => (Column: sort.By.Property.Key, sort.Direction))),
-        };
-        return Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys.Map(static key => key.Identifier);
-    }
-
     [Fact]
     public void NamesSortByTheNumbersInThemWithinEachEqualCount()
         => Assert.Equal(["item 20", "item 2", "item 10"], Sorted([new("item 10", 2d, None), new("item 20", 1d, None), new("item 2", 2d, None)],
@@ -80,5 +70,15 @@ public sealed class TableTests(RasterFixture ui) {
 
         Assert.Equal<Seq<(Key Column, ListSortDirection Direction)>>([[(column, ListSortDirection.Ascending)], [(column, ListSortDirection.Descending)], []],
             sorts.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change([]).ThrowIfFail()));
+    }
+
+    private static CollectionView<T> Tabled<T>(Seq<T> rows, Func<T, Key> identity, params Seq<Column<T>> columns) where T : notnull
+        => new(Bound.ReadOnly(Pane, "Rows", rows), Item.Of, identity) { Arrangement = new Arrangement.Table(), Columns = columns };
+
+    private Seq<string> Sorted(Seq<Sample> samples, params Seq<(Field<Sample> By, ListSortDirection Direction)> sorts) {
+        CollectionView<Sample> table = Tabled(samples, static sample => new Key.Named(sample.Name), sorts.Map(static sort => new Column<Sample>(sort.By))) with {
+            Sort = Bound.ReadOnly(new Key.Named("sort"), "Sort", sorts.Map(static sort => (Column: sort.By.Property.Key, sort.Direction))),
+        };
+        return Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys.Map(static key => key.Identifier);
     }
 }

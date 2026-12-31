@@ -12,7 +12,6 @@ namespace Rasm.Metal.Reconstruction;
 
 public interface IDenoiser : IDisposable {
     public IO<Unit> Denoise(IMTLTexture picture, DenoiseFilter<IMTLTexture> filter, Option<IMTLTexture> output = default);
-
     public Fin<EffectReach> Reach(GuidePrefilter prefilter);
 }
 

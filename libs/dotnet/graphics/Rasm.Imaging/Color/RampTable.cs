@@ -8,10 +8,10 @@ namespace Rasm.Imaging.Color;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class RampTable {
-    private RampTable(float offset, ImmutableArray<Vector4> samples) => (Offset, Samples) = (offset, samples);
-
     public float Offset { get; }
     public ImmutableArray<Vector4> Samples { get; }
+
+    private RampTable(float offset, ImmutableArray<Vector4> samples) => (Offset, Samples) = (offset, samples);
 
     public static Fin<RampTable> From(ImmutableArray<Vector4> samples, float offset = 0f)
         => Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.NoSamples, samples.AsSpan().Length).Map(_ => new RampTable(offset, samples));

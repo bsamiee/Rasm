@@ -14,9 +14,7 @@ public sealed record CameraVelocity(Picture Depth, Camera Current, Camera Previo
 
 public sealed record MotionLayer(Picture Vectors, shading_motion_field Field) {
     public UnitRect Place { get; init; } = UnitRect.Unit;
-
     public float Share { get; init; } = 1f;
-
     public bool Added { get; init; }
 }
 
@@ -24,9 +22,7 @@ public sealed record JoinedMotion(Seq<MotionLayer> Layers, float Seconds) : Pict
 
 public sealed record PictureBetween(Picture Picture, Picture Next, FlowSettings Settings, float Moment) : PictureGenerator {
     public float Interval { get; init; } = 1f;
-
     public Option<(Picture Vectors, shading_motion_field Field)> Forward { get; init; }
-
     public Option<(Picture Vectors, shading_motion_field Field)> Backward { get; init; }
 }
 
@@ -35,6 +31,7 @@ public sealed record Retiming : IEffect<Retiming> {
     public static Retiming Fast { get; } = new() { Speed = 2f };
 
     [Usual(-2d, 2d)] public float Speed { get; init; } = 0.5f;
+
     public NodaTime.Duration Start { get; init; }
     public FlowSettings Flow { get; init; } = FlowSettings.Default;
 

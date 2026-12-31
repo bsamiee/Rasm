@@ -27,22 +27,24 @@ namespace Rasm.RhinoCommon.Panels;
 
 internal sealed class ViewportPaneHost : IPaneHost {
     private static readonly ConditionalWeakTable<Eto.Forms.Window, Atom<int>> s_receivers = [];
+
     private readonly ConditionalWeakTable<object, Task<Fin<Unit>>> _pending = [];
-    private Option<Func<DataTransfer, EditPhase, IO<bool>>> _drop;
     private readonly OverlayHost _docked;
     private readonly Option<RhinoDoc> _doc;
     private readonly Option<ViewportArea> _area;
     private readonly bool _readsDepth;
+
+    private Option<Func<DataTransfer, EditPhase, IO<bool>>> _drop;
     private EnvIO? _scope = EnvIO.New(token: CancellationToken.None);
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private Presentation _shown = Presentation.Empty;
     private Presentation _overlaid = Presentation.Empty;
     private Option<uint> _pointedView;
 
+    internal IO<Unit> Presented { private get; set; } = unitIO;
+
     private ViewportPaneHost(OverlayHost docked, Option<RhinoDoc> doc, Option<ViewportArea> area, bool readsDepth)
         => (_docked, _doc, _area, _readsDepth) = (docked, doc, area, readsDepth);
-
-    internal IO<Unit> Presented { private get; set; } = unitIO;
 
     // --- [LIFECYCLE]
 
@@ -95,7 +97,6 @@ internal sealed class ViewportPaneHost : IPaneHost {
     // --- [STAGE]
 
     public IO<Stage> Stage => _docked.Stage.Bind(Staged);
-
     public IO<HostAppearance> Appearance => _docked.Appearance.Bind(platform => HostTheme.Over(platform, _doc));
 
     private IO<Stage> Staged(Stage measured) => _area.Map(held => held.Staged(measured)).IfNone(() => IO.pure(measured));

@@ -10,6 +10,38 @@ namespace Rasm.Drafting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DraftingConvention {
+    public static readonly DraftingConvention Iso = new() {
+        Name = "ISO", Sizes = SheetSize.Iso, Frame = SheetFrame.Iso5457,
+        Lines = new(LineGroup.Group050, (SheetSize.A2.Sides.Short, LineGroup.Group070)),
+        Lettering = Lettering.As1100, Dimensions = DimensionRule.Iso129, Scales = ScaleSeries.Iso5455, Revisions = RevisionScheme.Iso7200, LayerNames = NamingStandard.Iso13567,
+        TitleBlocks = Some<SizeTable<TitleBlockForm>>(TitleBlockForm.Iso7200Compact), Plants = [PlantSymbol.Iso11091, PlantSymbol.Iso11091Shrub],
+    };
+
+    public static readonly DraftingConvention BsEn = Iso with {
+        Name = "BS EN",
+        Revisions = RevisionScheme.Preliminary,
+        SheetNames = NamingStandard.Iso19650,
+        LayerNames = NamingStandard.AecUk,
+    };
+
+    public static readonly DraftingConvention Din = Iso with { Name = "DIN", Materials = SectionMaterial.Din };
+    public static readonly DraftingConvention Jis = Iso with { Name = "JIS", Frame = SheetFrame.JisZ8311 };
+
+    public static readonly DraftingConvention Asme = new() {
+        Name = "ASME", Sizes = SheetSize.Ansi, Frame = SheetFrame.AsmeY14, Lines = LineGroup.Asme, Lettering = Lettering.AsmeY14,
+        Dimensions = DimensionRule.AsmeY14, Scales = ScaleSeries.Iso5455, Revisions = RevisionScheme.AsmeY14,
+        TitleBlocks = new SizeTable<TitleBlockForm>(TitleBlockForm.AsmeSmall, (SheetSize.AnsiC.Sides.Short, TitleBlockForm.AsmeLarge)),
+    };
+
+    public static readonly DraftingConvention Ncs = new() {
+        Name = "US National CAD Standard", Sizes = SheetSize.Architectural, Frame = SheetFrame.Ncs, Lines = LineGroup.Ncs, Lettering = Lettering.Ncs,
+        Dimensions = DimensionRule.Ncs, Scales = ScaleSeries.Architectural.Combine(ScaleSeries.Engineering), Revisions = RevisionScheme.Numbers,
+        SheetNames = NamingStandard.Uds, LayerNames = NamingStandard.Ncs, Materials = SectionMaterial.Ncs,
+        Plants = [PlantSymbol.NcsDeciduous, PlantSymbol.NcsGeneric],
+    };
+
+    public static Seq<DraftingConvention> Published { get; } = [Iso, BsEn, Din, Jis, Asme, Ncs];
+
     public required string Name { get; init; }
     public required Seq<SheetSize> Sizes { get; init; }
     public required SheetFrame Frame { get; init; }
@@ -26,9 +58,7 @@ public sealed record DraftingConvention {
     public Seq<SectionMaterial> Materials { get; init; }
     public Seq<PlantSymbol> Plants { get; init; }
 
-    public override string ToString() => Name;
-
-    // --- [SHEETS]
+    private Seq<Sheet> Sheets => Sizes.Bind(size => toSeq(SheetOrientation.Items).Map(orientation => new Sheet(size, orientation, this)));
 
     public static DraftingConvention Of(SheetSize size) {
         Option<Publication> stating = size.Source.Map(static clause => clause.Publication);
@@ -47,38 +77,5 @@ public sealed record DraftingConvention {
             .ThenBy(fitted => (fitted.Sheet.Extent.Width >= fitted.Sheet.Extent.Height) != (modelWidth >= modelHeight)))
             .Head;
 
-    private Seq<Sheet> Sheets => Sizes.Bind(size => toSeq(SheetOrientation.Items).Map(orientation => new Sheet(size, orientation, this)));
-
-    // --- [INTERNATIONAL]
-
-    public static readonly DraftingConvention Iso = new() {
-        Name = "ISO", Sizes = SheetSize.Iso, Frame = SheetFrame.Iso5457,
-        Lines = new(LineGroup.Group050, (SheetSize.A2.Sides.Short, LineGroup.Group070)),
-        Lettering = Lettering.As1100, Dimensions = DimensionRule.Iso129, Scales = ScaleSeries.Iso5455, Revisions = RevisionScheme.Iso7200, LayerNames = NamingStandard.Iso13567,
-        TitleBlocks = Some<SizeTable<TitleBlockForm>>(TitleBlockForm.Iso7200Compact), Plants = [PlantSymbol.Iso11091, PlantSymbol.Iso11091Shrub],
-    };
-    public static readonly DraftingConvention BsEn = Iso with {
-        Name = "BS EN",
-        Revisions = RevisionScheme.Preliminary,
-        SheetNames = NamingStandard.Iso19650,
-        LayerNames = NamingStandard.AecUk,
-    };
-    public static readonly DraftingConvention Din = Iso with { Name = "DIN", Materials = SectionMaterial.Din };
-    public static readonly DraftingConvention Jis = Iso with { Name = "JIS", Frame = SheetFrame.JisZ8311 };
-
-    // --- [UNITED_STATES]
-
-    public static readonly DraftingConvention Asme = new() {
-        Name = "ASME", Sizes = SheetSize.Ansi, Frame = SheetFrame.AsmeY14, Lines = LineGroup.Asme, Lettering = Lettering.AsmeY14,
-        Dimensions = DimensionRule.AsmeY14, Scales = ScaleSeries.Iso5455, Revisions = RevisionScheme.AsmeY14,
-        TitleBlocks = new SizeTable<TitleBlockForm>(TitleBlockForm.AsmeSmall, (SheetSize.AnsiC.Sides.Short, TitleBlockForm.AsmeLarge)),
-    };
-    public static readonly DraftingConvention Ncs = new() {
-        Name = "US National CAD Standard", Sizes = SheetSize.Architectural, Frame = SheetFrame.Ncs, Lines = LineGroup.Ncs, Lettering = Lettering.Ncs,
-        Dimensions = DimensionRule.Ncs, Scales = ScaleSeries.Architectural.Combine(ScaleSeries.Engineering), Revisions = RevisionScheme.Numbers,
-        SheetNames = NamingStandard.Uds, LayerNames = NamingStandard.Ncs, Materials = SectionMaterial.Ncs,
-        Plants = [PlantSymbol.NcsDeciduous, PlantSymbol.NcsGeneric],
-    };
-
-    public static Seq<DraftingConvention> Published { get; } = [Iso, BsEn, Din, Jis, Asme, Ncs];
+    public override string ToString() => Name;
 }

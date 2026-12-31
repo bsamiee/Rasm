@@ -54,17 +54,18 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
         Soil = new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.03f)) { Density = 0.75f, Sizes = Distribution.PerLevel(1f, 2) }, Softness: 0.35f),
     };
 
-    public static Seq<EffectLook<GlareScene>> Looks => [
-        .. Presets.Map<EffectLook<GlareScene>>(static preset => preset),
-        new("starburst", Starburst), new("sparkle", Sparkle), new("wet_lens", WetLens) { Caption = "Wet lens" },
-    ];
-
     public Option<Diffraction> Star { get; init; }
     public Option<string> Opening { get; init; }
     public Coverage From { get; init; } = Coverage.Whole;
     public Coverage Soil { get; init; } = CoverageSource.Soil.Default;
+
     [Range(0d, double.Tau, MinimumIsExclusive = true)]
     public Option<Angle> Field { get; init; }
+
+    public static Seq<EffectLook<GlareScene>> Looks => [
+        .. Presets.Map<EffectLook<GlareScene>>(static preset => preset),
+        new("starburst", Starburst), new("sparkle", Sparkle), new("wet_lens", WetLens) { Caption = "Wet lens" },
+    ];
 
     private bool Spreads => Strength > 0f && (Glare.Air.Scatters || Causes.Exists(static cause => !cause.Dark));
     private Option<Coverage> Soiled => Glare.Dirt is 0f || !Spreads ? None : Some(Soil);

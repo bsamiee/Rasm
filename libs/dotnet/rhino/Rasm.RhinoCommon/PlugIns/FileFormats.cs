@@ -51,7 +51,6 @@ public sealed record FileDefinition<TOptions> : PlugInDefinition where TOptions 
 
 internal sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptions>> formats) where TOptions : class {
     internal PlugInBody PlugIn { get; } = body;
-
     internal bool HasDialogs { get; } = formats.Exists(static format => format.HasOptions);
 
     internal static FileTypes<TOptions> Bind<TDefinition>(PlugIn host) where TDefinition : IDefined<FileDefinition<TOptions>> {

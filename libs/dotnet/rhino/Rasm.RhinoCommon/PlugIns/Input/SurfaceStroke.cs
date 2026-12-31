@@ -40,8 +40,6 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
         var points => points.Zip(points.Skip(1)).Strict(),
     };
 
-    // --- [CONSTRUCTION]
-
     public static Fin<SurfaceStroke> Along(Guid id, Curve curve, double width, Tolerances tolerances, Func<Point3d, Option<Vector3d>>? normal = null) {
         using PolylineCurve? run = curve.ToPolyline(tolerances.Absolute, tolerances.Angle, minimumLength: 0d, maximumLength: 0d);
         return Conversions.Required(run, subject: curve.ObjectType).Map(held => {
@@ -158,9 +156,7 @@ public sealed record BrushStroke(SurfaceStroke Stroke, Seq<PlacedObject> On, Uni
 
 public sealed record StrokeRequest(UnitsNet.Length Width) : Request<BrushStroke> {
     public PointRequest Point { get; init; } = new();
-
     public bool Straight { get; init; }
-
     public Func<UnitsNet.Length, IO<Unit>> Resized { get; init; } = static _ => unitIO;
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<BrushStroke, IO<T>> answered)
@@ -198,9 +194,7 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
     // --- [INPUT]
 
     internal static Option<double> Factor(ConsoleKey key) => key switch { ConsoleKey.Oem4 => 1d / s_step, ConsoleKey.Oem6 => s_step, _ => None };
-
     internal HeldBrush Resized(double factor) => (this with { Width = double.Max(Units.Tolerances.Absolute, Width * factor) }).Ringed();
-
     internal HeldBrush Sampled(PenSample sample) => this with { Pen = Pen.Add(sample) };
 
     internal HeldBrush Pressed() {

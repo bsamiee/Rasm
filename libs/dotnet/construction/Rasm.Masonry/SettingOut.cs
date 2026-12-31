@@ -83,14 +83,8 @@ internal static class SettingOut {
         ];
     }
 
-    private static Seq<Complex> Arc(PlanarCircle circle, double from, double to)
-        => new CircularArc(circle.Center, circle.At(from), to - from).Flattened(RingSection.Drawn);
-
     public static Mark Across(Complex left) => new Mark.Trace(left, -Complex.Conjugate(left)) { Line = MarkLine.Guide, Whole = true };
-
     public static Mark Chord(ArchProfile profile) => new Mark.Trace(ArchProfile.Foot, new(0d, profile.Rise)) { Line = MarkLine.Guide };
-
-    private static Mark.Angle Turned(CircularArc haunch) => new(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase);
 
     public static Mark Opening(CircularArc arc) {
         (double middle, double half) = ((arc.End - arc.Center).Phase, double.Abs(arc.Sweep));
@@ -205,12 +199,6 @@ internal static class SettingOut {
         .. profile.Arcs.Head.ToSeq().Bind(static arc => Hung(arc, arc.Start)),
     ];
 
-    private static Seq<Mark> Hung(CircularArc arc, Complex struck)
-        => arc.Radius <= CompassStroke.Reach ? [
-            new Mark.Measure(arc.Center.Real, arc.Center) { Subject = MarkSubject.CenterDepth, Side = 1 },
-            new Mark.Trace(arc.Center, struck) { Line = MarkLine.Extension },
-        ] : [];
-
     public static Seq<Mark> RightTriangle(ArchProfile profile)
         => profile.Arcs is [var haunch, var crown, ..] ? [
             new Mark.Trace(haunch.Center, Complex.Zero, crown.Center) { Line = MarkLine.Guide },
@@ -230,11 +218,20 @@ internal static class SettingOut {
         ];
     }
 
+    private static Seq<Complex> Arc(PlanarCircle circle, double from, double to)
+        => new CircularArc(circle.Center, circle.At(from), to - from).Flattened(RingSection.Drawn);
+
+    private static Mark.Angle Turned(CircularArc haunch) => new(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase);
+
+    private static Seq<Mark> Hung(CircularArc arc, Complex struck)
+        => arc.Radius <= CompassStroke.Reach ? [
+            new Mark.Measure(arc.Center.Real, arc.Center) { Subject = MarkSubject.CenterDepth, Side = 1 },
+            new Mark.Trace(arc.Center, struck) { Line = MarkLine.Extension },
+        ] : [];
+
     // --- [CENTERS]
 
     public static Complex Focus(double rise) => new(0d, rise - 1d / (16d * rise));
-
     public static Complex Pin(double rise) => Complex.Sqrt(0.25 - rise * rise);
-
     public static double OuterPeg(double rise) => (rise - 0.5) / (1d - rise);
 }

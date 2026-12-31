@@ -15,7 +15,6 @@ public sealed record AtlasMesh(Mesh Mesh, Seq<int> Faces, Seq<int> Charts, (int 
 
 public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxValue)] double Texel) : IOperation<Mesh, AtlasMesh> {
     public Option<Seq<int>> Faces { get; init; }
-
     public Vector3d Up { get; init; } = Vector3d.ZAxis;
 
     [Range(0d, double.Pi, MaximumIsExclusive = true)] public double Crease { get; init; } = double.Pi / 6d;
@@ -23,7 +22,6 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
     [Range(0, int.MaxValue)] public int Gutter { get; init; } = 4;
 
     public MeshUnwrapMethod Method { get; init; } = MeshUnwrapMethod.ARAP;
-
     public FreeRectChoiceHeuristic Packing { get; init; } = FreeRectChoiceHeuristic.RectBottomLeftRule;
 
     public IO<AtlasMesh> Run(Conditions conditions, Mesh mesh)

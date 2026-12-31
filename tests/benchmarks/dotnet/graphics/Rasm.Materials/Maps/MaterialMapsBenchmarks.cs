@@ -19,6 +19,8 @@ public class MaterialMapsBenchmarks {
         (MaterialProperty.Height, 1), (MaterialProperty.SpecularRoughness, 1), (MaterialProperty.Slope, 2), (MaterialProperty.Base, 4),
     ];
 
+    private static MaterialValues Constants => MaterialValues.Empty.With(MaterialProperty.Moisture, [Moisture]);
+
     private PixelExtent _extent = PixelExtent.Reference;
     private Seq<Rectangle> _windows;
     private ImmutableDictionary<(Rectangle Window, MaterialProperty Property), float[]> _samples = [];
@@ -27,11 +29,6 @@ public class MaterialMapsBenchmarks {
 
     [Params(512, 1_024, 2_048, 4_096)]
     public int Texels { get; init; }
-
-    private static float Sample(MaterialProperty property, int x, int y, int lane) => property switch {
-        MaterialProperty.Slope => ((lane is 0 ? x : y) % 5 - 2) * 0.5f * Steepest,
-        _ => (x * 7 + y * 13 + lane) % 1_024 / 1_024f,
-    };
 
     [GlobalSetup]
     public void Prepare() {
@@ -47,12 +44,6 @@ public class MaterialMapsBenchmarks {
         Verify();
     }
 
-    private static MaterialValues Constants => MaterialValues.Empty.With(MaterialProperty.Moisture, [Moisture]);
-
-    private Fin<MaterialMaps> Formed(Rectangle window)
-        => s_varying.Traverse(row => PropertyPlane.Of(row.Property, _extent, window, () => new ReadOnlySpan2D<float>(_samples[(window, row.Property)], window.Height, window.Width * row.Lanes))).As()
-            .Bind(static planes => MaterialMaps.Of(Constants, planes));
-
     [Benchmark]
     public MaterialMaps Laid()
         => _windows.Fold(MaterialMaps.Of(_extent, new(0, 0, Texels, Texels), new MapPlacement.Tile(), Constants, s_varying.Map(static row => row.Property)),
@@ -63,6 +54,15 @@ public class MaterialMapsBenchmarks {
 
     [Benchmark]
     public LaneRange Normals() => DigestValidator.Required(_wall).Range(MaterialProperty.GeometryNormal, [], static (_, normal) => normal);
+
+    private Fin<MaterialMaps> Formed(Rectangle window)
+        => s_varying.Traverse(row => PropertyPlane.Of(row.Property, _extent, window, () => new ReadOnlySpan2D<float>(_samples[(window, row.Property)], window.Height, window.Width * row.Lanes))).As()
+            .Bind(static planes => MaterialMaps.Of(Constants, planes));
+
+    private static float Sample(MaterialProperty property, int x, int y, int lane) => property switch {
+        MaterialProperty.Slope => ((lane is 0 ? x : y) % 5 - 2) * 0.5f * Steepest,
+        _ => (x * 7 + y * 13 + lane) % 1_024 / 1_024f,
+    };
 
     [GlobalCleanup]
     public void Verify() {

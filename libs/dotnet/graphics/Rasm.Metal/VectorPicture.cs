@@ -211,7 +211,6 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     // --- [BLENDING]
 
     public Fin<Unit> Blend(IMTLRenderCommandEncoder encoder, GpuCommands commands, PassAttachments pass) => Blend((INativeObject)encoder, commands, pass);
-
     public Fin<Unit> Blend(IMTL4RenderCommandEncoder encoder, GpuCommands commands, PassAttachments pass) => Blend((INativeObject)encoder, commands, pass);
 
     private Fin<Unit> Blend(INativeObject encoder, GpuCommands commands, PassAttachments pass) {
@@ -244,6 +243,8 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         }
     }
 
+    // --- [CLEANUP]
+
     public void Dispose() {
         lock (_using) {
             ignore(_traced.Iter(static held => held.Picture.Dispose()));
@@ -261,7 +262,6 @@ internal sealed class VectorRows {
 
     private static readonly vector_node s_plain = new() { transform = Matrix3x2.Identity, opacity = 1f };
     private static readonly vector_group s_open = new() { clip = NativeMethods.vector_none, mask_backdrop = Vector4.UnitW };
-
     private static readonly VectorPaint s_solid = Css.Black;
 
     private readonly ColorEncoding _page;
@@ -286,10 +286,13 @@ internal sealed class VectorRows {
     private readonly List<float> _levels = [];
 
     internal VectorView Source { get; }
-
     internal List<VectorDrawing.Shape> Shapes { get; } = [];
-
     internal List<int> Owners { get; } = [];
+
+    private VectorRows(VectorView source) {
+        (Source, _page, _encode) = (source, source.Page, ColorEncoding.Linear(source.Page.Gamut).Transform(source.Page));
+        _outlines = new(() => VectorDrawing.Outlines(toSeq(_paths)));
+    }
 
     private Vector2 Viewport => Source.Viewport.IfNone(Source.Extent).Point(Vector2.One);
 
@@ -297,19 +300,12 @@ internal sealed class VectorRows {
         => toSeq(_images.Keys)
             .Map(paint => (paint, Source.InkCount is 0 ? paint.Converted(paint.Content.Encoding.IfNone(Source.Encoding), _page) : paint)).Strict();
 
-    private VectorRows(VectorView source) {
-        (Source, _page, _encode) = (source, source.Page, ColorEncoding.Linear(source.Page.Gamut).Transform(source.Page));
-        _outlines = new(() => VectorDrawing.Outlines(toSeq(_paths)));
-    }
-
     internal static Fin<VectorRows> Of(VectorView source) {
         VectorRows rows = new(source);
         return from placed in Fault.Unless(source.Corner is { X: >= 0, Y: >= 0 }, ImagingReason.Range, source.Corner)
                from drawn in rows.Drawn(source.Drawing, new Space(VectorDrawing.UserUnit, 1d))
                select rows;
     }
-
-    // --- [RECORDS]
 
     internal unsafe (vector_drawing Drawing, vector_view View, UInt128 Digest) Stated(PinnedMemory pins, Seq<(Picture Paint, IMTLTexture Texture)> textures) {
         Matrix4x4 placement = Source.Placement;
@@ -362,10 +358,9 @@ internal sealed class VectorRows {
     }
 
     private static Vector2 Point(Complex at) => new((float)at.Real, (float)at.Imaginary);
+    private static Fin<Unit> Each<T>(Seq<T> items, Func<T, Fin<Unit>> step) => items.FoldM(unit, (_, item) => step(item)).As();
 
     // --- [NODES]
-
-    private static Fin<Unit> Each<T>(Seq<T> items, Func<T, Fin<Unit>> step) => items.FoldM(unit, (_, item) => step(item)).As();
 
     private uint Noded(vector_node node) {
         Owners.Add(Shapes.Count);

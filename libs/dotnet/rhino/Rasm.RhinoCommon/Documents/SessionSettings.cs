@@ -16,6 +16,8 @@ namespace Rasm.RhinoCommon.Documents;
 public static class SessionSettings {
     private static readonly ConditionalWeakTable<Assembly, CultureInfo> s_spoken = [];
 
+    private static CultureInfo OfRhino => Try.lift(static () => CultureInfo.GetCultureInfo(Localization.CurrentLanguageId)).Run().IfFail(static _ => CultureInfo.CurrentUICulture);
+
     extension(Session) {
         public static CultureInfo Language => Session.Assembly.Map(LanguageOf).IfFail(static _ => OfRhino);
 
@@ -29,11 +31,8 @@ public static class SessionSettings {
             => Session.PlugIn.Bind(static plugIn => Conversions.Present(plugIn.SettingsDirectory).ToFin(Fault.Of(RhinoReason.Missing, plugIn)).Bind(FolderPath.From));
     }
 
-    private static Fin<FolderPath> FolderOf(Assembly assembly) => FilePath.From(assembly.Location).Map(static file => file.Folder);
-
     internal static CultureInfo LanguageOf(Assembly plugIn) => s_spoken.GetValue(plugIn, Spoken);
-
-    private static CultureInfo OfRhino => Try.lift(static () => CultureInfo.GetCultureInfo(Localization.CurrentLanguageId)).Run().IfFail(static _ => CultureInfo.CurrentUICulture);
+    private static Fin<FolderPath> FolderOf(Assembly assembly) => FilePath.From(assembly.Location).Map(static file => file.Folder);
 
     private static CultureInfo Spoken(Assembly plugIn)
         => Try.lift(static () => OperatingSystem.IsMacOS() ? OfMac() : CultureInfo.CurrentUICulture).Run().ToOption()

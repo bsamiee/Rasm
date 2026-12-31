@@ -16,15 +16,10 @@ namespace Rasm.Databases;
 
 public closed record HostedStoreStatus {
     public sealed record Pending : HostedStoreStatus;
-
     public sealed record Starting : HostedStoreStatus;
-
     public sealed record Ready : HostedStoreStatus;
-
     public sealed record Failed(Error Cause) : HostedStoreStatus;
-
     public sealed record Stopping : HostedStoreStatus;
-
     public sealed record Stopped : HostedStoreStatus;
 
     public bool IsReady => this is Ready;
@@ -54,6 +49,7 @@ internal sealed record TelemetryPlan(Seq<string> TraceSources = default, Seq<str
 
 internal interface IHostedStoreAddress {
     public TelemetryPlan Telemetry { get; }
+
     public StoreAddress Hosted(IServiceProvider provider);
 }
 
@@ -103,11 +99,11 @@ file sealed class TelemetryRegistry {
 file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTiers> Tiers)> open) : IAsyncDisposable {
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly Microsoft.VisualStudio.Threading.AsyncManualResetEvent _started = new(initialState: true);
+    private readonly Microsoft.VisualStudio.Threading.AsyncManualResetEvent _cancelled = new();
     private HostedStoreStatus _status = new HostedStoreStatus.Pending();
     private Option<Store> _store;
     private Option<CacheTiers> _tiers;
-    private readonly Microsoft.VisualStudio.Threading.AsyncManualResetEvent _started = new(initialState: true);
-    private readonly Microsoft.VisualStudio.Threading.AsyncManualResetEvent _cancelled = new();
     private Task? _cancel;
     private Task? _teardown;
     private bool _capturedByContainer;
@@ -118,6 +114,8 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
                 return _status;
         }
     }
+
+    // --- [RESOLUTION]
 
     internal Store ResolveStore() {
         lock (_gate) {
@@ -137,6 +135,8 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
                 : throw Fault.Of(StorageReason.Unavailable, (Host: typeof(StoreHost), Key: key, Status: _status)).ToException();
         }
     }
+
+    // --- [LIFECYCLE]
 
     internal Task StartingAsync(CancellationToken cancellationToken) {
         lock (_gate) {
@@ -180,14 +180,6 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
         }
     }
 
-    private async Task CancelAsync() {
-        try {
-            await _lifetime.CancelAsync().ConfigureAwait(false);
-        } finally {
-            _cancelled.Set();
-        }
-    }
-
     internal Task WithdrawAsync() {
         lock (_gate) {
             if (_status is HostedStoreStatus.Pending or HostedStoreStatus.Starting or HostedStoreStatus.Ready)
@@ -226,12 +218,22 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
         }
     }
 
+    private async Task CancelAsync() {
+        try {
+            await _lifetime.CancelAsync().ConfigureAwait(false);
+        } finally {
+            _cancelled.Set();
+        }
+    }
+
     private static ValueTask<Unit> DisposeOpenedAsync(Option<Store> store, Option<CacheTiers> tiers, bool containerOwnsStore)
         => when(!containerOwnsStore,
                 store.Match(Some: static owned => IO.liftVAsync(() => owned.DisposeAsync().ToUnit()), None: static () => unitIO))
             .As()
             .Ensuring(tiers.Traverse(static owned => IO.liftVAsync(() => owned.DisposeAsync().ToUnit())).As())
             .RunAsync(CancellationToken.None);
+
+    // --- [CLEANUP]
 
     public ValueTask DisposeAsync() => new(TeardownAsync());
 }
@@ -240,15 +242,10 @@ file sealed class HostedStoreBinding(Option<string> key, StoreHost host) : IHost
     public HostedStoreReadiness Snapshot() => new(key, host.Status);
 
     public Task StartingAsync(CancellationToken cancellationToken) => host.StartingAsync(cancellationToken);
-
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
     public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
     public Task StoppingAsync(CancellationToken cancellationToken) => host.WithdrawAsync();
-
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
     public Task StoppedAsync(CancellationToken cancellationToken) => host.TeardownAsync();
 }
 

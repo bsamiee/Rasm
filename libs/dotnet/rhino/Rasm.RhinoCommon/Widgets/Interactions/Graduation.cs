@@ -14,8 +14,6 @@ namespace Rasm.RhinoCommon.Widgets.Interactions;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Graduation(double Step, ReadoutFormat Format) {
-    public Seq<Drawing.Scalar> Marks { get; init; }
-
     private static readonly Seq<int> s_mantissas = [1, 2, 5];
     private static readonly int s_greatest = (int)double.Floor(double.Log10(double.MaxValue));
     private static readonly int s_decades = (int)double.Floor(-double.Log10(double.BitIncrement(1d) - 1d));
@@ -26,6 +24,7 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
     private static readonly Seq<double> s_inches = Seq(1d, 3d, 6d) + Decades(0, UnitsNet.Length.FromFeet(1).Inches);
 
     private static readonly ReadoutFormat s_angle = new Notation.Angle();
+
     private static readonly Seq<Graduation> s_degrees = Series(Seq(1, 2, 5, 10, 15, 30, 45, 90, 180, 360)
         .Map(static count => Angle.FromDegrees(count).Radians.ToDouble()), s_angle);
 
@@ -35,7 +34,6 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
     private static readonly Seq<string> s_points = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
     private static readonly double s_turn = Angle.FromRevolutions(1).Radians.ToDouble();
-
     private static readonly double s_point = s_turn / s_points.Count;
 
     private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_angular = Seq<(AngleDisplayFormat Display, Seq<Graduation> Rows)>(
@@ -48,6 +46,12 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
     private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_compass = s_angular.ToFrozenDictionary(
         static row => row.Key,
         static row => row.Value.TakeWhile(static graduation => graduation.Step < s_point).Add(new Graduation(s_point, new ReadoutFormat.Named(s_points))));
+
+    public static Seq<Graduation> Time { get; } = Series(Seq(1, NodaTime.NodaConstants.SecondsPerMinute)
+        .Bind(unit => s_clock.Map(scale => (double)scale * unit))
+        .Add(NodaTime.NodaConstants.SecondsPerHour), ReadoutFormat.Clock).Strict();
+
+    public Seq<Drawing.Scalar> Marks { get; init; }
 
     private static QuantityValue UnitSize(ReadoutFormat format)
         => format is ReadoutFormat.Measured { Notation: Notation.Physical or Notation.Angle } measured
@@ -128,10 +132,4 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
     }
 
     public static Seq<Graduation> Compass(AngleDisplayFormat display) => s_compass[display];
-
-    // --- [TIME]
-
-    public static Seq<Graduation> Time { get; } = Series(Seq(1, NodaTime.NodaConstants.SecondsPerMinute)
-        .Bind(unit => s_clock.Map(scale => (double)scale * unit))
-        .Add(NodaTime.NodaConstants.SecondsPerHour), ReadoutFormat.Clock).Strict();
 }

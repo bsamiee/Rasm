@@ -127,12 +127,14 @@ internal sealed class WidgetHistory {
 internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.Duration> time = default, bool keyframed = false) {
     private sealed record RunningCycle(MotionCycle Cycle, NodaTime.Duration Start);
     private sealed record Transition<T>(TimingCurve Curve, Animation<T> Motion) where T : notnull, IInterpolated<T>;
+
     private (HashMap<Key, object> Channels, LanguageExt.HashSet<Key> Moving) _drawn;
+
+    internal bool Keyframed { get; } = keyframed;
 
     internal HashMap<Key, object> Channels => _drawn.Channels;
     internal bool Moving => !_drawn.Moving.IsEmpty;
     internal NodaTime.Duration Now => time.IfNone(NodaTime.Duration.Zero);
-    internal bool Keyframed { get; } = keyframed;
 
     internal (T Value, NodaTime.Duration Elapsed, double Velocity) Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at, Func<T, bool>? accepts) where T : notnull, IInterpolated<T>
         => (Keyframed ? None : at | time).Match(
@@ -173,9 +175,23 @@ public sealed record WidgetState<TState> where TState : notnull {
     private readonly Func<Commit<TState>, IO<Unit>> _write;
     private readonly Func<Key, Key> _keyed;
     private readonly Atom<(bool State, PointerObservation Pointer)> _seen;
-
     private readonly WidgetHistory _history;
     private readonly FontCatalog _fonts;
+
+    public Option<Key> Hovered { get; private init; }
+    public Option<Key> Captured { get; internal init; }
+    public Option<(Guid Viewport, Key Target)> Focus { get; internal init; }
+    public Option<(Guid Viewport, Key Target)> Field { get; internal init; }
+    public bool Inspecting { get; internal init; }
+    public Option<SessionView> Session { get; }
+    public RhinoDoc Document { get; }
+    public DocumentUnits Units { get; }
+    public Option<SolvedTheme> Theme { get; }
+    public WidgetPresence Presence { get; internal init; } = WidgetPresence.Shown;
+    internal WidgetMotion Transitions { get; init; } = new(default);
+    internal Widget Echo { get; init; } = Widget.Empty;
+    internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
+    private Option<Key> TransitionScope { get; init; }
 
     private WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, Func<Key, Key> keyed,
         RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered, Option<SessionView> session,
@@ -187,48 +203,18 @@ public sealed record WidgetState<TState> where TState : notnull {
         Option<Key> hovered, Option<SessionView> session, WidgetHistory history, FontCatalog fonts)
         : this(snapshot, write, identity, document, units, theme, hovered, session, history, fonts, Atom((State: false, Pointer: PointerObservation.None))) { }
 
-    internal WidgetMotion Transitions { get; init; } = new(default);
-    internal Widget Echo { get; init; } = Widget.Empty;
-    private Option<Key> TransitionScope { get; init; }
-
-    public Option<Key> Hovered { get; private init; }
-
-    public Option<Key> Captured { get; internal init; }
-
-    public Option<(Guid Viewport, Key Target)> Focus { get; internal init; }
-
-    public Option<(Guid Viewport, Key Target)> Field { get; internal init; }
-
-    internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
-
-    public Option<Guid> PointerViewport
-        => Observing(Pointer.Map(static point => point.Viewport), PointerObservation.Viewport);
+    public Option<Guid> PointerViewport => Observing(Pointer.Map(static point => point.Viewport), PointerObservation.Viewport);
+    public TState Value => Observing(_snapshot.Targets[0]);
+    public Seq<TState> Targets => Observing(_snapshot.Targets);
+    public FontCatalog Fonts => Theme.Map(static theme => theme.Host.Fonts).IfNone(_fonts);
 
     public Option<Point2d> PointerIn(Guid viewport)
         => Observing(Pointer.Filter(point => point.Viewport == viewport).Map(static point => point.Client), PointerObservation.Position);
-
-    public bool Inspecting { get; internal init; }
-
-    public Option<SessionView> Session { get; }
 
     public Seq<(object Value, UndoRecordEntry Record, StateEdit Press)> History(Bound bound) => _history.Read(Document, bound, Held);
 
     public Seq<(T Value, UndoRecordEntry Record, StateEdit Press)> History<T>(Bound<T> bound) where T : notnull
         => History((Bound)bound).Choose(static entry => entry.Value is T value ? Some((value, entry.Record, entry.Press)) : Option<(T, UndoRecordEntry, StateEdit)>.None);
-
-    public TState Value => Observing(_snapshot.Targets[0]);
-
-    public Seq<TState> Targets => Observing(_snapshot.Targets);
-
-    public RhinoDoc Document { get; }
-
-    public DocumentUnits Units { get; }
-
-    public Option<SolvedTheme> Theme { get; }
-
-    public WidgetPresence Presence { get; internal init; } = WidgetPresence.Shown;
-
-    public FontCatalog Fonts => Theme.Map(static theme => theme.Host.Fonts).IfNone(_fonts);
 
     internal WidgetState<TState> InViewport(Guid viewport, Option<Guid> hoveredIn)
         => this with {
@@ -275,11 +261,8 @@ public sealed record WidgetState<TState> where TState : notnull {
     // --- [OBSERVATION]
 
     public bool Held => Observing(_snapshot.Held.IsSome);
-
     public Option<Error> Refused => Observing(toSeq(_snapshot.Refused.Values).Head);
-
     internal bool Observed => _seen.Value.State;
-
     internal PointerObservation PointerObserved => _seen.Value.Pointer;
 
     public bool Holds(Property<TState> property) => Observing(_snapshot.Held.Exists(held => held.Within(_keyed(property.Key))));
@@ -298,19 +281,19 @@ public sealed record WidgetState<TState> where TState : notnull {
     private T Observing<T>(T value, PointerObservation pointer = PointerObservation.None)
         => ignore(_seen.Swap(held => (held.State || pointer is PointerObservation.None, held.Pointer < pointer ? pointer : held.Pointer))).Return(value);
 
-    // --- [PROPERTIES]
+    // --- [BINDINGS]
 
-    public Bound<T> Of<T>(Expression<Func<TState, T>> member) where T : notnull => Of(Property.Of(member));
+    public Seq<Bound> Derived
+        => Property.Derived<TState>().Map(property => (property with { Key = _keyed(property.Key) }).In(_snapshot, primary: true).Rescaled(ModelScale));
 
     private double ModelScale => LengthUnit.Scale(in LengthUnit.Meters, Units.Length);
+
+    public Bound<T> Of<T>(Expression<Func<TState, T>> member) where T : notnull => Of(Property.Of(member));
 
     public Bound<T> Of<T>(Property<TState, T> property) where T : notnull
         => (property with { Key = _keyed(property.Key) }).In(_snapshot, primary: true).Rescaled(ModelScale);
 
     public Bound<T> Of<TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member) where TInner : notnull where T : notnull => Of(Property.Of(outer, member));
-
-    public Seq<Bound> Derived
-        => Property.Derived<TState>().Map(property => (property with { Key = _keyed(property.Key) }).In(_snapshot, primary: true).Rescaled(ModelScale));
 
     // --- [EDITS]
 
@@ -377,10 +360,10 @@ public sealed record WidgetState<TState> where TState : notnull {
 }
 
 public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, StateSource<TState> Source) : Request<TState> where TState : notnull {
-    public WidgetRequest(WidgetDefinition<TState> definition, TState initial) : this(definition, StateSource.Held(initial)) { }
-
     public Option<Property<TState>> Holding { get; init; }
     public Option<ViewportTarget> Viewport { get; init; }
+
+    public WidgetRequest(WidgetDefinition<TState> definition, TState initial) : this(definition, StateSource.Held(initial)) { }
 
     private IO<TState> Now => Source.Read.Bind(static states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
 

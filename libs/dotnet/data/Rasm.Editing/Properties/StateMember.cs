@@ -32,14 +32,11 @@ public sealed class StepAttribute(double size) : Attribute {
     public double Size { get; } = size;
 }
 
-// --- [MEMBERS]
-
 public abstract record StateMember {
     internal ITypeShape Source { get; }
 
     public Key Key { get; }
     public string Name { get; }
-    public StateShape Shape => StateShape.Of(Source);
     public Option<string> Help { get; init; }
     public bool Identifies { get; init; }
     public Option<(double Low, double High)> Range { get; internal init; }
@@ -47,14 +44,13 @@ public abstract record StateMember {
     public Option<(double Low, double High)> Usual { get; internal init; }
     public Option<double> Step { get; internal init; }
     public Option<UnitKey> Unit { get; internal init; }
-    public bool Measures => Range.IsSome || Usual.IsSome || Step.IsSome || Unit.IsSome;
 
     private protected StateMember(Key key, string name, ITypeShape shape) => (Key, Name, Source) = (key, name, shape);
 
+    public StateShape Shape => StateShape.Of(Source);
+    public bool Measures => Range.IsSome || Usual.IsSome || Step.IsSome || Unit.IsSome;
     public abstract bool Settable { get; }
-
     public abstract Type Owner { get; }
-
     public abstract Option<object> Fallback { get; }
 
     public abstract Option<object> Held(object owner);
@@ -102,9 +98,7 @@ public sealed record StateMember<TOwner, T> : StateMember, IMember<TOwner> where
     }
 
     public override bool Settable => Set.IsSome;
-
     public override Type Owner => typeof(TOwner);
-
     public override Option<object> Fallback => Default.Map(static object (held) => held);
 
     public override Option<object> Held(object owner) => owner is TOwner typed ? Get(typed).Map(static object (held) => held) : None;
@@ -119,14 +113,12 @@ public sealed record StateMember<TOwner, T> : StateMember, IMember<TOwner> where
             : Fault.Of(EditingReason.Unfit, Name);
 }
 
-// --- [CONSTRUCTION]
-
 internal delegate Fin<LanguageExt.Unit> Assignment<TArgs>(ref TArgs args, bool stated, object? value);
 
 internal sealed record Argument(Key Key, IParameterShape Shape, Option<IPropertyShape> Property) {
-    internal bool Reads(IPropertyShape property) => Property.Exists(held => ReferenceEquals(held, property));
-
     internal bool Returns => Property.Exists(held => held.PropertyType.Type == Shape.ParameterType.Type);
+
+    internal bool Reads(IPropertyShape property) => Property.Exists(held => ReferenceEquals(held, property));
 }
 
 file sealed record Assigning<TArgs>(Argument Slot) : IShapeReader<Assignment<TArgs>> where TArgs : IArgumentState {
@@ -151,12 +143,12 @@ file sealed record Assigning<TArgs>(Argument Slot) : IShapeReader<Assignment<TAr
 
 internal abstract record Making(Seq<Argument> Arguments) {
     internal Lazy<Seq<StateMember>> ResolvedParameters { get; init; } = new(static () => []);
+
     internal Seq<StateMember> Parameters => ResolvedParameters.Value;
 }
 
 internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) {
     internal abstract Fin<T> Run(Seq<(bool Stated, object? Value)> values);
-
     internal abstract Fin<T> Bare();
 
     internal Fin<T> Made(Seq<Option<object>> values) => Run(values.Map(static value => (value.IsSome, value.ValueUnsafe())));
@@ -172,7 +164,6 @@ internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) 
 
 internal sealed record MakingConstant<T>(T Value) : Making<T>([]) {
     internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values) => Value;
-
     internal override Fin<T> Bare() => Value;
 }
 
@@ -182,7 +173,6 @@ internal sealed record Making<T, TArgs>(Seq<Argument> Arguments, Lazy<Func<TArgs
         Arguments.Map(static argument => StateShape.Opened(argument.Shape.ParameterType, new Assigning<TArgs>(argument))).Strict());
 
     internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values) => Construct(Some(values));
-
     internal override Fin<T> Bare() => Construct(None);
 
     private Fin<T> Construct(Option<Seq<(bool Stated, object? Value)>> values)

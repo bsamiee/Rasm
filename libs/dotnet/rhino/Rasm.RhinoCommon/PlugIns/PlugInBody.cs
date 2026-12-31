@@ -57,8 +57,6 @@ public sealed class PlugInBody {
 
     public string? LocalPlugInName => _definition.Presentation.Map(static presentation => presentation.Text).ValueUnsafe();
 
-    public object? GetPlugInObject() => _definition.Published.ValueUnsafe();
-
     public PlugInLoadTime LoadTime
         => _definition.LoadTime.IfNone(() => _definition switch {
             var host when !host.Startup.IsEmpty || !host.Commands.IsEmpty || !host.Themes.IsEmpty || !host.Registered.IsEmpty
@@ -68,12 +66,12 @@ public sealed class PlugInBody {
             _ => PlugInLoadTime.WhenNeeded,
         });
 
+    public object? GetPlugInObject() => _definition.Published.ValueUnsafe();
     public bool IsTextureSupported(RenderTexture texture) => _definition.IsTextureSupported.ForAll(supported => supported(texture));
 
     // --- [HELP]
 
     private Option<string> Topic => _definition.Help.Filter(static topic => !string.IsNullOrWhiteSpace(topic));
-
     public bool AddToHelpMenu => Topic.IsSome || _definition.HelpWindow.IsSome;
 
     public bool DisplayHelp(nint windowHandle)
@@ -84,11 +82,8 @@ public sealed class PlugInBody {
     // --- [PAGES]
 
     public void ResetMessageBoxes() => ignore(Owner.Run(ViewCatalog.ResetMessageBoxes));
-
     public void OptionsDialogPages(ICollection<OptionsDialogPage> pages) => ignore(Owner.Run(ViewCatalog.Pages(OptionsDialogPage.PageType.Options, None, pages)));
-
     public void DocumentPropertiesDialogPages(RhinoDoc doc, ICollection<OptionsDialogPage> pages) => ignore(Owner.Run(ViewCatalog.Pages(OptionsDialogPage.PageType.DocumentProperties, Some(doc), pages)));
-
     public void ObjectPropertiesPages(ObjectPropertiesPageCollection collection) => ignore(Owner.Run(ViewCatalog.ObjectPages(collection)));
 
     // --- [DOCUMENTS]

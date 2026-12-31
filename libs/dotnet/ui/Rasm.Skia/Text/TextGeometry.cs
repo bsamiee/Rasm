@@ -19,27 +19,32 @@ public sealed class TextGeometry {
 
     internal TextLayout Set { get; }
     internal int Start { get; }
-    internal int End => Start + Set.Text.Length;
-
-    public Seq<(int Start, int End, SKRect Bounds)> VisualLines => _lines.Value;
 
     private TextGeometry(TextLayout set, SKPoint origin, NodePlace place, int start) {
         (Set, Start, _origin, _place) = (set, start, origin, place);
         _lines = new(() => set.Lines.Map(line => (start + line.Range.Start, start + line.Range.End, ToPane(line.Bounds))).Strict());
     }
 
+    internal int End => Start + Set.Text.Length;
+    public Seq<(int Start, int End, SKRect Bounds)> VisualLines => _lines.Value;
+
     internal static Option<TextGeometry> Of(PaneTree tree, LayoutNode.Text node, TextLayout set, int start = 0)
         => tree.At(node.Path).Map(placed => new TextGeometry(set, placed.Frame.Location + node.Origin, placed.Place, start));
 
     private SKRect ToPane(SKRect local) => _place.Transform.MapRect(NodePlace.Absolute(local, _origin));
 
+    private TextCaret Placed(TextCaret caret)
+        => caret with {
+            Offset = Start + caret.Offset,
+            Primary = ToPane(caret.Primary),
+            Secondary = caret.Secondary.Map(ToPane),
+            Baseline = _place.Transform.MapPoint(new SKPoint(caret.Primary.Left, caret.Baseline) + _origin).Y,
+        };
+
     // --- [POINTS]
 
     public Option<TextCaret> CaretAt(SKPoint at) => ToText(at).Map(point => Placed(Set.Caret(point)));
-
     public Option<int> CharacterAt(SKPoint at) => ToText(at).Bind(Set.CharacterAt).Map(index => Start + index);
-
-    private Option<SKPoint> ToText(SKPoint at) => _place.Local(at).Map(point => point - _origin).Filter(static point => Figure.Placeable(point));
 
     internal static Option<(TextGeometry Text, TextCaret Caret)> Nearest(Seq<TextGeometry> texts, SKPoint at) {
         return toSeq(texts.OrderBy(Distance)).Choose(text => text.CaretAt(at).Map(caret => (text, caret))).Head;
@@ -52,20 +57,12 @@ public sealed class TextGeometry {
         static float Outside(float low, float high, float at) => float.Max(0f, float.Max(low - at, at - high));
     }
 
+    private Option<SKPoint> ToText(SKPoint at) => _place.Local(at).Map(point => point - _origin).Filter(static point => Figure.Placeable(point));
+
     // --- [RANGES]
 
     public TextCaret CaretAt(int offset, CaretAffinity affinity = CaretAffinity.Leading) => Placed(Set.Caret(offset - Start, affinity));
-
-    private TextCaret Placed(TextCaret caret)
-        => caret with {
-            Offset = Start + caret.Offset,
-            Primary = ToPane(caret.Primary),
-            Secondary = caret.Secondary.Map(ToPane),
-            Baseline = _place.Transform.MapPoint(new SKPoint(caret.Primary.Left, caret.Baseline) + _origin).Y,
-        };
-
     public Seq<SKRect> SelectionRects(int start, int end) => Set.Selection(start - Start, end - Start).Map(ToPane).Strict();
-
     public SKRect FirstVisualLine(int start, int end) => ToPane(Set.FirstLine(start - Start, end - Start));
 
     public SKRect CharacterBounds(int character)
@@ -76,8 +73,6 @@ public sealed class TextGeometry {
 
     public (int Start, int End) WordRange(int offset) => Shifted(Set.WordRange(offset - Start));
 
-    private (int Start, int End) Shifted((int Start, int End) range) => (Start + range.Start, Start + range.End);
-
     public Seq<(int Start, int End)> VisibleRanges(SKRect viewport)
         => viewport.IsEmpty ? [] : toSeq(VisualLines.AsEnumerable().Index()
             .Where(line => line.Item.Bounds is { Width: 0f } caret
@@ -85,6 +80,8 @@ public sealed class TextGeometry {
                 : line.Item.Bounds.IntersectsWith(viewport))
             .Select(static (line, index) => (Gap: line.Index - index, line.Item.Start, line.Item.End))
             .GroupAdjacent(static range => range.Gap, static (_, rows) => (rows[0].Start, rows[^1].End))).Strict();
+
+    private (int Start, int End) Shifted((int Start, int End) range) => (Start + range.Start, Start + range.End);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

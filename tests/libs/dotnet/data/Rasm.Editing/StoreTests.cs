@@ -1,9 +1,9 @@
 using System.Globalization;
 using CsCheck;
-using Rasm.Testing;
-using Rasm.Traversals;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Testing;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Editing.Tests;

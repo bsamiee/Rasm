@@ -10,9 +10,7 @@ namespace Rasm.Metal.Simulation;
 
 public sealed record LiquidScene(uint Capacity) {
     public Vector3 Start { get; init; }
-
     public Vector3 Span { get; init; }
-
     public Vector3 Gravity { get; init; } = new(0, -9.80665f, 0);
     public Density Density { get; init; } = Density.FromKilogramsPerCubicMeter(998);
     public DynamicViscosity Viscosity { get; init; } = DynamicViscosity.FromPascalSeconds(0.001);

@@ -35,13 +35,10 @@ public sealed partial class LineType {
     public Clause Source => Publication.Iso128Part20.At($"Table 1, No. {Key}");
     public bool IsContinuous => this == Continuous;
 
-    private static IterableNE<QuantityValue> Marks(QuantityValue first, params Seq<QuantityValue> rest)
-        => IterableNE.create(first, s_space.Cons(rest.Bind(static mark => Seq(mark, s_space))).Strict());
-
     public IterableNE<UnitsNet.Length> Pattern(LineWidth width, bool rounded = false) => _pattern.Map(multiple => width.Width * Drawn(multiple, rounded));
 
-    private static QuantityValue Drawn(QuantityValue multiple, bool rounded)
-        => !rounded ? multiple : multiple > QuantityValue.Zero && multiple <= QuantityValue.One ? QuantityValue.Zero : multiple - 1;
+    public UnitsNet.Length Period(LineWidth width, bool rounded = false)
+        => IsContinuous ? UnitsNet.Length.Zero : width.Width * _pattern.Fold(QuantityValue.Zero, (total, multiple) => total + QuantityValue.Abs(Drawn(multiple, rounded)));
 
     public static double Fit(double periods, double mark = 0d, int minimum = 1) {
         double shorter = double.Max(double.Floor(periods - mark), mark > 0d ? minimum : int.Max(minimum, 1)) + mark;
@@ -49,8 +46,11 @@ public sealed partial class LineType {
         return periods / (periods * periods <= shorter * longer ? shorter : longer);
     }
 
-    public UnitsNet.Length Period(LineWidth width, bool rounded = false)
-        => IsContinuous ? UnitsNet.Length.Zero : width.Width * _pattern.Fold(QuantityValue.Zero, (total, multiple) => total + QuantityValue.Abs(Drawn(multiple, rounded)));
+    private static IterableNE<QuantityValue> Marks(QuantityValue first, params Seq<QuantityValue> rest)
+        => IterableNE.create(first, s_space.Cons(rest.Bind(static mark => Seq(mark, s_space))).Strict());
+
+    private static QuantityValue Drawn(QuantityValue multiple, bool rounded)
+        => !rounded ? multiple : multiple > QuantityValue.Zero && multiple <= QuantityValue.One ? QuantityValue.Zero : multiple - 1;
 }
 
 public sealed record StrokeStyle(LineType Type, LineWidth Width) {
@@ -59,8 +59,6 @@ public sealed record StrokeStyle(LineType Type, LineWidth Width) {
     public bool Rounded { get; init; }
     public Ratio Screening { get; init => field = UnitMath.Clamp(value, Ratio.Zero, s_full); } = s_full;
     public Ratio Transparency { get; init => field = UnitMath.Clamp(value, Ratio.Zero, s_full); } = Ratio.Zero;
-
-    public static implicit operator StrokeStyle(LineWidth width) => new(LineType.Continuous, width);
 
     public bool IsContinuous => Type.IsContinuous;
     public IterableNE<UnitsNet.Length> Pattern => Type.Pattern(Width, Rounded);
@@ -73,4 +71,6 @@ public sealed record StrokeStyle(LineType Type, LineWidth Width) {
             ? Some(Period).Filter(SheetBounds.Positive).Map(period => (QuantityValue)LineType.Fit(
                 (span / period).ToDouble(), closed ? 0d : (UnitMath.Max(UnitsNet.Length.Zero, Pattern.Head) / period).ToDouble(), minimumCycles))
             : None;
+
+    public static implicit operator StrokeStyle(LineWidth width) => new(LineType.Continuous, width);
 }

@@ -67,9 +67,6 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
     public HashSet<Key> Chosen { get; init; }
     public bool LivePreview { get; init; }
 
-    internal static Toolbar<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
-        => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
-
     public override View Build(BuildContext context) {
         ToolbarStyle stated = context.Style<ToolbarStyle>();
         LabelPresentation shown = stated.Labels.IfNone(LabelPresentation.Adaptive);
@@ -140,18 +137,8 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         }
     }
 
-    // --- [ITEMS]
-
-    private Seq<(CommandEntry<TState> Entry, bool Separated)> Expanded(Seq<CommandEntry<TState>> rows, GroupPresentation grouping)
-        => rows.Fold((Items: Seq<(CommandEntry<TState> Entry, bool Separated)>(), LastGroup: false), (held, entry)
-            => entry.Row is Group<TState> group && grouping.Map(inline: !group.Folded, separated: true, dropdown: false, split: false)
-                ? Expanded(entry.Members(group, State), grouping) switch {
-                    { IsEmpty: true } => held,
-                    var nested => (Items: held.Items + nested.Map((item, index) => (item.Entry, Separated: index is 0 ? !held.Items.IsEmpty : item.Separated)), LastGroup: true),
-                }
-                : (Items: held.Items.Add((entry, held.LastGroup)), LastGroup: false)).Items;
-
-    // --- [COMMANDS]
+    internal static Toolbar<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
+        => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
 
     internal static Seq<Row<TState>> Shown(Seq<Row<TState>> rows, Snapshot<TState> state)
         => CommandEntry<TState>.Shown(rows, state).Map(static entry => entry.Row);
@@ -172,6 +159,15 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
                 Appearance = new DrawnAppearance { Icon = Some(command.Icon), Picture = command.Picture, Keys = command.Keys },
                 Emphasis = command.Emphasis,
             });
+
+    private Seq<(CommandEntry<TState> Entry, bool Separated)> Expanded(Seq<CommandEntry<TState>> rows, GroupPresentation grouping)
+        => rows.Fold((Items: Seq<(CommandEntry<TState> Entry, bool Separated)>(), LastGroup: false), (held, entry)
+            => entry.Row is Group<TState> group && grouping.Map(inline: !group.Folded, separated: true, dropdown: false, split: false)
+                ? Expanded(entry.Members(group, State), grouping) switch {
+                    { IsEmpty: true } => held,
+                    var nested => (Items: held.Items + nested.Map((item, index) => (item.Entry, Separated: index is 0 ? !held.Items.IsEmpty : item.Separated)), LastGroup: true),
+                }
+                : (Items: held.Items.Add((entry, held.LastGroup)), LastGroup: false)).Items;
 }
 
 internal readonly record struct CommandEntry<TState>(Key Key, Row<TState> Row, Option<Key> Scope, Option<string> Section) where TState : notnull {

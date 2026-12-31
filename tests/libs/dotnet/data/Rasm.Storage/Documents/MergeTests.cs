@@ -2,9 +2,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using CsCheck;
-using Xunit;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
+using Xunit;
 
 namespace Rasm.Storage.Tests.Documents;
 

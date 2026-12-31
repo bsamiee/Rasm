@@ -20,6 +20,20 @@ namespace Rasm.Imaging.Analysis;
 public sealed partial record LightingSetup {
     public static JsonTypeInfo<LightingSetup> Json => SetupJson.Info;
 
+    public static Seq<Preset<LightingSetup>> Named
+        => Presets.Bind(static look => {
+            bool right = look.Value.Lamps.Exists(static lamp => lamp.Role is LightRigRole.Key && lamp.Toward.X > 0f);
+            (Seq<(string Name, string? Side)> sided, Seq<(string Name, string? Side)> own) = look.Synonyms
+                .Map(static name => (Name: name, Side: name.Split(' ').FirstOrDefault(static word => word is "left" or "right")))
+                .Strict().Partition(static alias => alias.Side is not null);
+            return (look with { Synonyms = own.Map(static alias => alias.Name).Strict() }).Cons(sided.Map(alias => look with {
+                Key = alias.Name.Replace(' ', '_'),
+                Title = $"{char.ToUpperInvariant(alias.Name[0])}{alias.Name[1..]}",
+                Value = look.Value with { Mirrored = (alias.Side is "right") != right },
+                Synonyms = [],
+            }));
+        }).Strict();
+
     public static Fin<LightingSetup> Of(PixelFrame photograph, PictureRegion region, int lamps = 3, int shortSide = 32, double contrast = 16d, float radius = 0.3f, double minimumShare = 0.02d)
         => from asked in Fault.Unless(lamps >= 0 && shortSide > 0 && contrast is > 1d and < double.PositiveInfinity && radius is > 0f and < float.PositiveInfinity && minimumShare is > 0d and <= 1d,
                ImagingReason.Range, (lamps, shortSide, contrast, radius, minimumShare))
@@ -34,27 +48,12 @@ public sealed partial record LightingSetup {
                     .Filter(static lamp => float.IsFinite(lamp.Stops)).OrderByDescending(static lamp => lamp.Stops))
                 .Map(static (lamp, index) => index is 0 ? lamp with { Role = LightRigRole.Key } : lamp).Strict(),
         };
-
-    public static Seq<Preset<LightingSetup>> Named
-        => Presets.Bind(static look => {
-            bool right = look.Value.Lamps.Exists(static lamp => lamp.Role is LightRigRole.Key && lamp.Toward.X > 0f);
-            (Seq<(string Name, string? Side)> sided, Seq<(string Name, string? Side)> own) = look.Synonyms
-                .Map(static name => (Name: name, Side: name.Split(' ').FirstOrDefault(static word => word is "left" or "right")))
-                .Strict().Partition(static alias => alias.Side is not null);
-            return (look with { Synonyms = own.Map(static alias => alias.Name).Strict() }).Cons(sided.Map(alias => look with {
-                Key = alias.Name.Replace(' ', '_'),
-                Title = $"{char.ToUpperInvariant(alias.Name[0])}{alias.Name[1..]}",
-                Value = look.Value with { Mirrored = (alias.Side is "right") != right },
-                Synonyms = [],
-            }));
-        }).Strict();
 }
 
 public sealed partial record LightGel {
     public Vector3 Light => Gamut.StandardRgb.Linear(Color).AsVector3();
 
     public static LightGel Of(Vector3 light) => Of(ShadingTypes.shading_light_gel_of(light));
-
     public static LightGel Of(shading_light_gel gel) => new() { Color = new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, gel.color.X, gel.color.Y, gel.color.Z) };
 }
 
@@ -62,9 +61,7 @@ public sealed partial record LightGel {
 
 public sealed partial record LightRigLamp {
     public Vector3 Light => Lamplight.Of(Temperature, Gel, float.Exp2(Stops));
-
     public bool Coned => (float)Beam.Radians < float.Tau;
-
     public Vector3 Toward => Lamplight.Toward(Azimuth, Elevation);
 
     public LightRigLamp Placed(Vector3 toward)
@@ -106,16 +103,6 @@ public sealed partial record Studio {
         };
 }
 
-file static class Lamplight {
-    internal static Vector3 Of(UnitsNet.Temperature body, LightGel gel, float level) {
-        Vector3 color = body.Kelvins > 0d ? gel.Light * Gamut.StandardRgb.Linear(new Wacton.Unicolour.Temperature((double)body.Kelvins).Emission(Gamut.StandardRgb)).AsVector3() : gel.Light;
-        return Vector3.Dot(Gamut.StandardRgb.Luminance, color) switch { > 0f and var luminance => level / luminance * color, _ => Vector3.Zero };
-    }
-
-    internal static Vector3 Toward(Angle azimuth, Angle elevation)
-        => Vector3.Transform(Vector3.UnitZ, Quaternion.CreateFromYawPitchRoll((float)azimuth.Radians, -(float)elevation.Radians, 0f));
-}
-
 // --- [JSON]
 
 file sealed class MemberConverter<T, TWire>(Func<TWire, T> read, Func<T, TWire> write) : JsonConverter<T> where TWire : notnull {
@@ -153,6 +140,18 @@ file sealed class StockConverter<T>(Seq<Preset<T>> stock, JsonSerializerOptions 
         => (stock.Find(preset => string.Equals(preset.Key, key, StringComparison.Ordinal))
             || stock.Find(preset => preset.Synonyms.Exists(name => string.Equals(name.Replace(' ', '_'), key, StringComparison.Ordinal)))).Bind(preset => Optional(JsonSerializer.SerializeToNode(preset.Value, members)?.AsObject()))
             .IfNone(() => throw new JsonException($"{key} is no {typeof(T).Name}"));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+file static class Lamplight {
+    internal static Vector3 Of(UnitsNet.Temperature body, LightGel gel, float level) {
+        Vector3 color = body.Kelvins > 0d ? gel.Light * Gamut.StandardRgb.Linear(new Wacton.Unicolour.Temperature((double)body.Kelvins).Emission(Gamut.StandardRgb)).AsVector3() : gel.Light;
+        return Vector3.Dot(Gamut.StandardRgb.Luminance, color) switch { > 0f and var luminance => level / luminance * color, _ => Vector3.Zero };
+    }
+
+    internal static Vector3 Toward(Angle azimuth, Angle elevation)
+        => Vector3.Transform(Vector3.UnitZ, Quaternion.CreateFromYawPitchRoll((float)azimuth.Radians, -(float)elevation.Radians, 0f));
 }
 
 file static class SetupJson {

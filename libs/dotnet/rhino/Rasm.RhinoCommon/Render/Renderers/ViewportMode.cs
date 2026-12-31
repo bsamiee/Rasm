@@ -21,7 +21,6 @@ public sealed record ViewportMode(Guid Id) {
     public DisplayTechnology Technology { get; init; } = DisplayTechnology.None;
     public HudParts Hud { get; init; } = HudParts.All;
     public bool CaptureProgress { get; init; } = true;
-
     public bool DrawsObjects { get; init; }
 }
 

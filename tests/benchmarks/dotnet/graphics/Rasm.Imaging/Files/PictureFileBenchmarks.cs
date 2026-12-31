@@ -65,8 +65,6 @@ public class PictureFileBenchmarks : CodecBenchmarks<PictureFile, PixelFrame> {
         validate();
     }
 
-    private static PixelFrame Held(PixelReader pixels) => pixels.Read(pixels.Window).Run();
-
     private void ValidateLayers(PictureFile.Exr image, PixelFrame beauty) {
         Seq<ExrPlane> planes = PictureFile.Exr.Open(SavedPath, static file => IO.pure(file.Planes.Strict())).Run();
         DigestValidator.Require($"{Format} layer names", planes.Choose(static plane => plane.Name).Order(StringComparer.Ordinal)
@@ -82,4 +80,6 @@ public class PictureFileBenchmarks : CodecBenchmarks<PictureFile, PixelFrame> {
     }
 
     private protected override ulong Digest(PixelFrame decoded) => Plates.Digest(nameof(Read), MemoryMarshal.Cast<float, Vector4>(decoded.Block));
+
+    private static PixelFrame Held(PixelReader pixels) => pixels.Read(pixels.Window).Run();
 }

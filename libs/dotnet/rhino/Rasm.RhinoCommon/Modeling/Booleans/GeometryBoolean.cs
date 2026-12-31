@@ -29,20 +29,15 @@ internal sealed record SolidContent(uint Remainder, int Faces, int Edges);
 
 internal sealed record SolidGroup(Seq<int> Inputs, Seq<int> Cutters, (Tolerances Tolerances, Seq<SolidContent> Inputs, Seq<SolidContent> Cutters) Content) {
     internal Seq<(Brep Brep, Seq<int> Sources, Seq<int> Cutters)> Pieces { get; init; }
-
     internal Seq<(int Source, Error Error)> Refused { get; init; }
-
     internal bool Raised { get; init; }
 }
 
 public sealed record BooleanShapes<T> : Shapes<T> where T : GeometryBase {
     private readonly Option<GeometryBoolean> _operation;
-
     private readonly Seq<Seq<int>> _cutters;
-    internal Seq<SolidGroup> Groups { get; init; }
 
-    public Seq<(T Piece, Seq<int> Sources, Seq<int> Cutters)> Pieces
-        => Values.Map((piece, index) => (Piece: piece, Sources: Sources.At(index).IfNone([]), Cutters: _cutters.At(index).IfNone([])));
+    internal Seq<SolidGroup> Groups { get; init; }
 
     internal BooleanShapes(Seq<T> values, Seq<Seq<int>> sources) : base(values) => Sources = sources;
 
@@ -60,17 +55,12 @@ public sealed record BooleanShapes<T> : Shapes<T> where T : GeometryBase {
         ];
     }
 
-    private static Seq<int> Numbered(Seq<int> places, Seq<int> at) => at.Map(index => places[index]).Strict();
-
-    private static Error Numbered(Seq<int> cutters, Error error)
-        => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Subject: Seq<Finding> findings } fault
-            ? fault with { Subject = findings.Map(finding => finding is Finding.FailedCutters failed ? new Finding.FailedCutters(Numbered(cutters, failed.Inputs)) : finding).Strict() }
-            : leaf)).As());
+    public Seq<(T Piece, Seq<int> Sources, Seq<int> Cutters)> Pieces
+        => Values.Map((piece, index) => (Piece: piece, Sources: Sources.At(index).IfNone([]), Cutters: _cutters.At(index).IfNone([])));
 
     public Seq<T> From(int input) => Values.Zip(Sources).Filter(row => row.Second.Exists(input.Equals)).Map(static row => row.First).Strict();
 
     public IO<BooleanShapes<T>> Updated(Conditions conditions, Operands operands) => Revised(conditions, operands, attempt: false);
-
     public IO<BooleanShapes<T>> AttemptUpdated(Conditions conditions, Operands operands) => Revised(conditions, operands, attempt: true);
 
     private IO<BooleanShapes<T>> Revised(Conditions conditions, Operands operands, bool attempt)
@@ -80,9 +70,19 @@ public sealed record BooleanShapes<T> : Shapes<T> where T : GeometryBase {
     internal Fin<Unit> Released(IEnumerable<IDisposable> kept)
         => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
             .Map(owned => Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(kept, ReferenceEqualityComparer.Instance))));
+
+    private static Seq<int> Numbered(Seq<int> places, Seq<int> at) => at.Map(index => places[index]).Strict();
+
+    private static Error Numbered(Seq<int> cutters, Error error)
+        => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Subject: Seq<Finding> findings } fault
+            ? fault with { Subject = findings.Map(finding => finding is Finding.FailedCutters failed ? new Finding.FailedCutters(Numbered(cutters, failed.Inputs)) : finding).Strict() }
+            : leaf)).As());
 }
 
 public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operands, BooleanShapes<GeometryBase>> {
+    private sealed record MeshAnswer(Result Outcome, Seq<Mesh> Pieces, Seq<Seq<int>> Sources, Seq<int> Open,
+        Seq<(int First, int Second)> Unmerged, Seq<(int First, int Second)> Failed, Seq<Finding> Findings);
+
     public bool ManifoldOnly { get; init; } = true;
     public bool Prepare { get; init; }
     public Option<double> LooserTolerance { get; init; }
@@ -92,11 +92,8 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
     public Option<double> OverlapTolerance { get; init; }
 
     public IO<BooleanShapes<GeometryBase>> Run(Conditions conditions, Operands operands) => Run<GeometryBase>(conditions, operands);
-
     public IO<BooleanShapes<GeometryBase>> Attempt(Conditions conditions, Operands operands) => Attempt<GeometryBase>(conditions, operands);
-
     public IO<BooleanShapes<T>> Run<T>(Conditions conditions, Operands operands) where T : GeometryBase => Combined<T>(conditions, operands, None, attempt: false);
-
     public IO<BooleanShapes<T>> Attempt<T>(Conditions conditions, Operands operands) where T : GeometryBase => Combined<T>(conditions, operands, None, attempt: true);
 
     internal IO<BooleanShapes<T>> Combined<T>(Conditions conditions, Operands operands, Option<BooleanShapes<T>> prior, bool attempt) where T : GeometryBase {
@@ -159,30 +156,6 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
                 .Bind(_ => fresh.Released(values.AsEnumerable())))
             select whole).BracketFail();
 
-    // --- [GROUPS]
-
-    private IO<Seq<SolidGroup>> Grouped(Tolerances tolerances, Seq<Brep> breps, int inputs)
-        => from read in Calls.OnGeometry([.. breps], IO.lift(() => breps.Map(static brep =>
-               (Content: new SolidContent(brep.DataCRC(0u), brep.Faces.Count, brep.Edges.Count), Box: brep.GetBoundingBox(accurate: false))).Strict()))
-           let everywhere = read.Map(static row => row.Box).Filter(static box => box.IsValid)
-               .Fold(new BoundingBox(Point3d.Origin, Point3d.Origin), static (held, box) => BoundingBox.Union(held, box))
-           let boxes = read.Map(row => row.Box.IsValid ? row.Box : everywhere).Strict()
-           let contents = read.Map(static row => row.Content).Strict()
-           from pairs in SpatialSearch.Overlaps(boxes.Take(inputs).Strict(), LooserTolerance.IfNone(tolerances.Absolute),
-               Conversions.Present(Operation != SetOperation.Union, boxes.Skip(inputs).Strict()))
-           select (Operation == SetOperation.Union ? Connected(inputs, pairs) : Reaching(inputs, pairs)).Map(solid => new SolidGroup(solid.Inputs, solid.Cutters, (tolerances,
-               solid.Inputs.Map(at => contents[at]).Strict(), solid.Cutters.Map(at => contents[inputs + at]).Strict()))).Strict();
-
-    private static Seq<(Seq<int> Inputs, Seq<int> Cutters)> Connected(int inputs, Seq<(int First, int Second)> pairs) {
-        ForestDisjointSet<int> parts = TopologyGraph.Partition(Enumerable.Range(0, inputs), pairs);
-        return toSeq(Enumerable.Range(0, inputs).GroupBy(parts.FindSet)).Map(static part => (toSeq(part).Strict(), Seq<int>())).Strict();
-    }
-
-    private static Seq<(Seq<int> Inputs, Seq<int> Cutters)> Reaching(int inputs, Seq<(int First, int Second)> pairs) {
-        ILookup<int, int> near = pairs.ToLookup(static pair => pair.First, static pair => pair.Second);
-        return toSeq(Range(0, inputs)).Map(input => (Seq(input), toSeq(near[input].Order()).Strict())).Strict();
-    }
-
     private IO<BooleanShapes<Brep>> Made(Conditions conditions, Seq<Brep> breps, int inputs, Seq<SolidGroup> groups) {
         Seq<int> needed = toSeq(groups.Bind(group => group.Inputs + group.Cutters.Map(at => inputs + at)).Distinct().Order()).Strict();
         return groups.IsEmpty ? IO.lift(static () => Fresh([])) : Operations.Abandonable(needed.Map(at => breps[at]).Strict(), held => (
@@ -236,6 +209,33 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
         => Calls.Validated<Brep>(piece, nameof(GeometryBoolean)).Bind(valid => !closed || !ManifoldOnly || valid.IsSolid
             ? Fin.Succ(valid)
             : Fault.Of(RhinoReason.Declined, Diagnosis.Located(tolerance, [valid], DefectKind.NakedEdges)));
+
+    private static bool Touches(double tolerance, Brep brep, Point3d point)
+        => brep.ClosestPoint(point, out Point3d _, out ComponentIndex _, out double _, out double _, tolerance, out Vector3d _);
+
+    // --- [GROUPS]
+
+    private IO<Seq<SolidGroup>> Grouped(Tolerances tolerances, Seq<Brep> breps, int inputs)
+        => from read in Calls.OnGeometry([.. breps], IO.lift(() => breps.Map(static brep =>
+               (Content: new SolidContent(brep.DataCRC(0u), brep.Faces.Count, brep.Edges.Count), Box: brep.GetBoundingBox(accurate: false))).Strict()))
+           let everywhere = read.Map(static row => row.Box).Filter(static box => box.IsValid)
+               .Fold(new BoundingBox(Point3d.Origin, Point3d.Origin), static (held, box) => BoundingBox.Union(held, box))
+           let boxes = read.Map(row => row.Box.IsValid ? row.Box : everywhere).Strict()
+           let contents = read.Map(static row => row.Content).Strict()
+           from pairs in SpatialSearch.Overlaps(boxes.Take(inputs).Strict(), LooserTolerance.IfNone(tolerances.Absolute),
+               Conversions.Present(Operation != SetOperation.Union, boxes.Skip(inputs).Strict()))
+           select (Operation == SetOperation.Union ? Connected(inputs, pairs) : Reaching(inputs, pairs)).Map(solid => new SolidGroup(solid.Inputs, solid.Cutters, (tolerances,
+               solid.Inputs.Map(at => contents[at]).Strict(), solid.Cutters.Map(at => contents[inputs + at]).Strict()))).Strict();
+
+    private static Seq<(Seq<int> Inputs, Seq<int> Cutters)> Connected(int inputs, Seq<(int First, int Second)> pairs) {
+        ForestDisjointSet<int> parts = TopologyGraph.Partition(Enumerable.Range(0, inputs), pairs);
+        return toSeq(Enumerable.Range(0, inputs).GroupBy(parts.FindSet)).Map(static part => (toSeq(part).Strict(), Seq<int>())).Strict();
+    }
+
+    private static Seq<(Seq<int> Inputs, Seq<int> Cutters)> Reaching(int inputs, Seq<(int First, int Second)> pairs) {
+        ILookup<int, int> near = pairs.ToLookup(static pair => pair.First, static pair => pair.Second);
+        return toSeq(Range(0, inputs)).Map(input => (Seq(input), toSeq(near[input].Order()).Strict())).Strict();
+    }
 
     // --- [UNIONS]
 
@@ -328,10 +328,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             .Distinct().Order()).Strict();
     }
 
-    private static bool Touches(double tolerance, Brep brep, Point3d point)
-        => brep.ClosestPoint(point, out Point3d _, out ComponentIndex _, out double _, out double _, tolerance, out Vector3d _);
-
-    // --- [PLANAR CURVES]
+    // --- [PLANAR_CURVES]
 
     private IO<Shapes<Curve>> OnCurves(double tolerance, Seq<Curve> sources, Seq<Curve> cutters) {
         Seq<Curve> curves = (sources + cutters).Strict();
@@ -364,9 +361,6 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
     }
 
     // --- [MESHES]
-
-    private sealed record MeshAnswer(Result Outcome, Seq<Mesh> Pieces, Seq<Seq<int>> Sources, Seq<int> Open,
-        Seq<(int First, int Second)> Unmerged, Seq<(int First, int Second)> Failed, Seq<Finding> Findings);
 
     private IO<Shapes<Mesh>> OnMeshes(Conditions conditions, Seq<Mesh> subjects, Seq<Mesh> cutters) {
         return (Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, OverlapTolerance.IsNone) switch {

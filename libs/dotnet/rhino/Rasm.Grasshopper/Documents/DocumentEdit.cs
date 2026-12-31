@@ -504,7 +504,6 @@ public sealed class DocumentEdit {
 [GrasshopperIO.IoId("4f0c5d63-9b1e-4f43-8d0e-2a7c6b5e91d4")]
 internal sealed class GestureAction : ObjectAction {
     private ObjectAction Inner { get; }
-
     private Guid Gesture { get; }
 
     internal GestureAction(ObjectAction inner, Guid gesture) : base(inner.Id, inner.Response) => (Inner, Gesture) = (inner, gesture);

@@ -43,18 +43,18 @@ public class HiddenLinesBenchmarks {
     public HiddenLineShapes Updated()
         => _drawn = DigestValidator.Required(_scope).Run(DigestValidator.Required(_drawn).Updated(ModelGrid.Model, _walls[++_turn % 2]));
 
-    [GlobalCleanup]
-    public void Release() {
-        Verify(CancellationToken.None);
-        using HiddenLineShapes? remaining = Interlocked.Exchange(ref _drawn, value: null);
-        RhinoBenchHost.CloseSession(ref _scope);
-    }
-
     private void Verify(CancellationToken cancellation) {
         using HiddenLineShapes whole = RhinoBenchHost.Run(DigestValidator.Required(_elevation).Run(ModelGrid.Model, _walls[_turn % 2]), cancellation);
         DigestValidator.Require(nameof(Updated), double.Abs(Visible(whole) - Visible(DigestValidator.Required(_drawn))) <= Bricks * ModelGrid.Model.Absolute);
 
         static double Visible(HiddenLineShapes shapes)
             => shapes.Lines.Filter(static line => line.Visibility is HiddenLineDrawingSegment.Visibility.Visible).Sum(static line => line.Curve.GetLength());
+    }
+
+    [GlobalCleanup]
+    public void Release() {
+        Verify(CancellationToken.None);
+        using HiddenLineShapes? remaining = Interlocked.Exchange(ref _drawn, value: null);
+        RhinoBenchHost.CloseSession(ref _scope);
     }
 }

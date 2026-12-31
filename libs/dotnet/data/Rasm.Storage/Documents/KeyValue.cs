@@ -26,6 +26,5 @@ public static class KeyValue {
             (target, bytes) => target.SetValue(keyspace, key, bytes, when, expiry));
 
     public static Operation<bool> Remove(string keyspace, string key, Option<Precondition> when = default) => Precondition.Delete(when, target => target.RemoveValue(keyspace, key, when));
-
     public static Operation<Seq<string>> Scan(string keyspace, Option<Page> page = default) => Page.Listed(page, (target, stated) => target.ScanValues(keyspace, stated));
 }

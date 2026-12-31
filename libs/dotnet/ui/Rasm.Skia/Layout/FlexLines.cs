@@ -7,6 +7,43 @@ using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal readonly record struct TrackSize(float Basis, float Most = float.PositiveInfinity, float Weight = 0f, float Floor = 0f, Option<int> Tier = default) {
+    internal static Seq<float> Distributed(Seq<TrackSize> items, float space) {
+        Seq<TrackSize> strict = items.Strict();
+        return (float.IsFinite(space) ? space - strict.Sum(static item => (double)item.Basis) : 0d) switch {
+            > 0d and var free => Grown(strict, free),
+            < 0d and > double.NegativeInfinity and var deficit => Shrunk(strict, -deficit),
+            _ => strict.Map(static item => item.Basis).Strict(),
+        };
+    }
+
+    private static Seq<float> Shrunk(Seq<TrackSize> items, double deficit) {
+        HashMap<int, double> retained = toSeq(items.Filter(static item => item.Floor < item.Basis)
+            .Choose(static item => item.Tier.Map(tier => (Tier: tier, Room: (double)item.Basis - item.Floor)))
+            .AggregateBy(static item => item.Tier, 0d, static (room, item) => room + item.Room).OrderBy(static tier => tier.Key))
+            .Fold((Remaining: deficit, Fractions: HashMap<int, double>()), static (held, tier) => (
+                double.Max(0d, held.Remaining - tier.Value),
+                held.Fractions.Add(tier.Key, double.Max(0d, 1d - held.Remaining / tier.Value)))).Fractions;
+        return items.Map(item => item.Tier.Bind(retained.Find)
+            .Map(keep => (float)double.FusedMultiplyAdd((double)item.Basis - item.Floor, keep, item.Floor)).IfNone(item.Basis)).Strict();
+    }
+
+    private static Seq<float> Grown(Seq<TrackSize> items, double free) {
+        IEnumerable<(double Capacity, double Weight, double Limit)> active = items
+            .Filter(static item => item.Most > item.Basis && item.Weight > 0f)
+            .Map(static item => (Capacity: (double)item.Most - item.Basis, Weight: (double)item.Weight))
+            .Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit);
+        double scale = toSeq(active.ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit)))
+            .Scan((Free: free, Scale: 0d, Done: false), static (held, item) => (held.Free / item.Weight) switch {
+                var share when share <= item.Limit => (held.Free, share, true),
+                _ => (held.Free - item.Capacity, item.Limit, false),
+            }).TakeUntil(static held => held.Done).Last().Scale;
+        return items.Map(item => (float)double.Min(item.Most, double.FusedMultiplyAdd(scale, item.Weight, item.Basis))).Strict();
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class FlexLines {
@@ -34,6 +71,29 @@ internal static class FlexLines {
 
     // --- [LINES]
 
+    internal static Seq<LayoutNode> Along(AvailableSpace available, Seq<LayoutNode> children, UnitPoint align) {
+        float gap = available.Layout.Gap;
+        float space = Extents.WithoutGaps(available.Space, gap, children.Count);
+        Ruler ruler = Ruler.Of(TrackSize.Distributed(children.Map(child => child.Sized(available.Along).Track(
+            available.Along.Of(child.Intrinsic), space, child.Cascade.Theme,
+            available.Along == PhysicalAxis.Horizontal ? child.MinimumWidth : 0f)), space), gap);
+        float shift = float.Max(0f, available.Space - ruler.Total) * available.Along.Of(align);
+        return children.Map((child, index) => {
+            (float start, float extent) = ruler.At(index);
+            return Layouts.Placed(available.Pass, child, available.Along, available.Flowed(available.Start + shift + start, extent), extent);
+        }).Strict();
+    }
+
+    internal static Seq<LayoutNode> Across(AvailableSpace available, Seq<LayoutNode> children, Option<Baseline> baseline, float align, (float Start, float Extent) band) {
+        Seq<LayoutNode> layered = children.Map(member => Layouts.Aligned(available, member, band.Start, band.Extent, align)).Strict();
+        return (from line in baseline
+                where available.Along == PhysicalAxis.Vertical
+                let lines = layered.Map(child => (Child: child, At: BaselineOf(child, line, arranged: true))).Strict()
+                let bounds = BaselineBounds(lines.Map(static held => (held.Child.Frame.Height, held.At)))
+                let top = band.Start + float.Max(0f, band.Extent - bounds.Above - bounds.Below) * align
+                select lines.Map(held => held.At.Map(at => held.Child.Moved(available.Along, top + bounds.Above - at)).IfNone(held.Child)).Strict()).IfNone(layered);
+    }
+
     private static Seq<Seq<LayoutNode>> Broken(Seq<LayoutNode> children, PhysicalAxis along, float extent, float inset, float gap) {
         float room = float.Max(0f, extent - inset);
         return children.Fold((Lines: Seq<Seq<LayoutNode>>(), Line: Seq<LayoutNode>(), Shares: Seq<LayoutNode>(), Width: 0d), (held, child) => {
@@ -60,29 +120,6 @@ internal static class FlexLines {
         return toSeq(lines.Offsets((double)stack.Axis.Cross.Of(box.Location),
             (start, line) => start + line.Extent + share + gap,
             (line, start) => (line.Members, Start: (float)start, Extent: line.Extent + share))).Strict();
-    }
-
-    internal static Seq<LayoutNode> Along(AvailableSpace available, Seq<LayoutNode> children, UnitPoint align) {
-        float gap = available.Layout.Gap;
-        float space = Extents.WithoutGaps(available.Space, gap, children.Count);
-        Ruler ruler = Ruler.Of(TrackSize.Distributed(children.Map(child => child.Sized(available.Along).Track(
-            available.Along.Of(child.Intrinsic), space, child.Cascade.Theme,
-            available.Along == PhysicalAxis.Horizontal ? child.MinimumWidth : 0f)), space), gap);
-        float shift = float.Max(0f, available.Space - ruler.Total) * available.Along.Of(align);
-        return children.Map((child, index) => {
-            (float start, float extent) = ruler.At(index);
-            return Layouts.Placed(available.Pass, child, available.Along, available.Flowed(available.Start + shift + start, extent), extent);
-        }).Strict();
-    }
-
-    internal static Seq<LayoutNode> Across(AvailableSpace available, Seq<LayoutNode> children, Option<Baseline> baseline, float align, (float Start, float Extent) band) {
-        Seq<LayoutNode> layered = children.Map(member => Layouts.Aligned(available, member, band.Start, band.Extent, align)).Strict();
-        return (from line in baseline
-                where available.Along == PhysicalAxis.Vertical
-                let lines = layered.Map(child => (Child: child, At: BaselineOf(child, line, arranged: true))).Strict()
-                let bounds = BaselineBounds(lines.Map(static held => (held.Child.Frame.Height, held.At)))
-                let top = band.Start + float.Max(0f, band.Extent - bounds.Above - bounds.Below) * align
-                select lines.Map(held => held.At.Map(at => held.Child.Moved(available.Along, top + bounds.Above - at)).IfNone(held.Child)).Strict()).IfNone(layered);
     }
 
     // --- [BASELINES]
@@ -124,41 +161,5 @@ internal static class FlexLines {
 
 internal static class Extents {
     internal static float Summed(Seq<float> extents, float gap) => (float)(extents.Sum(static extent => (double)extent) + (double)gap * int.Max(0, extents.Count - 1));
-
     internal static float WithoutGaps(float room, float gap, int count) => (float)((double)room - (double)gap * int.Max(0, count - 1));
-}
-
-internal readonly record struct TrackSize(float Basis, float Most = float.PositiveInfinity, float Weight = 0f, float Floor = 0f, Option<int> Tier = default) {
-    internal static Seq<float> Distributed(Seq<TrackSize> items, float space) {
-        Seq<TrackSize> strict = items.Strict();
-        return (float.IsFinite(space) ? space - strict.Sum(static item => (double)item.Basis) : 0d) switch {
-            > 0d and var free => Grown(strict, free),
-            < 0d and > double.NegativeInfinity and var deficit => Shrunk(strict, -deficit),
-            _ => strict.Map(static item => item.Basis).Strict(),
-        };
-    }
-
-    private static Seq<float> Shrunk(Seq<TrackSize> items, double deficit) {
-        HashMap<int, double> retained = toSeq(items.Filter(static item => item.Floor < item.Basis)
-            .Choose(static item => item.Tier.Map(tier => (Tier: tier, Room: (double)item.Basis - item.Floor)))
-            .AggregateBy(static item => item.Tier, 0d, static (room, item) => room + item.Room).OrderBy(static tier => tier.Key))
-            .Fold((Remaining: deficit, Fractions: HashMap<int, double>()), static (held, tier) => (
-                double.Max(0d, held.Remaining - tier.Value),
-                held.Fractions.Add(tier.Key, double.Max(0d, 1d - held.Remaining / tier.Value)))).Fractions;
-        return items.Map(item => item.Tier.Bind(retained.Find)
-            .Map(keep => (float)double.FusedMultiplyAdd((double)item.Basis - item.Floor, keep, item.Floor)).IfNone(item.Basis)).Strict();
-    }
-
-    private static Seq<float> Grown(Seq<TrackSize> items, double free) {
-        IEnumerable<(double Capacity, double Weight, double Limit)> active = items
-            .Filter(static item => item.Most > item.Basis && item.Weight > 0f)
-            .Map(static item => (Capacity: (double)item.Most - item.Basis, Weight: (double)item.Weight))
-            .Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit);
-        double scale = toSeq(active.ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit)))
-            .Scan((Free: free, Scale: 0d, Done: false), static (held, item) => (held.Free / item.Weight) switch {
-                var share when share <= item.Limit => (held.Free, share, true),
-                _ => (held.Free - item.Capacity, item.Limit, false),
-            }).TakeUntil(static held => held.Done).Last().Scale;
-        return items.Map(item => (float)double.Min(item.Most, double.FusedMultiplyAdd(scale, item.Weight, item.Basis))).Strict();
-    }
 }

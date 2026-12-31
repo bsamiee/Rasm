@@ -32,6 +32,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private readonly record struct Caption(Primitive Source, Readout Text, Point3d At, Option<Vector3d> Along, WidgetAppearance Appearance);
     private readonly record struct Lettering(Primitive Source, LabelPlace Place, PlacedReadout Placed);
     private readonly record struct Ruling(Primitive.Ruler Ruler, Polyline Rail, Seq<Line> Ticks, Seq<Caption> Numbers);
+    internal readonly record struct Contact(WidgetPart Part, Point3d Anchor, Option<Point3d> Surface, Option<Point3d> Image, ScalarScope Scope);
 
     private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model) {
         internal Option<Seq<Lettering>> Spaced { get; init; }
@@ -67,16 +68,17 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     private static readonly BoundingBox s_unit = new(-1d, -1d, -1d, 1d, 1d, 1d);
     private readonly RhinoDoc _document = document;
+
     private readonly ILookup<object, WidgetPart> _sites = widget.Parts.Bind(static part => part.Group.ToSeq().Add(part))
         .DistinctBy(static part => (part.Identity, DisplayIdentity.Site.Of(part)))
         .ToLookup(static part => part.Identity, System.Collections.Generic.ReferenceEqualityComparer.Instance);
+
     private readonly AtomHashMap<Guid, ILookup<WidgetPart, Lettering>> _spaced =
         AtomHashMap<Guid, ILookup<WidgetPart, Lettering>>();
 
     internal Widget Shown { get; } = widget;
     internal WidgetPresence Presence { get; } = presence;
     internal object Request { get; } = request;
-
     private ScalarScope Scope { get; } = scope;
 
     private Fin<Tolerances> Tolerance(RhinoViewport viewport)
@@ -203,8 +205,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         });
 
     // --- [PICKING]
-
-    internal readonly record struct Contact(WidgetPart Part, Point3d Anchor, Option<Point3d> Surface, Option<Point3d> Image, ScalarScope Scope);
 
     internal Option<Contact> Hit(RhinoViewport viewport, Point2d at, double dpi, bool observe, bool capture = false, Func<WidgetPart, bool>? accepts = null) {
         DisplayPipeline? pipeline = viewport.ParentView?.DisplayPipeline;

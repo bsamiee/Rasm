@@ -22,7 +22,6 @@ public sealed partial class CommandPromptLocation {
     public static readonly CommandPromptLocation CommandHistory = new(2, nameof(CommandHistory), CommandPromptStyle.Links);
 
     public string Name { get; }
-
     public CommandPromptStyle Style { get; }
 }
 
@@ -43,6 +42,9 @@ public static class Appearance {
     public const int PaddingMaximum = 5;
 
     private static readonly NamedCallback s_presentationStyle = new("Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle");
+
+    private static readonly Preference<Option<CommandPromptStyle>> s_promptStyle =
+        Preference.Stored<CommandPromptStyle>(SettingsNode.Options, new Key.Named(nameof(CommandPromptStyle)));
 
     // --- [CHROME]
 
@@ -84,9 +86,6 @@ public static class Appearance {
             .MapFail(static error => error.HasReason(RhinoReason.Declined) ? Fault.Of(RhinoReason.Unsupported, s_presentationStyle.Name, inner: error) : error),
         static location => $"_Location=_{location.Name}");
 
-    private static readonly Preference<Option<CommandPromptStyle>> s_promptStyle =
-        Preference.Stored<CommandPromptStyle>(SettingsNode.Options, new Key.Named(nameof(CommandPromptStyle)));
-
     public static Preference<CommandPromptStyle> PromptStyle { get; } = Prompt(
         s_promptStyle.Read.Bind(static stored => stored.Match(
             Some: static style => IO.lift(Conversions.Known(style)),
@@ -102,7 +101,6 @@ public static class Appearance {
             Some(SettingsNode.Application.Saved));
 
     public static Preference<bool> AutocompleteCommands { get; } = Preference.Of(SettingsNode.Appearance, new Key.Named(nameof(AutocompleteCommands)), fallback: true);
-
     public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(SettingsNode.Appearance, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
 
     private static IO<Unit> CommandMode(string option)
@@ -141,7 +139,6 @@ public static class Appearance {
         static () => ToolbarSettings.Instance.Buttons.PanelButtonSize, static size => ToolbarSettings.Instance.Buttons.PanelButtonSize = size, maximum: PanelIconMaximum);
 
     public static Preference<Option<int>> OSnapIconSize { get; } = Preference.Stored<int>(SettingsNode.Application, new Key.Named(nameof(OSnapIconSize)));
-
     public static Preference<Option<int>> SelectionFilterIconSize { get; } = Preference.Stored<int>(SettingsNode.Application, new Key.Named(nameof(SelectionFilterIconSize)));
 
     private static Preference<int> SizeSetting(Func<int> read, Action<int> write, int minimum = IconMinimum, int maximum = IconMaximum)

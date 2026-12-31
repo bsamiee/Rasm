@@ -48,22 +48,20 @@ public sealed partial class ClockZone {
 public sealed record SunSite {
     private readonly Transform _rotation;
 
-    private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving) {
-        (Place, North, Standard, Saving) = (place, north, standard, saving);
-        _rotation = Transform.Rotation(north.Radians.ToDouble() - Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
-    }
-
     public GeoCoordinate Place { get; }
     public Angle North { get; }
     public Offset Standard { get; }
     public Option<NodaTime.Duration> Saving { get; }
 
+    private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving) {
+        (Place, North, Standard, Saving) = (place, north, standard, saving);
+        _rotation = Transform.Rotation(north.Radians.ToDouble() - Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
+    }
+
     public Offset Wall => Standard + Offset.FromSeconds(Minutes * NodaConstants.SecondsPerMinute);
 
     private double Hours => Standard.Seconds / (double)NodaConstants.SecondsPerHour;
-
     private int Minutes => Saving.Map(static saving => (int)saving.TotalMinutes).IfNone(0);
-
     private static DateInterval Supported => new(new LocalDate(Sun.MinYear, 1, 1), new LocalDate(Sun.MaxYear, 12, 31));
 
     [MethodShape]
@@ -92,6 +90,8 @@ public sealed record SunSite {
            from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
            select site;
 
+    internal static Fin<DateTime> Universal(Instant at) => Fault.Unless(Supported.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => at.ToDateTimeUtc());
+
     // --- [SUN]
 
     public static LocalDateTime Moment(Sun sun) => LocalDateTime.FromDateTime(sun.GetDateTime(DateTimeKind.Local)).With(TimeAdjusters.TruncateToSecond);
@@ -118,7 +118,6 @@ public sealed record SunSite {
         => [.. site, At(local), Step.Set(static (Sun sun) => sun.Enabled, value: true)];
 
     public IO<LocalDateTime> Now(TimeProvider clock) => IO.lift(() => clock.GetCurrentInstant().WithOffset(Wall).LocalDateTime.With(TimeAdjusters.TruncateToSecond));
-
     public Instant InstantOf(LocalDateTime local) => local.WithOffset(Wall).ToInstant();
 
     public Vector3d Direction(Instant at)
@@ -135,10 +134,6 @@ public sealed record SunSite {
                 -sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(altitude)), Sun.ColorFromAltitude(altitude),
                 Sun.JulianDay(Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour)))
             select sample).Bracket();
-
-    internal static Fin<DateTime> Universal(Instant at) => Fault.Unless(Supported.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => at.ToDateTimeUtc());
-
-    // --- [DAYS]
 
     public Fin<SunDay> Day(LocalDate date, Option<Angle> twilight = default, Option<Angle> horizon = default)
         => Fault.Unless(Supported.Contains(date), RhinoReason.OutOfRange, date).Bind(_ => Try.lift(() => {
@@ -197,7 +192,6 @@ public sealed partial class SunWindow {
     // --- [WINDOWS]
 
     public static Fin<SunWindow> Day(LocalDate date, LocalTime from, LocalTime until, Period step) => Validated(date.At(from), date.At(until), step);
-
     public static Fin<SunWindow> Season(LocalDate from, LocalDate until, LocalTime at, Period step) => Validated(from.At(at), until.At(at), step);
 
     [MethodShape]
@@ -321,6 +315,5 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
         }).Strict();
 
     private static (int Low, int High) Crossing(int from, int to) => (Math.Min(from, to), Math.Max(from, to));
-
     private static Point3d Projected(Sphere dome, Vector3d sky) => dome.Center + dome.Radius * sky;
 }

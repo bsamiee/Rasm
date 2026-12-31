@@ -24,10 +24,8 @@ public sealed record SolvedTheme {
     public HostAppearance Host { get; }
     public float Control { get; }
     public float Stem { get; }
-    public bool Dark => Theme.ColorScheme.Dark;
     public MotionLevel Motion { get; }
     public Timing Timing { get; }
-    internal StyleSheet Sheet => StyleSheet.Base.Combine(Theme.Rules);
 
     private (double Strong, double Soft, double Mark) Floors { get; }
     private (Unicolour Ground, HashMap<Ink, Unicolour> Inks) Surface { get; }
@@ -65,6 +63,11 @@ public sealed record SolvedTheme {
         }
     }
 
+    public bool Dark => Theme.ColorScheme.Dark;
+    public Seq<Unicolour> Categories => _categories.Value;
+
+    internal StyleSheet Sheet => StyleSheet.Base.Combine(Theme.Rules);
+
     public bool Equals([NotNullWhen(true)] SolvedTheme? other) => ReferenceEquals(this, other) || (other is not null && Stem.CompareTo(other.Stem) is 0 && Theme == other.Theme && Host == other.Host);
 
     public override int GetHashCode() => HashCode.Combine(Theme, Host, Stem);
@@ -76,14 +79,9 @@ public sealed record SolvedTheme {
             + length.Gaps.AsIterable().Fold(0f, (sum, part) => sum + Theme.Metrics.Points(part.Key) * part.Value);
 
     public SolvedType Typed(TypeRole role) => Types[role];
-
     public TierStyle Tiered(Tier tier) => Tiers[tier];
-
     public Seq<Shadow> Shadows(Tier tier) => Theme.Elevation.Shadows(Tiered(tier).Elevation, Control);
-
     public Seq<Unicolour> Series(int count) => count > 0 && !Categories.IsEmpty ? toSeq(Categories.AsEnumerable().Repeat().Take(count)).Strict() : [];
-
-    public Seq<Unicolour> Categories => _categories.Value;
 
     private Seq<Unicolour> Ordered() {
         Seq<(Unicolour Color, Seq<Unicolour> Views)> shades = Theme.ColorScheme.Categorical.Filter(static color => double.IsFinite(color.RelativeLuminance)).Map(color => {
@@ -101,12 +99,12 @@ public sealed record SolvedTheme {
 
     // --- [PANES]
 
+    public PaneColors Over(Tier tier, Option<LuminanceRange> beneath) => s_panes.GetOrAdd(this, (tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath));
+
     internal View Grounded(Tier tier, View view)
         => Grounds.Find(tier).Map<View>(ground => new View.Layers(view) { Style = ground with { Motion = view.Style.Motion } }).IfNone(view);
 
     internal static bool IsGround(View view) => view.Style.Role == Some(s_pane);
-
-    public PaneColors Over(Tier tier, Option<LuminanceRange> beneath) => s_panes.GetOrAdd(this, (tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath));
 
     private PaneColors Colored(Tier tier, Option<LuminanceRange> beneath) {
         TierStyle style = Tiered(tier);
@@ -160,14 +158,15 @@ public sealed record PaneColors {
 
     private readonly int _hash;
 
+    public Unicolour Ground { get; }
+    public Fraction Opacity { get; }
+    public Unicolour Accent { get; }
+    public Unicolour Mark { get; }
+
     private LuminanceRange Grounds { get; }
     private (double Strong, double Soft, double Mark) Floors { get; }
     private double AccentFloor { get; }
-    public Unicolour Ground { get; }
-    public Fraction Opacity { get; }
     private HashMap<Ink, Unicolour> Inks { get; }
-    public Unicolour Accent { get; }
-    public Unicolour Mark { get; }
     private (double Resting, double Hover, double Press) Fills { get; }
     private Configuration Gamut { get; }
 

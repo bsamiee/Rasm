@@ -12,6 +12,11 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
     public Option<(Messages Messages, CultureInfo Culture)> Language { get; init; }
     internal Option<Func<TOuter, Option<Scale>>> Measure { get; init; }
 
+    private object Subject => Key.Map<object>(static key => key).IfNone(typeof(TState));
+
+    private Fin<Func<TOuter, TState, Fin<TOuter>>> Writer
+        => Write.Match<Fin<Func<TOuter, TState, Fin<TOuter>>>>(static write => write, () => Fault.Of(EditingReason.ReadOnly, Subject));
+
     public Fin<TOuter> Written(TOuter outer, TState state) => Writer.Bind(write => write(outer, state));
 
     public Fin<TOuter> Changed(TOuter outer, Func<TState, Fin<TState>> change)
@@ -58,18 +63,11 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
     }
 
     public Key Qualify(Key key) => Key.Map(owner => key is Key.Path { Segments.IsEmpty: true } ? owner : key.Under(owner)).IfNone(key);
-
     public string Worded(string text) => Language.Map(held => held.Messages.Localized(held.Culture, text)).IfNone(text);
+    internal Fin<TState> Require(TOuter outer) => Read(outer).Match<Fin<TState>>(static state => state, () => Fault.Of(EditingReason.Missing, Subject));
 
     private static Option<Key> Relative(Key key, Key owner)
         => key.Within(owner) ? Some(Property.Keyed(new Key.Path([key]).Segments.Skip(new Key.Path([owner]).Segments.Count))) : None;
-
-    internal Fin<TState> Require(TOuter outer) => Read(outer).Match<Fin<TState>>(static state => state, () => Fault.Of(EditingReason.Missing, Subject));
-
-    private Fin<Func<TOuter, TState, Fin<TOuter>>> Writer
-        => Write.Match<Fin<Func<TOuter, TState, Fin<TOuter>>>>(static write => write, () => Fault.Of(EditingReason.ReadOnly, Subject));
-
-    private object Subject => Key.Map<object>(static key => key).IfNone(typeof(TState));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

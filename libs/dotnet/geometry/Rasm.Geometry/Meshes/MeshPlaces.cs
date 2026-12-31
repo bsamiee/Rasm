@@ -43,9 +43,7 @@ public closed unsafe record MeshPlaces {
 
     public sealed record Texels(MeshAtlas Atlas) : MeshPlaces {
         public Option<(MeshScene Scene, int Body)> Among { get; init; }
-
         public Option<Rectangle> Window { get; init; }
-
         public UnitsNet.Length Detail { get; init; }
     }
 
@@ -71,8 +69,6 @@ public closed unsafe record MeshPlaces {
         }
     }
 
-    private static ReadOnlyMemory<T> Part<T>(T[] rows, int index, int parts) => rows.AsMemory(index * (rows.Length / parts), rows.Length / parts);
-
     // --- [SURFACE]
 
     public IO<MeshSurface> Surface(MeshRows wanted, MeshSpace space = MeshSpace.Scene, Option<Vector3> up = default, Option<IProgress<double>> progress = default) {
@@ -95,6 +91,8 @@ public closed unsafe record MeshPlaces {
             (at, cancelled, share, rows) => NativeMethods.mesh_curvature_measure(
                 at, First(rows.Radii), (nuint)rows.Radii.Length, error, directions.IfNone(MeshSpace.Raster), cancelled, share, First(rows.Bends), First(rows.Directions)), progress)
             .Map(rows => radii.Map((_, index) => (Part(rows.Bends, index, radii.Count), Part(rows.Directions, index, radii.Count))).Strict());
+
+    private static ReadOnlyMemory<T> Part<T>(T[] rows, int index, int parts) => rows.AsMemory(index * (rows.Length / parts), rows.Length / parts);
 
     public IO<(ReadOnlyMemory<float> Depths, ReadOnlyMemory<mesh_site> Ends)> Thickness(MeshThickness thickness, bool ends = false, Option<IProgress<double>> progress = default)
         => Read(thickness, count => (Depths: Rows<float>(count), Ends: Rows<mesh_site>(ends ? count : 0)), (at, cancelled, share, rows) => {
@@ -123,14 +121,12 @@ public closed unsafe record MeshPlaces {
             .Map(static rows => new MeshWater(rows.Runoff, rows.Arriving, rows.Unsheltered, rows.Splash));
 }
 
-// --- [PARAMETERS] ----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MeshParameters {
     extension(NonCryptographicHashAlgorithm hash) {
         public void Append(MeshOpenness openness) => hash.Append(MemoryMarshal.AsBytes([openness.Parameters()]));
-
         public void Append(MeshThickness thickness) => hash.Append(MemoryMarshal.AsBytes([thickness.Parameters()]));
-
         public void Append(MeshRain rain) => hash.Append(MemoryMarshal.AsBytes([rain.Parameters()]));
     }
 }

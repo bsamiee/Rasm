@@ -13,17 +13,6 @@ namespace Rasm.Skia.AppKit.Tests;
 public sealed class AppKitTextInputTests {
     private const string Paragraphs = "one\ntwo three\nfour";
 
-    private static InputEvent Sent(string selector, int caret) {
-        using NSView pane = new();
-        Atom<Seq<InputEvent>> sent = Atom(Seq<InputEvent>());
-        TextSession session = new(new Key.Ordinal(1u), new Key.Ordinal(2u), new TextSelection(Paragraphs, caret, caret), new TextRules { Lines = 9 }) { Frame = SKRect.Create(200f, 80f) };
-        using AppKitTextInput client = new(pane, session, input => sent.SwapIO(prior => prior.Add(input)).Map(static _ => true).Run(), static _ => false);
-
-        client.Commanded(new Selector(selector));
-
-        return Assert.Single(sent.Value);
-    }
-
     [Theory]
     [InlineData("moveToBeginningOfParagraph:", 8, 4, 4)]
     [InlineData("moveToBeginningOfParagraph:", 4, 4, 4)]
@@ -47,4 +36,15 @@ public sealed class AppKitTextInputTests {
 
             Assert.Equal(("", Some((start, end))), (deleted.Text, deleted.Replaced));
         });
+
+    private static InputEvent Sent(string selector, int caret) {
+        using NSView pane = new();
+        Atom<Seq<InputEvent>> sent = Atom(Seq<InputEvent>());
+        TextSession session = new(new Key.Ordinal(1u), new Key.Ordinal(2u), new TextSelection(Paragraphs, caret, caret), new TextRules { Lines = 9 }) { Frame = SKRect.Create(200f, 80f) };
+        using AppKitTextInput client = new(pane, session, input => sent.SwapIO(prior => prior.Add(input)).Map(static _ => true).Run(), static _ => false);
+
+        client.Commanded(new Selector(selector));
+
+        return Assert.Single(sent.Value);
+    }
 }

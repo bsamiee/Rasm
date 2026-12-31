@@ -10,21 +10,13 @@ namespace Rasm.Databases.ClickHouse;
 
 public closed record CodecStage {
     public sealed record Delta(Option<int> Bytes = default) : CodecStage;
-
     public sealed record DoubleDelta : CodecStage;
-
     public sealed record Gorilla : CodecStage;
-
     public sealed record T64 : CodecStage;
-
     public sealed record Fpc(Option<int> Level = default, Option<int> FloatSize = default) : CodecStage;
-
     public sealed record Zstd(Option<int> Level = default) : CodecStage;
-
     public sealed record Lz4 : CodecStage;
-
     public sealed record Lz4Hc(Option<int> Level = default) : CodecStage;
-
     public sealed record None : CodecStage;
 
     internal Fin<string> Sql() {
@@ -50,13 +42,9 @@ public closed record CodecStage {
 
 public closed record PartitionExpression<T> where T : class {
     public sealed record Column(ColumnRef<T> Target) : PartitionExpression<T>;
-
     public sealed record YearMonth(ColumnRef<T> Timestamp) : PartitionExpression<T>;
-
     public sealed record YearMonthDay(ColumnRef<T> Timestamp) : PartitionExpression<T>;
-
     public sealed record Date(ColumnRef<T> Timestamp) : PartitionExpression<T>;
-
     public sealed record Tuple(Seq<PartitionExpression<T>> Parts) : PartitionExpression<T>;
 
     internal Fin<string> Sql(Func<ColumnRef<T>, Fin<string>> quoted)
@@ -72,9 +60,7 @@ public closed record PartitionExpression<T> where T : class {
 
 public closed record TtlRule<T>(ColumnRef<T> Timestamp, NodaTime.Duration After) where T : class {
     public sealed record Delete(ColumnRef<T> Timestamp, NodaTime.Duration After) : TtlRule<T>(Timestamp, After);
-
     public sealed record ToDisk(ColumnRef<T> Timestamp, NodaTime.Duration After, string Disk) : TtlRule<T>(Timestamp, After);
-
     public sealed record ToVolume(ColumnRef<T> Timestamp, NodaTime.Duration After, string Volume) : TtlRule<T>(Timestamp, After);
 
     internal Fin<string> Sql(Func<ColumnRef<T>, Fin<string>> quoted)
@@ -94,13 +80,9 @@ public closed record TtlRule<T>(ColumnRef<T> Timestamp, NodaTime.Duration After)
 
 public closed record MergeEngine<T> where T : class {
     public sealed record MergeTree : MergeEngine<T>;
-
     public sealed record Aggregating : MergeEngine<T>;
-
     public sealed record Summing(Seq<ColumnRef<T>> Columns) : MergeEngine<T>;
-
     public sealed record Replacing(Option<ColumnRef<T>> Version = default, Option<ColumnRef<T>> IsDeleted = default) : MergeEngine<T>;
-
     public sealed record Collapsing(ColumnRef<T> Sign, Option<ColumnRef<T>> Version = default) : MergeEngine<T>;
 
     internal Fin<(string Clause, Option<(Option<ColumnDescriptor> Version, Option<ColumnDescriptor> Deleted)> Replacement)> Resolve(
@@ -170,9 +152,7 @@ public closed record MergeEngine<T> where T : class {
 
 public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> OrderBy) where T : class {
     public Option<PartitionExpression<T>> Partition { get; init; }
-
     public Seq<TtlRule<T>> Ttl { get; init; }
-
     public Seq<(ColumnRef<T> Column, Seq<CodecStage> Chain)> Codecs { get; init; }
 
     internal Fin<TableLayout> Layout(EntityDescriptor entity) {

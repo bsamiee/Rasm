@@ -10,16 +10,14 @@ namespace Rasm.Imaging.Reconstruction;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEffect<Denoise> {
+    public static Denoise Default { get; } = new(DenoiseQuality.Fast) { Prefilter = GuidePrefilter.Fast };
+
     public DenoisePasses Guides { get; init; } = DenoisePasses.AlbedoNormal;
     public GuidePrefilter Prefilter { get; init; } = GuidePrefilter.Accurate;
-
     public Option<uint> MemoryBudgetMiB { get; init; }
-
     public Option<float> InputScale { get; init; }
 
     [Range(1, 8)] public int Reduction { get; init; } = 1;
-
-    public static Denoise Default { get; } = new(DenoiseQuality.Fast) { Prefilter = GuidePrefilter.Fast };
 
     public EffectNeeds Needs => new() { OptionalGuides = Guides.Roles };
 
@@ -29,13 +27,6 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
     public Option<Func<PixelReader, IRenderer, IO<Denoise>>> Measuring()
         => InputScale.IsSome ? None : Some<Func<PixelReader, IRenderer, IO<Denoise>>>((picture, _) => Scale(picture).Map(scale => this with { InputScale = scale }));
 
-    private static IO<float> Scale(PixelReader picture)
-        => from blocks in IO.lift(picture.Reduced(picture.Extent.Reduced(16)))
-           from means in blocks.Read(blocks.Window)
-           let luminance = picture.Content.Encoding.Map(static stated => stated.Gamut).IfNone(Gamut.StandardRgb).Luminance
-           select (float)double.Exp2(-Enumerable.Range(0, (int)means.View.Length).Select(index => Vector3.Dot(luminance, means[index].AsVector3()))
-               .Where(static mean => mean is > 1e-8f and < float.PositiveInfinity).Select(static mean => double.Log2(mean / Metering.MiddleGray)).DefaultIfEmpty().Average());
-
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         HashMap<PlaneRole, Picture> found = context.Guides.Intersect(Guides.Roles);
         return context.Rendering ? Option<EffectResult>.None
@@ -44,6 +35,13 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
                 InputScale = InputScale.IfNone(0f),
             })));
     }
+
+    private static IO<float> Scale(PixelReader picture)
+        => from blocks in IO.lift(picture.Reduced(picture.Extent.Reduced(16)))
+           from means in blocks.Read(blocks.Window)
+           let luminance = picture.Content.Encoding.Map(static stated => stated.Gamut).IfNone(Gamut.StandardRgb).Luminance
+           select (float)double.Exp2(-Enumerable.Range(0, (int)means.View.Length).Select(index => Vector3.Dot(luminance, means[index].AsVector3()))
+               .Where(static mean => mean is > 1e-8f and < float.PositiveInfinity).Select(static mean => double.Log2(mean / Metering.MiddleGray)).DefaultIfEmpty().Average());
 }
 
 [SmartEnum<string>]
@@ -57,13 +55,9 @@ public sealed partial class DenoisePasses {
 
 public enum DenoiseKind {
     Beauty,
-
     Lightmap,
-
     DirectionalLightmap,
-
     Albedo,
-
     Normal,
 }
 
@@ -81,20 +75,15 @@ public enum DenoiseColorEncoding {
 
 public enum GuidePrefilter {
     None,
-
     Fast,
-
     Accurate,
 }
 
 public sealed record DenoiseFilter<T>(DenoiseKind Kind = DenoiseKind.Beauty, DenoiseQuality Quality = DenoiseQuality.High) {
     public Option<(T Albedo, Option<T> Normal)> Guides { get; init; }
-
     public GuidePrefilter Prefilter { get; init; } = GuidePrefilter.Accurate;
     public DenoiseColorEncoding Encoding { get; init; } = DenoiseColorEncoding.HdrLinear;
-
     public float InputScale { get; init; }
-
     public Option<uint> MemoryBudgetMiB { get; init; }
 
     public IO<DenoiseFilter<TResult>> MapM<TResult>(Func<T, IO<TResult>> read)

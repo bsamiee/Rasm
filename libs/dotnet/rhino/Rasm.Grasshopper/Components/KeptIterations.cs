@@ -26,8 +26,6 @@ internal sealed record IterationInputs(Seq<object?> Values) {
             Access.Tree => access.GetITree(index, out ITree tree) ? tree : null,
         };
 
-    // --- [EQUALITY]
-
     public bool Equals([NotNullWhen(true)] IterationInputs? other)
         => other is not null && Values.Count == other.Values.Count && Values.Zip(other.Values).ForAll(static pair => Same(pair.First, pair.Second));
 
@@ -60,11 +58,11 @@ internal sealed class KeptCall(IterationResult result) {
     private readonly Atom<(IterationResult Latest, int Steps)> _state = Atom((result, 0));
 
     internal IterationResult Latest => _state.Value.Latest;
+
     internal (int Steps, Option<(KeptCall Call, IO<IterationResult> Finer)> Next) Pending
         => _state.Value switch { var (latest, steps) => (steps, latest.Finer.Map(finer => (this, finer))) };
 
     internal Unit Advance(Option<IterationResult> finer) => ignore(_state.Swap(held => (finer.IfNone(() => held.Latest with { Finer = None }), held.Steps + 1)));
-
     internal Fin<Unit> Finish(EnvIO environment) => Latest.Finest.RunSafe(environment).Map(finest => Advance(finest));
 }
 
@@ -73,6 +71,7 @@ internal sealed class KeptIteration(IterationInputs inputs, KeptCall call, int p
 
     internal IterationInputs Inputs { get; } = inputs;
     internal KeptCall Call { get; } = call;
+
     internal bool IsNewer => !ReferenceEquals(_written, Call.Latest);
 
     internal Fin<Unit> Write(Solving at)
@@ -94,8 +93,6 @@ internal sealed class KeptGeneration {
         _moved = new(() => prior.OfType<KeptIteration>().ToLookup(static entry => entry.Inputs));
     }
 
-    internal KeptGeneration Next(int count, IterationInputs shared) => new(_owner, shared, _shared == shared ? [.. _entries] : [], count);
-
     // --- [LOOKUP]
 
     internal bool HasNewer => System.Array.Exists(_entries, static entry => entry is { IsNewer: true });
@@ -106,9 +103,9 @@ internal sealed class KeptGeneration {
 
     internal bool Holds(KeptCall call) => System.Array.Exists(_entries, held => ReferenceEquals(held?.Call, call));
 
-    // --- [SOLVING]
+    // --- [SOLVES]
 
-    private Unit Hold(int index, KeptIteration? entry) => ignore((_entries[index], _answered[index]) = (entry, true));
+    internal KeptGeneration Next(int count, IterationInputs shared) => new(_owner, shared, _shared == shared ? [.. _entries] : [], count);
 
     internal KeptGeneration Accepted()
         => toSeq(_answered.Index()).Filter(static row => !row.Item).Iter(row => _entries[row.Index] = null).Return(this);
@@ -127,6 +124,8 @@ internal sealed class KeptGeneration {
         Unit Added(KeptCall call)
             => changed.Map((place, order) => (read[place].At.Index, Entry: new KeptIteration(read[place].Inputs, call, order))).Iter(row => ignore(Hold(row.Index, row.Entry)));
     }
+
+    private Unit Hold(int index, KeptIteration? entry) => ignore((_entries[index], _answered[index]) = (entry, true));
 }
 
 internal sealed class KeptIterations {

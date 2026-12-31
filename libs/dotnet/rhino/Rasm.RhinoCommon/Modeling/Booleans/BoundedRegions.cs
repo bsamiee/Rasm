@@ -8,11 +8,11 @@ namespace Rasm.RhinoCommon.Modeling.Booleans;
 public sealed record RegionShapes : Shapes<Curve> {
     private readonly CurveBooleanRegions _projections;
 
-    internal RegionShapes(Seq<Curve> values, CurveBooleanRegions projections, PlanarFigure planar) : base(values) => (_projections, Planar) = (projections, planar);
-
     public PlanarFigure Planar { get; }
     public Seq<(Seq<int> Boundary, Seq<int> Points)> Regions { get; init; }
     public Seq<Seq<(int Curve, Interval Domain, bool Reversed)>> Segments { get; init; }
+
+    internal RegionShapes(Seq<Curve> values, CurveBooleanRegions projections, PlanarFigure planar) : base(values) => (_projections, Planar) = (projections, planar);
 
     protected override IEnumerable<IDisposable> Owned => base.Owned.Append(_projections);
 
@@ -26,7 +26,6 @@ public sealed record RegionShapes : Shapes<Curve> {
 
 public sealed record BoundedRegions(Plane Plane) : IOperation<Seq<Curve>, RegionShapes> {
     public Seq<Point3d> Around { get; init; }
-
     public bool Merged { get; init; }
 
     public IO<RegionShapes> Run(Conditions conditions, Seq<Curve> curves) => Attempt(conditions, curves).Bind(static made => made.Whole);

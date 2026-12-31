@@ -53,22 +53,16 @@ public sealed record PageCapture {
     private readonly Option<PagePrint> _print;
     private readonly double _density;
 
-    public PageCapture(ViewportSet views, double density) => (_views, _density) = (Some(views), density);
-
-    public PageCapture(ViewportSet views, PagePrint print) => (_views, _print) = (Some(views), Some(print));
-
-    public PageCapture(PagePrint print, params Seq<PageMark> marks) => (_print, Marks) = (Some(print), IO.pure(marks));
-
     public Option<ViewportType> Kind { get; init; }
-
     public Option<string> Named { get; init; }
-
     public IO<Seq<PageMark>> Marks { get; init; } = IO.pure(Seq<PageMark>());
-
     public Option<FieldText> Header { get; init; }
     public Option<FieldText> Footer { get; init; }
-
     public Seq<Step<ViewCaptureSettings>> Steps { get; init; }
+
+    public PageCapture(ViewportSet views, double density) => (_views, _density) = (Some(views), density);
+    public PageCapture(ViewportSet views, PagePrint print) => (_views, _print) = (Some(views), Some(print));
+    public PageCapture(PagePrint print, params Seq<PageMark> marks) => (_print, Marks) = (Some(print), IO.pure(marks));
 
     public static Step<ViewCaptureSettings> Window(Rectangle window, Size preview)
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
@@ -87,8 +81,6 @@ public sealed record PageCapture {
     public unsafe IO<Seq<T>> Read<T>(RhinoDoc doc, Rectangle part, Func<PixelView, T> read, Option<Guid> mode = default)
         => Pages(doc).Bind(pages => pages.MapM(page => page.Plain(settings => IO.lift(() => PixelView.Read(part, read, rows => Native.Sent(mode, shown =>
             NativeMethods.rhino_print_tile_read((CRhinoPrintInfo*)Interop.NativeNonConstPointer(settings), shown, part, *rows)), settings)).OnMainThread).Bracket())).Bracket();
-
-    // --- [PAGES]
 
     internal IO<Seq<PrintedPage>> Pages(RhinoDoc doc)
         => _views.Match(
@@ -137,33 +129,12 @@ public sealed record PageCapture {
 
 internal sealed record PrintedPage(PageCapture Capture, PagePrint Print, Func<string, IO<string>> Format) {
     internal Option<IO<ViewCaptureSettings>> Settings { get; init; }
-
     internal Option<RhinoPageView> Layout { get; init; }
 
     internal PagePrint Ink => Settings.IsSome && Layout.IsNone ? Print with { Scale = None } : Print;
 
-    internal IO<T> Drawn<T>(IO<ViewCaptureSettings> stated, Func<ViewCaptureSettings, IO<T>> draw)
-        => IO.env.Bind(scope =>
-            from settings in use(stated)
-            from header in Capture.Header.Traverse(words => Format(words)).As()
-            from footer in Capture.Footer.Traverse(words => Format(words)).As()
-            from titled in IO.lift(() => {
-                _ = header.Iter(words => settings.HeaderText = words);
-                _ = footer.Iter(words => settings.FooterText = words);
-            })
-            from drawn in Layout.Match(
-                Some: page => Print.Held(page, settings.DefaultPrintWidthMillimeters, draw(settings).Scoped(Some(scope))),
-                None: () => draw(settings))
-            select drawn);
-
     internal IO<(PrintedPage Page, Seq<PageMark> Marks, bool Rasterized)> Prepared
         => Capture.Marks.Map(marks => (this, marks, OperatingSystem.IsWindows() && Settings.IsSome && !marks.IsEmpty));
-
-    internal IO<T> Plain<T>(Func<ViewCaptureSettings, IO<T>> draw)
-        => from stated in IO.lift(Settings.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(PageMark))))
-           from unmarked in Capture.Marks.Bind(static marks => IO.lift(Fault.Unless(marks.IsEmpty, RhinoReason.Unsupported, nameof(PageMark)))).Bracket()
-           from drawn in Drawn(stated, draw)
-           select drawn;
 
     internal IO<(Bitmap Bitmap, Option<double> Density)> Picture
         => Plain(static settings => use(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)).OnMainThread).Map(bitmap => (Bitmap: bitmap, Density: Some(settings.Resolution))));
@@ -179,7 +150,25 @@ internal sealed record PrintedPage(PageCapture Capture, PagePrint Print, Func<st
                 .Iter(static words => words.InnerText = $"\u202D{words.InnerText}\u202C"))
             select drawn);
 
-    // --- [PDF]
+    internal IO<T> Drawn<T>(IO<ViewCaptureSettings> stated, Func<ViewCaptureSettings, IO<T>> draw)
+        => IO.env.Bind(scope =>
+            from settings in use(stated)
+            from header in Capture.Header.Traverse(words => Format(words)).As()
+            from footer in Capture.Footer.Traverse(words => Format(words)).As()
+            from titled in IO.lift(() => {
+                _ = header.Iter(words => settings.HeaderText = words);
+                _ = footer.Iter(words => settings.FooterText = words);
+            })
+            from drawn in Layout.Match(
+                Some: page => Print.Held(page, settings.DefaultPrintWidthMillimeters, draw(settings).Scoped(Some(scope))),
+                None: () => draw(settings))
+            select drawn);
+
+    internal IO<T> Plain<T>(Func<ViewCaptureSettings, IO<T>> draw)
+        => from stated in IO.lift(Settings.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(PageMark))))
+           from unmarked in Capture.Marks.Bind(static marks => IO.lift(Fault.Unless(marks.IsEmpty, RhinoReason.Unsupported, nameof(PageMark)))).Bracket()
+           from drawn in Drawn(stated, draw)
+           select drawn;
 
     internal static IO<Unit> Written(Seq<PrintedPage> pages, bool layers, Stream stream)
         => (from file in Calls.Of(static () => FilePdf.Create())

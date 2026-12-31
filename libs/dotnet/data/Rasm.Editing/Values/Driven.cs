@@ -22,6 +22,9 @@ public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Resp
     private static Seq<Knot<T>> Placed(Seq<Knot<T>> knots)
         => toSeq(knots.Filter(static knot => double.IsFinite(knot.At)).OrderBy(static knot => knot.At)).Strict();
 
+    private Option<Numbers<T>> Channels(T value)
+        => value is Unicolour { Configuration: var shared } && Blend.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived;
+
     // --- [EVALUATION]
 
     public Option<T> At(double driver)
@@ -47,9 +50,6 @@ public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Resp
             Knot<double> Lane(int place, int lane) => new(span[place].At, numbers[place][lane]);
         }
     }
-
-    private Option<Numbers<T>> Channels(T value)
-        => value is Unicolour { Configuration: var shared } && Blend.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived;
 
     // --- [CHANGES]
 
@@ -88,7 +88,6 @@ internal interface IDriven {
     internal Option<Key> Driver { get; }
 
     internal bool Same(object other);
-
     internal Fin<object> Multiplied(double times);
 }
 
@@ -98,7 +97,6 @@ public sealed record Driven<T>(T Value) : IDriven where T : notnull {
     public bool Follows { get; init; }
 
     public Option<Following<T>> Following => Follows ? Followed.Head : None;
-
     Option<Key> IDriven.Driver => Following.Map(static held => held.Driver);
 
     public static implicit operator Driven<T>(T value) => new(value);

@@ -17,20 +17,15 @@ public sealed record ArchProfile(
 
     public static Complex Foot { get; } = new(-0.5, 0d);
 
+    public ProfileLine Bedding => Enclosing.IfNone(Line);
+    public Seq<CircularArc> Arcs => Bedding.Arcs;
+    public double Rise => Line.At(1d).Imaginary;
+    public bool Foiled => Enclosing.IsSome;
+    public bool Pointed => Complex.Abs(Bedding.Normal(1d, left: true) - Bedding.Normal(1d, left: false)) > 2d * Tolerance;
+    public double Thickest => ThickestBetween(0d, 2d);
+
     internal static ArchProfile Of(Seq<ArcTurn> line, Option<Seq<ArcTurn>> enclosing = default, Option<PlanarCircle> foilCenters = default)
         => new(Chained(line), enclosing.Map<ProfileLine>(Chained), foilCenters);
-
-    public ProfileLine Bedding => Enclosing.IfNone(Line);
-
-    public Seq<CircularArc> Arcs => Bedding.Arcs;
-
-    public double Rise => Line.At(1d).Imaginary;
-
-    public bool Foiled => Enclosing.IsSome;
-
-    public bool Pointed => Complex.Abs(Bedding.Normal(1d, left: true) - Bedding.Normal(1d, left: false)) > 2d * Tolerance;
-
-    public double Thickest => ThickestBetween(0d, 2d);
 
     internal ArchProfile Inclined(double slope)
         => slope is 0d ? this : new(new ProfileLine.Ramp(Line, slope), Enclosing.Map<ProfileLine>(line => new ProfileLine.Ramp(line, slope)));
@@ -63,8 +58,6 @@ public sealed record ArchProfile(
 }
 
 public closed class ProfileLine {
-    private static readonly ConditionalWeakTable<ProfileLine, Lazy<Seq<Complex>>> s_outlines = [];
-
     private sealed class ArcLength {
         private readonly Func<double, (Complex Point, Complex Tangent)> _at;
         private readonly Func<double, double, double> _between;
@@ -109,19 +102,14 @@ public closed class ProfileLine {
         }
     }
 
-    // --- [CASES]
-
     public sealed class Struck(ArcChain half) : ProfileLine {
         private readonly Lazy<Option<ArcChain>> _whole = new(() => half.Symmetric(Complex.Zero, Complex.ImaginaryOne).ToOption());
 
         public ArcChain Half { get; } = half;
 
         public Option<ArcChain> Whole => _whole.Value;
-
         public override double Length => Half.Length;
-
         public override Seq<CircularArc> Arcs => Half.Arcs;
-
         public override Seq<double> Stations => Half.Stations.Filter(static station => station < 1d);
 
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) {
@@ -146,13 +134,22 @@ public closed class ProfileLine {
     }
 
     public sealed class Catenary(double rise) : ProfileLine {
+        public static double LightestRise { get; } = Sag(Brent.FindRoot(static half => half * double.Tanh(half) - 1d, 1d, 2d));
+
         private readonly double _hung = Tension(rise);
 
         public double Rise { get; } = rise;
 
-        public static double LightestRise { get; } = Sag(Brent.FindRoot(static half => half * double.Tanh(half) - 1d, 1d, 2d));
-
         public override double Length => double.Hypot(Rise, double.Sqrt(Rise) * double.Sqrt(2d * _hung));
+
+        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) {
+            double fromCrown = (1d - share) * Length;
+            double sag = fromCrown * (fromCrown / (double.Hypot(_hung, fromCrown) + _hung));
+            double ratio = fromCrown / _hung;
+            double abscissa = double.IsFinite(ratio) ? double.Asinh(ratio) : double.Log(fromCrown) + double.Log(2d / _hung);
+            Complex tangent = new(_hung, fromCrown);
+            return (share is 0d ? ArchProfile.Foot : new(-_hung * abscissa, Rise - sag), tangent / Complex.Abs(tangent), None);
+        }
 
         private static double Sag(double half) {
             double sine = double.Sinh(half / 2d);
@@ -165,15 +162,6 @@ public closed class ProfileLine {
             return -ArchProfile.Foot.Real / Brent.FindRoot(
                 half => 2d * double.Log(double.Sinh(half / 2d)) - double.Log(half) - target,
                 1e-6, high, accuracy: 1e-12);
-        }
-
-        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) {
-            double fromCrown = (1d - share) * Length;
-            double sag = fromCrown * (fromCrown / (double.Hypot(_hung, fromCrown) + _hung));
-            double ratio = fromCrown / _hung;
-            double abscissa = double.IsFinite(ratio) ? double.Asinh(ratio) : double.Log(fromCrown) + double.Log(2d / _hung);
-            Complex tangent = new(_hung, fromCrown);
-            return (share is 0d ? ArchProfile.Foot : new(-_hung * abscissa, Rise - sag), tangent / Complex.Abs(tangent), None);
         }
     }
 
@@ -189,25 +177,21 @@ public closed class ProfileLine {
 
         public override double Length => _measure.Total;
 
+        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => _measure.At(share);
+
         private static double Reach(double rise, double x) {
             double slope = 4d * rise;
             return (x * double.Hypot(1d, slope * x) + double.Asinh(slope * x) / slope) / 4d;
         }
-
-        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => _measure.At(share);
     }
 
     public sealed class Ellipse : ProfileLine {
         private readonly ArcLength _measure;
 
         public double Rise { get; }
-
         public double Center { get; }
-
         public double HalfWidth { get; }
-
         public double HalfHeight { get; }
-
         public double Turn { get; }
 
         public Ellipse(double rise, double center = 0d) {
@@ -227,8 +211,6 @@ public closed class ProfileLine {
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => _measure.At(share);
     }
 
-    // --- [STATIONS]
-
     public sealed class Ramp : ProfileLine {
         private readonly Lazy<(Func<double, double> Left, Func<double, double> Right)> _lengths;
 
@@ -239,13 +221,13 @@ public closed class ProfileLine {
 
         public override ProfileLine Level { get; }
         public override double Slope { get; }
+
         public override Seq<double> Stations => Level.Stations;
         public override double Length => _lengths.Value.Left(1d);
         public override double TotalLength => Length + _lengths.Value.Right(1d);
 
-        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => Level.HalfAt(share);
-
         internal override double Measured(double share, bool left) => (left ? _lengths.Value.Left : _lengths.Value.Right)(share);
+        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => Level.HalfAt(share);
 
         private Func<double, double> Measure(double slope) {
             Seq<double> cuts = Broken(0d, 1d, Stations);
@@ -259,23 +241,20 @@ public closed class ProfileLine {
         }
     }
 
+    private static readonly ConditionalWeakTable<ProfileLine, Lazy<Seq<Complex>>> s_outlines = [];
+
     public virtual ProfileLine Level => this;
     public virtual double Slope => 0d;
-
     public abstract double Length { get; }
     public virtual double TotalLength => 2d * Length;
-
-    internal virtual double Measured(double share, bool left) => share * Length;
-
     public virtual Seq<CircularArc> Arcs => [];
-
     public virtual Seq<double> Stations => [];
 
-    private protected abstract (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share);
+    // --- [POSITIONS]
 
-    internal static Complex Inclined(Complex point, double slope) => new(point.Real, point.Imaginary + slope * point.Real);
-
-    internal Complex Normal(double share, bool left) => Side(share, left).Outward;
+    public (Complex Point, Complex Outward, Option<int> Arc) Bed(double along) => along <= 1d ? Side(along, left: true) : Side(2d - along, left: false);
+    public Complex At(double along) => Bed(along).Point;
+    public Complex Outward(double along) => Bed(along).Outward;
 
     internal (Complex Point, Complex Outward, Option<int> Arc) Side(double share, bool left) {
         (Complex point, Complex tangent, Option<int> arc) = HalfAt(share);
@@ -284,11 +263,17 @@ public closed class ProfileLine {
             Complex.ImaginaryOne * (Slope is 0d ? direction : direction / Complex.Abs(direction)), Slope is 0d ? arc : None);
     }
 
-    public (Complex Point, Complex Outward, Option<int> Arc) Bed(double along) => along <= 1d ? Side(along, left: true) : Side(2d - along, left: false);
+    internal Complex Normal(double share, bool left) => Side(share, left).Outward;
+    internal static Complex Inclined(Complex point, double slope) => new(point.Real, point.Imaginary + slope * point.Real);
+    internal virtual double Measured(double share, bool left) => share * Length;
+    private protected abstract (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share);
 
-    public Complex At(double along) => Bed(along).Point;
+    // --- [OUTLINES]
 
-    public Complex Outward(double along) => Bed(along).Outward;
+    public Seq<Complex> Sampled(double from = 0d, double to = 2d)
+        => (from, to) is (0d, 2d)
+            ? s_outlines.GetValue(this, static line => new(() => Sampling(0d, 2d, line).Map(line.At).Strict())).Value
+            : Sampling(from, to, this).Map(At).Strict();
 
     public static Seq<double> Sampling(double from, double to, params Seq<ProfileLine> profiles) {
         int count = int.Max(2, (int)double.Ceiling(double.Abs(to - from) * 72d)) + 1;
@@ -305,12 +290,6 @@ public closed class ProfileLine {
             .Distinct().OrderBy(station => direction * station)).Strict();
     }
 
-    internal static Seq<double> Broken(double from, double to, Seq<double> breaks) {
-        double direction = double.CopySign(1d, to - from);
-        return from.Cons(toSeq(breaks.Filter(at => direction * (at - from) > ArchProfile.Tolerance && direction * (to - at) > ArchProfile.Tolerance)
-            .OrderBy(at => direction * at))).Add(to).Strict();
-    }
-
     public Seq<ArcVertex> Traced(double from, double to, double tolerance)
         => ArcPolygon.Traced(At, Broken(from, to, Stations.Add(1d) + Stations.Map(static station => 2d - station)), tolerance);
 
@@ -320,10 +299,11 @@ public closed class ProfileLine {
             .Map(foot => new ArcVertex(new(foot.Real, sill))) + Traced(2d, 0d, tolerance));
     }
 
-    internal double Floor(double floor) => double.Min(floor, -double.Abs(Slope) / 2d);
+    internal static Seq<double> Broken(double from, double to, Seq<double> breaks) {
+        double direction = double.CopySign(1d, to - from);
+        return from.Cons(toSeq(breaks.Filter(at => direction * (at - from) > ArchProfile.Tolerance && direction * (to - at) > ArchProfile.Tolerance)
+            .OrderBy(at => direction * at))).Add(to).Strict();
+    }
 
-    public Seq<Complex> Sampled(double from = 0d, double to = 2d)
-        => (from, to) is (0d, 2d)
-            ? s_outlines.GetValue(this, static line => new(() => Sampling(0d, 2d, line).Map(line.At).Strict())).Value
-            : Sampling(from, to, this).Map(At).Strict();
+    internal double Floor(double floor) => double.Min(floor, -double.Abs(Slope) / 2d);
 }

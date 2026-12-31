@@ -19,9 +19,7 @@ public sealed record TextureStatistics(float Finest, Seq<imaging_appearance_octa
 [JsonConverter(typeof(AppearanceConverter))]
 public sealed record PictureAppearance {
     public required Palette Palette { get; init; }
-
     public Option<TextureStatistics> Texture { get; init; }
-
     public Option<UnitsNet.Length> Width { get; init; }
 
     internal imaging_appearance_measurement Measurement {
@@ -37,8 +35,6 @@ public sealed record PictureAppearance {
             };
         }
     }
-
-    // --- [CREATION]
 
     public static PictureAppearance Of(Palette colors) => new() { Palette = colors };
 
@@ -97,39 +93,26 @@ file sealed class AppearanceConverter : JsonConverter<PictureAppearance> {
 
 public sealed record ColorDifference {
     public required float Distance { get; init; }
-
     public required float Stops { get; init; }
-
     public required Vector3 Tint { get; init; }
-
     public required Seq<(PaletteColor First, PaletteColor Second, float Share)> Matches { get; init; }
 }
 
 public sealed record TextureDifference {
     public required float Distance { get; init; }
-
     public required Option<float> Coarseness { get; init; }
-
     public required Option<UnitsNet.Length> ImpliedWidth { get; init; }
-
     public required Angle Turn { get; init; }
-
     public required float Contrast { get; init; }
-
     public required float Chroma { get; init; }
-
     public required float Edges { get; init; }
-
     public required float Direction { get; init; }
-
     public required float Regularity { get; init; }
 }
 
 public sealed record AppearanceDifference {
     public required float Distance { get; init; }
-
     public required ColorDifference Color { get; init; }
-
     public required Option<TextureDifference> Texture { get; init; }
 }
 
@@ -145,11 +128,8 @@ public sealed record AppearanceSearch {
     public static AppearanceSearch Default { get; } = new();
 
     public float Color { get; init; } = 1f;
-
     public float Texture { get; init; } = 2f;
-
     public float Stops { get; init; } = 1f;
-
     public float Tint { get; init; } = 0.15f;
 
     [Range(0f, 0.9f)] public float Unmatched { get; init; }

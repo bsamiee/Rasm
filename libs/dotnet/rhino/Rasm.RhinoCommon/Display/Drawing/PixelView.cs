@@ -16,7 +16,6 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 public readonly ref struct PixelView {
     public Size Size { get; }
     public System.Drawing.Point Origin { get; }
-    public Rectangle Region => new(Origin, Size);
     public int Stride { get; }
     public bool BottomUp { get; }
     public DisplayPixelFormat Format { get; }
@@ -30,6 +29,8 @@ public readonly ref struct PixelView {
         Bytes = bytes;
         BottomUp = bottomUp;
     }
+
+    public Rectangle Region => new(Origin, Size);
 
     public ReadOnlySpan<byte> Row(int index)
         => index >= 0 && index < Size.Height
@@ -106,6 +107,7 @@ public closed record FrameMask {
     public sealed record Wires(Color Background, int Scale = 1) : FrameMask {
         public Option<Color> Mask { get; init; }
     }
+
     public sealed record Objects(Color Mask, Color Background) : FrameMask;
     public sealed record Specular(bool IgnoresTransparency = false) : FrameMask;
 

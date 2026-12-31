@@ -60,11 +60,10 @@ public sealed class TextureLease : IGpuResource, IDisposable {
     private readonly ResourceHold<IMTLTexture> _hold;
     private readonly Lazy<(nint Start, int Stride)> _mapped;
 
-    public IMTLTexture Texture => _hold.Resource;
     public TextureShape Shape { get; }
-
     public Option<UInt128> Digest { get; }
 
+    public IMTLTexture Texture => _hold.Resource;
     Option<UInt128> IGpuResource.Version => Digest;
 
     internal TextureLease(ResourceHold<IMTLTexture> hold, TextureShape shape, Option<UInt128> digest = default) {
@@ -87,7 +86,6 @@ public sealed class TextureLease : IGpuResource, IDisposable {
     }
 
     public IMTLTexture UsedBy(GpuCommands commands) => _hold.UsedBy(commands, Retain());
-
     public IMTLTexture Detached() => _hold.Detached();
 
     public void Dispose() => _hold.Release();
@@ -96,11 +94,10 @@ public sealed class TextureLease : IGpuResource, IDisposable {
 public sealed class BufferLease : IGpuResource, IDisposable {
     private readonly ResourceHold<IMTLBuffer> _hold;
 
-    public IMTLBuffer Buffer => _hold.Resource;
-
     public nuint Length { get; }
     public Option<UInt128> Digest { get; }
 
+    public IMTLBuffer Buffer => _hold.Resource;
     Option<UInt128> IGpuResource.Version => Digest;
 
     internal BufferLease(ResourceHold<IMTLBuffer> hold, nuint length, Option<UInt128> digest = default) => (_hold, Length, Digest) = (hold, length, digest);
@@ -109,9 +106,7 @@ public sealed class BufferLease : IGpuResource, IDisposable {
         => new(ResourceHold<IMTLBuffer>.Lent(buffer, owner), buffer.Length, digest);
 
     public Option<BufferLease> Retain() => _hold.Retained().Map(hold => new BufferLease(hold, Length, Digest));
-
     public IMTLBuffer UsedBy(GpuCommands commands) => _hold.UsedBy(commands, Retain());
-
     public IMTLBuffer Detached() => _hold.Detached();
 
     public void Dispose() => _hold.Release();

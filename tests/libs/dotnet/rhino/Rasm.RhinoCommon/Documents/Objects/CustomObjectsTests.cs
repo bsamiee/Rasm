@@ -13,10 +13,6 @@ namespace Rasm.RhinoCommon.Tests.Documents.Objects;
 
 [Guid("b82732ea-de4c-47c3-8902-83552d9e6bf0")]
 public sealed class StationPoint : DefinedPointObject<StationPoint, int>, IDefined<CustomObjectDefinition<int>> {
-    public StationPoint() { }
-
-    private StationPoint(Point point) : base(point) { }
-
     public static CustomObjectDefinition<int> Definition { get; } = new(
         DictionaryCodec.Json<int>(nameof(StationPoint), 1),
         static (_, distance) => IO.lift<GeometryBase>(() => new Point(new Point3d(distance, 0, 0))),
@@ -24,6 +20,9 @@ public sealed class StationPoint : DefinedPointObject<StationPoint, int>, IDefin
         Shell = static geometry => geometry is Point point ? new StationPoint(point) : Fault.Of(RhinoReason.Mismatched, geometry),
         Description = ("station", "stations"),
     };
+
+    public StationPoint() { }
+    private StationPoint(Point point) : base(point) { }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -26,6 +26,79 @@ internal static partial class RhinoPlatform {
         Assembly? Resolve(AssemblyLoadContext context, AssemblyName name) => path(name) is { } found ? context.LoadFromAssemblyPath(found) : null;
     }
 
+    internal static partial string[] Enter(DirectoryInfo home) {
+        string temporary = home.CreateSubdirectory("Temp").FullName;
+        Environment.SetEnvironmentVariable("HOME", home.FullName);
+        Environment.SetEnvironmentVariable("USERPROFILE", home.FullName);
+        Environment.SetEnvironmentVariable("TEMP", temporary);
+        Environment.SetEnvironmentVariable("TMP", temporary);
+        Environment.SetEnvironmentVariable("APPDATA", home.CreateSubdirectory(Path.Join("AppData", "Roaming")).FullName);
+        Environment.SetEnvironmentVariable("LOCALAPPDATA", home.CreateSubdirectory(Path.Join("AppData", "Local")).FullName);
+        return ["/notemplate", $"/scheme={home.Name}"];
+    }
+
+    internal static partial void RequestWindowedLicense() { }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static partial void Pump(RhinoCore core, Task work) {
+        _ = unless(work.IsCompleted, IO.lift(Dispatch)).As().Run();
+
+        void Dispatch() {
+            DispatcherFrame frame = new();
+            DispatcherTimer wake = new(DispatcherPriority.ApplicationIdle, frame.Dispatcher);
+            bool invoking = false;
+            Action run = ProcessIdle;
+            EventHandler idle = (sender, _) => (!invoking && !work.IsCompleted && frame.Continue && (sender == wake || !wake.IsEnabled) ? run : null)?.Invoke();
+            wake.Tick += idle;
+            work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
+            ComponentDispatcher.ThreadIdle += idle;
+            try {
+                wake.Start();
+                Dispatcher.PushFrame(frame);
+            } finally {
+                ComponentDispatcher.ThreadIdle -= idle;
+                wake.Stop();
+            }
+
+            _ = guard<Error>(work.IsCompleted, () => Error.New(new InvalidOperationException(
+                "The Rhino dispatcher exited before the run completed."))).ToFin().ThrowIfFail();
+
+            void ProcessIdle() {
+                invoking = true;
+                wake.Stop();
+                wake.IsEnabled = Try.lift(core.DoIdle).Run().IfFail(static error => {
+                    RhinoProcess.Faults.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException());
+                    return false;
+                }) && !work.IsCompleted && frame.Continue;
+                invoking = false;
+            }
+        }
+    }
+
+    internal static partial void EndHostedProcess(int status) { }
+    internal static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
+
+    internal static partial void Close(uint serial) {
+        uint? active = RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
+        _ = RhinoDoc.Live(serial).Iter(Replace);
+
+        void Replace(RhinoDoc current) {
+            _ = guard<Error>(active == serial, () => Error.New(new InvalidOperationException(
+                $"Rhino cannot replace viewed document {serial} while the active document is {active?.ToString(CultureInfo.InvariantCulture) ?? "missing"}."))).ToFin().ThrowIfFail();
+
+            bool modified = current.Modified;
+            current.Modified = false;
+            try {
+                _ = Untitled() ?? throw new InvalidOperationException($"Rhino could not create the replacement document for {serial}.");
+                _ = guard<Error>(RhinoDoc.FromRuntimeSerialNumber(serial) is null, () => Error.New(new InvalidOperationException(
+                    $"Rhino did not close the replaced viewed document {serial}."))).ToFin().ThrowIfFail();
+            } catch {
+                _ = RhinoDoc.Live(serial).Filter(_ => modified).Iter(static remaining => remaining.Modified = true);
+                throw;
+            }
+        }
+    }
+
     internal static Func<AssemblyName, string?> PlugInAssemblyPath(string system) {
         Lazy<string[]> runtimes = new(() => PlugInRuntimes(system, Environment.Version, Environment.OSVersion.Version));
         return requested => {
@@ -79,80 +152,6 @@ internal static partial class RhinoPlatform {
             return AssemblyName.GetAssemblyName(path);
         } catch (Exception error) when (error is BadImageFormatException or FileNotFoundException or DirectoryNotFoundException) {
             return null;
-        }
-    }
-
-    internal static partial string[] Enter(DirectoryInfo home) {
-        string temporary = home.CreateSubdirectory("Temp").FullName;
-        Environment.SetEnvironmentVariable("HOME", home.FullName);
-        Environment.SetEnvironmentVariable("USERPROFILE", home.FullName);
-        Environment.SetEnvironmentVariable("TEMP", temporary);
-        Environment.SetEnvironmentVariable("TMP", temporary);
-        Environment.SetEnvironmentVariable("APPDATA", home.CreateSubdirectory(Path.Join("AppData", "Roaming")).FullName);
-        Environment.SetEnvironmentVariable("LOCALAPPDATA", home.CreateSubdirectory(Path.Join("AppData", "Local")).FullName);
-        return ["/notemplate", $"/scheme={home.Name}"];
-    }
-
-    internal static partial void RequestWindowedLicense() { }
-
-    internal static partial void EndHostedProcess(int status) { }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static partial void Pump(RhinoCore core, Task work) {
-        _ = unless(work.IsCompleted, IO.lift(Dispatch)).As().Run();
-
-        void Dispatch() {
-            DispatcherFrame frame = new();
-            DispatcherTimer wake = new(DispatcherPriority.ApplicationIdle, frame.Dispatcher);
-            bool invoking = false;
-            Action run = ProcessIdle;
-            EventHandler idle = (sender, _) => (!invoking && !work.IsCompleted && frame.Continue && (sender == wake || !wake.IsEnabled) ? run : null)?.Invoke();
-            wake.Tick += idle;
-            work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
-            ComponentDispatcher.ThreadIdle += idle;
-            try {
-                wake.Start();
-                Dispatcher.PushFrame(frame);
-            } finally {
-                ComponentDispatcher.ThreadIdle -= idle;
-                wake.Stop();
-            }
-
-            _ = guard<Error>(work.IsCompleted, () => Error.New(new InvalidOperationException(
-                "The Rhino dispatcher exited before the run completed."))).ToFin().ThrowIfFail();
-
-            void ProcessIdle() {
-                invoking = true;
-                wake.Stop();
-                wake.IsEnabled = Try.lift(core.DoIdle).Run().IfFail(static error => {
-                    RhinoProcess.Faults.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException());
-                    return false;
-                }) && !work.IsCompleted && frame.Continue;
-                invoking = false;
-            }
-        }
-    }
-
-    internal static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
-
-    internal static partial void Close(uint serial) {
-        uint? active = RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
-        _ = RhinoDoc.Live(serial).Iter(Replace);
-
-        void Replace(RhinoDoc current) {
-            _ = guard<Error>(active == serial, () => Error.New(new InvalidOperationException(
-                $"Rhino cannot replace viewed document {serial} while the active document is {active?.ToString(CultureInfo.InvariantCulture) ?? "missing"}."))).ToFin().ThrowIfFail();
-
-            bool modified = current.Modified;
-            current.Modified = false;
-            try {
-                _ = Untitled() ?? throw new InvalidOperationException($"Rhino could not create the replacement document for {serial}.");
-                _ = guard<Error>(RhinoDoc.FromRuntimeSerialNumber(serial) is null, () => Error.New(new InvalidOperationException(
-                    $"Rhino did not close the replaced viewed document {serial}."))).ToFin().ThrowIfFail();
-            } catch {
-                _ = RhinoDoc.Live(serial).Filter(_ => modified).Iter(static remaining => remaining.Modified = true);
-                throw;
-            }
         }
     }
 }

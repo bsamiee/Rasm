@@ -46,11 +46,8 @@ public sealed record DocumentChanges(HashMap<Guid, ObjectChange> Objects, SceneI
     public static DocumentChanges Empty { get; } = new([], SceneInvalidation.None);
 
     public bool IsEmpty => Objects.IsEmpty && !Global;
-
     public bool Global => Scene is not SceneInvalidation.None || Objects.Values.Any(static change => change.Bounds.IsEmpty);
-
     public int Count => Objects.Count + (Global ? 1 : 0);
-
     public Seq<BoundingBox> Bounds => toSeq(Objects.Values).Bind(static change => change.Bounds).Strict();
 
     public static DocumentChanges Between(DocumentStamp prior, DocumentStamp current)
@@ -68,8 +65,6 @@ public sealed record DocumentChanges(HashMap<Guid, ObjectChange> Objects, SceneI
 public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, HashMap<SceneInvalidation, uint> Scene) {
     public static IO<DocumentStamp> Of(RhinoDoc doc)
         => IO.lift(() => Fault.Unless(doc.IsLive, RhinoReason.Missing, doc.RuntimeSerialNumber).Map(_ => Captured(doc))).OnMainThread;
-
-    // --- [CAPTURE]
 
     internal static DocumentStamp Captured(RhinoDoc doc) {
         Func<RhinoObject, ObjectFingerprint> read = Fingerprints(doc);
@@ -93,16 +88,10 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
         };
     }
 
-    private static DocumentStamp WithGround(RhinoDoc doc, DocumentStamp placed) {
-        using RenderSettings settings = doc.RenderSettings;
-        using GroundPlane ground = settings.GroundPlane;
-        return ground.Enabled && ground.AutoAltitude
-            ? WithScene(placed, placed.Scene.AddOrUpdate(SceneInvalidation.Ground, Ground(doc, ground)))
-            : placed;
-    }
+    private static uint AttributesCrc(ObjectAttributes attributes, uint seed = 0u)
+        => RhinoMath.CRC32(seed, BitConverter.GetBytes(ComponentContent.Hash(attributes)));
 
-    private static DocumentStamp WithScene(DocumentStamp stamp, HashMap<SceneInvalidation, uint> scene)
-        => stamp.Scene == scene ? stamp : stamp with { Scene = scene };
+    // --- [OBJECTS]
 
     private static bool Visible(RhinoObject item) => item is { IsDeleted: false, Visible: true, IsInstanceDefinitionGeometry: false } and not LightObject;
 
@@ -150,8 +139,18 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
         }
     }
 
-    private static uint AttributesCrc(ObjectAttributes attributes, uint seed = 0u)
-        => RhinoMath.CRC32(seed, BitConverter.GetBytes(ComponentContent.Hash(attributes)));
+    // --- [SCENE]
+
+    private static DocumentStamp WithGround(RhinoDoc doc, DocumentStamp placed) {
+        using RenderSettings settings = doc.RenderSettings;
+        using GroundPlane ground = settings.GroundPlane;
+        return ground.Enabled && ground.AutoAltitude
+            ? WithScene(placed, placed.Scene.AddOrUpdate(SceneInvalidation.Ground, Ground(doc, ground)))
+            : placed;
+    }
+
+    private static DocumentStamp WithScene(DocumentStamp stamp, HashMap<SceneInvalidation, uint> scene)
+        => stamp.Scene == scene ? stamp : stamp with { Scene = scene };
 
     private static HashMap<SceneInvalidation, uint> SceneOf(RhinoDoc doc) {
         using RenderSettings settings = doc.RenderSettings;
@@ -222,17 +221,21 @@ public sealed class DocumentMark {
     private DocumentMark(RhinoDoc document, DocumentStamp baseline, DocumentStamp current)
         => (_document, _marks) = (document, Atom(Compared(baseline, current)));
 
-    private static (DocumentStamp Baseline, DocumentStamp Current, DocumentChanges Changes) Compared(DocumentStamp baseline, DocumentStamp current)
-        => (baseline, current, DocumentChanges.Between(baseline, current));
-
     public IO<DocumentChanges> Read => _marks.ValueIO.Map(static mark => mark.Changes);
-
     public IO<DocumentStamp> Stamp => _marks.ValueIO.Map(static mark => mark.Current);
 
     public HostEvent<DocumentChanges> Changed
         => HostEvent.Of(_marks).Distinct(static _ => unit, static mark => (mark.Baseline, mark.Current)).Choose(static mark => Some(mark.Changes));
 
+    private static (DocumentStamp Baseline, DocumentStamp Current, DocumentChanges Changes) Compared(DocumentStamp baseline, DocumentStamp current)
+        => (baseline, current, DocumentChanges.Between(baseline, current));
+
     // --- [BASELINE]
+
+    public IO<Unit> Reset => Rescan >> Stamp.Bind(Rebase);
+
+    public IO<Unit> Rescan
+        => IO.lift(() => Fault.Unless(_document.IsLive, RhinoReason.Missing, _document.RuntimeSerialNumber)).OnMainThread >> Apply(SceneRefresh.Full);
 
     public static IO<DocumentMark> Since(RhinoDoc doc, Option<DocumentStamp> baseline = default)
         => (from opened in DocumentStamp.Of(doc)
@@ -242,11 +245,6 @@ public sealed class DocumentMark {
             select mark).OnMainThread;
 
     public IO<Unit> Rebase(DocumentStamp baseline) => _marks.SwapIO(held => Compared(baseline, held.Current)).Map(unit).OnMainThread;
-
-    public IO<Unit> Reset => Rescan >> Stamp.Bind(Rebase);
-
-    public IO<Unit> Rescan
-        => IO.lift(() => Fault.Unless(_document.IsLive, RhinoReason.Missing, _document.RuntimeSerialNumber)).OnMainThread >> Apply(SceneRefresh.Full);
 
     private IO<Unit> Apply(SceneRefresh batch)
         => IO.lift(() => {

@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Runtime.Versioning;
 using Metal;
 using Rasm.Imaging.Pixels;
@@ -16,7 +15,6 @@ namespace Rasm.RhinoCommon.Tests.Widgets;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class CameraFrameTests {
-
     [Fact]
     public Task ARetainedFrameKeepsItsTextureAfterItsSourceReleases()
         => RhinoHost.RunAsync(RhinoHost.Native(

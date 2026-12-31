@@ -24,61 +24,10 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) {
-    internal Seq<Guid> Pins { get; init; }
-    internal Option<Type> Iteration { get; private init; }
-    internal Seq<Error> Errors { get; init; }
-    internal bool Timed { get; private init; }
-    internal Func<object?, Fin<object?>>? Project { get; private init; }
-    internal Func<Seq<object?>, object?> Joined { get; private init; } = static values => values[0];
-
-    private static readonly Seq<Guid> s_tolerances = [AbsoluteTolerancePin.Id, RelativeTolerancePin.Id, AngularTolerancePin.Id];
-    private static readonly HashMap<Type, Inlet> s_contexts = toHashMap(Seq<(Type, Inlet)>(
-        (typeof(Solving), new([], static at => at)),
-        (typeof(Conditions), new([], static at => at.Conditions.Map(static object? (held) => held)) { Pins = s_tolerances }),
-        (typeof(Tolerances), new([], static at => at.Tolerance.Map(static object? (held) => held)) { Pins = s_tolerances }),
-        (typeof(LengthUnit), new([], static at => at.Length.Map(static object? (held) => held)) { Pins = [UnitSystemPin.Id] }),
-        (typeof(Language), new([], static at => at.Language) { Pins = [LinguisticCulturePin.Id] }),
-        (typeof(CultureInfo), new([], static at => at.Language.Info()) { Pins = [LinguisticCulturePin.Id] }),
-        (typeof(CancellationToken), new([], static at => at.Token)),
-        (typeof(AnimationFrame), new([], static at => at.Animation.ToFin(Fault.Of(RhinoReason.Missing, typeof(AnimationFrame)))
-            .Map(static object? (frame) => frame)) { Timed = true }),
-        (typeof(Option<AnimationFrame>), new([], static at => at.Animation) { Timed = true }),
-        (typeof(IProgress<double>), new([], static at => Fin.Succ<object?>(at.Progress))),
-        (typeof(Option<IProgress<double>>), new([], static at => Some(at.Progress)))));
-
-    internal static Inlet Failed(Error error) => new([], _ => error) { Errors = [error] };
-
-    // --- [ARGUMENTS]
-
-    internal static Inlet Of(Type type, Slot slot, bool expand)
-        => expand && StateShape.Of(type) is StateShape.Record record
-            ? record.Read(new Members(slot.Within(type), record.Stored))
-            : s_contexts.Find(type).IfNone(() => type switch {
-                var held when held == typeof(Indexing) => Indexed(slot),
-                var held when held.IsAssignableTo(typeof(IPinned)) => StateShape.Of(held).Read(new Pinning()),
-                _ => Slot.Argument(type, typeof(Seq<>)).Bind(static element => Slot.Argument(element, typeof(Iteration<>)))
-                    .Map(whole => StateShape.Of(whole).Read(new Iterations(slot)))
-                    .IfNone(() => Slot.Argument(type, typeof(Once<>)).Map(once => StateShape.Of(once).Read(new Shared(slot))).IfNone(() => Plain(type, slot))),
-            });
-
-    internal static Inlet Plain(Type type, Slot slot) => StateShape.Of(type).Read(new Input(slot));
-
     private sealed class Pinning : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull
             => StateShape.Of<T>().Built<T>(static _ => None).Bind(static value => Conversions.Cast<IPinned>(value))
                 .Map(static pin => new Inlet([], at => pin.Read(at)) { Pins = [pin.Id] }).IfFail(Failed);
-    }
-
-    private static Inlet Indexed(Slot slot) {
-        Port<int> port = slot.Leaf<int>(Access.Twig, Requirement.MustExist,
-            new PortCodec<int> { Source = Some<Func<Port, Parameter<int>>>(static held => new IntegerParameter(held.Nomen, held.Access) { IsIndex = true }) });
-        return new([port], at => {
-            Port bound = at.Ports.Bound(Side.Input, port);
-            return from index in at.Layout.Located(bound, Side.Input)
-                   from held in bound.Read(at)
-                   from twig in Conversions.Cast<Twig<int>>(held, bound.Key)
-                   select (object?)new Indexing(toSeq(twig.NonNullItems).Strict(), at.Access.GetIndexing(index));
-        });
     }
 
     private sealed class Iterations(Slot slot) : IShapeReader<Inlet> {
@@ -112,8 +61,6 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
         }
     }
 
-    // --- [ITEMS]
-
     private sealed class Input(Slot slot) : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull
             => PortCodec.For<T>(Side.Input).Match(
@@ -128,26 +75,6 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                         StateShape.Value or StateShape.Maybe => Slot.Argument(typeof(T), typeof(Func<>))
                             .Map(options => StateShape.Of(options).Read(new OptionPorts(slot))).IfNone(() => Failed(slot.Missing(typeof(T)))),
                     }));
-    }
-
-    private static Inlet Item<T>(Slot slot, PortCodec codec) where T : notnull
-        => Single<T>(slot, codec, Access.Item, Requirement.MustExist,
-            static held => Conversions.Cast<Pear<T>>(held, typeof(T)).Map(static object? (pear) => pear.Item));
-
-    private static Inlet Supplied(Slot slot, Inlet inlet, Option<object> absent = default)
-        => slot.Vacant
-            ? inlet with {
-                Read = at => inlet.Ports.Map(port => at.Ports.Bound(Side.Input, port)).Strict() switch {
-                    var ports => (ports.ForAll(static port => port.IsSettled) ? true
-                            : ports.Traverse(port => port.Arrives(at)).As().Map(static held => held.Exists(static arrived => arrived)))
-                        .Bind(supplied => supplied ? inlet.Read(at) : Fin.Succ(absent.ValueUnsafe())),
-                },
-            }
-            : inlet;
-
-    private static Inlet Single<T>(Slot slot, PortCodec codec, Access access, Requirement requirement, Func<object?, Fin<object?>> shape) where T : notnull {
-        Port<T> port = slot.Leaf<T>(access, requirement, codec);
-        return new([port], at => at.Ports.Bound(Side.Input, port).Read(at).Bind(shape)) { Project = shape };
     }
 
     private sealed class Carried(Slot slot, Type carrier) : IShapeReader<Inlet> {
@@ -165,8 +92,6 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
             => Single<TItem>(slot, codec, Access.Item, Requirement.MustExist, static held => Conversions.Cast<Pear<TItem>>(held, typeof(TItem))
                 .Bind(static pear => Tagged.Of<TItem, T>(pear)).Map(static object? (tagged) => tagged));
     }
-
-    // --- [COLLECTIONS]
 
     private sealed class Collection<TCollection>(Slot slot, bool optional = false) : IShapeReader<Inlet> where TCollection : notnull {
         public Inlet Read<T>() where T : notnull
@@ -210,34 +135,6 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                 .IfNone(() => Failed(slot.Missing(carrier)));
     }
 
-    private static Inlet Mapped(Slot slot, StateShape.Mapping map)
-        => Zipped(slot,
-            [map.Index.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Key)))),
-             map.Element.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Value))))],
-            cells => (Conversions.Required(cells[0], subject: map.Index.Type), Conversions.Required(cells[1], subject: map.Element.Type))
-                .Apply(static (object Key, object? Value) (key, value) => (key, value)).As(),
-            rows => map.FromEntries(rows).Map(static object? (value) => value));
-
-    private static Inlet Zipped<TRow>(Slot slot, Seq<Inlet> columns, Func<Seq<object?>, Fin<TRow>> row, Func<Seq<TRow>, Fin<object?>> whole)
-        => new(columns.Bind(static column => column.Ports).Strict(), at =>
-            from read in columns.Traverse(column => column.Read(at).Bind(held => Conversions.Cast<Seq<object?>>(held, slot.Named(typeof(TRow))))).As()
-            let counts = read.Map(static cells => cells.Count).Strict()
-            from matched in Fault.Unless(counts.Distinct().Count <= 1, RhinoReason.Mismatched, (slot.Named(typeof(TRow)), counts))
-            from rows in toSeq(read.Map(static IEnumerable<object?> (cells) => cells).Transpose()).Traverse(cells => row(toSeq(cells).Strict())).As()
-            from made in whole(rows)
-            select made) { Errors = columns.Bind(static column => column.Errors).Strict() };
-
-    // --- [RECORDS]
-
-    private static Func<Seq<object?>, Fin<T>> Builder<T>(Seq<StateMember> members) where T : notnull {
-        HashMap<Key, int> indices = toHashMap(members.Map(static (member, index) => (member.Key, index)));
-        StateShape shape = StateShape.Of<T>();
-        return cells => shape.Built<T>(member => indices.Find(member.Key).Bind(index => Optional(cells[index])));
-    }
-
-    private static Inlet Rows<T>(Slot slot, Seq<StateMember> members) where T : notnull
-        => Zipped(slot, members.Map(member => member.Shape.Read(new Column(slot.Under(member)))).Strict(), Builder<T>(members), static rows => rows);
-
     private sealed class Members(Slot slot, Seq<StateMember> members) : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull {
             Func<Seq<object?>, Fin<T>> build = Builder<T>(members);
@@ -277,6 +174,110 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                     where double.IsFinite(range.Low) && double.IsFinite(range.High) && range.High > range.Low
                     select (leaf.Key, range)).DistinctBy(static row => row.Key))).IfNone([]);
     }
+
+    private static readonly Seq<Guid> s_tolerances = [AbsoluteTolerancePin.Id, RelativeTolerancePin.Id, AngularTolerancePin.Id];
+
+    private static readonly HashMap<Type, Inlet> s_contexts = toHashMap(Seq<(Type, Inlet)>(
+        (typeof(Solving), new([], static at => at)),
+        (typeof(Conditions), new([], static at => at.Conditions.Map(static object? (held) => held)) { Pins = s_tolerances }),
+        (typeof(Tolerances), new([], static at => at.Tolerance.Map(static object? (held) => held)) { Pins = s_tolerances }),
+        (typeof(LengthUnit), new([], static at => at.Length.Map(static object? (held) => held)) { Pins = [UnitSystemPin.Id] }),
+        (typeof(Language), new([], static at => at.Language) { Pins = [LinguisticCulturePin.Id] }),
+        (typeof(CultureInfo), new([], static at => at.Language.Info()) { Pins = [LinguisticCulturePin.Id] }),
+        (typeof(CancellationToken), new([], static at => at.Token)),
+        (typeof(AnimationFrame), new([], static at => at.Animation.ToFin(Fault.Of(RhinoReason.Missing, typeof(AnimationFrame)))
+            .Map(static object? (frame) => frame)) { Timed = true }),
+        (typeof(Option<AnimationFrame>), new([], static at => at.Animation) { Timed = true }),
+        (typeof(IProgress<double>), new([], static at => Fin.Succ<object?>(at.Progress))),
+        (typeof(Option<IProgress<double>>), new([], static at => Some(at.Progress)))));
+
+    internal Seq<Guid> Pins { get; init; }
+    internal Option<Type> Iteration { get; private init; }
+    internal Seq<Error> Errors { get; init; }
+    internal bool Timed { get; private init; }
+    internal Func<object?, Fin<object?>>? Project { get; private init; }
+    internal Func<Seq<object?>, object?> Joined { get; private init; } = static values => values[0];
+
+    internal static Inlet Failed(Error error) => new([], _ => error) { Errors = [error] };
+
+    // --- [ARGUMENTS]
+
+    internal static Inlet Of(Type type, Slot slot, bool expand)
+        => expand && StateShape.Of(type) is StateShape.Record record
+            ? record.Read(new Members(slot.Within(type), record.Stored))
+            : s_contexts.Find(type).IfNone(() => type switch {
+                var held when held == typeof(Indexing) => Indexed(slot),
+                var held when held.IsAssignableTo(typeof(IPinned)) => StateShape.Of(held).Read(new Pinning()),
+                _ => Slot.Argument(type, typeof(Seq<>)).Bind(static element => Slot.Argument(element, typeof(Iteration<>)))
+                    .Map(whole => StateShape.Of(whole).Read(new Iterations(slot)))
+                    .IfNone(() => Slot.Argument(type, typeof(Once<>)).Map(once => StateShape.Of(once).Read(new Shared(slot))).IfNone(() => Plain(type, slot))),
+            });
+
+    internal static Inlet Plain(Type type, Slot slot) => StateShape.Of(type).Read(new Input(slot));
+
+    private static Inlet Indexed(Slot slot) {
+        Port<int> port = slot.Leaf<int>(Access.Twig, Requirement.MustExist,
+            new PortCodec<int> { Source = Some<Func<Port, Parameter<int>>>(static held => new IntegerParameter(held.Nomen, held.Access) { IsIndex = true }) });
+        return new([port], at => {
+            Port bound = at.Ports.Bound(Side.Input, port);
+            return from index in at.Layout.Located(bound, Side.Input)
+                   from held in bound.Read(at)
+                   from twig in Conversions.Cast<Twig<int>>(held, bound.Key)
+                   select (object?)new Indexing(toSeq(twig.NonNullItems).Strict(), at.Access.GetIndexing(index));
+        });
+    }
+
+    // --- [ITEMS]
+
+    private static Inlet Item<T>(Slot slot, PortCodec codec) where T : notnull
+        => Single<T>(slot, codec, Access.Item, Requirement.MustExist,
+            static held => Conversions.Cast<Pear<T>>(held, typeof(T)).Map(static object? (pear) => pear.Item));
+
+    private static Inlet Supplied(Slot slot, Inlet inlet, Option<object> absent = default)
+        => slot.Vacant
+            ? inlet with {
+                Read = at => inlet.Ports.Map(port => at.Ports.Bound(Side.Input, port)).Strict() switch {
+                    var ports => (ports.ForAll(static port => port.IsSettled) ? true
+                            : ports.Traverse(port => port.Arrives(at)).As().Map(static held => held.Exists(static arrived => arrived)))
+                        .Bind(supplied => supplied ? inlet.Read(at) : Fin.Succ(absent.ValueUnsafe())),
+                },
+            }
+            : inlet;
+
+    private static Inlet Single<T>(Slot slot, PortCodec codec, Access access, Requirement requirement, Func<object?, Fin<object?>> shape) where T : notnull {
+        Port<T> port = slot.Leaf<T>(access, requirement, codec);
+        return new([port], at => at.Ports.Bound(Side.Input, port).Read(at).Bind(shape)) { Project = shape };
+    }
+
+    // --- [COLLECTIONS]
+
+    private static Inlet Mapped(Slot slot, StateShape.Mapping map)
+        => Zipped(slot,
+            [map.Index.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Key)))),
+             map.Element.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Value))))],
+            cells => (Conversions.Required(cells[0], subject: map.Index.Type), Conversions.Required(cells[1], subject: map.Element.Type))
+                .Apply(static (object Key, object? Value) (key, value) => (key, value)).As(),
+            rows => map.FromEntries(rows).Map(static object? (value) => value));
+
+    private static Inlet Zipped<TRow>(Slot slot, Seq<Inlet> columns, Func<Seq<object?>, Fin<TRow>> row, Func<Seq<TRow>, Fin<object?>> whole)
+        => new(columns.Bind(static column => column.Ports).Strict(), at =>
+            from read in columns.Traverse(column => column.Read(at).Bind(held => Conversions.Cast<Seq<object?>>(held, slot.Named(typeof(TRow))))).As()
+            let counts = read.Map(static cells => cells.Count).Strict()
+            from matched in Fault.Unless(counts.Distinct().Count <= 1, RhinoReason.Mismatched, (slot.Named(typeof(TRow)), counts))
+            from rows in toSeq(read.Map(static IEnumerable<object?> (cells) => cells).Transpose()).Traverse(cells => row(toSeq(cells).Strict())).As()
+            from made in whole(rows)
+            select made) { Errors = columns.Bind(static column => column.Errors).Strict() };
+
+    // --- [RECORDS]
+
+    private static Func<Seq<object?>, Fin<T>> Builder<T>(Seq<StateMember> members) where T : notnull {
+        HashMap<Key, int> indices = toHashMap(members.Map(static (member, index) => (member.Key, index)));
+        StateShape shape = StateShape.Of<T>();
+        return cells => shape.Built<T>(member => indices.Find(member.Key).Bind(index => Optional(cells[index])));
+    }
+
+    private static Inlet Rows<T>(Slot slot, Seq<StateMember> members) where T : notnull
+        => Zipped(slot, members.Map(member => member.Shape.Read(new Column(slot.Under(member)))).Strict(), Builder<T>(members), static rows => rows);
 
     // --- [ALTERNATIVES]
 
@@ -354,12 +355,6 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
 
     private sealed record OptionPort<TBuffer>(Inlet Inlet, Func<object, Fin<Apply<TBuffer>>> Assign);
 
-    public Inlet Read<T>() where T : notnull
-        => !slot.Holds(typeof(T)) && StateShape.Of<T>().Source is IObjectTypeShape<T> { Constructor.IsPublic: true } shape
-            && shape.Constructor.Accept(new OptionsConstructor<T>(slot.Within(typeof(T)), shape)) is Inlet inlet
-            ? inlet
-            : Inlet.Failed(slot.Missing(typeof(T)));
-
     private sealed class OptionsConstructor<T>(Slot slot, IObjectTypeShape<T> shape) : TypeShapeVisitor where T : notnull {
         public override object? VisitConstructor<TDeclaringType, TArgumentState>(IConstructorShape<TDeclaringType, TArgumentState> constructorShape, object? state = null)
             => constructorShape switch {
@@ -419,4 +414,10 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
                     .ValueUnsafe()
                 : null;
     }
+
+    public Inlet Read<T>() where T : notnull
+        => !slot.Holds(typeof(T)) && StateShape.Of<T>().Source is IObjectTypeShape<T> { Constructor.IsPublic: true } shape
+            && shape.Constructor.Accept(new OptionsConstructor<T>(slot.Within(typeof(T)), shape)) is Inlet inlet
+            ? inlet
+            : Inlet.Failed(slot.Missing(typeof(T)));
 }

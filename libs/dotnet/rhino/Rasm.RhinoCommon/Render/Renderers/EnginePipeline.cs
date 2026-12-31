@@ -67,6 +67,13 @@ internal sealed class EnginePipeline : RenderPipeline {
             reuseRenderWindow: false, clearLastRendering: false, ref handed)
         => (_source, _engine, _preview, _context) = (source, engine, preview, context);
 
+    private IO<Guid> Viewport
+        => _source.Crop.Match(
+            Some: static crop => IO.lift(() => crop.View.ActiveViewportID),
+            None: () => (from source in use(() => new RenderSourceView(_source.Document))
+                         from view in use(Calls.Of(source.GetViewInfo))
+                         select view.Viewport.Id).Bracket());
+
     internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, Option<RenderCrop> crop, RunMode mode, bool preview)
         => crop.Traverse(held => CameraView.Read(doc, ViewportTarget.Of(held.View)).Bind(view => IO.lift(held.Placed(view)))).As()
         .Bind(camera => Run(new RenderSource(doc, camera, crop), engine, mode, preview, IO.pure));
@@ -86,19 +93,13 @@ internal sealed class EnginePipeline : RenderPipeline {
             select value).Bracket();
 
     protected override bool OnRenderBegin() => Begin(None);
-
     protected override bool OnRenderBeginQuiet(Size imageSize) => Begin(imageSize);
-
     protected override bool OnRenderWindowBegin(RhinoView view, Rectangle rectangle) => Begin(None);
-
     protected override void OnRenderEnd(RenderEndEventArgs e) => _context.StopRendering();
-
     protected override bool ContinueModal() => _context.Running;
 
     public override bool SupportsPause() => true;
-
     public override void PauseRendering() => _context.Pause(paused: true);
-
     public override void ResumeRendering() => _context.Pause(paused: false);
 
     private bool Begin(Option<Size> quiet, [CallerMemberName] string member = "")
@@ -121,11 +122,4 @@ internal sealed class EnginePipeline : RenderPipeline {
            }, window, view, sized) {
                Shown = progress => frame.Progress(progress.Status.IfNone(_engine.Caption.Local), (float)progress.Share.IfNone(0d)),
            };
-
-    private IO<Guid> Viewport
-        => _source.Crop.Match(
-            Some: static crop => IO.lift(() => crop.View.ActiveViewportID),
-            None: () => (from source in use(() => new RenderSourceView(_source.Document))
-                         from view in use(Calls.Of(source.GetViewInfo))
-                         select view.Viewport.Id).Bracket());
 }

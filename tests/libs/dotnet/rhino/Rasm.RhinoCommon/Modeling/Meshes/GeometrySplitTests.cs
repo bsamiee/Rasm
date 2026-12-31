@@ -7,6 +7,7 @@ namespace Rasm.RhinoCommon.Tests.Modeling.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GeometrySplitTests {
+
     // --- [EXTRACTION]
 
     [Fact]

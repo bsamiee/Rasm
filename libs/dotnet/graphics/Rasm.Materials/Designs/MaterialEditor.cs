@@ -20,7 +20,6 @@ namespace Rasm.Materials.Designs;
 [SmartEnum]
 public sealed partial class MaterialGrouping {
     public static readonly MaterialGrouping Stage = new();
-
     public static readonly MaterialGrouping Subject = new();
 }
 
@@ -36,79 +35,6 @@ internal sealed record MaterialRow(Key Id, MaterialDesign Design, int Number);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MaterialEditor {
-    public static Group<MaterialDesign> Of(MaterialGrouping grouping, params Seq<MeasuredProperty> measures)
-        => new() {
-            Content = (snapshot, _) => snapshot.Targets.Head.Filter(static design => design.Library.IsSucc).ToSeq().Bind(design =>
-                grouping.Switch(new Rows(design, measures), stage: static rows => rows.Staged, subject: static rows => rows.Grouped)),
-        };
-
-    public static Group<MaterialDesign> States(
-        string made, TimeProvider clock, Func<DateTimeOffset, string> approvedOn) => new(
-        Row.Of<MaterialDesign, Option<string>>("State", static held => Some(held.State), static (held, state) => state.Match(Some: held.In, None: () => held.Whole()),
-            static held => new Domain<Option<string>>.Offered([None, .. held.States.Map(static state => Some(state.Name))])) with {
-            Shown = static held => !held.States.IsEmpty,
-            Face = (held, state) => new Item<Option<string>>(state.IfNone(made)) { Note = Approved(held, state).Map(approvedOn) },
-            Help = "Edits go to the state shown here. A change to the design itself reaches every state that did not set that value.",
-        },
-        Row.Of<MaterialDesign, string>("New state from this", static _ => Some(""), static (held, name) => name.Trim() switch {
-            "" => held,
-            var known when held.States.Exists(state => string.Equals(state.Name, known, StringComparison.Ordinal)) => held.In(known),
-            var wanted => from shown in Stated(held, wanted, MaterialEdit.Approve(wanted, None))
-                          from own in held.Whole().Differences(held)
-                          from copied in own.Over(shown)
-                          select copied,
-        }, static _ => new Domain<string>.Text(new TextRules { Placeholder = "After 30 years" })) with {
-            Help = "Type a name to keep the design as it is now beside the others. Naming one that exists shows it.",
-        },
-        Row.Of<MaterialDesign, string>("Name of this state", static held => held.State, static (held, name) => held.State.Filter(state => name.Trim() is { Length: > 0 } wanted && !string.Equals(wanted, state, StringComparison.Ordinal))
-            .Match(Some: state => Stated(held, name.Trim(), MaterialEdit.Rename(Variant(state), name.Trim())), None: () => held)) with { Shown = static held => held.State.IsSome },
-        Row.Of<MaterialDesign, bool>(nameof(Approved), static held => held.State.Map(state => Approved(held, state).IsSome),
-            (held, approved) => held.State.Match(Some: state => Stated(held, state, MaterialEdit.Approve(state, approved ? Some(clock.GetUtcNow()) : None)), None: () => held)) with {
-            Shown = static held => held.State.IsSome,
-            Help = "Protects this state. An edit to it is refused until you turn this off.",
-        },
-        Row.Each<MaterialDesign, Difference<MaterialDesign>>("Only in this state", static held => held.State.Map(_ => Own(held)),
-            static (held, kept) => held.Edit([.. Own(held).Filter(row => !kept.Exists(other => other.Key == row.Key)).Choose(static row => Optional(row as MaterialDifference))
-                .Map(static row => MaterialEdit.Remove(row.There.Length > 0 ? row.There : row.Here))])) with {
-            Ordered = false,
-            Identity = Some<Func<Difference<MaterialDesign>, Key>>(static row => row.Key),
-            Face = static (_, row) => new Item<Difference<MaterialDesign>>(MaterialLibrary.Text(row.Place.Last)) { Section = string.Join(" · ", row.Place.Init) },
-            Shown = static held => !Own(held).IsEmpty,
-            Help = "Values this state sets for itself. Remove one, and it follows the design again.",
-        },
-        Row.Change<MaterialDesign>("Remove This State", static held => held.State.Match(Some: state => held.Whole().Edit(MaterialEdit.Remove(Variant(state))), None: () => held)) with {
-            Shown = static held => held.State.IsSome && Approved(held, held.State).IsNone,
-        });
-
-    private static string Variant(string state) => $"variants.{state}";
-
-    private static Option<DateTimeOffset> Approved(MaterialDesign design, Option<string> state)
-        => design.States.Find(held => Some(held.Name) == state).Bind(static held => held.Approved);
-
-    private static Fin<MaterialDesign> Stated(MaterialDesign design, string state, MaterialEdit edit) => design.Whole().Edit(edit).Bind(whole => whole.In(state));
-
-    private static Seq<Difference<MaterialDesign>> Own(MaterialDesign design)
-        => design.State.IsNone ? [] : design.Whole().Differences(design).Map(static all => all.Rows).IfFail([]);
-
-    internal static Seq<Row<MaterialDesign>> Fields<T>(MaterialDesign design, MaterialStep step, string path, Seq<MeasuredProperty> measures) where T : unmanaged {
-        Option<MaterialPlace> within = step.Placed(path);
-        return (path.Length is 0 ? Some(step.Stage) : within.Bind(place => step.Listing.Inside(place.Parameter))).Filter(MaterialPath.Names<T>).ToSeq()
-            .Bind(record => new Rows(design, measures).Record(step, record, within, flat: false)).Map(static held => held.Row).Strict();
-    }
-
-    internal static Option<Field<MaterialDesign>> Field(MaterialStep step, string path)
-        => step.Placed(path).Bind(place => MaterialRows.Drawn(step, place).Map<Field<MaterialDesign>>(static drawn => drawn) || Controls(step, place, place.Title, []).Head);
-
-    internal static Seq<(string Path, Field<MaterialDesign> Field)> Leaves(MaterialStep step, MaterialRecord record, string within) {
-        string outer = step.Called(within);
-        return step.Places(record, step.Placed(within)).Bind(place => MaterialRows.Drawn(step, place).Map(static drawn => Seq<Field<MaterialDesign>>(drawn))
-            .IfNone(() => place.IsList ? [] : Controls(step, place, place.Label, [])))
-            .Bind(static field => field.Cons(field.Folded.ToSeq().Bind(static group => group.Rows).Choose(static row => Optional(row as Field<MaterialDesign>))))
-            .Map(field => (MaterialPath.Inside(step.Called(MaterialPath.PathOf(field.Property.Key)), outer), field));
-    }
-
-    // --- [GROUPS]
-
     private sealed record Rows(MaterialDesign Design, Seq<MeasuredProperty> Measures) {
         internal Seq<Row<MaterialDesign>> Staged
             => Shared.Cons(Seq((StageList.Formed, "Formed"), (StageList.Weathered, "Weathered")).Map<Row<MaterialDesign>>(list => Listed(list.Item1, list.Item2))
@@ -239,8 +165,6 @@ public static class MaterialEditor {
                     .Filter(name => Names(design).Exists(candidate => string.Equals(candidate, name, StringComparison.Ordinal)) && design.Stated($"{now.Place}.{path}.follows").ForAll(static state => state.GetValue<bool>())));
         }
 
-        // --- [LISTS]
-
         private Items<MaterialDesign, MaterialRow> List(MaterialStep step, MaterialPlace place, MaterialRecord record, string title) {
             (string key, string path) = (step.Key, place.Path);
             string list = $"{key}.{path}";
@@ -286,6 +210,81 @@ public static class MaterialEditor {
                 return wanted.Find(row => row.Design != held).Map(static row => row.Design).IfNone(held).Edit(edits);
             }
         }
+    }
+
+    private static string Titled(string name) => $"{char.ToUpperInvariant(name[0])}{name[1..]}";
+
+    // --- [GROUPS]
+
+    public static Group<MaterialDesign> Of(MaterialGrouping grouping, params Seq<MeasuredProperty> measures)
+        => new() {
+            Content = (snapshot, _) => snapshot.Targets.Head.Filter(static design => design.Library.IsSucc).ToSeq().Bind(design =>
+                grouping.Switch(new Rows(design, measures), stage: static rows => rows.Staged, subject: static rows => rows.Grouped)),
+        };
+
+    public static Group<MaterialDesign> States(
+        string made, TimeProvider clock, Func<DateTimeOffset, string> approvedOn) => new(
+        Row.Of<MaterialDesign, Option<string>>("State", static held => Some(held.State), static (held, state) => state.Match(Some: held.In, None: () => held.Whole()),
+            static held => new Domain<Option<string>>.Offered([None, .. held.States.Map(static state => Some(state.Name))])) with {
+            Shown = static held => !held.States.IsEmpty,
+            Face = (held, state) => new Item<Option<string>>(state.IfNone(made)) { Note = Approved(held, state).Map(approvedOn) },
+            Help = "Edits go to the state shown here. A change to the design itself reaches every state that did not set that value.",
+        },
+        Row.Of<MaterialDesign, string>("New state from this", static _ => Some(""), static (held, name) => name.Trim() switch {
+            "" => held,
+            var known when held.States.Exists(state => string.Equals(state.Name, known, StringComparison.Ordinal)) => held.In(known),
+            var wanted => from shown in Stated(held, wanted, MaterialEdit.Approve(wanted, None))
+                          from own in held.Whole().Differences(held)
+                          from copied in own.Over(shown)
+                          select copied,
+        }, static _ => new Domain<string>.Text(new TextRules { Placeholder = "After 30 years" })) with {
+            Help = "Type a name to keep the design as it is now beside the others. Naming one that exists shows it.",
+        },
+        Row.Of<MaterialDesign, string>("Name of this state", static held => held.State, static (held, name) => held.State.Filter(state => name.Trim() is { Length: > 0 } wanted && !string.Equals(wanted, state, StringComparison.Ordinal))
+            .Match(Some: state => Stated(held, name.Trim(), MaterialEdit.Rename(Variant(state), name.Trim())), None: () => held)) with { Shown = static held => held.State.IsSome },
+        Row.Of<MaterialDesign, bool>(nameof(Approved), static held => held.State.Map(state => Approved(held, state).IsSome),
+            (held, approved) => held.State.Match(Some: state => Stated(held, state, MaterialEdit.Approve(state, approved ? Some(clock.GetUtcNow()) : None)), None: () => held)) with {
+            Shown = static held => held.State.IsSome,
+            Help = "Protects this state. An edit to it is refused until you turn this off.",
+        },
+        Row.Each<MaterialDesign, Difference<MaterialDesign>>("Only in this state", static held => held.State.Map(_ => Own(held)),
+            static (held, kept) => held.Edit([.. Own(held).Filter(row => !kept.Exists(other => other.Key == row.Key)).Choose(static row => Optional(row as MaterialDifference))
+                .Map(static row => MaterialEdit.Remove(row.There.Length > 0 ? row.There : row.Here))])) with {
+            Ordered = false,
+            Identity = Some<Func<Difference<MaterialDesign>, Key>>(static row => row.Key),
+            Face = static (_, row) => new Item<Difference<MaterialDesign>>(MaterialLibrary.Text(row.Place.Last)) { Section = string.Join(" · ", row.Place.Init) },
+            Shown = static held => !Own(held).IsEmpty,
+            Help = "Values this state sets for itself. Remove one, and it follows the design again.",
+        },
+        Row.Change<MaterialDesign>("Remove This State", static held => held.State.Match(Some: state => held.Whole().Edit(MaterialEdit.Remove(Variant(state))), None: () => held)) with {
+            Shown = static held => held.State.IsSome && Approved(held, held.State).IsNone,
+        });
+
+    private static string Variant(string state) => $"variants.{state}";
+
+    private static Option<DateTimeOffset> Approved(MaterialDesign design, Option<string> state)
+        => design.States.Find(held => Some(held.Name) == state).Bind(static held => held.Approved);
+
+    private static Fin<MaterialDesign> Stated(MaterialDesign design, string state, MaterialEdit edit) => design.Whole().Edit(edit).Bind(whole => whole.In(state));
+
+    private static Seq<Difference<MaterialDesign>> Own(MaterialDesign design)
+        => design.State.IsNone ? [] : design.Whole().Differences(design).Map(static all => all.Rows).IfFail([]);
+
+    internal static Seq<Row<MaterialDesign>> Fields<T>(MaterialDesign design, MaterialStep step, string path, Seq<MeasuredProperty> measures) where T : unmanaged {
+        Option<MaterialPlace> within = step.Placed(path);
+        return (path.Length is 0 ? Some(step.Stage) : within.Bind(place => step.Listing.Inside(place.Parameter))).Filter(MaterialPath.Names<T>).ToSeq()
+            .Bind(record => new Rows(design, measures).Record(step, record, within, flat: false)).Map(static held => held.Row).Strict();
+    }
+
+    internal static Option<Field<MaterialDesign>> Field(MaterialStep step, string path)
+        => step.Placed(path).Bind(place => MaterialRows.Drawn(step, place).Map<Field<MaterialDesign>>(static drawn => drawn) || Controls(step, place, place.Title, []).Head);
+
+    internal static Seq<(string Path, Field<MaterialDesign> Field)> Leaves(MaterialStep step, MaterialRecord record, string within) {
+        string outer = step.Called(within);
+        return step.Places(record, step.Placed(within)).Bind(place => MaterialRows.Drawn(step, place).Map(static drawn => Seq<Field<MaterialDesign>>(drawn))
+            .IfNone(() => place.IsList ? [] : Controls(step, place, place.Label, [])))
+            .Bind(static field => field.Cons(field.Folded.ToSeq().Bind(static group => group.Rows).Choose(static row => Optional(row as Field<MaterialDesign>))))
+            .Map(field => (MaterialPath.Inside(step.Called(MaterialPath.PathOf(field.Property.Key)), outer), field));
     }
 
     // --- [CONTROLS]
@@ -475,6 +474,4 @@ public static class MaterialEditor {
             parameter_unit.candela_per_square_meter => UnitKey.ForUnit(LuminanceUnit.CandelaPerSquareMeter),
             _ => None,
         };
-
-    private static string Titled(string name) => $"{char.ToUpperInvariant(name[0])}{name[1..]}";
 }

@@ -1,6 +1,6 @@
-using Rhino.DocObjects;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Documents.Objects;

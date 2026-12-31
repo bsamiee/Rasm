@@ -102,9 +102,7 @@ internal sealed record SqliteIndex(string Name, bool Unique, Seq<(string Column,
 internal sealed record SqliteColumn(SqliteObjectKind Kind, string Owner, string Name, string Clauses, Option<string> Source, Option<string> Former,
     SqliteChange Arrival, SqliteChange Modification, bool Required = false) {
     internal SqliteObject Declaration => new(Kind, Owner, Name, DeclarationFor(Name));
-
     internal Option<SqliteObject> Constraint => Required ? Some(new SqliteObject(SqliteObjectKind.NotNull, Owner, Name, "NOT NULL")) : None;
-
     internal string Definition => Required ? $"{DeclarationFor(Name)} NOT NULL" : DeclarationFor(Name);
 
     internal string DeclarationFor(string columnName) => $"{columnName.Quoted()} {Clauses}";
@@ -175,11 +173,6 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Se
             + Parts.Filter(static part => part.Kind is SqliteObjectKind.Check).Map(static part => part.Sql)
             + Constraints)}) STRICT";
 
-    private static Seq<string> FormatConstraints(string ownerTable, Option<(bool Unique, Seq<string> Columns)> keyConstraint, Seq<SqliteForeignKey> foreignKeys,
-        Func<string, string> tableName, Func<string, string, string> columnName)
-        => keyConstraint.Map(key => $"{(key.Unique ? "UNIQUE" : "PRIMARY KEY")} ({string.Join(", ", key.Columns.Map(col => columnName(ownerTable, col).Quoted()))})").ToSeq()
-            + foreignKeys.Map(fk => fk.Format(tableName, columnName, ownerTable));
-
     internal Seq<string> Rebuilt(HashSet<string> held) {
         string table = Descriptor.Name.Name;
         string staged = $"{table}__new";
@@ -201,4 +194,9 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Se
             $"ALTER TABLE {staged.Quoted()} RENAME TO {table.Quoted()}",
         ];
     }
+
+    private static Seq<string> FormatConstraints(string ownerTable, Option<(bool Unique, Seq<string> Columns)> keyConstraint, Seq<SqliteForeignKey> foreignKeys,
+        Func<string, string> tableName, Func<string, string, string> columnName)
+        => keyConstraint.Map(key => $"{(key.Unique ? "UNIQUE" : "PRIMARY KEY")} ({string.Join(", ", key.Columns.Map(col => columnName(ownerTable, col).Quoted()))})").ToSeq()
+            + foreignKeys.Map(fk => fk.Format(tableName, columnName, ownerTable));
 }

@@ -22,9 +22,6 @@ namespace Rasm.Metal.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LightTests {
-
-    // --- [SKIES]
-
     private static readonly Scatter s_scattered = new(ShortSideLength.Create(1f / 16f), ShortSideLength.Create(1f / 128f));
 
     private static PixelFrame Starred(Starfield field, PixelExtent extent, float alpha = 1f, int seconds = 0) {
@@ -33,6 +30,8 @@ public sealed class LightTests {
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry(field with { SkyExposure = 0f }) with { Where = Coverage.Whole }]).ThrowIfFail();
         return TestHost.Rendered(dark, context, chain).Run();
     }
+
+    // --- [SKIES]
 
     [Fact]
     public void AStillSkyKeepsTheSameSparseStarsWhenSceneTimeAdvances() {

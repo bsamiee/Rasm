@@ -106,7 +106,6 @@ public closed record SurfaceCombination : IOperation<(Surface First, Surface Sec
 
     public sealed record RollingBall([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceCombination {
         public (bool First, bool Second) Flips { get; init; }
-
         public Option<(GeometryAddress First, GeometryAddress Second)> Near { get; init; }
     }
 

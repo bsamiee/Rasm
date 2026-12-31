@@ -19,6 +19,7 @@ public sealed record Item<T>(string Name) where T : notnull {
     public Option<string> Note { get; init; }
     public Option<string> Reading { get; init; }
     public Option<Progress> Progress { get; init; }
+
     public Option<Field<T, bool>> On { get; init; }
     public Option<Field<T>> Value { get; init; }
     public Seq<Group<T>> Body { get; init; }
@@ -67,8 +68,6 @@ public static class Item {
             new Item<T>(string.Create(CultureInfo.InvariantCulture, $"{value}")) { Format = Some<Func<CultureInfo, string>>(culture => string.Create(culture, $"{value}")) });
 
     public static Option<Func<T, Key>> Identifier<T>() where T : notnull => Item<T>.Identifier;
-
     public static Key KeyOf(object value) => value is Key key ? key : new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{value}"));
-
     public static Item<T> Named<TState, T>(TState _, T value) where T : notnull => Of(value);
 }

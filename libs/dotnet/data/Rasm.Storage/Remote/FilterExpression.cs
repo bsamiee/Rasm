@@ -8,16 +8,19 @@ namespace Rasm.Storage.Remote;
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record FilterExpression {
     internal sealed record All(Seq<FilterExpression> Terms) : FilterExpression;
-
     internal sealed record Any(Seq<FilterExpression> Terms) : FilterExpression;
-
     internal sealed record Not(FilterExpression Term) : FilterExpression;
-
     internal sealed record Compare(string Column, CompareOp Op, FilterValue Value) : FilterExpression;
-
     internal sealed record In(string Column, Seq<FilterValue> Values) : FilterExpression;
-
     internal sealed record IsNull(string Column) : FilterExpression;
+
+    private Seq<FilterExpression> Children
+        => this switch {
+            All { Terms: var terms } => terms,
+            Any { Terms: var terms } => terms,
+            Not { Term: var term } => [term],
+            Compare or In or IsNull => [],
+        };
 
     internal static FilterExpression From<T>(Filter<T> filter) where T : class
         => filter.Fold<FilterExpression>(
@@ -39,14 +42,6 @@ internal closed record FilterExpression {
             })
             .FirstOrDefault(static fault => fault.IsSome)
             .Match<Fin<Unit>>(Some: static fault => fault, None: static () => unit);
-
-    private Seq<FilterExpression> Children
-        => this switch {
-            All { Terms: var terms } => terms,
-            Any { Terms: var terms } => terms,
-            Not { Term: var term } => [term],
-            Compare or In or IsNull => [],
-        };
 
     internal static Fin<Option<Filter<T>>> Bind<T>(Option<FilterExpression> where) where T : class => where.Traverse(static filter => filter.Bind<T>()).As();
 

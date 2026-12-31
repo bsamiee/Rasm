@@ -53,7 +53,16 @@ public static class MetalImages {
     public static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable owner, GraphiteDevice device, SKColorSpace? colorSpace = null)
         => Described(texture, colorSpace).Bind(info => Sampled(texture, owner, info, device)).MapFail(error => fun(owner.Dispose)().Return(error));
 
-    // --- [DESCRIPTION]
+    private static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable held, SKImageInfo info, GraphiteDevice device)
+        => Fault.Unless(texture.Device.Handle == device.Device.Handle && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(MTLTextureUsage.ShaderRead)),
+            SkiaReason.Unfit, (texture.Device.Name, texture.Usage)).Bind(_ => {
+                using SKGraphiteBackendTexture? backend = SKGraphiteBackendTexture.CreateMetal(info.Width, info.Height, texture.Handle);
+                return Optional(backend)
+                    .Bind(target => Optional(SKImage.FromTexture(device.Recorder, target, info.ColorType, info.AlphaType, info.ColorSpace, held.Dispose)))
+                    .ToFin(Fault.Of(SkiaReason.Refused, info));
+            });
+
+    // --- [DESCRIBING]
 
     private static Fin<SKImageInfo> Described(IMTLTexture texture, SKColorSpace? space)
         => from color in Encoded(texture.PixelFormat).ToFin(Fault.Of(SkiaReason.Unfit, texture.PixelFormat))
@@ -105,15 +114,6 @@ public static class MetalImages {
             => Optional(source).Bind(static held => held.Retain()).ToFin(Fault.Of(SkiaReason.Missing, info))
                 .Bind(held => Try.lift(Fin<SKImage> () => open(held)).Run().MapFail(error => fun(held.Dispose)().Return(error)));
     }
-
-    private static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable held, SKImageInfo info, GraphiteDevice device)
-        => Fault.Unless(texture.Device.Handle == device.Device.Handle && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(MTLTextureUsage.ShaderRead)),
-            SkiaReason.Unfit, (texture.Device.Name, texture.Usage)).Bind(_ => {
-                using SKGraphiteBackendTexture? backend = SKGraphiteBackendTexture.CreateMetal(info.Width, info.Height, texture.Handle);
-                return Optional(backend)
-                    .Bind(target => Optional(SKImage.FromTexture(device.Recorder, target, info.ColorType, info.AlphaType, info.ColorSpace, held.Dispose)))
-                    .ToFin(Fault.Of(SkiaReason.Refused, info));
-            });
 
     private static Fin<MappedPixels> Mapped(IMTLTexture texture, SKImageInfo info)
         => texture is { Buffer.Contents: not 0 and var address, BufferOffset: var offset, BufferBytesPerRow: var stride }

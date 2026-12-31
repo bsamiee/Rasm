@@ -13,11 +13,12 @@ internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Opt
         Seq<SqliteForeignKey> ForeignKeys = default, Seq<SqliteIndex> Indexes = default, Option<SqliteLexical> Lexical = default, Option<SqliteVector> Vector = default)
         where T : class;
 
-    private readonly DataOptions _options = new DataOptions().UseMappingSchema(mapping);
     private static readonly HashSet<string> s_reserved = ["rowid", "_rowid_", "oid"];
     private static readonly HashMap<string, string> s_configs = HashMap(("simple", "unicode61 remove_diacritics 2"), ("english", "porter unicode61 remove_diacritics 2"));
     private static readonly Seq<string> s_tokenizers = ["unicode61", "ascii", "porter", "trigram"];
     private static readonly HashMap<VectorMetric, string> s_distances = HashMap((VectorMetric.Cosine, "cosine"), (VectorMetric.L2, "l2"));
+
+    private readonly DataOptions _options = new DataOptions().UseMappingSchema(mapping);
 
     // --- [TABLES]
 

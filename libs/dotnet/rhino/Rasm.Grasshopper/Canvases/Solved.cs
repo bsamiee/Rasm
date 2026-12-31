@@ -35,6 +35,7 @@ internal static class ObjectState {
         internal bool Compact { get; } = Shape is StateShape.Sequence { Element: not StateShape.Maybe } && Slot.Element(Shape.Type).IsNone;
         internal Func<object?, Fin<object?>>? Read { get; } = Port.IsSome ? Inlet.Plain(Shape.Type, new Slot()).Project : null;
         internal Func<object?, Fin<object?>>? Write { get; } = Port.IsSome && Side is Side.Input ? Outlet.Projection(Shape) : null;
+
         internal Seq<Field> Leaves => Children.IsEmpty ? [this] : Children.Bind(static child => child.Leaves).Strict();
 
         internal static Field Of(StateShape shape, Seq<Port> ports, Side side, Seq<StateMember> members = default) {
@@ -103,12 +104,18 @@ internal static class ObjectState {
                select edits;
     }
 
+    private sealed record Inputs(ComponentHost Host, Type Output, Func<Port, Option<Site>>? Focus) : IShapeReader<object> {
+        public object Read<TInput>() where TInput : notnull => StateShape.Of(Output).Read(new Outputs<TInput>(Host, Focus));
+    }
+
+    private sealed record Outputs<TInput>(ComponentHost Host, Func<Port, Option<Site>>? Focus) : IShapeReader<object> where TInput : notnull {
+        public object Read<TOutput>() where TOutput : notnull => Solving<TInput, TOutput>(Host, Focus);
+    }
+
     private static readonly Key s_input = new Key.Named(nameof(Solved<,>.Input));
     private static readonly Seq<Key> s_results = [
         new Key.Named(nameof(Solved<,>.Output)), new Key.Named(nameof(Solved<,>.Progress)), new Key.Named(nameof(Solved<,>.Notices)),
     ];
-
-    // --- [SOURCES]
 
     internal static Fin<StateSource<TState>> Of<TState>(IDocumentObject owner, Func<Port, Option<Site>>? focus = null) where TState : notnull
         => (owner, typeof(TState)) switch {
@@ -118,14 +125,6 @@ internal static class ObjectState {
             (IParameter<TState> parameter, _) => Persisted(parameter),
             _ => Fault.Of(RhinoReason.Mismatched, (owner.Nomen.Name, typeof(TState))),
         };
-
-    private sealed record Inputs(ComponentHost Host, Type Output, Func<Port, Option<Site>>? Focus) : IShapeReader<object> {
-        public object Read<TInput>() where TInput : notnull => StateShape.Of(Output).Read(new Outputs<TInput>(Host, Focus));
-    }
-
-    private sealed record Outputs<TInput>(ComponentHost Host, Func<Port, Option<Site>>? Focus) : IShapeReader<object> where TInput : notnull {
-        public object Read<TOutput>() where TOutput : notnull => Solving<TInput, TOutput>(Host, Focus);
-    }
 
     private static StateSource<T> Persisted<T>(IParameter<T> parameter) where T : notnull
         => StateSource.Of(

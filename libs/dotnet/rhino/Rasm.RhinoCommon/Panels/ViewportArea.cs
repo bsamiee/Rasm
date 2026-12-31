@@ -57,19 +57,22 @@ internal sealed class ViewportArea : IDisposable {
     private readonly Ref<HashMap<uint, CameraSample>> _pictures;
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Held> _held = Atom(new Held());
+
     private readonly Ref<HashMap<Key, (LuminanceRange Shades, Option<CameraSample> Camera)>> _underlays =
         Ref(HashMap<Key, (LuminanceRange, Option<CameraSample>)>());
+
     private readonly Atom<Placement> _placed = Atom(new Placement());
+
     private bool _composing;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
+
+    internal FramedPanes Frames { get; }
 
     private ViewportArea(RhinoDoc doc, OverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, IO<Seq<BoundingBox>> subjects,
         Ref<HashMap<uint, CameraSample>> pictures) {
         (_doc, _host, _viewports, _targets, _subjects, _pictures) = (doc, host, viewports, targets, subjects, pictures);
         Frames = new FramedPanes(doc, viewports, signal => _answer(signal), () => _placed.Value.Targets);
     }
-
-    internal FramedPanes Frames { get; }
 
     internal Option<Key> Active => _placed.Value.Active;
 
@@ -227,9 +230,7 @@ internal sealed class ViewportArea : IDisposable {
     // --- [PLACES]
 
     internal Option<StageRegion> Region(RhinoView view) => _placed.Value.Regions.Find(new Key.Ordinal(view.RuntimeSerialNumber));
-
     internal Option<SKRect> Window(Option<Key> region) => region.Bind(_placed.Value.Regions.Find).Bind(static held => held.Window);
-
     private Option<Key> Of(RhinoView view) => Some<Key>(new Key.Ordinal(view.RuntimeSerialNumber)).Filter(_held.Value.Views.ContainsKey);
 
     private static SKRect At(RhinoView view, StageRegion region, System.Drawing.RectangleF bounds) {

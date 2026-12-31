@@ -28,6 +28,8 @@ public sealed record Stroke(Paint Paint) {
     public SKStrokeJoin Join { get; init; } = SKStrokeJoin.Round;
     public float MiterLimit { get; init => field = value is >= 0f and < float.PositiveInfinity ? value : s_miter; } = s_miter;
 
+    internal PaintInputs Inputs => Paint.Inputs with { Timed = Paint.Inputs.Timed || PathEffect.AnyTimed(Patterns) };
+
     public static Stroke Of(StrokeStyle style, ColorValue ink) {
         Fraction screening = Fraction.Clamped((float)style.Screening.DecimalFractions.ToDouble());
         ColorValue screened = screening == Fraction.MaxValue ? ink : new ColorValue.Mixed(new ColorValue.Ground(), ink, screening);
@@ -39,11 +41,9 @@ public sealed record Stroke(Paint Paint) {
         };
     }
 
-    internal PaintInputs Inputs => Paint.Inputs with { Timed = Paint.Inputs.Timed || PathEffect.AnyTimed(Patterns) };
+    internal float Reach(float width) => Patterns.Add([]).Map(pattern => Line(width, pattern, clock: 0f).Reach).Max(0f);
 
     internal StrokeLine Line(float width, uint ordinal, float clock) => Line(width, Patterns.Count is var count and > 0 ? Patterns[(int)(ordinal % (uint)count)] : [], clock);
-
-    internal float Reach(float width) => Patterns.Add([]).Map(pattern => Line(width, pattern, clock: 0f).Reach).Max(0f);
 
     private StrokeLine Line(float width, Seq<PathEffect> pattern, float clock) => new(width, Cap, Join, MiterLimit, pattern, pattern.Exists(static effect => effect.Timed) ? clock : 0f);
 }
@@ -59,19 +59,6 @@ internal sealed record StrokeLine(float Width, SKStrokeCap Cap, SKStrokeJoin Joi
             return paint.GetFastBounds(SKRect.Empty, out SKRect reach)
                 ? float.Max(float.Max(-reach.Left, reach.Right), float.Max(-reach.Top, reach.Bottom)) : Width / 2f;
         }
-    }
-
-    internal SKPaint Styled(SKPaint paint) => Styled(paint, Fits ? None : PathEffect.Compose(Pattern, Width, Clock));
-
-    private SKPaint Styled(SKPaint paint, Option<SKPathEffect> effect) {
-        paint.Style = Filled ? SKPaintStyle.StrokeAndFill
-            : Fits && Pattern.Exists(static held => held is PathEffect.Stamp) ? SKPaintStyle.Fill : SKPaintStyle.Stroke;
-        (paint.StrokeWidth, paint.StrokeCap, paint.StrokeJoin, paint.StrokeMiter) = (Width, Cap, Join, Miter);
-        effect.Iter(held => {
-            using SKPathEffect owned = held;
-            paint.PathEffect = owned;
-        });
-        return paint;
     }
 
     internal SKPath Fitted(SKPath path) {
@@ -95,6 +82,19 @@ internal sealed record StrokeLine(float Width, SKStrokeCap Cap, SKStrokeJoin Joi
                 using SKPaint line = new() { Style = SKPaintStyle.Stroke, PathEffect = held };
                 _ = line.GetFillPath(source, applied);
             });
+    }
+
+    internal SKPaint Styled(SKPaint paint) => Styled(paint, Fits ? None : PathEffect.Compose(Pattern, Width, Clock));
+
+    private SKPaint Styled(SKPaint paint, Option<SKPathEffect> effect) {
+        paint.Style = Filled ? SKPaintStyle.StrokeAndFill
+            : Fits && Pattern.Exists(static held => held is PathEffect.Stamp) ? SKPaintStyle.Fill : SKPaintStyle.Stroke;
+        (paint.StrokeWidth, paint.StrokeCap, paint.StrokeJoin, paint.StrokeMiter) = (Width, Cap, Join, Miter);
+        effect.Iter(held => {
+            using SKPathEffect owned = held;
+            paint.PathEffect = owned;
+        });
+        return paint;
     }
 }
 
@@ -163,11 +163,7 @@ public closed record PathEffect {
             Trim or Corner or Discrete => false,
         };
 
-    private static bool Moves(float drift) => drift is not 0f && float.IsFinite(drift);
-
     internal static bool AnyTimed(Seq<Seq<PathEffect>> branches) => branches.Exists(static branch => branch.Exists(static effect => effect.Timed));
-
-    private static double PhaseAt(float phase, float drift, float clock, double period) => double.FusedMultiplyAdd(drift, clock, phase) % period;
 
     internal static Option<SKPathEffect> Compose(Seq<PathEffect> pattern, float width, float clock, Option<(float Length, bool Closed)> contour = default) {
         return Optional(Combined(pattern, effect => effect switch {
@@ -190,6 +186,9 @@ public closed record PathEffect {
 
         SKPathEffect? Stamped(Stamp stamp, double advance) => SKPathEffect.Create1DPath(stamp.Mark.Path, (float)advance, (float)PhaseAt(stamp.Phase, stamp.Drift, clock, advance), stamp.Style);
     }
+
+    private static bool Moves(float drift) => drift is not 0f && float.IsFinite(drift);
+    private static double PhaseAt(float phase, float drift, float clock, double period) => double.FusedMultiplyAdd(drift, clock, phase) % period;
 
     private static SKPathEffect? Combined<T>(Seq<T> parts, Func<T, SKPathEffect?> make, Func<SKPathEffect, SKPathEffect, SKPathEffect?> combine)
         => parts.Fold((SKPathEffect?)null, (held, part) => (held, make(part)) switch {

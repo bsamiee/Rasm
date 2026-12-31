@@ -13,8 +13,6 @@ namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [WORLD]
-
 public sealed unsafe class SimulationWorld : IDisposable {
     private delegate scheduling_status CreateCall(simulation_world* world, void* scene, void** made, void** error);
 
@@ -28,6 +26,16 @@ public sealed unsafe class SimulationWorld : IDisposable {
     private SimulationWorld(MetalRenderer renderer, SimulationLibrary library, nint world, NodaTime.Duration interval) {
         (_renderer, Interval, _library) = (renderer, interval, library);
         _world = library.Held(renderer, world, static address => SimulationNative.simulation_world_destroy((simulation_world*)address));
+    }
+
+    public NodaTime.Duration Earliest => _world.Retained(static world => NodaTime.Duration.FromSeconds(SimulationNative.simulation_world_earliest_read((simulation_world*)world)));
+    public Option<SimulationFrame> Latest => _world.Retained(Reached);
+
+    public (NodaTime.Duration Longest, NodaTime.Duration Total, ulong PeakBytes) Usage {
+        get {
+            scheduling_usage usage = _library.Native.Retained(static library => SimulationNative.simulation_library_usage_read((simulation_library*)library));
+            return (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak);
+        }
     }
 
     internal static IO<SimulationWorld> Of(MetalRenderer renderer, NodaTime.Duration interval, ulong history, PipelineFiles pipelines, Seq<string> shaders)
@@ -104,7 +112,6 @@ public sealed unsafe class SimulationWorld : IDisposable {
             static foams => SimulationNative.simulation_foams_destroy((simulation_foams*)foams), capacity: side);
 
     public IO<Solver<ParticleDesign>> Particles(SimulationDomain box, uint capacity, ParticleDesign design) => Particles(box, capacity, design, None);
-
     public IO<Solver<ParticleDesign>> Particles(Solver<FluidScene> air, uint capacity, ParticleDesign design) => Particles(air.Domain, capacity, design, Some(air));
 
     private IO<Solver<ParticleDesign>> Particles(SimulationDomain box, uint capacity, ParticleDesign design, Option<Solver<FluidScene>> air)
@@ -122,10 +129,6 @@ public sealed unsafe class SimulationWorld : IDisposable {
             select new Solver<TScene>(renderer, _library.Held(renderer, made, destroy), bind, edit) { Domain = box ?? new SimulationDomain(default), Capacity = capacity }).BracketFail();
 
     // --- [TIME]
-
-    public NodaTime.Duration Earliest => _world.Retained(static world => NodaTime.Duration.FromSeconds(SimulationNative.simulation_world_earliest_read((simulation_world*)world)));
-
-    public Option<SimulationFrame> Latest => _world.Retained(Reached);
 
     public IO<SimulationFrame> Open(Solver<FluidScene> flow, string path)
         => IO.lift(() => flow.Read(solver => SimulationLibrary.Made((frame, error) => {
@@ -147,19 +150,10 @@ public sealed unsafe class SimulationWorld : IDisposable {
             var frame => new SimulationFrame(_library, frame, Interval),
         };
 
-    // --- [USAGE]
-
-    public (NodaTime.Duration Longest, NodaTime.Duration Total, ulong PeakBytes) Usage {
-        get {
-            scheduling_usage usage = _library.Native.Retained(static library => SimulationNative.simulation_library_usage_read((simulation_library*)library));
-            return (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak);
-        }
-    }
+    // --- [CLEANUP]
 
     public void Dispose() => _world.Dispose();
 }
-
-// --- [SOLVERS]
 
 public sealed unsafe class Solver<TScene> : IDisposable {
     private readonly Lock _gate = new();
@@ -168,9 +162,7 @@ public sealed unsafe class Solver<TScene> : IDisposable {
     private readonly SimulationLibrary.EditCall _edit;
 
     internal MetalRenderer Renderer { get; }
-
     internal SimulationDomain Domain { get; init; } = new(default);
-
     internal uint Capacity { get; init; }
 
     internal Solver(MetalRenderer renderer, NativeResource state, Func<MetalRenderer, TScene, IO<BoundScene>> bind, SimulationLibrary.EditCall edit)
@@ -201,8 +193,6 @@ internal sealed record BoundScene(Func<nint, PinnedMemory, nint> Stated) {
         });
 }
 
-// --- [PLAYBACK]
-
 public sealed record FluidPlayback(Seq<(NodaTime.Duration Shot, NodaTime.Duration Run)> Keys, bool Loop = false) {
     internal unsafe simulation_play Record(PinnedMemory pins)
         => new() {
@@ -220,8 +210,6 @@ public sealed record FluidPlayback(Seq<(NodaTime.Duration Shot, NodaTime.Duratio
         return (NodaTime.Duration.FromSeconds(value.time), value.rate);
     }
 }
-
-// --- [FRAMES]
 
 internal sealed record LivingParticles(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Store, KernelRows Count, double Time);
 
@@ -334,22 +322,19 @@ public sealed unsafe class SimulationFrame : IDisposable {
     private static Fin<T> Held<T>(nint address, object subject) where T : class, INativeObject
         => Optional(Runtime.GetINativeObject<T>(address, owns: false)).ToFin(Fault.Of(MetalReason.Missing, subject));
 
+    // --- [CLEANUP]
+
     public void Dispose() => _frame.Dispose();
 }
 
-// --- [LIBRARY]
-
 internal sealed unsafe class SimulationLibrary : IDisposable {
     internal delegate scheduling_status LibraryCall(void** error);
-
     internal delegate scheduling_status MakeCall(void** made, void** error);
-
     internal delegate scheduling_status EditCall(void* solver, void* scene, void** error);
-
-    internal NativeResource Native { get; }
 
     internal static string ShaderResource { get; } = typeof(SimulationLibrary).Namespace!;
 
+    internal NativeResource Native { get; }
     internal scheduling_pace Pace { get; }
 
     private SimulationLibrary(simulation_library* library, scheduling_pace pace) {
@@ -397,8 +382,9 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
     }
 
     internal static void* Pointer(INativeObject held) => (void*)(nint)held.Handle;
-
     internal static void* Pointer<T>(Option<T> held) where T : INativeObject => (void*)held.Map(static value => (nint)value.Handle).IfNone(0);
+
+    // --- [CLEANUP]
 
     public void Dispose() => Native.Dispose();
 }

@@ -30,7 +30,6 @@ public sealed partial class Metric {
         static mass => (mass.Length, mass.Centroid)));
 
     public static readonly Metric Area = new(static parts => Mass(AreaMassProperties.Compute(parts), static mass => (mass.Area, mass.Centroid)));
-
     public static readonly Metric Volume = new(static parts => Mass(VolumeMassProperties.Compute(parts), static mass => (mass.Volume, mass.Centroid)));
 
     [UseDelegateFromConstructor]
@@ -72,9 +71,7 @@ public abstract record TypeDefinition(Guid Id) {
     private static readonly Lock s_registration = new();
 
     internal abstract Fin<Installation> Prepare<TMarker>() where TMarker : IDefined<TypeDefinition>;
-
     internal static Option<DeclaredAssistant<T>> Assistant<T>() where T : notnull => Optional(TypeAssistantServer.Find<T>() as DeclaredAssistant<T>);
-
     internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull => Assistant<T>().Map(static assistant => assistant.Definition);
 
     internal static string Explained<T>(string? info) where T : notnull
@@ -196,6 +193,17 @@ public static class TextForm {
 }
 
 internal static class DerivedDefaults<T> where T : notnull {
+    private sealed record Duplicating(Property<T> Leaf) : IShapeReader<Option<Func<T, T>>> {
+        public Option<Func<T, T>> Read<TMember>() where TMember : notnull
+            => (Leaf, typeof(TMember).IsAssignableTo(typeof(GeometryBase))) switch {
+                (Property<T, TMember> { Write: { IsSome: true } write } typed, true) => write.Map(set => new Func<T, T>(state => typed.Read(state)
+                    .Bind(static value => value is GeometryBase geometry ? Calls.Copied(geometry).RunSafe().ToOption() : None)
+                    .Bind(copy => copy is TMember member ? set(state, member).ToOption() : None)
+                    .IfNone(state))),
+                _ => None,
+            };
+    }
+
     private static readonly StateShape s_shape = StateShape.Of<T>();
     private static readonly Seq<Func<T, T>> s_copies = typeof(T).IsAssignableTo(typeof(GeometryBase))
         ? []
@@ -222,6 +230,13 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     // --- [TEXT]
 
+    internal static Option<Func<T, T, int>> Sort
+        => typeof(T).IsAssignableTo(typeof(IComparable<T>)) || typeof(T).IsAssignableTo(typeof(IComparable))
+            ? Some(new Func<T, T, int>(System.Collections.Generic.Comparer<T>.Default.Compare))
+            : Keyed.Map(static keyed => new Func<T, T, int>((left, right) => KeyAssistant
+                .Bind(key => (from first in keyed.Key(left) from second in keyed.Key(right) select key.Sort(first, second)).ToOption())
+                .IfNone(0)));
+
     internal static Option<T> Choice(Seq<Preset<T>> presets, string text) {
         string name = text.Trim();
         return (presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal))
@@ -245,13 +260,6 @@ internal static class DerivedDefaults<T> where T : notnull {
             || (s_shape is not StateShape.Choice || presets.IsEmpty ? None : Some(new TextForm<T>(
                 value => presets.Find(preset => Equals(preset.Value, value)).Map(static preset => preset.Name).IfNone(() => Worded(value)),
                 (_, text, _) => Choice(presets, text).ToFin(TextForm.Refused(RhinoReason.Unreadable, text, 0, text.Length)))));
-
-    internal static Option<Func<T, T, int>> Sort
-        => typeof(T).IsAssignableTo(typeof(IComparable<T>)) || typeof(T).IsAssignableTo(typeof(IComparable))
-            ? Some(new Func<T, T, int>(System.Collections.Generic.Comparer<T>.Default.Compare))
-            : Keyed.Map(static keyed => new Func<T, T, int>((left, right) => KeyAssistant
-                .Bind(key => (from first in keyed.Key(left) from second in keyed.Key(right) select key.Sort(first, second)).ToOption())
-                .IfNone(0)));
 
     // --- [VALUES]
 
@@ -332,15 +340,4 @@ internal static class DerivedDefaults<T> where T : notnull {
             StateShape.Record { Members: var members } => string.Join(", ", members.Choose(member => ShapeArchive.Held(member, owner).Map(value => $"{member.Name} {Worded(value)}"))),
             StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Worded(owner),
         };
-
-    private sealed record Duplicating(Property<T> Leaf) : IShapeReader<Option<Func<T, T>>> {
-        public Option<Func<T, T>> Read<TMember>() where TMember : notnull
-            => (Leaf, typeof(TMember).IsAssignableTo(typeof(GeometryBase))) switch {
-                (Property<T, TMember> { Write: { IsSome: true } write } typed, true) => write.Map(set => new Func<T, T>(state => typed.Read(state)
-                    .Bind(static value => value is GeometryBase geometry ? Calls.Copied(geometry).RunSafe().ToOption() : None)
-                    .Bind(copy => copy is TMember member ? set(state, member).ToOption() : None)
-                    .IfNone(state))),
-                _ => None,
-            };
-    }
 }

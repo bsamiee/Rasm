@@ -19,6 +19,9 @@ public readonly record struct NetDegree(int U, int V, int W) {
 public class ControlNetBenchmarks {
     private const int Samples = 1_024;
     private static readonly ParameterSpan s_span = ParameterSpan.Validated(0.1d, 0.9d).ThrowIfFail();
+
+    public static IEnumerable<NetDegree> Degrees => [new(3, 3, 3), new(7, 7, 7), new(11, 3, 3), new(3, 3, 11)];
+
     private ControlNet? _net;
     private Seq<(int Degree, ParameterSpan Span)> _axes = [];
     private Seq<Vector256<double>> _coefficients = [];
@@ -27,8 +30,6 @@ public class ControlNetBenchmarks {
 
     [ParamsSource(nameof(Degrees))]
     public NetDegree Degree { get; init; }
-
-    public static IEnumerable<NetDegree> Degrees => [new(3, 3, 3), new(7, 7, 7), new(11, 3, 3), new(3, 3, 11)];
 
     [GlobalSetup]
     public void Prepare() {
@@ -63,14 +64,14 @@ public class ControlNetBenchmarks {
     [Benchmark]
     public ControlNet Power() => ControlNet.Power(_axes, _coefficients).ThrowIfFail();
 
+    private static Vector3D<double> Displaced(Vector3D<double> at)
+        => new(18d * at.X + at.Y * at.Z, 9d * at.Y + 1.5d * at.X * at.Z, 6d * at.Z - 0.75d * at.X * at.Y);
+
     [GlobalCleanup]
     public void CompareDisplacement() {
         ReadOnlyMemory<Vector3D<double>> points = Sample();
         DigestValidator.Require(nameof(Sample), _parameters.Zip(points.ToArray()).All(static pair => (pair.Second - Displaced(pair.First)).Length() <= 1e-9d));
     }
-
-    private static Vector3D<double> Displaced(Vector3D<double> at)
-        => new(18d * at.X + at.Y * at.Z, 9d * at.Y + 1.5d * at.X * at.Z, 6d * at.Z - 0.75d * at.X * at.Y);
 }
 
 [BenchmarkCategory("Splines")]
@@ -78,6 +79,7 @@ public class SplineBenchmarks {
     private const double Tension = 0.15d;
     private const double Continuity = -0.1d;
     private const double Bias = 0.05d;
+
     private Seq<Vector3D<double>> _stations = [];
     private ParametricCurve? _arcs;
     private Seq<double> _lengths = [];

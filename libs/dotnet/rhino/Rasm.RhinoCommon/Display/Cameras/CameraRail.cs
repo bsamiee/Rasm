@@ -9,14 +9,14 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 public sealed class CameraRail {
     private readonly Func<double, Fin<Point3d>> _at;
 
+    public double Length { get; }
+    public bool IsClosed { get; }
+    public Seq<double> Marks { get; }
+
     private CameraRail(double length, bool closed, Func<double, Fin<Point3d>> at, Seq<double> marks = default)
         => (Length, IsClosed, _at, Marks) = (length, closed, at, marks);
 
-    public double Length { get; }
-
-    public bool IsClosed { get; }
-
-    public Seq<double> Marks { get; }
+    public bool IsCyclic => IsClosed || Length is 0d;
 
     public Fin<Point3d> At(double share) => Fault.Unless(share is >= 0d and <= 1d, RhinoReason.OutOfRange, share).Bind(_ => _at(share));
 
@@ -126,8 +126,6 @@ public sealed class CameraRail {
     }
 
     // --- [CHANGES]
-
-    public bool IsCyclic => IsClosed || Length is 0d;
 
     public CameraRail Reversed() => new(Length, IsClosed, share => _at(1d - share), Marks.Rev().Map(static mark => 1d - mark).Strict());
 

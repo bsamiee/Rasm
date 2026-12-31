@@ -80,8 +80,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         public void Dispose() => Resources.Dispose();
     }
 
-    private static readonly Unicolour s_matte = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private const int RetainedProxySizes = 3;
+
+    private static readonly Unicolour s_matte = new(ColourSpace.Rgb, 1d, 1d, 1d);
 
     public static Seq<RenderChannel> CaptureChannels { get; } = FrameSource.ChannelsFor(toSeq(RenderGuide.Items)).Strict();
     public static int BytesPerPixel { get; } = CaptureChannels.Sum(static channel => channel.PixelBytes);
@@ -94,11 +95,16 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private readonly Lock _gate = new();
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
     private readonly AsyncLazy<Option<PixelFrame>> _clean;
+
     private readonly Lazy<IScopedAsyncCache<(long Generation, PixelExtent Size), GradedFrame>> _proxies = new(static () =>
         new ConcurrentLruBuilder<(long Generation, PixelExtent Size), GradedFrame>().WithCapacity(RetainedProxySizes)
             .AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build());
+
     private Exposure _current;
     private int _disposed;
+
+    public Option<DocumentStamp> Stamp { get; }
+    public CameraView Camera { get; }
 
     private GradedFrame(StackRun run, CameraView camera, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean, EnvIO scope, MetalRenderer renderer, Exposure current) {
         Camera = camera with { Pixels = current.Source.Light.Window.Size };
@@ -112,23 +118,13 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private Exposure Current => Volatile.Read(ref _current);
     public FrameSource Source => Current.Source;
-    public Option<DocumentStamp> Stamp { get; }
-    public CameraView Camera { get; }
     public Option<NodaTime.Duration> Time => _run.Time;
     public PixelExtent Extent => Source.Light.Size;
     public Gamut Working => _run.Working;
     public Option<UnitsNet.Length> PrintWidth => _printWidth.Value;
     private StackRun Grading => _run with { PrintWidth = PrintWidth };
-    private StackRun Shown(EffectChain stack) => Grading with { Stack = stack, Live = true };
     public Source<Unit> Changed => _changes.Source;
     public Seq<RenderChannel> Channels => Source.Channels;
-
-    public bool CanIdentify(PlaneRole role) => RenderGuide.For(role).Exists(guide => Source.Identifiable.Contains(guide.Channel.Channel));
-
-    public Option<TextureLease> GuideTexture(PlaneRole role) {
-        lock (_gate)
-            return Current.Guides.Find(role).Bind(static guide => guide.Texture.Retain());
-    }
 
     public Option<(UnitsNet.Length Near, UnitsNet.Length Far)> DepthRange
         => from guide in Current.Guides.Find(PlaneRole.Depth)
@@ -143,11 +139,21 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     });
 
     IO<Size> IRenderedFrame.Size => IO.pure(Camera.Pixels);
-
     IO<FrameChannels> IRenderedFrame.Channels => IO.lift(() => Source.Available);
-
     IRenderedFrame IRenderedFrame.Source => Source;
     Option<CameraView> IRenderedFrame.View => Some(Camera);
+
+    private StackRun Shown(EffectChain stack) => Grading with { Stack = stack, Live = true };
+
+    public bool CanIdentify(PlaneRole role) => RenderGuide.For(role).Exists(guide => Source.Identifiable.Contains(guide.Channel.Channel));
+
+    public Option<TextureLease> GuideTexture(PlaneRole role) {
+        lock (_gate)
+            return Current.Guides.Find(role).Bind(static guide => guide.Texture.Retain());
+    }
+
+    public IO<Unit> Print(Option<UnitsNet.Length> width)
+        => _printWidth.Exchange(_ => width).Bind(prior => when(prior != width, _changes.Post(unit)).As());
 
     // --- [OPENING]
 
@@ -203,11 +209,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                     return !ReferenceEquals(retired, next);
                 })).Uninterrupted.Bind(published => when(published, _changes.Post(unit)).As())).As()
             select unit);
-
-    // --- [PAPER]
-
-    public IO<Unit> Print(Option<UnitsNet.Length> width)
-        => _printWidth.Exchange(_ => width).Bind(prior => when(prior != width, _changes.Post(unit)).As());
 
     // --- [PICTURES]
 
@@ -339,7 +340,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => IO.lift(() => At(point)).Bind(sample => sample.Traverse(held => held.Resolved(_run.Document, Camera, point)).As());
 
     public Option<UnitsNet.Length> DistanceAt(UnitPoint point) => Readable.Bind(source => source.DistanceAt(point, Camera));
-
     public Option<Point3d> SurfaceAt(UnitPoint point) => Readable.Bind(source => source.SurfaceAt(point, Camera));
 
     // --- [ENCODING]
@@ -410,8 +410,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [CLEANUP]
 
-    public void Dispose() => ignore(Interlocked.Exchange(ref _disposed, 1) is 0 ? Release() : unit);
-
     private Unit Release() {
         _scope.Source.Cancel();
         ignore(_changes.Complete().RunSafe());
@@ -421,4 +419,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             _current.Dispose();
         return unit;
     }
+
+    public void Dispose() => ignore(Interlocked.Exchange(ref _disposed, 1) is 0 ? Release() : unit);
 }

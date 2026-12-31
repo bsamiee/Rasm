@@ -38,35 +38,20 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     internal delegate (scheduling_status Status, T Value) LibraryCall<T>(material_library* library, void** error);
 
     private static readonly Lazy<nint> s_table = new(static () => Matched(NativeMethods.InterfaceDigest, NativeMethods.material_interface_verify, static () => (nint)NativeMethods.material_interface_read()));
-
     private static readonly Lazy<Fin<MaterialLibrary>> s_default = new(static () => Open().RunSafe());
 
     internal material_interface* Table { get; }
-
     internal NativeResource Native { get; }
-
     public MaterialListing Listing { get; }
-
     public Seq<string> ShaderLibraries { get; }
-
     public UInt128 Digest { get; }
-
-    public bool IsClosed => Native.IsClosed;
 
     private protected MaterialLibrary(material_interface* table, NativeResource native, ShaderSources sources) {
         Table = table;
         (Native, Listing, ShaderLibraries, Digest) = (native, sources.Listing, sources.Files, sources.Digest);
     }
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        if (disposing)
-            Native.Dispose();
-    }
+    public bool IsClosed => Native.IsClosed;
 
     // --- [OPENING]
 
@@ -86,16 +71,6 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     internal static nint Matched(ulong expected, Func<ulong, scheduling_status> verify, Func<nint> read)
         => verify(expected) is scheduling_status.done ? read() : throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{expected:X16}");
 
-    internal static Vector3 Daylight(shading_surface_properties surface)
-        => surface.fluorescence[3] > 0f ? ((material_interface*)s_table.Value)->daylight_read(&surface) : default;
-
-    internal static Vector4 Derived(ref material_texel texel, MaterialProperty property) {
-        Vector4 value;
-        fixed (material_texel* source = &texel)
-            ((material_interface*)s_table.Value)->texel_value(source, property, &value);
-        return value;
-    }
-
     internal static Fin<NativeResource> Opened(material_interface* table, void* queue, PinnedMemory pins, ShaderSources sources, scheduling_opening* opening)
         => Answered(table, library: null, (_, error) => {
             material_library* made = null;
@@ -110,9 +85,24 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     // --- [CALLS]
 
-    internal Fin<T> Called<T>(LibraryCall<T> call, object subject) => Native.Retained(address => Answered(Table, (material_library*)address, call, subject));
+    public IO<(NodaTime.Duration Longest, NodaTime.Duration Total, ulong PeakBytes)> Usage
+        => IO.lift(() => Called((library, _) => {
+            scheduling_usage usage = Table->library_usage_read(library);
+            return (scheduling_status.done, (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak));
+        }, nameof(Usage)));
 
+    internal Fin<T> Called<T>(LibraryCall<T> call, object subject) => Native.Retained(address => Answered(Table, (material_library*)address, call, subject));
     internal Fin<T> Created<T>(LibraryCall<nint> call, object subject, Func<nint, T> create) => Native.Retained(address => Answered(Table, (material_library*)address, call, subject).Map(create));
+
+    internal static Vector3 Daylight(shading_surface_properties surface)
+        => surface.fluorescence[3] > 0f ? ((material_interface*)s_table.Value)->daylight_read(&surface) : default;
+
+    internal static Vector4 Derived(ref material_texel texel, MaterialProperty property) {
+        Vector4 value;
+        fixed (material_texel* source = &texel)
+            ((material_interface*)s_table.Value)->texel_value(source, property, &value);
+        return value;
+    }
 
     private static Fin<T> Answered<T>(material_interface* table, material_library* library, LibraryCall<T> call, object subject) {
         void* error = null;
@@ -141,13 +131,11 @@ public abstract unsafe class MaterialLibrary : IDisposable {
         => IO.liftAsync(env => Task.Factory.StartNew(() => call(env), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).Bind(static outcome => IO.lift(outcome));
 
     internal static string Text(Option<string> text) => text.IfNone("");
-
     internal static string Text(sbyte* text) => Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)text));
 
     // --- [MATERIALS]
 
     public Fin<MaterialDesign> Design(string text, Option<string> origin = default) => MaterialDesign.Of(this, text, origin);
-
     public IO<MaterialProgram> Compile(MaterialDesign design, Func<MaterialImage, IO<PixelFrame>>? opened = null) => MaterialProgram.Compiled(this, design, opened ?? (static image => image.Open()));
 
     // --- [TEXTURES]
@@ -155,7 +143,6 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     internal virtual int LargestSide => MetalInterface.imaging_pixel_maximum_texture_side;
 
     public IO<SurfaceTexture> Texture(PixelExtent extent, int lanes = 4, TextureScalar scalar = TextureScalar.Float32) => IO.lift(() => Allocated(extent, lanes, scalar, mapped: true));
-
     public IO<SurfaceTexture> Texture(PixelFrame picture) => IO.lift(() => Filled(picture, picture.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb)));
 
     internal virtual Fin<SurfaceTexture> Allocated(PixelExtent extent, int lanes, TextureScalar scalar, bool mapped)
@@ -192,11 +179,15 @@ public abstract unsafe class MaterialLibrary : IDisposable {
         return (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes) / share / ((long)width * sizeof(float) * lanes.Sum(static count => count));
     }
 
-    // --- [USAGE]
+    // --- [CLEANUP]
 
-    public IO<(NodaTime.Duration Longest, NodaTime.Duration Total, ulong PeakBytes)> Usage
-        => IO.lift(() => Called((library, _) => {
-            scheduling_usage usage = Table->library_usage_read(library);
-            return (scheduling_status.done, (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak));
-        }, nameof(Usage)));
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        if (disposing)
+            Native.Dispose();
+    }
 }

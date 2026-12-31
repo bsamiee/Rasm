@@ -17,7 +17,6 @@ namespace Rasm.Storage.Remote;
 [GenerateShape(InferClosedTypePolymorphism = true)]
 internal closed partial record Frame {
     internal sealed record Hello(int Version, RemoteLimits Receiving) : Frame;
-
     internal sealed record Welcome(StoreCapabilities Capabilities, Seq<string> Types, RemoteLimits Receiving) : Frame;
 
     internal sealed record Run(Option<Scope> Scope, Seq<Command> Commands, RemoteLimits Receiving) : Frame {
@@ -30,15 +29,10 @@ internal closed partial record Frame {
     }
 
     internal sealed record Ran(Seq<Reply> Values) : Frame;
-
     internal sealed record Open(StreamRequest Stream, RemoteLimits Receiving) : Frame;
-
     internal sealed record Chunk(ReadOnlyMemory<byte> Bytes) : Frame;
-
     internal sealed record Noticed(ChangeNotice Notice) : Frame;
-
     internal sealed record Closed(Seq<Refusal> Refusals) : Frame;
-
     internal sealed record UploadCommitted(long ByteCount) : Frame;
 
     internal const int Protocol = 7;
@@ -167,9 +161,7 @@ internal sealed class FrameBuffer(int byteLimit) : IBufferWriter<byte>, IDisposa
     }
 
     public void Advance(int count) => _bytes.Advance(count <= Remaining ? count : LimitExceeded());
-
     public Memory<byte> GetMemory(int sizeHint = 0) => _bytes.GetMemory(Reserve(sizeHint));
-
     public Span<byte> GetSpan(int sizeHint = 0) => _bytes.GetSpan(Reserve(sizeHint));
 
     private int Reserve(int requested)
@@ -196,7 +188,6 @@ file sealed class FrameReader(PipeReader inner, int maxFrameBytes) : PipeReader,
     }
 
     public override void CancelPendingRead() => inner.CancelPendingRead();
-
     public override void Complete(Exception? exception = null) => Dispose();
 
     public override async ValueTask<ReadResult> ReadAsync(CancellationToken cancellationToken = default)

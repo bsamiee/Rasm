@@ -6,6 +6,17 @@ namespace Rasm.Drafting.Naming;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record NamingStandard {
+    private readonly ImmutableArray<SearchValues<char>> _allowed;
+    private readonly FrozenDictionary<string, int> _fieldIndices;
+    private readonly int _hashCode;
+
+    public string Name { get; }
+    public NameLayout Layout { get; }
+    public Seq<NameField> Fields { get; }
+    public Option<Clause> Source { get; private init; }
+    internal int SequenceAt { get; }
+    internal bool UnambiguousSequencePrefix { get; }
+
     private NamingStandard(string name, NameLayout layout, Seq<NameField> fields) {
         (Name, Layout, Fields) = (name, layout, fields.Strict());
         _allowed = [.. Fields.Select(static field => SearchValues.Create(field.Characters))];
@@ -14,31 +25,6 @@ public sealed record NamingStandard {
         _fieldIndices = Fields.Index().ToFrozenDictionary(static row => row.Item.Key, static row => row.Index, StringComparer.Ordinal);
         _hashCode = HashCode.Combine(name, layout, Fields);
     }
-
-    public string Name { get; }
-    public NameLayout Layout { get; }
-    public Seq<NameField> Fields { get; }
-    public Option<Clause> Source { get; private init; }
-    private readonly ImmutableArray<SearchValues<char>> _allowed;
-    internal int SequenceAt { get; }
-    internal bool UnambiguousSequencePrefix { get; }
-    private readonly FrozenDictionary<string, int> _fieldIndices;
-    private readonly int _hashCode;
-
-    internal Option<int> Rank(int index, ReadOnlySpan<char> value) => Fields[index].Rank(value, _allowed[index]);
-
-    public Option<NameField> Field(string key) => FieldIndex(key).Map(index => Fields[index]);
-    public Seq<NameRefusal> Check(string text)
-        => Layout.Parse(this, text).IsSome ? [] : Layout.Refusals(Fields, text).Strict();
-
-    internal Option<int> FieldIndex(string key) => _fieldIndices.TryGetValue(key, out int index) ? Some(index) : None;
-
-    public bool Equals([NotNullWhen(true)] NamingStandard? other)
-        => other is not null && (ReferenceEquals(this, other)
-            || (_hashCode == other._hashCode && string.Equals(Name, other.Name, StringComparison.Ordinal) && Layout.Equals(other.Layout)
-                && Fields == other.Fields));
-
-    public override int GetHashCode() => _hashCode;
 
     [MethodShape]
     public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields) {
@@ -58,8 +44,23 @@ public sealed record NamingStandard {
             .Apply((_, _, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
     }
 
+    public Option<NameField> Field(string key) => FieldIndex(key).Map(index => Fields[index]);
+
+    public Seq<NameRefusal> Check(string text)
+        => Layout.Parse(this, text).IsSome ? [] : Layout.Refusals(Fields, text).Strict();
+
+    internal Option<int> Rank(int index, ReadOnlySpan<char> value) => Fields[index].Rank(value, _allowed[index]);
+    internal Option<int> FieldIndex(string key) => _fieldIndices.TryGetValue(key, out int index) ? Some(index) : None;
+
     internal int CompareTo(NamingStandard other)
         => ReferenceEquals(this, other) ? 0 : string.CompareOrdinal((Name, Layout, Fields).ToString(), (other.Name, other.Layout, other.Fields).ToString());
+
+    public bool Equals([NotNullWhen(true)] NamingStandard? other)
+        => other is not null && (ReferenceEquals(this, other)
+            || (_hashCode == other._hashCode && string.Equals(Name, other.Name, StringComparison.Ordinal) && Layout.Equals(other.Layout)
+                && Fields == other.Fields));
+
+    public override int GetHashCode() => _hashCode;
 
     private const string Upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     private const string Letter = Upper + "abcdefghijklmnopqrstuvwxyz";

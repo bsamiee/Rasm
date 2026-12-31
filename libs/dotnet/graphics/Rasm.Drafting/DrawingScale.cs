@@ -22,17 +22,19 @@ public sealed partial class DrawingScale {
         }
     }
 
-    public UnitsNet.Length ToModel(UnitsNet.Length paper) => paper / _value;
-    public UnitsNet.Length ToPaper(UnitsNet.Length model) => model * _value;
-    public UnitsNet.Area ToModel(UnitsNet.Area paper) => paper / (_value * _value);
-    public UnitsNet.Area ToPaper(UnitsNet.Area model) => model * (_value * _value);
     public double PaperPerModel => _value.ToDouble();
     public double ModelPerPaper => QuantityValue.Inverse(_value).ToDouble();
     public bool IsFull => _value == QuantityValue.One;
 
+    public UnitsNet.Length ToModel(UnitsNet.Length paper) => paper / _value;
+    public UnitsNet.Length ToPaper(UnitsNet.Length model) => model * _value;
+    public UnitsNet.Area ToModel(UnitsNet.Area paper) => paper / (_value * _value);
+    public UnitsNet.Area ToPaper(UnitsNet.Area model) => model * (_value * _value);
+
     public DrawingScale Inverse() => new(QuantityValue.Inverse(_value));
     public DrawingScale Compose(DrawingScale other) => new(QuantityValue.Reduce(_value * other._value));
     public DrawingScale RelativeTo(DrawingScale other) => new(QuantityValue.Reduce(_value / other._value));
+
     public QuantityValue RelativeError(DrawingScale other)
         => QuantityValue.Abs(_value - other._value) / (_value <= other._value ? _value : other._value);
 
@@ -88,6 +90,29 @@ public sealed partial class DrawingScale {
 }
 
 public sealed partial record ScaleSeries {
+    public static readonly ScaleSeries Iso5455 = new(
+        from exponent in toSeq(Range(-4, 6))
+        from mantissa in Seq<BigInteger>(1, 2, 5)
+        select DrawingScale.Create(QuantityValue.FromPowerOfTen(mantissa, exponent)), static scale => Some(scale.ToString())) { Source = Publication.Iso5455.At("5") };
+
+    public static readonly ScaleSeries Architectural = Imperial(
+        from octave in toSeq(Range(0, 8))
+        from inches in Seq(1, 12)
+        select DrawingScale.Create(UnitsNet.Length.FromInches(QuantityValue.FromTerms(inches, 1 << octave)) / UnitsNet.Length.FromFeet(1)),
+        static scale => (scale.ToPaper(UnitsNet.Length.FromFeet(1)), UnitsNet.Length.FromFeet(1)));
+
+    public static readonly ScaleSeries Engineering = Imperial(
+        Seq(60, 50, 40, 30, 20, 10).Map(static feet => DrawingScale.Create(UnitsNet.Length.FromInches(1) / UnitsNet.Length.FromFeet(feet))),
+        static scale => (UnitsNet.Length.FromInches(1), scale.ToModel(UnitsNet.Length.FromInches(1))));
+
+    private readonly DrawingScale[] _ordered;
+    private readonly FrozenDictionary<string, DrawingScale> _names;
+    private readonly int _hashCode;
+
+    public Seq<DrawingScale> Members { get; }
+    public Option<Clause> Source { get; private init; }
+    public Func<DrawingScale, Option<string>> Notation { get; }
+
     private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation, Seq<(string Key, DrawingScale Scale)> aliases = default) {
         Members = members.Distinct().Strict();
         _ordered = [.. Members.Order()];
@@ -99,14 +124,8 @@ public sealed partial record ScaleSeries {
         _hashCode = _ordered.Aggregate(0, static (hash, scale) => HashCode.Combine(hash, scale));
     }
 
-    public Seq<DrawingScale> Members { get; }
-    public Option<Clause> Source { get; private init; }
-    public Func<DrawingScale, Option<string>> Notation { get; }
     public DrawingScale Smallest => _ordered[0];
     public DrawingScale Largest => _ordered[^1];
-    private readonly DrawingScale[] _ordered;
-    private readonly FrozenDictionary<string, DrawingScale> _names;
-    private readonly int _hashCode;
 
     [MethodShape]
     public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>>? notation = null)
@@ -163,21 +182,6 @@ public sealed partial record ScaleSeries {
                 && _names.Count == other._names.Count && _names.All(entry => other._names.TryGetValue(entry.Key, out DrawingScale? scale) && scale == entry.Value)));
 
     public override int GetHashCode() => _hashCode;
-
-    public static readonly ScaleSeries Iso5455 = new(
-        from exponent in toSeq(Range(-4, 6))
-        from mantissa in Seq<BigInteger>(1, 2, 5)
-        select DrawingScale.Create(QuantityValue.FromPowerOfTen(mantissa, exponent)), static scale => Some(scale.ToString())) { Source = Publication.Iso5455.At("5") };
-
-    public static readonly ScaleSeries Architectural = Imperial(
-        from octave in toSeq(Range(0, 8))
-        from inches in Seq(1, 12)
-        select DrawingScale.Create(UnitsNet.Length.FromInches(QuantityValue.FromTerms(inches, 1 << octave)) / UnitsNet.Length.FromFeet(1)),
-        static scale => (scale.ToPaper(UnitsNet.Length.FromFeet(1)), UnitsNet.Length.FromFeet(1)));
-
-    public static readonly ScaleSeries Engineering = Imperial(
-        Seq(60, 50, 40, 30, 20, 10).Map(static feet => DrawingScale.Create(UnitsNet.Length.FromInches(1) / UnitsNet.Length.FromFeet(feet))),
-        static scale => (UnitsNet.Length.FromInches(1), scale.ToModel(UnitsNet.Length.FromInches(1))));
 
     private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, (UnitsNet.Length Paper, UnitsNet.Length Model)> measure) {
         Seq<DrawingScale> sorted = toSeq(members.Order()).Strict();

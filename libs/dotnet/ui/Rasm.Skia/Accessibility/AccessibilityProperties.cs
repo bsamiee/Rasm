@@ -62,10 +62,9 @@ public sealed partial class AccessibilityRole {
         : this(composite: true, namedByContents: false, Some(owns), picks, selectable) { }
 
     public bool IsCollection => Owns.IsSome && this != Row;
+    public bool Toggleable => this == CheckBox || this == Switch;
 
     internal bool IsGridRow(Option<AccessibilityGrid> grid) => this == Row || (this == TreeItem && grid.Exists(static held => held.RowIndex.IsSome));
-
-    public bool Toggleable => this == CheckBox || this == Switch;
 
     public bool AcceptsChild(AccessibilityRole child)
         => Owns == Some(child) || ((this == Menu || this == List) && child == CheckBox)
@@ -121,13 +120,10 @@ public sealed record AccessibilityProperties : Monoid<AccessibilityProperties> {
     // --- [WORDS]
 
     internal Option<string> Refusal => Refused.Bind(static error => Optional(error.Message.TrimOrNullify()));
-
     public Option<string> Description => Refusal || Help || Chart.Bind(static chart => chart.Summary);
-
     public Option<string> Status => Joined(Refusal.ToSeq() + StatusText.ToSeq(), distinct: true);
 
     public Option<string> Text(QuantityFormat format) => Value || Range.Map(range => range.Share(format));
-
     public Option<string> Spoken(QuantityFormat format) => Joined(Seq(Label, Secret ? None : Text(format), StatusText, Refusal).Somes(), distinct: true);
 
     public static Option<string> Joined(Seq<string> parts, bool distinct = false) {
@@ -215,16 +211,13 @@ public sealed record AccessibilityGrid : Semigroup<AccessibilityGrid> {
     internal bool IsContainer => RowCount.IsSome || ColumnCount.IsSome;
 
     internal Option<int> Count(PhysicalAxis along) => along.Map(horizontal: ColumnCount, vertical: RowCount);
-
     public Option<int> Index(PhysicalAxis along) => along.Map(horizontal: ColumnIndex, vertical: RowIndex).Filter(static index => index >= 0);
-
     public int Span(PhysicalAxis along) => int.Max(1, along.Map(horizontal: ColumnSpan, vertical: RowSpan));
 
     internal bool Overlaps(PhysicalAxis along, int position, int span = 1)
         => Index(along).Exists(start => start < (long)position + int.Max(1, span) && position < (long)start + Span(along));
 
     internal bool Covers(int row, int column) => Overlaps(PhysicalAxis.Vertical, row) && Overlaps(PhysicalAxis.Horizontal, column);
-
     internal Option<int> End(PhysicalAxis along) => Index(along).Map(start => int.CreateSaturating((long)start + Span(along)));
 
     public AccessibilityGrid Combine(AccessibilityGrid rhs)

@@ -13,18 +13,12 @@ namespace Rasm.Editing.Tests.Properties;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-internal sealed class PageMargins {
-    public int Left { get; } = 12;
-}
-
-internal sealed class Titled {
-    public required string Title { get; init; }
-    public int Size { get; init; }
-}
-
-internal sealed record Seeded(double Amount) {
+internal sealed record Deferred(double Amount) {
     [MethodShape]
-    public static Seeded Default() => new(0.5d);
+    public static Fin<Deferred> Now(int amount) => new Deferred(amount);
+
+    [MethodShape]
+    public static Task<Fin<Deferred>> LaterAsync(double amount) => Task.FromResult<Fin<Deferred>>(new Deferred(amount));
 }
 
 internal sealed record Delays {
@@ -32,12 +26,18 @@ internal sealed record Delays {
     public NodaTime.Duration Held { get; init; } = NodaTime.Duration.FromMilliseconds(500);
 }
 
-internal sealed record Deferred(double Amount) {
-    [MethodShape]
-    public static Fin<Deferred> Now(int amount) => new Deferred(amount);
+internal sealed class PageMargins {
+    public int Left { get; } = 12;
+}
 
+internal sealed record Seeded(double Amount) {
     [MethodShape]
-    public static Task<Fin<Deferred>> LaterAsync(double amount) => Task.FromResult<Fin<Deferred>>(new Deferred(amount));
+    public static Seeded Default() => new(0.5d);
+}
+
+internal sealed class Titled {
+    public required string Title { get; init; }
+    public int Size { get; init; }
 }
 
 internal sealed class Probed(string hex) : Unicolour(hex) {
@@ -51,8 +51,25 @@ internal sealed record Tinted(Probed Tint) {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StateShapeTests {
+
+    // --- [MEMBERS]
+
     [Fact]
     public void AWalkStopsAtAColourWithoutReadingItsDerivedGetters() => Assert.Equal<Key>([new Key.Named(nameof(Tinted.Tint))], Property.Derived<Tinted>().Map(static property => property.Key));
+
+    [Fact]
+    public void RebuildingARecordKeepsTheOtherInitializersAndLeavesTheOriginalUntouched() {
+        Delays original = new() { Held = NodaTime.Duration.FromSeconds(3) };
+        StateMember<Delays, NodaTime.Duration> rest = Assert.IsType<StateMember<Delays, NodaTime.Duration>>(
+            Assert.Single(StateShape.Of<Delays>().Stored, static member => string.Equals(member.Name, nameof(Delays.Rest), StringComparison.Ordinal)));
+        NodaTime.Duration delay = NodaTime.Duration.FromSeconds(5);
+        Delays changed = Assert.Single(rest.Set.ToSeq())(original, delay).ThrowIfFail();
+
+        Assert.Equal(original with { Rest = delay }, changed);
+        Assert.Equal(new Delays().Rest, original.Rest);
+    }
+
+    // --- [CONSTRUCTION]
 
     [Fact]
     public void EnablingAnOptionalRecordUsesItsParameterlessConstructorDefaults() {
@@ -68,6 +85,23 @@ public sealed class StateShapeTests {
 
         Assert.Equal(0.5d, seeded.Amount);
     }
+
+    [Fact]
+    public void AnAsynchronousFactoryIsNeverOfferedBesideTheSynchronousOnes() {
+        StateShape shape = StateShape.Of<Deferred>();
+
+        Assert.True(shape.Factory<Deferred, int>().IsSome);
+        Assert.True(shape.Factory<Deferred, double>().IsNone);
+    }
+
+    [Fact]
+    public void BuildingWithoutARequiredMemberNamesTheMissingMember() {
+        Fault<EditingReason> missing = Expect.FailedReason(StateShape.Of<Titled>().Built<Titled>(static _ => None), EditingReason.Missing);
+
+        Assert.Equal(new Key.Named(nameof(Titled.Title)), missing.Subject);
+    }
+
+    // --- [MAPPINGS]
 
     [Fact]
     public void AMapRoundTripsDistinctKeysWithEqualValues() {
@@ -122,20 +156,7 @@ public sealed class StateShapeTests {
         Expect.FailedReason(mapping.FromEntries([("x", null)]), EditingReason.Unfit);
     }
 
-    [Fact]
-    public void AnAsynchronousFactoryIsNeverOfferedBesideTheSynchronousOnes() {
-        StateShape shape = StateShape.Of<Deferred>();
-
-        Assert.True(shape.Factory<Deferred, int>().IsSome);
-        Assert.True(shape.Factory<Deferred, double>().IsNone);
-    }
-
-    [Fact]
-    public void BuildingWithoutARequiredMemberNamesTheMissingMember() {
-        Fault<EditingReason> missing = Expect.FailedReason(StateShape.Of<Titled>().Built<Titled>(static _ => None), EditingReason.Missing);
-
-        Assert.Equal(new Key.Named(nameof(Titled.Title)), missing.Subject);
-    }
+    // --- [ROUND_TRIPS]
 
     [Fact]
     public void AGeneratedUnionRoundTripsItsCaseAndPayloadWhenOpenedByType() {
@@ -144,18 +165,6 @@ public sealed class StateShapeTests {
         (int index, object payload) = Assert.Single(cases.Unmarshal(original).ToSeq());
 
         Assert.Equal(original, Assert.Single(cases.Marshal(index, payload).ToSeq()));
-    }
-
-    [Fact]
-    public void RebuildingARecordKeepsTheOtherInitializersAndLeavesTheOriginalUntouched() {
-        Delays original = new() { Held = NodaTime.Duration.FromSeconds(3) };
-        StateMember<Delays, NodaTime.Duration> rest = Assert.IsType<StateMember<Delays, NodaTime.Duration>>(
-            Assert.Single(StateShape.Of<Delays>().Stored, static member => string.Equals(member.Name, nameof(Delays.Rest), StringComparison.Ordinal)));
-        NodaTime.Duration delay = NodaTime.Duration.FromSeconds(5);
-        Delays changed = Assert.Single(rest.Set.ToSeq())(original, delay).ThrowIfFail();
-
-        Assert.Equal(original with { Rest = delay }, changed);
-        Assert.Equal(new Delays().Rest, original.Rest);
     }
 
     [Fact]

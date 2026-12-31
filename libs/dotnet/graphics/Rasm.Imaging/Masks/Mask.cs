@@ -15,7 +15,6 @@ public sealed partial class MaskOperation {
 
 public sealed record MaskKey(PixelMeasure Measure) {
     public static MaskKey Alpha { get; } = new(PixelMeasure.Coverage);
-
     public static MaskKey Value { get; } = new(PixelMeasure.Red);
 
     public Vector3 Axis { get; init; } = Gamut.StandardRgb.Luminance;
@@ -27,7 +26,6 @@ public sealed record MaskKey(PixelMeasure Measure) {
     public Option<MaskKey> Or { get; init; }
 
     public static MaskKey Lightness(Gamut working) => new(PixelMeasure.Light) { Axis = working.Luminance, Covering = true };
-
     public static MaskKey Luminance(Gamut working, LevelRange levels) => new(PixelMeasure.Light) { Axis = working.Luminance, Levels = Some(levels) };
 
     public static MaskKey Clipping(LevelRange levels)

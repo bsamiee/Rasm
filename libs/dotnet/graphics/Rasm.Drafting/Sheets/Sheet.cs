@@ -11,6 +11,12 @@ public sealed record Sheet {
     private readonly Seq<UnitsNet.Length> _columns;
     private readonly Seq<UnitsNet.Length> _rows;
 
+    public SheetSize Size { get; }
+    public SheetOrientation Orientation { get; }
+    public DraftingConvention Convention { get; }
+    public (UnitsNet.Length Width, UnitsNet.Length Height) Extent { get; }
+    public SheetBounds DrawingSpace { get; }
+
     public Sheet(SheetSize size, SheetOrientation orientation, Option<DraftingConvention> convention = default) {
         (Size, Orientation, Convention) = (size, orientation, convention.IfNone(() => DraftingConvention.Of(size)));
         Extent = orientation.Extent(size);
@@ -22,31 +28,7 @@ public sealed record Sheet {
         _rows = frame.Zones.Map(grid => grid.Divisions(Extent.Height, DrawingSpace.Bottom, DrawingSpace.Top)).IfNone([]);
     }
 
-    public SheetSize Size { get; }
-    public SheetOrientation Orientation { get; }
-    public DraftingConvention Convention { get; }
-    public (UnitsNet.Length Width, UnitsNet.Length Height) Extent { get; }
-    public SheetBounds DrawingSpace { get; }
     public LineGroup Lines => Convention.Lines.At(Size);
-
-    public StyleMetrics At(DrawingScale scale) => new(Size, scale, Convention);
-
-    // --- [FITTING]
-
-    public Option<DrawingScale> FitScale(UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default)
-        => margin.IfNone(UnitsNet.Length.Zero) is var inset && SheetBounds.Measured(inset) && DrawingSpace.Inset(inset) is var area
-            ? Convention.Scales.Fit((area.Width, area.Height), (modelWidth, modelHeight))
-            : None;
-
-    public Fin<(int Width, int Height)> Pixels(double dpi, MidpointRounding rounding = MidpointRounding.AwayFromZero)
-        => dpi is > 0d and < double.PositiveInfinity && Enum.IsDefined(rounding)
-            ? (QuantityValue.Round(Extent.Width.Inches * dpi, rounding), QuantityValue.Round(Extent.Height.Inches * dpi, rounding)) switch {
-                (var width, var height) when width >= 1 && width <= int.MaxValue && height >= 1 && height <= int.MaxValue => ((int)width, (int)height),
-                _ => Fault.Of(DraftingReason.Range, dpi),
-            }
-            : Fault.Of(DraftingReason.Range, dpi);
-
-    // --- [ZONES]
 
     public Seq<(string Reference, SheetBounds Bounds)> Zones
         => from grid in Convention.Frame.Zones.ToSeq()
@@ -54,23 +36,6 @@ public sealed record Sheet {
            from row in Spans(_rows, (DrawingSpace.Bottom, DrawingSpace.Top)).Map((span, index) => (Span: span, Name: grid.Row(index, _rows.Count + 1)))
            from column in columns
            select (row.Name + column.Name, new SheetBounds(column.Span.Near, row.Span.Near, column.Span.Far, row.Span.Far));
-
-    public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
-        => from grid in Convention.Frame.Zones
-           where DrawingSpace.Contains(x, y)
-           select grid.Row(_rows.Count(at => at <= y), _rows.Count + 1) + Column(grid, _columns.Count(at => at <= x));
-
-    public Option<SheetBounds> ZoneBounds(string reference) {
-        string name = reference.Trim();
-        return Zones.Find(zone => string.Equals(zone.Reference, name, StringComparison.OrdinalIgnoreCase)).Map(static zone => zone.Bounds);
-    }
-
-    private string Column(ZoneGrid grid, int index) => (ZoneGrid.Ordered(grid.Columns, _columns.Count + 1, index) + 1).ToString(CultureInfo.InvariantCulture);
-
-    private static Seq<(UnitsNet.Length Near, UnitsNet.Length Far)> Spans(Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span)
-        => span.Near.Cons(divisions).Zip(divisions.Add(span.Far)).Map(static pair => (Near: pair.First, Far: pair.Second)).Strict();
-
-    // --- [MARKS]
 
     public DrawingMarks Frame {
         get {
@@ -92,12 +57,42 @@ public sealed record Sheet {
         }
     }
 
+    public StyleMetrics At(DrawingScale scale) => new(Size, scale, Convention);
+
+    public Option<DrawingScale> FitScale(UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default)
+        => margin.IfNone(UnitsNet.Length.Zero) is var inset && SheetBounds.Measured(inset) && DrawingSpace.Inset(inset) is var area
+            ? Convention.Scales.Fit((area.Width, area.Height), (modelWidth, modelHeight))
+            : None;
+
+    public Fin<(int Width, int Height)> Pixels(double dpi, MidpointRounding rounding = MidpointRounding.AwayFromZero)
+        => dpi is > 0d and < double.PositiveInfinity && Enum.IsDefined(rounding)
+            ? (QuantityValue.Round(Extent.Width.Inches * dpi, rounding), QuantityValue.Round(Extent.Height.Inches * dpi, rounding)) switch {
+                (var width, var height) when width >= 1 && width <= int.MaxValue && height >= 1 && height <= int.MaxValue => ((int)width, (int)height),
+                _ => Fault.Of(DraftingReason.Range, dpi),
+            }
+            : Fault.Of(DraftingReason.Range, dpi);
+
+    public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
+        => from grid in Convention.Frame.Zones
+           where DrawingSpace.Contains(x, y)
+           select grid.Row(_rows.Count(at => at <= y), _rows.Count + 1) + Column(grid, _columns.Count(at => at <= x));
+
+    public Option<SheetBounds> ZoneBounds(string reference) {
+        string name = reference.Trim();
+        return Zones.Find(zone => string.Equals(zone.Reference, name, StringComparison.OrdinalIgnoreCase)).Map(static zone => zone.Bounds);
+    }
+
     public DrawingMarks TitleBlock(TitleBlock block, Option<TitleBlockForm> form = default, bool blanks = false)
         => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full), blanks).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
             .IfNone(static () => new DrawingMarks());
 
     public DrawingMarks RevisionTable(Seq<RevisionEntry> revisions, RevisionTableForm form)
         => form.Marks(revisions, At(DrawingScale.Full)).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Top);
+
+    private string Column(ZoneGrid grid, int index) => (ZoneGrid.Ordered(grid.Columns, _columns.Count + 1, index) + 1).ToString(CultureInfo.InvariantCulture);
+
+    private static Seq<(UnitsNet.Length Near, UnitsNet.Length Far)> Spans(Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span)
+        => span.Near.Cons(divisions).Zip(divisions.Add(span.Far)).Map(static pair => (Near: pair.First, Far: pair.Second)).Strict();
 
     private DrawingMarks Edges(
         Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span, UnitsNet.Length middle,

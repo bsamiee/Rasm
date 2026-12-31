@@ -31,6 +31,7 @@ public readonly union CanvasView(ObjectQuery, RectangleF, string);
 public sealed partial class CanvasPass {
     public static readonly CanvasPass BeforeBackground = new(static canvas => HostEvent.Of<EventHandler<CanvasBackgroundPaintEventArgs>, CanvasPaintEventArgs>(
         handler => canvas.BeforePaintBackground += handler, handler => canvas.BeforePaintBackground -= handler, static deliver => (_, args) => deliver(args)));
+
     public static readonly CanvasPass AfterBackground = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintBackground += handler, handler => canvas.AfterPaintBackground -= handler));
     public static readonly CanvasPass BeforeGroups = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.BeforePaintGroups += handler, handler => canvas.BeforePaintGroups -= handler));
     public static readonly CanvasPass AfterGroups = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintGroups += handler, handler => canvas.AfterPaintGroups -= handler));
@@ -57,6 +58,23 @@ public sealed partial class CanvasPass {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class CanvasOperations {
+    private sealed record WireTrace(Document Document, HashMap<WireEnds, (WireKind Kind, WireShape Shape)> Shapes);
+
+    private sealed record Flight(TimeProvider Clock, Canvas Canvas, Document? Document, Size Size, Projection Start, Projection Destination, TimeSpan Span, Motion Motion) {
+        internal IO<Unit> Navigate
+            => IO.lift(Clock.GetTimestamp).Bind(began =>
+                Monad.recur(Start, written => MainLoop.Turn >> IO.lift(() => Stepped(written, began)).OnMainThread).As());
+
+        private Fin<Next<Projection, Unit>> Stepped(Projection written, long began)
+            => (s_navigation.TryGetValue(Canvas, out Projection? latest) && ReferenceEquals(latest, Destination)
+                && ReferenceEquals(Canvas.Document, Document) && Canvas.Size == Size && ReferenceEquals(Canvas.Projection, written),
+                Clock.GetElapsedTime(began) / Span) switch {
+                    (false, _) => Errors.Cancelled,
+                    (true, >= 1d) => ignore(Projected(Canvas, Destination)).Return(Next.Done<Projection, Unit>(unit)),
+                    (true, var elapsed) => Next.Loop<Projection, Unit>(Projected(Canvas, Projection.Interpolate(Start, Destination, (float)MotionEquations.Blend(Motion, elapsed)))),
+                };
+    }
+
     private static readonly ConditionalWeakTable<Canvas, Projection> s_navigation = [];
 
     extension(Canvas canvas) {
@@ -193,7 +211,7 @@ public static class CanvasOperations {
                     .ToFin(Fault.Of(RhinoReason.Unfinished, frame)))
                 select bitmap).OnMainThread;
 
-        // --- [EDITS]
+        // --- [OVERLAYS]
 
         public IO<Unit> EditInline<T>(IDocumentObject owner, RectangleF frame, Pear<T> initial, Func<Pear<T>, Fin<Seq<DocumentEdit>>> edits, string? constructor = null) where T : notnull
             => (from assistant in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<T>(), subject: typeof(T).Name))
@@ -205,8 +223,6 @@ public static class CanvasOperations {
                 from sized in IO.lift(Fault.Unless(HasArea(frame), RhinoReason.OutOfRange, frame))
                 from shown in IO.lift(() => Opened(canvas, owner, frame, initial, edits, constructor, assistant, document, present))
                 select unit).OnMainThread;
-
-        // --- [INTERFACES]
 
         public IO<Unit> Show<TState>(Interface<TState> declaration, Func<Document, StateSource<TState>> state, TimeProvider clock,
             Func<Document, HashMap<Key, Guid>>? targets = null, Option<Key> layoutKey = default) where TState : notnull
@@ -243,14 +259,10 @@ public static class CanvasOperations {
             + HostEvent.Of<AfterAddObjectEventArgs>(handler => document.Objects.ObjectAdded += handler, handler => document.Objects.ObjectAdded -= handler).Signal()
             + HostEvent.Of<AfterRemoveObjectEventArgs>(handler => document.Objects.ObjectRemoved += handler, handler => document.Objects.ObjectRemoved -= handler).Signal();
 
-    // --- [REDRAWING]
-
     private static IO<Unit> Redrawn(Canvas canvas, Option<HostEvent<Unit>> changed)
         => changed.Traverse(source => source.Signal(perTurn: true).Within(_ => IO.lift(canvas.ScheduleRedraw))).As().Map(unit);
 
     // --- [WIRES]
-
-    private sealed record WireTrace(Document Document, HashMap<WireEnds, (WireKind Kind, WireShape Shape)> Shapes);
 
     private static WireTrace Traced(Document document, Seq<WireEnds> wires, Option<WireTrace> prior) {
         Type? kind = WireShape.ShapeType;
@@ -279,30 +291,13 @@ public static class CanvasOperations {
             });
     }
 
-    // --- [NAVIGATION]
-
-    private sealed record Flight(TimeProvider Clock, Canvas Canvas, Document? Document, Size Size, Projection Start, Projection Destination, TimeSpan Span, Motion Motion) {
-        internal IO<Unit> Navigate
-            => IO.lift(Clock.GetTimestamp).Bind(began =>
-                Monad.recur(Start, written => MainLoop.Turn >> IO.lift(() => Stepped(written, began)).OnMainThread).As());
-
-        private Fin<Next<Projection, Unit>> Stepped(Projection written, long began)
-            => (s_navigation.TryGetValue(Canvas, out Projection? latest) && ReferenceEquals(latest, Destination)
-                && ReferenceEquals(Canvas.Document, Document) && Canvas.Size == Size && ReferenceEquals(Canvas.Projection, written),
-                Clock.GetElapsedTime(began) / Span) switch {
-                    (false, _) => Errors.Cancelled,
-                    (true, >= 1d) => ignore(Projected(Canvas, Destination)).Return(Next.Done<Projection, Unit>(unit)),
-                    (true, var elapsed) => Next.Loop<Projection, Unit>(Projected(Canvas, Projection.Interpolate(Start, Destination, (float)MotionEquations.Blend(Motion, elapsed)))),
-                };
-    }
+    // --- [FRAMES]
 
     private static Projection Projected(Canvas canvas, Projection next) {
         canvas.Projection = next;
         canvas.ScheduleRedraw();
         return canvas.Projection;
     }
-
-    // --- [FRAMES]
 
     private static Fin<NamedView> Named(Document document, string name)
         => Optional(document.NamedViews.Views.FirstOrDefault(view => string.Equals(view.Name, name, StringComparison.OrdinalIgnoreCase)))

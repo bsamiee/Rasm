@@ -16,20 +16,16 @@ public closed record CurveForm : ISingleOperation<Plane, Curve> {
     }
 
     public sealed record RoundedRectangle(Interval Width, Interval Height, double Radius) : CurveForm;
-
     public sealed record ConicRectangle(Interval Width, Interval Height, double Rho) : CurveForm;
 
     public sealed record Polygon(int Sides, double Radius) : CurveForm {
         public bool Circumscribed { get; init; }
-
         public Option<double> StarRadius { get; init; }
     }
 
     public sealed record Spiral(double Pitch, double Turns, double StartRadius, double EndRadius) : CurveForm {
         public Option<(Curve Rail, int PointsPerTurn)> Around { get; init; }
-
         public Option<Interval> Within { get; init; }
-
         public Option<Point3d> RadiusPoint { get; init; }
     }
 
@@ -107,9 +103,7 @@ public sealed record PathOutlines(VectorPath Path) : IOperation<Plane, Shapes<Cu
 
 public sealed record TextOutlines(string Content, string Font, double Height) : IOperation<Plane, Shapes<Curve>> {
     public System.Drawing.FontStyle Style { get; init; }
-
     public bool CloseLoops { get; init; }
-
     public double SmallCaps { get; init; } = 1d;
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Plane frame)
@@ -132,11 +126,9 @@ public closed record Catenary(Vector3d Axis) : IOperation<(Point3d Start, Point3
     }
 
     public sealed record Parameter(Vector3d Axis, double Value) : Catenary(Axis);
-
     public sealed record Apex(Vector3d Axis, Point3d Point) : Catenary(Axis);
 
     public bool Smooth { get; init; } = true;
-
     public int Points { get; init; } = 20;
 
     public IO<Shapes<Curve>> Run(Conditions conditions, (Point3d Start, Point3d End) subject)
@@ -179,19 +171,20 @@ public closed record Catenary(Vector3d Axis) : IOperation<(Point3d Start, Point3
 }
 
 public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
-
-    // --- [PRIMITIVES]
-
     public static CurveFit BestFitLine { get; } = new Plain(nameof(BestFitLine), static points => Calls
         .Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new LineCurve(fitted))));
+
     public static CurveFit Arc { get; } = new Plain(nameof(Arc), static points => ByThree(points, static (start, middle, end) => new ArcCurve(new Arc(start, middle, end))));
+
     public static CurveFit BestFitCircle { get; } = new Plain(nameof(BestFitCircle), static points => Calls
         .Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new ArcCurve(fitted))));
+
     public static CurveFit BestFitEllipse { get; } = new Plain(nameof(BestFitEllipse), static points => Calls
         .Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => NurbsCurve.CreateFromEllipse(fitted))));
+
     public static CurveFit ParabolaFromVertex { get; } = new Plain(nameof(ParabolaFromVertex), static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromVertex(middle, start, end)));
     public static CurveFit ParabolaFromFocus { get; } = new Plain(nameof(ParabolaFromFocus), static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromFocus(middle, start, end)));
     public static CurveFit ParabolaFromPoints { get; } = new Plain(nameof(ParabolaFromPoints), static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromPoints(start, middle, end)));
@@ -200,40 +193,26 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
         public override string ToString() => Name;
     }
 
-    private static IO<Curve> ByThree(Seq<Point3d> points, Func<Point3d, Point3d, Point3d, Curve?> make, [CallerArgumentExpression(nameof(make))] string expression = "")
-        => points is [var start, var middle, var end]
-            ? Calls.Of(() => make(start, middle, end), expression)
-            : IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count));
-
-    // --- [FREEFORM]
-
     public sealed record Polygonal : CurveFit {
         public bool Closed { get; init; }
-
         public Option<double> MergeAngle { get; init; }
     }
 
     public sealed record Interpolated : CurveFit {
         public int Degree { get; init; } = 3;
-
         public CurveKnotStyle Knots { get; init; } = CurveKnotStyle.Chord;
-
         public (Option<Vector3d> Start, Option<Vector3d> End) Tangents { get; init; }
     }
 
     public sealed record Controlled : CurveFit {
         public int Degree { get; init; } = 3;
-
         public bool Periodic { get; init; }
     }
 
     public sealed record Approximated : CurveFit {
         public int Degree { get; init; } = 3;
-
         public bool Periodic { get; init; }
-
         public (Option<Vector3d> Start, Option<Vector3d> End) Tangents { get; init; }
-
         public Option<double> Accuracy { get; init; }
     }
 
@@ -243,7 +222,6 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
 
     public sealed record SubDFriendly : CurveFit {
         public bool Interpolate { get; init; } = true;
-
         public bool Periodic { get; init; }
     }
 
@@ -264,4 +242,9 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
             (Hermite fit, _) => Calls.Of<Curve>(() => NurbsCurve.CreateHSpline(points, Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (SubDFriendly fit, _) => Calls.Of<Curve>(() => NurbsCurve.CreateSubDFriendly(points, fit.Interpolate, fit.Periodic)),
         };
+
+    private static IO<Curve> ByThree(Seq<Point3d> points, Func<Point3d, Point3d, Point3d, Curve?> make, [CallerArgumentExpression(nameof(make))] string expression = "")
+        => points is [var start, var middle, var end]
+            ? Calls.Of(() => make(start, middle, end), expression)
+            : IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count));
 }

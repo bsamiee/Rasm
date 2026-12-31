@@ -8,7 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 public closed record CurveRebuild {
     public sealed record Points(int Count) : CurveRebuild;
-
     public sealed record Refit(double Accuracy) : CurveRebuild;
 
     internal static (SweepRebuild Mode, int Points, double Accuracy) Settings(Option<CurveRebuild> fit)
@@ -27,6 +26,7 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
     public static CurveCombination Mean { get; } = new Plain(nameof(Mean), static (tolerances, curves) => curves is [var first, var second]
         ? Calls.Of(() => Curve.CreateMeanCurve(first, second, tolerances.Angle)).Map(static mean => new Shapes<Curve>(mean))
         : IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, curves.Count)));
+
     public static CurveCombination Sorted { get; } = new Plain(nameof(Sorted), static (tolerances, curves) =>
         from sorted in Calls.Accepted(() => (Curve.SortCurves([.. curves], tolerances.Absolute, out IList<IList<Curve.SortedSegment>> groups), groups))
         let order = toSeq(sorted.SelectMany(static segments => segments)).Strict()
@@ -39,19 +39,14 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
 
     public sealed record Joined : CurveCombination {
         public bool PreserveDirection { get; init; }
-
         public bool Simple { get; init; }
-
         public Option<double> Gap { get; init; }
     }
 
     public sealed record Chained : CurveCombination {
         public Option<Point3d> From { get; init; }
-
         public Option<Point3d> To { get; init; }
-
         public bool Closed { get; init; }
-
         public bool PreserveDirection { get; init; }
 
         internal Seq<IO<Curve>> Steps(double tolerance, Seq<Curve> curves) {
@@ -73,15 +68,12 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
 
     public sealed record Tween(int Count) : CurveCombination {
         public bool Refit { get; init; }
-
         public Option<int> Samples { get; init; }
     }
 
     public sealed record Compatible : CurveCombination {
         public Option<CurveRebuild> Fit { get; init; }
-
         public Option<Point3d> Start { get; init; }
-
         public Option<Point3d> End { get; init; }
     }
 

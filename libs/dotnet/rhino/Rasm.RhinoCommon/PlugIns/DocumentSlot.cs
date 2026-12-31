@@ -7,8 +7,6 @@ namespace Rasm.RhinoCommon.PlugIns;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DocumentSlot<T>(Guid Key) where T : notnull {
-    private Ref<Option<AsyncLazy<T>>> Cell(RhinoDoc doc) => doc.RuntimeData.GetValue(this, static _ => Ref(Option<AsyncLazy<T>>.None));
-
     public IO<Option<T>> Read(RhinoDoc doc)
         => IO.lift(scope => Cell(doc).Value.Filter(static held => held.IsValueFactoryCompleted).Map(held => held.GetValue(scope.Token))).OnMainThread;
 
@@ -23,6 +21,8 @@ public sealed record DocumentSlot<T>(Guid Key) where T : notnull {
                 Some: static held => Session.Waited(held),
                 None: () => IO.liftAsync(scope => made.GetValueAsync(scope.Token)))
             select value).OnMainThread;
+
+    private Ref<Option<AsyncLazy<T>>> Cell(RhinoDoc doc) => doc.RuntimeData.GetValue(this, static _ => Ref(Option<AsyncLazy<T>>.None));
 
     private static AsyncLazy<T> Made(Ref<Option<AsyncLazy<T>>> cell, IO<T> create, EnvIO environment) {
         AsyncLazy<T>? made = null;

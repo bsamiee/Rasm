@@ -17,10 +17,12 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
     [Range(0f, 8f)]
     [Usual(1d, 6d)]
     public float Order { get; init; } = 2f;
+
     public LensDistortion Lens { get; init; } = LensDistortion.Create(-0.05d, 0d, 0d, 0d, 0d);
     public bool Undistorts { get; init; }
 
     [Range(0.5d, 2d)] public float Squeeze { get; init; } = 1f;
+
     public Sampler Sampler { get; init; } = Sampler.Clamped;
 
     public bool Idle => this is { Dispersion: 0d, Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d } };
@@ -52,8 +54,11 @@ public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialA
 
     public Varying<ShortSideLength> Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(20d));
     public Iris Aperture { get; init; } = Iris.Round;
+
     [Range(0d, 1d)] public float Red { get; init; } = 0.5f;
+
     [Range(0d, 1d)] public float Green { get; init; }
+
     [Range(0d, 1d)] public float Blue { get; init; } = 1f;
 
     bool IEffect<AxialAberration>.Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1f;

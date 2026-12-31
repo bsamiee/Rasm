@@ -14,7 +14,6 @@ public closed record CommandState<TState> where TState : notnull {
     }
 
     public sealed record Offered(Seq<Row<TState>> Choices) : CommandState<TState>;
-
     public sealed record Refused(Error Reason) : CommandState<TState>;
 
     public bool IsEnabled => this is not Refused;
@@ -62,15 +61,15 @@ public static class CommandState {
             : command.Read(new Resolver<TState>(state, member, targets));
     }
 
+    public static IO<Unit> CancelPreview<TState>(Snapshot<TState> state) where TState : notnull
+        => state.Edited(new Property<TState, Unit>(s_previewKey, nameof(EditPhase.Preview), static _ => None), new Edit<TState>(EditPhase.Cancel, static target => target));
+
     internal static Seq<(Key Key, string Name, IO<Unit> Run)> Named(Seq<Command<Unit>> commands)
         => commands.Map(static (command, index) => (Command: command, Key: command.Key.IfNone(() => new Key.Position((uint)index))))
             .Filter(static held => held.Command.Shown(unit))
             .Choose(static held => from name in held.Command.Name
                                    from run in Resolve(held.Command, Stateless).Action
                                    select (held.Key, name, run)).Strict();
-
-    public static IO<Unit> CancelPreview<TState>(Snapshot<TState> state) where TState : notnull
-        => state.Edited(new Property<TState, Unit>(s_previewKey, nameof(EditPhase.Preview), static _ => None), new Edit<TState>(EditPhase.Cancel, static target => target));
 
     internal static Seq<TState> Targets<TState>(Snapshot<TState> state) where TState : notnull
         => PreviewHeld(state) ? state.Committed : state.Targets;

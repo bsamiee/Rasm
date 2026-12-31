@@ -25,6 +25,7 @@ internal sealed record WidgetPreview(
         Stroke = WidgetPaint.Transparent, Halo = WidgetPaint.Transparent, HaloWidth = 0d,
         Width = Some<Scalar>(0d), OccludedOpacity = 0d,
     });
+
     private static readonly WidgetStyle s_wireOnly = Masked(new() { Fill = WidgetPaint.Transparent, Preview = WidgetPaint.Transparent });
     private static readonly ConditionalWeakTable<DocumentDisplay, HostEvent<Unit>> s_watches = [];
 

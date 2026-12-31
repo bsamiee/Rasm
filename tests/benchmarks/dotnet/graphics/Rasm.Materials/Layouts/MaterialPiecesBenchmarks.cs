@@ -22,15 +22,6 @@ public class MaterialPiecesBenchmarks {
     [Params(500, 5_000, 50_000)]
     public int Bricks { get; init; }
 
-    private LayoutRequest Wall(float shift) {
-        float courses = float.Round(float.Sqrt(Bricks), MidpointRounding.ToEven);
-        return new() {
-            Instance = MaterialInstance.Of(new LayoutWall {
-                Lines = [new(MaterialAxis.Along, shift, MaterialLanding.Joint)], High = new Vector3(float.Round(Bricks / courses, MidpointRounding.ToEven) * Length, courses * Height, 0.1f),
-            }),
-        };
-    }
-
     [GlobalSetup]
     public void Prepare() {
         _library = MaterialLibrary.Default.Run();
@@ -47,6 +38,15 @@ public class MaterialPiecesBenchmarks {
 
     [Benchmark]
     public MaterialOrder Ordered() => MaterialOrder.Of(DigestValidator.Required(_design), Wall(0f)).Run();
+
+    private LayoutRequest Wall(float shift) {
+        float courses = float.Round(float.Sqrt(Bricks), MidpointRounding.ToEven);
+        return new() {
+            Instance = MaterialInstance.Of(new LayoutWall {
+                Lines = [new(MaterialAxis.Along, shift, MaterialLanding.Joint)], High = new Vector3(float.Round(Bricks / courses, MidpointRounding.ToEven) * Length, courses * Height, 0.1f),
+            }),
+        };
+    }
 
     [GlobalCleanup]
     public void Verify() {

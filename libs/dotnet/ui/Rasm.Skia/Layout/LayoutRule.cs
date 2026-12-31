@@ -6,7 +6,6 @@ namespace Rasm.Skia.Layout;
 
 public abstract record LayoutRule {
     public abstract SKSize Size(Option<float> width, Seq<MeasuredView> views);
-
     public abstract Seq<SKRect> Frames(SKSize size, Seq<MeasuredView> views);
 }
 

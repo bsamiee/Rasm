@@ -24,6 +24,8 @@ public enum FilterRegime {
 
 [BenchmarkCategory("Filters")]
 public class FiltersBenchmarks : FramePassBenchmarks {
+    private static (int Dark, int Bright) Probes => (Extent.Width / 4, 3 * Extent.Width / 4);
+
     [ParamsAllValues]
     public FilterRegime Regime { get; init; }
 
@@ -39,8 +41,6 @@ public class FiltersBenchmarks : FramePassBenchmarks {
         };
         return new(new Picture.Filtered(new Picture.Frame(), filter), filter is DefocusFilter ? 3 : 2) { Approximate = filter is LocalToneFilter };
     }
-
-    private static (int Dark, int Bright) Probes => (Extent.Width / 4, 3 * Extent.Width / 4);
 
     private protected override FramePixels Source(int seed)
         => Regime switch {

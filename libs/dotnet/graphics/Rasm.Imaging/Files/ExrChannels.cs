@@ -69,6 +69,7 @@ internal sealed record ExrLayout(Seq<Option<Channel>> Samples, Option<AlphaConve
         ("X", 1, 0), ("Y", 1, 1), ("Z", 1, 2), ("Depth", 1, 2), ("W", 1, 3),
         ("U", 2, 0), ("V", 2, 1), (ExrChannels.Opacity, 3, 3),
     }.ToFrozenDictionary(static row => row.Name, static row => (row.Family, row.Component), StringComparer.OrdinalIgnoreCase);
+
     private static readonly Seq<string> s_chroma = ["Y", "RY", "BY"];
 
     internal Option<Channel> Integers

@@ -24,6 +24,11 @@ public sealed record ColumnRef<T> where T : class {
     private readonly Lazy<Func<T, object?>> _read;
     private readonly Func<object, object> _create;
 
+    public Expression<Func<T, object?>> Selector { get; }
+    internal PropertyInfo Member { get; }
+    internal Type Leaf { get; }
+    private Type Unwrapped { get; }
+
     private ColumnRef(PropertyInfo member) {
         Member = member;
         ParameterExpression row = Expression.Parameter(typeof(T), "row");
@@ -35,23 +40,9 @@ public sealed record ColumnRef<T> where T : class {
         _read = new(Selector.Compile);
     }
 
-    internal PropertyInfo Member { get; }
-
-    private Type Unwrapped { get; }
-
-    internal Type Leaf { get; }
-
     public string MemberName => Member.Name;
 
-    public Expression<Func<T, object?>> Selector { get; }
-
-    internal MemberExpression Access(ParameterExpression row) => Expression.MakeMemberAccess(row, Member);
-
-    internal bool IsNullable(ColumnDescriptor column) => Member.PropertyType != Unwrapped || column.CanBeNull;
-
-    internal Fin<Option<FilterValue>> ReadValue(T row)
-        => Try.lift(() => FilterValue.Optioned(_read.Value(row))).Run()
-            .MapFail(error => Fault.Of(StorageReason.Invalid, (Row: typeof(T), Column: MemberName), inner: error));
+    // --- [RESOLUTION]
 
     internal static Fin<ColumnRef<T>> Named(string memberName)
         => memberName is not null && s_columns.TryGetValue(memberName, out ColumnRef<T>? column)
@@ -71,6 +62,8 @@ public sealed record ColumnRef<T> where T : class {
             ? column
             : throw new ArgumentException($"{property} is not an unambiguous readable column of {typeof(T)}", nameof(property));
 
+    internal bool IsNullable(ColumnDescriptor column) => Member.PropertyType != Unwrapped || column.CanBeNull;
+
     private static bool IsExact(Type type) => type == typeof(decimal) || type == typeof(ulong) || (type.IsEnum && type.GetEnumUnderlyingType() == typeof(ulong));
 
     internal bool IsTextualExact(ColumnDescriptor column, MappingSchema mapping)
@@ -84,6 +77,12 @@ public sealed record ColumnRef<T> where T : class {
         => op is CompareOp.Eq || (op.IsTextual && Unwrapped == typeof(string))
             || (op.IsOrdered && !Leaf.IsEnum && (Leaf == typeof(NodaTime.Instant) || Leaf == typeof(NodaTime.LocalDate) || Leaf == typeof(NodaTime.Duration)
                 || Type.GetTypeCode(Leaf) is TypeCode.String or (>= TypeCode.Char and <= TypeCode.Decimal)));
+
+    // --- [CONVERSION]
+
+    internal Fin<Option<FilterValue>> ReadValue(T row)
+        => Try.lift(() => FilterValue.Optioned(_read.Value(row))).Run()
+            .MapFail(error => Fault.Of(StorageReason.Invalid, (Row: typeof(T), Column: MemberName), inner: error));
 
     internal Option<FilterValue> Lowered(object? value)
         => FilterValue.Optioned(value).Map(held => held switch {
@@ -103,6 +102,20 @@ public sealed record ColumnRef<T> where T : class {
     private Fin<TResult> WithValue<TResult>(FilterValue value, Func<object, TResult> apply)
         => Try.lift(() => apply(_create(value.Scalar(Leaf)))).Run()
             .MapFail(error => Fault.Of(StorageReason.Invalid, (Row: typeof(T), Column: MemberName, Value: value), inner: error));
+
+    internal Fin<(DbDataType Type, object? Value)> ProviderValue(ColumnDescriptor column, FilterValue value, MappingSchema mapping)
+        => Converted(value, mapping).Bind(constant => Try.lift(() => {
+            DbDataType type = column.GetDbDataType(completeDataType: true);
+            Expression bound = column.ApplyConversions(constant, type, includingEnum: true);
+            return Expression.Lambda<Func<object?>>(Expression.Convert(bound, typeof(object))).Compile(preferInterpretation: true)() switch {
+                DataParameter parameter => (parameter.DbDataType, parameter.Value),
+                var scalar => (type, scalar),
+            };
+        }).Run().MapFail(error => Fault.Of(StorageReason.Invalid, (Column: MemberName, Value: value), inner: error)));
+
+    // --- [EXPRESSIONS]
+
+    internal MemberExpression Access(ParameterExpression row) => Expression.MakeMemberAccess(row, Member);
 
     internal Fin<Expression> Constant(Option<FilterValue> value, MappingSchema mapping)
         => mapping.GetEntityDescriptor(typeof(T)).Described(this).Bind(column => value.Match(
@@ -138,16 +151,6 @@ public sealed record ColumnRef<T> where T : class {
             CompareOp.Gt => Ordered(ExpressionType.GreaterThan, access, constant),
             CompareOp.Ge => Ordered(ExpressionType.GreaterThanOrEqual, access, constant),
         });
-
-    internal Fin<(DbDataType Type, object? Value)> ProviderValue(ColumnDescriptor column, FilterValue value, MappingSchema mapping)
-        => Converted(value, mapping).Bind(constant => Try.lift(() => {
-            DbDataType type = column.GetDbDataType(completeDataType: true);
-            Expression bound = column.ApplyConversions(constant, type, includingEnum: true);
-            return Expression.Lambda<Func<object?>>(Expression.Convert(bound, typeof(object))).Compile(preferInterpretation: true)() switch {
-                DataParameter parameter => (parameter.DbDataType, parameter.Value),
-                var scalar => (type, scalar),
-            };
-        }).Run().MapFail(error => Fault.Of(StorageReason.Invalid, (Column: MemberName, Value: value), inner: error)));
 
     private static BinaryExpression Ordered(ExpressionType kind, Expression access, Expression constant)
         => access.Type == typeof(string)

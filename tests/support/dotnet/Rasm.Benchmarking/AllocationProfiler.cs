@@ -25,13 +25,10 @@ internal sealed class AllocationProfiler(EventPipeProfile profile) : IDiagnoser 
     ]);
 
     public IEnumerable<string> Ids => [nameof(AllocationProfiler)];
-
     public IEnumerable<IExporter> Exporters => [];
-
     public IEnumerable<IAnalyser> Analysers => [];
 
     public RunMode GetRunMode(BenchmarkCase benchmarkCase) => _pipe.GetRunMode(benchmarkCase);
-
     public ValueTask HandleAsync(HostSignal signal, DiagnoserActionParameters parameters, CancellationToken cancellationToken) => _pipe.HandleAsync(signal, parameters, cancellationToken);
 
     public IEnumerable<Metric> ProcessResults(DiagnoserResults results) {
@@ -44,7 +41,6 @@ internal sealed class AllocationProfiler(EventPipeProfile profile) : IDiagnoser 
     }
 
     public void DisplayResults(ILogger logger) => _pipe.DisplayResults(logger);
-
     public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) => _pipe.ValidateAsync(validationParameters);
 }
 

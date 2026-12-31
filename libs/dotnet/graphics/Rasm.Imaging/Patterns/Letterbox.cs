@@ -23,9 +23,7 @@ public sealed record Letterbox(ShapeStyle Style, int Seed = 0) : IEffect<Letterb
     };
 
     public Option<Factor> Aspect { get; init; }
-
     public Option<ShortSideLength> Inset { get; init; }
-
     public Option<ShortSideLength> Radius { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);

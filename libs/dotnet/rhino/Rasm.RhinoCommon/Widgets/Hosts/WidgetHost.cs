@@ -49,31 +49,20 @@ public sealed record ObjectResponses<TState> where TState : notnull {
     public Func<Guid, IO<Unit>> Removed { get; init; } = static _ => unitIO;
     public Func<Guid, IO<Unit>> Detached { get; init; } = static _ => unitIO;
     public Option<Func<TState, Quality, IO<RhinoObject>>> Replaced { get; init; }
-
     public Func<GripInstallation<TState>, IO<Unit>, IO<Unit>> GripsMoved { get; init; } = static (moved, write) => moved.IsCopy ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, moved)) : write;
 }
 
 public closed record WidgetHost {
     public sealed record Overlay : WidgetHost {
+        internal static ViewportSet Everywhere { get; } = new ViewportSet.Every(ViewTypeFilter.All, Details: true);
+
         public Option<RhinoDoc> Document { get; init; }
         public ViewportSet In { get; init; } = Everywhere;
         public Option<Guid> Owner { get; init; }
         public bool UseManaged { get; init; }
-
-        internal static ViewportSet Everywhere { get; } = new ViewportSet.Every(ViewTypeFilter.All, Details: true);
-
         internal Option<Func<ViewportRef, bool>> Accepts { get; private init; }
 
         internal bool Restricted => In is not ViewportSet.Every { Filter: ViewTypeFilter.All, Details: true, Group.IsSome: false } || Accepts.IsSome;
-
-        public Overlay Where(Func<ViewportRef, bool> accepts)
-            => this with { Accepts = Some(Accepts.Map<Func<ViewportRef, bool>>(prior => view => prior(view) && accepts(view)).IfNone(accepts)) };
-
-        public IO<bool> Shows(RhinoDoc doc, Guid viewport)
-            => Restricted ? Resolve(this, doc).Map(views => views.Exists(view => view.Id == viewport)).Bracket() : IO.pure(value: true);
-
-        internal bool Includes(RhinoView view)
-            => view.Document is { IsClosing: false } owner && Document.ForAll(document => document.RuntimeSerialNumber == owner.RuntimeSerialNumber);
 
         internal IO<Seq<RhinoDoc>> Documents => IO.lift(() => Document.Map(static doc => Seq(doc))
             .IfNone(static () => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false))).Filter(static doc => !doc.IsHeadless && !doc.IsClosing)).OnMainThread;
@@ -91,6 +80,15 @@ public closed record WidgetHost {
                 + Viewports.DetailChanged.Choose(args => Conversions.Present(args.PageView is { } page && Includes(page), unit))
                 + Viewports.PageChanged.Choose(args => Conversions.Present(Document.ForAll(doc => doc.RuntimeSerialNumber == args.DocumentSerialNumber), unit)))
                 .Signal(perTurn: true);
+
+        public Overlay Where(Func<ViewportRef, bool> accepts)
+            => this with { Accepts = Some(Accepts.Map<Func<ViewportRef, bool>>(prior => view => prior(view) && accepts(view)).IfNone(accepts)) };
+
+        public IO<bool> Shows(RhinoDoc doc, Guid viewport)
+            => Restricted ? Resolve(this, doc).Map(views => views.Exists(view => view.Id == viewport)).Bracket() : IO.pure(value: true);
+
+        internal bool Includes(RhinoView view)
+            => view.Document is { IsClosing: false } owner && Document.ForAll(document => document.RuntimeSerialNumber == owner.RuntimeSerialNumber);
     }
 
     public sealed record DocumentObject(RhinoDoc Document, (string Singular, string Plural) Name) : WidgetHost {
@@ -106,6 +104,10 @@ public closed record WidgetHost {
     }
 
     public sealed record Drawn(RhinoDoc Document) : WidgetHost;
+
+    private sealed record Installation(EnvIO Scope, Option<uint> Serial, ShownWidget Widget);
+
+    private enum RefreshState { Closed, Idle, Queued, Drawing, Dirty }
 
     // --- [DOCUMENTS]
 
@@ -174,8 +176,6 @@ public closed record WidgetHost {
                     .Map(static owner => (owner.Id, owner.RuntimeSerialNumber)))),
             static doc => DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
                 + DocumentEvents.ObjectChanges(doc).Signal() + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal());
-
-    private sealed record Installation(EnvIO Scope, Option<uint> Serial, ShownWidget Widget);
 
     private static IO<ShownWidget> Follow<TState>(WidgetDefinition<TState> definition, Func<RhinoDoc, Guid, WidgetSource<TState>.State> source,
         Func<RhinoDoc, IO<HashMap<Guid, uint>>> owners, Func<RhinoDoc, HostEvent<Unit>> changes) where TState : notnull
@@ -265,8 +265,6 @@ public closed record WidgetHost {
             });
 
     // --- [REFRESHING]
-
-    private enum RefreshState { Closed, Idle, Queued, Drawing, Dirty }
 
     internal static IO<IO<Unit>> Refresh(IO<Unit> draw)
         => from state in Scopes.Acquired(IO.lift(static () => Ref(RefreshState.Idle)), frame => frame.Exchange(static _ => RefreshState.Closed).Map(unit))

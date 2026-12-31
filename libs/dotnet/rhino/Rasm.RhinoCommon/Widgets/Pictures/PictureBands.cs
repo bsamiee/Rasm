@@ -19,21 +19,17 @@ namespace Rasm.RhinoCommon.Widgets.Pictures;
 
 public sealed record PictureBand(Key Id, string Label, Fin<IO<Unit>> Pick) {
     public bool Current { get; init; }
-
     public Option<CameraPicture> Picture { get; init; }
 }
 
 public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> Bands) {
     private static readonly TimingCurve.Eased s_fill = new(NodaTime.Duration.FromMilliseconds(300), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
+
     public Option<TimingCurve> Follow { get; init; }
     public Fraction MinimumFocus { get; init; } = Fraction.Clamped(0.34f);
-
     public (string Loading, string Failed) Unavailable { get; init; } = (LocalText.Of("Loading").Local, LocalText.Of("Unavailable").Local);
-
     public Option<Key> Filling { get; init; }
-
     public Option<(CameraView Viewer, Tolerances Tolerance)> Over { get; init; }
-
     public Unicolour Shade { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
     public Option<Unicolour> Chosen { get; init; }
@@ -49,8 +45,6 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
                Some: over => Camera.VisibleWindow(over.Viewer, over.Tolerance),
                None: static () => Some(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing)))
            select Drawn(state, theme, visible);
-
-    // --- [LAYOUT]
 
     private Widget Drawn<TState>(WidgetState<TState> state, SolvedTheme theme, UnitRect visible) where TState : notnull {
         Option<Key> hover = state.Hovered.Filter(key => Filling.IsNone && Bands.Exists(band => band.Id == key && band.Pick.IsSucc));
@@ -80,8 +74,6 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
         Fraction At(float offset) => visible.Low.X.Toward(visible.High.X, offset).IfNone(visible.Low.X);
     }
 
-    // --- [PICTURES]
-
     private Widget Pictured(PictureBand band, Fin<PartInput> input, UnitRect crop)
         => input.Match(
             Succ: choice => band.Picture.Map<Widget>(picture => new WidgetPart(picture with { Clip = Some(crop), Unavailable = Some(Unavailable) }) { Input = choice }).IfNone(Widget.Empty),
@@ -91,8 +83,6 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
                     Tooltip = error.Message, Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(Shade), OccludedOpacity = 1d },
                 };
             });
-
-    // --- [RULER]
 
     private Widget Ruled<TState>(WidgetState<TState> state, SolvedTheme theme, Rectangle3d area,
         Seq<(PictureBand Band, float Left, float Right, Fin<PartInput> Input)> spans, Option<Key> hover, double width) where TState : notnull {

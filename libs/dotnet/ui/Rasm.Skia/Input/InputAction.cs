@@ -49,13 +49,6 @@ public sealed partial class InputAction {
     public static readonly InputAction Top = new(PhysicalAxis.Vertical, -1, Granularity.End, Chord(ConsoleKey.Home, KeyModifiers.Primary, KeyModifiers.Shift));
     public static readonly InputAction Bottom = new(PhysicalAxis.Vertical, 1, Granularity.End, Chord(ConsoleKey.End, KeyModifiers.Primary, KeyModifiers.Shift));
 
-    internal Option<Bearing> Toward { get; }
-    internal bool Offered { get; }
-    internal bool Activates { get; }
-    public bool Repeats { get; }
-    public string Name { get; }
-    private readonly Seq<(KeyEquivalent Key, KeyModifiers Required, KeyModifiers Allowed)> _keys;
-
     private static readonly Lazy<HashMap<KeyEquivalent, Seq<(KeyModifiers Required, KeyModifiers Allowed, InputAction InputAction)>>> s_bindings = new(static () =>
         toHashMap(toSeq(Items).Bind(static act => act._keys.Map(chord => (chord.Key, chord.Required, chord.Allowed, InputAction: act)))
             .GroupBy(static chord => chord.Key)
@@ -63,6 +56,14 @@ public sealed partial class InputAction {
                 .OrderByDescending(static chord => int.PopCount((int)chord.Required))
                 .ThenBy(static chord => int.PopCount((int)chord.Allowed))
                 .Select(static chord => (chord.Required, chord.Allowed, chord.InputAction))).Strict()))));
+
+    private readonly Seq<(KeyEquivalent Key, KeyModifiers Required, KeyModifiers Allowed)> _keys;
+
+    internal Option<Bearing> Toward { get; }
+    internal bool Offered { get; }
+    internal bool Activates { get; }
+    public bool Repeats { get; }
+    public string Name { get; }
 
     private InputAction(PhysicalAxis along, int sign, Granularity granularity, (KeyEquivalent Key, KeyModifiers Required, KeyModifiers Allowed) chord,
         [CallerMemberName] string name = "")

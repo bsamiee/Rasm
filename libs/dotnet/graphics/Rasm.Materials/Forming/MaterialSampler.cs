@@ -12,15 +12,10 @@ public sealed record MaterialPoints(
     SurfaceTexture Places,
     SurfaceTexture Steps) {
     public Seq<MaterialPlane> Planes { get; init; }
-
     public Option<(SurfaceTexture Texture, ulong Mask)> Rows { get; init; }
-
     public Option<SurfaceTexture> Slots { get; init; }
-
     public Seq<(uint Slot, SurfaceIdentity Identity)> Objects { get; init; }
-
     public float Spacing { get; init; } = 1f;
-
     public ulong Contents { get; init; }
 
     internal Seq<SurfaceTexture> Textures
@@ -49,11 +44,19 @@ public sealed record MaterialView(MaterialMeasure Measure, material_texel Mean);
 public sealed unsafe class MaterialSampler : IDisposable {
     private readonly MaterialSession _session;
 
-    public MaterialDesign Design => _session.Program.Design;
+    private MaterialSampler(MaterialSession session) => _session = session;
 
+    public MaterialDesign Design => _session.Program.Design;
     public MaterialInstance Instance => _session.Instance;
 
-    private MaterialSampler(MaterialSession session) => _session = session;
+    public IO<Seq<PreparedStep>> Prepared
+        => _session.InTurn(IO.lift(() => _session.Read(address => {
+            material_sampled_stage* first = null;
+            nuint count = _session.Library.Table->sampler_stages_read((material_sampler*)address, &first);
+            Seq<MaterialStep> steps = Design.Steps;
+            return Seq(new ReadOnlySpan<material_sampled_stage>(first, checked((int)count))).Map(row => new PreparedStep(
+                row.node < steps.Count ? Some(steps[(int)row.node]) : None, row.preparation is material_preparation.omitted, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
+        })));
 
     internal static IO<MaterialSampler> Of(MaterialProgram program, MaterialDomain.Tile domain, ulong memory, WorkPace pace)
         => IO.lift(() => {
@@ -65,14 +68,8 @@ public sealed unsafe class MaterialSampler : IDisposable {
                 address => table->sampler_destroy((material_sampler*)address)).Map(static planned => new MaterialSampler(planned.Session));
         });
 
-    public void Dispose() => _session.Dispose();
-
-    // --- [EDITING]
-
     public IO<Unit> Edit(MaterialDesign design, Option<MaterialSurroundings> surroundings = default, Option<MaterialInstance> instance = default)
         => _session.InTurn(_session.Edited(design, surroundings, instance));
-
-    // --- [FORMING]
 
     public IO<MaterialView> Write(MaterialPoints points, Option<IProgress<double>> progress = default) => _session.InTurn(Written(points, progress));
 
@@ -97,12 +94,5 @@ public sealed unsafe class MaterialSampler : IDisposable {
             return (status, *share < 1d ? Option<(material_measure Measure, material_texel Mean)>.None : Some((Measure: measure, Mean: mean)));
         }, points, progress, points.Textures).Map(static found => found.Map(static held => new MaterialView(new MaterialMeasure(held.Measure, material_texel.Properties), held.Mean)));
 
-    public IO<Seq<PreparedStep>> Prepared
-        => _session.InTurn(IO.lift(() => _session.Read(address => {
-            material_sampled_stage* first = null;
-            nuint count = _session.Library.Table->sampler_stages_read((material_sampler*)address, &first);
-            Seq<MaterialStep> steps = Design.Steps;
-            return Seq(new ReadOnlySpan<material_sampled_stage>(first, checked((int)count))).Map(row => new PreparedStep(
-                row.node < steps.Count ? Some(steps[(int)row.node]) : None, row.preparation is material_preparation.omitted, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
-        })));
+    public void Dispose() => _session.Dispose();
 }

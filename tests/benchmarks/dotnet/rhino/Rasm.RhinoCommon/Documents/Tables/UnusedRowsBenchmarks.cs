@@ -33,9 +33,9 @@ public class UnusedRowsBenchmarks {
     [Benchmark]
     public UnusedRows Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
 
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_read)).Flatten().Bind(rows => IO.lift(() => Counted(rows))));
-
     private void Counted(UnusedRows rows)
         => DigestValidator.Require(nameof(Read), rows.Counts.Find(ModelComponentType.InstanceDefinition) == Some(Blocks) && rows.Counts.Find(ModelComponentType.Layer).IsNone);
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_read)).Flatten().Bind(rows => IO.lift(() => Counted(rows))));
 }

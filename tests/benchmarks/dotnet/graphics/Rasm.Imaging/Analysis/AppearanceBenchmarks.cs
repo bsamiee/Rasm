@@ -13,12 +13,15 @@ namespace Rasm.Imaging.Benchmarks.Analysis;
 
 [BenchmarkCategory("Analysis", CpuCounterDiagnoser.ProcessCounters)]
 public class AppearanceSearchBenchmarks {
-
-    // --- [MEASURING]
-
     private PixelFrame? _photo;
     private PictureRegion? _region;
     private PictureAppearance? _look;
+
+    private PictureAppearance? _query;
+    private Seq<(int Index, PictureAppearance Look)> _presets;
+
+    [Params(125, 500, 2000)]
+    public int Presets { get; init; }
 
     [GlobalSetup(Target = nameof(Measured))]
     public void PreparePhoto() {
@@ -30,20 +33,6 @@ public class AppearanceSearchBenchmarks {
         DigestValidator.Require(nameof(Measured), _look.Texture.Exists(static texture => texture.Octaves.Count > 0));
         DigestValidator.RequireFiniteInRange(nameof(Measured), _look.Palette.Colors.Sum(static color => (double)color.Share), 1d - 1e-5d, 1d + 1e-5d);
     }
-
-    [Benchmark]
-    public PictureAppearance Measured() => PictureAppearance.Measured(DigestValidator.Required(_photo), DigestValidator.Required(_region)).ThrowIfFail();
-
-    [GlobalCleanup(Target = nameof(Measured))]
-    public void VerifyPhoto() => DigestValidator.RequireEqual(nameof(Measured), DigestValidator.Required(_look), Measured());
-
-    // --- [RANKING]
-
-    private PictureAppearance? _query;
-    private Seq<(int Index, PictureAppearance Look)> _presets;
-
-    [Params(125, 500, 2000)]
-    public int Presets { get; init; }
 
     [GlobalSetup(Target = nameof(Rank))]
     public void PreparePresets() {
@@ -58,8 +47,14 @@ public class AppearanceSearchBenchmarks {
     }
 
     [Benchmark]
+    public PictureAppearance Measured() => PictureAppearance.Measured(DigestValidator.Required(_photo), DigestValidator.Required(_region)).ThrowIfFail();
+
+    [Benchmark]
     public Seq<((int Index, PictureAppearance Look) Item, AppearanceDifference Difference)> Rank()
         => AppearanceSearch.Default.Rank(DigestValidator.Required(_query), _presets, static preset => preset.Look);
+
+    [GlobalCleanup(Target = nameof(Measured))]
+    public void VerifyPhoto() => DigestValidator.RequireEqual(nameof(Measured), DigestValidator.Required(_look), Measured());
 
     [GlobalCleanup(Target = nameof(Rank))]
     public void VerifyRanking() {

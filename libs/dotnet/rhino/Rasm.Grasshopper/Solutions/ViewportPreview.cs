@@ -49,7 +49,7 @@ internal static class ViewportPreview {
 
     private sealed record PreviewFrame(Guises Guises, DisplayRules Rules, bool Wires, bool Faces, bool OnlySelected, Seq<PreviewOwner> Owners);
 
-    // --- [FRAMING]
+    // --- [DRAWING]
 
     internal static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
         => IO.lift(() => document.Objects.DisplayableObjects()
@@ -60,8 +60,6 @@ internal static class ViewportPreview {
                         static (box, parameter) => BoundingBox.Union(box, parameter.DisplayBounds())),
                     (current, widget) => widget.BoundsIn(model, viewport).Map(next => BoundingBox.Union(current, next)))
                 : IO.pure(owner.DisplayBounds())).Map(next => BoundingBox.Union(bounds, next)))).Flatten().OnMainThread;
-
-    // --- [DRAWING]
 
     internal static IO<Unit> Drawn(TimeProvider clock, Document document, SolutionId solution, RhinoDoc model, ViewportRef view, TimeSpan timeout)
         => (from visible in IO.lift(() => Active(document, solution, model)).OnMainThread

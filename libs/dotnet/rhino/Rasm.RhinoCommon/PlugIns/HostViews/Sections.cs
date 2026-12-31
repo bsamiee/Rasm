@@ -50,6 +50,8 @@ public sealed class HostedSection : IDisposable {
     private readonly HostedView _hosted;
     private bool _visible;
 
+    public Option<IHeaderButtonHandler> Header { get; }
+
     public HostedSection(
         EtoCollapsibleSection section, HostView.Section view, IO<RowScope> scope, Option<HostEvent<Unit>> changed = default, Func<bool>? excluded = null, bool visible = true) {
         (_section, _changed, _excluded, _visible) = (section, changed, excluded ?? (static () => false), visible);
@@ -64,14 +66,10 @@ public sealed class HostedSection : IDisposable {
             .Map(static mounted => (int)double.Ceiling(mounted.Content.GetPreferredSize().Height)).IfNone(0);
 
     public bool Hidden => _hosted.Current.Exists(static mounted => !mounted.Content.Visible);
-
-    public Option<IHeaderButtonHandler> Header { get; }
+    private Option<Expander> Expander => Optional(_section.FindParent<Expander>());
 
     public Unit Reread() => _hosted.Reread();
-
     public Unit Visible(bool shown) => ignore(Session.Run((IO.lift(() => { _visible = shown; }) >> Evaluated).OnMainThread));
-
-    private Option<Expander> Expander => Optional(_section.FindParent<Expander>());
 
     private IO<Unit> Evaluated
         => IO.lift(() => _section.Loaded && _excluded()
@@ -101,15 +99,10 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     // --- [IDENTITY]
 
     Guid ICollapsibleSection.Id => _view.Id;
-
     public override string SettingsTag => _view.Id.ToString("D");
-
     public override LocalizeStringPair Caption => _view.Title;
-
     public override Guid PlugInId => Session.Product.IfFail(Guid.Empty);
-
     public override int SectionHeight => _hosted.Height;
-
     public override bool Hidden => _hosted.Hidden;
 
     public override IHeaderButtonHandler NewHeaderButtonHandler() => _hosted.Header.IfNone(base.NewHeaderButtonHandler);
@@ -117,7 +110,6 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     // --- [CALLBACKS]
 
     public override void HolderVisible(bool visible) => _hosted.Visible(visible);
-
     public override void UpdateView(uint flags) => _hosted.Reread();
 
     // --- [CLEANUP]

@@ -26,6 +26,32 @@ public readonly union GpuCommands(IMTLCommandBuffer, MTL4CommitOptions, (IMTLSha
         };
 }
 
+public sealed class Submission : IDisposable {
+    private readonly IMTLCommandBuffer _command;
+    private readonly Task<Fin<Unit>> _ended;
+
+    private Submission(IMTLCommandBuffer command) => (_command, _ended) = (command, CommandStream.EndAsync(command));
+
+    public IO<Unit> Completed => IO.liftAsync(environment => _ended.WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
+
+    public IO<NodaTime.Duration> Took
+        => Completed.Map(_ => NodaTime.Duration.FromSeconds(_command is CommandStream stream ? stream.Took.Gpu : double.Max(_command.GpuEndTime - _command.GpuStartTime, 0d)));
+
+    public static IO<Submission> Of(IMTLCommandBuffer command)
+        => IO.lift(() => {
+            Submission submission = new(command);
+            ignore(command is CommandStream or { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } ? fun(command.Commit)() : unit);
+            return submission;
+        });
+
+    public IO<T> Measured<T>(Reading<T> reading)
+        => Completed.Bind(_ => IO.lift(() => _command is CommandStream stream ? stream.Measured(reading) : reading.From(static asked => Fault.Of(MetalReason.Missing, asked.GetType()))));
+
+    public void Dispose() => _command.Dispose();
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static partial class WorkEnd {
     private static readonly byte[] s_watched = GC.AllocateUninitializedArray<byte>(Environment.SystemPageSize, pinned: true);
 
@@ -61,28 +87,4 @@ internal static partial class WorkEnd {
 
     [LibraryImport(Constants.ObjectiveCLibrary)]
     private static partial void objc_setAssociatedObject(nint owner, nint key, nint value, nuint policy);
-}
-
-public sealed class Submission : IDisposable {
-    private readonly IMTLCommandBuffer _command;
-    private readonly Task<Fin<Unit>> _ended;
-
-    private Submission(IMTLCommandBuffer command) => (_command, _ended) = (command, CommandStream.EndAsync(command));
-
-    public static IO<Submission> Of(IMTLCommandBuffer command)
-        => IO.lift(() => {
-            Submission submission = new(command);
-            ignore(command is CommandStream or { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } ? fun(command.Commit)() : unit);
-            return submission;
-        });
-
-    public IO<Unit> Completed => IO.liftAsync(environment => _ended.WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
-
-    public IO<T> Measured<T>(Reading<T> reading)
-        => Completed.Bind(_ => IO.lift(() => _command is CommandStream stream ? stream.Measured(reading) : reading.From(static asked => Fault.Of(MetalReason.Missing, asked.GetType()))));
-
-    public IO<NodaTime.Duration> Took
-        => Completed.Map(_ => NodaTime.Duration.FromSeconds(_command is CommandStream stream ? stream.Took.Gpu : double.Max(_command.GpuEndTime - _command.GpuStartTime, 0d)));
-
-    public void Dispose() => _command.Dispose();
 }

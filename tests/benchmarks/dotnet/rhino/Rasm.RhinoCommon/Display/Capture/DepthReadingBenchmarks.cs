@@ -54,9 +54,6 @@ public class DepthReadingBenchmarks {
     [Benchmark]
     public ReadOnlyMemory2D<double> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
 
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
-
     private IO<(IO<ReadOnlyMemory2D<double>> Read, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view)
         => from warmed in DisplayBenchHarness.WarmUp(view)
            let source = new DepthSource.View(ViewportTarget.Of(view))
@@ -100,4 +97,7 @@ public class DepthReadingBenchmarks {
         => image.TryGetMemory(out ReadOnlyMemory<double> samples)
             ? samples
             : throw new InvalidDataException("The depth image is not contiguous.");
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

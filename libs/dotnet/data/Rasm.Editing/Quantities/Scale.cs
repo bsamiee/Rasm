@@ -14,7 +14,6 @@ public readonly record struct Limit(double At, Option<Error> Refusal = default) 
     public static Limit Of<TReason>(double at, TReason reason) where TReason : IFaultReason => new(at, Fault.Of(reason, subject: null));
 
     public static implicit operator Limit(double at) => new(at);
-
     public static implicit operator double(Limit limit) => limit.At;
 }
 
@@ -50,12 +49,9 @@ public sealed record Scale(Notation Notation) {
     public bool Signed { get; init; }
     public Option<(double Low, double High)> Usual { get; init; }
     public Option<double> Tolerance { get; init; }
-
     private Option<(double Low, double High)> Grasped { get; init; }
-
     public Option<double> Whole { get; init; }
     public Seq<Detent> Detents { get => field.Filter(mark => double.IsFinite(mark.At) && Passed(mark.At).IsNone); init; }
-
     public double Step { get; init; }
 
     public double Origin {
@@ -64,6 +60,13 @@ public sealed record Scale(Notation Notation) {
     }
 
     public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
+
+    private Option<double> Turn => Curve is ScaleCurve.Periodic { Period: > 0d and < double.PositiveInfinity and var period } ? Some(period) : None;
+    private double PeriodicStart => double.IsFinite(Low.At) ? Low.At : Origin;
+    private Option<double> Pitch => Step is > 0d and < double.PositiveInfinity ? Some(Step) : Grid.Map(static grid => grid.Step);
+
+    private (double Low, double High) Stated
+        => Turn.Filter(_ => double.IsPositiveInfinity(High)).Map(period => (PeriodicStart, PeriodicStart + period)).IfNone((Signed ? -High.At : Low.At, High.At));
 
     public static Scale Of(Notation notation)
         => s_presets.Find(preset => preset.Notation == notation with { Stored = None }).Map(preset => notation.Stored.IsNone ? preset
@@ -92,17 +95,8 @@ public sealed record Scale(Notation Notation) {
 
     // --- [LIMITS]
 
-    private Option<double> Turn => Curve is ScaleCurve.Periodic { Period: > 0d and < double.PositiveInfinity and var period } ? Some(period) : None;
-
-    private double PeriodicStart => double.IsFinite(Low.At) ? Low.At : Origin;
-
-    private (double Low, double High) Stated
-        => Turn.Filter(_ => double.IsPositiveInfinity(High)).Map(period => (PeriodicStart, PeriodicStart + period)).IfNone((Signed ? -High.At : Low.At, High.At));
-
     public Scale Within(Limit low, Limit high) => this with { Low = low, High = high };
-
     public Scale Above(Limit low) => this with { Low = low };
-
     public Scale Below(Limit high) => this with { High = high };
 
     public Option<string> Extent(QuantityFormat format) {
@@ -139,7 +133,6 @@ public sealed record Scale(Notation Notation) {
         };
 
     private bool Under(double size) => Low.Excluded ? !(size > Low) : !(size >= Low) && !Near(size, Low);
-
     private bool Over(double size) => High.Excluded ? size >= High : size > High && !Near(size, High);
 
     private double Stopped(Limit limit)
@@ -185,7 +178,6 @@ public sealed record Scale(Notation Notation) {
             : this;
 
     private double Sized(double value) => Signed ? double.Abs(value) : value;
-
     private double Held(double value, double size) => Signed ? double.CopySign(size, value) : size;
 
     // --- [REACH]
@@ -214,7 +206,6 @@ public sealed record Scale(Notation Notation) {
     }
 
     private double Grain((double Low, double High) range) => Grain(double.Max(double.Abs(range.Low), double.Abs(range.High)));
-
     private double Grain(double value) => Pitch.IfNone(() => Endless ? Magnitude(value) : 0d);
 
     private static double Magnitude(double value)
@@ -233,7 +224,7 @@ public sealed record Scale(Notation Notation) {
 
     // --- [MOVES]
 
-    private Option<double> Pitch => Step is > 0d and < double.PositiveInfinity ? Some(Step) : Grid.Map(static grid => grid.Step);
+    public bool HasStep => Pitch.IsSome || Endless;
 
     internal Seq<double> Sampled((double Low, double High) range, Seq<double> shares, bool centered) {
         double grain = Grain(range);
@@ -291,8 +282,6 @@ public sealed record Scale(Notation Notation) {
                 (_, > 0d and var grain) when double.IsFinite(Coordinate(value)) => Settled(value, grain * double.Min(1d, size.Factor), steps * double.Max(1d, size.Factor)),
                 _ => Moved(value, steps * Percent.Step, size),
             };
-
-    public bool HasStep => Pitch.IsSome || Endless;
 
     public Fin<(int Lane, double Requested, Limit Value)> Scrubbed(double anchor, double travel, double rise, Factor pitch, Factor spacing, Seq<Factor> steps)
         => from valid in Fault.Unless(double.IsFinite(anchor) && double.IsFinite(travel) && double.IsFinite(rise), EditingReason.Range, (anchor, travel, rise))

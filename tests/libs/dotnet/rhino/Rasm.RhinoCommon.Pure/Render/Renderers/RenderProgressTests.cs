@@ -8,10 +8,6 @@ namespace Rasm.RhinoCommon.Pure.Tests.Render.Renderers;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RenderProgressTests {
-    private static RenderProgress Opened(int pass, Option<int> limit, bool forCapture = true) => new(new Size(3, 2), At(0), pass, limit, forCapture);
-
-    private static Instant At(int seconds) => Instant.FromUnixTimeSeconds(seconds);
-
     [Fact]
     public void PausingTwiceAndResumingTwiceExcludesTheEntirePauseExactlyOnce() {
         RenderProgress opened = Opened(pass: 3, limit: Some(4));
@@ -50,4 +46,7 @@ public sealed class RenderProgressTests {
         Assert.Equal(Some(1d), converged.Share);
         Assert.False(converged.With(converged.Control with { Locked = true }, At(0)).Completed);
     }
+
+    private static RenderProgress Opened(int pass, Option<int> limit, bool forCapture = true) => new(new Size(3, 2), At(0), pass, limit, forCapture);
+    private static Instant At(int seconds) => Instant.FromUnixTimeSeconds(seconds);
 }

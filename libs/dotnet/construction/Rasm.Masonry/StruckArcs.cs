@@ -8,22 +8,37 @@ namespace Rasm.Masonry;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class StruckArcs {
+    private const double Kluk = 0.01;
+
+    private static (Complex Shoulder, Complex Seat) Coving {
+        get {
+            double diagonal = double.Sqrt(0.5) / 2d;
+            double reach = 1d - diagonal;
+            return (new(0d, -diagonal), new(-0.25, double.Sqrt((reach - 0.25) * (reach + 0.25)) - diagonal));
+        }
+    }
+
+    private static Seq<ArcTurn> Coved() {
+        (Complex shoulder, Complex seat) = Coving;
+        double haunch = 0.5 + shoulder.Imaginary;
+        Complex foot = Foot + haunch;
+        return [new ArcTurn.To(foot, Beyond(foot, shoulder, haunch)), new ArcTurn.To(shoulder, seat)];
+    }
 
     // --- [POINTS]
+
+    public static ArcTurn.To Crown(Complex center, Complex start) => new(center, Apex(center, Complex.Abs(start - center)));
 
     private static Complex Apex(Complex center, double radius) {
         double offset = double.Abs(center.Real);
         return new(0d, center.Imaginary + double.Sqrt(radius - offset) * double.Sqrt(radius + offset));
     }
 
-    public static ArcTurn.To Crown(Complex center, Complex start) => new(center, Apex(center, Complex.Abs(start - center)));
-
     private static Complex Beyond(Complex center, Complex through, double radius) => center + (center - through) * (radius / Complex.Abs(center - through));
 
     // --- [ARCS]
 
     public static Seq<ArcTurn> Centered(double offset, double rise) => [new ArcTurn.To(new(offset, rise / 2d - (0.25 + offset) / (2d * rise)), new(0d, rise))];
-
     public static Seq<ArcTurn> Gothic(double rise) => [new ArcTurn.To(rise * rise - 0.25, new(0d, rise))];
 
     public static Seq<ArcTurn> Ogee(double rise, double haunch) {
@@ -117,23 +132,6 @@ internal static class StruckArcs {
 
     // --- [KALIL]
 
-    private const double Kluk = 0.01;
-
-    private static (Complex Shoulder, Complex Seat) Coving {
-        get {
-            double diagonal = double.Sqrt(0.5) / 2d;
-            double reach = 1d - diagonal;
-            return (new(0d, -diagonal), new(-0.25, double.Sqrt((reach - 0.25) * (reach + 0.25)) - diagonal));
-        }
-    }
-
-    private static Seq<ArcTurn> Coved() {
-        (Complex shoulder, Complex seat) = Coving;
-        double haunch = 0.5 + shoulder.Imaginary;
-        Complex foot = Foot + haunch;
-        return [new ArcTurn.To(foot, Beyond(foot, shoulder, haunch)), new ArcTurn.To(shoulder, seat)];
-    }
-
     public static ArchProfile Kalil(double rise) {
         Complex ledge = new(-0.25, 0.25);
         return Of(Coved() + Seq<ArcTurn>(ArcTurn.Line(ledge), new ArcTurn.To(new(0d, (rise * rise - 0.125) / (2d * rise - 0.5)), new(0d, rise)))) with {
@@ -160,11 +158,6 @@ internal static class StruckArcs {
             Enclosing = FourCentered(crown.End.Imaginary, Haunch, plumb: far.Real).Line,
         };
     }
-
-    // --- [STRAIGHT]
-
-    public static ArchProfile Shouldered(double rise)
-        => Of([new ArcTurn.To(Foot / 2d, new(-0.25, 0.25)), ArcTurn.Line(new(-0.25, rise)), ArcTurn.Line(new(0d, rise))], Centered(0d, 0.5));
 
     // --- [FOILS]
 
@@ -195,4 +188,7 @@ internal static class StruckArcs {
             crown == ArchCrown.Pointed ? Gothic(double.Sqrt(0.25 + centers.Center.Real)) : Centered(0d, centers.Center.Imaginary + enclosing),
             Some(centers));
     }
+
+    public static ArchProfile Shouldered(double rise)
+        => Of([new ArcTurn.To(Foot / 2d, new(-0.25, 0.25)), ArcTurn.Line(new(-0.25, rise)), ArcTurn.Line(new(0d, rise))], Centered(0d, 0.5));
 }

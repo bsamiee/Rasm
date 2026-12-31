@@ -10,13 +10,24 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class PageViewGroups : Table<PageViewGroup> {
-    private PageViewGroups() { }
-
     public static PageViewGroups Table { get; } = new();
+
+    private PageViewGroups() { }
 
     // --- [ROWS]
 
+    protected override Seq<(Func<PageViewGroup, object?> Read, Func<PageViewGroup, Step<PageViewGroup>> Take)> Contents
+        => [Texts(static row => row.GetUserStrings(), static row => row)];
+
+    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.PageViewGroups.Undelete(index));
+
+    protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort
+        => Conversions.Present(Native.Available, Reordered);
+
     protected override RhinoDocCommonTable<PageViewGroup> Host(RhinoDoc doc) => doc.PageViewGroups;
+    protected override string FreeName(RhinoDoc doc) => doc.PageViewGroups.GetUnusedName();
+    protected override int Insert(RhinoDoc doc, PageViewGroup row) => doc.PageViewGroups.Add(row);
+    protected override bool Write(RhinoDoc doc, PageViewGroup row, int index) => doc.PageViewGroups.Modify(row, index, quiet: true);
 
     protected internal override Seq<PageViewGroup> Live(RhinoDoc doc)
         => toSeq(doc.PageViewGroups.GetSorted()).Map(index => doc.PageViewGroups[index]).Filter(static row => !row.IsDeleted).Strict();
@@ -28,20 +39,6 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
         staged.CopyAttributesFrom(live);
         return staged;
     }
-
-    protected override string FreeName(RhinoDoc doc) => doc.PageViewGroups.GetUnusedName();
-
-    protected override int Insert(RhinoDoc doc, PageViewGroup row) => doc.PageViewGroups.Add(row);
-
-    protected override bool Write(RhinoDoc doc, PageViewGroup row, int index) => doc.PageViewGroups.Modify(row, index, quiet: true);
-
-    protected override Seq<(Func<PageViewGroup, object?> Read, Func<PageViewGroup, Step<PageViewGroup>> Take)> Contents
-        => [Texts(static row => row.GetUserStrings(), static row => row)];
-
-    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.PageViewGroups.Undelete(index));
-
-    protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort
-        => Conversions.Present(Native.Available, Reordered);
 
     private static unsafe Fin<Unit> Reordered(RhinoDoc doc, Seq<int> indices)
         => Native.Refusing(refused => Native.Pinned(indices, order => Native.Value<byte>(

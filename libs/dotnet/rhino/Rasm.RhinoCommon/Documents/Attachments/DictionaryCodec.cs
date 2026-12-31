@@ -24,8 +24,12 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
     private const string Placement = nameof(Placement);
 
     public Option<Func<T, Transform, Fin<T>>> Transformed { get; init; }
-
     public Seq<Func<ArchivableDictionary, Fin<ArchivableDictionary>>> Upgrades { get; init; }
+
+    private Fin<T> Followed(T value, Transform saved, Transform current)
+        => Transformed.Filter(_ => saved != current).Match(
+            Some: follow => Fault.Unless(saved.TryGetInverse(out Transform back), RhinoReason.Unsupported, (Name, saved)).Bind(_ => follow(value, current * back)),
+            None: () => value);
 
     // --- [DICTIONARIES]
 
@@ -63,11 +67,6 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
                               select unit,
                None: () => target.Erase(Name))
            select written;
-
-    private Fin<T> Followed(T value, Transform saved, Transform current)
-        => Transformed.Filter(_ => saved != current).Match(
-            Some: follow => Fault.Unless(saved.TryGetInverse(out Transform back), RhinoReason.Unsupported, (Name, saved)).Bind(_ => follow(value, current * back)),
-            None: () => value);
 
     // --- [OWNERS]
 
@@ -129,9 +128,7 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
     public Option<HostEvent<Unit>> Changed { get; init; }
 
     public IO<Option<T>> Load<T>(DictionaryCodec<T> codec) => Read.Bind(source => IO.lift(() => codec.Read(source, Transform.Identity)));
-
     public IO<Unit> Save<T>(DictionaryCodec<T> codec, T value) => Edit(target => codec.Write(target, Some(value), Transform.Identity));
-
     public IO<Unit> Remove<T>(DictionaryCodec<T> codec) => Edit(target => codec.Write(target, None, Transform.Identity));
 }
 
@@ -144,9 +141,6 @@ public sealed record Placed<T>(Point3d Origin, Vector3d X, Vector3d Y, Vector3d 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DictionaryCodec {
-
-    // --- [CODECS]
-
     public static DictionaryCodec<T> Of<T>(string name, int version, StoreCodec<T> codec)
         => new(
             name, version,
@@ -176,6 +170,7 @@ public static class DictionaryCodec {
 }
 
 public static class AttachedData {
+
     // --- [DICTIONARIES]
 
     extension(CommonObject owner) {
@@ -262,18 +257,6 @@ public static class AttachedData {
 
     // --- [ARCHIVES]
 
-    internal static Fin<ArchivableDictionary> Dictionary(BinaryArchiveReader reader, object subject)
-        => Try.lift(reader.ReadDictionary).Run().Bind(stored => Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, subject).Bind(_ => Conversions.Required(stored, subject: subject)));
-
-    internal static IO<Unit> Write(BinaryArchiveWriter writer, uint typeCode, ArchivableDictionary dictionary)
-        => use(IO.lift(() => Fault.Unless(writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0), RhinoReason.Declined, typeCode)),
-                _ => Calls.Accepted(() => writer.EndWrite3dmChunk() && !writer.WriteErrorOccured))
-            .Bind(_ => IO.lift(() => {
-                writer.WriteDictionary(dictionary);
-                return Fault.Unless(!writer.WriteErrorOccured, RhinoReason.Unwritable, typeCode);
-            }))
-            .Bracket();
-
     public static IO<Seq<T>> Read<T>(File3dm archive, Guid plugIn, Func<BinaryArchiveReader, IO<T>> read)
         => from environment in IO.env
            from entries in IO.lift(() => Conversions.Rows(archive.PlugInData).Filter(data => data.PlugInId == plugIn).Strict())
@@ -285,6 +268,18 @@ public static class AttachedData {
                }),
                RhinoReason.Unreadable, plugIn))))
            select values;
+
+    internal static Fin<ArchivableDictionary> Dictionary(BinaryArchiveReader reader, object subject)
+        => Try.lift(reader.ReadDictionary).Run().Bind(stored => Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, subject).Bind(_ => Conversions.Required(stored, subject: subject)));
+
+    internal static IO<Unit> Write(BinaryArchiveWriter writer, uint typeCode, ArchivableDictionary dictionary)
+        => use(IO.lift(() => Fault.Unless(writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0), RhinoReason.Declined, typeCode)),
+                _ => Calls.Accepted(() => writer.EndWrite3dmChunk() && !writer.WriteErrorOccured))
+            .Bind(_ => IO.lift(() => {
+                writer.WriteDictionary(dictionary);
+                return Fault.Unless(!writer.WriteErrorOccured, RhinoReason.Unwritable, typeCode);
+            }))
+            .Bracket();
 
     // --- [USER_DATA]
 

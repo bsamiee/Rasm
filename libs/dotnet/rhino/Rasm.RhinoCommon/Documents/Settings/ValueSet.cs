@@ -13,16 +13,13 @@ namespace Rasm.RhinoCommon.Documents.Settings;
 public sealed record EntryKey(string Owner, Seq<string> Path, Option<Guid> Target = default) {
     private const char Separator = '.';
 
-    public static string TypeOwner(Guid type) => type.ToString("D", CultureInfo.InvariantCulture);
-
-    public static string Name(Seq<string> path) => string.Join(Separator, path);
-
-    public static EntryKey Named(string owner, string name) => new(owner, toSeq(name.Split(Separator)));
-
     internal EntryKey Field => this with { Target = None };
 
-    public bool Includes(EntryKey key) => this == key || (Target.IsNone && this == key.Field);
+    public static string TypeOwner(Guid type) => type.ToString("D", CultureInfo.InvariantCulture);
+    public static string Name(Seq<string> path) => string.Join(Separator, path);
+    public static EntryKey Named(string owner, string name) => new(owner, toSeq(name.Split(Separator)));
 
+    public bool Includes(EntryKey key) => this == key || (Target.IsNone && this == key.Field);
     internal bool Locked(HashSet<EntryKey> locks) => locks.Contains(this) || (Target.IsSome && locks.Contains(Field));
 }
 
@@ -52,11 +49,10 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 
     // --- [SETS]
 
-    public ValueSet Scoped(Option<IterableNE<EntryKey>> keys) => keys.Match(Some: held => new ValueSet(Entries.Filter((key, _) => held.Any(scope => scope.Includes(key)))), None: () => this);
-
-    public ValueSet Over(ValueSet current, HashSet<EntryKey> locks) => new(Addressed(current.Targets, locks) + current.Entries);
-
     internal Seq<(string Owner, Option<Guid> Target)> Targets => toSeq(Entries.Keys.Select(static key => (key.Owner, key.Target)).Distinct());
+
+    public ValueSet Scoped(Option<IterableNE<EntryKey>> keys) => keys.Match(Some: held => new ValueSet(Entries.Filter((key, _) => held.Any(scope => scope.Includes(key)))), None: () => this);
+    public ValueSet Over(ValueSet current, HashSet<EntryKey> locks) => new(Addressed(current.Targets, locks) + current.Entries);
 
     internal HashMap<EntryKey, string> Addressed(Seq<(string Owner, Option<Guid> Target)> targets, HashSet<EntryKey> locks) {
         ILookup<string, Option<Guid>> byOwner = targets.ToLookup(static row => row.Owner, static row => row.Target, StringComparer.Ordinal);
@@ -77,9 +73,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
     }
 
     public ValueDiff Preview(ValueSet captured, HashSet<EntryKey> locks) => captured.Diff(new ValueSet(Common(captured, locks) + captured.Entries));
-
     public bool Matches(ValueSet captured, HashSet<EntryKey> locks) => Common(captured, locks) is { IsEmpty: false } shared && shared == captured.Entries.Intersect(shared.Keys);
-
     private HashMap<EntryKey, string> Common(ValueSet captured, HashSet<EntryKey> locks) => Addressed(captured.Targets, locks).Intersect(captured.Entries.Keys);
 
     public ValueDiff Diff(ValueSet after)
@@ -137,15 +131,11 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
     public static ValueDiff Unchanged { get; } = new(HashMap<EntryKey, Change<string>>());
 
     public ValueSet Before() => Recalled(Prior);
-
     public ValueSet After() => Recalled(static change => change.ToOption());
-
     public ValueDiff Inverse() => new(Changes.Map(static change => Between(change.ToOption(), Prior(change))));
-
     public ValueDiff Then(ValueDiff later) => new(Changes.Union(later.Changes, static (_, earlier, next) => Between(Prior(earlier), next.ToOption())).Filter(static change => change.HasChanged));
 
     public static ValueDiff Together(Seq<ValueDiff> diffs) => new(diffs.Fold(Unchanged.Changes, static (earlier, later) => earlier + later.Changes));
-
     internal static Change<string> Between(string before, string after) => string.Equals(before, after, StringComparison.Ordinal) ? Change<string>.None : Change<string>.Mapped(before, after);
 
     private static Change<string> Between(Option<string> before, Option<string> after)
@@ -166,12 +156,15 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
 public sealed record ValueBinding : Monoid<ValueBinding> {
     internal sealed record Part(string Owner, Guid Target, ValueSet Defaults, IO<(ValueSet Current, Func<ValueSet, Fin<(ValueDiff Diff, IO<IO<Unit>> Swap)>> Prepare)> Read);
 
-    private Seq<Part> Parts { get; init; }
-
     public static ValueBinding Empty { get; } = new();
 
-    public ValueBinding Combine(ValueBinding rhs) => new() { Parts = Parts + rhs.Parts };
+    private Seq<Part> Parts { get; init; }
 
+    public ValueSet Defaults => ValueSet.Of(Parts.Map(static part => part.Defaults));
+    internal IO<Seq<Part>> Targets => IO.lift(Conversions.Unique(Parts, static part => (part.Owner, part.Target)));
+    public IO<ValueSet> Capture => Targets.Bind(static bindings => Calls.Each(bindings.Map(static binding => binding.Read.Map(static read => read.Current)))).Map(ValueSet.Of);
+
+    public ValueBinding Combine(ValueBinding rhs) => new() { Parts = Parts + rhs.Parts };
     public static ValueBinding operator +(ValueBinding left, ValueBinding right) => left.Combine(right);
 
     public static ValueBinding Of<T>(string owner, Guid target, T @default, StateSource<T> state) where T : notnull
@@ -201,15 +194,6 @@ public sealed record ValueBinding : Monoid<ValueBinding> {
         };
 
     private static bool Same<T>(string owner, Guid target, T held, T expected, ValueSet expectedSet) => Conversions.Same(held, expected) || ValueSet.Fields(owner, held, target: target) == expectedSet;
-
-    // --- [VALUES]
-
-    public ValueSet Defaults => ValueSet.Of(Parts.Map(static part => part.Defaults));
-
-    internal IO<Seq<Part>> Targets => IO.lift(Conversions.Unique(Parts, static part => (part.Owner, part.Target)));
-
-    public IO<ValueSet> Capture => Targets.Bind(static bindings => Calls.Each(bindings.Map(static binding => binding.Read.Map(static read => read.Current)))).Map(ValueSet.Of);
-
     public IO<ValueDiff> Apply(ValueSet incoming, HashSet<EntryKey> locks) => Swap(incoming, locks).Map(static applied => applied.Diff);
 
     internal IO<(ValueDiff Diff, IO<Unit> Restore)> Swap(ValueSet incoming, HashSet<EntryKey> locks)

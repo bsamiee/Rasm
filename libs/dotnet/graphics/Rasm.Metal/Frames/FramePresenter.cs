@@ -26,7 +26,6 @@ public sealed partial record PassAttachments(
     public bool Metal4 { get; init; }
 
     public static PassAttachments Of(MTLRenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture, pass.DefaultRasterSampleCount);
-
     public static PassAttachments Of(MTL4RenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture, pass.DefaultRasterSampleCount) with { Metal4 = true };
 
     private static PassAttachments Of(MTLRenderPassColorAttachmentDescriptorArray colors, IMTLTexture? depth, IMTLTexture? stencil, nuint samples) {
@@ -46,42 +45,27 @@ public sealed partial record PassAttachments(
 
 public sealed record PictureView(Matrix4x4 WorldToClip, Camera Camera, Either<UnitsNet.Length, (IMTLTexture Depth, int Columns, int Rows, UnitsNet.Length Jump)> Surface) {
     public ReadOnlyMemory<Vector4> Sections { get; init; }
-
     public MTLCompareFunction DepthCompare { get; init; } = MTLCompareFunction.LessEqual;
-
     public bool WritesDepth { get; init; }
 }
 
 public sealed record PresentedPicture(IMTLTexture Texture, Either<(Vector2 First, Vector2 Last), PictureView> Place) {
-    public static (Vector2 First, Vector2 Last) Whole => (new(-1f, 1f), new(1f, -1f));
-
     public Option<UnitRect> Crop { get; init; }
-
     public Option<UnitLine> Edge { get; init; }
-
     public float Opacity { get; init; } = 1f;
-
     public bool BottomUp { get; init; }
-
     public bool Blends { get; init; } = true;
-
     public Option<(PixelContent Source, PixelContent Destination)> Color { get; init; }
-
     public uint Frame { get; init; }
-}
 
-// --- [PRESENTER] -----------------------------------------------------------------------
+    public static (Vector2 First, Vector2 Last) Whole => (new(-1f, 1f), new(1f, -1f));
+}
 
 internal enum ShaderFunction {
     ImagingPresentFragment, ImagingPresentPlacedVertex, ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentVertex,
 }
 
 public sealed class FramePresenter {
-    private const int RecordAlignment = 16;
-
-    internal static FrozenDictionary<ShaderFunction, ProgramKey> Programs { get; } = Enum.GetValues<ShaderFunction>()
-        .ToFrozenDictionary(identity, static shader => new ProgramKey(KernelRecord.Shaders, JsonNamingPolicy.SnakeCaseLower.ConvertName(shader.ToString()), []));
-
     private readonly record struct Record(MTLRenderStages Stage, nuint Slot, ReadOnlyMemory<byte> Bytes) {
         internal static Record Of<T>(MTLRenderStages stage, nuint slot, params ReadOnlySpan<T> values) where T : unmanaged => new(stage, slot, MemoryMarshal.AsBytes(values).ToArray());
     }
@@ -107,10 +91,17 @@ public sealed class FramePresenter {
         }
     }
 
+    private const int RecordAlignment = 16;
+
+    internal static FrozenDictionary<ShaderFunction, ProgramKey> Programs { get; } = Enum.GetValues<ShaderFunction>()
+        .ToFrozenDictionary(identity, static shader => new ProgramKey(KernelRecord.Shaders, JsonNamingPolicy.SnakeCaseLower.ConvertName(shader.ToString()), []));
+
     private readonly PipelineCache _pipelines;
     private readonly TexturePool _textures;
 
     internal FramePresenter(PipelineCache pipelines, TexturePool textures) => (_pipelines, _textures) = (pipelines, textures);
+
+    // --- [DRAWING]
 
     public IO<Unit> Prepare(PassAttachments pass, PresentedPicture picture)
         => IO.liftAsync(environment => Task.Run(() => Prepared(_textures.Device, pass, picture).Map(static drawing => fun(drawing.Dispose)()), environment.Token))
@@ -140,6 +131,45 @@ public sealed class FramePresenter {
            from drawing in Prepared(buffer.Device, pass with { Metal4 = true }, picture)
            from held in Try.lift(Fin<Unit> () => Encoded(encoder, buffer, drawing).Map(_ => commands.Keep(drawing))).Run().MapFail(error => fun(drawing.Dispose)().Return(error))
            select held;
+
+    private Fin<Unit> Encoded(IMTL4RenderCommandEncoder encoder, IMTL4CommandBuffer commands, Drawing drawing) {
+        Seq<int> offsets = drawing.Records.Scan(0, static (offset, record) => offset + (record.Bytes.Length + RecordAlignment - 1) / RecordAlignment * RecordAlignment).Strict();
+        byte[] packed = new byte[offsets[^1]];
+        drawing.Records.Zip(offsets).Iter(row => row.First.Bytes.CopyTo(packed.AsMemory(row.Second)));
+        return from values in _textures.Leased(packed).Map(drawing.Hold)
+               from tables in drawing.Records.Map(static record => record.Stage).Distinct().TraverseM(stage => Table(stage, values.Buffer)).As()
+               from resident in Resident([values.Buffer, .. drawing.Textures.Map(static row => row.Texture)])
+               select Drawn(resident, tables);
+
+        Fin<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> Table(MTLRenderStages stage, IMTLBuffer values) {
+            Seq<(Record First, int Second)> bound = drawing.Records.Zip(offsets).Filter(row => row.First.Stage == stage).Strict();
+            using MTL4ArgumentTableDescriptor descriptor = new() { MaxBufferBindCount = bound.Fold((nuint)0, static (most, row) => nuint.Max(most, row.First.Slot + 1)), MaxTextureBindCount = 1 };
+            return PipelineCache.Refused(_textures.Device.CreateArgumentTable(descriptor, out NSError? error), error, stage).Map(drawing.Hold).Map(table => {
+                bound.Iter(row => table.SetAddress(values.GpuAddress + (ulong)row.Second, row.First.Slot));
+                drawing.Textures.Filter(row => row.Stage == stage).Iter(row => table.SetTexture(row.Texture.GpuResourceId, 0));
+                return (stage, table);
+            });
+        }
+
+        Fin<IMTLResidencySet> Resident(IMTLAllocation[] allocations) {
+            using MTLResidencySetDescriptor descriptor = new() { InitialCapacity = (nuint)allocations.Length };
+            return PipelineCache.Refused(_textures.Device.CreateResidencySet(descriptor, out NSError error), error, allocations.Length).Map(drawing.Hold).Map(resident => {
+                resident.AddAllocations(allocations);
+                resident.Commit();
+                return resident;
+            });
+        }
+
+        Unit Drawn(IMTLResidencySet resident, Seq<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> tables) {
+            commands.UseResidencySet(resident);
+            encoder.SetRenderPipelineState(drawing.Pipeline.Value);
+            encoder.SetDepthStencilState(drawing.Depth.Value);
+            encoder.SetCullMode(MTLCullMode.None);
+            tables.Iter(row => encoder.SetArgumentTable(row.Table, row.Stage));
+            encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, drawing.Vertices);
+            return unit;
+        }
+    }
 
     // --- [PLACES]
 
@@ -228,45 +258,4 @@ public sealed class FramePresenter {
                                       },
                                   })).ToFin(Fault.Of(ImagingReason.Unsupported, mapping)),
             None: static () => Option<imaging_present_color>.None);
-
-    // --- [METAL_4]
-
-    private Fin<Unit> Encoded(IMTL4RenderCommandEncoder encoder, IMTL4CommandBuffer commands, Drawing drawing) {
-        Seq<int> offsets = drawing.Records.Scan(0, static (offset, record) => offset + (record.Bytes.Length + RecordAlignment - 1) / RecordAlignment * RecordAlignment).Strict();
-        byte[] packed = new byte[offsets[^1]];
-        drawing.Records.Zip(offsets).Iter(row => row.First.Bytes.CopyTo(packed.AsMemory(row.Second)));
-        return from values in _textures.Leased(packed).Map(drawing.Hold)
-               from tables in drawing.Records.Map(static record => record.Stage).Distinct().TraverseM(stage => Table(stage, values.Buffer)).As()
-               from resident in Resident([values.Buffer, .. drawing.Textures.Map(static row => row.Texture)])
-               select Drawn(resident, tables);
-
-        Fin<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> Table(MTLRenderStages stage, IMTLBuffer values) {
-            Seq<(Record First, int Second)> bound = drawing.Records.Zip(offsets).Filter(row => row.First.Stage == stage).Strict();
-            using MTL4ArgumentTableDescriptor descriptor = new() { MaxBufferBindCount = bound.Fold((nuint)0, static (most, row) => nuint.Max(most, row.First.Slot + 1)), MaxTextureBindCount = 1 };
-            return PipelineCache.Refused(_textures.Device.CreateArgumentTable(descriptor, out NSError? error), error, stage).Map(drawing.Hold).Map(table => {
-                bound.Iter(row => table.SetAddress(values.GpuAddress + (ulong)row.Second, row.First.Slot));
-                drawing.Textures.Filter(row => row.Stage == stage).Iter(row => table.SetTexture(row.Texture.GpuResourceId, 0));
-                return (stage, table);
-            });
-        }
-
-        Fin<IMTLResidencySet> Resident(IMTLAllocation[] allocations) {
-            using MTLResidencySetDescriptor descriptor = new() { InitialCapacity = (nuint)allocations.Length };
-            return PipelineCache.Refused(_textures.Device.CreateResidencySet(descriptor, out NSError error), error, allocations.Length).Map(drawing.Hold).Map(resident => {
-                resident.AddAllocations(allocations);
-                resident.Commit();
-                return resident;
-            });
-        }
-
-        Unit Drawn(IMTLResidencySet resident, Seq<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> tables) {
-            commands.UseResidencySet(resident);
-            encoder.SetRenderPipelineState(drawing.Pipeline.Value);
-            encoder.SetDepthStencilState(drawing.Depth.Value);
-            encoder.SetCullMode(MTLCullMode.None);
-            tables.Iter(row => encoder.SetArgumentTable(row.Table, row.Stage));
-            encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, drawing.Vertices);
-            return unit;
-        }
-    }
 }

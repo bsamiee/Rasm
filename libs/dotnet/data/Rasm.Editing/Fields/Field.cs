@@ -5,11 +5,11 @@ namespace Rasm.Editing.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Field<TState> : Row<TState> where TState : notnull {
-    public abstract Property<TState> Property { get; }
-
     public Option<Group<TState>> Folded { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
     public Option<(Command<TState> Command, Func<TState, bool> Active)> Action { get; init; }
+
+    public abstract Property<TState> Property { get; }
 
     private protected sealed override Option<(string Name, Option<string> Help, Key Key)> Origin => (Property.Name, Property.Help, Property.Key);
 
@@ -17,11 +17,8 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
         => [.. Folded.ToSeq(), .. Actions, .. Action.Map(static action => action.Command).ToSeq()];
 
     public abstract TResult Read<TResult>(FieldReader<TState, TResult> reader);
-
     public abstract override Field<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
-
     public abstract Field<TState> Defaulted(Func<TState, TState> rest);
-
     internal abstract override Field<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change);
 
     private protected TField Changed<TField, TRow>(TField field, Func<TRow, Option<TRow>> change) where TField : Field<TState> where TRow : Row
@@ -45,7 +42,6 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
 
 public abstract record FieldReader<TState, TResult> where TState : notnull {
     public abstract TResult Read<T>(Field<TState, T> field) where T : notnull;
-
     public abstract TResult Read<T>(Items<TState, T> items) where T : notnull;
 }
 
@@ -75,9 +71,7 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public Option<Func<T, Key>> Identity { get; init; } = Item<T>.Identifier;
 
     public Option<Func<TState, T, IndexEntry>> Indexed { get; init; }
-
     public Option<Func<TState, T, Option<SearchMatch>>> Matched { get; init; }
-
     public Option<Func<TState, T, SearchFact, IO<Unit>>> Followed { get; init; }
 
     public Option<Field<TState>> Selected { get; init; }
@@ -87,14 +81,12 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public Option<Func<TState, T, IO<Unit>>> Activated { get; init; }
     public Option<Func<TState, T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public Option<Func<TState, HashSet<Key>, IO<Unit>>> Viewed { get; init; }
-
     public Option<Func<TState, Seq<T>, Func<EditPhase, IO<bool>>>> Carried { get; init; }
 
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
 
     public override Property<TState> Property => Member;
-
     public override Seq<Row<TState>> Children => [.. base.Children, .. Selected.ToSeq(), .. Added.ToSeq()];
 
     public override TResult Read<TResult>(FieldReader<TState, TResult> reader) => reader.Read(this);

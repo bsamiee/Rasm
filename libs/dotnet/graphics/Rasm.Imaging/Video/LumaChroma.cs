@@ -15,9 +15,13 @@ public sealed record LumaChroma : IEffect<LumaChroma> {
     public static LumaChroma ChromaOnly { get; } = new() { Luma = 0f, Pedestal = 0.5f };
 
     public MatrixCoefficients Matrix { get; init; } = MatrixCoefficients.Rec709;
+
     [Usual(0d, 2d)] public float Luma { get; init; } = 1f;
+
     [Usual(-1d, 1d)] public float Pedestal { get; init; }
+
     [Usual(0d, 2d)] public float Chroma { get; init; } = 1f;
+
     public ShortSideLength LumaSoftening { get; init; } = ShortSideLength.Create(0f);
     public ShortSideLength ChromaSoftening { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(2d));
 

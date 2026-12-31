@@ -42,7 +42,6 @@ public abstract record WidgetLink<TState> where TState : notnull {
     };
 
     public abstract Key Key { get; }
-
     internal abstract Row<TState> Row { get; }
 
     // --- [PORTS]
@@ -83,12 +82,11 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     private static readonly Seq<T> s_booleans = toSeq(new[] { false, true }.OfType<T>()).Strict();
     private static readonly bool s_compact = s_shape is StateShape.Sequence { Element: not StateShape.Maybe } && Slot.Element(typeof(T)).IsNone;
 
-    public override Key Key => Property.Key;
-
     public Func<WidgetItem<TState>, Tree<T>, Option<Site>> Locate { get; init; } = static (item, _) => Some(item.Address);
     public Option<(Func<T, Seq<double>> Read, Func<T, Seq<double>, Fin<T>> Write, Seq<Option<Scale>> Scales)> Components { get; init; }
     public Option<Func<T, T, double, Fin<T>>> Interpolate { get; init; }
 
+    public override Key Key => Property.Key;
     internal override Row<TState> Row => new Field<TState, T>(Property);
 
     // --- [PORTS]

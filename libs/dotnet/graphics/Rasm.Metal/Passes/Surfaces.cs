@@ -87,7 +87,23 @@ internal static class Surfaces {
             => PlannedOperation.Of(nameof(Planners.viewport_occlusion_plan), Searched(view, search), wanted, Seen<viewport_occlusion_role>(view) + beside);
     }
 
-    // --- [LIGHT]
+    internal static viewport_plane Placed(ScenePlane plane, (double X, double Y, double Z) origin)
+        => new() { origin = Apart(plane.Origin, origin), across = plane.Axes.Across, up = plane.Axes.Up };
+
+    private static double[] Place((double X, double Y, double Z) place) => [place.X, place.Y, place.Z];
+
+    private static Vector3 Apart((double X, double Y, double Z) place, (double X, double Y, double Z) from)
+        => new((float)(place.X - from.X), (float)(place.Y - from.Y), (float)(place.Z - from.Z));
+
+    private static float Points(UnitsNet.Length length) => (float)length.DtpPoints.ToDouble();
+    private static PixelExtent Canvas(ViewSurface view) => view.Window.Map(static held => held.Extent).IfNone(view.Camera.Lens.Extent);
+
+    internal static Seq<(TRole Role, PlannedSource Source)> Seen<TRole>(ViewSurface view) where TRole : unmanaged, Enum
+        => Seq((Role: viewport_surface_role.positions, Picture: view.Located ? Some(view.Points) : None), (Role: viewport_surface_role.normals, Picture: view.Normals),
+                (Role: viewport_surface_role.identities, Picture: view.Identities), (Role: viewport_surface_role.depths, Picture: view.Located ? None : Some(view.Points)))
+            .Map(static row => (Unsafe.BitCast<viewport_surface_role, TRole>(row.Role), new PlannedSource(row.Picture)));
+
+    // --- [LIGHTING]
 
     private static viewport_occlusion Searched(ViewSurface view, AmbientOcclusion search)
         => new() {
@@ -260,18 +276,6 @@ internal static class Surfaces {
         return row;
     }
 
-    internal static viewport_plane Placed(ScenePlane plane, (double X, double Y, double Z) origin)
-        => new() { origin = Apart(plane.Origin, origin), across = plane.Axes.Across, up = plane.Axes.Up };
-
-    private static double[] Place((double X, double Y, double Z) place) => [place.X, place.Y, place.Z];
-
-    private static Vector3 Apart((double X, double Y, double Z) place, (double X, double Y, double Z) from)
-        => new((float)(place.X - from.X), (float)(place.Y - from.Y), (float)(place.Z - from.Z));
-
-    private static float Points(UnitsNet.Length length) => (float)length.DtpPoints.ToDouble();
-
-    private static PixelExtent Canvas(ViewSurface view) => view.Window.Map(static held => held.Extent).IfNone(view.Camera.Lens.Extent);
-
     // --- [ISOLINES]
 
     internal static Fin<Work> Encode(DrawnIsolines lines, PixelExtent extent)
@@ -311,11 +315,4 @@ internal static class Surfaces {
             width = cells.Columns, knots = pins.Of<field_knot>(knots), knot_count = (nuint)knots.Length,
         };
     }
-
-    // --- [ROLES]
-
-    internal static Seq<(TRole Role, PlannedSource Source)> Seen<TRole>(ViewSurface view) where TRole : unmanaged, Enum
-        => Seq((Role: viewport_surface_role.positions, Picture: view.Located ? Some(view.Points) : None), (Role: viewport_surface_role.normals, Picture: view.Normals),
-                (Role: viewport_surface_role.identities, Picture: view.Identities), (Role: viewport_surface_role.depths, Picture: view.Located ? None : Some(view.Points)))
-            .Map(static row => (Unsafe.BitCast<viewport_surface_role, TRole>(row.Role), new PlannedSource(row.Picture)));
 }

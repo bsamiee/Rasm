@@ -1,7 +1,3 @@
-#if !WINDOWS
-using System.Runtime.Versioning;
-using Rhino.FileIO;
-#endif
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -9,6 +5,10 @@ using Rasm.Storage.Files;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;
+#if !WINDOWS
+using System.Runtime.Versioning;
+using Rhino.FileIO;
+#endif
 
 namespace Rasm.RhinoCommon.Tests.Documents.Blocks;
 
@@ -64,7 +64,6 @@ public sealed class LinksTests(Fixtures fixtures) {
     }
 
 #if !WINDOWS
-
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]

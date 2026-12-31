@@ -8,7 +8,6 @@ namespace Rasm.Geometry.Tests.Curves;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class VectorPathTests {
-    private static VectorPath Read(string data) => VectorPath.From(data).ThrowIfFail();
 
     // --- [READING]
 
@@ -24,6 +23,8 @@ public sealed class VectorPathTests {
     [InlineData("M10 20q5 5 10 0t10 0L40 20T50 20", "M10 20Q15 25 20 20Q25 15 30 20L40 20Q40 20 50 20")]
     [InlineData("M5 5A0 3 0 0 1 9 9a2 2 0 0 1 0 0", "M5 5L9 9")]
     public void ShortenedDataReadsAsItsPlainForm(string shortened, string plain) => Assert.Equal(Read(plain), Read(shortened));
+
+    private static VectorPath Read(string data) => VectorPath.From(data).ThrowIfFail();
 
     [Theory]
     [InlineData("M 20 100 H 40#90", "M 20 100 L 40 100", "#90")]

@@ -12,9 +12,7 @@ namespace Rasm.Materials.Designs;
 
 public sealed record MaterialInput(string Path, string Title) {
     public bool IsSurface { get; init; }
-
     public Seq<string> Section { get; init; }
-
     public Option<string> Help { get; init; }
 }
 
@@ -24,17 +22,13 @@ public sealed record MaterialLink(string From, string To, MaterialInput Input) {
 
 internal sealed record StageRow(string List, string Place, Option<string> Name, string Taking, string Making, Seq<string> Stages) {
     internal Option<JsonNode> On { get; init; }
-
     internal bool Lays { get; init; }
 
     internal string Key => Name.IfNone(Place);
-
     internal bool Inner => List.StartsWith("chains.", StringComparison.Ordinal);
 
     internal bool Takes(string key) => Name == Some(key) || string.Equals(Taking, key, StringComparison.Ordinal);
-
     internal bool Makes(string key) => Name == Some(key) || string.Equals(Making, key, StringComparison.Ordinal);
-
     internal bool Stays(HashSet<string> gone) => Lays ? !Stages.ForAll(gone.Contains) : !gone.Contains(Making);
 
     internal static Seq<StageRow> Of(MaterialDesign design) {
@@ -148,6 +142,8 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
         ]);
     }
 
+    private static Fault<MaterialReason> Refused(MaterialReason reason, StageRow row, string input) => Fault.Of(reason, new MaterialRefusal($"{row.Key}.{input}"));
+
     // --- [CONTROLS]
 
     internal Fin<MaterialDesign> Followed(MaterialDesign design) {
@@ -186,8 +182,6 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
             return (offered.Find(held => held.Lane == read) || offered.Head).Map(static held => held.Driver);
         }
     }
-
-    private static Fault<MaterialReason> Refused(MaterialReason reason, StageRow row, string input) => Fault.Of(reason, new MaterialRefusal($"{row.Key}.{input}"));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

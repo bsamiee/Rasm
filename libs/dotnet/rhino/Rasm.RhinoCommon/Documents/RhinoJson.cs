@@ -16,13 +16,9 @@ namespace Rasm.RhinoCommon.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record Coordinate(UnitsNet.Angle Latitude, UnitsNet.Angle Longitude);
-
 file sealed record CustomUnit(string Name, double MetersPerUnit);
-
 file sealed record OfficeSheet(string Name, UnitsNet.Length Width, UnitsNet.Length Height);
-
 file sealed record EmittedColor(Color? Diffuse = null, UnitsNet.Temperature? Temperature = null, ColorFilter? Filter = null);
-
 file sealed record EmittedPower(UnitsNet.Power? Power = null, UnitsNet.LuminousFlux? Flux = null, UnitsNet.LuminousIntensity? Intensity = null);
 
 file sealed class ColorJson : JsonConverter<Color> {
@@ -117,7 +113,6 @@ public static class RhinoJson {
     }.WithCases();
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
-
     public static Fin<T> Decoded<T>(string name, string text) => Decoded(name, () => JsonSerializer.Deserialize<T>(text, Options));
 
     public static Fin<T> Decoded<T>(string name, Func<T?> read)

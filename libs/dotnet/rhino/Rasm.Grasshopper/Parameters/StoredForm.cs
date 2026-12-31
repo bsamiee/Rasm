@@ -38,10 +38,7 @@ public sealed record StoredForm<T>(Func<IWriter, Name, T, Fin<Unit>> Encode, Fun
     private static readonly ConditionalWeakTable<object, StoredValue> s_newer = [];
 
     private Func<IReader, Name, int, Fin<T>> Earlier { get; init; } = static (_, name, stored) => Fault.Of(RhinoReason.Unsupported, (name, stored));
-
     public int Version { get; init; } = 1;
-
-    // --- [VERSIONS]
 
     public StoredForm<TNext> Then<TNext>(Func<T, Fin<TNext>> change, StoredForm<TNext>? next = null) where TNext : notnull
         => (next ?? StoredForm.Of<TNext>()) with {
@@ -56,15 +53,11 @@ public sealed record StoredForm<T>(Func<IWriter, Name, T, Fin<Unit>> Encode, Fun
             > 0 => Fault.Of(RhinoReason.Unsupported, (name, Stored: stored, Current: Version)),
         };
 
-    // --- [WRITING]
-
     public Fin<Unit> Write(IWriter writer, Name name, T value)
         => s_newer.TryGetValue(value, out StoredValue? newer) ? newer.Write(writer, name) : Try.lift(() => {
             Node staged = Node.Create(writer.Name);
             return Encode(staged, name, value).Map(_ => StoredForm.Numbered(staged, name, Version)).Map(_ => StoredForm.Added(writer, staged));
         }).Run();
-
-    // --- [READING]
 
     public Fin<Envelope<T, StoredValue>> Open(IReader reader, Name name) => Try.lift(() => Opened(reader, name)).Run();
 

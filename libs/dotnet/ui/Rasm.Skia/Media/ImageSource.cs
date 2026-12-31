@@ -60,9 +60,9 @@ public sealed record ImageRules {
 
     internal SKRect Placed(SKRect bounds, SKSize natural) => FinitePositive(bounds.Size) && FinitePositive(natural) ? Drawable(Fit.Fitted(bounds, natural)) : SKRect.Empty;
 
-    private static SKRect Drawable(SKRect rect) => FinitePositive(rect.Size) ? rect : SKRect.Empty;
-
     internal static bool FinitePositive(SKSize size) => size is { Width: > 0f and < float.PositiveInfinity, Height: > 0f and < float.PositiveInfinity };
+
+    private static SKRect Drawable(SKRect rect) => FinitePositive(rect.Size) ? rect : SKRect.Empty;
 
     // --- [PIXELS]
 
@@ -118,6 +118,9 @@ public sealed record FootprintPolicy {
         int Length(double size, int maximum) => int.Clamp(int.CreateSaturating(double.Ceiling(size * rate - Tolerance)), 1, maximum);
     }
 
+    internal static float DeviceScale(float scale) => scale is > 0f and < float.PositiveInfinity ? scale : 1f;
+    internal static bool Positive(SKSizeI size) => size is { Width: > 0, Height: > 0 };
+
     private double Tier(double pixels, double step) {
         double growth = 1d + (float)Growth;
         double units = double.Ceiling(double.Max(1d, (pixels - Tolerance) / step));
@@ -125,10 +128,6 @@ public sealed record FootprintPolicy {
         double lower = double.Ceiling(double.Pow(growth, exponent - 1d));
         return step * (lower >= units ? lower : double.Max(units, double.Ceiling(double.Pow(growth, exponent))));
     }
-
-    internal static float DeviceScale(float scale) => scale is > 0f and < float.PositiveInfinity ? scale : 1f;
-
-    internal static bool Positive(SKSizeI size) => size is { Width: > 0, Height: > 0 };
 
     private static SKSizeI Capped(SKSizeI size, Option<SKSizeI> limit)
         => limit.Fold(size, static (current, cap) => new SKSizeI(int.Min(current.Width, cap.Width), int.Min(current.Height, cap.Height)));
@@ -173,9 +172,9 @@ public sealed record ImageRendering(SKSamplingOptions Magnification, SKSamplingO
 
     public Fraction MipmapBelow { get; init; } = Fraction.Create(0.75f);
 
-    internal bool PrefersMipmaps(float density) => density < (float)MipmapBelow && (Minification.Mipmap is not SKMipmapMode.None || Minification.IsAniso);
-
     internal SKSamplingOptions RasterMinification => Minification.IsAniso ? Auto.Minification : Minification;
+
+    internal bool PrefersMipmaps(float density) => density < (float)MipmapBelow && (Minification.Mipmap is not SKMipmapMode.None || Minification.IsAniso);
 }
 
 public closed record ImageSource : IDisposable {
@@ -201,14 +200,14 @@ public closed record ImageSource : IDisposable {
             : base(info.WithSize(Oriented(origin, info.Size).Shown), data)
             => (Data, Origin, FrameCount) = (data, origin, frames);
 
+        public bool Animated => FrameCount > 1;
+
         [MethodShape]
         public static Fin<Encoded> Validated(SKData data) {
             using SKCodec? codec = SKCodec.Create(data);
             return Optional(codec).Filter(static read => read.Info is { Width: > 0, Height: > 0 })
                 .Map(read => new Encoded(data, read.Info, read.EncodedOrigin, read.FrameCount)).ToFin(Fault.Of(SkiaReason.Unreadable, data.Size));
         }
-
-        public bool Animated => FrameCount > 1;
 
         internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored) {
             bool transpose = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;

@@ -9,12 +9,21 @@ namespace Rasm.Testing;
 public sealed record Fixture<T>(T Value, Func<TestResult, IO<Unit>> Settle);
 
 public sealed class Fixtures : INotifyTestLifecycleAsync {
-    private ImmutableDictionary<ITest, Seq<Func<TestResult, IO<Unit>>>> _taken = [];
-
     public static IO<Fixture<DirectoryInfo>> Folder { get; } = IO.lift(static () => {
         TemporaryFolder folder = new();
         return new Fixture<DirectoryInfo>(folder.Root, _ => IO.lift(folder.Dispose));
     });
+
+    private ImmutableDictionary<ITest, Seq<Func<TestResult, IO<Unit>>>> _taken = [];
+
+    private static async ValueTask SettledAsync(Seq<Func<TestResult, IO<Unit>>> settlements) {
+        TestResult result = TestContext.Current.TestState?.Result ?? TestResult.NotRun;
+        ExceptionAggregator failures = ExceptionAggregator.Create();
+        foreach (Func<TestResult, IO<Unit>> settle in settlements)
+            await failures.RunAsync(async () => _ = await settle(result).RunAsync(CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+
+        failures.ThrowIfFaulted();
+    }
 
     // --- [LIFECYCLE]
 
@@ -25,15 +34,6 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
 
     public ValueTask OnTestFinishedAsync(IXunitTest test)
         => ImmutableInterlocked.TryRemove(ref _taken, test, out Seq<Func<TestResult, IO<Unit>>> settlements) ? SettledAsync(settlements) : ValueTask.CompletedTask;
-
-    private static async ValueTask SettledAsync(Seq<Func<TestResult, IO<Unit>>> settlements) {
-        TestResult result = TestContext.Current.TestState?.Result ?? TestResult.NotRun;
-        ExceptionAggregator failures = ExceptionAggregator.Create();
-        foreach (Func<TestResult, IO<Unit>> settle in settlements)
-            await failures.RunAsync(async () => _ = await settle(result).RunAsync(CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
-
-        failures.ThrowIfFaulted();
-    }
 
     // --- [RESOURCES]
 

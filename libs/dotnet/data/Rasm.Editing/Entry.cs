@@ -50,9 +50,7 @@ internal static class SeqPlaces {
         internal int Reached(double at, Func<T, double> place) => Sequences.LowerBound(0, items.Count, index => !(place(items[index]) <= at));
 
         internal Seq<T> Placed(int index, T item) => (items.Take(index).Add(item) + items.Skip(index)).Strict();
-
         internal Seq<T> Omitted(int index) => (items.Take(index) + items.Skip(index + 1)).Strict();
-
         internal Seq<T> Relocated(int index, int to) => items.Omitted(index).Placed(to, items[index]);
     }
 }

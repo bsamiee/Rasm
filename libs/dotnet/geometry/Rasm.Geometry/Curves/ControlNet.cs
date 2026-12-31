@@ -13,11 +13,8 @@ public sealed partial class KnotVector {
     public Seq<double> Knots { get; }
 
     public int Count => Knots.Count - Degree - 1;
-
     public bool IsBezier => Count == Degree + 1 && Knots[0] == Knots[Degree] && Knots[Count] == Knots[^1];
-
     public ParameterSpan Domain => ParameterSpan.Of(Knots[Degree], Knots[Count]);
-
     public Seq<double> Breaks => toSeq(Knots.Skip(Degree + 1).Take(Count - Degree - 1).AsEnumerable().Distinct()).Strict();
 
     [MethodShape]
@@ -85,11 +82,9 @@ public sealed partial class ControlNet {
     private const int Pocket = 64;
 
     public Seq<KnotVector> Axes { get; }
-
     public Seq<Vector256<double>> Controls { get; }
 
     public bool IsRational => Controls.Exists(static control => control[3] is not 1d);
-
     public Vector3D<double> this[int u, int v = 0, int w = 0] => Cartesian(Controls[u + Count(0) * (v + Count(1) * w)]);
 
     public Option<Bounds> Bounds
@@ -97,7 +92,7 @@ public sealed partial class ControlNet {
             ? Some(Geometry.Bounds.FiniteExtent(points))
             : None;
 
-    // --- [CREATION]
+    private int Workspace => 2 * (Order(0) + Order(1) + Order(2));
 
     [MethodShape]
     public static Fin<ControlNet> Validated(Seq<KnotVector> axes, Seq<Vector256<double>> controls)
@@ -187,13 +182,10 @@ public sealed partial class ControlNet {
                 into[index] = Placed(at[index], basis.Span);
         });
 
-    private int Workspace => 2 * (Order(0) + Order(1) + Order(2));
-
     private Vector3D<double> Placed(Vector3D<double> parameters, Span<double> basis)
         => Cartesian(Blended(Weighed(parameters, basis, sloped: false), basis, sloped: -1));
 
     private int Count(int axis) => axis < Axes.Count ? Axes[axis].Count : 1;
-
     private int Order(int axis) => axis < Axes.Count ? Axes[axis].Degree + 1 : 1;
 
     private int Weighed(Vector3D<double> parameters, Span<double> basis, bool sloped) {
@@ -284,6 +276,5 @@ public sealed partial class ControlNet {
         => Vector256.Create(point.X * weight, point.Y * weight, point.Z * weight, weight);
 
     private static Vector3D<double> Numerator(Vector256<double> control) => new(control[0], control[1], control[2]);
-
     private static Vector3D<double> Cartesian(Vector256<double> control) => control[3] is 1d ? Numerator(control) : Numerator(control) / control[3];
 }

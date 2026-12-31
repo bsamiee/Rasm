@@ -15,16 +15,13 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
-    private const int ExactFloats = 1 << 24;
-    private static readonly ReaderOptions s_options = new(new ReaderLimits(maximumReadRequestByteCount: System.Array.MaxLength,
-        maximumCompressedBlockByteCount: System.Array.MaxLength, maximumUncompressedBlockByteCount: System.Array.MaxLength, maximumMaterializedByteCount: long.MaxValue));
-
     private sealed class Survey(ExrBytes bytes) : IExactDataSource {
-        internal ExrReader Reader => field ??= ExrReader.OpenSource(this, s_options);
         internal long End { get; private set; }
 
+        internal ExrReader Reader => field ??= ExrReader.OpenSource(this, s_options);
         public bool HasKnownLength => false;
         public long Length => bytes.Length;
+
         public bool TryGetLength(out long length) => bytes.TryGetLength(out length);
 
         public DataTransferResult ReadExactly(long offset, Span<byte> destination) {
@@ -35,6 +32,11 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
         }
     }
 
+    private const int ExactFloats = 1 << 24;
+
+    private static readonly ReaderOptions s_options = new(new ReaderLimits(maximumReadRequestByteCount: System.Array.MaxLength,
+        maximumCompressedBlockByteCount: System.Array.MaxLength, maximumUncompressedBlockByteCount: System.Array.MaxLength, maximumMaterializedByteCount: long.MaxValue));
+
     private readonly ImageBytes _bytes;
     private ReadOnlyMemory<byte> _start;
 
@@ -43,6 +45,9 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
         byte[] start = new byte[1 << 16];
         _start = start.AsMemory(0, Fill(0L, start));
     }
+
+    public bool HasKnownLength => false;
+    public long Length => _bytes switch { FileStream file => RandomAccess.GetLength(file.SafeFileHandle), ReadOnlyMemory<byte> data => data.Length };
 
     internal static Fin<ExrBytes> Opened(ImageBytes bytes) {
         ExrBytes held = new(bytes);
@@ -60,9 +65,6 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
             select reader).BracketFail();
 
     // --- [READING]
-
-    public bool HasKnownLength => false;
-    public long Length => _bytes switch { FileStream file => RandomAccess.GetLength(file.SafeFileHandle), ReadOnlyMemory<byte> data => data.Length };
 
     public bool TryGetLength(out long length) {
         length = 0L;

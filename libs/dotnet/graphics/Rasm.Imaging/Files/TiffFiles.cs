@@ -91,15 +91,19 @@ file sealed class BorrowedTiffStream(bool layered) : TiffStream {
 
 internal static class TiffFiles {
     private const short CalibrationD65 = 21;
+
     private static readonly TiffTag s_zone = (TiffTag)(ushort)ExifTag.OffsetTime;
     private static readonly float[] s_neutral = [1f, 1f, 1f];
+
     private static readonly TiffFieldInfo[] s_fields = [
         new(s_zone, TiffFieldInfo.Variable, TiffFieldInfo.Variable, TiffType.ASCII, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.OffsetTime)),
         new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.FNumber)),
         new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.FocalLength)),
     ];
+
     private static readonly TiffFieldInfo s_unread = new(Documents.SourceField.Tag, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED,
         FieldBit.Ignore, okToChange: true, passCount: true, nameof(ExifTag.ImageSourceData));
+
     private static readonly Tiff.TiffExtendProc? s_previous = Tiff.SetTagExtender(Extend);
     private static readonly TiffStream s_layered = new BorrowedTiffStream(layered: true);
     private static readonly TiffStream s_flat = new BorrowedTiffStream(layered: false);

@@ -25,25 +25,17 @@ public sealed partial class ParallelWires {
 public sealed record GraphSchema {
     public bool Acyclic { get; init; }
     public bool SelfLoops { get; init; }
-
     public ParallelWires Parallel { get; init; } = ParallelWires.DistinctPorts;
-
     public Func<Port, Port, Fin<Unit>> Accepts { get; init; } = static (output, input) => Fault.Unless(output.Type == input.Type, GraphReason.Mismatch, input.Title);
 }
 
 public sealed record Port(Key Key, Key Type) {
     public Option<string> Name { get; init; }
-
     public Option<string> Section { get; init; }
-
     public Option<string> Help { get; init; }
-
     public bool Required { get; init; }
-
     public bool Bidirectional { get; init; }
-
     public Option<int> Limit { get; init; }
-
     public Option<UnitPoint> Side { get; init; }
 
     internal string Title => Name.IfNone(Key.Identifier);
@@ -55,9 +47,7 @@ public sealed record PortKey(Key Node, Key Port) {
 
 public sealed record Wire(PortKey From, PortKey To) {
     public Option<Key> Id { get; init; }
-
     public Seq<Vector2> Waypoints { get; init; }
-
     public Option<string> Label { get; init; }
     public Option<string> Description { get; init; }
     public Option<RouteMode> Routing { get; init; }
@@ -75,13 +65,9 @@ public sealed record NodeFrame(Key Key, string Title, Seq<Key> Nodes) {
 public sealed record GraphNode(Key Key, string Title) {
     public Seq<Port> Inputs { get; init; }
     public Seq<Port> Outputs { get; init; }
-
     public Option<Vector2> Size { get; init; }
-
     public Option<int> Rank { get; init; }
-
     public Option<Key> Kind { get; init; }
-
     public Option<Icon> Icon { get; init; }
     public HashSet<StyleState> States { get; init; }
 
@@ -110,14 +96,17 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
         internal HashMap<Key, Wire> Wires { get; } = toHashMap(graph.Wires.Map(static wire => (wire.Identity, wire)));
         internal ILookup<PortKey, Wire> WiresByPort { get; } = Incidence(graph.Wires, static port => port);
         internal ILookup<Key, Wire> WiresByNode { get; } = Incidence(graph.Wires, static port => port.Node);
+
         internal HashMap<Key, uint> Types { get; } = toHashMap(slots.Map(static slot => slot.Port.Type).Distinct()
             .Map(static (type, index) => (type, (uint)index)));
+
         internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Topology { get; } = new(() => {
             HashMap<Key, GraphNode> nodes = graph.Held.Nodes;
             ILookup<Key, SEquatableEdge<Key>> edges = graph.Wires.Filter(wire => nodes.ContainsKey(wire.From.Node) && nodes.ContainsKey(wire.To.Node))
                 .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
             return graph.Nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false).ToArrayBidirectionalGraph();
         });
+
         internal Lazy<bool> Acyclic { get; } = new(() => graph.Topology.IsDirectedAcyclicGraph());
 
         private static ILookup<T, Wire> Incidence<T>(Seq<Wire> wires, Func<PortKey, T> end) where T : notnull
@@ -132,33 +121,27 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     public GraphSchema Schema { get; init; } = new();
     public Seq<NodeFrame> Frames { get; init; }
-
     public HashMap<Key, Vector2> Placed { get; init; }
-
     public HashSet<Key> Collapsed { get; init; }
+
+    public IBidirectionalGraph<Key, SEquatableEdge<Key>> Topology => Held.Topology.Value;
+    public bool IsAcyclic => Held.Acyclic.Value;
+    public Seq<Seq<Key>> Islands => new UndirectedBidirectionalGraph<Key, SEquatableEdge<Key>>(Topology).Components;
 
     private Lookup Held => s_lookups.GetValue(this, static graph => new Lookup(graph, graph.Nodes.Bind(static node => node.Slots).Strict()));
 
-    // --- [TOPOLOGY]
-
-    public IBidirectionalGraph<Key, SEquatableEdge<Key>> Topology => Held.Topology.Value;
-
-    public bool IsAcyclic => Held.Acyclic.Value;
-
-    public Seq<Seq<Key>> Islands => new UndirectedBidirectionalGraph<Key, SEquatableEdge<Key>>(Topology).Components;
+    private Seq<NodeFrame> Unframed(HashSet<Key> nodes)
+        => Frames.Map(frame => frame with { Nodes = frame.Nodes.Filter(node => !nodes.Contains(node)).Strict() })
+            .Filter(static frame => !frame.Nodes.IsEmpty || frame.Bounds.IsSome);
 
     // --- [READS]
 
     public Option<GraphNode> FindNode(Key key) => Held.Nodes.Find(key);
-
     public Option<Port> FindPort(PortKey key) => FindSlot(key).Map(static slot => slot.Port);
-
     public Option<Wire> FindWire(Key identity) => Held.Wires.Find(identity);
-
     public Option<NodeFrame> FindFrame(Key key) => Frames.Find(frame => frame.Key == key);
 
     public Seq<Wire> ConnectedTo(PortKey port) => toSeq(Held.WiresByPort[port]).Strict();
-
     public Seq<Wire> ConnectedTo(Key node) => toSeq(Held.WiresByNode[node]).Strict();
 
     public (Seq<GraphNode> Added, Seq<GraphNode> Removed, Seq<Wire> Connected, Seq<Wire> Disconnected) Since(Graph earlier) {
@@ -174,9 +157,7 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
             .Prepend(key).First(free => FindNode(free).IsNone && FindWire(free).IsNone && FindFrame(free).IsNone);
 
     internal Option<Slot> FindSlot(PortKey key) => Held.Slots.Find(key);
-
     internal Option<Slot> SlotAt(Key identity) => Held.Identities.Value.Find(identity);
-
     internal bool IsLoose(Wire wire) => FindPort(wire.To).ForAll(static port => !port.Required);
 
     internal bool Fits(GraphNode node, Option<Key> at) {
@@ -241,10 +222,6 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
             }).Without(wire.Identity).Joined(wire.From, node).Bind(next => next.Joined(wire.To, node));
     }
 
-    private Fin<Graph> Joined(PortKey port, GraphNode node)
-        => node.Slots.FoldWhile(Fin.Fail<Graph>(Fault.Of(GraphReason.Mismatch, node.Title)),
-            (found, slot) => found | Connected(port, slot.Key), static step => step.State.IsFail);
-
     public Graph With(Key node, Port input)
         => FindPort(new PortKey(node, input.Key)).IsSome ? this : this with { Nodes = Nodes.Map(held => held.Key == node ? held with { Inputs = held.Inputs.Add(input) } : held).Strict() };
 
@@ -259,15 +236,13 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
         };
     }
 
+    private Fin<Graph> Joined(PortKey port, GraphNode node)
+        => node.Slots.FoldWhile(Fin.Fail<Graph>(Fault.Of(GraphReason.Mismatch, node.Title)),
+            (found, slot) => found | Connected(port, slot.Key), static step => step.State.IsFail);
+
     // --- [ARRANGING]
 
     public Graph Framed(NodeFrame frame) => this with { Frames = Unframed(toHashSet(frame.Nodes)).Filter(held => held.Key != frame.Key).Strict().Add(frame) };
-
-    private Seq<NodeFrame> Unframed(HashSet<Key> nodes)
-        => Frames.Map(frame => frame with { Nodes = frame.Nodes.Filter(node => !nodes.Contains(node)).Strict() })
-            .Filter(static frame => !frame.Nodes.IsEmpty || frame.Bounds.IsSome);
-
     public Graph Folded(bool collapsed, params Seq<Key> keys) => this with { Collapsed = collapsed ? Collapsed.Union(keys) : Collapsed.Except(keys) };
-
     public Graph Released(params Seq<Key> nodes) => this with { Placed = Placed.RemoveRange(nodes) };
 }

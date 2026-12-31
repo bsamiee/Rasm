@@ -10,7 +10,6 @@ namespace Rasm.RhinoCommon.Documents.Units;
 
 public sealed record GeoCoordinate {
     public Angle Latitude { get; }
-
     public Angle Longitude { get; }
 
     private GeoCoordinate(Angle latitude, Angle longitude) => (Latitude, Longitude) = (latitude, longitude);
@@ -29,7 +28,6 @@ public sealed record GeoCoordinate {
 
 public sealed record EarthLocation {
     public GeoCoordinate Place { get; }
-
     public UnitsNet.Length Elevation { get; }
 
     private EarthLocation(GeoCoordinate place, UnitsNet.Length elevation) => (Place, Elevation) = (place, elevation);
@@ -49,15 +47,12 @@ public sealed record EarthLocation {
 
 public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem Datum, Plane Compass) {
     public string Name { get; init; } = "";
-
     public string Description { get; init; } = "";
 
     public static Plane CompassBearing(Angle clockwiseFromNorth, Point3d modelPoint) {
         (double sin, double cos) = Math.SinCos(clockwiseFromNorth.Radians.ToDouble());
         return new(modelPoint, new Vector3d(cos, -sin, 0d), new Vector3d(sin, cos, 0d));
     }
-
-    // --- [STORAGE]
 
     public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) => Read(doc, Held);
 
@@ -102,16 +97,13 @@ file sealed record HostAnchor(
 
 public sealed record Georeference {
     public Transform ModelToEarth { get; }
-
     public Transform EarthToModel { get; }
-
     public EarthCoordinateSystem Datum { get; }
 
     private Georeference(Transform modelToEarth, Transform earthToModel, EarthCoordinateSystem datum)
         => (ModelToEarth, EarthToModel, Datum) = (modelToEarth, earthToModel, datum);
 
     public static IO<Option<Georeference>> Read(RhinoDoc doc) => EarthAnchor.Read(doc, placed => Projected(placed, doc.ModelUnits));
-
     public static Fin<Option<Georeference>> Of(EarthAnchorPoint anchor, LengthUnit unit) => EarthAnchor.Placed(anchor, placed => Projected(placed, unit));
 
     private static Fin<Georeference> Projected(EarthAnchorPoint placed, LengthUnit unit) {

@@ -8,14 +8,9 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 public closed record Rail(Curve Path) {
     public sealed record Freeform(Curve Path) : Rail(Path);
-
     public sealed record Frenet(Curve Path) : Rail(Path);
-
     public sealed record Roadlike(Curve Path, Vector3d Up) : Rail(Path);
-
     public sealed record Surface(Curve Path, GeometryBase On) : Rail(Path);
-
-    public static implicit operator Rail(Curve path) => new Freeform(path);
 
     internal Seq<GeometryBase> Guides => this is Surface surface ? [Path, surface.On] : [Path];
 
@@ -27,6 +22,8 @@ public closed record Rail(Curve Path) {
             Surface surface => Fault.Of(RhinoReason.Mismatched, surface.On.ObjectType),
             Frenet => Fault.Of(RhinoReason.Unsupported, this),
         };
+
+    public static implicit operator Rail(Curve path) => new Freeform(path);
 
     public static Fin<Rail> Along(BrepEdge edge)
         => edge.TrimIndices() switch {
@@ -88,6 +85,5 @@ public closed record Rail(Curve Path) {
     // --- [TURNS]
 
     internal static double Turn(Plane from, Plane to) => double.Atan2(to.ZAxis * Vector3d.CrossProduct(from.XAxis, to.XAxis), from.XAxis * to.XAxis);
-
     internal static Plane Spun(Plane frame, double angle) => frame.Rotate(angle, frame.ZAxis) ? frame : Plane.Unset;
 }

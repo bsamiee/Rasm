@@ -14,21 +14,13 @@ public sealed record UnitKind(string Name, double Projection = 0d) {
     public static UnitKind Voussoir { get; } = new("Voussoir");
     public static UnitKind Key { get; } = new("Keystone");
     public static UnitKind Jamb { get; } = new("Jamb stone");
-
     public static UnitKind Springer { get; } = new("Springer");
-
     public static UnitKind Strip { get; } = new("Strip brick");
-
     public static UnitKind Mortar { get; } = new("Mortar");
-
     public static UnitKind Chequer { get; } = new("Chequer brick");
-
     public static UnitKind Screen { get; } = new("Screen brick");
-
     public static UnitKind Cover { get; } = new("Cover brick");
-
     public static UnitKind Dentil { get; } = new("Dentil brick");
-
     public static UnitKind Hood { get; } = new("Hood brick");
 
     public bool Is(UnitKind kind) => string.Equals(Name, kind.Name, StringComparison.Ordinal);
@@ -46,13 +38,22 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     public required (double Length, double Height) Size { get; init; }
 
     public Option<double> Depth { get; init; }
-
     public uint Work { get; init; }
     public int Piece { get; init; }
-
     public int IntradosSides { get; init; }
 
     public uint Element => Address.Element(Work);
+
+    [JsonIgnore]
+    public Seq<Joint> Beds => IntradosSides is 0 ? [] : [
+        new Joint(Face.Shell[0].Position, Face.Shell[^1].Position),
+        new Joint(Face.Shell[IntradosSides].Position, Face.Shell[IntradosSides + 1].Position),
+    ];
+
+    [JsonIgnore]
+    public (double Intrados, double Extrados) Lengths => IntradosSides is 0 ? (0d, 0d) : Edges.BiMap(ArcPolygon.Length, ArcPolygon.Length);
+
+    internal (Seq<ArcVertex> Intrados, Seq<ArcVertex> Extrados) Edges => (Face.Shell.Take(IntradosSides + 1).Strict(), Face.Shell.Skip(IntradosSides + 1).Strict());
 
     public static MasonryUnit Of(UnitKind kind, UnitAddress address, ArcPolygon face, Complex along) {
         Bounds box = face.Placed(Complex.Zero, Complex.Conjugate(along)).Bounds;
@@ -67,17 +68,6 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     }
 
     // --- [RING_STONES]
-
-    internal (Seq<ArcVertex> Intrados, Seq<ArcVertex> Extrados) Edges => (Face.Shell.Take(IntradosSides + 1).Strict(), Face.Shell.Skip(IntradosSides + 1).Strict());
-
-    [JsonIgnore]
-    public Seq<Joint> Beds => IntradosSides is 0 ? [] : [
-        new Joint(Face.Shell[0].Position, Face.Shell[^1].Position),
-        new Joint(Face.Shell[IntradosSides].Position, Face.Shell[IntradosSides + 1].Position),
-    ];
-
-    [JsonIgnore]
-    public (double Intrados, double Extrados) Lengths => IntradosSides is 0 ? (0d, 0d) : Edges.BiMap(ArcPolygon.Length, ArcPolygon.Length);
 
     public (Seq<Complex> Intrados, Seq<Complex> Extrados) Outlines(double tolerance)
         => Edges.BiMap(inner => ArcPolygon.Flattened(inner, tolerance), outer => ArcPolygon.Flattened(outer, tolerance).Rev().Strict());
@@ -137,12 +127,8 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
 public sealed record MasonryOpening(
     ArcPolygon Outline) {
     public double Span { get; init; }
-
     public RingEnds Ends { get; init; } = new();
-
     public Option<ArcPolygon> Back { get; init; }
-
     public double Depth { get; init; }
-
     public Seq<MasonryUnit> Units { get; init; }
 }

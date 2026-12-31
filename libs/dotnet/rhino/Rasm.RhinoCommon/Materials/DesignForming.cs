@@ -16,15 +16,10 @@ namespace Rasm.RhinoCommon.Materials;
 
 public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
     public Option<LightingSetup> Lighting { get; init; }
-
     public bool Orthographic { get; init; }
-
     public float Margin { get; init; }
-
     public Option<uint> Samples { get; init; }
-
     public Option<object> Subject { get; init; }
-
     public Func<PixelFrame, IO<Unit>>? Shown { get; init; }
 
     public IO<PixelFrame> Draw(MaterialDesign design, Option<RhinoDoc> document = default)
@@ -35,13 +30,11 @@ public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
 }
 
 public class DesignForming {
-    public virtual IO<MaterialLibrary> Library(MaterialDesign design) => MaterialLibrary.For(design);
-
-    public virtual IO<MaterialLibrary> Open(Seq<string> shaderLibraries) => MaterialLibrary.Open(shaderLibraries);
-
-    public virtual Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => None;
-
     public virtual Option<IO<IRenderer>> Renderer => None;
+
+    public virtual IO<MaterialLibrary> Library(MaterialDesign design) => MaterialLibrary.For(design);
+    public virtual IO<MaterialLibrary> Open(Seq<string> shaderLibraries) => MaterialLibrary.Open(shaderLibraries);
+    public virtual Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => None;
 
     public virtual IO<PixelFrame> Picture(MaterialDesign design, DesignPicture asked)
         => (from library in Library(design)

@@ -31,23 +31,14 @@ public sealed partial record Transition {
 
 public sealed record TransitionMoment(float Progress) {
     public uint Frame { get; init; }
-
     public Option<float> Rate { get; init; }
-
     public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
-
     public Option<(Picture Vectors, shading_motion_field Field)> Returning { get; init; }
-
     public Option<(Picture First, Picture Second)> Depths { get; init; }
-
     public Option<Picture> Order { get; init; }
-
     public Option<Picture> Density { get; init; }
-
     public Option<Picture> Labels { get; init; }
-
     public Option<Picture> Transmitted { get; init; }
-
     public Option<Picture> Played { get; init; }
 
     public TransitionMoment ThroughFilm(Picture first, FilmBurnFilter burning, Option<FilmWearFilter> wear = default)

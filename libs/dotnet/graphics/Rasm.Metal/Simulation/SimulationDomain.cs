@@ -8,16 +8,10 @@ namespace Rasm.Metal.Simulation;
 
 public sealed record SimulationDomain(Vector3 Size) {
     public Vector3 Origin { get; init; }
-
     public (DomainSide X, DomainSide Y, DomainSide Z) Lower { get; init; }
-
     public (DomainSide X, DomainSide Y, DomainSide Z) Upper { get; init; }
 
-    public static SimulationDomain Outdoors(Vector3 origin, Vector3 size)
-        => new(size) { Origin = origin, Lower = (DomainSide.Open, DomainSide.Open, DomainSide.Closed), Upper = (DomainSide.Open, DomainSide.Open, DomainSide.Open) };
-
     public SimulationShape Whole => new(Origin + Size / 2f, Size / 2f);
-
     public SimulationShape Upright => new(Origin + Size / 2f, new Vector3(Size.X, Size.Z, Size.Y) / 2f) { Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, float.Pi / 2f) };
 
     internal simulation_domain Record {
@@ -28,20 +22,20 @@ public sealed record SimulationDomain(Vector3 Size) {
             return record;
         }
     }
+
+    public static SimulationDomain Outdoors(Vector3 origin, Vector3 size)
+        => new(size) { Origin = origin, Lower = (DomainSide.Open, DomainSide.Open, DomainSide.Closed), Upper = (DomainSide.Open, DomainSide.Open, DomainSide.Open) };
 }
 
 public sealed record SimulationShape(Vector3 Center, Vector3 Extent) {
     public Quaternion Turn { get; init; } = Quaternion.Identity;
-
     public UnitsNet.Length Rounding { get; init; }
-
     public Option<Field> Field { get; init; }
-
     public bool Distance { get; init; }
 
-    public static SimulationShape Ball(Vector3 center, UnitsNet.Length radius) => new(center, new Vector3((float)radius.Meters)) { Rounding = radius };
-
     internal Option<Field> Cut => Field.Map(static held => held.Lane is FieldLane.Each || held.Response.IsSome ? held.Shown.X : held);
+
+    public static SimulationShape Ball(Vector3 center, UnitsNet.Length radius) => new(center, new Vector3((float)radius.Meters)) { Rounding = radius };
 
     internal simulation_shape Record(BoundFields fields)
         => new() {
@@ -52,17 +46,12 @@ public sealed record SimulationShape(Vector3 Center, Vector3 Extent) {
 
 public sealed record SimulationBody(SimulationShape Shape) {
     public Followed<Vector3> Velocity { get; init; }
-
     public Vector3 Spin { get; init; }
-
     public Followed<float> Openness { get; init; }
-
     public Option<(UnitsNet.Temperature Skin, Frequency Rate)> Heat { get; init; }
 
     private StatedNumber Travel => Velocity.Stated(Field.Offset(static (ref simulation_body row) => ref row.velocity), 3u, static way => new(way, 0f));
-
     private StatedNumber Gaps => Openness.Stated(Field.Offset(static (ref simulation_body row) => ref row.openness), 1u, static share => new(share));
-
     internal Seq<FieldPart.Following> Follows => Travel.Follows + Gaps.Follows;
 
     internal simulation_body Record(BoundFields fields)

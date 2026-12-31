@@ -21,43 +21,14 @@ namespace Rasm.S3;
 internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtilityConfig config, IAmazonS3 client, string namespacePrefix, IO<Instant> now) : IDisposable {
     internal const int DeleteLimit = 1_000;
 
+    private const S3Conditions Shared = S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
+        | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching;
+
     private readonly TransferUtility? _downloads = address.ParallelDownloads ? new(client, config) : null;
     private readonly SemaphoreSlim _requests = new(config.ConcurrentServiceRequests);
     private readonly SemaphoreSlim _download = new(1);
     private readonly ConcurrentDictionary<UploadAttemptKey, MultipartSession> _ownedUploads = new();
     private readonly ConcurrentDictionary<UploadAttemptKey, byte> _activeUploads = new();
-
-    internal IO<Instant> Now { get; } = now;
-
-    internal S3Profile Profile => address.Profile;
-
-    internal int WriterSpillBytes => address.WriterSpillBytes;
-
-    internal TimeSpan LeaseDuration => address.StageLeaseDuration;
-
-    internal string Name => address.Bucket;
-
-    internal long PartSize => config.MinSizeBeforePartUpload;
-
-    internal int Concurrency => config.ConcurrentServiceRequests;
-
-    internal ChecksumAlgorithm? Algorithm
-        => client.Config.RequestChecksumCalculation switch {
-            RequestChecksumCalculation.WHEN_SUPPORTED => ChecksumAlgorithm.CRC64NVME,
-            RequestChecksumCalculation.WHEN_REQUIRED => null,
-        };
-
-    public void Dispose() {
-        _downloads?.Dispose();
-        _requests.Dispose();
-        _download.Dispose();
-        using IDisposable? owned = address.Client.IsNone ? client : null;
-    }
-
-    // --- [CAPABILITIES]
-
-    private const S3Conditions Shared = S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
-        | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching;
 
     private readonly S3Conditions _conditions = address.Conditions.IfNone(address.Profile switch {
         S3Profile.Standard => Shared | S3Conditions.DeleteMatching | S3Conditions.DeleteManyMatching | S3Conditions.CopyPartSource,
@@ -65,10 +36,26 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
         S3Profile.Compatible => S3Conditions.None,
     });
 
-    internal bool Has(S3Conditions conditions) => _conditions.HasFlag(conditions);
+    internal IO<Instant> Now { get; } = now;
+
+    internal S3Profile Profile => address.Profile;
+    internal int WriterSpillBytes => address.WriterSpillBytes;
+    internal TimeSpan LeaseDuration => address.StageLeaseDuration;
+    internal string Name => address.Bucket;
+    internal long PartSize => config.MinSizeBeforePartUpload;
+    internal int Concurrency => config.ConcurrentServiceRequests;
 
     internal Fin<Unit> StageConditions => Requires(S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.DeleteMatching | S3Conditions.ReadMatching);
 
+    internal ChecksumAlgorithm? Algorithm
+        => client.Config.RequestChecksumCalculation switch {
+            RequestChecksumCalculation.WHEN_SUPPORTED => ChecksumAlgorithm.CRC64NVME,
+            RequestChecksumCalculation.WHEN_REQUIRED => null,
+        };
+
+    // --- [CAPABILITIES]
+
+    internal bool Has(S3Conditions conditions) => _conditions.HasFlag(conditions);
     internal Fin<Unit> Requires(S3Conditions conditions) => Fault.Unless(Has(conditions), StorageReason.Unsupported, (Bucket: Name, Conditions: conditions));
 
     internal Fin<Page> Listing(Page page)
@@ -77,6 +64,9 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     // --- [NAMESPACE]
 
     internal string StorageKey(string publicKey) => namespacePrefix + publicKey;
+
+    internal Fin<string> ValidKey(string key)
+        => Fault.Unless(!string.IsNullOrWhiteSpace(key) && Encoding.UTF8.GetByteCount(StorageKey(key)) <= 1024, StorageReason.Invalid, key).Map(_ => key);
 
     private string? StoragePrefix(Option<string> publicPrefix)
         => publicPrefix.Match(
@@ -90,15 +80,10 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
                 ? storageKey[namespacePrefix.Length..]
                 : Fault.Of(StorageReason.Unreadable, (Prefix: namespacePrefix, Key: storageKey));
 
-    internal Fin<string> ValidKey(string key)
-        => Fault.Unless(!string.IsNullOrWhiteSpace(key) && Encoding.UTF8.GetByteCount(StorageKey(key)) <= 1024, StorageReason.Invalid, key).Map(_ => key);
-
     // --- [UPLOADS]
 
     internal Option<MultipartSession> FindOwnedUpload(UploadAttemptKey key) => _ownedUploads.TryGetValue(key, out MultipartSession? held) ? Some(held) : None;
-
     internal void TrackOwnedUpload(UploadAttemptKey key, MultipartSession upload) => _ownedUploads[key] = upload;
-
     internal void ForgetOwnedUpload(UploadAttemptKey key) => _ = _ownedUploads.TryRemove(key, out _);
 
     internal IO<T> Uploading<T>(UploadAttemptKey key, IO<T> transfer)
@@ -380,12 +365,6 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal IO<T> Answered<T>(object subject, IO<T> effect, Option<StorageReason> refusal = default)
         => effect.IfFail(error => Failure(subject, error, refusal).Bind(IO.fail<T>));
 
-    private IO<Error> Failure(object subject, Error error, Option<StorageReason> refusal = default)
-        => (from thrown in error.Exception
-            from reason in Reason(thrown, refusal.IfNone(StorageReason.PreconditionFailed))
-            let retry = reason == StorageReason.Throttled || reason == StorageReason.Unavailable ? RetryAfterHeader(thrown) : null
-            select reason.WithRetryAfter(subject, retry, Now, error)).IfNone(() => IO.pure(error));
-
     internal static ErrorException? Translate(string key, Exception thrown)
         => Reason(thrown, StorageReason.PreconditionFailed)
             .Map(reason => Fault.Of(reason, key, inner: Error.New(thrown)).ToErrorException())
@@ -394,6 +373,12 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal static bool IsHttp412(Error error)
         => error.CausalChain().Any(static cause =>
             cause.Exception.Exists(static thrown => thrown is AmazonServiceException { StatusCode: HttpStatusCode.PreconditionFailed }));
+
+    private IO<Error> Failure(object subject, Error error, Option<StorageReason> refusal = default)
+        => (from thrown in error.Exception
+            from reason in Reason(thrown, refusal.IfNone(StorageReason.PreconditionFailed))
+            let retry = reason == StorageReason.Throttled || reason == StorageReason.Unavailable ? RetryAfterHeader(thrown) : null
+            select reason.WithRetryAfter(subject, retry, Now, error)).IfNone(() => IO.pure(error));
 
     private static RetryConditionHeaderValue? RetryAfterHeader(Exception thrown)
         => thrown switch {
@@ -439,4 +424,13 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             { InnerException: { } cause } => Reason(cause, refusal),
             _ => None,
         };
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        _downloads?.Dispose();
+        _requests.Dispose();
+        _download.Dispose();
+        using IDisposable? owned = address.Client.IsNone ? client : null;
+    }
 }

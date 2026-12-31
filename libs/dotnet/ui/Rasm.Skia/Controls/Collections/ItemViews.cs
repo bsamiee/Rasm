@@ -20,18 +20,13 @@ namespace Rasm.Skia.Controls.Collections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows<T> Rows, OutlineRow<CollectionItem<T>> Row, CultureInfo Culture) where T : notnull {
-    internal Item<T> Face => Row.Item.Face;
-
     internal Snapshot<T> Held { get; } = Collection.SnapshotOf([(Row.Item.Item, Row.Path)]);
-
     internal Key Label { get; } = Row.Key.Caption();
 
+    internal Item<T> Face => Row.Item.Face;
     internal Option<View> Picture => Face.Picture.Map(static picture => LivePicture.Pictured(picture));
-
     internal Option<View> Toggle => Face.On.Map(on => Form.Control(on, Held).LabelledBy(Label));
-
     internal Option<View> Value => Face.Value.Map(value => Form.Control(value, Held).LabelledBy(Label));
-
     internal Option<View> Reading => Caption(Face.Reading, TypeRole.Value);
 
     internal Option<View> Note
@@ -39,8 +34,8 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
             || Caption(Face.Note, TypeRole.Note);
 
     internal Option<string> Help => Row.Item.Match.Map(match => match.Said(Culture)) || Face.Note;
-
     internal Option<View> Work => Face.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Track = ValueTrack.Ring });
+    internal Seq<Command<Unit>> Menu => Face.Actions.IsEmpty ? [] : Toolbar<T>.Listed(Face.Actions, Collection.Targets(Rows, Row));
 
     internal Option<View> Body
         => Face.Body.IsEmpty ? None : Some<View>(new Form<T>(Held, Face.Body));
@@ -48,7 +43,10 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
     internal Option<View> Removal
         => Collection.Removing(Row).Map<View>(remove => Buttons.Dismiss(new Key.Named(nameof(Removal)).Under(Row.Key), Readout.Words.Write(Culture, "Item.Remove", ("item", Face.Name)), remove));
 
-    internal Seq<Command<Unit>> Menu => Face.Actions.IsEmpty ? [] : Toolbar<T>.Listed(Face.Actions, Collection.Targets(Rows, Row));
+    internal HashSet<StyleState> Marks => [
+        .. Face.Omitted ? Seq(StyleState.Muted) : [],
+        .. Face.Progress.Exists(static progress => progress is Progress.Failed) ? Seq(StyleState.Refused) : [],
+    ];
 
     internal View Name(int lines = 1) {
         View written = new View.Text(Collection.Asked.Marked(Face.Name, Culture)) { Key = Label, Role = TypeRole.Label, MaxLines = lines };
@@ -63,16 +61,6 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
             { IsEmpty: true } => None,
             var actions => Some<View>(new View.Layers(Toolbar<T>.Horizontal(actions, Held)) { Style = StyleRole.Actions }),
         };
-
-    internal HashSet<StyleState> Marks => [
-        .. Face.Omitted ? Seq(StyleState.Muted) : [],
-        .. Face.Progress.Exists(static progress => progress is Progress.Failed) ? Seq(StyleState.Refused) : [],
-    ];
-
-    private static Option<View> Caption(Option<string> text, TypeRole role)
-        => text.Map<View>(value => new View.Text(value) { Role = role, MaxLines = 1, Style = StyleRole.Caption });
-
-    // --- [FACES]
 
     internal View Faced(Option<BoxSizing> thumbnail = default)
         => Face.Presentation.Map(draw => draw((Name(), Picture, Toggle, Value)))
@@ -111,6 +99,9 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
             Progress.Failed => Some(ValueTrack.Bar.Filled(Fraction.MaxValue, StyleRole.Span, [StyleState.Refused])),
             Progress.Waiting or Progress.Done => None,
         };
+
+    private static Option<View> Caption(Option<string> text, TypeRole role)
+        => text.Map<View>(value => new View.Text(value) { Role = role, MaxLines = 1, Style = StyleRole.Caption });
 }
 
 internal sealed record Card<T>(CollectionView<T> Collection, CollectionRows<T> Rows, OutlineRow<CollectionItem<T>> Row) where T : notnull {

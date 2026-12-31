@@ -39,11 +39,6 @@ public sealed record VectorMeshPoint(Complex Position, Unicolour Color) {
 }
 
 public closed record VectorPaint {
-    public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
-    public Unicolour Tint { get; init; } = Css.White;
-    public Seq<VectorPaint> LaterInks { get; init; }
-    public byte Overprint { get; init; }
-
     public sealed record Solid(Unicolour Color) : VectorPaint;
 
     public closed record Gradient(ColorRamp Ramp) : VectorPaint {
@@ -80,6 +75,11 @@ public closed record VectorPaint {
         public WrapMode Down { get; init; } = WrapMode.TransparentBlack;
     }
 
+    public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
+    public Unicolour Tint { get; init; } = Css.White;
+    public Seq<VectorPaint> LaterInks { get; init; }
+    public byte Overprint { get; init; }
+
     public static implicit operator VectorPaint(Unicolour color) => new Solid(color);
 }
 
@@ -100,6 +100,8 @@ public closed record VectorDrawing {
         public bool Isolated { get; init; }
     }
 
+    private const double Corner = double.Pi / 8d;
+
     public static UnitsNet.Length UserUnit { get; } = UnitsNet.Length.FromInches(QuantityValue.FromTerms(1, 96));
 
     public Option<UnitsNet.Length> Unit { get; init; }
@@ -107,15 +109,14 @@ public closed record VectorDrawing {
     public Option<VectorMask> Mask { get; init; }
     public Fraction Opacity { get; init; } = Fraction.MaxValue;
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
+    public Option<string> Name { get; init; }
+
+    public Seq<(VectorPath Path, Shape Shape)> Laid => Lying(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit).Strict();
 
     public (Matrix3x2 Placement, UnitsNet.Length Unit) Placed(UnitsNet.Length around) {
         UnitsNet.Length unit = Unit.IfNone(around);
         return (Matrix3x2.CreateScale((float)(unit / around).ToDouble()) * Transform, unit);
     }
-
-    public Option<string> Name { get; init; }
-
-    public Seq<(VectorPath Path, Shape Shape)> Laid => Lying(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit).Strict();
 
     private Seq<(VectorPath Path, Shape Shape)> Lying(Matrix3x2 around, UnitsNet.Length unit) {
         (Matrix3x2 placement, UnitsNet.Length one) = Placed(unit);
@@ -126,6 +127,29 @@ public closed record VectorDrawing {
     }
 
     public Seq<Shape> Shapes() => this switch { Shape shape => Seq(shape), Group group => group.Drawings.Bind(static inner => inner.Shapes()) };
+
+    private static Vector2 Stored(Complex at) => new((float)at.Real, (float)at.Imaginary);
+
+    private static Seq<(Complex At, double Along)> Measured(Seq<Complex> line)
+        => line.Zip(line.Zip(line.Tail).Scan(0d, static (sum, side) => sum + Complex.Abs(side.Second - side.First)), static (at, along) => (At: at, Along: along)).Strict();
+
+    private static Seq<field_waypoint> Followed(Seq<(Complex At, double Along)> places, double tolerance, Func<double, (double Aside, double Half, double Pressure)> pen) {
+        Seq<Complex> sides = places.Zip(places.Tail).Map(static side => side.Second.At - side.First.At).Strict();
+        bool closed = places[0].At == places[^1].At;
+        return places.Map((place, index) => {
+            Complex before = sides[index > 0 ? index - 1 : closed ? sides.Count - 1 : 0];
+            Complex after = sides[index < sides.Count ? index : closed ? 0 : sides.Count - 1];
+            (double arriving, double leaving) = (Complex.Abs(before), Complex.Abs(after));
+            double turn = (after / before).Phase;
+            double bow = double.Abs(turn) * double.Pow(double.Max(arriving, leaving), 2d) / (arriving + leaving) / 4d;
+            (double aside, double half, double pressure) = pen(place.Along);
+            Complex laid = place.At + Complex.ImaginaryOne * Complex.FromPolarCoordinates(aside, before.Phase + turn / 2d);
+            return new field_waypoint {
+                position = new Vector3(Stored(laid), 0f), width = (float)half, facing = Vector3.UnitZ, pressure = (float)pressure,
+                smoothness = double.Abs(turn) <= Corner && bow <= tolerance ? 1f : 0f,
+            };
+        }).Strict();
+    }
 
     // --- [OUTLINES]
 
@@ -175,11 +199,7 @@ public closed record VectorDrawing {
         }
     }
 
-    private static Vector2 Stored(Complex at) => new((float)at.Real, (float)at.Imaginary);
-
     // --- [WAYPOINTS]
-
-    private const double Corner = double.Pi / 8d;
 
     public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false)
         => Lines(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit, (double)tolerance.Meters, fills)
@@ -232,27 +252,6 @@ public closed record VectorDrawing {
                 (false, true, < 0d) => -1,
                 _ => 0,
             });
-    }
-
-    private static Seq<(Complex At, double Along)> Measured(Seq<Complex> line)
-        => line.Zip(line.Zip(line.Tail).Scan(0d, static (sum, side) => sum + Complex.Abs(side.Second - side.First)), static (at, along) => (At: at, Along: along)).Strict();
-
-    private static Seq<field_waypoint> Followed(Seq<(Complex At, double Along)> places, double tolerance, Func<double, (double Aside, double Half, double Pressure)> pen) {
-        Seq<Complex> sides = places.Zip(places.Tail).Map(static side => side.Second.At - side.First.At).Strict();
-        bool closed = places[0].At == places[^1].At;
-        return places.Map((place, index) => {
-            Complex before = sides[index > 0 ? index - 1 : closed ? sides.Count - 1 : 0];
-            Complex after = sides[index < sides.Count ? index : closed ? 0 : sides.Count - 1];
-            (double arriving, double leaving) = (Complex.Abs(before), Complex.Abs(after));
-            double turn = (after / before).Phase;
-            double bow = double.Abs(turn) * double.Pow(double.Max(arriving, leaving), 2d) / (arriving + leaving) / 4d;
-            (double aside, double half, double pressure) = pen(place.Along);
-            Complex laid = place.At + Complex.ImaginaryOne * Complex.FromPolarCoordinates(aside, before.Phase + turn / 2d);
-            return new field_waypoint {
-                position = new Vector3(Stored(laid), 0f), width = (float)half, facing = Vector3.UnitZ, pressure = (float)pressure,
-                smoothness = double.Abs(turn) <= Corner && bow <= tolerance ? 1f : 0f,
-            };
-        }).Strict();
     }
 
     // --- [STROKES]
@@ -360,11 +359,12 @@ public sealed record VectorView(VectorDrawing Drawing, PixelExtent Extent) : Pic
     public ColorEncoding Encoding { get; init; } = ColorEncoding.Srgb;
     public VectorProcess Process { get; init; }
     public byte SpotInks { get; init; }
-    public int InkCount => (int)Process + SpotInks;
     public float Flatness { get; init; }
     public float Dither { get; init; }
     public float Reach { get; init; }
     public VectorReading Reading { get; private init; }
+
+    public int InkCount => (int)Process + SpotInks;
 
     public ColorEncoding Page
         => new(Encoding.Gamut == Gamut.StandardRgb || Encoding.Gamut == Gamut.DisplayP3 ? Encoding.Gamut : Gamut.Rec2020, Encoding.Transfer is Transfer.Linear ? Encoding.Transfer : Transfer.Gamma.Srgb);

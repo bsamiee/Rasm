@@ -16,9 +16,7 @@ public sealed class MetalTexture(TextureLease lease) : SurfaceTexture(lease.Shap
     public static MetalTexture Lent(IMTLTexture texture) => new(TextureLease.Lent(texture));
 
     public override Span2D<T> Texels<T>() => lease.Texels<T>();
-
     public override Option<SurfaceTexture> Retain() => lease.Retain().Map<SurfaceTexture>(static held => new MetalTexture(held));
-
     internal override Unit Detached() => ignore(lease.Detached());
 
     private protected override void Release() => lease.Dispose();

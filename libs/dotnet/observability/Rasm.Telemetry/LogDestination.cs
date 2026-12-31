@@ -15,7 +15,6 @@ public closed partial record LogDestination {
     }
 
     public sealed record StandardError : LogDestination;
-
     public sealed record Custom(Func<Layout, Target> CreateTarget) : LogDestination;
 
     public Target Open(Layout layout) => Switch(
@@ -40,6 +39,7 @@ internal sealed partial class DarwinFileTarget : AtomicFileTarget {
         public override bool CanSeek => stream.CanSeek;
         public override bool CanWrite => stream.CanWrite;
         public override long Length => stream.Length;
+
         public override long Position {
             get => stream.Position;
             set => stream.Position = value;

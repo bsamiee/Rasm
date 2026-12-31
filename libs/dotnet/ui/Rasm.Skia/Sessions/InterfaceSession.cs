@@ -128,10 +128,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     public IO<Presentation> Presented => IO.lift(() => Volatile.Read(ref _applied).Presented);
 
     private bool Closed => Volatile.Read(ref _closed);
-
     private NodaTime.Duration Now => _clock.GetElapsedTime(_epoch).ToDuration();
-
-    // --- [LIFECYCLE]
 
     internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, StateSource<TState> state, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
         => host.Invoke(host.Appearance).Bind(appearance => state.Open(appearance.Format)).Transferring(
@@ -167,26 +164,23 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             return _subscriptions.SwapIO(current => current.Add(cleanup)).Map(unit);
         }, held => release(held));
 
-    public void Dispose() {
-        if (!Interlocked.Exchange(ref _closed, value: true))
-            _ = _host.Invoke(Drained).RunSafe().Map(static _ => unit).IfFail(_ => Released());
-    }
+    private static Fin<(Held Next, Dispatch Dispatch)> Ran(Held held, IO<Unit> effect) => (held, Dispatch.Empty with { Effects = [effect], Taken = true });
+    private static Fin<(Held Next, Dispatch Dispatch)> Unchanged(Held held) => (held, Dispatch.Empty);
 
-    private Unit Released() {
-        if (Interlocked.Exchange(ref _released, value: true)) return unit;
-        Held held = _applied;
-        _timer.Dispose();
-        _ = Dropped();
-        (_subscriptions.Value.Rev()
-            + held.Questions.Map(static question => question.Dismissed)
-            + held.Mount.Released
-            + toSeq(held.Holding.Values).Map(static holding => holding.Released)
-            + Seq(_host.Present(Presentation.Empty)))
-            .Iter(static effect => ignore(effect.RunSafe()));
-        toSeq(_outlines).Iter(static cache => cache.Dispose());
-        _pictures.Close(held.Pictures);
-        _ = _changes.Complete().RunSafe();
-        return _store.Iter(static store => store.Dispose());
+    private static Fin<(Held Next, Dispatch Dispatch)> Settled(Held held, (Mount Next, Dispatch Dispatch) stepped)
+        => (held with {
+            Mount = stepped.Next,
+            DockEdge = stepped.Next.Stage.DockEdge || held.DockEdge,
+        }, stepped.Dispatch);
+
+    private static Option<Key> Named(Mount mount, Seq<Key> path) {
+        Seq<Key> segments = new Key.Path(path).Segments;
+        return mount.Laid.Map.Owners(path).Choose(owner => owner.Interaction is Interaction.Choose choose
+            ? new ChoiceTiles(choose, owner.Layout).Under(path).Map(static tile => tile.Key)
+            : None).Head
+            || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)
+            || s_properties.Find(property => segments.AsSpan().IndexOf(property.Segments.AsSpan()) >= 0).Map(static property => property.Key)
+            || path.Rev().Find(static key => key is Key.Named or Key.Path);
     }
 
     // --- [STEPS]
@@ -388,31 +382,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         return (held with { Holding = held.Holding.RemoveRange(released.Keys) }, Dispatch.Empty with { Effects = toSeq(released.Values).Map(static holding => holding.Released) });
     }
 
-    private static Fin<(Held Next, Dispatch Dispatch)> Ran(Held held, IO<Unit> effect) => (held, Dispatch.Empty with { Effects = [effect], Taken = true });
-
-    private static Fin<(Held Next, Dispatch Dispatch)> Unchanged(Held held) => (held, Dispatch.Empty);
-
     // --- [TURNS]
-
-    private static Option<Key> Hovered(Held held)
-        => held.Mount.Pointers.Hover.Head.Match(Some: path => Named(held.Mount, path),
-            None: () => held.Mount.Pointers.Capture.IsSome || held.State.Hidden || held.Mount.Stage.Phase != StagePhase.Active ? None : held.SceneHover);
-
-    private static Option<Key> Named(Mount mount, Seq<Key> path) {
-        Seq<Key> segments = new Key.Path(path).Segments;
-        return mount.Laid.Map.Owners(path).Choose(owner => owner.Interaction is Interaction.Choose choose
-            ? new ChoiceTiles(choose, owner.Layout).Under(path).Map(static tile => tile.Key)
-            : None).Head
-            || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)
-            || s_properties.Find(property => segments.AsSpan().IndexOf(property.Segments.AsSpan()) >= 0).Map(static property => property.Key)
-            || path.Rev().Find(static key => key is Key.Named or Key.Path);
-    }
-
-    private static Fin<(Held Next, Dispatch Dispatch)> Settled(Held held, (Mount Next, Dispatch Dispatch) stepped)
-        => (held with {
-            Mount = stepped.Next,
-            DockEdge = stepped.Next.Stage.DockEdge || held.DockEdge,
-        }, stepped.Dispatch);
 
     private IO<bool> Responded(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> step)
         => Stepped(held => step(held).Map(next => {
@@ -538,6 +508,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             });
     }
 
+    private static Option<Key> Hovered(Held held)
+        => held.Mount.Pointers.Hover.Head.Match(Some: path => Named(held.Mount, path),
+            None: () => held.Mount.Pointers.Capture.IsSome || held.State.Hidden || held.Mount.Stage.Phase != StagePhase.Active ? None : held.SceneHover);
+
     private Fin<(Held Next, Dispatch Dispatch, LivePictures.Plan Pictures)> Planned(Held prior, Held held, Dispatch output) {
         Mount mount = held.Mount;
         LivePictures.State resolved = _pictures.Reconciled(held.Pictures, mount, prior.State.Layout.Tool != held.State.Layout.Tool);
@@ -575,4 +549,28 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private void Elapsed()
         => ignore(Posted(IO.lift(() => { _deadline = None; }).Bind(_ => Stepped(held => Settled(held, held.Mount.Advance(Now))))).RunSafe());
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        if (!Interlocked.Exchange(ref _closed, value: true))
+            _ = _host.Invoke(Drained).RunSafe().Map(static _ => unit).IfFail(_ => Released());
+    }
+
+    private Unit Released() {
+        if (Interlocked.Exchange(ref _released, value: true)) return unit;
+        Held held = _applied;
+        _timer.Dispose();
+        _ = Dropped();
+        (_subscriptions.Value.Rev()
+            + held.Questions.Map(static question => question.Dismissed)
+            + held.Mount.Released
+            + toSeq(held.Holding.Values).Map(static holding => holding.Released)
+            + Seq(_host.Present(Presentation.Empty)))
+            .Iter(static effect => ignore(effect.RunSafe()));
+        toSeq(_outlines).Iter(static cache => cache.Dispose());
+        _pictures.Close(held.Pictures);
+        _ = _changes.Complete().RunSafe();
+        return _store.Iter(static store => store.Dispose());
+    }
 }

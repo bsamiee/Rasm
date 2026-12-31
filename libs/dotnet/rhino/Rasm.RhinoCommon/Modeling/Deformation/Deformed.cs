@@ -14,13 +14,10 @@ public sealed record Deformed(Morph Morph) : GeometryEdit {
     public override IO<Shapes<T>> Run<T>(Conditions conditions, Seq<T> subjects) => Morph.With(conditions, prepared => prepared.Copies(subjects, Pieces));
 
     internal override IO<GeometryBase> Changed(Conditions conditions, GeometryBase subject) => Morph.With(conditions, prepared => prepared.Stepped<GeometryBase>(Pieces).Run(subject));
-
     internal override IO<Seq<Step<GeometryBase>>> Prepared(Conditions conditions) => Morph.Prepare(conditions).Map(prepared => Seq(prepared.Stepped<GeometryBase>(Pieces)));
 }
 
 public sealed record Transformed(Transform By) : GeometryEdit {
-    internal override IO<GeometryBase> Changed(Conditions conditions, GeometryBase subject) => Step.Transformed<GeometryBase>(By).Run(subject);
-
     public static IO<Shapes<T>> Copies<T>(Seq<T> subjects, params Seq<Transform> transforms) where T : GeometryBase
         => Operations.Copies(subjects, transforms.Map(static transform => Seq(Step.Transformed<T>(transform))));
 
@@ -30,20 +27,25 @@ public sealed record Transformed(Transform By) : GeometryEdit {
            let factor = LengthUnit.Scale(in source, in target)
            from scaled in conditions.Tolerances.Scaled(factor)
            select (new Transformed(new Transform(factor)), conditions with { Tolerances = scaled });
+
+    internal override IO<GeometryBase> Changed(Conditions conditions, GeometryBase subject) => Step.Transformed<GeometryBase>(By).Run(subject);
 }
 
 public sealed record Smoothed(double Factor) : GeometryEdit {
     public (bool X, bool Y, bool Z) Axes { get; init; } = (true, true, true);
-
     public bool FixBoundaries { get; init; } = true;
-
     public SmoothingCoordinateSystem CoordinateSystem { get; init; }
-
     public Plane Plane { get; init; } = Plane.WorldXY;
 
     [Range(1, int.MaxValue)] public int Iterations { get; init; } = 1;
 
     public Seq<int> Vertices { get; init; }
+
+    private Fin<Unit> Valid
+        => from system in Conversions.Known(CoordinateSystem)
+           from ranged in Fault.Unless(RhinoMath.IsValidDouble(Factor) && Iterations > 0, RhinoReason.OutOfRange, (Factor, Iterations))
+           from frame in Fault.Unless(system is not SmoothingCoordinateSystem.CPlane || Plane.IsValid, RhinoReason.Invalid, Plane)
+           select unit;
 
     internal override Option<Step<Curve>> OnCurve(Conditions conditions)
         => Passed<Curve>(curve => curve.Smooth(Factor, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane));
@@ -59,12 +61,6 @@ public sealed record Smoothed(double Factor) : GeometryEdit {
     private Option<Step<T>> Passed<T>(Func<T, T?> smooth) where T : GeometryBase
         => Vertices.IsEmpty ? Step.Then<T>(staged => IO.lift(Valid).Bind(_ => EditStage.InPlace<T>()
             .Apply(staged, toSeq(Range(0, Iterations)).Map(_ => Step.Then<T>(held => Calls.Of(() => smooth(held)))).Strict()))) : None;
-
-    private Fin<Unit> Valid
-        => from system in Conversions.Known(CoordinateSystem)
-           from ranged in Fault.Unless(RhinoMath.IsValidDouble(Factor) && Iterations > 0, RhinoReason.OutOfRange, (Factor, Iterations))
-           from frame in Fault.Unless(system is not SmoothingCoordinateSystem.CPlane || Plane.IsValid, RhinoReason.Invalid, Plane)
-           select unit;
 }
 
 public readonly union ControlChange(Point3d, Vector3d, Transform, double, ControlPoint, (double U, double V, double N)) {
@@ -112,11 +108,8 @@ public readonly union ControlChange(Point3d, Vector3d, Transform, double, Contro
 
 public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, EditShapes> {
     public Option<double> Distance { get; init; }
-
     public bool OnlyNaked { get; init; }
-
     public bool Average { get; init; }
-
     public Seq<Seq<bool>> Vertices { get; init; }
 
     public static Option<double> Suggested(Seq<GeometryBase> subjects)

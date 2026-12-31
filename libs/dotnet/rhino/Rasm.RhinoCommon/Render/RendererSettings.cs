@@ -14,6 +14,12 @@ namespace Rasm.RhinoCommon.Render;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RendererSettings<T>(IO<SettingsNode> Node, T Standard) where T : notnull {
+    private sealed record Entry(Property<T> Field, T Settings, ArchivableDictionary Dictionary) : IShapeReader<Fin<Unit>> {
+        public Fin<Unit> Read<TValue>() where TValue : notnull
+            => Conversions.Cast<Property<T, TValue>>(Field, Field.Key)
+                .Bind(typed => typed.Read(Settings).Traverse(value => Dictionary.Put(Field.Key.Identifier, value)).As()).Map(static _ => unit);
+    }
+
     public Seq<Property<T>> Fields { get; init; } = Property.Derived<T>();
 
     public IO<Preference<T>> Preferred => Node.Map(node => Preference.Of(node, Fields, Standard));
@@ -25,17 +31,10 @@ public sealed record RendererSettings<T>(IO<SettingsNode> Node, T Standard) wher
            select read;
 
     public Step<RenderSettings> Stated(T settings, params Seq<Key> names) => Step.Write<RenderSettings>(render => Each(names, field => field.Open(new Entry(field, settings, render.UserDictionary))));
-
     public Step<RenderSettings> Unstated(params Seq<Key> names) => Step.Write<RenderSettings>(render => Each(names, field => render.UserDictionary.Erase(field.Key.Identifier)));
 
     private IO<Unit> Each(Seq<Key> names, Func<Property<T>, Fin<Unit>> write)
         => IO.lift(() => Calls.Each(names.IsEmpty ? Fields : Fields.Filter(field => names.Exists(name => name == field.Key)).Strict(), (field, _) => write(field)).Map(static _ => unit));
-
-    private sealed record Entry(Property<T> Field, T Settings, ArchivableDictionary Dictionary) : IShapeReader<Fin<Unit>> {
-        public Fin<Unit> Read<TValue>() where TValue : notnull
-            => Conversions.Cast<Property<T, TValue>>(Field, Field.Key)
-                .Bind(typed => typed.Read(Settings).Traverse(value => Dictionary.Put(Field.Key.Identifier, value)).As()).Map(static _ => unit);
-    }
 }
 
 public sealed record RenderQuality(
@@ -47,33 +46,34 @@ public sealed record RenderQuality(
         Fields = Property.Derived<RenderQuality>().Filter(static field => field.Key != Property.Of(static (RenderQuality quality) => quality.Preset).Key).Strict(),
     };
 
+    public Seq<Step<RenderSettings>> Chosen => [Step.Set(static (RenderSettings settings) => settings.AntialiasLevel, Preset), s_counts.Stated(this)];
+
     public static IO<RenderQuality> Of(RenderSettingsSource source)
         => from preset in RenderSettingsSource.Read(source, static settings => IO.lift(() => settings.AntialiasLevel))
            from counts in s_counts.Read(source)
            select counts with { Preset = preset };
-
-    public Seq<Step<RenderSettings>> Chosen => [Step.Set(static (RenderSettings settings) => settings.AntialiasLevel, Preset), s_counts.Stated(this)];
 }
 
 public sealed record CyclesSettings {
     public static RendererSettings<CyclesSettings> Store { get; } = new(Node, new());
 
-    public static IO<Guid> PlugInId => Installed("Rhino Render");
+    [Range(0, 1)] public int RenderPreset { get; init; }
 
+    public static IO<Guid> PlugInId => Installed("Rhino Render");
     public static IO<SettingsNode> Node => Installed("RhinoCycles").Map(static id => SettingsNode.Of(id));
 
     private static IO<Guid> Installed(string name) => IO.lift(() => Conversions.Required(Conversions.Present(PlugIn.IdFromName(name)), subject: name));
 
-    [Range(0, 1)] public int RenderPreset { get; init; }
-
     // --- [SAMPLES]
 
     [Range(1, int.MaxValue)][Display(Name = "Antialiasing samples")] public int AaSamples { get; init; } = 32;
+
     [Range(1, int.MaxValue)] public int VolumeSamples { get; init; } = 32;
 
     public bool UseAdaptiveSampling { get; init; } = true;
 
     [Range(0d, 1d)] public double AdaptiveThreshold { get; init; } = 0.01d;
+
     [Range(0, int.MaxValue)] public int AdaptiveMinSamples { get; init; } = 16;
 
     [Range(0, 4)] public int TextureBakeQuality { get; init; }
@@ -81,10 +81,15 @@ public sealed record CyclesSettings {
     // --- [BOUNCES]
 
     [Range(0, int.MaxValue)] public int MaxBounce { get; init; } = 32;
+
     [Range(0, int.MaxValue)] public int MaxDiffuseBounce { get; init; } = 4;
+
     [Range(0, int.MaxValue)] public int MaxGlossyBounce { get; init; } = 16;
+
     [Range(0, int.MaxValue)] public int MaxTransmissionBounce { get; init; } = 32;
+
     [Range(0, int.MaxValue)] public int MaxVolumeBounce { get; init; } = 32;
+
     [Range(0, int.MaxValue)] public int TransparentMaxBounce { get; init; } = 32;
 
     // --- [LIGHT]
@@ -92,7 +97,9 @@ public sealed record CyclesSettings {
     public bool UseDirectLight { get; init; } = true;
     public bool UseIndirectLight { get; init; } = true;
     public bool NoCaustics { get; init; }
+
     [Display(Name = "Caustics from reflection")] public bool CausticsReflective { get; init; } = true;
+
     [Display(Name = "Caustics through refraction")] public bool CausticsRefractive { get; init; } = true;
 
     [Range(0d, double.MaxValue)] public double SampleClampDirect { get; init; } = 3d;
@@ -106,9 +113,11 @@ public sealed record CyclesSettings {
     // --- [AMBIENT_OCCLUSION]
 
     [Range(0, int.MaxValue)] public int AoBounces { get; init; }
+
     [Range(0f, float.MaxValue)] public float AoFactor { get; init; }
 
     [Range(0f, float.MaxValue)] public float AoDistance { get; init; } = float.MaxValue;
+
     [Range(0f, float.MaxValue)] public float AoAdditiveFactor { get; init; }
 
     // --- [PROCESS]
@@ -124,9 +133,11 @@ public sealed record CyclesPreferences {
     // --- [DEVICE]
 
     [Display(Name = "Device")] public string SelectedDeviceStr { get; init; } = "-1";
+
     public bool AllowSelectedDeviceOverride { get; init; }
 
     [Range(0, int.MaxValue)][Unit(DurationUnit.Millisecond)][Display(Name = "Throttle")] public int ThrottleMs { get; init; } = 100;
+
     public bool StartGpuKernelCompiler { get; init; } = true;
 
     [Range(1, int.MaxValue)][Display(Name = "Tile size")] public int TileX { get; init; } = 128;
@@ -136,22 +147,31 @@ public sealed record CyclesPreferences {
     [Range(1, int.MaxValue)] public int PixelSize { get; init; } = 1;
 
     [Range(0, int.MaxValue)] public int TriggerPostEffectsSample { get; init; } = 5;
+
     [Range(1, int.MaxValue)] public int PreviewSamples { get; init; } = 150;
+
     public bool SkipPreview { get; init; }
 
     // --- [LIGHT]
 
     public bool UseLightTree { get; init; } = true;
+
     [Range(0d, double.MaxValue)] public double SunLightFactor { get; init; } = 3.2d;
+
     [Range(0d, double.MaxValue)] public double AreaLightFactor { get; init; } = 17.2d;
+
     [Range(0d, double.MaxValue)] public double LinearLightFactor { get; init; } = 10d;
+
     [Range(0d, double.MaxValue)] public double PointLightFactor { get; init; } = 40d;
+
     [Range(0d, double.MaxValue)] public double SpotLightFactor { get; init; } = 40d;
 
     // --- [SURFACES]
 
     [Range(0d, double.MaxValue)] public double NormalStrengthFactor { get; init; } = 1d;
+
     [Range(0d, double.MaxValue)] public double BumpStrengthFactor { get; init; } = 1d;
+
     [Range(0d, double.MaxValue)] public double BumpDistance { get; init; } = 1d;
 
     [Range(0d, 1d)] public double JiggleFactor { get; init; } = 0.0001d;
@@ -161,10 +181,14 @@ public sealed record CyclesPreferences {
     // --- [LENS]
 
     [Range(0, int.MaxValue)] public int Blades { get; init; }
+
     [Range(-360d, 360d)][Unit(AngleUnit.Degree)] public double BladesRotation { get; init; }
 
     [Range(0d, double.MaxValue, MinimumIsExclusive = true)] public double ApertureRatio { get; init; } = 1d;
+
     [Range(0d, double.MaxValue)] public double ApertureFactor { get; init; } = 0.1d;
+
     [Range(0d, double.MaxValue, MinimumIsExclusive = true)][Unit(UnitsNet.Units.LengthUnit.Millimeter)] public double SensorWidth { get; init; } = 32d;
+
     [Range(0d, double.MaxValue, MinimumIsExclusive = true)][Unit(UnitsNet.Units.LengthUnit.Millimeter)] public double SensorHeight { get; init; } = 18d;
 }

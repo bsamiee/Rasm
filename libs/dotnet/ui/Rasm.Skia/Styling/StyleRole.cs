@@ -7,18 +7,6 @@ namespace Rasm.Skia.Styling;
 public sealed class StyleRole {
     private static readonly ConditionalWeakTable<StyleRole, ConditionalWeakTable<StyleRole, StyleRole>> s_joined = [];
 
-    public Seq<StyleRole> Lineage { get; }
-
-    public StyleRole() => Lineage = [this];
-
-    public StyleRole(StyleRole origin) : this(origin.Lineage) { }
-
-    private StyleRole(Seq<StyleRole> origins) => Lineage = this.Cons(origins);
-
-    public StyleRole Over(StyleRole under) => Is(under) ? this : s_joined.GetOrCreateValue(this).GetValue(under, lower => new((Lineage + lower.Lineage).Distinct().Strict()));
-
-    public bool Is(StyleRole role) => Lineage.Exists(ancestor => ReferenceEquals(ancestor, role));
-
     // --- [SURFACES]
 
     public static readonly StyleRole Window = new();
@@ -128,4 +116,15 @@ public sealed class StyleRole {
     public static readonly StyleRole Status = new(Icon);
     public static readonly StyleRole Sorter = new(Icon);
     public static readonly StyleRole Grip = new(Icon);
+
+    // --- [LINEAGE]
+
+    public Seq<StyleRole> Lineage { get; }
+
+    public StyleRole() => Lineage = [this];
+    public StyleRole(StyleRole origin) : this(origin.Lineage) { }
+    private StyleRole(Seq<StyleRole> origins) => Lineage = this.Cons(origins);
+
+    public StyleRole Over(StyleRole under) => Is(under) ? this : s_joined.GetOrCreateValue(this).GetValue(under, lower => new((Lineage + lower.Lineage).Distinct().Strict()));
+    public bool Is(StyleRole role) => Lineage.Exists(ancestor => ReferenceEquals(ancestor, role));
 }

@@ -21,6 +21,7 @@ internal sealed record MemoryMetric(string Id, string Legend, string NumberForma
     public string DisplayName => Id;
     public bool TheGreaterTheBetter => false;
     public int PriorityInCategory => 0;
+
     public bool GetIsAvailable(Metric metric) => true;
 
     private static MemoryMetric Bytes(string id, string description) => new(id, $"{description} in the final benchmark launch (bytes).", "N0", UnitType.Size, "B");
@@ -73,8 +74,6 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
         GCMemoryInfo heap = GC.GetGCMemoryInfo(GCKind.FullBlocking);
         return (heap.TotalCommittedBytes, heap.HeapSizeBytes - heap.FragmentedBytes);
     }
-
-    // --- [PLATFORMS]
 
     private static (long Current, long Peak)? Footprint() {
         using Process? process = OperatingSystem.IsLinux() ? Process.GetCurrentProcess() : null;

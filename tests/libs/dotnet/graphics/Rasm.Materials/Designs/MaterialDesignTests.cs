@@ -16,11 +16,19 @@ namespace Rasm.Materials.Tests.Designs;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
+    private const string Measured = "ink.measured";
+
     private static readonly material_texture s_authored = new() { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), roughness = 0.25f, ior = 1.75f, film_ior = 1.375f };
 
     private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
 
-    public void Dispose() => _library.Dispose();
+    private MaterialDesign Printed(double measured)
+        => MaterialDesign.Of(MaterialEdit.Add("paper", s_authored) + MaterialEdit.Add("print", MaterialListing.Current.Preset(nameof(material_impression), "offset"), on: "paper"), _library)
+            .Bind(design => design.Edit(MaterialEdit.Set($"print.{Measured}", measured))).ThrowIfFail();
+
+    private static MaterialStep Print(MaterialDesign design) => design.Step("print").IfNone(static () => throw new InvalidOperationException());
+
+    // --- [CONTROLS]
 
     [Fact]
     public void ControlsOutsideTheirLimitsAreRefusedByName() {
@@ -45,14 +53,6 @@ public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
     }
 
     // --- [CHOICES]
-
-    private const string Measured = "ink.measured";
-
-    private MaterialDesign Printed(double measured)
-        => MaterialDesign.Of(MaterialEdit.Add("paper", s_authored) + MaterialEdit.Add("print", MaterialListing.Current.Preset(nameof(material_impression), "offset"), on: "paper"), _library)
-            .Bind(design => design.Edit(MaterialEdit.Set($"print.{Measured}", measured))).ThrowIfFail();
-
-    private static MaterialStep Print(MaterialDesign design) => design.Step("print").IfNone(static () => throw new InvalidOperationException());
 
     [Theory]
     [InlineData(true)]
@@ -111,4 +111,8 @@ public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
         Assert.Equal(number, await saved.Identity.RunAsync(token));
         Assert.NotEqual(number, await held.In("worn").ThrowIfFail().Identity.RunAsync(token));
     }
+
+    // --- [CLEANUP]
+
+    public void Dispose() => _library.Dispose();
 }

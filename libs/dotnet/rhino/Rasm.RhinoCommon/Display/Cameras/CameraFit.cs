@@ -14,7 +14,6 @@ public readonly union CameraSubject(BoundingBox, Sphere, Seq<GeometryBase>);
 public readonly union CameraFit(CameraFit.Extents, DefinedViewportProjection, IsometricCamera, Rectangle, Seq<(Point3d World, System.Drawing.Point Screen)>) {
     public sealed record Extents(CameraSubject Subject) {
         public Option<double> Border { get; init; }
-
         public Option<double> HalfAngle { get; init; }
 
         internal Fin<Unit> Frame(ViewportInfo camera)

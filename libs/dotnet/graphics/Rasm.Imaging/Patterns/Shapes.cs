@@ -26,9 +26,7 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
         };
 
     public Field Way(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.linear, extent, start, end);
-
     public Field Radius(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.radial, extent, start, end);
-
     public Field Turn(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.conic, extent, start, end);
 
     private RecordField<field_ramp> Ramp(field_ramp_shape shape, PixelExtent extent, Vector2 start, Vector2 end) {
@@ -66,16 +64,12 @@ public closed record DistanceField {
     // --- [OPERATORS]
 
     public sealed record Placed(DistanceField Field, Vector2 Center, Angle Rotation) : DistanceField;
-
     public sealed record Inverted(DistanceField Field) : DistanceField;
-
     public sealed record Outlined(DistanceField Field, float Width) : DistanceField;
-
     public sealed record Repeated(DistanceField Field, Vector2 Along, Vector2 Up, Vector2 Middle = default) : DistanceField;
-
     public sealed record Joined(DistanceField First, DistanceField Second, ShapeOperation Operation, float Amount) : DistanceField;
 
-    // --- [FIELDS]
+    // --- [GEOMETRY]
 
     public Fin<Field> Drawn(FieldPlacement placement, PixelExtent extent)
         => from program in DistanceProgram.Of(this, Matrix3x2.CreateScale(1f, -1f))
@@ -85,8 +79,6 @@ public closed record DistanceField {
            })
                .Listing(static (ref held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })])
            select (Field)program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref held) => ref held.picture, Some<KernelResource>(distances.Picture)));
-
-    // --- [FRAMES]
 
     public static float Band(ShortSideLength feather, PixelExtent extent) => float.Max((float)feather.Pixels(extent), 1f);
 
@@ -118,22 +110,32 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
 
     public float Roundness { get; init; }
     public float Exponent { get; init; } = 2f;
+
     [Range(-1d, 1d)]
     public float Taper { get; init; }
 
     public float Bend { get; init; }
-
     public int Sides { get; init; } = 5;
     public float Inset { get; init; }
     public float Apex { get; init; }
-
     public bool LongSide { get; init; }
 
-    private Vector2 Half(PixelExtent extent) => Scale(extent) * new Vector2(Width, Height);
-
-    private float Scale(PixelExtent extent) => LongSide ? extent.Across(1f) : 1f;
-
     private float Span => Kind == ShapeKind.Ellipse || Kind == ShapeKind.Ring ? 1f + float.Abs(Taper) + float.Abs(Bend) : 1f;
+
+    public Fin<DistanceField> Field(PixelExtent extent)
+        => Sized(Half(extent)).Map(DistanceField (shape) => new DistanceField.Placed(shape, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
+
+    public UnitRect Bounds(PixelExtent extent) {
+        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * new Vector2(Span, 1f) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
+        return new UnitRect(UnitPoint.Clamped(center - reach), UnitPoint.Clamped(center + reach));
+    }
+
+    public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent) {
+        Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Scale(extent)) / new Vector2(Span, 1f);
+        return from width in ShortSideLength.Of(reach.X, extent)
+               from height in ShortSideLength.Of(reach.Y, extent)
+               select this with { Width = width, Height = height, Placement = Placement with { Center = UnitPoint.Clamped((area.Low.Vector + area.High.Vector) / 2f) } };
+    }
 
     internal float Reach(PixelExtent extent, Vector2 origin) {
         Vector2 half = Half(extent);
@@ -149,9 +151,6 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
         return 2d * extent.ShortSide * (Kind == ShapeKind.Polygon || Kind == ShapeKind.Heart ? half.X : float.Min(half.X, half.Y));
     }
 
-    public Fin<DistanceField> Field(PixelExtent extent)
-        => Sized(Half(extent)).Map(DistanceField (shape) => new DistanceField.Placed(shape, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
-
     internal Fin<DistanceField.Shape> Sized(Vector2 half) {
         bool solid = Positive(half.X) && Positive(half.Y);
         bool finite = float.IsFinite(Roundness) && float.IsFinite(Inset) && float.IsFinite(Apex);
@@ -165,17 +164,8 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
         static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
     }
 
-    public UnitRect Bounds(PixelExtent extent) {
-        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * new Vector2(Span, 1f) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
-        return new UnitRect(UnitPoint.Clamped(center - reach), UnitPoint.Clamped(center + reach));
-    }
-
-    public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent) {
-        Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Scale(extent)) / new Vector2(Span, 1f);
-        return from width in ShortSideLength.Of(reach.X, extent)
-               from height in ShortSideLength.Of(reach.Y, extent)
-               select this with { Width = width, Height = height, Placement = Placement with { Center = UnitPoint.Clamped((area.Low.Vector + area.High.Vector) / 2f) } };
-    }
+    private Vector2 Half(PixelExtent extent) => Scale(extent) * new Vector2(Width, Height);
+    private float Scale(PixelExtent extent) => LongSide ? extent.Across(1f) : 1f;
 }
 
 public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
@@ -191,8 +181,6 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
         Octaves = new Octaves { Detail = 15f, Roughness = 0.9f }, Distortion = 0.532f,
     };
 
-    internal float Band(PixelExtent extent) => Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide;
-
     public Fin<Field> Painted(DistanceField shape, PixelExtent extent, HashSeed seed)
         => from drawn in shape.Drawn(FieldPlacement.Default, extent)
            let fill = Fill.Map(Field.Light).IfNone(Vector4.Zero)
@@ -201,6 +189,8 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
            select Roughness.Share is 0f && Feather.Share is 0f && OutlineWidth.Share is 0f
                ? (Inverted ? 1f - drawn.W : drawn.W) * fill
                : torn.Through(Edge(fill, Field.Light(Outline)));
+
+    internal float Band(PixelExtent extent) => Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide;
 
     private Response<Vector4> Edge(Vector4 fill, Vector4 ink) {
         float band = float.Max(Feather.Share, float.ScaleB(1f, -16));
@@ -220,9 +210,7 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 public sealed record ShapeJoin {
     public ShapePrimitive Second { get; init; } = ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = 0.3f };
     public ShapeOperation Operation { get; init; } = ShapeOperation.Union;
-
     public Option<ShortSideLength> Smoothing { get; init; }
-
     public float Progress { get; init; }
 
     internal Fin<DistanceField> Joined(DistanceField first, PixelExtent extent)
@@ -259,9 +247,7 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
 
     public Option<ShapeJoin> Join { get; init; }
     public Option<Scatter> Copies { get; init; }
-
     public Fraction CopyThinness { get; init; } = Fraction.Clamped(0.04f);
-
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Copies.Map(copies => copies.Timed(Clock)).IfNone(EffectNeeds.None);

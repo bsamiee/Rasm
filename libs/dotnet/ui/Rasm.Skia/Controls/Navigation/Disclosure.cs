@@ -14,13 +14,13 @@ namespace Rasm.Skia.Controls.Navigation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Disclosure(Heading Header, Func<View> Content) : View.Component {
-    public Disclosure(string title, Bound<bool> open, Func<View> content) : this(new Heading(title), content) => Open = open;
-
     public Option<Bound<bool>> Open { get; init; }
     public ElementStyle HeaderStyle { get; init; } = ElementStyle.None;
     public bool ChevronFirst { get; init; }
     public bool Divided { get; init; }
     public Gap Gap { get; init; } = Gap.Row;
+
+    public Disclosure(string title, Bound<bool> open, Func<View> content) : this(new Heading(title), content) => Open = open;
 
     public override View Build(BuildContext context) {
         bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));

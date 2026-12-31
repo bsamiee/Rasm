@@ -31,25 +31,20 @@ internal sealed class ClickHouseDatabase(ClickHouseDataSource source, bool ownsS
     private int _disposed;
 
     internal ClickHouseDataSource Source { get; } = source;
-
     internal MappingSchema Mapping { get; } = mapping;
-
     internal StoreSchema Schema { get; } = schema;
-
     internal HashMap<Type, TableLayout> Layouts { get; } = layouts;
-
     internal int KeyBatchSize { get; } = keyBatchSize;
-
     internal bool Writable { get; } = writable;
+
+    internal IO<DataConnection> Reconciliation
+        => IO.lift(() => new DataConnection(_rows.UseConnectionFactory(ClickHouseTypes.Provider,
+            _ => new ClickHouseConnection(new ClickHouseClientSettings(Source.Settings) { UseSession = true, SessionId = null }))));
 
     internal IO<DataConnection> Rows(Option<string> queryId = default, Option<ClickHouseMutationMode> mode = default)
         => IO.lift(() => new DataConnection(queryId.IsNone && mode.IsNone
             ? _rows
             : _rows.UseInterceptor(new CommandOptionsInterceptor(queryId, mode))));
-
-    internal IO<DataConnection> Reconciliation
-        => IO.lift(() => new DataConnection(_rows.UseConnectionFactory(ClickHouseTypes.Provider,
-            _ => new ClickHouseConnection(new ClickHouseClientSettings(Source.Settings) { UseSession = true, SessionId = null }))));
 
     internal Fin<Func<IEnumerable<TRow>, IO<long>>> CopyRows<TRow>() where TRow : class
         => Insertion<TRow>().Map<Func<IEnumerable<TRow>, IO<long>>>(insert => rows =>

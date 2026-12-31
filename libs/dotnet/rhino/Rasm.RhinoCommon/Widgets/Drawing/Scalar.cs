@@ -10,18 +10,22 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 public closed record Scalar {
     internal sealed record Constant(double Amount) : Scalar;
+
     internal sealed record Read(Bound Of, int Component) : Scalar {
         internal rhino_operation_kind Kind { get; init; } = rhino_operation_kind.component;
     }
+
     internal sealed record Placed(WidgetPart Of, int Axis) : Scalar;
     internal sealed record Projected(WidgetPart Of, int Axis) : Scalar;
     internal sealed record Pane(Key Owner, Key Control, UnitPoint At, int Axis) : Scalar;
     internal sealed record ViewportPoint(UnitPoint At, int Axis) : Scalar;
     internal sealed record ViewportPlace(UnitPoint At, int Axis) : Scalar;
     internal sealed record PointAt(WidgetPart Of) : Scalar;
+
     internal sealed record Proximity(WidgetPart Of) : Scalar {
         internal Option<ScalarPoint> At { get; init; }
     }
+
     internal sealed record State(WidgetPart Of, WidgetStyleState Test) : Scalar;
     internal sealed record StateWeight(WidgetPart Of, params Seq<WidgetStyleState> States) : Scalar;
     internal sealed record Seen(WidgetPart Of) : Scalar;
@@ -29,14 +33,14 @@ public closed record Scalar {
     internal sealed record Applied(rhino_operation_kind Operation, Scalar Left, Scalar Right) : Scalar;
     internal sealed record Uniform(rhino_operation_kind Kind, KeyModifiers Modifiers) : Scalar;
 
+    private static readonly Scalar s_zero = new Constant(0d);
+    private static readonly Scalar s_one = new Constant(1d);
+
     public static Scalar PointSize { get; } = new Uniform(rhino_operation_kind.point_size, KeyModifiers.None);
 
     public static Scalar Held(KeyModifiers modifiers) => new Uniform(rhino_operation_kind.modifier, modifiers);
 
     // --- [CONVERSIONS]
-
-    private static readonly Scalar s_zero = new Constant(0d);
-    private static readonly Scalar s_one = new Constant(1d);
 
     public static implicit operator Scalar(double value)
         => value switch {
@@ -53,36 +57,14 @@ public closed record Scalar {
 
     // --- [OPERATORS]
 
-    private static Scalar Folded(rhino_operation_kind operation, Scalar left, Scalar right)
-        => (operation, left, right) switch {
-            (_, Constant { Amount: var first }, Constant { Amount: var second }) when Calculated(operation, first, second) is var value && double.IsFinite(value) => value,
-            (rhino_operation_kind.add, Constant { Amount: 0d }, _) or (rhino_operation_kind.multiply, Constant { Amount: 1d }, _) => right,
-            (rhino_operation_kind.add or rhino_operation_kind.subtract, _, Constant { Amount: 0d }) => left,
-            (rhino_operation_kind.multiply or rhino_operation_kind.divide or rhino_operation_kind.power, _, Constant { Amount: 1d }) => left,
-            (rhino_operation_kind.multiply or rhino_operation_kind.cosine or rhino_operation_kind.sine, Constant { Amount: 0d }, _)
-                or (rhino_operation_kind.multiply, _, Constant { Amount: 0d }) => s_zero,
-            (rhino_operation_kind.cosine or rhino_operation_kind.sine, _, Constant { Amount: var angle }) when double.IsFinite(angle) => left * Calculated(operation, 1d, angle),
-            (rhino_operation_kind.minimum or rhino_operation_kind.maximum, _, _) when ReferenceEquals(left, right) => left,
-            (rhino_operation_kind.add, _, _) when ReferenceEquals(left, right) => 2d * left,
-            _ => new Applied(operation, left, right),
-        };
-
     public static Scalar operator +(Scalar left, Scalar right) => Folded(rhino_operation_kind.add, left, right);
-
     public static Scalar operator -(Scalar left, Scalar right) => Folded(rhino_operation_kind.subtract, left, right);
-
     public static Scalar operator -(Scalar value) => 0d - value;
-
     public static Scalar operator *(Scalar left, Scalar right) => Folded(rhino_operation_kind.multiply, left, right);
-
     public static Scalar operator /(Scalar left, Scalar right) => Folded(rhino_operation_kind.divide, left, right);
-
     public static Scalar operator <(Scalar left, Scalar right) => Folded(rhino_operation_kind.less, left, right);
-
     public static Scalar operator >(Scalar left, Scalar right) => right < left;
-
     public static Scalar operator <=(Scalar left, Scalar right) => 1d - (right < left);
-
     public static Scalar operator >=(Scalar left, Scalar right) => right <= left;
 
     public Scalar Power(Scalar exponent) => Folded(rhino_operation_kind.power, this, exponent);
@@ -94,10 +76,6 @@ public closed record Scalar {
     public Scalar Max(Scalar other) => Folded(rhino_operation_kind.maximum, this, other);
 
     public Scalar Is(Scalar other) => Folded(rhino_operation_kind.equal, this, other);
-
-    internal static bool Equal(double left, double right)
-        => left == right || (double.Abs(left - right) is < double.PositiveInfinity and var gap
-            && gap <= double.Max(RhinoMath.ZeroTolerance, double.Abs(left) * RhinoMath.SqrtEpsilon + double.Abs(right) * RhinoMath.SqrtEpsilon));
 
     public Scalar Choose(Scalar then, Scalar otherwise)
         => (this, then, otherwise) switch {
@@ -121,6 +99,24 @@ public closed record Scalar {
             : 0.5d + ((Scalar)0.5d).Cosine(this * double.Tau);
         return weight.Choose(from, to);
     }
+
+    internal static bool Equal(double left, double right)
+        => left == right || (double.Abs(left - right) is < double.PositiveInfinity and var gap
+            && gap <= double.Max(RhinoMath.ZeroTolerance, double.Abs(left) * RhinoMath.SqrtEpsilon + double.Abs(right) * RhinoMath.SqrtEpsilon));
+
+    private static Scalar Folded(rhino_operation_kind operation, Scalar left, Scalar right)
+        => (operation, left, right) switch {
+            (_, Constant { Amount: var first }, Constant { Amount: var second }) when Calculated(operation, first, second) is var value && double.IsFinite(value) => value,
+            (rhino_operation_kind.add, Constant { Amount: 0d }, _) or (rhino_operation_kind.multiply, Constant { Amount: 1d }, _) => right,
+            (rhino_operation_kind.add or rhino_operation_kind.subtract, _, Constant { Amount: 0d }) => left,
+            (rhino_operation_kind.multiply or rhino_operation_kind.divide or rhino_operation_kind.power, _, Constant { Amount: 1d }) => left,
+            (rhino_operation_kind.multiply or rhino_operation_kind.cosine or rhino_operation_kind.sine, Constant { Amount: 0d }, _)
+                or (rhino_operation_kind.multiply, _, Constant { Amount: 0d }) => s_zero,
+            (rhino_operation_kind.cosine or rhino_operation_kind.sine, _, Constant { Amount: var angle }) when double.IsFinite(angle) => left * Calculated(operation, 1d, angle),
+            (rhino_operation_kind.minimum or rhino_operation_kind.maximum, _, _) when ReferenceEquals(left, right) => left,
+            (rhino_operation_kind.add, _, _) when ReferenceEquals(left, right) => 2d * left,
+            _ => new Applied(operation, left, right),
+        };
 
     // --- [EVALUATION]
 
@@ -180,11 +176,11 @@ public closed record Scalar {
 }
 
 public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
+    public static ScalarPoint Origin { get; } = Point3d.Origin;
+
     public static ScalarPoint AtPane(Key pane, Key control, UnitPoint at) => new(new Scalar.Pane(pane, control, at, 0), new Scalar.Pane(pane, control, at, 1), new Scalar.Pane(pane, control, at, 2));
 
     public static ScalarPoint AtViewport(UnitPoint at) => new(new Scalar.ViewportPlace(at, 0), new Scalar.ViewportPlace(at, 1), new Scalar.ViewportPlace(at, 2));
-
-    public static ScalarPoint Origin { get; } = Point3d.Origin;
 
     public static implicit operator ScalarPoint(Point3d at) => new(at.X, at.Y, at.Z);
 
@@ -227,22 +223,20 @@ internal sealed record ScalarScope(Func<Bound, int, double> Component, Func<Scal
         WidgetStyleState.Disabled, WidgetStyleState.Faulted, WidgetStyleState.Pressed, WidgetStyleState.Selected, WidgetStyleState.Hover,
     ];
 
+    internal static ScalarScope Still { get; } = Resting(static (_, _) => false, static () => KeyModifiers.None, 1d);
+
     internal Func<Bound, int, double> InitialComponent { get => field ?? Component; init; }
     internal Func<Bound, int, double> RequestedComponent { get => field ?? Component; init; }
     internal Option<(double Value, ReadoutFormat Format)> Displacement { get; init; }
     internal Func<Key, Key, UnitPoint, Point2d> Control { get; init; } = static (_, _, _) => Point2d.Unset;
     internal Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
-
     internal Func<Point2d, Point3d> Place { get; init; } = static _ => new Point3d(double.NaN, double.NaN, double.NaN);
-
     internal Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;
     internal Func<WidgetPart, Point3d, double> ProximityAt { get; init; } = static (_, _) => double.MaxValue;
     internal Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
     internal Func<WidgetPart, int, double> Projected { get; init; } = static (_, _) => 0d;
     internal Func<WidgetPart, double> Seen { get; init; } = static _ => 1d;
     internal Func<WidgetPart, WidgetPart, double> Taken { get; init; } = static (_, _) => 0d;
-
-    internal static ScalarScope Still { get; } = Resting(static (_, _) => false, static () => KeyModifiers.None, 1d);
 
     internal double Read(Scalar.Read read)
         => (read switch {

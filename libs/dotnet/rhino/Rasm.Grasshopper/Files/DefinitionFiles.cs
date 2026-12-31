@@ -316,6 +316,10 @@ public static class DefinitionFiles {
                     .Bind(backup => Try.lift(() => File.Copy(path.To(), backup)).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, method), inner: error))))).As()
             select unit).OnMainThread;
 
+    private static Fin<T> Private<T>(string member, Func<T> call)
+        => Try.lift(call).Run().MapFail(error => error.HasException<MissingMemberException>() || error.HasException<TypeLoadException>()
+            ? Fault.Of(RhinoReason.Unsupported, $"{member} of Grasshopper {typeof(DocumentIO).Assembly.GetName().Version}", inner: error) : error);
+
     // --- [RECENT_FILES]
 
     public static IO<Seq<(RecentPeriod Period, Seq<RecentFiles.File> Files)>> Recent(TimeProvider time,
@@ -360,10 +364,4 @@ public static class DefinitionFiles {
 
     private static IO<Seq<SessionEntry>> Entries(Func<SessionEntry, bool> wanted)
         => IO.lift(() => Optional(SessionFile.TryLoad()).ToSeq().Bind(static record => toSeq(record.Entries)).Filter(wanted).Strict());
-
-    // --- [HOST_INTERNALS]
-
-    private static Fin<T> Private<T>(string member, Func<T> call)
-        => Try.lift(call).Run().MapFail(error => error.HasException<MissingMemberException>() || error.HasException<TypeLoadException>()
-            ? Fault.Of(RhinoReason.Unsupported, $"{member} of Grasshopper {typeof(DocumentIO).Assembly.GetName().Version}", inner: error) : error);
 }

@@ -20,9 +20,7 @@ public sealed partial record ColorOffset : IEffect<ColorOffset> {
 
     private bool Focused => Focus is not 0f && (float)Radius is not 0f;
     private bool Moving => Trail != NodaTime.Duration.Zero;
-
     public bool Idle => (float)Limit is 0f || (!Focused && !Moving) || this is { OffsetsRed: 0f, OffsetsGreen: 0f, OffsetsBlue: 0f };
-
     public EffectNeeds Needs => Share.Needs + new EffectNeeds { Guides = Focused ? [PlaneRole.Depth] : [], Time = Moving, Shot = Moving };
 
     public Option<EffectReach> Reach(EffectContext context)

@@ -109,20 +109,24 @@ public sealed class WatchSubscription : IAsyncDisposable {
     private int _claimed;
     private Task<Unit>? _stopping;
 
+    public string ChannelName { get; }
+    public Option<string> Prefix { get; }
+    private Source<ChangeNotice> Stream { get; }
+    private IO<Unit> Release { get; }
+
     private WatchSubscription(string channel, Option<string> prefix, Source<ChangeNotice> notices, IO<Unit> release)
         => (ChannelName, Prefix, Stream, Release) = (channel, prefix, notices, release);
-
-    public string ChannelName { get; }
-
-    public Option<string> Prefix { get; }
-
-    private Source<ChangeNotice> Stream { get; }
-
-    private IO<Unit> Release { get; }
 
     public Source<ChangeNotice> Notices => new(SourceT.liftIO<IO, Source<ChangeNotice>>(IO.lift(Fin<Source<ChangeNotice>> () =>
             Interlocked.Exchange(ref _claimed, 1) is 0 ? Stream : Fault.Of(StorageReason.Taken, ChannelName)))
         .Bind(static source => source.runSource));
+
+    internal IO<Unit> Close => IO.liftVAsync(env => {
+        lock (_gate)
+            return new ValueTask<Unit>(_stopping ??= Task.Run(() => Release.RunAsync(env).AsTask(), CancellationToken.None));
+    }).Uninterrupted;
+
+    private static IO<Unit> ReleaseTracked => IO.lift(static scope => scope.Resources.DisposeU(scope));
 
     public static IO<WatchSubscription> FromEvents<T>(string channel, Option<string> prefix, Func<Action<Option<T>>, IO<IO<Unit>>> attach,
         Func<Option<T>, IO<ChangeNotice>> decode, int capacity = DefaultCapacity, StringComparison comparison = StringComparison.Ordinal)
@@ -154,8 +158,6 @@ public sealed class WatchSubscription : IAsyncDisposable {
                 }),
                 detach => ReleaseIn(resources, caller.SyncContext, detach));
     }
-
-    private static IO<Unit> ReleaseTracked => IO.lift(static scope => scope.Resources.DisposeU(scope));
 
     private static IO<Unit> ReleaseIn(Resources resources, SynchronizationContext? context, IO<Unit> detach)
         => IO.liftVAsync(async () => {
@@ -210,11 +212,6 @@ public sealed class WatchSubscription : IAsyncDisposable {
             }
         }
     }
-
-    internal IO<Unit> Close => IO.liftVAsync(env => {
-        lock (_gate)
-            return new ValueTask<Unit>(_stopping ??= Task.Run(() => Release.RunAsync(env).AsTask(), CancellationToken.None));
-    }).Uninterrupted;
 
     public ValueTask DisposeAsync() => new(Close.RunAsync(CancellationToken.None).AsTask());
 }

@@ -13,9 +13,7 @@ namespace Rasm.Skia.Controls.Forms;
 [SmartEnum]
 public sealed partial class LabelPlacement {
     public static readonly LabelPlacement Beside = new();
-
     public static readonly LabelPlacement Above = new();
-
     public static readonly LabelPlacement Within = new();
 
     internal static LabelPlacement Of(Option<ControlKind> kind, Option<Arrangement> arrangement)
@@ -34,11 +32,9 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     public Search Highlight { get; init; } = Search.Everything;
     public bool Quiet { get; init; }
 
-    private Key Subject => (Key || Control.Key).IfNone(() => new Key.Named(Label));
-
     internal Option<Text> Refusal => Refused.Map(error => Form.Refusal(Subject, error));
-
     internal View Inline => Tooled(Shown(Control, None));
+    private Key Subject => (Key || Control.Key).IfNone(() => new Key.Named(Label));
 
     public override View Build(BuildContext context) {
         Tracks columns = Columns(context, SharedColumns, None);
@@ -62,6 +58,25 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
         return lines + Refusal.Filter(_ => !replaced && named.IsNone).Map(note => Seq(Spanned(note, columns))).ToSeq();
     }
 
+    internal static Tracks Columns(BuildContext context, Option<Key> shared, Option<float> sized)
+        => new(sized.Match(Some: static width => new Sizing.Fixed(new StyleLength(width)), None: () => Sizing.Content with {
+            Max = StyleLength.Validated(Rest(context)).ToOption().Filter(static width => width.Points > 0f),
+        }), Sizing.Fill) { Shared = shared };
+
+    internal static float Rest(BuildContext context) => context.Width * (float)context.Theme.Theme.Metrics.Label;
+
+    internal static Option<(float Least, float Most)> Reach(BuildContext context)
+        => Some((Least: context.Theme.Control, Most: context.Width - context.Theme.Control)).Filter(static held => held.Least < held.Most);
+
+    internal static View Spanned(View view, Tracks columns) => view with { BoxSizing = view.BoxSizing with { Span = new TrackSpan(columns.Sizes.Count, 1) } };
+
+    internal static View Laid(Seq<Seq<View>> rows, Tracks columns) {
+        Seq<Seq<View>> cells = rows.Strict();
+        View grid = new Grid(columns, cells).Stretched(PhysicalAxis.Horizontal);
+        return cells.ForAll(static row => row.Count is 1) ? grid : new Fitted(grid,
+            new Flex(PhysicalAxis.Vertical, cells.Flatten().Map(static cell => cell with { BoxSizing = cell.BoxSizing with { Span = None } })) { Gap = Gap.Row });
+    }
+
     private View Quieted(View view) => Quiet ? view.WithState(StyleState.Muted) : view;
 
     private View Shown(View control, Option<Key> label)
@@ -82,25 +97,4 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
             Style = StyleRole.FieldRow,
             Align = UnitPoint.Center,
         };
-
-    // --- [COLUMNS]
-
-    internal static Tracks Columns(BuildContext context, Option<Key> shared, Option<float> sized)
-        => new(sized.Match(Some: static width => new Sizing.Fixed(new StyleLength(width)), None: () => Sizing.Content with {
-            Max = StyleLength.Validated(Rest(context)).ToOption().Filter(static width => width.Points > 0f),
-        }), Sizing.Fill) { Shared = shared };
-
-    internal static float Rest(BuildContext context) => context.Width * (float)context.Theme.Theme.Metrics.Label;
-
-    internal static Option<(float Least, float Most)> Reach(BuildContext context)
-        => Some((Least: context.Theme.Control, Most: context.Width - context.Theme.Control)).Filter(static held => held.Least < held.Most);
-
-    internal static View Spanned(View view, Tracks columns) => view with { BoxSizing = view.BoxSizing with { Span = new TrackSpan(columns.Sizes.Count, 1) } };
-
-    internal static View Laid(Seq<Seq<View>> rows, Tracks columns) {
-        Seq<Seq<View>> cells = rows.Strict();
-        View grid = new Grid(columns, cells).Stretched(PhysicalAxis.Horizontal);
-        return cells.ForAll(static row => row.Count is 1) ? grid : new Fitted(grid,
-            new Flex(PhysicalAxis.Vertical, cells.Flatten().Map(static cell => cell with { BoxSizing = cell.BoxSizing with { Span = None } })) { Gap = Gap.Row });
-    }
 }

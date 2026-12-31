@@ -25,13 +25,15 @@ public sealed class HistoryKey<T> where T : notnull {
     internal HistoryKey(int slots, Func<int, RhinoDoc, HistoryRecord, T, IO<Unit>> write, Func<int, ReplayHistoryData, IO<T>> read)
         => (_slots, _write, _read) = (slots, write, read);
 
-    // --- [RECORDS]
+    public HistoryKey<Option<T>> Optional
+        => new(
+            _slots,
+            (slot, doc, record, value) => value.Match(Some: held => _write(slot, doc, record, held), None: static () => unitIO),
+            (slot, data) => _read(slot, data).Map(Some)
+                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<T>.None)));
 
     public IO<Unit> Write(RhinoDoc doc, HistoryRecord record, T value) => _write(0, doc, record, value).OnMainThread;
-
     public IO<T> Read(ReplayHistoryData data) => _read(0, data).OnMainThread;
-
-    // --- [COMBINATION]
 
     public HistoryKey<T> At(int slot) {
         return new(
@@ -42,13 +44,6 @@ public sealed class HistoryKey<T> where T : notnull {
         Fin<int> Address(int offset)
             => Fault.Unless(slot >= 0 && slot <= int.MaxValue - _slots - offset, RhinoReason.OutOfRange, (offset, slot)).Map(_ => offset + slot);
     }
-
-    public HistoryKey<Option<T>> Optional
-        => new(
-            _slots,
-            (slot, doc, record, value) => value.Match(Some: held => _write(slot, doc, record, held), None: static () => unitIO),
-            (slot, data) => _read(slot, data).Map(Some)
-                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<T>.None)));
 
     public HistoryKey<(T First, TNext Second)> Zip<TNext>(HistoryKey<TNext> next) where TNext : notnull
         => new(
@@ -68,6 +63,19 @@ public sealed class HistoryKey<T> where T : notnull {
 
 public static unsafe class HistoryKey {
     private delegate bool Getter<T>(int slot, out T value);
+
+    private static HistoryKey<Seq<T>> Many<TRow, T>(
+        rhino_history_value_kind kind, Func<int, RhinoDoc, HistoryRecord, Seq<T>, IO<Unit>> write, Func<TRow, T> read) where TRow : unmanaged
+        => new(1, write, (id, data) => IO.lift(() => Values(data, kind, id, read)));
+
+    private static Fin<Seq<T>> Values<TRow, T>(ReplayHistoryData data, rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged
+        => Conversions.Required(data.Document, subject: data.RecordId).Bind(doc => Native.Rows(
+            slot, read, rows => NativeMethods.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, kind, slot, *rows), data));
+
+    private static Fin<Unit> Written<TRow>(HistoryRecord record, int slot, rhino_history_value_kind kind, Seq<TRow> rows, object? owner = null) where TRow : unmanaged
+        => Native.Refusing(refused => Native.Pinned(rows, pinned => Native.Value<byte>(
+                (kind, slot), _ => NativeMethods.rhino_history_values_write((CRhinoHistory*)record.Handle, kind, slot, pinned, (nuint)rows.Count, refused), record, owner)))
+            .Map(static _ => unit);
 
     // --- [VALUES]
 
@@ -106,6 +114,14 @@ public static unsafe class HistoryKey {
 
     public static HistoryKey<Seq<Guid>> Guids { get; }
         = Sequence<Guid>(static record => record.SetGuids, static data => data.TryGetGuids);
+
+    private static HistoryKey<T> Plain<T>(Func<HistoryRecord, Func<int, T, bool>> write, Func<ReplayHistoryData, Getter<T>> read) where T : notnull
+        => new(1, (slot, _, record, value) => IO.lift(() => Fault.Unless(write(record)(slot, value), RhinoReason.Declined, typeof(T), slot)),
+            (slot, data) => IO.lift(() => read(data)(slot, out T value) ? Fin.Succ(value) : Fault.Of(RhinoReason.Missing, typeof(T), slot)));
+
+    private static HistoryKey<Seq<T>> Sequence<T>(Func<HistoryRecord, Func<int, IEnumerable<T>, bool>> write, Func<ReplayHistoryData, Getter<T[]>> read)
+        => new(1, (slot, _, record, values) => IO.lift(() => Fault.Unless(write(record)(slot, values), RhinoReason.Declined, typeof(T[]), slot)),
+            (slot, data) => IO.lift(() => read(data)(slot, out T[] values) ? Fin.Succ(toSeq(values)) : Fault.Of(RhinoReason.Missing, typeof(T[]), slot)));
 
     // --- [ARRAYS]
 
@@ -148,6 +164,18 @@ public static unsafe class HistoryKey {
                     _ => Fault.Of(RhinoReason.Mismatched, (id, rows.Count)),
                 })));
 
+    private static HistoryKey<Seq<T>> ArrayKey<TRow, T>(
+        rhino_history_value_kind kind, Func<HistoryRecord, Func<int, IEnumerable<T>, bool>> write, Func<TRow, T> read) where TRow : unmanaged
+        => Many(kind, (slot, _, record, values) => IO.lift(() => Fault.Unless(write(record)(slot, values), RhinoReason.Declined, kind, slot)), read);
+
+    private static IO<Seq<GeometryBase>> Adopted(ReplayHistoryData data, int slot)
+        => Scopes.Acquired(IO.lift(() => Conversions.Required(data.Document, subject: data.RecordId).Bind(doc => Native.GeometryRows(
+            slot, geometry => Conversions.Required(geometry, subject: slot),
+            rows => NativeMethods.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, rhino_history_value_kind.geometries, slot, *rows), data))));
+
+    private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values)
+        => Written(record, slot, rhino_history_value_kind.geometries, values.Map(static value => Interop.NativeGeometryConstPointer(value)), values);
+
     // --- [CHAINS]
 
     public static HistoryKey<Seq<PolyEdge>> EdgeChain { get; }
@@ -167,86 +195,6 @@ public static unsafe class HistoryKey {
             static (id, doc, record, values) => IO.lift(() => Chained(record, id, doc, values)),
             static row => (row.subd.id, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.edges, checked((int)row.count)))
                 .Map(static edge => ((uint)int.Abs(edge), edge < 0)).Strict()));
-
-    // --- [REFERENCES]
-
-    public static HistoryKey<PickCapture> ObjRef { get; }
-        = new(1, static (id, doc, record, target) => Referenced(doc, target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
-            static (id, data) => Captured(data, id));
-
-    public static HistoryKey<Seq<PickCapture>> ObjRefs { get; }
-        = new(
-            1,
-            static (id, doc, record, targets) => IO.lift(() => WriteObjRefs(doc, record, id, targets)),
-            static (id, data) => ReadObjects(id, data, PickCapture.Of));
-
-    public static HistoryKey<(PickCapture Target, T Held)> Object<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
-        => new(
-            1,
-            static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
-            (id, data) => use(Calls.Of(() => data.GetRhinoObjRef(id))).Bind(reference => HeldObject(reference, read)).Bracket());
-
-    public static HistoryKey<Seq<(PickCapture Target, T Held)>> Objects<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
-        => new(
-            1,
-            static (id, doc, record, values) => IO.lift(() => WriteObjRefs(doc, record, id, values.Map(static value => value.Target).Strict())),
-            (id, data) => ReadObjects(id, data, reference => HeldObject(reference, read)));
-
-    private static IO<Seq<T>> ReadObjects<T>(int slot, ReplayHistoryData data, Func<ObjRef, IO<T>> read)
-        => from doc in IO.lift(Fin<RhinoDoc> () => Conversions.Required(data.Document, subject: data.RecordId))
-           from rows in IO.lift(Fin<Seq<rhino_object_component>> () =>
-               Values<rhino_object_component, rhino_object_component>(data, rhino_history_value_kind.obj_refs, slot, static row => row))
-           from objects in rows.MapM(row => use(() => new ObjRef(doc, row.@object.id, row.component)).Bind(read).Bracket())
-           select objects.Strict();
-
-    private static IO<(PickCapture Target, T Held)> HeldObject<T>(ObjRef reference, Func<RhinoObject, Fin<T>> read) where T : notnull
-        => from target in PickCapture.Of(reference)
-           from found in IO.lift(Fin<RhinoObject> () => Conversions.Required(reference.Object(), subject: target.ObjectId))
-           from held in IO.lift(() => read(found))
-           select (target, held);
-
-    public static HistoryKey<(PickCapture Target, Point3d Point)> Point3dOnObject { get; } = new(
-        1,
-        static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetPoint3dOnObject(id, reference, value.Point))),
-        static (id, data) => from target in Captured(data, id)
-                             from point in IO.lift(() => data.TryGetPoint3dOnObject(id, out Point3d value) ? Fin.Succ(value) : Fault.Of(RhinoReason.Missing, typeof(Point3d), id))
-                             select (target, point));
-
-    // --- [CODECS]
-
-    private static HistoryKey<T> Plain<T>(Func<HistoryRecord, Func<int, T, bool>> write, Func<ReplayHistoryData, Getter<T>> read) where T : notnull
-        => new(1, (slot, _, record, value) => IO.lift(() => Fault.Unless(write(record)(slot, value), RhinoReason.Declined, typeof(T), slot)),
-            (slot, data) => IO.lift(() => read(data)(slot, out T value) ? Fin.Succ(value) : Fault.Of(RhinoReason.Missing, typeof(T), slot)));
-
-    private static HistoryKey<Seq<T>> Sequence<T>(Func<HistoryRecord, Func<int, IEnumerable<T>, bool>> write, Func<ReplayHistoryData, Getter<T[]>> read)
-        => new(1, (slot, _, record, values) => IO.lift(() => Fault.Unless(write(record)(slot, values), RhinoReason.Declined, typeof(T[]), slot)),
-            (slot, data) => IO.lift(() => read(data)(slot, out T[] values) ? Fin.Succ(toSeq(values)) : Fault.Of(RhinoReason.Missing, typeof(T[]), slot)));
-
-    private static HistoryKey<Seq<T>> ArrayKey<TRow, T>(
-        rhino_history_value_kind kind, Func<HistoryRecord, Func<int, IEnumerable<T>, bool>> write, Func<TRow, T> read) where TRow : unmanaged
-        => Many(kind, (slot, _, record, values) => IO.lift(() => Fault.Unless(write(record)(slot, values), RhinoReason.Declined, kind, slot)), read);
-
-    private static HistoryKey<Seq<T>> Many<TRow, T>(
-        rhino_history_value_kind kind, Func<int, RhinoDoc, HistoryRecord, Seq<T>, IO<Unit>> write, Func<TRow, T> read) where TRow : unmanaged
-        => new(1, write, (id, data) => IO.lift(() => Values(data, kind, id, read)));
-
-    private static IO<Seq<GeometryBase>> Adopted(ReplayHistoryData data, int slot)
-        => Scopes.Acquired(IO.lift(() => Conversions.Required(data.Document, subject: data.RecordId).Bind(doc => Native.GeometryRows(
-            slot, geometry => Conversions.Required(geometry, subject: slot),
-            rows => NativeMethods.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, rhino_history_value_kind.geometries, slot, *rows), data))));
-
-    private static Fin<Seq<T>> Values<TRow, T>(ReplayHistoryData data, rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged
-        => Conversions.Required(data.Document, subject: data.RecordId).Bind(doc => Native.Rows(
-            slot, read, rows => NativeMethods.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, kind, slot, *rows), data));
-
-    private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values)
-        => Written(record, slot, rhino_history_value_kind.geometries, values.Map(static value => Interop.NativeGeometryConstPointer(value)), values);
-
-    private static Fin<Unit> WriteObjRefs(RhinoDoc doc, HistoryRecord record, int slot, Seq<PickCapture> targets)
-        => Written(record, slot, rhino_history_value_kind.obj_refs, targets.Map(target => new rhino_object_component {
-            @object = Native.Address(doc, target.ObjectId),
-            component = Conversions.Unset(target.GeometryComponentIndex),
-        }));
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges)
         => Native.Pinned(
@@ -282,10 +230,55 @@ public static unsafe class HistoryKey {
                     count = (nuint)chain.Edges.Count,
                 })));
 
-    private static Fin<Unit> Written<TRow>(HistoryRecord record, int slot, rhino_history_value_kind kind, Seq<TRow> rows, object? owner = null) where TRow : unmanaged
-        => Native.Refusing(refused => Native.Pinned(rows, pinned => Native.Value<byte>(
-                (kind, slot), _ => NativeMethods.rhino_history_values_write((CRhinoHistory*)record.Handle, kind, slot, pinned, (nuint)rows.Count, refused), record, owner)))
-            .Map(static _ => unit);
+    // --- [REFERENCES]
+
+    public static HistoryKey<PickCapture> ObjRef { get; }
+        = new(1, static (id, doc, record, target) => Referenced(doc, target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
+            static (id, data) => Captured(data, id));
+
+    public static HistoryKey<Seq<PickCapture>> ObjRefs { get; }
+        = new(
+            1,
+            static (id, doc, record, targets) => IO.lift(() => WriteObjRefs(doc, record, id, targets)),
+            static (id, data) => ReadObjects(id, data, PickCapture.Of));
+
+    public static HistoryKey<(PickCapture Target, Point3d Point)> Point3dOnObject { get; } = new(
+        1,
+        static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetPoint3dOnObject(id, reference, value.Point))),
+        static (id, data) => from target in Captured(data, id)
+                             from point in IO.lift(() => data.TryGetPoint3dOnObject(id, out Point3d value) ? Fin.Succ(value) : Fault.Of(RhinoReason.Missing, typeof(Point3d), id))
+                             select (target, point));
+
+    public static HistoryKey<(PickCapture Target, T Held)> Object<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
+        => new(
+            1,
+            static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
+            (id, data) => use(Calls.Of(() => data.GetRhinoObjRef(id))).Bind(reference => HeldObject(reference, read)).Bracket());
+
+    public static HistoryKey<Seq<(PickCapture Target, T Held)>> Objects<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
+        => new(
+            1,
+            static (id, doc, record, values) => IO.lift(() => WriteObjRefs(doc, record, id, values.Map(static value => value.Target).Strict())),
+            (id, data) => ReadObjects(id, data, reference => HeldObject(reference, read)));
+
+    private static IO<Seq<T>> ReadObjects<T>(int slot, ReplayHistoryData data, Func<ObjRef, IO<T>> read)
+        => from doc in IO.lift(Fin<RhinoDoc> () => Conversions.Required(data.Document, subject: data.RecordId))
+           from rows in IO.lift(Fin<Seq<rhino_object_component>> () =>
+               Values<rhino_object_component, rhino_object_component>(data, rhino_history_value_kind.obj_refs, slot, static row => row))
+           from objects in rows.MapM(row => use(() => new ObjRef(doc, row.@object.id, row.component)).Bind(read).Bracket())
+           select objects.Strict();
+
+    private static IO<(PickCapture Target, T Held)> HeldObject<T>(ObjRef reference, Func<RhinoObject, Fin<T>> read) where T : notnull
+        => from target in PickCapture.Of(reference)
+           from found in IO.lift(Fin<RhinoObject> () => Conversions.Required(reference.Object(), subject: target.ObjectId))
+           from held in IO.lift(() => read(found))
+           select (target, held);
+
+    private static Fin<Unit> WriteObjRefs(RhinoDoc doc, HistoryRecord record, int slot, Seq<PickCapture> targets)
+        => Written(record, slot, rhino_history_value_kind.obj_refs, targets.Map(target => new rhino_object_component {
+            @object = Native.Address(doc, target.ObjectId),
+            component = Conversions.Unset(target.GeometryComponentIndex),
+        }));
 
     private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)
         => (from reference in use(() => new ObjRef(doc, target.ObjectId, Conversions.Unset(target.GeometryComponentIndex)))

@@ -42,7 +42,6 @@ public sealed record PluginMembers(Action OnLoaded, IIcon Icon, Func<Assembly[]>
 
 public closed record Hosted(Type Marker) {
     internal sealed record Data(Type Marker, IO<(Type Host, Guid Id)> Registered, Func<Fin<Unit>> Checked) : Hosted(Marker);
-
     internal sealed record Object(Type Marker, Func<Fin<ObjectFactory>> Host) : Hosted(Marker);
 
     public Fin<Unit> Check()

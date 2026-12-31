@@ -16,7 +16,6 @@ namespace Rasm.RhinoCommon.Pure.Tests.Documents.Settings;
 [JsonDerivedType(typeof(Automatic), "auto")]
 internal abstract record Exposure {
     internal sealed record Manual(int Gain, int Bias) : Exposure;
-
     internal sealed record Automatic(int Bias = 0) : Exposure;
 }
 

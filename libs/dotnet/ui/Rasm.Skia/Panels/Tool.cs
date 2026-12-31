@@ -25,8 +25,8 @@ namespace Rasm.Skia.Panels;
 public closed record Page<TState>(string Name, params Seq<Group<TState>> Groups) where TState : notnull {
     private readonly Option<Seq<Group<TState>>> _groups = Groups.IsEmpty ? None : Some(Groups);
     private readonly Option<Option<Icon>> _icon;
-    public Seq<Group<TState>> Groups { get => _groups.IfNone(Group.Derived<TState>); init => _groups = Some(value); }
 
+    public Seq<Group<TState>> Groups { get => _groups.IfNone(Group.Derived<TState>); init => _groups = Some(value); }
     public Key Key { get => field ?? new Key.Named(Name); init; }
     public Option<Icon> Icon { get => _icon.IfNone(() => Appearances.Embedded(typeof(TState).Assembly, Name)); init => _icon = Some(value); }
     public Option<string> Help { get; init; }
@@ -92,18 +92,23 @@ public sealed record ToolSearch<TState> where TState : notnull {
 }
 
 internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
-    public PanelArrangement Layout { get => field ?? Declared.Docked; init; }
-    public Option<Bound<string>> Query { get; init; }
-
-    public override View Build(BuildContext context) {
-        Seq<Tool<TState>> tools = Declared.Shown(State).Strict();
-        return Interface<TState>.Current(tools, Open.Value).Map(tool => new Drawing(this, tool, tools, context).Panel()).IfNone(() => new Layers { Style = Declared.Style(State) });
-    }
-
     private sealed record Drawing(ToolPanel<TState> Owner, Tool<TState> Tool, Seq<Tool<TState>> Tools, BuildContext Context) {
         private static readonly ToolbarStyle s_lone = new() { Labels = LabelPresentation.Labeled, Align = UnitPoint.Center };
 
         private Search Filter { get; } = Search.Everything.With(Owner.Query);
+
+        private Form<TState> Form
+            => new(Owner.State, Tool.Groups) {
+                Filter = Filter,
+                Results = Owner.Declared.SearchArrangement.Filter(_ => !Filter.Terms.IsEmpty),
+            };
+
+        private View Content {
+            get {
+                Form<TState> form = Form;
+                return Tool.Drawn.Map(draw => draw(form)).IfNone(() => new PanelPage(form, Owner.Layout.Column)) with { Key = Tool.Key };
+            }
+        }
 
         internal View Panel() {
             Seq<(bool Divides, View View)> lines = Owner.Layout.Lines.Choose(parts => Line(parts).Map(view => (Divides: parts.ForAll(PanelPart.Divider.Equals), view))).Strict();
@@ -204,19 +209,6 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                     panel.Settable ? Some<Interaction>(new Interaction.Press(_ => panel.Write(EditPhase.Commit, docked ? Owner.Declared.Afloat : PanelState.Docked))) : None,
                     new AccessibilityProperties { Label = Readout.Words.Write(Context.Format.Culture, docked ? "Panel.Float" : "Panel.Dock") }) with { Key = panel.Key };
             });
-
-        private Form<TState> Form
-            => new(Owner.State, Tool.Groups) {
-                Filter = Filter,
-                Results = Owner.Declared.SearchArrangement.Filter(_ => !Filter.Terms.IsEmpty),
-            };
-
-        private View Content {
-            get {
-                Form<TState> form = Form;
-                return Tool.Drawn.Map(draw => draw(form)).IfNone(() => new PanelPage(form, Owner.Layout.Column)) with { Key = Tool.Key };
-            }
-        }
     }
 
     private sealed record PanelPage(Form<TState> Form, Option<Sizing> Column) : Component {
@@ -246,5 +238,13 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                 };
             }
         }
+    }
+
+    public PanelArrangement Layout { get => field ?? Declared.Docked; init; }
+    public Option<Bound<string>> Query { get; init; }
+
+    public override View Build(BuildContext context) {
+        Seq<Tool<TState>> tools = Declared.Shown(State).Strict();
+        return Interface<TState>.Current(tools, Open.Value).Map(tool => new Drawing(this, tool, tools, context).Panel()).IfNone(() => new Layers { Style = Declared.Style(State) });
     }
 }

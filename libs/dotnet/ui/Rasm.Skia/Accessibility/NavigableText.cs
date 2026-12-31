@@ -49,22 +49,20 @@ public sealed class NavigableText(AccessibilityNode node, Option<TextSession> en
     // --- [RANGES]
 
     public Option<TextGeometry> Geometry => Session.Bind(static session => session.Geometry);
-
     public Seq<int> Graphemes => Content.Map(static content => TextBoundaries.Graphemes(content)).IfNone([0]);
-
     public Seq<int> Words => Content.Map(TextBoundaries.Words).IfNone([0]);
-
-    public (int Start, int End) Character(int offset, bool previousAtEnd = false) {
-        Seq<int> edges = Graphemes;
-        int index = int.Clamp(edges.AsSpan().UpperBound(offset) - 1, 0, int.Max(0, edges.Count - (previousAtEnd ? 2 : 1)));
-        return (edges[index], edges[int.Min(index + 1, edges.Count - 1)]);
-    }
 
     public Seq<(int Start, int End)> VisibleRanges
         => (from viewport in node.VisibleFrame
             from content in Content
             select Geometry.Filter(static geometry => !geometry.VisualLines.IsEmpty)
                 .Map(geometry => geometry.VisibleRanges(viewport)).IfNone(() => [(0, content.Length)])).IfNone([]);
+
+    public (int Start, int End) Character(int offset, bool previousAtEnd = false) {
+        Seq<int> edges = Graphemes;
+        int index = int.Clamp(edges.AsSpan().UpperBound(offset) - 1, 0, int.Max(0, edges.Count - (previousAtEnd ? 2 : 1)));
+        return (edges[index], edges[int.Min(index + 1, edges.Count - 1)]);
+    }
 
     public Seq<SKRect> Rectangles((int Start, int End) range, Option<CaretAffinity> affinity = default)
         => Session.Map(session => session.Geometry.Map(geometry => range.Start == range.End

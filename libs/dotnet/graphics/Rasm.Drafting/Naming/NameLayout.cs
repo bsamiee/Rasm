@@ -11,9 +11,7 @@ public sealed record NameRefusal(Option<NameField> Field, string Found, Drafting
 
 public sealed record NameField(string Key, string Characters, int MinWidth = 1, Option<int> MaxWidth = default, bool Required = true) {
     public Option<int> FirstNumber { get; init; }
-
     public Seq<(string Code, string Meaning)> Codes { get; init; }
-
     public Option<Clause> Source { get; init; }
 
     public bool Fits(int length) => length >= MinWidth && MaxWidth.ForAll(max => length <= max);
@@ -22,6 +20,12 @@ public sealed record NameField(string Key, string Characters, int MinWidth = 1, 
 
     internal Option<int> Rank(ReadOnlySpan<char> value, SearchValues<char>? allowed)
         => Fits(value.Length) && !(allowed is null ? value.ContainsAnyExcept(Characters) : value.ContainsAnyExcept(allowed)) ? Listed(value) : None;
+
+    internal Option<DraftingReason> Refusal(ReadOnlySpan<char> value)
+        => !Fits(value.Length) ? DraftingReason.Width
+            : value.ContainsAnyExcept(Characters) ? DraftingReason.Characters
+            : Listed(value).IsSome ? None
+            : FirstNumber.IsSome ? DraftingReason.Range : DraftingReason.Unlisted;
 
     private Option<int> Listed(ReadOnlySpan<char> value) {
         if (FirstNumber.IsSome)
@@ -32,18 +36,11 @@ public sealed record NameField(string Key, string Characters, int MinWidth = 1, 
                 return index;
         return codes.IsEmpty ? Some(0) : None;
     }
-
-    internal Option<DraftingReason> Refusal(ReadOnlySpan<char> value)
-        => !Fits(value.Length) ? DraftingReason.Width
-            : value.ContainsAnyExcept(Characters) ? DraftingReason.Characters
-            : Listed(value).IsSome ? None
-            : FirstNumber.IsSome ? DraftingReason.Range : DraftingReason.Unlisted;
 }
 
 public closed record NameLayout {
     public sealed record Delimited(char Separator) : NameLayout {
         internal override bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix) => unambiguousPrefix && !value.Contains(Separator);
-
         internal override string Compose(Seq<NameField> fields, HashMap<string, string> entries) => string.Join(Separator, fields.Map(field => entries.Find(field.Key)).Somes());
 
         internal override Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text) {
@@ -140,8 +137,8 @@ public closed record NameLayout {
             => fields.Scan(0L, static (start, field) => start + field.MaxWidth.IfNone(0)).Take(fields.Count).Map(start => (int)long.Min(start, length)).Strict();
     }
 
-    internal abstract Seq<NameRefusal> Refusals(Seq<NameField> fields, string text);
     internal abstract bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix);
     internal abstract string Compose(Seq<NameField> fields, HashMap<string, string> entries);
     internal abstract Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text);
+    internal abstract Seq<NameRefusal> Refusals(Seq<NameField> fields, string text);
 }

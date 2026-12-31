@@ -16,18 +16,16 @@ namespace Rasm.RhinoCommon.Documents.States;
 public abstract record NamedState {
     private static readonly string s_aside = Guid.NewGuid().ToString("N");
 
-    protected NamedState(NamedTable kind, string name) => (Kind, Name) = (kind, name);
-
     internal NamedTable Kind { get; }
 
     public string Name { get; init; }
-
     public Option<Guid> Id { get; init; }
+
+    protected NamedState(NamedTable kind, string name) => (Kind, Name) = (kind, name);
 
     // --- [STATES]
 
     public IO<Unit> Save(RhinoDoc doc) => Edited(doc, IO.lift(() => Kind.Accepted(Name)) >> SaveCore(doc));
-
     public IO<Unit> Restore(RhinoDoc doc) => Edited(doc, Restored(doc), new Redraw.AllViews(Deferred: true));
 
     public IO<T> Within<T>(RhinoDoc doc, IO<T> body, HoldScope? scope = null)
@@ -45,7 +43,6 @@ public abstract record NamedState {
             select renamed);
 
     public IO<Unit> Delete(RhinoDoc doc) => Edited(doc, Kind.Rows(doc).Bind(rows => IO.lift(() => Kind.Found(rows, this))).Bind(found => found.DeleteCore(doc)));
-
     public virtual IO<Seq<Guid>> ObjectIds(RhinoDoc doc) => IO.fail<Seq<Guid>>(Fault.Of(RhinoReason.Unsupported, GetType()));
 
     public static IO<Unit> Export(RhinoDoc doc, Seq<NamedState> states, FilePath path)
@@ -66,19 +63,13 @@ public abstract record NamedState {
     // --- [CONTRACT]
 
     protected abstract IO<Unit> SaveCore(RhinoDoc doc);
-
     protected abstract IO<Unit> RestoreCore(RhinoDoc doc);
-
     protected abstract IO<Unit> RenameCore(RhinoDoc doc, string from, string to);
-
     protected abstract IO<Unit> DeleteCore(RhinoDoc doc);
 
     protected virtual IO<Unit> ArchiveCore(RhinoDoc doc, File3dm archive) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (GetType(), nameof(Export))));
-
     protected virtual IO<DocumentHold> Hold(RhinoDoc doc) => Kind.Hold(doc, None);
-
     protected virtual IO<Unit> Restored(RhinoDoc doc) => EditTransaction.Held(Hold(doc), RestoreCore(doc));
-
     protected internal virtual IO<bool> Matches(RhinoDoc doc) => IO.pure(value: false);
 
     protected internal static IO<Unit> Edited(RhinoDoc doc, IO<Unit> edit, Option<Redraw> redraw = default)
@@ -87,7 +78,6 @@ public abstract record NamedState {
     // --- [ASIDE]
 
     internal static string Aside() => $"{s_aside}{Guid.NewGuid():N}";
-
     internal static bool Stands(NamedState row) => !row.Name.StartsWith(s_aside, StringComparison.Ordinal);
 
     private protected IO<Unit> SetAside(RhinoDoc doc, Func<string, bool> holds, Func<string, IO<Unit>> delete)
@@ -104,19 +94,14 @@ public sealed class NamedTable(IEqualityComparer<string> names, Func<RhinoDoc, I
     public IEqualityComparer<string> Names { get; } = names;
 
     public HostEvent<uint> Marks { get; init; } = DocumentEvents.PropertiesChanged.Marks();
-
     public bool RecordsRename { get; init; }
-
     public Func<string, bool> Accepts { get; init; } = static _ => true;
-
     public Func<RhinoDoc, Option<Seq<Guid>>, IO<DocumentHold>> Hold { get; init; } = static (_, _) => IO.pure(DocumentHold.Empty);
-
     public Option<Func<RhinoDoc, FilePath, Option<Seq<string>>, IO<Unit>>> Importing { get; init; }
 
     // --- [ROWS]
 
     public IO<Seq<NamedState>> Rows(RhinoDoc doc) => rows(doc).Map(static found => found.Filter(NamedState.Stands).Strict()).OnMainThread;
-
     public IO<Option<NamedState>> Find(RhinoDoc doc, string name) => Rows(doc).Map(found => found.Find(row => Names.Equals(row.Name, name)));
 
     public static ReadModel<Seq<NamedState>> Catalog(params Seq<NamedTable> tables)

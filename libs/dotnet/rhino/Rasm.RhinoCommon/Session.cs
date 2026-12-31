@@ -28,26 +28,13 @@ internal sealed record StartedWork<T>(Task<Fin<T>> Task, Func<CancellationToken,
 
 public sealed class HostSession {
     internal SessionRegistration Registration { get; }
-
     public EnvIO Scope { get; }
-
     internal JoinableTaskCollection Pending { get; }
-
     internal JoinableTaskFactory Starting { get; }
-
     internal IDisposable HangNotifications { get; }
-
     internal Fin<NativeResource> Native { get; }
-
-    public Option<Either<Skin, PlugIn>> Host => Registration.Host;
-
-    public Assembly Assembly => Registration.Assembly;
-
     public ActivitySource Activities { get; }
-
     public ILogger Logger { get; }
-
-    public Fin<Guid> Product => Registration.Product;
 
     internal HostSession(
         SessionRegistration slot, ActivitySource activities, ILogger logger, EnvIO scope,
@@ -62,6 +49,10 @@ public sealed class HostSession {
         Native = native;
     }
 
+    public Option<Either<Skin, PlugIn>> Host => Registration.Host;
+    public Assembly Assembly => Registration.Assembly;
+    public Fin<Guid> Product => Registration.Product;
+
     internal Fin<PersistentSettings> Settings
         => Host.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PersistentSettings)))
             .Bind(static host => host.Match(
@@ -73,7 +64,6 @@ public sealed class HostSession {
             .Bind(static host => host.Match<Fin<PlugIn>>(Left: static skin => Fault.Of(RhinoReason.Mismatched, skin.GetType()), Right: static plugIn => plugIn));
 
     public bool IsLive => Registration.IsLive;
-
     public IO<Unit> Close => Session.Closed(slot => ReferenceEquals(Registration, slot));
 
     public Fin<Unit> Shutdown() => Session.Joined(Close);
@@ -122,24 +112,19 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
     }
 
     private static readonly Lifecycle s_closed = new Lifecycle.Closed();
+
     private Lifecycle _state = new Lifecycle.Opening(Cancelled: false);
     private int _enqueuing;
     private readonly AsyncManualResetEvent _drained = new(initialState: true);
 
     internal Option<Either<Skin, PlugIn>> Host { get; } = host;
-
     internal Assembly Assembly { get; } = assembly;
-
     internal Fin<Guid> Product { get; } = product;
 
     internal bool IsSkin => Host.Exists(static registered => registered.IsLeft);
-
     internal (bool Unbound, bool Skin) Priority => (Host.IsNone, IsSkin);
-
     internal bool IsLive => _state is Lifecycle.Live;
-
     internal bool IsClosingOrOpening => _state is Lifecycle.Opening or Lifecycle.Closing;
-
     internal HostSession? LiveSession => (_state as Lifecycle.Live)?.Owner;
 
     internal bool TryPublish(HostSession session)
@@ -199,8 +184,6 @@ public static class Session {
     private static readonly AsyncSemaphore s_headlessGate = new(1);
     private static readonly System.Threading.AsyncLocal<TaskCompletionSource?> s_headlessTurn = new();
 
-    // --- [ACCESS]
-
     private static Option<HostSession> ResolvePrimary() {
         lock (s_gate) return s_ambient.Value is { } bound && IsExecuting(bound.Registration) ? Some(bound) : LiveLocked(Optional(s_ambient.Value));
     }
@@ -210,25 +193,20 @@ public static class Session {
             Some: static session => Conversions.Present(session.Registration.IsLive, session),
             None: static () => Optional(s_registrations.Where(static slot => slot.IsLive).MinBy(static slot => slot.Priority)?.LiveSession));
 
+    // --- [ACCESS]
+
     public static IO<Option<HostSession>> Owner
         => IO.lift(static () => {
             lock (s_gate) return Optional(s_ambient.Value) || LiveLocked(None);
         });
 
     public static Fin<HostSession> Current => ResolvePrimary().ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
-
     public static Fin<PlugIn> PlugIn => Current.Bind(static session => session.PlugIn);
-
     public static Fin<Assembly> Assembly => Current.Map(static bound => bound.Assembly);
-
     public static Fin<Guid> Product => Current.Bind(static bound => bound.Product);
-
     public static Fin<ActivitySource> Activities => Current.Map(static bound => bound.Activities);
-
     public static Fin<ILogger> Logger => Current.Map(static bound => bound.Logger);
-
     public static Fin<PersistentSettings> Settings => Current.Bind(static bound => bound.Settings);
-
     internal static Fin<NativeResource> Native => Current.Bind(static bound => bound.Native);
 
     // --- [LIFECYCLE]
@@ -444,7 +422,6 @@ public static class Session {
     internal static Fin<T> Joined<T>(IO<T> work) => work.Blocking.RunSafe();
 
     private static Task<Fin<T>> RanAsync<T>(IO<T> work, CancellationToken token) => IO.liftVAsync(() => work.RunAsync(token)).RunSafeAsync().AsTask();
-
     private static Task<Fin<T>> RanAsync<T>(IO<T> work, EnvIO scope) => IO.liftVAsync(() => work.RunAsync(scope)).RunSafeAsync().AsTask();
 
     // --- [THREADS]

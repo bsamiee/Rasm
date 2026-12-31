@@ -68,6 +68,44 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         Assert.Equal(red, DecompressZlib(encodedRed.AsSpan(2)));
     }
 
+    private static (string Name, short[] ChannelIds, uint[] ChannelLengths, uint SectionType) ParseLayerRecord(BinaryReader reader) {
+        _ = reader.ReadBytes(16);
+        (short Id, uint Length)[] channels = [.. Enumerable.Range(0, reader.ReadUInt16()).Select(_ => (reader.ReadInt16(), reader.ReadUInt32()))];
+        Assert.Equal("MIB8", ReadFourCc(reader));
+        _ = reader.ReadUInt32();
+        _ = reader.ReadBytes(4);
+        uint extraLength = reader.ReadUInt32();
+        long extraEnd = reader.BaseStream.Position + extraLength;
+        uint maskSize = reader.ReadUInt32();
+        _ = reader.ReadBytes((int)maskSize);
+        uint rangesSize = reader.ReadUInt32();
+        _ = reader.ReadBytes((int)rangesSize);
+        byte pascalLength = reader.ReadByte();
+        _ = reader.ReadBytes(pascalLength);
+        _ = reader.ReadBytes((4 - ((1 + pascalLength) & 3)) & 3);
+
+        (string Signature, string Key, byte[] Data)[] blocks = [
+            .. Enumerable.InfiniteSequence(0, 1).TakeWhile(_ => reader.BaseStream.Position < extraEnd)
+                .Select(_ => (ReadFourCc(reader), ReadFourCc(reader), reader.ReadBytes((int)reader.ReadUInt32()))),
+        ];
+        Assert.Equal(extraEnd, reader.BaseStream.Position);
+        Assert.All(blocks, static block => Assert.Equal("MIB8", block.Signature));
+        byte[] name = blocks.Last(static block => block.Key is "inul").Data;
+        return (
+            Encoding.Unicode.GetString(name, 4, (int)BinaryPrimitives.ReadUInt32LittleEndian(name) * 2),
+            [.. channels.Select(static channel => channel.Id)],
+            [.. channels.Select(static channel => channel.Length)],
+            blocks.Where(static block => block.Key is "tcsl").Select(static block => BinaryPrimitives.ReadUInt32LittleEndian(block.Data)).LastOrDefault());
+    }
+
+    private static byte[] DecompressZlib(ReadOnlySpan<byte> compressed) {
+        using MemoryStream input = new(compressed.ToArray());
+        using ZLibStream zlib = new(input, CompressionMode.Decompress);
+        using MemoryStream output = new();
+        zlib.CopyTo(output);
+        return output.ToArray();
+    }
+
     [Fact]
     public async Task ReopeningKeepsTheEditableMaskAndInkApartFromTheMergedPixels() {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
@@ -164,42 +202,4 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
             PixelSamples.Fill(extent.Width, extent.Height, color));
 
     private static string ReadFourCc(BinaryReader reader) => Encoding.ASCII.GetString(reader.ReadBytes(4));
-
-    private static (string Name, short[] ChannelIds, uint[] ChannelLengths, uint SectionType) ParseLayerRecord(BinaryReader reader) {
-        _ = reader.ReadBytes(16);
-        (short Id, uint Length)[] channels = [.. Enumerable.Range(0, reader.ReadUInt16()).Select(_ => (reader.ReadInt16(), reader.ReadUInt32()))];
-        Assert.Equal("MIB8", ReadFourCc(reader));
-        _ = reader.ReadUInt32();
-        _ = reader.ReadBytes(4);
-        uint extraLength = reader.ReadUInt32();
-        long extraEnd = reader.BaseStream.Position + extraLength;
-        uint maskSize = reader.ReadUInt32();
-        _ = reader.ReadBytes((int)maskSize);
-        uint rangesSize = reader.ReadUInt32();
-        _ = reader.ReadBytes((int)rangesSize);
-        byte pascalLength = reader.ReadByte();
-        _ = reader.ReadBytes(pascalLength);
-        _ = reader.ReadBytes((4 - ((1 + pascalLength) & 3)) & 3);
-
-        (string Signature, string Key, byte[] Data)[] blocks = [
-            .. Enumerable.InfiniteSequence(0, 1).TakeWhile(_ => reader.BaseStream.Position < extraEnd)
-                .Select(_ => (ReadFourCc(reader), ReadFourCc(reader), reader.ReadBytes((int)reader.ReadUInt32()))),
-        ];
-        Assert.Equal(extraEnd, reader.BaseStream.Position);
-        Assert.All(blocks, static block => Assert.Equal("MIB8", block.Signature));
-        byte[] name = blocks.Last(static block => block.Key is "inul").Data;
-        return (
-            Encoding.Unicode.GetString(name, 4, (int)BinaryPrimitives.ReadUInt32LittleEndian(name) * 2),
-            [.. channels.Select(static channel => channel.Id)],
-            [.. channels.Select(static channel => channel.Length)],
-            blocks.Where(static block => block.Key is "tcsl").Select(static block => BinaryPrimitives.ReadUInt32LittleEndian(block.Data)).LastOrDefault());
-    }
-
-    private static byte[] DecompressZlib(ReadOnlySpan<byte> compressed) {
-        using MemoryStream input = new(compressed.ToArray());
-        using ZLibStream zlib = new(input, CompressionMode.Decompress);
-        using MemoryStream output = new();
-        zlib.CopyTo(output);
-        return output.ToArray();
-    }
 }

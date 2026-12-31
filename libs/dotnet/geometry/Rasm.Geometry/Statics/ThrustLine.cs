@@ -6,7 +6,6 @@ namespace Rasm.Geometry.Statics;
 
 public sealed record Joint(Complex Intrados, Complex Extrados) {
     public Complex Span => Extrados - Intrados;
-
     public Complex Middle => At(0d);
 
     public Complex At(double eccentricity) => Intrados + Span * ((1d + eccentricity) / 2d);
@@ -58,11 +57,8 @@ public sealed record ThrustLine {
     private readonly double _tolerance;
 
     public Funicular Polygon { get; }
-
     public Seq<JointThrust> Joints { get; }
-
     public Seq<Seq<Complex>> Paths { get; }
-
     public double Thrust { get; }
 
     internal ThrustLine(Funicular polygon, Seq<(JointThrust Joint, int Before)> crossings, int direction, double tolerance) {

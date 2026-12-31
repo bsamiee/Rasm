@@ -17,50 +17,6 @@ namespace Rasm.Materials.Interchange;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialX : MaterialFormat {
-    public TextureSet Textures { get; init; } = TextureSet.OpenPbr;
-    internal bool IncludeOcclusion { get; init; } = true;
-
-    public override string Name => "MaterialX";
-
-    public override Seq<string> Extensions => [".mtlx"];
-
-    public override Seq<MaterialProperty> Properties => FidelityTable.OpenPbr.Stated;
-
-    public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps)
-        => from stored in maps.Stored
-           from composition in Composed(stored, "")
-           select FidelityTable.OpenPbr.Rows(stored).Map(row => (row.Fidelity, composition.Carries(row.Property), Textures.Shares(row.Property)) switch {
-               (Interchange.Fidelity.Dropped, _, _) or (_, true, false) => row,
-               (_, false, _) => FidelityTable.Textures.Otherwise with { Reader = row.Reader, Property = row.Property },
-               _ => FidelityTable.Textures.Row(stored, row.Property) with { Reader = row.Reader, Property = row.Property, As = row.As },
-           }).Strict();
-
-    // --- [WRITING]
-
-    public override IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file)
-        => IO.lift(() => Document(maps, Path.GetFileNameWithoutExtension(file)).Map(document => document.Images.Add((file, new BlobSource.Writer(stream =>
-            IO.liftAsync(env => document.Graph.SaveAsync(stream, SaveOptions.None, env.Token).ToUnit()))))));
-
-    public Fin<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> Document(MaterialMaps maps, string stem)
-        => Composed(maps, stem).Map(composition => composition.Document(IncludeOcclusion));
-
-    private Fin<Composition> Composed(MaterialMaps maps, string stem)
-        => from valid in Textures.Validated
-           from stored in maps.Stored
-           select Composition.Of(stored, Textures, stem);
-
-    // --- [READING]
-
-    public override IO<Seq<MaterialImport>> Read(string path)
-        => from source in IO.liftAsync(env => File.ReadAllTextAsync(path, env.Token))
-           from graph in IO.lift(() => XDocument.Parse(source)).MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, path))
-           from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(Path.Combine(path, "..", file)), values: true))
-           select read;
-
-    public static IO<Seq<MaterialImport>> Read(XDocument graph, Func<string, IO<PixelFrame>> open) => MaterialGraph.Opened(graph, open).Bind(static held => IO.lift(() => held.Materials));
-
-    // --- [LOWERING]
-
     private readonly record struct Folding(bool Split, bool Merged, bool Joined, Option<float> White) {
         internal material_texel Folded(material_texel texel) {
             shading_surface_properties own = texel.surface;
@@ -79,12 +35,6 @@ public sealed record MaterialX : MaterialFormat {
             };
         }
     }
-
-    internal static Vector3 Each(Vector3 value, Func<float, float> change) => new(change(value.X), change(value.Y), change(value.Z));
-
-    internal static Vector4 Dimmed(Vector4 light, float white) => new(light.AsVector3() * (white > 0f ? light.W / white : 0f), white);
-
-    // --- [COMPOSITION]
 
     private sealed class Composition {
         private sealed record Picture(TextureFile File, Seq<LevelRange> Ranges, PackedPicture Packed, string Name, string Type, MaterialExpression Source);
@@ -162,9 +112,9 @@ public sealed record MaterialX : MaterialFormat {
 
         // --- [CHANNELS]
 
-        private Seq<MaterialProperty> Sources(MaterialProperty property) => property.Sources + _reads.GetValueOrDefault(property);
-
         private MaterialProperty Displaced => _maps.States(MaterialProperty.CoatHeight) ? MaterialProperty.CoatHeight : MaterialProperty.Height;
+
+        private Seq<MaterialProperty> Sources(MaterialProperty property) => property.Sources + _reads.GetValueOrDefault(property);
 
         private bool Held(MaterialProperty property) => property switch {
             MaterialProperty.Conductor or MaterialProperty.EdgeTint or MaterialProperty.ConductorWeight when !_folding.Split => false,
@@ -222,7 +172,6 @@ public sealed record MaterialX : MaterialFormat {
         }
 
         private Option<Signal> Found(MaterialProperty property, int index = 0) => Held(property) ? Optional(_signals.GetValueOrDefault((int)property + index)) : None;
-
         private Option<float> Constant(MaterialProperty property, int index = 0) => Held(property) ? Range(property).Constant(index) : None;
 
         private Option<MaterialExpression> Scalar(MaterialProperty property, int index = 0)
@@ -252,8 +201,6 @@ public sealed record MaterialX : MaterialFormat {
 
         // --- [INPUTS]
 
-        private static Seq<(string Port, MaterialExpression Value)> Given(string port, Option<MaterialExpression> value) => value.Map(held => (port, held)).ToSeq();
-
         private Seq<(string Port, MaterialExpression Value)> Radius {
             get {
                 Vector3 reach = Range(MaterialProperty.SubsurfaceRadius).Most.AsVector3();
@@ -264,6 +211,8 @@ public sealed record MaterialX : MaterialFormat {
                     .Map(static radius => Seq((MaterialProperty.SubsurfaceRadius.Exchange, radius.Source), ("subsurface_radius", Value(radius.Peak).Distance()))).ToSeq().Flatten();
             }
         }
+
+        private static Seq<(string Port, MaterialExpression Value)> Given(string port, Option<MaterialExpression> value) => value.Map(held => (port, held)).ToSeq();
 
         private Seq<(string Port, MaterialExpression Value)> Direction(MaterialProperty property, string name) {
             (string width, string axis, MaterialProperty normal) = property is MaterialProperty.CoatAnisotropy
@@ -340,4 +289,47 @@ public sealed record MaterialX : MaterialFormat {
         private static MaterialExpression Tinted(string name, Option<MaterialExpression> own, MaterialExpression tint)
             => own.Match(Some: held => Apply("ND_multiply_color3", $"haze_{name}", held, tint), None: () => tint);
     }
+
+    public TextureSet Textures { get; init; } = TextureSet.OpenPbr;
+    internal bool IncludeOcclusion { get; init; } = true;
+
+    public override string Name => "MaterialX";
+    public override Seq<string> Extensions => [".mtlx"];
+    public override Seq<MaterialProperty> Properties => FidelityTable.OpenPbr.Stated;
+
+    public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps)
+        => from stored in maps.Stored
+           from composition in Composed(stored, "")
+           select FidelityTable.OpenPbr.Rows(stored).Map(row => (row.Fidelity, composition.Carries(row.Property), Textures.Shares(row.Property)) switch {
+               (Interchange.Fidelity.Dropped, _, _) or (_, true, false) => row,
+               (_, false, _) => FidelityTable.Textures.Otherwise with { Reader = row.Reader, Property = row.Property },
+               _ => FidelityTable.Textures.Row(stored, row.Property) with { Reader = row.Reader, Property = row.Property, As = row.As },
+           }).Strict();
+
+    internal static Vector3 Each(Vector3 value, Func<float, float> change) => new(change(value.X), change(value.Y), change(value.Z));
+    internal static Vector4 Dimmed(Vector4 light, float white) => new(light.AsVector3() * (white > 0f ? light.W / white : 0f), white);
+
+    // --- [WRITING]
+
+    public override IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file)
+        => IO.lift(() => Document(maps, Path.GetFileNameWithoutExtension(file)).Map(document => document.Images.Add((file, new BlobSource.Writer(stream =>
+            IO.liftAsync(env => document.Graph.SaveAsync(stream, SaveOptions.None, env.Token).ToUnit()))))));
+
+    public Fin<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> Document(MaterialMaps maps, string stem)
+        => Composed(maps, stem).Map(composition => composition.Document(IncludeOcclusion));
+
+    private Fin<Composition> Composed(MaterialMaps maps, string stem)
+        => from valid in Textures.Validated
+           from stored in maps.Stored
+           select Composition.Of(stored, Textures, stem);
+
+    // --- [READING]
+
+    public override IO<Seq<MaterialImport>> Read(string path)
+        => from source in IO.liftAsync(env => File.ReadAllTextAsync(path, env.Token))
+           from graph in IO.lift(() => XDocument.Parse(source)).MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, path))
+           from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(Path.Combine(path, "..", file)), values: true))
+           select read;
+
+    public static IO<Seq<MaterialImport>> Read(XDocument graph, Func<string, IO<PixelFrame>> open) => MaterialGraph.Opened(graph, open).Bind(static held => IO.lift(() => held.Materials));
 }

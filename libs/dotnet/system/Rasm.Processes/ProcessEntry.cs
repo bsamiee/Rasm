@@ -45,6 +45,70 @@ public sealed record ProcessOptions {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class ProcessEntry {
+    private sealed class Interruptions(ProcessOptions options) : IDisposable {
+        private const int Interrupted = 130;
+
+        private readonly CancellationTokenSource? _source = options.CancelOnSignals ? CancellationTokenSource.CreateLinkedTokenSource(options.CancellationToken) : null;
+        private int _status;
+
+        internal CancellationToken Token => _source?.Token ?? options.CancellationToken;
+        internal int ExitCode => Volatile.Read(ref _status) switch { 0 => Interrupted, var status => status };
+
+        internal PosixSignalRegistration? Listen(PosixSignal signal, int status = Interrupted)
+            => _source is { } source ? PosixSignalRegistration.Create(signal, context => {
+                bool first = Interlocked.CompareExchange(ref _status, status, comparand: 0) is 0;
+                context.Cancel |= first;
+                if (first)
+                    ignore(Try.lift(source.Cancel).Run());
+            }) : null;
+
+        public void Dispose() => _source?.Dispose();
+    }
+
+    private sealed class Terminations(ILogger logger, Seq<Func<int, bool>> shutdowns, NodaTime.Duration timeout) : IHostedService, IDisposable {
+        private readonly Lock _subscriptions = new();
+
+        private readonly IO<Unit> _shutdown = awaitAll(shutdowns.Map(shutdown => IO.lift(() => shutdown(int.CreateSaturating(timeout.TotalMilliseconds)))
+            .Fork().Bind(static fork => fork.Await))).Map(static _ => unit);
+
+        internal void Start() {
+            lock (_subscriptions) {
+                Unsubscribe();
+                AppDomain.CurrentDomain.UnhandledException += Crashed;
+                TaskScheduler.UnobservedTaskException += Faulted;
+            }
+        }
+
+        Task IHostedService.StartAsync(CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
+            Start();
+            return Task.CompletedTask;
+        }
+
+        Task IHostedService.StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        private void Unsubscribe() {
+            AppDomain.CurrentDomain.UnhandledException -= Crashed;
+            TaskScheduler.UnobservedTaskException -= Faulted;
+        }
+
+        private void Crashed(object sender, UnhandledExceptionEventArgs args)
+            => ignore((
+                (args.ExceptionObject switch {
+                    Exception exception => IO.lift(() => Unhandled(logger, exception)),
+                    { } value => IO.lift(() => UnhandledObject(logger, string.Create(CultureInfo.InvariantCulture, $"{value}"))),
+                    null => unitIO,
+                } | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO))
+                >> when(args.IsTerminating, _shutdown)).RunSafe());
+
+        private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => ignore(Try.lift(() => Unobserved(logger, args.Exception)).Run());
+
+        public void Dispose() {
+            lock (_subscriptions)
+                Unsubscribe();
+            _ = _shutdown.RunSafe();
+        }
+    }
 
     // --- [EXECUTION]
 
@@ -90,11 +154,6 @@ public static partial class ProcessEntry {
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
-    private static int ReportStartup(Error error) {
-        Console.Error.WriteLine(error.Messages());
-        return 1;
-    }
-
     private static Fin<string> ValidatedName(ProcessOptions options) {
         string name = options.Name.IfNone(static () => AppDomain.CurrentDomain.FriendlyName);
         return from named in guard<Error>(!string.IsNullOrWhiteSpace(name), static () => new ProcessReason.Invalid(nameof(ProcessOptions.Name), "must not be blank")).ToFin()
@@ -102,6 +161,11 @@ public static partial class ProcessEntry {
                    options.Telemetry.ShutdownTimeout >= NodaTime.Duration.Zero,
                    static () => new ProcessReason.Invalid(nameof(TelemetryOptions.ShutdownTimeout), "must be non-negative")).ToFin()
                select name.Trim();
+    }
+
+    private static int ReportStartup(Error error) {
+        Console.Error.WriteLine(error.Messages());
+        return 1;
     }
 
     private static int Report(Error error, ProcessContext context, Activity? activity) {
@@ -156,72 +220,6 @@ public static partial class ProcessEntry {
             .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(["System.Runtime", .. sources]).AddProcessInstrumentation())
             .AddLogging(logging => logging.AddJsonLines(settings, name, [name], resource, options.Mirror));
         options.Configure?.Invoke(builder);
-    }
-
-    // --- [SIGNALS]
-
-    private sealed class Interruptions(ProcessOptions options) : IDisposable {
-        private const int Interrupted = 130;
-        private readonly CancellationTokenSource? _source = options.CancelOnSignals ? CancellationTokenSource.CreateLinkedTokenSource(options.CancellationToken) : null;
-        private int _status;
-
-        internal CancellationToken Token => _source?.Token ?? options.CancellationToken;
-
-        internal int ExitCode => Volatile.Read(ref _status) switch { 0 => Interrupted, var status => status };
-
-        internal PosixSignalRegistration? Listen(PosixSignal signal, int status = Interrupted)
-            => _source is { } source ? PosixSignalRegistration.Create(signal, context => {
-                bool first = Interlocked.CompareExchange(ref _status, status, comparand: 0) is 0;
-                context.Cancel |= first;
-                if (first)
-                    ignore(Try.lift(source.Cancel).Run());
-            }) : null;
-
-        public void Dispose() => _source?.Dispose();
-    }
-
-    private sealed class Terminations(ILogger logger, Seq<Func<int, bool>> shutdowns, NodaTime.Duration timeout) : IHostedService, IDisposable {
-        private readonly Lock _subscriptions = new();
-        private readonly IO<Unit> _shutdown = awaitAll(shutdowns.Map(shutdown => IO.lift(() => shutdown(int.CreateSaturating(timeout.TotalMilliseconds)))
-            .Fork().Bind(static fork => fork.Await))).Map(static _ => unit);
-
-        internal void Start() {
-            lock (_subscriptions) {
-                Unsubscribe();
-                AppDomain.CurrentDomain.UnhandledException += Crashed;
-                TaskScheduler.UnobservedTaskException += Faulted;
-            }
-        }
-
-        Task IHostedService.StartAsync(CancellationToken cancellationToken) {
-            cancellationToken.ThrowIfCancellationRequested();
-            Start();
-            return Task.CompletedTask;
-        }
-
-        Task IHostedService.StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        private void Unsubscribe() {
-            AppDomain.CurrentDomain.UnhandledException -= Crashed;
-            TaskScheduler.UnobservedTaskException -= Faulted;
-        }
-
-        private void Crashed(object sender, UnhandledExceptionEventArgs args)
-            => ignore((
-                (args.ExceptionObject switch {
-                    Exception exception => IO.lift(() => Unhandled(logger, exception)),
-                    { } value => IO.lift(() => UnhandledObject(logger, string.Create(CultureInfo.InvariantCulture, $"{value}"))),
-                    null => unitIO,
-                } | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO))
-                >> when(args.IsTerminating, _shutdown)).RunSafe());
-
-        private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => ignore(Try.lift(() => Unobserved(logger, args.Exception)).Run());
-
-        public void Dispose() {
-            lock (_subscriptions)
-                Unsubscribe();
-            _ = _shutdown.RunSafe();
-        }
     }
 
     // --- [LOGGING]

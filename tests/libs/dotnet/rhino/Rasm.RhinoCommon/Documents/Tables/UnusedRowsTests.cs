@@ -19,6 +19,12 @@ file sealed record Wall(int Hatch, int Line, int Section, int Layer) {
         return new(hatch, line, section, doc.Layers.Add(drawn));
     }
 
+    public static HashSet<Guid> Alive(RhinoDoc doc)
+        => toHashSet((Conversions.Rows<ModelComponent>(doc.HatchPatterns) + Conversions.Rows<ModelComponent>(doc.Linetypes) + Conversions.Rows<ModelComponent>(doc.SectionStyles)
+                + Conversions.Rows<ModelComponent>(doc.DimStyles) + Conversions.Rows<ModelComponent>(doc.Layers) + Conversions.Rows<ModelComponent>(doc.Groups)
+                + Conversions.Rows<ModelComponent>(doc.InstanceDefinitions))
+            .Filter(static row => !row.IsDeleted).Map(static row => row.Id));
+
     public Seq<Guid> Rows(RhinoDoc doc) => Seq(doc.HatchPatterns[Hatch].Id, Assert.IsType<Linetype>(doc.Linetypes[Line]).Id, Assert.IsType<SectionStyle>(doc.SectionStyles[Section]).Id, doc.Layers[Layer].Id);
 
     public Seq<int> Blocks(RhinoDoc doc, int levels, int width)
@@ -29,12 +35,6 @@ file sealed record Wall(int Hatch, int Line, int Section, int Layer) {
             GeometryBase[] parts = nested is null ? [point] : [point, nested];
             return made.Add(doc.InstanceDefinitions.Add(string.Create(CultureInfo.InvariantCulture, $"Block {at}"), "", Point3d.Origin, parts, parts.Select(_ => onLayer)));
         });
-
-    public static HashSet<Guid> Alive(RhinoDoc doc)
-        => toHashSet((Conversions.Rows<ModelComponent>(doc.HatchPatterns) + Conversions.Rows<ModelComponent>(doc.Linetypes) + Conversions.Rows<ModelComponent>(doc.SectionStyles)
-                + Conversions.Rows<ModelComponent>(doc.DimStyles) + Conversions.Rows<ModelComponent>(doc.Layers) + Conversions.Rows<ModelComponent>(doc.Groups)
-                + Conversions.Rows<ModelComponent>(doc.InstanceDefinitions))
-            .Filter(static row => !row.IsDeleted).Map(static row => row.Id));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

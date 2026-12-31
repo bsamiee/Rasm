@@ -20,9 +20,7 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 public sealed record QueuePolicy(bool RespectDisplayAttributes, bool NotifyChanges) {
     public bool OriginalObjects { get; init; }
     public Option<ChangeQueue.BakingFunctions> Bake { get; init; }
-
     public Option<Func<Option<RhinoObject>, Option<RenderMaterial>, TextureType, IO<int>>> BakingSize { get; init; }
-
     internal Func<ViewInfo, uint> Frame { get; init; } = static _ => 0u;
 
     public static QueuePolicy Of(RenderTarget target)
@@ -71,7 +69,6 @@ public sealed class SceneQueue : ChangeQueue {
     // --- [BATCHES]
 
     public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain;
-
     internal bool HasChanges => _batches.Value.Exists(static current => !current.Pending.IsEmpty);
 
     public IO<SceneChanges> Take
@@ -81,19 +78,21 @@ public sealed class SceneQueue : ChangeQueue {
             from handed in taken.Handed.IterM(static hand => hand)
             select taken.Pending).Uninterrupted;
 
-    public IO<Unit> Reads(Func<SceneChanges, IO<IO<Unit>>> read)
-        => (from kept in _reading.SwapIO(_ => Some(read))
-            from waiting in IO.lift(() => _batches.Value.ToFin(Errors.Cancelled))
-            from handed in read(waiting.Pending)
-            from stored in _batches.Exchange(held => held.Map(current => current with { Handed = current.Handed.Add(handed) }))
-            select unit).OnMainThread;
-
     private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
            from handed in IO.lift(() => from read in _reading.Value from current in _batches.Value select read(current.Collecting)).Bind(static reading => reading.Traverse(static held => held).As())
            from published in _batches.Exchange(held => held.Map(current => current.Publish(handed)))
            from woken in Signal
            select unit;
+
+    private IO<Unit> Signal => _wake.IfNone(unitIO);
+
+    public IO<Unit> Reads(Func<SceneChanges, IO<IO<Unit>>> read)
+        => (from kept in _reading.SwapIO(_ => Some(read))
+            from waiting in IO.lift(() => _batches.Value.ToFin(Errors.Cancelled))
+            from handed in read(waiting.Pending)
+            from stored in _batches.Exchange(held => held.Map(current => current with { Handed = current.Handed.Add(handed) }))
+            select unit).OnMainThread;
 
     private IO<Unit> Rehashed(RhinoDoc doc)
         => from live in IO.lift(() => _batches.Value.Map(static current => current.Environments).IfNone([]).Map(row => row.Map(environment =>
@@ -103,8 +102,6 @@ public sealed class SceneQueue : ChangeQueue {
 
     private Option<SceneEnvironment> Environment(Guid id)
         => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(content => new SceneEnvironment(instance, content.RenderHash)));
-
-    private IO<Unit> Signal => _wake.IfNone(unitIO);
 
     // --- [CONTENT]
 
@@ -266,9 +263,7 @@ public sealed class SceneQueue : ChangeQueue {
     // --- [NOTICES]
 
     protected override void NotifyBeginUpdates() => ignore(Session.Run(Signal));
-
     protected override void NotifyEndUpdates() => ignore(Session.Run(Drain));
-
     protected override void NotifyDynamicUpdatesAreAvailable() => ignore(Session.Run(Drain));
 
     // --- [POLICIES]

@@ -20,9 +20,9 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
     internal Fraction Interpolate(Fraction to, double progress)
         => progress is 1d ? to : Clamped((float)double.FusedMultiplyAdd((double)to._value - _value, progress, _value));
 
-    internal static double Progress(double at, Fraction low, Fraction high) => (at - low._value) / ((double)high._value - low._value);
-
     public float Distance(Fraction to) => float.Abs(to._value - _value);
+
+    internal static double Progress(double at, Fraction low, Fraction high) => (at - low._value) / ((double)high._value - low._value);
 
     public static Seq<Fraction> Partition(int count, bool periodic = false) {
         int intervals = periodic ? int.Max(1, count) : int.Max(2, count) - 1;

@@ -7,7 +7,6 @@ namespace Rasm.Imaging.Warping;
 
 public sealed partial record SlitScan : IEffect<SlitScan> {
     public bool Idle => Speed is 0f || ((float)Band is 0f && Opening is 0f);
-
     public EffectNeeds Needs => new() { Time = true, Shot = true };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)

@@ -15,8 +15,6 @@ namespace Rasm.Materials.Layouts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [WALLS]
-
 public sealed record LayoutEntry(uint Number, Option<string> Name) {
     public static unsafe LayoutEntry Of(string name) {
         byte[] letters = Encoding.UTF8.GetBytes(name);
@@ -36,7 +34,6 @@ public sealed record LayoutDraw(
 
 public sealed record LayoutChoice(LayoutPlace Place) {
     public Option<LayoutDraw> Drawn { get; init; }
-
     public Option<LayoutEntry> Lot { get; init; }
 
     internal material_unit_choice Parameters(uint wall) {
@@ -50,33 +47,19 @@ public sealed record LayoutChoice(LayoutPlace Place) {
 
 public sealed record LayoutRing {
     public Option<UnitsNet.Length> Crown { get; init; }
-
     public Option<int> Courses { get; init; }
-
     public Option<UnitsNet.Length> Springing { get; init; }
-
     public Option<UnitsNet.Length> Width { get; init; }
-
     public Option<int> Voussoirs { get; init; }
-
     public Option<int> Headers { get; init; }
-
     public Option<LayoutEntry> Kind { get; init; }
-
     public Option<LayoutEntry> Key { get; init; }
-
     public Option<LayoutEntry> Springers { get; init; }
-
     public Option<LayoutEntry> Alternate { get; init; }
-
     public Option<int> Joint { get; init; }
-
     public bool Mortar { get; init; }
-
     public float Level { get; init; }
-
     public Option<UnitsNet.Length> Corbel { get; init; }
-
     public Option<int> Gores { get; init; }
     public Option<LayoutEntry> Band { get; init; }
 
@@ -98,7 +81,6 @@ public sealed record LayoutRing {
 
 public closed record LayoutFilling {
     public sealed record Opening(UnitsNet.Length Jamb) : LayoutFilling;
-
     public sealed record Panel(UnitsNet.Angle Turn) : LayoutFilling;
 }
 
@@ -114,39 +96,13 @@ public sealed record LayoutZone(
     ArcChain Soffit,
     params Seq<LayoutRing> Rings) {
     public Option<UnitsNet.Length> Aim { get; init; }
-
     public Option<UnitsNet.Length> AimAlong { get; init; }
-
     public Option<UnitsNet.Length> Vault { get; init; }
-
     public Seq<LayoutShare> Lots { get; init; }
-
     public Option<LayoutEntry> Name { get; init; }
-
     public Option<LayoutCopies> Copies { get; init; }
-
     public Option<LayoutFilling> Inside { get; init; }
-
     public Seq<LayoutLimit> Limits { get; init; }
-
-    public Fin<LayoutZone> Placed(Complex origin, Complex x, Complex y) {
-        (double scale, bool mirrored) = (Complex.Abs(x), x.Cross(y) < 0d);
-        return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Soffit).Bind(line => line.Placed(origin, x)).Map(line => this with {
-            Soffit = mirrored && !line.IsClosed ? line.Reversed() : line,
-            Limits = Limits.Map(limit => new LayoutLimit(origin + limit.Point.Real * x + limit.Point.Imaginary * y, limit.Normal.Real * x + limit.Normal.Imaginary * y)).Strict(),
-            Rings = Rings.Map(ring => ring with { Crown = Sized(ring.Crown), Springing = Sized(ring.Springing), Width = Sized(ring.Width), Corbel = Sized(ring.Corbel) }).Strict(),
-            Aim = Sized(Aim),
-            AimAlong = AimAlong.Map(length => length * (mirrored && !line.IsClosed ? -scale : scale)),
-            Vault = Sized(Vault),
-            Inside = Inside.Map<LayoutFilling>(filling => filling switch {
-                LayoutFilling.Opening { Jamb: var jamb } => new LayoutFilling.Opening(jamb * scale),
-                LayoutFilling.Panel { Turn: var turn } => new LayoutFilling.Panel(UnitsNet.Angle.FromRadians(x.Phase) + (mirrored ? -turn : turn)),
-            }),
-            Copies = Copies.Map(copies => copies with { Along = copies.Along * scale, Up = copies.Up * scale }),
-        });
-
-        Option<UnitsNet.Length> Sized(Option<UnitsNet.Length> length) => length.Map(held => held * scale);
-    }
 
     public UInt128 Digest {
         get {
@@ -167,6 +123,25 @@ public sealed record LayoutZone(
 
             static XxHash128 Named(XxHash128 hash, LayoutEntry entry) => hash.Integer(entry.Number);
         }
+    }
+
+    public Fin<LayoutZone> Placed(Complex origin, Complex x, Complex y) {
+        (double scale, bool mirrored) = (Complex.Abs(x), x.Cross(y) < 0d);
+        return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Soffit).Bind(line => line.Placed(origin, x)).Map(line => this with {
+            Soffit = mirrored && !line.IsClosed ? line.Reversed() : line,
+            Limits = Limits.Map(limit => new LayoutLimit(origin + limit.Point.Real * x + limit.Point.Imaginary * y, limit.Normal.Real * x + limit.Normal.Imaginary * y)).Strict(),
+            Rings = Rings.Map(ring => ring with { Crown = Sized(ring.Crown), Springing = Sized(ring.Springing), Width = Sized(ring.Width), Corbel = Sized(ring.Corbel) }).Strict(),
+            Aim = Sized(Aim),
+            AimAlong = AimAlong.Map(length => length * (mirrored && !line.IsClosed ? -scale : scale)),
+            Vault = Sized(Vault),
+            Inside = Inside.Map<LayoutFilling>(filling => filling switch {
+                LayoutFilling.Opening { Jamb: var jamb } => new LayoutFilling.Opening(jamb * scale),
+                LayoutFilling.Panel { Turn: var turn } => new LayoutFilling.Panel(UnitsNet.Angle.FromRadians(x.Phase) + (mirrored ? -turn : turn)),
+            }),
+            Copies = Copies.Map(copies => copies with { Along = copies.Along * scale, Up = copies.Up * scale }),
+        });
+
+        Option<UnitsNet.Length> Sized(Option<UnitsNet.Length> length) => length.Map(held => held * scale);
     }
 
     internal unsafe material_zone Parameters(PinnedMemory pins) {
@@ -213,9 +188,7 @@ public sealed record LayoutLine(MaterialAxis Axis, float Place, MaterialLanding 
     public MaterialRowCut Cut { get; init; }
     public Option<int> CutPieces { get; init; }
     public bool Returns { get; init; }
-
     public Option<int> Joint { get; init; }
-
     public Option<UnitsNet.Length> Least { get; init; }
 
     internal material_wall_line Parameters => new() {
@@ -226,9 +199,7 @@ public sealed record LayoutLine(MaterialAxis Axis, float Place, MaterialLanding 
 
 public sealed record LayoutEnd {
     public Option<LayoutCorner> Corner { get; init; }
-
     public Option<LayoutEntry> Ending { get; init; }
-
     public bool Returns { get; init; }
 
     internal material_wall_end Parameters => new() {
@@ -239,24 +210,15 @@ public sealed record LayoutEnd {
 
 public sealed record LayoutWall {
     public Seq<LayoutLine> Lines { get; init; }
-
     public float Face { get; init; }
-
     public Vector3 Low { get; init; }
-
     public Vector3 High { get; init; }
-
     public Seq<ArcPolygon> Outlines { get; init; }
-
     public Seq<LayoutZone> Zones { get; init; }
-
     public LayoutEnd Left { get; init; } = new();
     public LayoutEnd Right { get; init; } = new();
-
     public Option<int> CutPieces { get; init; }
-
     public uint Object { get; init; }
-
     public Seq<LayoutChoice> Choices { get; init; }
 
     internal unsafe material_unit_object Parameters(PinnedMemory pins) {
@@ -287,25 +249,17 @@ public sealed record LayoutWall {
     }
 }
 
-// --- [REQUESTS]
-
 public sealed record LayoutFace(Vector3 Low, Vector3 High) {
     public Vector3 Facing { get; init; } = -Vector3.UnitZ;
 }
 
 public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
     public MaterialInstance Instance { get; init; } = new();
-
     public Option<int> Stage { get; init; }
-
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Tile { get; init; }
-
     public float Stretch { get; init; } = 1f;
-
     public MaterialUnitState State { get; init; }
-
     public UnitsNet.Length Saw { get; init; } = UnitsNet.Length.Zero;
-
     public Seq<(MaterialWallEdge Edge, UnitsNet.Length Place)> Beyond { get; init; }
 
     internal unsafe material_unit_request Parameters(PinnedMemory pins) => new() {
@@ -321,8 +275,6 @@ public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
     };
 }
 
-// --- [ANSWERS]
-
 public sealed record LaidZone(
     uint Number,
     int Index,
@@ -331,40 +283,23 @@ public sealed record LaidZone(
 
 public sealed record MaterialPiece {
     public required uint Element { get; init; }
-
     public required int Part { get; init; }
-
     public required int Face { get; init; }
-
     public required LayoutPlace Place { get; init; }
-
     public Option<LaidZone> Zone { get; init; }
-
     public Option<LayoutEntry> Kind { get; init; }
     public Option<LayoutEntry> Lot { get; init; }
-
     public double Standing { get; init; }
-
     public required Complex Middle { get; init; }
-
     public required Complex Along { get; init; }
-
     public required (double Length, double Height, double Depth) Size { get; init; }
-
     public (double Left, double Right, double Foot, double Head) Splay { get; init; }
-
     public double Inset { get; init; }
-
     public (double Length, double Height) Covered { get; init; }
-
     public double Depth { get; init; }
-
     public Option<(double Length, double Height, double Depth)> Stock { get; init; }
-
     public double Projection { get; init; }
-
     public required ArcPolygon Outline { get; init; }
-
     public bool IsTraced { get; init; } = true;
 
     public bool IsCut => Outline.Shell.Cons(Outline.Holes).Exists(static ring => ring.Exists(static side => side.IsCut));
@@ -436,20 +371,15 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
 
 public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Order) {
     public Seq<LaidZone> Zones { get; init; }
-
     public Seq<LayoutJoint> Joints { get; init; }
-
     public (Option<UnitsNet.Length> Width, Option<UnitsNet.Length> Height) Repeat { get; init; }
-
     internal LayoutRoom Room { get; init; }
 
     public static IO<MaterialPieces> Of(MaterialDesign design, LayoutRequest request, MaterialPieces? last = null)
         => IO.lift(() => LayoutReading.Units(design, request, last?.Room.Widened ?? LayoutRoom.Usual));
 
     public Option<MaterialPiece> At(Complex point) => Optional(Pieces.MinBy(piece => piece.Apart(point, point)));
-
     public Seq<MaterialPiece> Between(Complex first, Complex second) => Pieces.Filter(piece => piece.Apart(first, second) is 0d).Strict();
-
     public VectorPath Drawing(int face = 0) => new(Pieces.Filter(piece => piece.Face == face).Bind(static piece => VectorPath.Of(piece.Outline).Subpaths).Strict());
 
     public Seq<Seq<ArcVertex>> Edges(int face = 0)
@@ -466,23 +396,16 @@ public sealed record LayoutStart(
     MaterialLanding Along,
     MaterialLanding Up) {
     public required (UnitsNet.Length Left, UnitsNet.Length Right, UnitsNet.Length Foot, UnitsNet.Length Head) Ends { get; init; }
-
     public (Option<UnitsNet.Length> Left, Option<UnitsNet.Length> Right, Option<UnitsNet.Length> Foot, Option<UnitsNet.Length> Head) Strayed { get; init; }
-
     public Option<(UnitsNet.Length Length, UnitsNet.Length Height)> Narrowest { get; init; }
-
     public required int Cut { get; init; }
-
     public required int Bought { get; init; }
 
     public static IO<Seq<LayoutStart>> Of(MaterialDesign design, LayoutRequest request) => IO.lift(() => LayoutReading.Starts(design, request));
 }
 
-// --- [ROOM]
-
 internal readonly record struct LayoutRoom(int Units, int Corners, int Joints, int Zones, int Tallies, int Orders) {
     internal static LayoutRoom Order { get; } = new(0, 0, 0, 0, 64, 64);
-
     internal static LayoutRoom Usual { get; } = Order with { Units = 4096, Corners = 4 * 4096, Joints = 4 * 4096, Zones = 64 };
 
     internal LayoutRoom Widened => new(int.Max(Usual.Units, Units + Units / 8), int.Max(Usual.Corners, Corners + Corners / 8), int.Max(Usual.Joints, Joints + Joints / 8),
@@ -496,7 +419,6 @@ internal readonly record struct LayoutRoom(int Units, int Corners, int Joints, i
 
 internal static unsafe class LayoutReading {
     internal delegate Fin<Unit> UnitCall(material_unit_request* request, material_unit_list* list);
-
     internal delegate Fin<Unit> StartCall(material_unit_request* request, material_unit_start* starts, nuint capacity, nuint* count);
 
     // --- [CALLS]

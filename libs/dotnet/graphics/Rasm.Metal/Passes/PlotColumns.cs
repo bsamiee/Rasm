@@ -15,13 +15,14 @@ namespace Rasm.Metal.Passes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlotColumn {
+    public static PlotColumn Index { get; } = new(new chart_column { scalar = chart_scalar.row });
+
     private readonly chart_column _column;
+
     internal Seq<KernelResource> Memory { get; }
     public double Shift { get; init; }
 
     private PlotColumn(chart_column column, Seq<KernelResource> memory = default) => (_column, Memory) = (column, memory);
-
-    public static PlotColumn Index { get; } = new(new chart_column { scalar = chart_scalar.row });
 
     public static PlotColumn Constant(double number) => new(new chart_column { scalar = chart_scalar.constant }) { Shift = number };
 
@@ -134,14 +135,14 @@ internal sealed class PlotTable {
         _placed = _channels.Offsets(0, static (at, channel) => at + channel.Response.Knots.Count, static (channel, at) => channel.Parameters(at)).Strict();
     }
 
-    internal static Fin<PlotTable> Of(PlotDrawing drawing, Seq<PlotColumns> rows, Seq<PlotResponse> others = default)
-        => Fault.Unless(rows.ForAll(static row => row.Count >= 0), ImagingReason.Range, rows.Map(static row => row.Count)).Map(_ => new PlotTable(drawing.Across, drawing.Up, rows, others));
-
     internal Seq<PlannedSource> Reached => ((_rows.Bind(static row => row.Places) + _channels.Map(static channel => channel.Column)).Bind(static column => column.Memory)
         + _channels.Choose(static channel => channel.Ranks.Map<KernelResource>(static lease => new KernelVolume.Held(lease)))).Distinct().Map(static held => new PlannedSource(held)).Strict();
 
     internal PlannedSource Knots => PlannedSource.Of(Some(_channels.Bind(static channel => channel.Response.Knots)).Filter(static knots => !knots.IsEmpty)
         .Map(static knots => KernelRows.Of([.. knots.Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })])));
+
+    internal static Fin<PlotTable> Of(PlotDrawing drawing, Seq<PlotColumns> rows, Seq<PlotResponse> others = default)
+        => Fault.Unless(rows.ForAll(static row => row.Count >= 0), ImagingReason.Range, rows.Map(static row => row.Count)).Map(_ => new PlotTable(drawing.Across, drawing.Up, rows, others));
 
     internal Fin<KernelRun> Run<T, TRole>(PixelExtent size, string planner, T settings, Seq<(TRole Role, int Stride)> written, Func<TRole, nuint> bytes,
         Seq<(TRole Role, PlannedSource Source)> read, Seq<PlannedSource> reached = default, Option<object> kept = default) where T : unmanaged where TRole : unmanaged, Enum

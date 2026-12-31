@@ -19,11 +19,12 @@ internal sealed record CachedTexture(TextureLease Texture, Seq<TextureKey> Ances
 
 internal sealed class TextureCache(TexturePool pool, Lock gate) {
     private sealed class Entry(TextureKey key, CachedTexture made, long use, long bytes) {
-        internal TextureKey Key => key;
-        internal CachedTexture Made => made;
         internal int Holds { get; private set; }
         internal long Bytes { get; private set; } = bytes;
         internal long Use { get; private set; } = use;
+
+        internal TextureKey Key => key;
+        internal CachedTexture Made => made;
 
         internal Unit Touched(long turn) => ignore(Use = turn);
 
@@ -45,8 +46,6 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
     private bool _closed;
 
     internal long IdleBytes => _entries.Values.Where(static entry => entry.Holds is 0).Sum(static entry => entry.Bytes);
-
-    // --- [ENTRIES]
 
     internal Option<TextureLease> Found(TextureKey key) {
         lock (gate)

@@ -17,14 +17,6 @@ namespace Rasm.Skia.Tests.Controls.Images;
 public sealed class ImageComparisonTests(RasterFixture raster) {
     private static readonly SKRect s_frame = SKRect.Create(80f, 40f);
 
-    private ImageSource.Still Pictured(SKColor color) => new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(s_frame).Size), canvas => canvas.Clear(color)));
-
-    private SKColor Drawn(View view) {
-        using SKImage image = raster.Still(view.Grown(), s_frame).Image(raster.Format, 1f).Run();
-        using SKPixmap pixels = image.PeekPixels();
-        return pixels.GetPixelColor(10, 20);
-    }
-
     [Fact]
     public void ALoupeOverTheFirstSideOfAWipeMagnifiesTheFirstPicture() {
         using ImageSource.Still before = Pictured(SKColors.Red);
@@ -51,5 +43,13 @@ public sealed class ImageComparisonTests(RasterFixture raster) {
 
         Assert.InRange(apart ? shown.Red : shown.Blue, 250, 255);
         Assert.InRange(apart ? shown.Blue : shown.Red, 0, 5);
+    }
+
+    private ImageSource.Still Pictured(SKColor color) => new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(s_frame).Size), canvas => canvas.Clear(color)));
+
+    private SKColor Drawn(View view) {
+        using SKImage image = raster.Still(view.Grown(), s_frame).Image(raster.Format, 1f).Run();
+        using SKPixmap pixels = image.PeekPixels();
+        return pixels.GetPixelColor(10, 20);
     }
 }

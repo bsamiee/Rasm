@@ -46,9 +46,7 @@ internal static class TextureSamples {
     }
 
     public static Vector4[] Read(IMTLTexture texture) => Read<Vector4>(texture, MTLPixelFormat.RGBA32Float, 1);
-
     public static Half[] ReadRgba16(IMTLTexture texture) => Read<Half>(texture, MTLPixelFormat.RGBA16Float, PixelSamples.Channels);
-
     public static byte[] ReadBgra8(IMTLTexture texture) => Read<byte>(texture, MTLPixelFormat.BGRA8Unorm, PixelSamples.Channels);
 
     private static T[] Read<T>(IMTLTexture texture, MTLPixelFormat format, int elementsPerTexel) where T : unmanaged {

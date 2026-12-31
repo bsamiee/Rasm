@@ -47,6 +47,9 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
     private bool _eraser;
     private bool _deep;
 
+    internal Option<(NSPanel Panel, AppKitHostView Seat)> Floated { get; init; }
+    internal AppKitPaneLayer Drawn { get; }
+
     internal AppKitPaneView(AppKitPaneHost host, PresentedPane pane) : base(CGRect.Empty) {
         _held = (host, pane);
         Drawn = new AppKitPaneLayer(() => CanDisplay, update => host.Ticked(this, update));
@@ -67,30 +70,21 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         (_spoken, _placed) = (new AppKitAccessibilityTree(this, Sent), Slots());
     }
 
-    internal Option<(NSPanel Panel, AppKitHostView Seat)> Floated { get; init; }
-
     public PresentedPane Pane => _held.Map(static held => held.Pane).ValueUnsafe() ?? throw new ObjectDisposedException(nameof(AppKitPaneView));
-
     public Option<PaneRenderer> Renderer => _held.Bind(held => held.Host.Renderer(this));
-
-    internal AppKitPaneLayer Drawn { get; }
+    public override bool IsFlipped => true;
+    public override bool WantsUpdateLayer => true;
+    internal Seq<NSView> Glass => _glass.Map(static held => held.View);
+    internal float Spacing => _glass.Map(static held => held.Shape.Spacing).Max(0f);
+    internal SKRect Reach => Drawn.Reach(_held.Map(static held => held.Pane.Frame.Size).IfNone(SKSize.Empty));
+    internal bool Focusable => _spoken.Tree.Flattened.Exists(static node => node.Focusable);
 
     internal bool CanDisplay
         => _held.Exists(static held => held.Pane.Visible) && !VisibleRect().IsEmpty && !IsHiddenOrHasHiddenAncestor
             && Window is { IsVisible: true, IsMiniaturized: false } window
             && window.OcclusionState.HasFlag(NSWindowOcclusionState.Visible);
 
-    internal Seq<NSView> Glass => _glass.Map(static held => held.View);
-
-    internal float Spacing => _glass.Map(static held => held.Shape.Spacing).Max(0f);
-
-    internal SKRect Reach => Drawn.Reach(_held.Map(static held => held.Pane.Frame.Size).IfNone(SKSize.Empty));
-
-    internal bool Focusable => _spoken.Tree.Flattened.Exists(static node => node.Focusable);
-
-    public override bool IsFlipped => true;
-
-    public override bool WantsUpdateLayer => true;
+    private Option<TextSession> Session => _entering.Bind(static open => open.Client.Session);
 
     public override CALayer MakeBackingLayer() => Drawn.Layer;
 
@@ -100,7 +94,21 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         if (Window is not null) _held.Iter(static held => ignore(held.Host.Pace()));
     }
 
+    private bool Offers(InputAction act) => _spoken.FocusedNode.Exists(node => node.Offers(act));
+    private bool Struck(NSEvent theEvent) => _held.Exists(held => held.Host.Struck(theEvent) || held.Host.Left(this, theEvent));
+    private bool Sent(InputEvent input) => _held.Exists(held => held.Host.Sent(held.Pane.Key, input));
+    private bool Sent(NSEvent theEvent, InputEvent input) => Sent(input with { Modifiers = theEvent.ModifierFlags.KeyModifiers });
+    private SKPoint At(NSEvent theEvent) => At(theEvent.LocationInWindow);
+
+    private SKPoint At(CGPoint windowed) {
+        SKPoint at = ConvertPointFromView(windowed, aView: null).Skia;
+        return _held.Map(held => held.Pane.Staged(at)).IfNone(at);
+    }
+
     // --- [PRESENTING]
+
+    private bool Pictured => _held.Exists(held => held.Host.Pictured(this));
+    private bool Samples => _glass.IsEmpty && _held.Exists(static held => held.Pane.Samples);
 
     public void Show(PresentedPane pane) {
         PresentedPane prior = Pane;
@@ -110,23 +118,6 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         else if (Samples && (prior.Frame != pane.Frame || prior.Clip != pane.Clip)) Drawn.Invalidate();
         Drawn.Show(pane.Painting, pane.Damage);
     }
-
-    private bool Pictured => _held.Exists(held => held.Host.Pictured(this));
-
-    private bool Samples => _glass.IsEmpty && _held.Exists(static held => held.Pane.Samples);
-
-    private void Back(bool pictured) {
-        bool drawn = _glass.IsEmpty;
-        _pictured = pictured;
-        _glass = AppKitBackdrop.Reconciled(_glass, Pane.Backdrops, Pane.Plane == PanePlane.Window, pictured);
-        if (drawn != _glass.IsEmpty || Samples) Drawn.Invalidate();
-    }
-
-    internal void Restyle() => _held.Iter(held => {
-        Back(Pictured);
-        Drawn.Invalidate(releaseSurface: true);
-        _ = held.Host.Laid(this);
-    });
 
     public void Underlaid() => _held.Iter(held => {
         bool pictured = Pictured;
@@ -144,6 +135,12 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
     public void Invalidate() => _held.Iter(held => {
         Drawn.Invalidate();
         _ = held.Host.Pace();
+    });
+
+    internal void Restyle() => _held.Iter(held => {
+        Back(Pictured);
+        Drawn.Invalidate(releaseSurface: true);
+        _ = held.Host.Laid(this);
     });
 
     internal Unit Laid(NSView seat, Func<SKRect, Option<CGRect>> projected, float scale)
@@ -171,6 +168,13 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
                 _enteredAt = screen;
             });
         });
+
+    private void Back(bool pictured) {
+        bool drawn = _glass.IsEmpty;
+        _pictured = pictured;
+        _glass = AppKitBackdrop.Reconciled(_glass, Pane.Backdrops, Pane.Plane == PanePlane.Window, pictured);
+        if (drawn != _glass.IsEmpty || Samples) Drawn.Invalidate();
+    }
 
     // --- [CONTROLS]
 
@@ -213,7 +217,6 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
     // --- [ACCESSIBILITY]
 
     public override NSObject[]? AccessibilityChildren => [.. _spoken.Children];
-
     public override NSAccessibilityElement[]? AccessibilityChildrenInNavigationOrder => _spoken.Navigation;
 
     public override NSObject GetAccessibilityHitTest(CGPoint point)
@@ -224,7 +227,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
 
     // --- [TEXT]
 
-    private Option<TextSession> Session => _entering.Bind(static open => open.Client.Session);
+    public override NSTextInputContext? InputContext => _entering.Map(static open => open.Context).ValueUnsafe();
 
     private void Enter(Option<TextSession> session) {
         Option<(AppKitTextInput Client, NSTextInputContext Context)> previous = _entering;
@@ -265,11 +268,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         });
     }
 
-    public override NSTextInputContext? InputContext => _entering.Map(static open => open.Context).ValueUnsafe();
-
     // --- [KEYS]
-
-    private bool Struck(NSEvent theEvent) => _held.Exists(held => held.Host.Struck(theEvent) || held.Host.Left(this, theEvent));
 
     public override bool AcceptsFirstResponder() => _held.Exists(static held => held.Host.Shown.KeyboardOwner == Some(held.Pane.Key));
 
@@ -298,7 +297,6 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
     }
 
     public override void KeyUp(NSEvent theEvent) => Routed(_held.Exists(held => held.Host.Released(theEvent)), theEvent, static (view, input) => view.KeyUp(input));
-
     public override void FlagsChanged(NSEvent theEvent) => Routed(taken: false, theEvent, static (view, input) => view.FlagsChanged(input));
 
     internal void ModifiersChanged(KeyModifiers modifiers)
@@ -306,8 +304,6 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
             .Iter(at => ignore(Sent(new InputEvent.Hover(at) { Modifiers = modifiers })));
 
     // --- [COMMANDS]
-
-    private bool Offers(InputAction act) => _spoken.FocusedNode.Exists(node => node.Offers(act));
 
     public override bool RespondsToSelector(Selector? sel)
         => base.RespondsToSelector(sel) && (sel is null || s_commands.Find(sel.Handle).ForAll(allowed => allowed(this)));
@@ -334,7 +330,6 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
     public void Redo(NSObject? _) => Revised(KeyModifiers.Primary | KeyModifiers.Shift);
 
     private void Performed(InputAction act) => ignore(Sent(new InputEvent.Perform(act)));
-
     private void Revised(KeyModifiers modifiers) => ignore(Sent(new InputEvent.Pressed('z') { Modifiers = modifiers }));
 
     // --- [SERVICES]
@@ -358,54 +353,28 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
 
     // --- [POINTER]
 
-    private bool Takes(CGPoint local, Touches needed)
-        => _held.Exists(held => held.Pane.Accepts(held.Pane.Staged(local.Skia), needed));
-
-    internal NSView? Hit(NSView source, CGPoint point, Touches needed)
-        => Superview is { } parent && !IsHiddenOrHasHiddenAncestor && _held.Exists(static held => held.Pane.Visible)
-            ? HitTest(parent.ConvertPointFromView(point, source)) switch {
-                NSView found when !ReferenceEquals(found, this) || Takes(ConvertPointFromView(point, source), needed) => found,
-                _ => null,
-            }
-            : null;
+    public override bool MouseDownCanMoveWindow => false;
 
     public override bool AcceptsFirstMouse(NSEvent? theEvent)
         => theEvent is { } press && Takes(ConvertPointFromView(press.LocationInWindow, aView: null), press.Needed);
 
-    public override bool MouseDownCanMoveWindow => false;
-
     public override void CursorUpdate(NSEvent theEvent) => _held.Iter(static held => held.Host.Cursor.Set());
 
     public override void MouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, static (view, input) => view.MouseDown(input));
-
     public override void MouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, static (view, input) => view.MouseDragged(input));
-
     public override void MouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, static (view, input) => view.MouseUp(input));
 
     public override void RightMouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, static (view, input) => view.RightMouseDown(input));
-
     public override void RightMouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, static (view, input) => view.RightMouseDragged(input));
-
     public override void RightMouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, static (view, input) => view.RightMouseUp(input));
 
     public override void OtherMouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, static (view, input) => view.OtherMouseDown(input));
-
     public override void OtherMouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, static (view, input) => view.OtherMouseDragged(input));
-
     public override void OtherMouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, static (view, input) => view.OtherMouseUp(input));
 
     public override void MouseEntered(NSEvent theEvent) => Hovered(theEvent, over: true, static (view, input) => view.MouseEntered(input));
-
     public override void MouseMoved(NSEvent theEvent) => Hovered(theEvent, over: true, static (view, input) => view.MouseMoved(input));
-
     public override void MouseExited(NSEvent theEvent) => Hovered(theEvent, over: false, static (view, input) => view.MouseExited(input));
-
-    private void Hovered(NSEvent theEvent, bool over, Action<NSResponder, NSEvent> onward) {
-        Option<SKPoint> prior = _hovered;
-        SKPoint at = At(theEvent);
-        _hovered = Some(at).Filter(point => over && _held.Exists(held => held.Pane.Accepts(point, Touches.None)));
-        Routed((prior.IsSome || _hovered.IsSome) && Sent(theEvent, new InputEvent.Hover(_hovered)), theEvent, onward);
-    }
 
     public override void ScrollWheel(NSEvent theEvent) {
         (NSEventPhase gesture, NSEventPhase momentum) = (theEvent.Phase, theEvent.MomentumPhase);
@@ -451,16 +420,31 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         base.TabletProximity(theEvent);
     }
 
-    private SKPoint At(NSEvent theEvent) => At(theEvent.LocationInWindow);
+    internal NSView? Hit(NSView source, CGPoint point, Touches needed)
+        => Superview is { } parent && !IsHiddenOrHasHiddenAncestor && _held.Exists(static held => held.Pane.Visible)
+            ? HitTest(parent.ConvertPointFromView(point, source)) switch {
+                NSView found when !ReferenceEquals(found, this) || Takes(ConvertPointFromView(point, source), needed) => found,
+                _ => null,
+            }
+            : null;
 
-    private SKPoint At(CGPoint windowed) {
-        SKPoint at = ConvertPointFromView(windowed, aView: null).Skia;
-        return _held.Map(held => held.Pane.Staged(at)).IfNone(at);
+    internal void CancelInput() {
+        (Option<(PointerButton Button, NSEvent Event)> pressed, Option<SKPoint> hovered, bool scrolls) = (_pressed, _hovered, _scrolls);
+        (_pressed, _hovered, _scrolls, _deep) = (None, None, false, false);
+        if (scrolls) _ = Sent(new InputEvent.Scroll(EditPhase.Cancel, hovered.IfNone(SKPoint.Empty), Vector2.Zero));
+        pressed.Iter(held => ignore(Sent(new InputEvent.Pointer(EditPhase.Cancel, At(held.Event), held.Button, 0))));
+        hovered.Iter(_ => ignore(Sent(new InputEvent.Hover(None))));
     }
 
-    private bool Sent(InputEvent input) => _held.Exists(held => held.Host.Sent(held.Pane.Key, input));
+    private bool Takes(CGPoint local, Touches needed)
+        => _held.Exists(held => held.Pane.Accepts(held.Pane.Staged(local.Skia), needed));
 
-    private bool Sent(NSEvent theEvent, InputEvent input) => Sent(input with { Modifiers = theEvent.ModifierFlags.KeyModifiers });
+    private void Hovered(NSEvent theEvent, bool over, Action<NSResponder, NSEvent> onward) {
+        Option<SKPoint> prior = _hovered;
+        SKPoint at = At(theEvent);
+        _hovered = Some(at).Filter(point => over && _held.Exists(held => held.Pane.Accepts(point, Touches.None)));
+        Routed((prior.IsSome || _hovered.IsSome) && Sent(theEvent, new InputEvent.Hover(_hovered)), theEvent, onward);
+    }
 
     private bool Stroked(NSEvent theEvent, Stylus stylus)
         => Sent(theEvent, new InputEvent.Pointer(EditPhase.Step, At(theEvent), PointerButton.Primary, 0) { Stylus = stylus });
@@ -481,28 +465,12 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         Routed(taken || captured.IsSome, theEvent, onward);
     }
 
-    internal void CancelInput() {
-        (Option<(PointerButton Button, NSEvent Event)> pressed, Option<SKPoint> hovered, bool scrolls) = (_pressed, _hovered, _scrolls);
-        (_pressed, _hovered, _scrolls, _deep) = (None, None, false, false);
-        if (scrolls) _ = Sent(new InputEvent.Scroll(EditPhase.Cancel, hovered.IfNone(SKPoint.Empty), Vector2.Zero));
-        pressed.Iter(held => ignore(Sent(new InputEvent.Pointer(EditPhase.Cancel, At(held.Event), held.Button, 0))));
-        hovered.Iter(_ => ignore(Sent(new InputEvent.Hover(None))));
-    }
-
     private void Routed(bool taken, NSEvent theEvent, Action<NSResponder, NSEvent> onward)
         => _held.Filter(_ => !taken).Bind(held => held.Host.Below(this, theEvent) || Optional(NextResponder)).Iter(view => onward(view, theEvent));
 
     // --- [DRAGGING]
 
-    internal Fin<Unit> Drag(HostRequest.Drag request, Func<Fin<Option<NSImage>>> preview)
-        => from pressed in _pressed.ToFin(Fault.Of(SkiaReason.Missing, request.Pane))
-           from host in _held.Map(static held => held.Host).ToFin(Fault.Of(SkiaReason.Missing, request.Pane))
-           from picture in preview()
-           from begun in host.Dragging.Begun(this, pressed.Event, request, picture)
-           select ignore(_pressed = None);
-
     public override NSDragOperation DraggingEntered(INSDraggingInfo sender) => Dropped(sender, EditPhase.Step);
-
     public override NSDragOperation DraggingUpdated(INSDraggingInfo sender) => Dropped(sender, EditPhase.Step);
 
     public override void DraggingExited(INSDraggingInfo? sender)
@@ -512,6 +480,13 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
 
     public override bool PerformDragOperation(INSDraggingInfo sender)
         => Dropped(sender, EditPhase.Commit) is not NSDragOperation.None;
+
+    internal Fin<Unit> Drag(HostRequest.Drag request, Func<Fin<Option<NSImage>>> preview)
+        => from pressed in _pressed.ToFin(Fault.Of(SkiaReason.Missing, request.Pane))
+           from host in _held.Map(static held => held.Host).ToFin(Fault.Of(SkiaReason.Missing, request.Pane))
+           from picture in preview()
+           from begun in host.Dragging.Begun(this, pressed.Event, request, picture)
+           select ignore(_pressed = None);
 
     private void CancelDrop(Option<nint> sequence = default) {
         Option<(nint Sequence, SKPoint At, DataTransfer Transfer)> prior = _drop.Filter(held => sequence.ForAll(value => value == held.Sequence));

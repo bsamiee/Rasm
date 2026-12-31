@@ -31,19 +31,37 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     private readonly Seq<Conversion> _accepted = accepted;
     private readonly Func<Type, Option<Conversion>> _gathering = memoUnsafe<Type, Option<Conversion>>(item => accepted.Find(conversion => conversion.Takes(item)));
 
+    internal bool Gathers { get; } = accepted.Exists(static conversion => conversion.Gathers);
+
+    // --- [SUPPORT]
+
+    bool ITypeAssistant.ZupportsDraw => definition.HasGeometry;
+    bool ITypeAssistant.ZupportsBake => definition.HasGeometry;
+    bool ITypeAssistant.ZupportsLink => definition.Link.IsSome;
+    bool ITypeAssistant.ZupportsPick => definition.Pick.IsSome;
+    bool ITypeAssistant.ZupportsReadWrite => true;
+    bool ITypeAssistant.ZupportsRoundTripping => syntax.IsSome;
+    bool ITypeAssistant.ZupportsDeform => definition.Geometry.IsSome;
+    bool ITypeAssistant.ZupportsTransform => definition.Geometry.IsSome;
+    bool ITypeAssistant.ZupportsBoundingBox => definition.HasGeometry;
+    bool ITypeAssistant.ZupportsTransformBox => definition.HasGeometry;
+    bool ITypeAssistant.ZupportsLength => definition.Measures(Metric.Length);
+    bool ITypeAssistant.ZupportsArea => definition.Measures(Metric.Area);
+    bool ITypeAssistant.ZupportsAreaCentroid => definition.Measures(Metric.Area);
+    bool ITypeAssistant.ZupportsVolume => definition.Measures(Metric.Volume);
+    bool ITypeAssistant.ZupportsVolumeCentroid => definition.Measures(Metric.Volume);
+    bool ITypeAssistant.ZupportsClosestPoint => definition.HasGeometry;
+    bool ITypeAssistant.ZupportsFurthestPoint => definition.HasGeometry;
+
     // --- [IDENTITY]
 
     internal TypeDefinition<T> Definition => definition;
+    public override IIcon Icon => definition.Icon.IfNone(() => base.Icon);
+    public override IEnumerable<string> Constructors => constructors;
 
     internal Fin<AbstractParameter> Parameter(Nomen nomen, Access access) => Try.lift(() => create(nomen, access)).Run();
 
-    public override IIcon Icon => definition.Icon.IfNone(() => base.Icon);
-
-    public override IEnumerable<string> Constructors => constructors;
-
     // --- [CONVERSIONS]
-
-    internal bool Gathers { get; } = accepted.Exists(static conversion => conversion.Gathers);
 
     internal Seq<string> Accepts
         => _accepted.Map(static conversion => string.Concat(
@@ -142,14 +160,14 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     // --- [GEOMETRY]
 
+    public bool Shades => definition.HasParts && definition.Geometry.ForAll(static role => role.Draw.IsNone);
+
     public override void Draw(Pear<T> pear, DisplayBag bag) => _ = Drawn(pear, bag, shaded: false);
 
     internal Unit Drawn(Pear<T> pear, DisplayBag bag, bool shaded)
         => definition.Geometry.Bind(static role => role.Draw).Match(
             Some: draw => fun(() => draw(pear, bag))(),
             None: () => PlacedShape.Of(definition.PartsOf(pear)).Iter(shape => shape.Drawn(pear.Meta, bag, shaded)));
-
-    public bool Shades => definition.HasParts && definition.Geometry.ForAll(static role => role.Draw.IsNone);
 
     public Seq<ModelPart> PartsOf(IPear pear) => pear.Item is T item ? definition.PartsOf(pear as Pear<T> ?? Garden.Pear(item, pear.Meta)) : [];
 
@@ -182,34 +200,10 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     // --- [MEASURES]
 
     public override bool Length(T instance, out double length) => Centroid(Metric.Length, instance, out length, out _);
-
     public override bool Area(T instance, out double area) => Centroid(Metric.Area, instance, out area, out _);
-
     public override bool Volume(T instance, out double volume) => Centroid(Metric.Volume, instance, out volume, out _);
-
     public override bool AreaCentroid(T instance, out double area, out Point3d centroid) => Centroid(Metric.Area, instance, out area, out centroid);
-
     public override bool VolumeCentroid(T instance, out double volume, out Point3d centroid) => Centroid(Metric.Volume, instance, out volume, out centroid);
-
-    // --- [SUPPORT]
-
-    bool ITypeAssistant.ZupportsDraw => definition.HasGeometry;
-    bool ITypeAssistant.ZupportsBake => definition.HasGeometry;
-    bool ITypeAssistant.ZupportsLink => definition.Link.IsSome;
-    bool ITypeAssistant.ZupportsPick => definition.Pick.IsSome;
-    bool ITypeAssistant.ZupportsReadWrite => true;
-    bool ITypeAssistant.ZupportsRoundTripping => syntax.IsSome;
-    bool ITypeAssistant.ZupportsDeform => definition.Geometry.IsSome;
-    bool ITypeAssistant.ZupportsTransform => definition.Geometry.IsSome;
-    bool ITypeAssistant.ZupportsBoundingBox => definition.HasGeometry;
-    bool ITypeAssistant.ZupportsTransformBox => definition.HasGeometry;
-    bool ITypeAssistant.ZupportsLength => definition.Measures(Metric.Length);
-    bool ITypeAssistant.ZupportsArea => definition.Measures(Metric.Area);
-    bool ITypeAssistant.ZupportsAreaCentroid => definition.Measures(Metric.Area);
-    bool ITypeAssistant.ZupportsVolume => definition.Measures(Metric.Volume);
-    bool ITypeAssistant.ZupportsVolumeCentroid => definition.Measures(Metric.Volume);
-    bool ITypeAssistant.ZupportsClosestPoint => definition.HasGeometry;
-    bool ITypeAssistant.ZupportsFurthestPoint => definition.HasGeometry;
 
     // --- [PARTS]
 
@@ -247,32 +241,21 @@ internal sealed class DeclaredSurfaceAssistant<T>(Func<T, Brep> surface) : Surfa
     private static ISurfaceAssistant Host { get; } = TypeAssistantServer.FindSurfaceAssistantByType(typeof(Brep));
 
     public override BoundingBox BoundingBox(T instance) => Host.BoundingBox(surface(instance));
-
     public override Brep ConvertToBrep(T instance) => surface(instance);
 
     public override Vector3d EvaluateNormal(T instance, SurfaceLocus parameter) => Host.EvaluateNormal(surface(instance), parameter);
-
     public override Point3d EvaluatePosition(T instance, SurfaceLocus parameter) => Host.EvaluatePosition(surface(instance), parameter);
-
     public override Plane EvaluateTangent(T instance, SurfaceLocus parameter) => Host.EvaluateTangent(surface(instance), parameter);
-
     public override bool EvaluateUV(T instance, SurfaceLocus parameter, out Vector3d u, out Vector3d v) => Host.EvaluateUV(surface(instance), parameter, out u, out v);
-
     public override bool EvaluateCurvature(T instance, SurfaceLocus parameter, out SurfaceCurvature curvature) => Host.EvaluateCurvature(surface(instance), parameter, out curvature);
 
     public override object[] Explode(T instance) => Host.Explode(surface(instance));
-
     public override object[] ExplodeRecursive(T instance) => Host.ExplodeRecursive(surface(instance));
-
     public override object[] Slice(T instance, Plane plane, double tolerance) => Host.Slice(surface(instance), plane, tolerance);
 
     public override SurfaceLocus FindClosestParameter(T instance, Point3d point) => Host.FindClosestParameter(surface(instance), point);
-
     public override object FlipDirection(T instance) => Host.FlipDirection(surface(instance));
-
     public override bool IsClosed(T instance) => Host.IsClosed(surface(instance));
-
     public override bool IsPlanar(T instance, double tolerance) => Host.IsPlanar(surface(instance), tolerance);
-
     public override void IsPlanar(T instance, out Plane plane, out double deviation) => Host.IsPlanar(surface(instance), out plane, out deviation);
 }

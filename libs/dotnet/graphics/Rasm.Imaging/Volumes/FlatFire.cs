@@ -20,10 +20,7 @@ public sealed record FlatFire : IEffect<FlatFire> {
     public static FlatFire Lighter { get; } = new() { Scene = VolumeScene.Lighter, Side = UnitsNet.Length.FromCentimeters(6), Sparks = None };
     public static FlatFire GasJet { get; } = new() { Scene = VolumeScene.GasJet, Side = UnitsNet.Length.FromCentimeters(7), Sparks = None };
 
-    // --- [FLAMES]
-
     public VolumeScene Scene { get; init; } = VolumeScene.Campfire;
-
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default with { Center = UnitPoint.Bottom };
 
     [Range(1e-3d, double.PositiveInfinity)]
@@ -31,8 +28,6 @@ public sealed record FlatFire : IEffect<FlatFire> {
     public UnitsNet.Length Side { get; init; } = UnitsNet.Length.FromMeters(2);
 
     public Option<ColorRamp> Colors { get; init; }
-
-    // --- [AIR]
 
     public Option<Scatter> Sparks { get; init; } = new Scatter(ShortSideLength.Create(0.032f), ShortSideLength.Create(0.0018f)) {
         Density = 0.16f, Brightness = 3f, Sizes = Distribution.PerLevel(0.75f, 1), Life = NodaTime.Duration.FromSeconds(1.1d), Onset = 0.08f,
@@ -46,8 +41,6 @@ public sealed record FlatFire : IEffect<FlatFire> {
         },
         Amount = new Vector2(0.006f, 0.0026f),
     };
-
-    // --- [LOWERING]
 
     private Seq<Volume> Flames => Scene.Volumes.Filter(static volume => volume.Form is VolumeForm.Flame);
 

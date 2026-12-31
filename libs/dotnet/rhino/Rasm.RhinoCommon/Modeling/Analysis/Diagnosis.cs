@@ -43,36 +43,6 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
 
     public EditSequence Repair => new(Defects.Bind(static defect => defect.Repair).Strict());
 
-    // --- [REPAIRS]
-
-    private static Seq<GeometryEdit> Mended(GeometryBase geometry, DefectKind kind, double tolerance)
-        => geometry switch {
-            Mesh => kind.SwitchPartially<double, Seq<GeometryEdit>>(tolerance,
-                @default: static (_, _) => [],
-                invalid: static _ => [new GeometryEdit.Repair()],
-                zeroAreaFaces: static _ => [MeshEdit.CullZeroAreaFaces],
-                nakedEdges: static tolerance => [new MeshEdit.Align(tolerance) { OnlyNaked = true }, new GeometryEdit.FillHoles()],
-                nonManifoldEdges: static _ => [MeshEdit.CullHangingFaces],
-                shortEdges: static tolerance => [new MeshEdit.CollapseFaces { EdgesBelow = tolerance }],
-                badNormals: static _ => [MeshEdit.ComputeNormals],
-                duplicateFaces: static _ => [MeshEdit.CullDuplicateFaces],
-                randomNormals: static _ => [MeshEdit.UnifyNormals, MeshEdit.FaceOutward],
-                unusedVertices: static _ => [MeshEdit.CullUnusedVertices],
-                invalidNgons: static _ => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
-                inwardSolid: static _ => [MeshEdit.FaceOutward]),
-            Brep => kind.SwitchPartially<Seq<GeometryEdit>>(
-                @default: static _ => [],
-                invalid: static () => [new GeometryEdit.Repair()],
-                nakedEdges: static () => [BrepEdit.JoinNakedEdges],
-                shortEdges: static () => [BrepEdit.RemoveMicroEdges],
-                inwardSolid: static () => [new GeometryEdit.Flip()]),
-            Curve => kind.SwitchPartially<Seq<GeometryEdit>>(
-                @default: static _ => [], invalid: static () => [new GeometryEdit.Repair()], openCurve: static () => [new GeometryEdit.Close()]),
-            _ => [],
-        };
-
-    // --- [DEFECTS]
-
     public static IO<Diagnosis> Of(Conditions conditions, GeometryBase geometry)
         => Operations.Detached(Seq(geometry), held =>
             from validity in IO.lift(() => (Valid: held[0].IsValidWithLog(out string log), Log: Conversions.Present(log)))
@@ -142,6 +112,32 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
                     ? Some(other.PointAt(at).DistanceTo(middle)) : best);
         }
     }
+
+    private static Seq<GeometryEdit> Mended(GeometryBase geometry, DefectKind kind, double tolerance)
+        => geometry switch {
+            Mesh => kind.SwitchPartially<double, Seq<GeometryEdit>>(tolerance,
+                @default: static (_, _) => [],
+                invalid: static _ => [new GeometryEdit.Repair()],
+                zeroAreaFaces: static _ => [MeshEdit.CullZeroAreaFaces],
+                nakedEdges: static tolerance => [new MeshEdit.Align(tolerance) { OnlyNaked = true }, new GeometryEdit.FillHoles()],
+                nonManifoldEdges: static _ => [MeshEdit.CullHangingFaces],
+                shortEdges: static tolerance => [new MeshEdit.CollapseFaces { EdgesBelow = tolerance }],
+                badNormals: static _ => [MeshEdit.ComputeNormals],
+                duplicateFaces: static _ => [MeshEdit.CullDuplicateFaces],
+                randomNormals: static _ => [MeshEdit.UnifyNormals, MeshEdit.FaceOutward],
+                unusedVertices: static _ => [MeshEdit.CullUnusedVertices],
+                invalidNgons: static _ => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
+                inwardSolid: static _ => [MeshEdit.FaceOutward]),
+            Brep => kind.SwitchPartially<Seq<GeometryEdit>>(
+                @default: static _ => [],
+                invalid: static () => [new GeometryEdit.Repair()],
+                nakedEdges: static () => [BrepEdit.JoinNakedEdges],
+                shortEdges: static () => [BrepEdit.RemoveMicroEdges],
+                inwardSolid: static () => [new GeometryEdit.Flip()]),
+            Curve => kind.SwitchPartially<Seq<GeometryEdit>>(
+                @default: static _ => [], invalid: static () => [new GeometryEdit.Repair()], openCurve: static () => [new GeometryEdit.Close()]),
+            _ => [],
+        };
 
     internal static Seq<Finding> Located(double tolerance, Seq<Brep> breps, params Seq<DefectKind> kinds)
         => Finding.Locations(kinds.Map(kind =>

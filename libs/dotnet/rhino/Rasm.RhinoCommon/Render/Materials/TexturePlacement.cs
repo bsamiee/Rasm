@@ -17,8 +17,13 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public Option<Transform> Local { get; init; }
 
     private Transform Moved => Local.IfNone(Transform.Identity);
-
     public IO<Option<Mesh>> Sheet => Scopes.Acquired(Calls.Maybe(() => Mapping.TryGetMappingMesh(out Mesh? held) ? held : null));
+
+    public IO<UInt128> Digest
+        => (from sheet in Sheet
+            select ContentKeys.Of("TexturePlacement", hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
+                .Fold(hash.Integer((int)Mapping.MappingType).Integer((int)Mapping.Projection).Flag(Mapping.Capped), static (rows, entry) => rows.Number(double.Round(entry, 9, MidpointRounding.ToEven)))
+                .Optional(sheet, static (rows, mesh) => rows.Integer(mesh.DataCRC(0u))))).Bracket().OnMainThread;
 
     // --- [OBJECTS]
 
@@ -65,12 +70,6 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
         => held.Find(static row => row.Channel == ObjectAttributes.OCSMappingChannelId).Bind(static row => Conversions.Present(row.Moved.TryGetInverse(out Transform back),
             Transform.Translation(0.5d, 0.5d, 0.5d) * Transform.Diagonal(0.5d, 0.5d, 0.5d) * row.Mapping.PrimitiveTransform * back));
 
-    public IO<UInt128> Digest
-        => (from sheet in Sheet
-            select ContentKeys.Of("TexturePlacement", hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
-                .Fold(hash.Integer((int)Mapping.MappingType).Integer((int)Mapping.Projection).Flag(Mapping.Capped), static (rows, entry) => rows.Number(double.Round(entry, 9, MidpointRounding.ToEven)))
-                .Optional(sheet, static (rows, mesh) => rows.Integer(mesh.DataCRC(0u))))).Bracket().OnMainThread;
-
     public static IO<Unit> Framed(RhinoObject owner, Plane frame)
         => Scopes.Acquired(Calls.Of(() => TextureMapping.CreateOcsMapping(frame)))
             .Bind(mapping => new TexturePlacement(ObjectAttributes.OCSMappingChannelId, mapping).Assign(owner)).Bracket().OnMainThread;
@@ -114,7 +113,6 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
 public sealed record DecalPlacement(Plane Frame, UnitsNet.Length Width, UnitsNet.Length Height) {
     public Option<Cylinder> Around { get; init; }
     public DecalProjection Projection { get; init; } = DecalProjection.Forward;
-
     public double Transparency { get; init; }
 
     public IO<Unit> Assign(RhinoDoc doc, RenderContent picture, Seq<Guid> objects)

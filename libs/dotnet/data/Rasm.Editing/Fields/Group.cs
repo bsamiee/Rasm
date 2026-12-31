@@ -81,6 +81,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
         StateShape shape = StateShape.Of<TState>();
         return shape is StateShape.Record { Members: var members } ? Groups(members) : [new Group<TState>(Whole(shape, []))];
     });
+
     internal static readonly Lazy<Seq<Group<TState>>> s_opened = new(static () => {
         StateShape shape = StateShape.Of<TState>();
         return shape is StateShape.Record ? s_shaped.Value : Seq(new Group<TState>(Expanded(shape, []))).Filter(static group => !group.Rows.IsEmpty);
@@ -175,7 +176,6 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
 
 public static class Group {
     public static Seq<Group<TState>> Derived<TState>() where TState : notnull => Group<TState>.s_shaped.Value;
-
     public static Seq<Group<TState>> Opened<TState>() where TState : notnull => Group<TState>.s_opened.Value;
 
     extension<TSlot>(TSlot row) where TSlot : Row {

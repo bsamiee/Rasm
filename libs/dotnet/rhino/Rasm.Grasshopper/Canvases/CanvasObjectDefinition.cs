@@ -23,14 +23,13 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
     where TMarker : IDefined<ObjectDefinition> where TState : notnull {
     private sealed class Anchor(IDocumentObject owner) : Attributes<IDocumentObject>(owner) {
         public override void InvalidateLayout() { }
-
         public override void Layout(Shape shape) => Bounds = new RectangleF(Pivot, SizeF.Empty);
-
         public override void Draw(Context context, Skin skin) { }
     }
 
     private static readonly CanvasObjectDefinition<TState> s_definition =
         Conversions.Cast<CanvasObjectDefinition<TState>>(ObjectDeclaration<TMarker>.Definition, typeof(TMarker)).ThrowIfFail();
+
     private ObjectConnectivity? _connectivity;
 
     public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
@@ -48,19 +47,15 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
                 commit => this.Revise(s_definition.Key, s_definition.Initial, commit.Change, (commit.Name, Nomen.Name))) with { Atomic = true },
         };
 
-    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Source, typeof(T));
-
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TMarker), () => base.IconInternal);
-
     public override Grasshopper2.Doc.Phase Phase => Grasshopper2.Doc.Phase.Irrelevant;
-
     public override ObjectSolutionState State => ObjectSolutionState.Irrelevant;
 
     public override IObjectConnectivity Connectivity => _connectivity is { Owner: var id } connected && id == InstanceId
         ? connected : _connectivity = new ObjectConnectivity(InstanceId);
 
+    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Source, typeof(T));
     public override void Expire() { }
-
     public override SolutionData Compute(Solution solution, CallStack stack) => SolutionData.Empty(solution.Id);
 
     public override void AppendToInputPanel(InputPanel panel) {

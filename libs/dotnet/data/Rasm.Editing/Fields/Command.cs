@@ -44,15 +44,15 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
                 Emphasis = Emphasis,
             }, scope);
 
-        internal override Choose<T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
-            => this with { Face = (state, item) => Face(state, item).Rewritten(change) };
-
         public Change Choice(T value, Item<T> face, Key owner, uint position)
             => new(state => Offered(state).Exists(candidate => EqualityComparer<T>.Default.Equals(candidate, value))
                 ? Apply(state, value) : Fault.Of(EditingReason.Missing, value)) {
                 Key = Identity.Map(identify => identify(value)).IfNone(() => new Key.Ordinal(position)).Under(owner),
                 Name = face.Name, Resource = (typeof(TState).Assembly, face.Name), Help = face.Note, Terms = face.Terms, Appearance = face.Appearance, Emphasis = Emphasis, Shown = Shown,
             };
+
+        internal override Choose<T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
+            => this with { Face = (state, item) => Face(state, item).Rewritten(change) };
     }
 
     public Emphasis Emphasis { get; init; } = Emphasis.Standard;
@@ -62,17 +62,13 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
     public abstract Func<TState, Fin<Unit>> Ready { get; }
 
     public abstract TResult Read<TResult>(CommandReader<TState, TResult> reader);
-
     public abstract override Command<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
-
     internal override Command<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change) => this;
 }
 
 public abstract record CommandReader<TState, TResult> where TState : notnull {
     public abstract TResult Read(Command<TState>.Change change);
-
     public abstract TResult Read(Command<TState>.Run effect);
-
     public abstract TResult Read<T>(Command<TState>.Choose<T> offer) where T : notnull;
 }
 

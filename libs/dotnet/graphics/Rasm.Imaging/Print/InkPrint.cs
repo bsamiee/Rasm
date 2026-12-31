@@ -22,11 +22,28 @@ public sealed record InkPrint(
         DomainRule.Of(static (InkPrint state) => state.Back, static _ => EffectFiles.Picture),
     ];
 
-    // --- [LOOKS]
-
     public static InkPrint Default { get; } = new(PrintProof.Newsprint);
     public static InkPrint BlackNewsprint { get; } = new(PrintProof.BlackNewsprint);
     public static InkPrint AlongForm { get; } = Default with { Form = Some(new FormGuides()) };
+
+    [Range(0.0001d, 100d)][Usual(0.05d, 1.2d)] public Option<UnitsNet.Length> Width { get; init; }
+
+    public bool Fitted { get; init; } = true;
+    public Option<string> Relief { get; init; }
+    public Option<string> Back { get; init; }
+    public Option<ScannedPicture> Original { get; init; }
+    public Option<ScannedPicture> Toner { get; init; }
+    public Option<SheetCapture> Capture { get; init; }
+
+    [Range(0, int.MaxValue)] public int Impression { get; init; }
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+    public Option<FormGuides> Form { get; init; }
+    public Option<string> ScreenPicture { get; init; }
+    public bool ObjectScreens { get; init; }
+    public Option<string> Dryness { get; init; }
+    public Option<string> Bends { get; init; }
+    public Option<string> Artwork { get; init; }
 
     public static Seq<EffectLook<InkPrint>> Looks => [
         .. Shown("print", PrintProof.Presets, static title => title, static print => new(print)),
@@ -40,48 +57,7 @@ public sealed record InkPrint(
         .. Shown("photograph", PagePhotograph.Presets, static title => $"{title} photograph", static camera => Taken(new SheetCapture.Photographed(camera))),
     ];
 
-    private static Seq<EffectLook<InkPrint>> Shown<T>(string group, Seq<Preset<T>> presets, Func<string, string> title, Func<T, InkPrint> print) where T : notnull
-        => presets.Map(preset => new EffectLook<InkPrint>($"{group}-{preset.Key}", print(preset.Value)) { Caption = title(preset.Title) });
-
-    private static InkPrint Taken(SheetCapture capture) => Default with { Capture = Some(capture) };
-
     private static Seq<Preset<ScannedPicture>> Copiers => ScannedPicture.Presets.Filter(static scan => scan.Value.Copier.IsSome);
-
-    // --- [SETTINGS]
-
-    [Range(0.0001d, 100d)][Usual(0.05d, 1.2d)] public Option<UnitsNet.Length> Width { get; init; }
-
-    public bool Fitted { get; init; } = true;
-
-    public Option<string> Relief { get; init; }
-
-    public Option<string> Back { get; init; }
-
-    public Option<ScannedPicture> Original { get; init; }
-
-    public Option<ScannedPicture> Toner { get; init; }
-
-    public Option<SheetCapture> Capture { get; init; }
-
-    [Range(0, int.MaxValue)] public int Impression { get; init; }
-
-    public EffectClock Clock { get; init; } = EffectClock.Default;
-
-    // --- [SCREENS]
-
-    public Option<FormGuides> Form { get; init; }
-
-    public Option<string> ScreenPicture { get; init; }
-
-    public bool ObjectScreens { get; init; }
-
-    public Option<string> Dryness { get; init; }
-
-    public Option<string> Bends { get; init; }
-
-    public Option<string> Artwork { get; init; }
-
-    // --- [PRINTING]
 
     public EffectNeeds Needs
         => Clock.Reseeding + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None)
@@ -136,4 +112,9 @@ public sealed record InkPrint(
 
         static Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, static (held, stated) => held.Converted(stated, ColorEncoding.LinearSrgb));
     }
+
+    private static Seq<EffectLook<InkPrint>> Shown<T>(string group, Seq<Preset<T>> presets, Func<string, string> title, Func<T, InkPrint> print) where T : notnull
+        => presets.Map(preset => new EffectLook<InkPrint>($"{group}-{preset.Key}", print(preset.Value)) { Caption = title(preset.Title) });
+
+    private static InkPrint Taken(SheetCapture capture) => Default with { Capture = Some(capture) };
 }

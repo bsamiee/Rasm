@@ -8,11 +8,8 @@ namespace Rasm.RhinoCommon.Panels;
 
 public sealed class RasterSurface : IDisposable {
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
-    private Option<(Bitmap Image, bool Flipped)> _held;
 
-    internal static SKImageInfo Format(BitmapData data, Size size = default)
-        => new(size.Width, size.Height, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
-            data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul, s_srgb);
+    private Option<(Bitmap Image, bool Flipped)> _held;
 
     public Fin<Unit> Drawn(Graphics graphics, SKImage image, RectangleF destination)
         => Updated(new Size(image.Width, image.Height), (bitmap, _) => {
@@ -49,19 +46,9 @@ public sealed class RasterSurface : IDisposable {
             }
         });
 
-    private Fin<Unit> Updated(Size size, Func<Bitmap, bool, Fin<bool>> paint)
-        => Try.lift(Fin<Unit> () => {
-            Option<Bitmap> cached = _held.Filter(frame => frame.Image.Size == size).Map(static frame => frame.Image);
-            Bitmap target = cached.IfNone(() => {
-                Dispose();
-                return new Bitmap(size, PixelFormat.Format32bppRgba);
-            });
-            _held = Some((target, false));
-            return paint(target, cached.IsNone).Map(flipped => {
-                _held = Some((target, flipped));
-                return unit;
-            });
-        }).Run().MapFail(error => fun(Dispose)().Return(error));
+    internal static SKImageInfo Format(BitmapData data, Size size = default)
+        => new(size.Width, size.Height, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
+            data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul, s_srgb);
 
     internal static Fin<Unit> Paint(Bitmap target, SKRectI stale, float scale, Action<SKCanvas> paint) {
         using BitmapData data = target.Lock();
@@ -77,6 +64,20 @@ public sealed class RasterSurface : IDisposable {
             }).Run();
         });
     }
+
+    private Fin<Unit> Updated(Size size, Func<Bitmap, bool, Fin<bool>> paint)
+        => Try.lift(Fin<Unit> () => {
+            Option<Bitmap> cached = _held.Filter(frame => frame.Image.Size == size).Map(static frame => frame.Image);
+            Bitmap target = cached.IfNone(() => {
+                Dispose();
+                return new Bitmap(size, PixelFormat.Format32bppRgba);
+            });
+            _held = Some((target, false));
+            return paint(target, cached.IsNone).Map(flipped => {
+                _held = Some((target, flipped));
+                return unit;
+            });
+        }).Run().MapFail(error => fun(Dispose)().Return(error));
 
     public void Dispose() {
         Option<(Bitmap Image, bool Flipped)> held = _held;

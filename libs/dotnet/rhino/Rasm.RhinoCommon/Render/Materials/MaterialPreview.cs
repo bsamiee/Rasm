@@ -16,9 +16,9 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public interface ISurfacePainter {
-    public IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, Seq<ReachedSurface> surfaces, HashMap<Guid, TexturePlacement> mappings);
-
     public IO<Unit> Clear { get; }
+
+    public IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, Seq<ReachedSurface> surfaces, HashMap<Guid, TexturePlacement> mappings);
 }
 
 public sealed class MaterialPreview {
@@ -59,6 +59,10 @@ public sealed class MaterialPreview {
 
     private MaterialPreview(RhinoDoc document, EnvIO scope, Option<ISurfacePainter> painter) => (_document, _scope, _painter) = (document, scope, painter);
 
+    // --- [REQUESTS]
+
+    public IO<Unit> Clear => Requested(None);
+
     public static IO<MaterialPreview> Open(RhinoDoc document, Option<IO<ISurfacePainter>> painter = default)
         => from scope in IO.env
            from painting in painter.Traverse(identity).As()
@@ -81,8 +85,6 @@ public sealed class MaterialPreview {
     public IO<Unit> Show(MaterialAppearance appearance, MaterialTarget target, Option<MaterialPlacement> placement = default, Option<(Atom<ViewLine> Line, bool Opposite)> side = default)
         => _side.SwapMaybeIO(prior => Conversions.Present(prior != side, side)).Map(unit).OnMainThread >> Requested(Some(new Request(appearance, target, placement)));
 
-    public IO<Unit> Clear => Requested(None);
-
     private IO<Unit> Requested(Option<Request> next)
         => _requested.SwapMaybeIO(prior => Conversions.Present(prior != next, next)).Map(unit).OnMainThread;
 
@@ -97,6 +99,10 @@ public sealed class MaterialPreview {
 
     // --- [DRAWING]
 
+    private IO<Unit> Blank
+        => Seq(_painter.Traverse(static painter => painter.Clear).As().Map(unit), Scopes.Clear(_shown), Scopes.Clear(_dressed), Scopes.Clear(_laid))
+            .RunEvery().Uninterrupted.Scoped(Some(_scope));
+
     private IO<Unit> Follow(Option<Request> request)
         => request.Match(
             Some: next => Scopes.Replace(_work,
@@ -105,10 +111,6 @@ public sealed class MaterialPreview {
                     error => IO.fail<Unit>(error).Ensuring(when(IO.lift(() => _requested.Value == Some(next)), Blank).As().OnMainThread)))
                 select fun((Guid owner) => pending.Value.Contains(owner))).Map(unit),
             None: () => Scopes.Clear(_work).Ensuring(Blank)).Scoped(Some(_scope));
-
-    private IO<Unit> Blank
-        => Seq(_painter.Traverse(static painter => painter.Clear).As().Map(unit), Scopes.Clear(_shown), Scopes.Clear(_dressed), Scopes.Clear(_laid))
-            .RunEvery().Uninterrupted.Scoped(Some(_scope));
 
     private IO<Unit> Drawn(Dressing dressing)
         => Scopes.Replace(_shown, dressing.Conduit.Traverse(conduit => (conduit with { Side = _side.Value }).Enable()).As().Map(unit))

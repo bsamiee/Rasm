@@ -7,7 +7,6 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 
 public closed record HoldMode {
     public sealed record Transient(bool PreserveModified = true) : HoldMode;
-
     public sealed record Committed(string Label) : HoldMode;
 }
 

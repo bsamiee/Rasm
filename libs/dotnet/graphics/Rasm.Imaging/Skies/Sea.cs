@@ -25,11 +25,8 @@ public sealed record Sea : IEffect<Sea> {
     public static Sea Peat { get; } = Harbor with { Look = WaterLook.Peat };
 
     public WaterLook Look { get; init; } = WaterLook.Sea;
-
     public WaterGathering Gathering { get; init; } = WaterGathering.Net;
-
     public Option<int> Waves { get; init; }
-
     public WeatherWind Wind { get; init; } = Blown(7d, 2.5d);
 
     [Range(1d, double.PositiveInfinity)]
@@ -37,7 +34,6 @@ public sealed record Sea : IEffect<Sea> {
     public UnitsNet.Length Fetch { get; init; } = UnitsNet.Length.FromKilometers(200);
 
     public UnitsNet.Length Level { get; init; }
-
     public Seq<EffectLamp> Lamps { get; init; }
 
     [Range(1, 128)]

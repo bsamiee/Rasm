@@ -1,8 +1,8 @@
-using Rasm.Drafting.Naming;
 using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.Drafting.Naming;
 
 namespace Rasm.Drafting.Benchmarks;
 
@@ -18,13 +18,6 @@ public sealed record NamingSchema(NamingStandard Standard, string Broken, Func<s
 public class NamingStandardBenchmarks {
     private const int BatchSize = 256;
 
-    private NamingStandard _standard = NamingStandard.Uds;
-    private ImmutableArray<string> _names = [];
-    private int _expectedCharacters;
-
-    [ParamsSource(nameof(Schemas))]
-    public NamingSchema Schema { get; init; } = Schemas.First();
-
     public static IEnumerable<NamingSchema> Schemas
         => [
             new(NamingStandard.Uds, "A-1O1", static (discipline, sheetType, ordinal) => int.IsEvenInteger(ordinal)
@@ -33,6 +26,13 @@ public class NamingStandardBenchmarks {
             new(NamingStandard.Iso19650, "CAMPUS-DES-ZZ-01-DR-A-10A",
                 static (discipline, sheetType, ordinal) => string.Create(CultureInfo.InvariantCulture, $"CAMPUS-DES-ZZ-{sheetType:D2}-DR-{discipline}-{ordinal:D4}")),
         ];
+
+    private NamingStandard _standard = NamingStandard.Uds;
+    private ImmutableArray<string> _names = [];
+    private int _expectedCharacters;
+
+    [ParamsSource(nameof(Schemas))]
+    public NamingSchema Schema { get; init; } = Schemas.First();
 
     [GlobalSetup]
     public void Prepare() {

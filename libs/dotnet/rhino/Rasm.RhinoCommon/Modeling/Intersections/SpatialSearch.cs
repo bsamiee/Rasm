@@ -24,9 +24,7 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
     private sealed record Change(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement);
 
     public DuplicateExtent Extent { get; init; }
-
     public Seq<GeometryBase> Locked { get; init; }
-
     public bool LockedExclusive { get; init; }
 
     public IO<DuplicateShapes> Run(Conditions conditions, Seq<GeometryBase> objects)

@@ -23,9 +23,7 @@ internal closed record CommandScope(IRespKeyspaceTarget Target) {
 
     internal sealed record Transaction(RespTransaction Pending) : CommandScope(Pending) {
         internal Atom<HashMap<(Keyspace Space, string Key), RedisValue[]>> Cells { get; } = Atom(HashMap<(Keyspace Space, string Key), RedisValue[]>());
-
         internal Atom<Seq<(ConditionResult Held, Error Moved)>> Guards { get; } = Atom(Seq<(ConditionResult Held, Error Moved)>());
-
         internal Atom<Seq<Task>> Queued { get; } = Atom(Seq<Task>());
 
         internal Error Refusal
@@ -36,18 +34,13 @@ internal closed record CommandScope(IRespKeyspaceTarget Target) {
 }
 
 internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connection, ValkeyMode.DurableKeyValue mode, CommandScope commands) : StoreInterpreter(now) {
-    private static readonly Comparer<byte[]> s_keyOrder = Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right));
-
     internal const StoreCapabilities Supported = StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction
         | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument
         | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.DocumentBatchMatching | StoreCapabilities.Publish;
 
-    protected override StoreCapabilities Capabilities => Supported;
+    private static readonly Comparer<byte[]> s_keyOrder = Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right));
 
-    public override async ValueTask DisposeAsync() {
-        await (commands is CommandScope.Direct ? connection.DisposeAsync().ConfigureAwait(false) : ValueTask.CompletedTask.ConfigureAwait(false));
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
+    protected override StoreCapabilities Capabilities => Supported;
 
     // --- [SCOPES]
 
@@ -268,10 +261,6 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
         => ValuePrecondition(keyspace, when).Map(_ => Written(new Keyspace.Values(keyspace), key, None, when));
 
-    private Fin<Unit> ValuePrecondition(string keyspace, Option<Precondition> when)
-        => Fault.Unless(commands is not CommandScope.Batch || !when.Exists(static guard => guard is Precondition.Matching),
-            StorageReason.Unsupported, (Space: keyspace, When: when));
-
     protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page) {
         Keyspace space = new Keyspace.Values(keyspace);
         return Paged(
@@ -295,6 +284,10 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                 static (key, _) => Some(key),
                 identity);
     }
+
+    private Fin<Unit> ValuePrecondition(string keyspace, Option<Precondition> when)
+        => Fault.Unless(commands is not CommandScope.Batch || !when.Exists(static guard => guard is Precondition.Matching),
+            StorageReason.Unsupported, (Space: keyspace, When: when));
 
     // --- [DOCUMENTS]
 
@@ -397,4 +390,11 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     internal Fin<Execution<T>> Stream<T>(string channel, Func<ValkeyConnection, IO<Instant>, IO<T>> run)
         => Fault.Unless(commands is CommandScope.Direct, StorageReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Channel: channel))
             .Map(_ => Execution.Direct(connection.RequireStreams() >> run(connection, Now)));
+
+    // --- [CLEANUP]
+
+    public override async ValueTask DisposeAsync() {
+        await (commands is CommandScope.Direct ? connection.DisposeAsync().ConfigureAwait(false) : ValueTask.CompletedTask.ConfigureAwait(false));
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 }

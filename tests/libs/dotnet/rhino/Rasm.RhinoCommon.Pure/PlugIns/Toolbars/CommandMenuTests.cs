@@ -9,8 +9,6 @@ namespace Rasm.RhinoCommon.Pure.Tests.PlugIns.Toolbars;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CommandMenuTests {
-    private static Seq<CommandItem<int>> Lines(MenuEntry<int> entry) => entry.Children.IsEmpty ? entry.Item.ToSeq() : entry.Children.Bind(Lines);
-
     [Fact]
     public Task ADisabledMenuBlocksItsPrimaryAndNestedChoicesBeforeTheyCanReadADocument() {
         Condition<Option<RhinoDoc>> closed = new(static _ => IO.pure(value: false));
@@ -25,6 +23,8 @@ public sealed class CommandMenuTests {
         return Assert.AllAsync(commands, static async item =>
             Assert.False((await item.Read(None).RunAsync(TestContext.Current.CancellationToken)).Enabled));
     }
+
+    private static Seq<CommandItem<int>> Lines(MenuEntry<int> entry) => entry.Children.IsEmpty ? entry.Item.ToSeq() : entry.Children.Bind(Lines);
 
     [Fact]
     public void AChoiceNarrowsItsMembersToTheSupportedPlatformsAndKeepsRadioMarksInsideItsSubmenu() {

@@ -12,8 +12,6 @@ namespace Rasm.RhinoCommon.Tests.Documents.Events;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class ReadModelTests {
-    private static int Standing(RhinoDoc doc) => doc.Objects.ObjectCount(new ObjectEnumeratorSettings());
-
     [Fact]
     public async Task AChangeDuringTheInitialReadCannotFallBetweenReadingAndSubscribing() {
         Atom<uint> marks = Atom(0u);
@@ -112,4 +110,6 @@ public sealed class ReadModelTests {
 
         Assert.Equal((3, 17), Assert.Single(changes.Value));
     }
+
+    private static int Standing(RhinoDoc doc) => doc.Objects.ObjectCount(new ObjectEnumeratorSettings());
 }

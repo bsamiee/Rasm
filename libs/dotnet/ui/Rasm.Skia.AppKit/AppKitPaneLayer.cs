@@ -38,12 +38,12 @@ internal sealed class AppKitPaneLayer : IDisposable {
     private bool _presenting;
     private bool _released;
 
-    internal AppKitPaneLayer(Func<bool> visible, Action<CAMetalDisplayLinkUpdate> tick) => (_visible, _tick) = (visible, tick);
-
     internal CAMetalLayer Layer { get; } =
         new() { FramebufferOnly = false, Opaque = false, PresentsWithTransaction = false, ContentsGravity = CALayer.GravityTopLeft.ToString() };
 
     internal bool RasterFallback { get; private set; }
+
+    internal AppKitPaneLayer(Func<bool> visible, Action<CAMetalDisplayLinkUpdate> tick) => (_visible, _tick) = (visible, tick);
 
     internal bool HasLink => _link.IsSome && !RasterFallback && _visible();
 
@@ -51,6 +51,22 @@ internal sealed class AppKitPaneLayer : IDisposable {
         => _damage.IsSome && !_presenting && _shown.IsSome && _visible() && Layer.DrawableSize is { Width: var width, Height: var height } && width >= 1 && height >= 1;
 
     internal SKRect Reach(SKSize size) => _shown.Map(static held => held.Painting.Bounds).IfNone(SKRect.Create(size));
+
+    private void Abandon() {
+        _surface.Iter(static held => GraphiteDevice.ReleaseSurface(held.Surface));
+        _surface = None;
+    }
+
+    private void Unlink() {
+        _link.Iter(static held => {
+            held.Link.Paused = true;
+            held.Link.Delegate = null;
+            held.Link.Invalidate();
+            held.Link.Dispose();
+            held.Proxy.Dispose();
+        });
+        _link = None;
+    }
 
     // --- [CHANGES]
 
@@ -88,11 +104,6 @@ internal sealed class AppKitPaneLayer : IDisposable {
         if (releaseSurface) Abandon();
     }
 
-    private void Abandon() {
-        _surface.Iter(static held => GraphiteDevice.ReleaseSurface(held.Surface));
-        _surface = None;
-    }
-
     internal bool EnterRasterFallback() {
         if (RasterFallback) return false;
         RasterFallback = true;
@@ -101,12 +112,20 @@ internal sealed class AppKitPaneLayer : IDisposable {
         return true;
     }
 
-    // --- [CLOCK]
+    // --- [PACING]
 
     internal void Attached(bool windowed) {
         Unlink();
         _wasHidden |= !windowed;
         if (windowed && !_released && !RasterFallback) _link = GraphiteDevice.Shared.ToOption().Bind(Linked);
+    }
+
+    internal void Synchronize(bool animates) {
+        bool visible = _visible();
+        if (visible && _wasHidden) Invalidate();
+        _wasHidden = !visible;
+        bool runs = visible && !_presenting && !RasterFallback && (animates || (_damage.IsSome && _shown.IsSome));
+        _link.Iter(held => held.Link.Paused = !runs);
     }
 
     private unsafe Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> Linked(GraphiteDevice device)
@@ -124,26 +143,9 @@ internal sealed class AppKitPaneLayer : IDisposable {
             return (link, proxy);
         }).Run().ToOption());
 
-    private void Unlink() {
-        _link.Iter(static held => {
-            held.Link.Paused = true;
-            held.Link.Delegate = null;
-            held.Link.Invalidate();
-            held.Link.Dispose();
-            held.Proxy.Dispose();
-        });
-        _link = None;
-    }
+    // --- [PRESENTING]
 
-    internal void Synchronize(bool animates) {
-        bool visible = _visible();
-        if (visible && _wasHidden) Invalidate();
-        _wasHidden = !visible;
-        bool runs = visible && !_presenting && !RasterFallback && (animates || (_damage.IsSome && _shown.IsSome));
-        _link.Iter(held => held.Link.Paused = !runs);
-    }
-
-    // --- [PRESENTATION]
+    private SKSizeI Pixels => new((int)Layer.DrawableSize.Width, (int)Layer.DrawableSize.Height);
 
     internal Fin<Option<GraphiteDevice.FrameWork>> Prepared(
         GraphiteDevice device, Option<ICAMetalDrawable> supplied, Func<bool, PaneRenderer> renderer, Func<PaneBackdrop> backdrop, Action settled) {
@@ -200,8 +202,6 @@ internal sealed class AppKitPaneLayer : IDisposable {
             return unit;
         }
     }
-
-    private SKSizeI Pixels => new((int)Layer.DrawableSize.Width, (int)Layer.DrawableSize.Height);
 
     private Fin<ResourceLease> Painted(Painting painting, SKImageInfo format, Func<bool, PaneRenderer> renderer, PaneBackdrop backdrop,
         long generation, Func<SKImageInfo, SKSurface?> create, Func<SKSurface, Fin<Unit>> present)

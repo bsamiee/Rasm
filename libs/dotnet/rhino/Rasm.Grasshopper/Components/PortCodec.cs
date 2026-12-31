@@ -19,17 +19,18 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record PortCodec {
-    private protected static readonly Guid s_genericIoId = ObjectProxies.StandardParameterIoId(typeof(object));
-
     internal const string KeyName = "Port.Key";
+
+    private protected static readonly Guid s_genericIoId = ObjectProxies.StandardParameterIoId(typeof(object));
 
     internal Seq<Guid> Pins { get; init; }
     internal Option<PortCodec> Carrier { get; init; }
+    public bool CanInitialize { get; internal init; } = true;
+    public bool CanWrite { get; internal init; } = true;
+
     public abstract Type Item { get; }
     internal PortCodec Storage => Carrier.Map(static codec => codec.Storage).IfNone(this);
     public Type Host => Storage.Item;
-    public bool CanInitialize { get; internal init; } = true;
-    public bool CanWrite { get; internal init; } = true;
 
     internal abstract string Explained(string? info);
 
@@ -102,6 +103,7 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
             var type when type == typeof(SubD) => SurfaceBroker.ToSubD(held, out string failure) is T subD ? subD : Refused(held, failure),
             _ => Garden.IPear(held).Converted<T>(held, Merit.Fair).Map(static pear => pear.Item),
         };
+
     private Func<Option<Solving>, T, Fin<object>> Encode { get; init; } = static (_, value) => value;
 
     public override Type Item => typeof(T);

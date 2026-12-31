@@ -28,7 +28,6 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
     public MeshOpenness Sky { get; init; } = MeshOpenness.Default;
     public MeshThickness Depth { get; init; } = MeshThickness.Default;
     public MeshRain Rain { get; init; } = MeshRain.Default;
-
     public UnitsNet.Length Detail { get; init; }
 
     public UInt128 Digest => ContentKeys.Of(nameof(SurfaceMeasures), hash => {
@@ -68,8 +67,6 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
            from planes in toSeq(SurfaceMeasure.Items).Filter(measure => measure.Properties.Exists(Asks)).MapM(measure => measure.Planes(place))
            select new MeasuredSurface(place.Frame(ground.Positions, static at => new Vector4(at.W)), atlas.Pitch,
                planes.Flatten().Filter(plane => Asks(plane.Property)).Strict());
-
-    // --- [FORMING]
 
     public IO<MaterialDomain.Object> Domain(MaterialProgram program, Seq<MeshBody> bodies, int body, PixelExtent extent, Option<PixelExtent> measured = default) {
         PixelExtent size = measured.IfNone(extent);
@@ -121,25 +118,34 @@ internal sealed record MeasuredPlace(
 internal sealed partial class SurfaceMeasure {
     public static readonly SurfaceMeasure Curvature = new(among: false, [MaterialProperty.Convexity], static at => at.Texels.Curvature(at.Radii)
         .Map(planes => at.Radii.Zip(planes, (radius, rows) => at.Plane(MaterialProperty.Convexity, rows.Bends, static bend => new Vector4(bend, 0f, 0f)) with { Radius = (float)radius.Meters }).Strict()));
+
     public static readonly SurfaceMeasure Arris = new(among: false, [MaterialProperty.EdgeDistance], static at =>
         at.Lines(MeshEdgeKind.Convex, MaterialProperty.EdgeDistance, static read => read.Distances, sign: -1f));
+
     public static readonly SurfaceMeasure Corner = new(among: false, [MaterialProperty.CornerDistance], static at =>
         at.Lines(MeshEdgeKind.Concave, MaterialProperty.CornerDistance, static read => read.Distances));
+
     public static readonly SurfaceMeasure Boundary = new(among: false, [MaterialProperty.BoundaryDistance], static at =>
         at.Lines(MeshEdgeKind.Boundary, MaterialProperty.BoundaryDistance, static read => read.Distances));
+
     public static readonly SurfaceMeasure Thickness = new(among: false, [MaterialProperty.Thickness], static at => at.Texels.Thickness(at.Asked.Depth)
         .Map(rows => Seq(at.Plane(MaterialProperty.Thickness, rows.Depths, static depth => new Vector4(depth)))));
+
     public static readonly SurfaceMeasure Facing = new(among: false, [MaterialProperty.Facing], static at =>
         IO.pure(Seq(at.Plane(MaterialProperty.Facing, at.Ground.Facings, static facing => facing with { W = 0f }))));
+
     public static readonly SurfaceMeasure Contact = new(among: true, [MaterialProperty.Contact], static at =>
         at.Scene.Nearest(MemoryMarshal.ToEnumerable(at.Ground.Positions).Select(static place => new Vector3(place.X, place.Y, place.Z)).ToArray(), at.Asked.Reach, except: at.Body)
             .Map(nearest => Seq(at.Plane(MaterialProperty.Contact, nearest.Distances, static distance => new Vector4(distance)))));
+
     public static readonly SurfaceMeasure Foot = new(among: true, [MaterialProperty.ContactHeight], static at =>
         at.Lines(MeshEdgeKind.Contact, MaterialProperty.ContactHeight, static read => read.Heights));
+
     public static readonly SurfaceMeasure Sky = new(among: true, [MaterialProperty.Sky, MaterialProperty.Visibility], static at =>
         at.Texels.Openness(at.Asked.Sky with { Toward = at.Asked.Up, Reach = at.Asked.Reach, Space = MeshSpace.Raster }).Map(found => Seq(
             at.Plane(MaterialProperty.Sky, found.Open, static open => open with { W = 0f }),
             at.Plane(MaterialProperty.Visibility, found.Open, static open => new Vector4(open.W)))));
+
     public static readonly SurfaceMeasure Water = new(among: true, [MaterialProperty.Rain, MaterialProperty.Splash, MaterialProperty.Flow], static at =>
         at.Water().Map(water => Seq(
             at.Plane(MaterialProperty.Rain, water.Share, static share => new Vector4(share)),
@@ -147,7 +153,6 @@ internal sealed partial class SurfaceMeasure {
             at.Plane(MaterialProperty.Flow, water.Runoff, static flow => new Vector4(flow, 0f, 0f)))));
 
     public bool Among { get; }
-
     public Seq<MaterialProperty> Properties { get; }
 
     [UseDelegateFromConstructor]

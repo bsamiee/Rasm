@@ -22,6 +22,7 @@ public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, Wi
 
     public bool Waits { get; init; }
     public Func<Widget, Tolerances, Widget> Project { get; init; } = static (widget, _) => widget;
+
     public double EffectiveScale => double.IsFinite(Scale) ? double.Max(Scale, 0.25d) : Shown.Scale;
 }
 

@@ -14,7 +14,6 @@ namespace Rasm.Sqlite;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record IndexRow(long RowId);
-
 internal sealed record VectorRow(long RowId, byte[] Embedding, double Distance, long K);
 
 internal sealed record SqliteLexical(string Name, Seq<(ColumnDescriptor Column, double Weight)> Columns) {

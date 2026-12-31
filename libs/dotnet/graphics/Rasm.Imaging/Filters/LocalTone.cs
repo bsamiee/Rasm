@@ -29,15 +29,21 @@ public sealed record LocalTone : IEffect<LocalTone> {
     ];
 
     [Range(-6d, 6d)][Usual(-3d, 3d)] public float Shadows { get; init; }
+
     [Range(-6d, 6d)][Usual(-3d, 3d)] public float Highlights { get; init; }
 
     [Range(-1d, 8d)][Usual(-1d, 2d)] public float Sharpness { get; init; }
+
     [Range(-1d, 8d)][Usual(-1d, 2d)] public float Texture { get; init; }
+
     [Range(-1d, 8d)][Usual(-1d, 2d)] public float Clarity { get; init; }
+
     [Range(-1d, 8d)][Usual(-1d, 2d)] public float Structure { get; init; }
 
     [Range(0.25f, 4f)] public float Edge { get; init; } = 1f;
+
     [Range(0f, 1f)] public float Noise { get; init; } = 0.02f;
+
     [Range(0.25f, 8f)] public float Reach { get; init; } = 2f;
 
     Option<EffectReach> IEffect<LocalTone>.Reach(EffectContext context) => context.Reach(Toning(context));

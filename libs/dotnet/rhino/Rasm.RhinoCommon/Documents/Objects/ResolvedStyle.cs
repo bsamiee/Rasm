@@ -13,17 +13,13 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight PlotWeight, Linetype Linetype, Material Material, SectionStyle Section) {
     public double LinetypeScale { get; init; }
-
     public Option<SectionStyle> Hatch { get; init; }
-
     public bool Visible { get; init; }
 
     public static IO<ResolvedStyle> Of(RhinoDoc doc, PlacedObject piece, Option<Guid> viewport = default, Option<ClippingPlaneObject> clipper = default)
         => Scopes.Captured(
             Inherited(doc, piece.Object, piece.Within, viewport).Bind(held => IO.lift(() => Resolved(doc, piece, viewport, clipper, held.Own, held.Around))).Bracket(),
             static style => [style.Linetype, style.Section, .. style.Hatch.ToSeq()]).OnMainThread;
-
-    // --- [INHERITANCE]
 
     internal static IO<(ObjectAttributes Own, Option<ObjectAttributes> Around)> Inherited(RhinoDoc doc, RhinoObject item, Seq<InstanceObject> within, Option<Guid> viewport)
         => from own in Scopes.Acquired(Calls.Of(item.Attributes.Duplicate))
@@ -64,8 +60,6 @@ public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight 
             (true, true) => ofLayer,
             (true, false) => parent,
         };
-
-    // --- [RESOLUTION]
 
     private static Fin<ResolvedStyle> Resolved(
         RhinoDoc doc, PlacedObject piece, Option<Guid> viewport, Option<ClippingPlaneObject> clipper, ObjectAttributes own, Option<ObjectAttributes> around) {

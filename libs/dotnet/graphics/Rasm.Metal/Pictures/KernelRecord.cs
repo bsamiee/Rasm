@@ -18,8 +18,6 @@ namespace Rasm.Metal.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [ARGUMENTS]
-
 internal readonly record struct BufferRange(IMTLBuffer Buffer, nuint Offset = 0);
 
 internal readonly union KernelBuffer(BoundRecord, BufferRange) {
@@ -27,8 +25,6 @@ internal readonly union KernelBuffer(BoundRecord, BufferRange) {
 }
 
 internal readonly union KernelArgument(Option<IMTLTexture>, KernelBuffer);
-
-// --- [KERNELS]
 
 internal sealed record KernelRecord(Assembly Library, string Function, BoundRecord Record) {
     private const int InlineBytes = 4096;
@@ -38,6 +34,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal Seq<(int Index, uint Value)> Constants { get; init; } = [];
     internal Option<KernelGrid> Grid { get; init; }
     internal int GroupBytes { get; init; }
+
     internal Option<BoundRecord> Parameters => Record.Bytes.IsEmpty ? None : Some(Record);
 
     // --- [RECORDS]

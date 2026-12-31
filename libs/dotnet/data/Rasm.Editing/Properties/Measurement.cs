@@ -15,8 +15,6 @@ public sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, 
                     .Bind(current => scalar.Read(current).Equals(number) ? owner : scalar.Written(Some(current), number).Bind(made => set(owner, made))))));
     }
 
-    public bool Ordered { get; init; }
-
     internal static Option<Numbers<T>> Derived { get; } = typeof(T) == typeof((double, double))
         ? Some(new Numbers<T>(static value => value is ValueTuple<double, double>(var low, var high) ? [low, high] : [],
             static (_, numbers) => numbers is [var low, var high] && (low, high) is T pair ? pair : Fault.Of(EditingReason.Unfit, numbers)) { Ordered = true })
@@ -25,7 +23,7 @@ public sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, 
             (value, numbers) => numbers.Head.ToFin(Fault.Of(EditingReason.Missing, typeof(T)))
                 .Bind(number => scalar.Read(value).Equals(number) ? value : scalar.Written(Some(value), number)))) || Listed() || Composed();
 
-    // --- [EDITS]
+    public bool Ordered { get; init; }
 
     public Fin<T> Linked(T before, T after) {
         Seq<double> was = Read(before);
@@ -34,8 +32,6 @@ public sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, 
             .Bind(static pair => pair.First is not 0d && double.IsFinite(pair.Second / pair.First) ? Some(pair.Second / pair.First) : None)
             .Match(Some: ratio => Written(after, was.Map(held => held * ratio)), None: () => after);
     }
-
-    // --- [SHAPES]
 
     private static Option<Numbers<T>> Listed()
         => typeof(T) == typeof(Seq<double>)
@@ -77,6 +73,8 @@ public sealed record Measurement<T> where T : notnull {
         Scale = value.Domain.EffectiveScale.Over((Values || Range.Map(static ends => Seq(ends.Low, ends.High))).IfNone([]));
     }
 
+    private bool Discrete => Scale.Step is > 0d and < double.PositiveInfinity;
+
     // --- [READINGS]
 
     public Option<string> Text
@@ -96,10 +94,7 @@ public sealed record Measurement<T> where T : notnull {
 
     // --- [STEPS]
 
-    private bool Discrete => Scale.Step is > 0d and < double.PositiveInfinity;
-
     private Option<double> Refinement(StepSize size) => Fine.Filter(_ => size == StepSize.Fine).Map(factor => (float)factor / size.Factor);
-
     private Scale Tuned(StepSize size) => Refinement(size).Filter(_ => Discrete).Map(finer => Scale with { Step = Scale.Step * finer }).IfNone(Scale);
 
     public double At(double share, StepSize size)

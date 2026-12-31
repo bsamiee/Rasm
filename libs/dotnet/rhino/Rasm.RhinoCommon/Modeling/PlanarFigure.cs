@@ -14,7 +14,6 @@ namespace Rasm.RhinoCommon.Modeling;
 
 public sealed record PlanarRegion {
     public Curve Boundary { get; }
-
     public Seq<Curve> Holes { get; }
 
     private PlanarRegion(Curve boundary, Seq<Curve> holes) => (Boundary, Holes) = (boundary, holes);
@@ -30,9 +29,7 @@ public readonly union PlanarEnclosure(Rectangle3d, Line, Point3d, Triangle3d);
 
 public sealed record PlanarFigure(Plane Plane) {
     public Seq<Point3d> Points { get; init; }
-
     public Seq<Curve> Curves { get; init; }
-
     public Seq<PlanarRegion> Regions { get; init; }
 
     // --- [ENCLOSURES]
@@ -140,9 +137,7 @@ public sealed record PlanarFigure(Plane Plane) {
             : double.Abs(local.Z) <= tolerances.Absolute ? new Coordinate(local.X, local.Y) : Fault.Of(RhinoReason.OutOfRange, local.Z, index);
 
     internal Point3d World(Coordinate at) => Plane.PointAt(at.X, at.Y);
-
     internal Line Segment(LineString line) => new(World(line.GetCoordinateN(0)), World(line.GetCoordinateN(1)));
-
     internal Polyline Ring(LineString ring) => [.. ring.Coordinates.Select(World)];
 }
 

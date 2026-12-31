@@ -19,11 +19,8 @@ public enum ReadMode { Import, Insert, Reference, Open, New }
 
 public sealed record FileImport(FilePath Path, ReadFormat Format = default) {
     public ReadMode Mode { get; init; }
-
     public HostSetting ScaleGeometry { get; init; } = HostSetting.Enabled;
-
     public bool Dialogs { get; init; }
-
     public bool AllowDamage { get; init; }
 
     public static implicit operator FileImport(FilePath path) => new(path);
@@ -31,7 +28,6 @@ public sealed record FileImport(FilePath Path, ReadFormat Format = default) {
 
 public sealed record DocumentFile(Option<FilePath> Path = default, WriteFormat Format = default, Option<ObjectTarget> Objects = default) {
     public bool UpdateDocumentPath { get; init; }
-
     public bool Dialogs { get; init; }
 
     internal bool Saves => UpdateDocumentPath || Path.IsNone;
@@ -60,7 +56,6 @@ public sealed record FileTypeRow(Option<Guid> PlugIn, string Description, Seq<Fi
 
 public sealed record FileConversion(DocumentSource Source, params Seq<DocumentFile> Files) {
     public FileWriteMode Mode { get; init; } = FileWriteMode.Overwrite;
-
     public Func<RhinoDoc, IO<Unit>> Prepare { get; init; } = static _ => IO.pure(unit);
 }
 
@@ -81,6 +76,16 @@ public static class DocumentFiles {
                 from whole in when(model && !allowDamage, Archives.Use(path, static _ => unitIO, Some((File3dm.TableTypeFilter.Properties, File3dm.ObjectTypeFilter.None)))).As()
                 select path).OffMainThread;
     }
+
+    public static IO<Seq<FileTypeRow>> FileTypes(PlugInType direction)
+        => IO.lift(() => toSeq(PlugIn.GetInstalledPlugIns().Keys)
+            .Choose(static id => Optional(PlugIn.GetPlugInInfo(id)))
+            .Filter(info => info.PlugInType.HasFlag(direction)
+                && (info.IsLoaded || (info.PlugInLoadTime is not PlugInLoadTime.Disabled && (!info.IsLoadProtected(out bool silent) || silent))))
+            .Bind(FileTypeRow.Of)
+            .Strict()).OnMainThread;
+
+    // --- [DOCUMENTS]
 
     extension(RhinoDoc doc) {
         public Option<FilePath> SavedFile => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption());
@@ -137,16 +142,6 @@ public static class DocumentFiles {
                from held in saves.ValueIO
                select rows.Choose(row => held.Find(row.Path)).Strict();
     }
-
-    // --- [FORMATS]
-
-    public static IO<Seq<FileTypeRow>> FileTypes(PlugInType direction)
-        => IO.lift(() => toSeq(PlugIn.GetInstalledPlugIns().Keys)
-            .Choose(static id => Optional(PlugIn.GetPlugInInfo(id)))
-            .Filter(info => info.PlugInType.HasFlag(direction)
-                && (info.IsLoaded || (info.PlugInLoadTime is not PlugInLoadTime.Disabled && (!info.IsLoadProtected(out bool silent) || silent))))
-            .Bind(FileTypeRow.Of)
-            .Strict()).OnMainThread;
 
     // --- [WRITES]
 

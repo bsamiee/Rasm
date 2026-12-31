@@ -63,14 +63,11 @@ public static class SettingsValues {
 
     extension(SettingsFile file) {
 
-        // --- [VALUES]
+        // --- [STORED_VALUES]
 
         public IO<Envelope<T, StoredValue>> Read<T>(StoredValueKey<T> key) where T : notnull => Serialized(file, () => Stored(file, key).Bind(held => key.Open(held.Head)));
-
         public IO<Unit> Write<T>(StoredValueKey<T> key, T value) where T : notnull => Changed(file, key, held => key.Replaceable(held).Map(_ => Some(value)));
-
         public IO<Unit> Modify<T>(StoredValueKey<T> key, Func<Option<T>, Fin<Option<T>>> edit) where T : notnull => Changed(file, key, held => key.Edited(held, edit));
-
         public IO<Unit> Remove<T>(StoredValueKey<T> key) where T : notnull => file.Modify(key, static _ => Option<T>.None);
 
         // --- [FILE]

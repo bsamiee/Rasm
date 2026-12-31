@@ -14,6 +14,7 @@ namespace Rasm.Grasshopper.Styling;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ComponentIcons {
+
     // --- [READING]
 
     public static Fin<IIcon> Embedded(Assembly assembly, string resource)
@@ -33,6 +34,10 @@ public static class ComponentIcons {
     public static Fin<VectorIcon> Svg(string xml)
         => Fault.Unless(!string.IsNullOrWhiteSpace(xml), RhinoReason.Invalid, nameof(xml))
             .Bind(_ => Try.lift(() => SvgIcon.FromXml(xml)).Run().MapFail(static error => Fault.Of(RhinoReason.Invalid, nameof(Svg), inner: error)));
+
+    internal static Option<IIcon> Conventional(Assembly assembly, string name)
+        => Seq($"{name}.ghicon", $"{name}.svg").Bind(file => $"grasshopper/{file}".Cons(Optional(Folders.TryFindResourceUri(assembly, file)).ToSeq()))
+            .Choose(resource => Embedded(assembly, resource).ToOption()).Head;
 
     // --- [DRAWING]
 
@@ -84,10 +89,4 @@ public static class ComponentIcons {
                 from refreshed in IO.lift(owner.OnDisplayChanged)
                 select unit).OnMainThread;
     }
-
-    // --- [CONVENTIONS]
-
-    internal static Option<IIcon> Conventional(Assembly assembly, string name)
-        => Seq($"{name}.ghicon", $"{name}.svg").Bind(file => $"grasshopper/{file}".Cons(Optional(Folders.TryFindResourceUri(assembly, file)).ToSeq()))
-            .Choose(resource => Embedded(assembly, resource).ToOption()).Head;
 }

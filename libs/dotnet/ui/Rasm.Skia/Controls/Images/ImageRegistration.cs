@@ -18,6 +18,7 @@ public sealed record ImageRegistration {
 
     internal static SKRect Unit { get; } = SKRect.Create(1f, 1f);
     internal static Entrance Cut { get; } = new Entrance.Cut();
+
     internal static ViewStyle Viewport { get; } = ViewStyle.Unpainted with {
         Clips = true,
         Lengths = [(LengthProperty.Radius, new StyleLength(0f))],
@@ -35,6 +36,7 @@ public sealed record ImageRegistration {
 
     public bool Transposed => Origin.SkewX is not 0f;
     public bool IsIdentity => Window == Unit && Orientation is SKEncodedOrigin.TopLeft && Transform.IsNone;
+
     public bool IsValid => ImageRules.FinitePositive(Window.Size) && Enum.IsDefined(Orientation)
         && Transform.ForAll(static matrix => matrix.Finite && matrix.IsInvertible);
 
@@ -45,9 +47,6 @@ public sealed record ImageRegistration {
     private SKMatrix Origin => ImageSource.Encoded.Oriented(Orientation, new SKSizeI(1, 1)).Matrix;
 
     // --- [COORDINATES]
-
-    internal static SKRect Bounds(UnitRect bounds)
-        => new SKRect(bounds.Low.X, bounds.Low.Y, bounds.High.X, bounds.High.Y).Standardized;
 
     public static ImageRegistration FromUnit(UnitRect bounds) => new() { Window = Bounds(bounds) };
 
@@ -81,6 +80,9 @@ public sealed record ImageRegistration {
                 return mapped.PostConcat(centered).PostConcat(extra).PostConcat(centered.Invert());
             })).Filter(static matrix => matrix.Finite)
             : None;
+
+    internal static SKRect Bounds(UnitRect bounds)
+        => new SKRect(bounds.Low.X, bounds.Low.Y, bounds.High.X, bounds.High.Y).Standardized;
 
     internal ImageRegistration Cropped(SKRect crop, SKSizeI sourcePixels)
         => !ImageRules.FinitePositive(crop.Size) || crop == SKRect.Create(sourcePixels) ? this

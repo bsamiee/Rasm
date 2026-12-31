@@ -12,17 +12,6 @@ namespace Rasm.RhinoCommon.Display.Capture;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record VideoRecording {
-    private readonly Option<ViewportTarget> _viewport;
-    private readonly Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> _during;
-
-    public VideoRecording(ViewportTarget viewport, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during) => (_viewport, _during) = (Some(viewport), during);
-
-    public VideoRecording(Rectangle screen, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during) => (Region, _during) = (Some(screen), during);
-
-    public Option<Rectangle> Region { get; init; }
-
-    public Option<SKSamplingOptions> Drawn { get; init; }
-
     private sealed class Frames(FilePath staged, VideoSettings settings, SKSamplingOptions sampling) : IDisposable {
         private readonly Lock _gate = new();
         private Option<(VideoWriter Writer, SKImageInfo Input, SKImageInfo Output, byte[] Capture, byte[] Frame)> _buffer;
@@ -33,6 +22,17 @@ public sealed record VideoRecording {
                 lock (_gate) {
                     int count = _buffer.Map(static frame => frame.Writer.FrameCount).IfNone(0);
                     return (count, NodaTime.Duration.FromSeconds((double)count / settings.FramesPerSecond));
+                }
+            });
+
+        internal IO<Unit> Finish
+            => IO.lift(() => {
+                lock (_gate) {
+                    Fin<Unit> written = _buffer.Match(
+                        Some: static frame => Finished(frame.Writer),
+                        None: () => Fault.Of(RhinoReason.Missing, nameof(Frames)));
+                    Fin<Unit> copied = _errors.IsEmpty ? unit : Error.Many(_errors);
+                    return (written, copied).Apply(static (_, _) => unit).As();
                 }
             });
 
@@ -75,22 +75,20 @@ public sealed record VideoRecording {
             }
         }
 
-        internal IO<Unit> Finish
-            => IO.lift(() => {
-                lock (_gate) {
-                    Fin<Unit> written = _buffer.Match(
-                        Some: static frame => Finished(frame.Writer),
-                        None: () => Fault.Of(RhinoReason.Missing, nameof(Frames)));
-                    Fin<Unit> copied = _errors.IsEmpty ? unit : Error.Many(_errors);
-                    return (written, copied).Apply(static (_, _) => unit).As();
-                }
-            });
-
         public void Dispose() {
             lock (_gate)
                 _buffer.Iter(static frame => frame.Writer.Dispose());
         }
     }
+
+    private readonly Option<ViewportTarget> _viewport;
+    private readonly Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> _during;
+
+    public Option<Rectangle> Region { get; init; }
+    public Option<SKSamplingOptions> Drawn { get; init; }
+
+    public VideoRecording(ViewportTarget viewport, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during) => (_viewport, _during) = (Some(viewport), during);
+    public VideoRecording(Rectangle screen, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during) => (Region, _during) = (Some(screen), during);
 
     // --- [RECORDING]
 
@@ -148,6 +146,5 @@ public sealed record VideoRecording {
             .Bind(frame => IO.lift(() => writer.AddFrame(frame) ? Fin.Succ(unit) : Refused(nameof(VideoWriter), writer.ErrorMessage)));
 
     private static Fin<Unit> Finished(VideoWriter writer) => writer.Finish() ? unit : Refused(nameof(VideoWriter), writer.ErrorMessage);
-
     private static Fault<RhinoReason> Refused(string subject, string message) => Fault.Of(RhinoReason.Declined, subject, inner: Error.New(message));
 }

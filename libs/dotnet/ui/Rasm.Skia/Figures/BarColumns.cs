@@ -11,26 +11,6 @@ internal sealed class BarColumns(Figure.Bars bars, PlotFrame frame) {
 
     internal bool Single => _drawn.Stride is 1;
 
-    private static (int First, int Count, int Stride) Drawn(Figure.Bars bars, PlotFrame frame) {
-        (int start, int end) = bars.Values.Visible(frame.Plane, bars.Domain);
-        int stride = bars.Floor.Items.Length is 1 && frame.Plane.Separable && frame.Pixels(PhysicalAxis.Horizontal) / (float)bars.MinimumPixels is > 0f and < float.PositiveInfinity and var columns
-            ? int.Clamp(int.CreateSaturating(float.Ceiling((end - start) / columns)), 1, int.Max(1, end - start)) : 1;
-        int first = start / stride;
-        return (first, start == end ? 0 : (end - 1) / stride - first + 1, stride);
-    }
-
-    private Seq<(SKRect Rect, DataPoint Datum)> From(int index) {
-        int count = int.Min(_drawn.Stride, bars.Values.Items.Length - index);
-        float half = (float)(count * (double)(float)bars.Width * frame.Plane.Bandwidth * double.Abs(bars.Values.Spacing(bars.Domain)) / 2d);
-        float center = float.Lerp(bars.Values.Across(bars.Domain, index), bars.Values.Across(bars.Domain, index + count - 1), 0.5f);
-        return from floor in bars.Floor.At(index).Filter(float.IsFinite).ToSeq()
-               from side in Seq(-1, 1)
-               from peak in bars.Values.PeakAt(index, index + count, minimum: side < 0).ToSeq()
-               let bar = new SKRect(center - half, floor, center + half, peak.Value)
-               where bar.Width is > 0f and < float.PositiveInfinity && float.IsFinite(bar.Height) && MathF.Sign(bar.Height) == side
-               select (bar, new DataPoint(peak.Index, new Vector2(bars.Values.Across(bars.Domain, peak.Index), peak.Value)));
-    }
-
     internal void Enclose(SKPathBuilder path, Pen pen) {
         PlotPlane plane = frame.Plane;
         (Axis across, Axis up) = (plane.Ruler(PhysicalAxis.Horizontal), plane.Ruler(PhysicalAxis.Vertical));
@@ -66,5 +46,25 @@ internal sealed class BarColumns(Figure.Bars bars, PlotFrame frame) {
                 let point = frame.Point(bar.Datum.Value)
                 select (Datum: Some(bar.Datum), Distance: (float.Abs(along.Of(local) - along.Of(point)), float.Abs(along.Cross.Of(local) - along.Cross.Of(point)))))
                 .DefaultIfEmpty().MinBy(static held => held.Distance).Datum;
+    }
+
+    private static (int First, int Count, int Stride) Drawn(Figure.Bars bars, PlotFrame frame) {
+        (int start, int end) = bars.Values.Visible(frame.Plane, bars.Domain);
+        int stride = bars.Floor.Items.Length is 1 && frame.Plane.Separable && frame.Pixels(PhysicalAxis.Horizontal) / (float)bars.MinimumPixels is > 0f and < float.PositiveInfinity and var columns
+            ? int.Clamp(int.CreateSaturating(float.Ceiling((end - start) / columns)), 1, int.Max(1, end - start)) : 1;
+        int first = start / stride;
+        return (first, start == end ? 0 : (end - 1) / stride - first + 1, stride);
+    }
+
+    private Seq<(SKRect Rect, DataPoint Datum)> From(int index) {
+        int count = int.Min(_drawn.Stride, bars.Values.Items.Length - index);
+        float half = (float)(count * (double)(float)bars.Width * frame.Plane.Bandwidth * double.Abs(bars.Values.Spacing(bars.Domain)) / 2d);
+        float center = float.Lerp(bars.Values.Across(bars.Domain, index), bars.Values.Across(bars.Domain, index + count - 1), 0.5f);
+        return from floor in bars.Floor.At(index).Filter(float.IsFinite).ToSeq()
+               from side in Seq(-1, 1)
+               from peak in bars.Values.PeakAt(index, index + count, minimum: side < 0).ToSeq()
+               let bar = new SKRect(center - half, floor, center + half, peak.Value)
+               where bar.Width is > 0f and < float.PositiveInfinity && float.IsFinite(bar.Height) && MathF.Sign(bar.Height) == side
+               select (bar, new DataPoint(peak.Index, new Vector2(bars.Values.Across(bars.Domain, peak.Index), peak.Value)));
     }
 }

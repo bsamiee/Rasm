@@ -15,6 +15,25 @@ namespace Rasm.RhinoCommon.PlugIns;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AppearanceOptions : IDomains<AppearanceOptions> {
+    public static Seq<DomainRule<AppearanceOptions>> Domains { get; } = [
+        DomainRule.Of<AppearanceOptions, RhinoTheme>(static options => options.Theme, static _ => RhinoTheme.Listed),
+    ];
+
+    public static StateSource<AppearanceOptions> Source { get; } = Preference.Joined(new AppearanceOptions(),
+        Preference.Member(static (AppearanceOptions held) => held.Theme, RhinoTheme.Chosen),
+        Preference.Member(static (AppearanceOptions held) => held.DarkMode, Appearance.DarkMode),
+        Preference.Member(static (AppearanceOptions held) => held.Prompt, Appearance.PromptLocation),
+        Preference.Member(static (AppearanceOptions held) => held.PromptStyle, Appearance.PromptStyle),
+        Preference.Member(static (AppearanceOptions held) => held.Autocomplete, Appearance.AutocompleteCommands),
+        Preference.Member(static (AppearanceOptions held) => held.Fuzzy, Appearance.FuzzyAutocomplete),
+        Preference.Member(static (AppearanceOptions held) => held.ToolbarIcons, Appearance.ToolBarImageSize),
+        Preference.Member(static (AppearanceOptions held) => held.TabIcons, Appearance.TabIconSize),
+        Preference.Member(static (AppearanceOptions held) => held.PanelButtons, Appearance.PanelButtonSize),
+        Preference.Member(static (AppearanceOptions held) => held.ToolbarPadding, Appearance.ButtonPadding),
+        Preference.Member(static (AppearanceOptions held) => held.Sidebar, OpenToolbars.Sidebar),
+        Preference.Member(static (AppearanceOptions held) => held.Chrome, Appearance.Chrome),
+        Preference.Member(static (AppearanceOptions held) => held.Crosshair, Appearance.Crosshair)).State;
+
     public Option<RhinoTheme> Theme { get; init; }
     public bool DarkMode { get; init; }
     public CommandPromptLocation Prompt { get; init; } = CommandPromptLocation.SeparatePanel;
@@ -37,25 +56,6 @@ public sealed record AppearanceOptions : IDomains<AppearanceOptions> {
     public bool Sidebar { get; init; }
     public ChromeOptions Chrome { get; init; } = new();
     public CrosshairOptions Crosshair { get; init; } = new();
-
-    public static Seq<DomainRule<AppearanceOptions>> Domains { get; } = [
-        DomainRule.Of<AppearanceOptions, RhinoTheme>(static options => options.Theme, static _ => RhinoTheme.Listed),
-    ];
-
-    public static StateSource<AppearanceOptions> Source { get; } = Preference.Joined(new AppearanceOptions(),
-        Preference.Member(static (AppearanceOptions held) => held.Theme, RhinoTheme.Chosen),
-        Preference.Member(static (AppearanceOptions held) => held.DarkMode, Appearance.DarkMode),
-        Preference.Member(static (AppearanceOptions held) => held.Prompt, Appearance.PromptLocation),
-        Preference.Member(static (AppearanceOptions held) => held.PromptStyle, Appearance.PromptStyle),
-        Preference.Member(static (AppearanceOptions held) => held.Autocomplete, Appearance.AutocompleteCommands),
-        Preference.Member(static (AppearanceOptions held) => held.Fuzzy, Appearance.FuzzyAutocomplete),
-        Preference.Member(static (AppearanceOptions held) => held.ToolbarIcons, Appearance.ToolBarImageSize),
-        Preference.Member(static (AppearanceOptions held) => held.TabIcons, Appearance.TabIconSize),
-        Preference.Member(static (AppearanceOptions held) => held.PanelButtons, Appearance.PanelButtonSize),
-        Preference.Member(static (AppearanceOptions held) => held.ToolbarPadding, Appearance.ButtonPadding),
-        Preference.Member(static (AppearanceOptions held) => held.Sidebar, OpenToolbars.Sidebar),
-        Preference.Member(static (AppearanceOptions held) => held.Chrome, Appearance.Chrome),
-        Preference.Member(static (AppearanceOptions held) => held.Crosshair, Appearance.Crosshair)).State;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

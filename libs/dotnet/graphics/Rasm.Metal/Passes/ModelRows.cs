@@ -54,18 +54,26 @@ internal sealed class ModelBuffers(TexturePool pool) : IDisposable {
 }
 
 internal sealed class ModelRows : IDisposable {
+    private readonly record struct EdgeRoom(int Triangles, int Lines) {
+        internal static nuint Start => 16;
+
+        internal int Edges => 3 * Triangles + Lines / 2;
+        internal nuint Sides => Start + (nuint)Edges * (nuint)Unsafe.SizeOf<viewport_edge>();
+        internal nuint Marks => Sides + 3 * (nuint)Triangles * sizeof(uint);
+        internal nuint Length => Marks + (Lines > 0 ? (nuint)Edges * sizeof(uint) : 0);
+    }
+
     private static readonly ConditionalWeakTable<ModelBody, StrongBox<Fin<Unit>>> s_valid = [];
 
     private readonly ModelBuffers _buffers;
     private readonly Dictionary<object, BufferLease> _held = [];
-
     private readonly Seq<(ModelBody Body, uint Object)> _numbered;
 
     internal viewport_body[] Bodies { get; private set; } = [];
 
-    internal Seq<PlannedSource> Reached => toSeq(_held.Values).Map(static lease => new PlannedSource(new KernelRows.Held(lease, checked((int)lease.Length), sizeof(byte)))).Strict();
-
     private ModelRows(ModelBuffers buffers, Seq<(ModelBody Body, uint Object)> numbered) => (_buffers, _numbered) = (buffers.Turned(), numbered);
+
+    internal Seq<PlannedSource> Reached => toSeq(_held.Values).Map(static lease => new PlannedSource(new KernelRows.Held(lease, checked((int)lease.Length), sizeof(byte)))).Strict();
 
     internal static Fin<ModelRows> Of(MetalRenderer renderer, Model model)
         => ModelBuffers.Of(renderer).Bind(buffers => {
@@ -75,8 +83,6 @@ internal sealed class ModelRows : IDisposable {
                 return rows;
             }).MapFail(error => fun(rows.Dispose)().Return(error));
         });
-
-    public void Dispose() => ignore(toSeq(_held.Values).Iter(static lease => lease.Dispose()));
 
     // --- [BODIES]
 
@@ -124,15 +130,6 @@ internal sealed class ModelRows : IDisposable {
 
     // --- [EDGES]
 
-    private readonly record struct EdgeRoom(int Triangles, int Lines) {
-        internal int Edges => 3 * Triangles + Lines / 2;
-        internal nuint Sides => Start + (nuint)Edges * (nuint)Unsafe.SizeOf<viewport_edge>();
-        internal nuint Marks => Sides + 3 * (nuint)Triangles * sizeof(uint);
-        internal nuint Length => Marks + (Lines > 0 ? (nuint)Edges * sizeof(uint) : 0);
-
-        internal static nuint Start => 16;
-    }
-
     internal Fin<(viewport_topology[] Rows, (uint Edges, uint Triangles, uint Vertices) Total)> Topology()
         => _numbered.FoldM((Rows: Seq<viewport_topology>(), Total: (Edges: 0u, Triangles: 0u, Vertices: 0u)), (held, row) =>
             from edges in Held(EdgeKey(row.Body), pool => Found(pool, row.Body))
@@ -147,7 +144,6 @@ internal sealed class ModelRows : IDisposable {
             .Map(static held => (held.Rows.ToArray(), held.Total));
 
     private static object EdgeKey(ModelBody body) => (body.Mesh.Positions, body.Mesh.Triangles, body.Mesh.Normals, body.Mesh.Slots, body.Mesh.Parts, body.Lines);
-
     private static unsafe viewport_edge_counts Counted(BufferLease edges) => *(viewport_edge_counts*)edges.Buffer.Contents;
 
     private static unsafe Fin<BufferLease> Found(TexturePool pool, ModelBody body) {
@@ -170,4 +166,8 @@ internal sealed class ModelRows : IDisposable {
 
         static T* Rows<T>(PinnedMemory pins, ReadOnlyMemory<T> rows) where T : unmanaged => rows.IsEmpty ? null : pins.Of(rows);
     }
+
+    // --- [CLEANUP]
+
+    public void Dispose() => ignore(toSeq(_held.Values).Iter(static lease => lease.Dispose()));
 }

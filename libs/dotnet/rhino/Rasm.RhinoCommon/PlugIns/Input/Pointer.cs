@@ -39,23 +39,14 @@ public readonly record struct PenSample(uint View, Point2d Client, double Pressu
 
 file sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
     protected override void OnMouseMove(MouseCallbackEventArgs e) => Raised(MouseEventKind.Move, e);
-
     protected override void OnEndMouseMove(MouseCallbackEventArgs e) => Raised(MouseEventKind.EndMove, e);
-
     protected override void OnMouseDown(MouseCallbackEventArgs e) => Raised(MouseEventKind.Down, e);
-
     protected override void OnEndMouseDown(MouseCallbackEventArgs e) => Raised(MouseEventKind.EndDown, e);
-
     protected override void OnMouseUp(MouseCallbackEventArgs e) => Raised(MouseEventKind.Up, e);
-
     protected override void OnEndMouseUp(MouseCallbackEventArgs e) => Raised(MouseEventKind.EndUp, e);
-
     protected override void OnMouseDoubleClick(MouseCallbackEventArgs e) => Raised(MouseEventKind.DoubleClick, e);
-
     protected override void OnMouseEnter(MouseCallbackEventArgs e) => Raised(MouseEventKind.Enter, e);
-
     protected override void OnMouseHover(MouseCallbackEventArgs e) => Raised(MouseEventKind.Hover, e);
-
     protected override void OnMouseLeave(MouseCallbackEventArgs e) => Raised(MouseEventKind.Leave, e);
 
     private void Raised(MouseEventKind kind, MouseCallbackEventArgs args)
@@ -73,15 +64,6 @@ public static class HeldKeys {
         (MouseButtons.Primary, HeldKey.LeftButton), (MouseButtons.Alternate, HeldKey.RightButton), (MouseButtons.Middle, HeldKey.MiddleButton),
     ];
 
-    public static unsafe IO<HeldKey> Read
-        => IO.lift(static () => Native.Available
-            ? Native.Value<rhino_input_state>(nameof(Read), static state => NativeMethods.rhino_input_state_read(document: 0, state)).Map(static state => (HeldKey)state.keys)
-            : PressedAt(Keyboard.Modifiers, Mouse.Buttons)).OnMainThread;
-
-    private static HeldKey PressedAt(Keys keys, MouseButtons buttons)
-        => s_modifiers.Fold(HeldKey.None, (held, row) => keys.HasFlag(row.Key) ? held | row.Held : held)
-            | s_buttons.Fold(HeldKey.None, (held, row) => buttons.HasFlag(row.Button) ? held | row.Held : held);
-
     public static HostEvent<HeldKey> Changed { get; } = new(
         nameof(Changed),
         static deliver => HostEvent.Of<EventArgs>(static handler => Keyboard.ModifiersChanged += handler, static handler => Keyboard.ModifiersChanged -= handler)
@@ -92,7 +74,16 @@ public static class HeldKeys {
                 static deliver => new RhinoApp.KeyboardHookEvent(deliver))
             .Choose(static key => Conversions.Present(Enum.IsDefined((ConsoleKey)key), (ConsoleKey)key));
 
+    public static unsafe IO<HeldKey> Read
+        => IO.lift(static () => Native.Available
+            ? Native.Value<rhino_input_state>(nameof(Read), static state => NativeMethods.rhino_input_state_read(document: 0, state)).Map(static state => (HeldKey)state.keys)
+            : PressedAt(Keyboard.Modifiers, Mouse.Buttons)).OnMainThread;
+
     public static HostEvent<Unit> Escaped => ApplicationEvents.EscapeKeyPressed;
+
+    private static HeldKey PressedAt(Keys keys, MouseButtons buttons)
+        => s_modifiers.Fold(HeldKey.None, (held, row) => keys.HasFlag(row.Key) ? held | row.Held : held)
+            | s_buttons.Fold(HeldKey.None, (held, row) => buttons.HasFlag(row.Button) ? held | row.Held : held);
 }
 
 public static partial class Pointer {
@@ -106,6 +97,7 @@ public static partial class Pointer {
         static raised => raised.Sample.Bind(static point => Conversions.Serial(point.View.Document)));
 
     public static IO<Point2d> Location => IO.lift(static () => MouseCursor.Location).OnMainThread;
+    public static IO<Unit> Release => Calls.Accepted(static () => RhinoApp.ReleaseMouseCapture()).OnMainThread;
 
     public static IO<Option<(ViewportRef Row, System.Drawing.Point At)>> Over(RhinoDoc doc)
         => from rows in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true))
@@ -134,8 +126,6 @@ public static partial class Pointer {
     [SupportedOSPlatform("windows")]
     private static partial int IsChild(nint parent, nint window);
 
-    public static IO<Unit> Release => Calls.Accepted(static () => RhinoApp.ReleaseMouseCapture()).OnMainThread;
-
     public static IO<Unit> Tip(Option<string> text) => IO.lift(() => MouseCursor.SetToolTip(Conversions.Unset(text.Map(static held => LocalText.Of(held).Local)))).OnMainThread;
 
     public static IO<T> Waiting<T>(IO<T> work)
@@ -143,8 +133,6 @@ public static partial class Pointer {
             from shown in IO.lift(cursor.Set).OnMainThread
             from result in work
             select result).Bracket();
-
-    // --- [PEN]
 
     public static HostEvent<PenSample> Dragged(RhinoDoc doc) => new(nameof(Dragged), deliver => OperatingSystem.IsMacOS() ? Monitored(doc, deliver) : unitIO);
 

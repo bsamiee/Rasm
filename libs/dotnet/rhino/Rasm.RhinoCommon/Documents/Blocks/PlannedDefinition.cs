@@ -10,7 +10,6 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 public closed record PlannedMember {
     public sealed record Shape(GeometryBase Geometry) : PlannedMember;
-
     public sealed record Instance(string Definition, Transform Xform) : PlannedMember;
 
     public Seq<Step<ObjectAttributes>> Attributes { get; init; }
@@ -30,16 +29,6 @@ public closed record PlannedMember {
                 .Map(static made => made.Map<GeometryBase>(static reference => reference)),
         };
 
-    private IO<ObjectAttributes> Dressed(RhinoDoc doc, Vector3d offset, Option<RhinoObject> origin)
-        => from held in use(doc.CreateDefaultAttributes)
-           from kept in IO.lift(() => origin.Iter(stored => {
-               UserData.Copy(stored.Attributes, held);
-               _ = held.Transform(Transform.Translation(-offset));
-               held.ObjectId = stored.Id;
-           }))
-           from dressed in Scopes.Retained(held, EditStage.InPlace<ObjectAttributes>().Apply(held, Attributes))
-           select dressed;
-
     internal IO<(GeometryBase Geometry, ObjectAttributes Attributes)> In(RhinoDoc doc, int index, Vector3d offset, Option<RhinoObject> origin)
         => from shaped in Shaped(doc)
            from geometry in IO.lift(() => Conversions.Required(shaped, index, this))
@@ -52,6 +41,16 @@ public closed record PlannedMember {
             dressed.Mode = stored.Attributes.Mode;
             return ComponentContent.Same(stored.Attributes, dressed);
         })).Bracket();
+
+    private IO<ObjectAttributes> Dressed(RhinoDoc doc, Vector3d offset, Option<RhinoObject> origin)
+        => from held in use(doc.CreateDefaultAttributes)
+           from kept in IO.lift(() => origin.Iter(stored => {
+               UserData.Copy(stored.Attributes, held);
+               _ = held.Transform(Transform.Translation(-offset));
+               held.ObjectId = stored.Id;
+           }))
+           from dressed in Scopes.Retained(held, EditStage.InPlace<ObjectAttributes>().Apply(held, Attributes))
+           select dressed;
 }
 
 public closed record PlannedDefinition(DefinitionMetadata Metadata) {
@@ -61,11 +60,8 @@ public closed record PlannedDefinition(DefinitionMetadata Metadata) {
 
     public sealed record FromFile(DefinitionMetadata Metadata, FilePath Path) : PlannedDefinition(Metadata) {
         public InstanceDefinitionUpdateType Update { get; init; } = InstanceDefinitionUpdateType.Linked;
-
         public InstanceDefinitionLayerStyle Layers { get; init; } = InstanceDefinitionLayerStyle.Reference;
-
         public bool SkipNested { get; init; }
-
         public bool Relative { get; init; }
 
         internal bool Loads(InstanceDefinition row)

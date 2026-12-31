@@ -8,15 +8,11 @@ namespace Rasm.Imaging.Pixels;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PictureRegion {
-    private PictureRegion(FrameQuad corners, float proportion) => (Corners, Proportion) = (corners, proportion);
-
     public FrameQuad Corners { get; }
-
     public float Proportion { get; }
-
     public Option<UnitsNet.Length> Width { get; init; }
 
-    // --- [CHOOSING]
+    private PictureRegion(FrameQuad corners, float proportion) => (Corners, Proportion) = (corners, proportion);
 
     public static PictureRegion Whole(PixelExtent picture) => Of(new RectangleF(0f, 0f, picture.Width, picture.Height)).ThrowIfFail();
 
@@ -56,8 +52,6 @@ public sealed record PictureRegion {
             return at.AsVector2() / at.W;
         }
     }
-
-    // --- [READING]
 
     public Fin<PixelFrame> Swatch(PixelFrame picture, int shortSide = 256) {
         (float width, float height) = Sides(float.Min);

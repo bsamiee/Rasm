@@ -10,11 +10,11 @@ namespace Rasm.Processes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ProcessIdentifier : DomainType<ProcessIdentifier, int> {
+    public static ProcessIdentifier Current { get; } = new(Environment.ProcessId);
+
     private readonly int _value;
 
     private ProcessIdentifier(int value) => _value = value;
-
-    public static ProcessIdentifier Current { get; } = new(Environment.ProcessId);
 
     public static Fin<ProcessIdentifier> From(int value)
         => value > 0
@@ -22,7 +22,6 @@ public sealed record ProcessIdentifier : DomainType<ProcessIdentifier, int> {
             : new ProcessReason.Invalid(nameof(ProcessIdentifier), string.Create(CultureInfo.InvariantCulture, $"must be positive ({value})"));
 
     public int To() => _value;
-
     public override string ToString() => _value.ToString(CultureInfo.InvariantCulture);
 }
 
@@ -72,9 +71,7 @@ public sealed partial record ProcessUsage(
     // --- [METRICS]
 
     public NodaTime.Duration TotalCpu => User + System;
-
     public Option<long> PeakBytes => Footprint.Map(static memory => memory.PeakBytes) || PeakResidentBytes;
-
     public long EffectiveBytes => Footprint.Map(static memory => memory.Bytes).IfNone(ResidentBytes);
 
     public Fin<ProcessUsageDelta> Since(ProcessUsage baseline)
@@ -95,6 +92,15 @@ public sealed partial record ProcessUsage(
 
     public static IO<ProcessUsage> Read(ProcessIdentifier processId)
         => OperatingSystem.IsMacOS() ? Darwin(processId.To()) : Managed(processId.To());
+
+    public static IO<(T Value, ProcessUsage Before, ProcessUsage After, ProcessUsageDelta Delta)> Measure<T>(IO<T> body, Option<ProcessIdentifier> processId = default) {
+        ProcessIdentifier target = processId.IfNone(ProcessIdentifier.Current);
+        return from before in Read(target)
+               from value in body
+               from after in Read(target)
+               from delta in IO.lift(after.Since(before))
+               select (value, before, after, delta);
+    }
 
     private static IO<ProcessUsage> Managed(int processId)
         => IO.lift(() => ReadProcess(processId))
@@ -121,15 +127,6 @@ public sealed partial record ProcessUsage(
             process.Refresh();
             return !process.HasExited && process.StartTime == start ? usage : new ProcessReason.MissingProcess(processId);
         }
-    }
-
-    public static IO<(T Value, ProcessUsage Before, ProcessUsage After, ProcessUsageDelta Delta)> Measure<T>(IO<T> body, Option<ProcessIdentifier> processId = default) {
-        ProcessIdentifier target = processId.IfNone(ProcessIdentifier.Current);
-        return from before in Read(target)
-               from value in body
-               from after in Read(target)
-               from delta in IO.lift(after.Since(before))
-               select (value, before, after, delta);
     }
 
     // --- [DARWIN]

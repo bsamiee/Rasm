@@ -93,7 +93,6 @@ internal closed record Latch(Seq<Key> Owner) {
                   select (ready with { Pointers = ready.Pointers with { Latch = new Tracking(owner.Path, reply.Track.Map(live => (gesture, live))) } }).Replied(reply);
 
         Option<Mount> Parts() => chain.Choose(link => Offered(link.Owner, link.Hit)).Head;
-
         Option<Mount> Scrollers() => gesture.Scrolling.Bind(scroll => Scrolled(scroll, map.Scrollers(pane, scroll.At)));
 
         Option<Mount> Scrolled(Gesture.Scroll scroll, Seq<Scroller> scrollers) {

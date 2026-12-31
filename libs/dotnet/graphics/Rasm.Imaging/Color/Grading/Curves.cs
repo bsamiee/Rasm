@@ -29,11 +29,11 @@ public sealed partial class HueCurveKind {
 
     public Option<float> Period => _periodic ? Some(_slope) : None;
 
-    [UseDelegateFromConstructor]
-    public partial CurveFrame Frame(GradingStyle style);
-
     internal ResponseCurve Neutral
         => ResponseCurve.Sampled(_periodic ? 6 : 3, at => Level(at, Frame(GradingStyle.Linear)), _periodic);
+
+    [UseDelegateFromConstructor]
+    public partial CurveFrame Frame(GradingStyle style);
 
     internal bool IsIdentity(ResponseCurve curve, CurveFrame frame)
         => (_slope is 0f || curve.Blend != ResponseBlend.Step) && curve.Knots.ForAll(knot => knot.Y == Level(knot.X, frame));
@@ -63,6 +63,7 @@ public sealed record ColorCurves(ResponseCurve Red, ResponseCurve Green, Respons
     public static ColorCurves Default { get; } = new(HueCurveKind.LumLum.Neutral, HueCurveKind.LumLum.Neutral, HueCurveKind.LumLum.Neutral, HueCurveKind.LumLum.Neutral);
 
     [Range(0f, 1f)] public float PreserveHue { get; init; }
+
     public HashMap<HueCurveKind, ResponseCurve> Hue { get; init; } = toHashMap(HueCurveKind.Items.Select(static kind => (kind, kind.Neutral)));
     public Option<CurveFrame> Frame { get; init; }
     public HashMap<HueCurveKind, CurveFrame> Frames { get; init; }

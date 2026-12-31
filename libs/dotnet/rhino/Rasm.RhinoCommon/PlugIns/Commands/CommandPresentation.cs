@@ -39,20 +39,16 @@ public sealed record CommandPresentation(string Name) {
     }
 
     public Option<string> Help { get; init; }
-
     public Seq<string> Notes { get; init; }
-
     public Option<IconResource> Icon { get; init; }
     public Option<ButtonDisplay> Display { get; init; }
     public HostPlatforms Platforms { get; init; } = HostPlatforms.All;
 
     public Option<ButtonDisplay> Shown => Icon.IsSome ? Display : ButtonDisplay.Text;
-
     public Option<IconResource> Drawn => Icon.Filter(_ => Shown != ButtonDisplay.Text);
+    public string Text => LocalText.Of(Caption).Local;
 
     internal IO<Option<System.Drawing.Bitmap>> Raster(System.Drawing.Size pixels) => Drawn.Traverse(icon => Icons.Raster(icon, pixels)).As();
-
-    public string Text => LocalText.Of(Caption).Local;
 
     public Option<string> Tooltip(Func<string, string> translated)
         => (Help.ToSeq() + Notes) switch {
@@ -79,16 +75,10 @@ public sealed record Condition<TSubject>(Func<TSubject, IO<bool>> Holds) {
 }
 
 public sealed record CommandItem<TAction>(CommandPresentation Presentation) where TAction : notnull {
-    public CommandItem(CommandPresentation presentation, TAction action) : this(presentation) => Action = Some(action);
-
     public Option<TAction> Action { get; init; }
-
     public Option<CommandItem<TAction>> Alternate { get; init; }
-
     public Seq<Seq<CommandItem<TAction>>> Groups { get; init; }
-
     public bool Exclusive { get; init; }
-
     public Option<(Guid File, Guid Toolbar)> Link { get; init; }
 
     public FlyoutStyle Flyout {
@@ -98,6 +88,8 @@ public sealed record CommandItem<TAction>(CommandPresentation Presentation) wher
 
     public Option<Condition<Option<RhinoDoc>>> Enabled { get; init; }
     public Option<Condition<Option<RhinoDoc>>> Marked { get; init; }
+
+    public CommandItem(CommandPresentation presentation, TAction action) : this(presentation) => Action = Some(action);
 
     public IO<(bool Enabled, Option<bool> Marked)> Read(Option<RhinoDoc> document)
         => from enabled in Condition.Applies(Enabled, document)

@@ -40,10 +40,6 @@ public closed record Cue {
             Point point => [point.At],
         };
 
-    private static float Pivot(AxisRange span, AxisRange display)
-        => !display.Contains(span.Mid) && span.High >= display.Low && span.Low <= display.High
-            ? (float)(((double)float.Max(span.Low, display.Low) + float.Min(span.High, display.High)) / 2d) : span.Mid;
-
     internal Cue Moved(HashMap<int, double> targets, AxisRange display, SequenceDomain domain, Option<AxisRange> bounds, bool snap) {
         float Placed(double at) => domain.Quantize(at, display, bounds, snap);
         return this switch {
@@ -72,6 +68,10 @@ public closed record Cue {
                 .Filter(to => to >= (float)low && to <= (float)high).IfNone(at);
         }
     }
+
+    private static float Pivot(AxisRange span, AxisRange display)
+        => !display.Contains(span.Mid) && span.High >= display.Low && span.Low <= display.High
+            ? (float)(((double)float.Max(span.Low, display.Low) + float.Min(span.High, display.High)) / 2d) : span.Mid;
 }
 
 internal interface ITimelineView;
@@ -85,6 +85,7 @@ public sealed record Lane<T>(Key Key, string Name, Seq<T> Items) where T : notnu
 
 public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lanes, Func<T, Key> Identity, Lens<T, Cue> Timed) : View.Component, ITimelineView where T : notnull {
     private static readonly Key s_tracks = new Key.Named(nameof(Tracks));
+
     private readonly Option<Seq<AxisGuide>> _guides;
 
     public Option<Interaction.Navigate> Navigation { get; init; }
@@ -97,10 +98,12 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     public Seq<View> Corner { get; init; }
     public Option<(string Start, string End)> Ends { get; init; }
     public Option<Seq<Key>> Follows { get; init; }
+
     public Seq<AxisGuide> Guides {
         get => _guides.IfNone(() => [new AxisGuide(Plane.Along)]);
         init => _guides = Some(value);
     }
+
     public Option<StyleLength> TrackHeight { get; init; }
     public bool IncludeTouchingClips { get; init; } = true;
     public float Overscan { get; init; } = 0.25f;
@@ -128,7 +131,6 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         View header = Section(new Flex(along, Corner) { Wraps = along == PhysicalAxis.Horizontal }, ruler);
 
         View ScrollAlong(View view) => new Scroll(along, view.Stretched(along)) { Follows = Follows, BoxSizing = view.BoxSizing }.Stretched(along);
-
         View Track(OutlineRow<Lane<T>> row) => new LaneTrack<T>(this, row, frame, context.Format.Culture).Drawn().Stretched(along);
 
         View Section(View caption, View track) => along == PhysicalAxis.Horizontal
@@ -211,6 +213,12 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     // --- [LANES]
 
+    internal Bound<TValue> Focused<TValue>(OutlineRow<Lane<T>> row, Key key, string name, Func<Lane<T>, TValue> read,
+        Func<Lane<T>, TValue, Fin<Lane<T>>> write) where TValue : notnull
+        => Lanes.Focused(
+            lanes => Found(lanes, row.Path).Map(read),
+            (lanes, value) => Replaced(lanes, row.Path, held => write(held, value))) with { Key = key, Name = name, Value = Some(read(row.Item)) };
+
     private Flex Header(OutlineRow<Lane<T>> row, CultureInfo culture) {
         Lane<T> lane = row.Item;
         string name = lane.Name.Length is 0 ? Lanes.Name : lane.Name;
@@ -242,12 +250,6 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         }
     }
 
-    internal Bound<TValue> Focused<TValue>(OutlineRow<Lane<T>> row, Key key, string name, Func<Lane<T>, TValue> read,
-        Func<Lane<T>, TValue, Fin<Lane<T>>> write) where TValue : notnull
-        => Lanes.Focused(
-            lanes => Found(lanes, row.Path).Map(read),
-            (lanes, value) => Replaced(lanes, row.Path, held => write(held, value))) with { Key = key, Name = name, Value = Some(read(row.Item)) };
-
     private static Fin<Seq<Lane<T>>> Replaced(Seq<Lane<T>> lanes, Seq<Key> path, Func<Lane<T>, Fin<Lane<T>>> change)
         => Fault.Unless(Found(lanes, path).IsSome, SkiaReason.Missing, path).Bind(_ => OutlineRow<Lane<T>>.Rewritten(lanes, [path], static lane => lane.Key,
             Some<(Func<Lane<T>, Seq<Lane<T>>> Read, Func<Lane<T>, Seq<Lane<T>>, Fin<Lane<T>>> Write)>((static lane => lane.Children, static (lane, children) => lane with { Children = children })),
@@ -258,16 +260,15 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 }
 
 internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.Navigate> Navigate, SequenceDomain Domain, Option<AxisRange> Authored, AxisRange Total) {
-    internal PhysicalAxis Along => Plane.Along;
-    internal AxisRange Display => Plane.Axis.Domain;
     internal (float Low, float High) Window { get; init; }
     internal HashSet<Key> Selected { get; init; }
     internal Seq<(Seq<Key> Path, float At)> Detents { get; init; }
 
+    internal PhysicalAxis Along => Plane.Along;
+    internal AxisRange Display => Plane.Axis.Domain;
+
     internal Vector2 At(float value) => Along.With(Plane.Center, value);
-
     internal View Spanned(AxisRange span, ElementStyle style) => new View.Mark(Figure.Region.Across(Along, span)) { Inspect = false, Style = style };
-
     internal View.Plotted Strip(params Seq<View> content) => new(Plane, content.Map<Positioned>(static view => view)) { Style = StyleRole.Lane };
 }
 

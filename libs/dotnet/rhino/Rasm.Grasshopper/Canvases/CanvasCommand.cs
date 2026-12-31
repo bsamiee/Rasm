@@ -34,10 +34,24 @@ public sealed record CanvasCommand {
 
     private CanvasCommand(Nomen nomen, CanvasAction action) => (Nomen, Action) = (nomen, action);
 
+    internal Seq<CanvasCommand> Children => Action is CanvasAction.Group group ? group.Commands.Map(child => child.Under(this)).Strict() : [];
+
+    internal Seq<CanvasCommand> Leaves => Action is CanvasAction.Group ? Children.Bind(static child => child.Leaves).Strict() : [this];
+
+    public Seq<CanvasCommand> Options => Action is CanvasAction.Choice choice
+        ? choice.Items.Map((item, index) => this with {
+            Nomen = item.Nomen,
+            Action = new CanvasAction.Toggle(Preference.Of(choice.Checked.Read.Map(selected => selected(index)),
+                active => when(active, item.Select).As(), HostEvent.Of(choice.Checked.Changed))),
+            Shortcut = Keys.None,
+        }).Strict()
+        : [];
+
+    private Image? Image => Icon.Map<Image>(Rendered).ValueUnsafe();
+
     // --- [KINDS]
 
     public static CanvasCommand Run(Nomen nomen, Func<Canvas, IO<Unit>> body) => new(nomen, new CanvasAction.Run(body));
-
     public static CanvasCommand Run(Nomen nomen, Func<Canvas, SelectionResult, IO<Unit>> body) => new(nomen, new CanvasAction.Picked(body));
 
     public static CanvasCommand Edit(Nomen nomen, params Seq<DocumentEdit> edits)
@@ -58,7 +72,23 @@ public sealed record CanvasCommand {
 
     public static CanvasCommand Group(Nomen nomen, params Seq<CanvasCommand> commands) => new(nomen, new CanvasAction.Group(commands));
 
-    // --- [EXECUTION]
+    // --- [GROUPS]
+
+    internal CanvasCommand Under(CanvasCommand parent)
+        => this with {
+            Menu = Menu || (Context.IsNone && parent.Menu),
+            Context = Menu ? Context : Context || parent.Context,
+            Requires = actions => parent.Requires(actions) && Requires(actions),
+            Enabled = canvas => parent.Enabled(canvas) && Enabled(canvas),
+            EnabledAt = pick => parent.EnabledAt(pick) && EnabledAt(pick),
+        };
+
+    internal Option<CanvasCommand> Placed(Func<CanvasCommand, bool> included)
+        => Action is CanvasAction.Group
+            ? Children.Choose(child => child.Placed(included)).Strict() switch { [] => None, var children => Some(this with { Action = new CanvasAction.Group(children) }) }
+            : Conversions.Present(included(this), this);
+
+    // --- [EFFECT]
 
     public bool Available(Canvas canvas, Option<SelectionResult> pick = default)
         => Requires(canvas.AllowedActions) && Enabled(canvas)
@@ -72,39 +102,8 @@ public sealed record CanvasCommand {
                 _ => false,
             });
 
-    // --- [GROUPS]
-
-    internal CanvasCommand Under(CanvasCommand parent)
-        => this with {
-            Menu = Menu || (Context.IsNone && parent.Menu),
-            Context = Menu ? Context : Context || parent.Context,
-            Requires = actions => parent.Requires(actions) && Requires(actions),
-            Enabled = canvas => parent.Enabled(canvas) && Enabled(canvas),
-            EnabledAt = pick => parent.EnabledAt(pick) && EnabledAt(pick),
-        };
-
-    internal Seq<CanvasCommand> Children => Action is CanvasAction.Group group ? group.Commands.Map(child => child.Under(this)).Strict() : [];
-
-    internal Seq<CanvasCommand> Leaves => Action is CanvasAction.Group ? Children.Bind(static child => child.Leaves).Strict() : [this];
-
-    internal Option<CanvasCommand> Placed(Func<CanvasCommand, bool> included)
-        => Action is CanvasAction.Group
-            ? Children.Choose(child => child.Placed(included)).Strict() switch { [] => None, var children => Some(this with { Action = new CanvasAction.Group(children) }) }
-            : Conversions.Present(included(this), this);
-
-    // --- [EFFECT]
-
     public IO<Unit> Apply(Canvas canvas, Option<SelectionResult> pick = default)
         => IO.lift(() => Fault.Unless(Available(canvas, pick), RhinoReason.Declined, Nomen.Name)).Bind(_ => Effect(canvas, pick)).OnMainThread;
-
-    public Seq<CanvasCommand> Options => Action is CanvasAction.Choice choice
-        ? choice.Items.Map((item, index) => this with {
-            Nomen = item.Nomen,
-            Action = new CanvasAction.Toggle(Preference.Of(choice.Checked.Read.Map(selected => selected(index)),
-                active => when(active, item.Select).As(), HostEvent.Of(choice.Checked.Changed))),
-            Shortcut = Keys.None,
-        }).Strict()
-        : [];
 
     internal Unit Execute(Canvas canvas, Option<SelectionResult> pick, Option<IO<Unit>> refresh = default)
         => Ran(canvas, pick, () => Effect(canvas, pick), refresh, Keys.None);
@@ -274,8 +273,6 @@ public sealed record CanvasCommand {
             .Within(_ => update)).IfNone(unitIO) >> refresh.Map(notice => notice.Within(_ => update)).IfNone(unitIO);
     }
 
-    private Image? Image => Icon.Map<Image>(Rendered).ValueUnsafe();
-
     private static Icon Rendered(IIcon icon) {
         float side = float.Ceiling(SystemFonts.Default().LineHeight);
         return new Icon(toSeq(Screen.Screens).Map(static screen => screen.LogicalPixelSize).Add(1f).Distinct().Map(scale => {
@@ -287,7 +284,6 @@ public sealed record CanvasCommand {
 
 internal closed record CanvasAction {
     internal sealed record Run(Func<Canvas, IO<Unit>> Body) : CanvasAction;
-
     internal sealed record Picked(Func<Canvas, SelectionResult, IO<Unit>> Body) : CanvasAction;
 
     internal sealed record Toggle(Preference<bool> State) : CanvasAction {
@@ -300,6 +296,5 @@ internal closed record CanvasAction {
     }
 
     internal sealed record Choice(Seq<(Nomen Nomen, IO<Unit> Select)> Items, StateReading<Func<int, bool>> Checked) : CanvasAction;
-
     internal sealed record Group(Seq<CanvasCommand> Commands) : CanvasAction;
 }

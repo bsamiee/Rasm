@@ -31,7 +31,9 @@ public closed record Vignette : IEffect<Vignette> {
 
         public bool Elliptical { get; init; }
         public UnitPoint Center { get; init; } = UnitPoint.Center;
+
         [Unit(RatioUnit.DecimalFraction)][Range(0d, double.PositiveInfinity)][Usual(0d, 0.5d)] public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.2f * float.Sqrt(float.Tau) / 3f);
+
         public Unicolour Pull { get; init; } = new(ColourSpace.RgbLinear, 0d);
 
         public Fin<DistanceField.Placed> Boundary(PixelExtent canvas) {
@@ -44,6 +46,7 @@ public closed record Vignette : IEffect<Vignette> {
     }
 
     public static Vignette Default { get; } = new Natural();
+
     [Range(0d, 1d)] public float Highlights { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);

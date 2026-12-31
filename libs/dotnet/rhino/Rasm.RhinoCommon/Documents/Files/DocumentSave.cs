@@ -25,18 +25,24 @@ public enum SaveDestination {
 
 public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
     public Option<SaveDestination> Destination { get; init; }
-
     public Option<(Guid PlugIn, uint Index)> Format { get; init; }
-
     public Option<WriteState> State { get; init; }
-
     public bool Automatic { get; init; }
-
     public bool Selected { get; init; }
-
     public bool Batch { get; init; }
-
     public Option<(uint Code, string Reason)> Failure { get; init; }
+
+    private static Fin<DocumentSave> Fact(uint document, rhino_file_write row)
+        => (Conversions.Known(row.destination), Conversions.Known(row.state))
+            .Apply((destination, state) => new DocumentSave(document, FilePath.From(Native.Text(row.path)).ToOption()) {
+                Destination = Some((SaveDestination)destination),
+                Format = Conversions.Present(row.file_type).Map(plugIn => (PlugIn: plugIn, Index: row.file_type_index)),
+                State = Some((WriteState)state),
+                Automatic = row.autosave,
+                Selected = row.selected,
+                Batch = row.batch,
+                Failure = Conversions.Present(row.failure is not 0, (Code: row.failure, Reason: Native.Text(row.reason))),
+            }).As();
 
     // --- [READS]
 
@@ -57,18 +63,6 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
             Selected = args.ExportSelected,
         };
     }
-
-    private static Fin<DocumentSave> Fact(uint document, rhino_file_write row)
-        => (Conversions.Known(row.destination), Conversions.Known(row.state))
-            .Apply((destination, state) => new DocumentSave(document, FilePath.From(Native.Text(row.path)).ToOption()) {
-                Destination = Some((SaveDestination)destination),
-                Format = Conversions.Present(row.file_type).Map(plugIn => (PlugIn: plugIn, Index: row.file_type_index)),
-                State = Some((WriteState)state),
-                Automatic = row.autosave,
-                Selected = row.selected,
-                Batch = row.batch,
-                Failure = Conversions.Present(row.failure is not 0, (Code: row.failure, Reason: Native.Text(row.reason))),
-            }).As();
 
     // --- [WRITES]
 

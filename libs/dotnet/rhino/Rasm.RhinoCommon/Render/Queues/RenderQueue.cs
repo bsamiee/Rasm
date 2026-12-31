@@ -25,13 +25,14 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     internal static StoreCodec<JsonElement> Codec { get; } = StoreCodec.Json<JsonElement>(s_options);
 
     public string Name { get; init; } = "renders";
-
     public Storage.ExecutionPolicy Policy { get; init; } = new(Retry: Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(6));
 
     public static RenderQueue In(FolderPath folder) {
         FolderAddress address = new(folder);
         return new(address, folder, address.Clock);
     }
+
+    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(Now, body, Policy).RunAsync(env).AsTask(), env.Token));
 
     // --- [CODECS]
 
@@ -42,21 +43,21 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     // --- [FILES]
 
+    internal Fin<FolderPath> Tiles => Folder.Subfolder([s_tiles]);
+
+    public IO<long> Bytes
+        => IO.liftAsync(env => Task.Run(() => Directory.Exists(Folder.To())
+            ? new DirectoryInfo(Folder.To()).EnumerateFiles("*", SearchOption.AllDirectories).Sum(static file => file.Length) : 0L, env.Token));
+
     public Fin<FilePath> Model(Guid submission)
         => from models in Folder.Subfolder([s_models])
            from name in Part(submission)
            select models[name, s_model];
 
-    internal Fin<FolderPath> Tiles => Folder.Subfolder([s_tiles]);
-
     internal static Fin<FolderPath> JobTiles(Fin<FolderPath> root, Guid job)
         => root.Bind(folder => Part(job).Bind(name => folder.Subfolder([name])));
 
     private static Fin<NamePart> Part(Guid id) => NamePart.From(id.ToString("N"));
-
-    public IO<long> Bytes
-        => IO.liftAsync(env => Task.Run(() => Directory.Exists(Folder.To())
-            ? new DirectoryInfo(Folder.To()).EnumerateFiles("*", SearchOption.AllDirectories).Sum(static file => file.Length) : 0L, env.Token));
 
     // --- [SUBMISSION]
 
@@ -135,7 +136,6 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
            select marked || stopped;
 
     public IO<bool> Resume(Guid id) => Released(id, new ReleaseAction.Requeue(None));
-
     public IO<bool> Prioritize(Guid id, int priority) => Released(id, new ReleaseAction.Prioritize(priority));
 
     public IO<bool> MoveToFront(params Seq<Guid> ids)
@@ -166,8 +166,4 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
         => toHashSet(items.Choose(static item => Decoded(item.Id, item.Data, None).ToOption().Map(static job => job.Submission)));
 
     internal static IO<Unit> Removed(FolderPath folder) => when(Directory.Exists(folder.To()), IO.lift(() => Directory.Delete(folder.To(), recursive: true))).As();
-
-    // --- [STORE]
-
-    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(Now, body, Policy).RunAsync(env).AsTask(), env.Token));
 }

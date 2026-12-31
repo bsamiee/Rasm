@@ -35,6 +35,70 @@ internal sealed class GripHost : CustomObjectGrips {
 
     private readonly record struct Sample(int Index, Binding Binding, Point3d Place);
 
+    private sealed class GeometryPublication(uint document, ObjectRevision origin, Func<Option<RhinoObject>, IO<Unit>> terminal) : IDisposable {
+        private readonly object _request = new();
+        private Seq<ObjectRevision> _added;
+        private uint _replacement;
+        private bool _closed;
+
+        internal IO<Unit> Watch => IO.lift(() => {
+            RhinoDoc.ReplaceRhinoObject += Replacing;
+            RhinoDoc.AddRhinoObject += Added;
+            RhinoDoc.CloseDocument += Closing;
+        }) >> (RhinoApp.IsRunningHeadless ? MainLoop.Post(IO.lift(() => Complete(Installed()))) : IO.lift(() => RhinoApp.Idle += Idle));
+
+        internal IO<Unit> Mark(GeometryBase geometry)
+            => IO.lift(() => geometry.HasUserData ? Optional(geometry.UserData.Find(typeof(GripGeometryReceipt)) as GripGeometryReceipt) : None)
+                .Bind(found => found.Match(
+                    Some: existing => IO.lift(() => ignore(existing.Request = new(_request))),
+                    None: () => Scopes.Transfer(static () => new GripGeometryReceipt(),
+                        receipt => IO.lift(() => ignore(receipt.Request = new(_request)))
+                            >> Calls.Accepted(() => geometry.UserData.Add(receipt))).Uninterrupted));
+
+        private bool Matches(GripGeometryReceipt receipt)
+            => receipt.Request is { } marker && marker.TryGetTarget(out object? request) && ReferenceEquals(request, _request);
+
+        private bool Matches(RhinoObject owner)
+            => owner.Geometry is { HasUserData: true } geometry
+                && geometry.UserData.Find(typeof(GripGeometryReceipt)) is GripGeometryReceipt receipt && Matches(receipt);
+
+        private void Replacing(object? sender, RhinoReplaceObjectEventArgs args)
+            => _replacement = args.DocumentSerialNumber == document && args.Document is { UndoActive: false, RedoActive: false } && args.ObjectId == origin.Id
+                && args.OldRhinoObject?.RuntimeSerialNumber == origin.RuntimeSerialNumber && args.NewRhinoObject is { } next && Matches(next)
+                    ? next.RuntimeSerialNumber : _replacement;
+
+        private void Added(object? sender, RhinoObjectEventArgs args)
+            => _added = args.TheObject is { } next && next.Document is { UndoActive: false, RedoActive: false } doc
+                && doc.RuntimeSerialNumber == document && Matches(next)
+                ? _added.Add(new ObjectRevision(next.Id, next.RuntimeSerialNumber)) : _added;
+
+        private Option<RhinoObject> Installed()
+            => RhinoDoc.Live(document).Map(live => _added.Distinct().Filter(added => _replacement is not 0u ? added.Id == origin.Id && added.RuntimeSerialNumber == _replacement
+                       : added.Id != origin.Id && live.Objects.FindId(origin.Id)?.RuntimeSerialNumber == origin.RuntimeSerialNumber)
+                    .Choose(added => Optional(live.Objects.FindId(added.Id))
+                        .Filter(owner => !owner.IsDeleted && owner.RuntimeSerialNumber == added.RuntimeSerialNumber && Matches(owner)))
+                    .Take(2).Strict()).IfNone([]) is [var installed] ? Some(installed) : None;
+
+        private void Closing(object? sender, DocumentEventArgs args) => _ = args.DocumentSerialNumber == document ? Complete(None) : unit;
+
+        private void Idle(object? sender, EventArgs args) => _ = Complete(Installed());
+
+        private Unit Complete(Option<RhinoObject> installed)
+            => _closed ? unit : fun(Dispose)().Return(installed.Iter(owner => _ =
+                owner.Geometry is { HasUserData: true } geometry
+                && geometry.UserData.Find(typeof(GripGeometryReceipt)) is GripGeometryReceipt receipt && Matches(receipt)
+                    ? geometry.UserData.Remove(receipt) ? fun(receipt.Dispose)() : ignore(receipt.Request = null) : unit)
+                .Return(ignore(Session.Run(terminal(installed)))));
+
+        public void Dispose() {
+            _closed = true;
+            RhinoApp.Idle -= Idle;
+            RhinoDoc.CloseDocument -= Closing;
+            RhinoDoc.AddRhinoObject -= Added;
+            RhinoDoc.ReplaceRhinoObject -= Replacing;
+        }
+    }
+
     private static readonly Lazy<Unit> s_enabled = new(static () => {
         UserData.RegisterType(typeof(GripGeometryReceipt));
         RegisterGripsEnabler(static owner => Optional(owner.Document?.RuntimeData.TryGetValue<Func<RhinoObject, bool>>((typeof(WidgetHost.Grips), owner.Id)))
@@ -52,6 +116,8 @@ internal sealed class GripHost : CustomObjectGrips {
     private object? _request;
 
     private GripHost(Attachment attachment) => _attachment = attachment;
+
+    private bool Busy => _publishing || GripsMoved || Dragging();
 
     private static Seq<Binding> Bound(Seq<WidgetPart> parts)
         => parts.Filter(static part => part.Input is PartInput.Hold && part.Viewport.IsNone)
@@ -92,6 +158,9 @@ internal sealed class GripHost : CustomObjectGrips {
         _attachment = held with { Bindings = bindings };
         return true;
     }
+
+    private IO<Unit> Detach()
+        => IO.lift(() => Optional(Interlocked.Exchange(ref _attachment, value: null))).Bind(prior => prior.Filter(_ => !_publishing).Traverse(Released).As().Map(unit)).OnMainThread;
 
     // --- [HOSTING]
 
@@ -151,8 +220,6 @@ internal sealed class GripHost : CustomObjectGrips {
                AcceptsInputIn = viewport => visibleIn(viewport).Bind(live => live ? painted.Shown.AcceptsInputIn(viewport) : IO.pure(value: false)),
            }, painted.Refreshed >> reattach);
 
-    private bool Busy => _publishing || GripsMoved || Dragging();
-
     private static bool TurnOff(RhinoObject owner) {
         owner.GripsOn = false;
         return !owner.GripsOn;
@@ -197,9 +264,6 @@ internal sealed class GripHost : CustomObjectGrips {
         }))));
 
     protected override void OnResetMeshes() => ignore(Session.Run(Detach().Ensuring(IO.lift(base.OnResetMeshes))));
-
-    private IO<Unit> Detach()
-        => IO.lift(() => Optional(Interlocked.Exchange(ref _attachment, value: null))).Bind(prior => prior.Filter(_ => !_publishing).Traverse(Released).As().Map(unit)).OnMainThread;
 
     private IO<Unit> Queued(Attachment held)
         => from requested in IO.lift(() => _request ??= held.Request())
@@ -266,70 +330,6 @@ internal sealed class GripHost : CustomObjectGrips {
                 installed => installed.Traverse(candidate.Publish).As().Map(unit)
                     .Ensuring(Released(held).Ensuring(IO.lift(() => ignore(_publishing = false))))),
             pending => pending.Mark(candidate.Shape) >> pending.Watch).Map(_ => candidate.Shape);
-
-    private sealed class GeometryPublication(uint document, ObjectRevision origin, Func<Option<RhinoObject>, IO<Unit>> terminal) : IDisposable {
-        private readonly object _request = new();
-        private Seq<ObjectRevision> _added;
-        private uint _replacement;
-        private bool _closed;
-
-        internal IO<Unit> Mark(GeometryBase geometry)
-            => IO.lift(() => geometry.HasUserData ? Optional(geometry.UserData.Find(typeof(GripGeometryReceipt)) as GripGeometryReceipt) : None)
-                .Bind(found => found.Match(
-                    Some: existing => IO.lift(() => ignore(existing.Request = new(_request))),
-                    None: () => Scopes.Transfer(static () => new GripGeometryReceipt(),
-                        receipt => IO.lift(() => ignore(receipt.Request = new(_request)))
-                            >> Calls.Accepted(() => geometry.UserData.Add(receipt))).Uninterrupted));
-
-        internal IO<Unit> Watch => IO.lift(() => {
-            RhinoDoc.ReplaceRhinoObject += Replacing;
-            RhinoDoc.AddRhinoObject += Added;
-            RhinoDoc.CloseDocument += Closing;
-        }) >> (RhinoApp.IsRunningHeadless ? MainLoop.Post(IO.lift(() => Complete(Installed()))) : IO.lift(() => RhinoApp.Idle += Idle));
-
-        private bool Matches(GripGeometryReceipt receipt)
-            => receipt.Request is { } marker && marker.TryGetTarget(out object? request) && ReferenceEquals(request, _request);
-
-        private bool Matches(RhinoObject owner)
-            => owner.Geometry is { HasUserData: true } geometry
-                && geometry.UserData.Find(typeof(GripGeometryReceipt)) is GripGeometryReceipt receipt && Matches(receipt);
-
-        private void Replacing(object? sender, RhinoReplaceObjectEventArgs args)
-            => _replacement = args.DocumentSerialNumber == document && args.Document is { UndoActive: false, RedoActive: false } && args.ObjectId == origin.Id
-                && args.OldRhinoObject?.RuntimeSerialNumber == origin.RuntimeSerialNumber && args.NewRhinoObject is { } next && Matches(next)
-                    ? next.RuntimeSerialNumber : _replacement;
-
-        private void Added(object? sender, RhinoObjectEventArgs args)
-            => _added = args.TheObject is { } next && next.Document is { UndoActive: false, RedoActive: false } doc
-                && doc.RuntimeSerialNumber == document && Matches(next)
-                ? _added.Add(new ObjectRevision(next.Id, next.RuntimeSerialNumber)) : _added;
-
-        private Option<RhinoObject> Installed()
-            => RhinoDoc.Live(document).Map(live => _added.Distinct().Filter(added => _replacement is not 0u ? added.Id == origin.Id && added.RuntimeSerialNumber == _replacement
-                       : added.Id != origin.Id && live.Objects.FindId(origin.Id)?.RuntimeSerialNumber == origin.RuntimeSerialNumber)
-                    .Choose(added => Optional(live.Objects.FindId(added.Id))
-                        .Filter(owner => !owner.IsDeleted && owner.RuntimeSerialNumber == added.RuntimeSerialNumber && Matches(owner)))
-                    .Take(2).Strict()).IfNone([]) is [var installed] ? Some(installed) : None;
-
-        private void Closing(object? sender, DocumentEventArgs args) => _ = args.DocumentSerialNumber == document ? Complete(None) : unit;
-
-        private void Idle(object? sender, EventArgs args) => _ = Complete(Installed());
-
-        private Unit Complete(Option<RhinoObject> installed)
-            => _closed ? unit : fun(Dispose)().Return(installed.Iter(owner => _ =
-                owner.Geometry is { HasUserData: true } geometry
-                && geometry.UserData.Find(typeof(GripGeometryReceipt)) is GripGeometryReceipt receipt && Matches(receipt)
-                    ? geometry.UserData.Remove(receipt) ? fun(receipt.Dispose)() : ignore(receipt.Request = null) : unit)
-                .Return(ignore(Session.Run(terminal(installed)))));
-
-        public void Dispose() {
-            _closed = true;
-            RhinoApp.Idle -= Idle;
-            RhinoDoc.CloseDocument -= Closing;
-            RhinoDoc.AddRhinoObject -= Added;
-            RhinoDoc.ReplaceRhinoObject -= Replacing;
-        }
-    }
 
     private IO<Unit> Released(Attachment held)
         => _queued.Exchange(static _ => []).Bind(_ => Holds.Ended(this)) >> IO.lift(() => {

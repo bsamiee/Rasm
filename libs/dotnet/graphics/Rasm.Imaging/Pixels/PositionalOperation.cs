@@ -23,7 +23,6 @@ public sealed partial class ChannelSource {
 
 public sealed record DifferenceGain(float Low, float High) {
     public float Target { get; init; }
-
     public float Floor { get; init; }
 
     public static DifferenceGain Fixed(float gain) => new(gain, gain);
@@ -51,6 +50,7 @@ public closed record PositionalOperation {
         public float Midpoint { get; init; } = 0.5f;
         public DifferenceAlpha Alpha { get; init; } = DifferenceAlpha.Opaque;
     }
+
     public sealed record Overlay(Picture Field, SignalLight Line, Gamut Working) : PositionalOperation {
         public PixelMeasure Of { get; init; } = PixelMeasure.Light;
         public Option<float> Reference { get; init; }
@@ -65,6 +65,7 @@ public closed record PositionalOperation {
         public float Dim { get; init; } = 1f;
         public Option<OverlayHatch> Hatch { get; init; }
     }
+
     public sealed record Matte(Picture Table) : PositionalOperation {
         public static Fin<Picture> Of(Picture ids, Map<ushort, Vector3> colors)
             => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(Picture (size) => {
@@ -73,6 +74,7 @@ public closed record PositionalOperation {
                 return new Picture.Positional(ids, new Matte(Picture.Of(new PixelFrame(default, size, size, new PixelContent.Values(), entries))));
             });
     }
+
     public sealed record ColorFill(Vector4 Color, BlendingMode Mode, BlendingSpace Space, uint Seed = 0u) : PositionalOperation;
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
     public sealed record Channels(Picture Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;

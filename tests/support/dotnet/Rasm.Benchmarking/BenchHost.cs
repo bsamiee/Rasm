@@ -23,32 +23,6 @@ namespace Rasm.Benchmarking;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class PerformanceCoreEngineFactory : IEngineFactory {
-    public IEngine Create(EngineParameters engineParameters) => new PerformanceCoreEngine(new EngineFactory().Create(engineParameters));
-}
-
-file sealed class PerformanceCoreEngine(IEngine engine) : IEngine {
-    public async ValueTask<RunResults> RunAsync() {
-        using IDisposable raised = DarwinKernel.RaiseThreadPriority();
-        return await engine.RunAsync().ConfigureAwait(false);
-    }
-}
-
-file sealed class HostThreadValidator : IValidator {
-    internal static IToolchain HostThread { get; } = InProcessEmitToolchain.From(new InProcessEmitSettings { ExecuteOnSeparateThread = false });
-
-    public bool TreatsWarningsAsErrors => true;
-
-    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters)
-        => validationParameters.Benchmarks
-            .Where(static benchmark => !HostThread.Equals(benchmark.Job.Infrastructure.Toolchain))
-            .Select(static benchmark => new ValidationError(isCritical: true, "This suite runs inside its host, so it takes no runtime or toolchain option.", benchmark))
-            .ToAsyncEnumerable();
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public closed record BenchHost {
     public sealed record Headless : BenchHost;
     public sealed record Metal(TimeProvider Clock, TimeSpan CompletionTimeout) : BenchHost;
@@ -118,4 +92,28 @@ public closed record BenchHost {
             (Profile.Proxy or Profile.Analysis or Profile.Trace, _) => [hosted.WithWarmupCount(1).WithIterationCount(5).WithId(profile.ToString()).AsDefault()],
         };
     }
+}
+
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class PerformanceCoreEngineFactory : IEngineFactory {
+    public IEngine Create(EngineParameters engineParameters) => new PerformanceCoreEngine(new EngineFactory().Create(engineParameters));
+}
+
+file sealed class PerformanceCoreEngine(IEngine engine) : IEngine {
+    public async ValueTask<RunResults> RunAsync() {
+        using IDisposable raised = DarwinKernel.RaiseThreadPriority();
+        return await engine.RunAsync().ConfigureAwait(false);
+    }
+}
+
+file sealed class HostThreadValidator : IValidator {
+    internal static IToolchain HostThread { get; } = InProcessEmitToolchain.From(new InProcessEmitSettings { ExecuteOnSeparateThread = false });
+
+    public bool TreatsWarningsAsErrors => true;
+
+    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters)
+        => validationParameters.Benchmarks
+            .Where(static benchmark => !HostThread.Equals(benchmark.Job.Infrastructure.Toolchain))
+            .Select(static benchmark => new ValidationError(isCritical: true, "This suite runs inside its host, so it takes no runtime or toolchain option.", benchmark))
+            .ToAsyncEnumerable();
 }

@@ -16,14 +16,14 @@ namespace Rasm.Metal.Benchmarks;
 
 [BenchmarkCategory("Metal", "PictureGraph")]
 public class PictureGraphBenchmarks {
+    private const int Stages = 24;
+
     private Picture? _pass;
     private Seq<KernelResource> _readings;
     private HashMap<UInt128, UInt128> _contents;
     private GpuSupport? _support;
     private int _expectedNodes;
     private ulong _expectedDigest;
-
-    private const int Stages = 24;
 
     [Params(false, true)]
     public bool RetainsIntermediates { get; init; }
@@ -43,26 +43,6 @@ public class PictureGraphBenchmarks {
         _expectedDigest = DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]);
     }
 
-    [Benchmark]
-    public int Compile() => Compiled().Count;
-
-    [GlobalCleanup]
-    public void Verify() {
-        Seq<Node> compiled = Compiled();
-        DigestValidator.RequireEqual(nameof(Compile), _expectedNodes, compiled.Count);
-        DigestValidator.RequireEqual(
-            nameof(Compile), _expectedDigest, DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
-    }
-
-    private PictureGraph Lower(Picture root)
-        => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString()), static _ => Option<Seq<scheduling_constant>>.None, DigestValidator.Required(_support)).ThrowIfFail();
-
-    private Seq<Node> Compiled() {
-        PictureGraph graph = Lower(DigestValidator.Required(_pass));
-        _ = graph.Identified();
-        return graph.Compiled(_contents, static _ => None);
-    }
-
     private static Picture FusedChain(int stages) {
         ColorTransform[] grades = [
             new ColorTransform.Affine(Matrix4x4.CreateScale(0.99f, 1f, 1.01f)),
@@ -76,5 +56,25 @@ public class PictureGraphBenchmarks {
         EffectContext context = new(PixelExtent.Reference, Gamut.Acescg, DisplayDevice.DisplayP3) { Depth = OutputDepth.UInt8 };
         Picture root = Plates.Look(stages).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run().Root;
         return (root, FramePassBenchmarks.LiveReadings(root).Reads);
+    }
+
+    [Benchmark]
+    public int Compile() => Compiled().Count;
+
+    private PictureGraph Lower(Picture root)
+        => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString()), static _ => Option<Seq<scheduling_constant>>.None, DigestValidator.Required(_support)).ThrowIfFail();
+
+    private Seq<Node> Compiled() {
+        PictureGraph graph = Lower(DigestValidator.Required(_pass));
+        _ = graph.Identified();
+        return graph.Compiled(_contents, static _ => None);
+    }
+
+    [GlobalCleanup]
+    public void Verify() {
+        Seq<Node> compiled = Compiled();
+        DigestValidator.RequireEqual(nameof(Compile), _expectedNodes, compiled.Count);
+        DigestValidator.RequireEqual(
+            nameof(Compile), _expectedDigest, DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
     }
 }

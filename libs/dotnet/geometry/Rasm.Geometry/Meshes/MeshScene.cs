@@ -13,27 +13,23 @@ public sealed record MeshPlacement(MeshShape Shape) {
     private readonly (double X, double Y, double Z)? _origin;
 
     public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
+    public uint Identity { get; init; }
+    public bool Shelters { get; init; }
+
     public (double X, double Y, double Z) Origin {
         get => _origin ?? Shape.Origin;
         init => _origin = value;
     }
-
-    public uint Identity { get; init; }
-
-    public bool Shelters { get; init; }
 }
 
 public sealed unsafe class MeshScene : IDisposable {
     internal NativeResource Native { get; }
-
     public (double X, double Y, double Z) Origin { get; }
 
     private MeshScene(nint scene, (double X, double Y, double Z) origin) {
         Native = new(scene, static address => NativeMethods.mesh_scene_destroy((mesh_scene*)address));
         Origin = origin;
     }
-
-    public void Dispose() => Native.Dispose();
 
     public static IO<MeshScene> Of(Seq<MeshPlacement> placements, Option<IProgress<double>> progress = default)
         => (from token in cancelToken
@@ -58,8 +54,6 @@ public sealed unsafe class MeshScene : IDisposable {
 
     private static Vector3 From((double X, double Y, double Z) origin, (double X, double Y, double Z) point)
         => new((float)(point.X - origin.X), (float)(point.Y - origin.Y), (float)(point.Z - origin.Z));
-
-    // --- [SEARCHES]
 
     public IO<(ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<float> Distances)> Nearest(
         ReadOnlyMemory<Vector3> points, UnitsNet.Length reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
@@ -87,6 +81,8 @@ public sealed unsafe class MeshScene : IDisposable {
             };
             return NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancelled, share, (mesh_lines**)made);
         }));
+
+    public void Dispose() => Native.Dispose();
 }
 
 public sealed unsafe class MeshLines : IDisposable {
@@ -94,7 +90,12 @@ public sealed unsafe class MeshLines : IDisposable {
 
     internal MeshLines(nint lines) => Native = new NativeResource(lines, static address => NativeMethods.mesh_lines_destroy((mesh_lines*)address));
 
-    public void Dispose() => Native.Dispose();
+    public ReadOnlyMemory<mesh_segment> Segments
+        => Native.Retained(static lines => {
+            mesh_segment* first = null;
+            nuint count = NativeMethods.mesh_lines_segments_read((mesh_lines*)lines, &first);
+            return (ReadOnlyMemory<mesh_segment>)new ReadOnlySpan<mesh_segment>(first, checked((int)count)).ToArray();
+        });
 
     public static IO<MeshLines> Of(params Seq<(ReadOnlyMemory<mesh_line_point> Points, bool Closed)> strokes)
         => Loaded.Bind(_ => IO.lift(() => {
@@ -103,12 +104,7 @@ public sealed unsafe class MeshLines : IDisposable {
             return Made(nameof(mesh_line), static lines => new MeshLines(lines), made => NativeMethods.mesh_lines_create(First(stated), (nuint)stated.Length, (mesh_lines**)made));
         }));
 
-    public ReadOnlyMemory<mesh_segment> Segments
-        => Native.Retained(static lines => {
-            mesh_segment* first = null;
-            nuint count = NativeMethods.mesh_lines_segments_read((mesh_lines*)lines, &first);
-            return (ReadOnlyMemory<mesh_segment>)new ReadOnlySpan<mesh_segment>(first, checked((int)count)).ToArray();
-        });
+    public void Dispose() => Native.Dispose();
 }
 
 public sealed unsafe class MeshDrainage : IDisposable {

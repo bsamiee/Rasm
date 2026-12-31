@@ -39,7 +39,6 @@ public closed record FrameArrangement {
     }
 
     public sealed record Align(Seq<Guid> Ids, PhysicalAxis Axis, FrameAlignment Alignment) : FrameArrangement;
-
     public sealed record Distribute(Seq<Guid> Ids, PhysicalAxis Axis) : FrameArrangement;
 
     public Seq<Guid> Members
@@ -111,7 +110,6 @@ public sealed record DetailState(
 
 public closed record DetailSource {
     public sealed record Page(RhinoPageView View) : DetailSource;
-
     public sealed record Archived(File3dm Model, Guid Layout) : DetailSource;
 }
 

@@ -19,12 +19,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
     private Option<(nint Sequence, nint ChangeCount, Option<DataTransfer> Value)> _read;
 
     internal AppKitDragging() { }
-
     internal AppKitDragging(NativeHandle handle) : base(handle) { }
-
-    // --- [DESTINATION]
-
-    internal Option<DataTransfer> Read(INSDraggingInfo sender) => Read(sender.DraggingSequenceNumber, sender.DraggingPasteboard);
 
     private Option<DataTransfer> Read(nint sequence, NSPasteboard board) {
         nint count = board.ChangeCount;
@@ -37,6 +32,9 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
             });
     }
 
+    // --- [DESTINATION]
+
+    internal Option<DataTransfer> Read(INSDraggingInfo sender) => Read(sender.DraggingSequenceNumber, sender.DraggingPasteboard);
     internal void Finished() => _read = None;
 
     // --- [SOURCE]
@@ -54,14 +52,6 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
         });
     }
 
-    private static NSDraggingItem Item(INSPasteboardWriting writer, Option<NSImage> picture, SKPoint at) {
-        NSDraggingItem item = new(writer);
-        picture.Match(
-            Some: image => item.SetDraggingFrame(new CGRect(at.X - image.Size.Width / 2, at.Y - image.Size.Height / 2, image.Size.Width, image.Size.Height), image),
-            None: () => item.DraggingFrame = new CGRect(at.X, at.Y, 1, 1));
-        return item;
-    }
-
     [Export("draggingSession:sourceOperationMaskForDraggingContext:")]
     public NSDragOperation Masked(NSDraggingSession session, NSDraggingContext context)
         => context switch {
@@ -75,9 +65,6 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
         => _followed.Find(session.DraggingSequenceNumber).Iter(outside =>
             session.AnimatesToStartingPositionsOnCancelOrFail = !Followed(outside, EditPhase.Step));
 
-    private static bool Followed(Func<EditPhase, IO<bool>> outside, EditPhase phase)
-        => HostFaults.Observed(outside(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None).IfFail(alternative: false);
-
     [Export("draggingSession:endedAtPoint:operation:")]
     public void Ended(NSDraggingSession session, CGPoint _, NSDragOperation operation) {
         nint sequence = session.DraggingSequenceNumber;
@@ -87,6 +74,19 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
             ignore(Followed(outside, operation is NSDragOperation.None && NSEvent.CurrentPressedMouseButtons is 0u ? EditPhase.Commit : EditPhase.Cancel)));
         _read = _read.Filter(held => held.Sequence != sequence);
     }
+
+    private static NSDraggingItem Item(INSPasteboardWriting writer, Option<NSImage> picture, SKPoint at) {
+        NSDraggingItem item = new(writer);
+        picture.Match(
+            Some: image => item.SetDraggingFrame(new CGRect(at.X - image.Size.Width / 2, at.Y - image.Size.Height / 2, image.Size.Width, image.Size.Height), image),
+            None: () => item.DraggingFrame = new CGRect(at.X, at.Y, 1, 1));
+        return item;
+    }
+
+    private static bool Followed(Func<EditPhase, IO<bool>> outside, EditPhase phase)
+        => HostFaults.Observed(outside(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None).IfFail(alternative: false);
+
+    // --- [CLEANUP]
 
     protected override void Dispose(bool disposing) {
         if (disposing) (_followed, _read) = ([], None);
@@ -99,6 +99,8 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
 public static class AppKitPasteboard {
     private static readonly Class s_url = new(typeof(NSUrl));
 
+    internal static string[] Kinds => [DataTransfer.Format, FileType, ColorType, TextType, PngType, TiffType];
+
     private static string TextType => Named(NSPasteboardType.String.GetConstant());
     private static string FileType => Named(NSPasteboardType.FileUrl.GetConstant());
     private static string ColorType => Named(NSPasteboardType.Color.GetConstant());
@@ -106,10 +108,7 @@ public static class AppKitPasteboard {
     private static string PngType => Named(NSPasteboardType.Png.GetConstant());
     private static string TiffType => Named(NSPasteboardType.Tiff.GetConstant());
 
-    internal static string[] Kinds => [DataTransfer.Format, FileType, ColorType, TextType, PngType, TiffType];
-
     internal static bool IsText(string kind) => string.Equals(kind, TextType, StringComparison.Ordinal);
-
     private static string Named(NSString? constant) => constant?.ToString() ?? throw new UnreachableException();
 
     // --- [READING]

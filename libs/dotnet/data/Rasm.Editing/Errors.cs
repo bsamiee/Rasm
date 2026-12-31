@@ -13,6 +13,5 @@ public sealed partial class EditingReason : IFaultReason {
     public static readonly EditingReason Unfit = new("does not fit", nameof(Unfit));
 
     public string Message { get; }
-
     internal string Name { get; }
 }

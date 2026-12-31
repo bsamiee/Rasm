@@ -24,6 +24,9 @@ public static class GrasshopperSettings {
 
     // --- [CHOICES]
 
+    public static Preference<CanvasAppearanceMode> CanvasAppearance { get; } = Choice<CanvasAppearanceMode>(Settings.CanvasAppearance);
+    public static Preference<Language> PrimaryLanguage { get; } = Choice<Language>(Settings.PrimaryUiLang);
+
     extension<T>(Settings.Setting<T> setting) where T : notnull {
         public Preference<T> Preference => setting.Stated(identity, static value => value);
 
@@ -33,10 +36,6 @@ public static class GrasshopperSettings {
                 value => IO.lift(() => from(value).Map(held => ignore(setting.Value = held))),
                 Some(HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
     }
-
-    public static Preference<CanvasAppearanceMode> CanvasAppearance { get; } = Choice<CanvasAppearanceMode>(Settings.CanvasAppearance);
-
-    public static Preference<Language> PrimaryLanguage { get; } = Choice<Language>(Settings.PrimaryUiLang);
 
     private static Preference<T> Choice<T>(Settings.Setting<int> setting) where T : struct, Enum
         => setting.Stated(

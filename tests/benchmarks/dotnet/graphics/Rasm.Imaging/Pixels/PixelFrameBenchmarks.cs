@@ -13,6 +13,7 @@ namespace Rasm.Imaging.Benchmarks.Pixels;
 [BenchmarkCategory("Pixels", CpuCounterDiagnoser.ProcessCounters)]
 public class PixelFrameBenchmarks {
     private PixelFrame? _frame;
+
     private Vector4[] _canvas = [];
     private ulong _canvasExpected;
 
@@ -28,21 +29,6 @@ public class PixelFrameBenchmarks {
     [ParamsAllValues]
     public bool Associated { get; init; }
 
-    private (PixelExtent Extent, Rectangle Window, PixelFrame Frame) BuildFrame() {
-        PixelExtent extent = Plates.Extent(Size);
-        PixelExtent size = Cropped ? PixelExtent.Validated(extent.Width / 2, extent.Height / 2).ThrowIfFail() : extent;
-        Point origin = new((extent.Width - size.Width) / 3, (extent.Height - size.Height) * 2 / 3);
-        PixelContent.Colors content = new(Associated ? AlphaConvention.Associated : AlphaConvention.Straight, ColorEncoding.Srgb);
-        PixelFrame frame = Plates.Hdr(size, content, origin: origin, extent: extent);
-        DigestValidator.RequireEqual(nameof(BuildFrame), (origin, size, extent), (frame.Origin, frame.Size, frame.Extent));
-        return (extent, new Rectangle(origin.X, origin.Y, size.Width, size.Height), frame);
-    }
-
-    private static Vector4 SourceAt(PixelFrame frame, Rectangle window, int x, int y)
-        => window.Contains(x, y) ? frame.View.Span[y - window.Y, x - window.X] : Vector4.Zero;
-
-    // --- [CANVAS]
-
     [GlobalSetup(Target = nameof(Copy))]
     public void PrepareCanvas() {
         (PixelExtent extent, Rectangle window, PixelFrame frame) = BuildFrame();
@@ -57,17 +43,6 @@ public class PixelFrameBenchmarks {
         }));
         _canvasExpected = Plates.Digest(nameof(Copy), _canvas);
     }
-
-    [Benchmark]
-    public Vector4[] Copy() {
-        DigestValidator.Required(_frame).CopyTo(_canvas, AlphaConvention.Associated);
-        return _canvas;
-    }
-
-    [GlobalCleanup(Target = nameof(Copy))]
-    public void VerifyCanvas() => DigestValidator.RequireEqual(nameof(Copy), _canvasExpected, DigestValidator.HashSpan(_canvas));
-
-    // --- [SAMPLES]
 
     [GlobalSetup(Target = nameof(Samples))]
     public void PrepareSamples() {
@@ -91,12 +66,34 @@ public class PixelFrameBenchmarks {
     }
 
     [Benchmark]
+    public Vector4[] Copy() {
+        DigestValidator.Required(_frame).CopyTo(_canvas, AlphaConvention.Associated);
+        return _canvas;
+    }
+
+    [Benchmark]
     public float[] Samples() {
         PixelFrame frame = DigestValidator.Required(_frame);
         int rowWidth = 3 * frame.Extent.Width;
         _ = Range(0, frame.Extent.Height).Iter(y => frame.Samples(y, _samples.AsSpan(y * rowWidth, rowWidth)));
         return _samples;
     }
+
+    private (PixelExtent Extent, Rectangle Window, PixelFrame Frame) BuildFrame() {
+        PixelExtent extent = Plates.Extent(Size);
+        PixelExtent size = Cropped ? PixelExtent.Validated(extent.Width / 2, extent.Height / 2).ThrowIfFail() : extent;
+        Point origin = new((extent.Width - size.Width) / 3, (extent.Height - size.Height) * 2 / 3);
+        PixelContent.Colors content = new(Associated ? AlphaConvention.Associated : AlphaConvention.Straight, ColorEncoding.Srgb);
+        PixelFrame frame = Plates.Hdr(size, content, origin: origin, extent: extent);
+        DigestValidator.RequireEqual(nameof(BuildFrame), (origin, size, extent), (frame.Origin, frame.Size, frame.Extent));
+        return (extent, new Rectangle(origin.X, origin.Y, size.Width, size.Height), frame);
+    }
+
+    private static Vector4 SourceAt(PixelFrame frame, Rectangle window, int x, int y)
+        => window.Contains(x, y) ? frame.View.Span[y - window.Y, x - window.X] : Vector4.Zero;
+
+    [GlobalCleanup(Target = nameof(Copy))]
+    public void VerifyCanvas() => DigestValidator.RequireEqual(nameof(Copy), _canvasExpected, DigestValidator.HashSpan(_canvas));
 
     [GlobalCleanup(Target = nameof(Samples))]
     public void VerifySamples() => DigestValidator.RequireEqual(nameof(Samples), _samplesExpected, DigestValidator.HashSpan(_samples));

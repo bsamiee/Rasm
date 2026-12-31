@@ -12,7 +12,6 @@ public sealed record MassSubject(GeometryBase Source) {
     public double Density { get; init; } = 1d;
 
     public Seq<Transform> Placements { get; init; }
-
     public Option<SubDToBrepOptions> Limit { get; init; }
 
     public static implicit operator MassSubject(GeometryBase source) => new(source);
@@ -28,9 +27,7 @@ public sealed record MassMeasure<T> where T : class, IDisposable {
     private readonly Option<Func<T, Transform, bool>> _moved;
 
     public bool FirstMoments { get; init; } = true;
-
     public bool SecondMoments { get; init; }
-
     public bool ProductMoments { get; init; }
 
     internal MassMeasure(Func<MassMeasure<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,

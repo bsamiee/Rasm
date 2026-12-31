@@ -14,6 +14,11 @@ public enum Durability {
     ContentAndDirectory,
 }
 
+public enum FileWriteMode {
+    Overwrite,
+    CreateNew,
+}
+
 internal sealed record FileClaim(IO<Unit> Undo, IO<Unit> Clear) {
     private static readonly Schedule s_held = Schedule.spaced(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(20);
 
@@ -49,11 +54,6 @@ internal sealed record FileClaim(IO<Unit> Undo, IO<Unit> Clear) {
                 NativeFiles.Answered(target, IO.lift(() => File.Replace(kept, target, staged))),
                 NativeFiles.Answered(kept, IO.lift(() => File.Delete(kept)))))
             | @catch(static error => error.HasException<FileNotFoundException>(), _ => Created(staged, target));
-}
-
-public enum FileWriteMode {
-    Overwrite,
-    CreateNew,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -97,7 +97,6 @@ public static class FilePublication {
             .Bracket());
 
     public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow = false) => IO.lift(() => NativeFiles.Identity(path, follow));
-
     public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(SafeFileHandle handle, object subject) => IO.lift(() => NativeFiles.Identity(handle, subject));
 
     // --- [WRITES]

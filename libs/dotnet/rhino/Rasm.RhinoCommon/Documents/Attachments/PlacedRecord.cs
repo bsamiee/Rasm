@@ -23,22 +23,11 @@ internal sealed record Keeper(RhinoObject Object, Guid Name, string Place, Trans
 
 public sealed record PlacedRecord<T>(
     Func<RhinoObject, string, Fin<Option<T>>> Stored, Func<string, Option<T>, Step<ObjectAttributes>> Store, Func<Seq<Guid>, T> Usual) {
-    public Option<Func<T, Transform, Fin<T>>> Transformed { get; init; }
-
-    internal Option<string> Name { get; init; }
-
     private sealed record Held(Seq<Keeper> Way, PlacedValue<T> Value);
-
     private sealed record Change(PlacedValue<T> Answer, Guid Owner, Seq<Step<ObjectAttributes>> Steps, Seq<(Guid Member, string Key, Step<ObjectAttributes> Step)> Inner);
 
-    // --- [READS]
-
-    public IO<Seq<PlacedValue<T>>> Read(Seq<PlacedObject> placed) => Found(placed).Map(static rows => rows.Map(static row => row.Value).Strict());
-
-    private IO<Seq<Held>> Found(Seq<PlacedObject> placed)
-        => PlacedRecord.Ways(placed, ways => placed.Map(piece => from way in ways(piece)
-                                                                 from kept in First(piece, way)
-                                                                 select new Held(way, new PlacedValue<T>(piece, kept, Usual(way.Map(static keeper => keeper.Name).Strict())))).Traverse(identity).As());
+    public Option<Func<T, Transform, Fin<T>>> Transformed { get; init; }
+    internal Option<string> Name { get; init; }
 
     private Fin<Option<T>> First(PlacedObject piece, Seq<Keeper> keepers)
         => keepers.Map(keeper => Kept(piece, keeper)).Find(static found => found.IsFail || found.Exists(static held => held.IsSome)).IfNone(static () => Option<T>.None);
@@ -50,6 +39,18 @@ public sealed record PlacedRecord<T>(
 
     private Option<DictionaryCodec<Seq<Placed<Point3d>>>> Stand(string place)
         => Name.Filter(_ => place.Length > 0 && Transformed.IsSome).Map(name => DictionaryCodec.Placed<Point3d>($"{name}{place} Stand", 1));
+
+    private Seq<Step<ObjectAttributes>> Steps(PlacedObject piece, string place, Option<T> value)
+        => Seq(Store(place, value)) + Stand(place).Map(stand => stand.Edit<ObjectAttributes>(_ => value.Map(_ => Seq(PlacedRecord.Standing(piece))))).ToSeq();
+
+    // --- [READS]
+
+    public IO<Seq<PlacedValue<T>>> Read(Seq<PlacedObject> placed) => Found(placed).Map(static rows => rows.Map(static row => row.Value).Strict());
+
+    private IO<Seq<Held>> Found(Seq<PlacedObject> placed)
+        => PlacedRecord.Ways(placed, ways => placed.Map(piece => from way in ways(piece)
+                                                                 from kept in First(piece, way)
+                                                                 select new Held(way, new PlacedValue<T>(piece, kept, Usual(way.Map(static keeper => keeper.Name).Strict())))).Traverse(identity).As());
 
     // --- [WRITES]
 
@@ -71,9 +72,6 @@ public sealed record PlacedRecord<T>(
 
     private Change Changed(Held held, PlacedValue<T> answer, Option<T> kept, Seq<(Guid Member, string Key, Step<ObjectAttributes> Step)> inner)
         => new(answer, held.Value.Placed.Owner.Id, Steps(held.Value.Placed, held.Way[0].Place, kept), inner.Strict());
-
-    private Seq<Step<ObjectAttributes>> Steps(PlacedObject piece, string place, Option<T> value)
-        => Seq(Store(place, value)) + Stand(place).Map(stand => stand.Edit<ObjectAttributes>(_ => value.Map(_ => Seq(PlacedRecord.Standing(piece))))).ToSeq();
 
     private IO<Seq<PlacedValue<T>>> Written(RhinoDoc doc, Seq<PlacedObject> placed, Option<ObjectModes> modes, Func<Held, Fin<Change>> change)
         => from rows in Found(placed.Filter(static piece => !piece.Owner.IsReference).Strict())
@@ -105,6 +103,7 @@ public sealed record PlacedRecord<T>(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PlacedRecord {
+    internal static DictionaryCodec<Guid> Name { get; } = DictionaryCodec.Json<Guid>("BlockMember", 1);
 
     // --- [STORES]
 
@@ -125,7 +124,9 @@ public static class PlacedRecord {
 
     // --- [NAMES]
 
-    internal static DictionaryCodec<Guid> Name { get; } = DictionaryCodec.Json<Guid>("BlockMember", 1);
+    public static IO<Seq<Guid>> Ids(Seq<PlacedObject> pieces)
+        => Ways(pieces, way => pieces.Traverse(piece => way(piece).Map(static path => path is [var single] ? single.Name
+            : ContentKeys.Of("PlacedObject", hash => path.Fold(hash, static (held, member) => held.Id(member.Name))).Id)).As());
 
     internal static Fin<FrozenDictionary<Guid, Guid>> Names(InstanceDefinition definition)
         => Conversions.Rows(definition.GetObjects()).Traverse(static member => Name.Read(member)
@@ -166,10 +167,6 @@ public static class PlacedRecord {
                 => Optional(item.Geometry as InstanceReferenceGeometry).Bind(placed => Optional(model.AllInstanceDefinitions.FindId(placed.ParentIdefId)));
         }
     }
-
-    public static IO<Seq<Guid>> Ids(Seq<PlacedObject> pieces)
-        => Ways(pieces, way => pieces.Traverse(piece => way(piece).Map(static path => path is [var single] ? single.Name
-            : ContentKeys.Of("PlacedObject", hash => path.Fold(hash, static (held, member) => held.Id(member.Name))).Id)).As());
 
     internal static IO<Seq<T>> Ways<T>(Seq<PlacedObject> placed, Func<Func<PlacedObject, Fin<Seq<Keeper>>>, Fin<Seq<T>>> read) {
         return Load(() => placed.Bind(static piece => piece.Within).DistinctBy(static outer => outer.RuntimeSerialNumber).Select(static outer => outer.InstanceDefinition).OfType<InstanceDefinition>())

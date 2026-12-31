@@ -87,9 +87,7 @@ file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDa
         };
 
         string Displayed(TDate held) => Culture.WithDigits(pattern.Format(held));
-
         Option<TDate> End(TDate held, int sign) => (sign < 0 ? Low : High).Filter(Fits) || Bounded(Clock.Positioned(held, sign < 0 ? 0d : 1d, StepSize.Normal));
-
         Option<TDate> Placed(TDate held, double share, StepSize size) => Bounded(Clock.Positioned(held, double.Clamp(share, 0d, 1d), size));
 
         View Scrub() => FieldGrips.Scrubbed(
@@ -240,8 +238,6 @@ file sealed record Clock<TDate>(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 file static class Clock {
-    internal static LocalDate Epoch => LocalDatePattern.Iso.TemplateValue;
-
     internal static Clock<LocalDate> Dates { get; } = new(
         static (day, _) => day,
         ["d", "D"], LocalDatePattern.Create,
@@ -291,6 +287,8 @@ file static class Clock {
         Exact = static basis => [(YearMonthPattern.Iso.WithTemplateValue(basis), static _ => false)],
     };
 
+    internal static LocalDate Epoch => LocalDatePattern.Iso.TemplateValue;
+
     internal static Clock<LocalTime> Times(bool cyclic) {
         long last = LocalTime.MaxValue.NanosecondOfDay;
         static long Unit(StepSize size) => size == StepSize.Fine ? NodaConstants.NanosecondsPerSecond
@@ -310,6 +308,5 @@ file static class Clock {
             .MapFail(error => Fault.Of(SkiaReason.Range, day, inner: error));
 
     private static int Slots(LocalDate date) => date.Calendar.GetDaysInMonth(date.Year, date.Month);
-
     private static double Slot(double share, double last) => double.Round(share * last, MidpointRounding.ToEven);
 }

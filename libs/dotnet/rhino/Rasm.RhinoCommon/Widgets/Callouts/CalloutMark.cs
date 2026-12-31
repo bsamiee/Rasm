@@ -213,7 +213,15 @@ public closed record CalloutMark {
 
     private static readonly TerminatorShape.Path s_tick = new([(0d, -0.5d), (0d, 0.5d)], Filled: false);
 
-    private static Vector2d Normal(Vector2d direction) => new(-direction.Y, direction.X);
+    internal Seq<CalloutMark> Drafted(double radius, double dpi, Option<CalloutDimensionStyle> drafting)
+        => this switch {
+            Dimension dimension => dimension.Lines(drafting),
+            Angular angular => angular.Lines(PixelTolerance / dpi),
+            Curved curved => curved.Lines(),
+            Graduated scale => scale.Ticks(radius),
+            Grid grid => grid.Ruled(radius),
+            Path or Dot or Label => [this],
+        };
 
     private static Seq<CalloutMark> Terminated(Point2d tip, Vector2d tangent, double length, double width, ColorBinding ink, TerminatorShape form) {
         Vector2d normal = Normal(tangent);
@@ -230,20 +238,13 @@ public closed record CalloutMark {
             : [];
     }
 
-    internal Seq<CalloutMark> Drafted(double radius, double dpi, Option<CalloutDimensionStyle> drafting)
-        => this switch {
-            Dimension dimension => dimension.Lines(drafting),
-            Angular angular => angular.Lines(PixelTolerance / dpi),
-            Curved curved => curved.Lines(),
-            Graduated scale => scale.Ticks(radius),
-            Grid grid => grid.Ruled(radius),
-            Path or Dot or Label => [this],
-        };
+    private static Vector2d Normal(Vector2d direction) => new(-direction.Y, direction.X);
 }
 
 public sealed record CalloutDimensionStyle(
     double ArrowLength, double TextGap, double ExtensionOffset, double ExtensionOverrun, Option<TerminatorShape> Start, Option<TerminatorShape> End) {
     private static readonly TerminatorShape.Path s_blank = new([], Filled: false);
+
     private static readonly Lazy<HashMap<DimensionStyle.ArrowType, TerminatorShape>> s_arrows = new(static () => toHashMap(toSeq(Enum.GetValues<DimensionStyle.ArrowType>())
         .Choose(static type => Arrowhead.GetPoints(type) is { Length: > 0 } points
             ? Some((type, (TerminatorShape)new TerminatorShape.Path(toSeq(points).Map(static point => (Along: -point.X, Across: point.Y)).Strict(), Filled: type is not DimensionStyle.ArrowType.OpenArrow)))

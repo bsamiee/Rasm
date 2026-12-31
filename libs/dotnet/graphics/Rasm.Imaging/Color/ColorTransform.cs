@@ -21,15 +21,27 @@ public sealed class Lut1D {
         public int CompareTo(float other) => target <= other ? -1 : 1;
     }
 
+    private static readonly int[] s_ascending = [
+        .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)).Select(static step => BitConverter.HalfToUInt16Bits(Half.MinValue) - step),
+        .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)),
+    ];
+
+    private static readonly float[] s_halves = [
+        .. Enumerable.Range(0, ushort.MaxValue + 1)
+            .Select(static code => (float)BitConverter.UInt16BitsToHalf((ushort)code))
+            .Select(static half => float.IsNaN(half) ? 0f : float.Clamp(half, (float)Half.MinValue, (float)Half.MaxValue)),
+    ];
+
     private readonly float[] _data;
+
+    public Vector3 DomainMinimum { get; }
+    public Vector3 DomainMaximum { get; }
+    public bool HalfDomain { get; }
 
     private Lut1D(float[] rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) => (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows, domainMinimum, domainMaximum, halfDomain);
 
     public int Length => _data.Length / 3;
     public ReadOnlySpan<float> Data => _data;
-    public Vector3 DomainMinimum { get; }
-    public Vector3 DomainMaximum { get; }
-    public bool HalfDomain { get; }
 
     public static Fin<Lut1D> From(ReadOnlyMemory<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain = false)
         => (Fault.Unless(rows.Length % 3 is 0 && (halfDomain, rows.Length) is (true, 3 * (ushort.MaxValue + 1)) or (false, >= 6), ImagingReason.Miscounted, rows.Length),
@@ -43,16 +55,6 @@ public sealed class Lut1D {
             .Apply(static (_, _) => unit).As();
 
     internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
-
-    private static readonly int[] s_ascending = [
-        .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)).Select(static step => BitConverter.HalfToUInt16Bits(Half.MinValue) - step),
-        .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)),
-    ];
-    private static readonly float[] s_halves = [
-        .. Enumerable.Range(0, ushort.MaxValue + 1)
-            .Select(static code => (float)BitConverter.UInt16BitsToHalf((ushort)code))
-            .Select(static half => float.IsNaN(half) ? 0f : float.Clamp(half, (float)Half.MinValue, (float)Half.MaxValue)),
-    ];
 
     internal Fin<Lut1D> Reversed()
         => Seq(0, 1, 2).Traverse(Solved).As().Map(solved => new Lut1D(
@@ -91,14 +93,14 @@ public sealed class Lut1D {
 public sealed record LogCurve(
     float Base, Vector3 LogSideSlope, Vector3 LogSideOffset, Vector3 LinSideSlope, Vector3 LinSideOffset,
     Option<(Vector3 LinSideBreak, Vector3 LinearSlope)> Camera = default) {
+    internal static LogCurve Default { get; } = Of(default);
+
     public static LogCurve Allocation(float minimum, float maximum, float offset) => new(2f, new(1f / (maximum - minimum)), new(-minimum / (maximum - minimum)), Vector3.One, new(offset));
 
     public static LogCurve Of(
         float logBase, Vector3 logSideSlope, Vector3 logSideOffset, Vector3 linSideSlope, Vector3 linSideOffset, Vector3 linSideBreak, Option<Vector3> linearSlope = default)
         => new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
             Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / ((linSideSlope * linSideBreak + linSideOffset) * float.Log(logBase))))));
-
-    internal static LogCurve Default { get; } = Of(default);
 
     internal static LogCurve Of(shading_log_curve stated)
         => new(2f, stated.log2_slope, stated.log_side_offset, stated.linear_side_slope, stated.linear_side_offset,
@@ -254,12 +256,15 @@ public closed record ColorTransform {
     public sealed record Film(Picture Table) : ColorTransform;
 
     public sealed record Sequence : ColorTransform {
-        internal Sequence(Seq<ColorTransform> steps) => Steps = steps;
-
         public override Seq<ColorTransform> Steps { get; }
+
+        internal Sequence(Seq<ColorTransform> steps) => Steps = steps;
     }
 
+    private static readonly Sequence s_identity = new([]);
+
     public virtual Seq<ColorTransform> Steps => [this];
+
     public Seq<FrameStatistic> Statistics
         => this switch {
             ToneCurve curve => curve.Shape.Statistics,
@@ -273,8 +278,6 @@ public closed record ColorTransform {
         };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
-
-    private static bool Nonzero(Vector3 factors) => Vector3.None(factors, 0f) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(factors));
 
     public Fin<ColorTransform> Inverse()
         => this switch {
@@ -314,7 +317,7 @@ public closed record ColorTransform {
                 or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
-    private static readonly Sequence s_identity = new([]);
+    private static bool Nonzero(Vector3 factors) => Vector3.None(factors, 0f) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(factors));
 
     public static ColorTransform Of(Seq<ColorTransform> steps)
         => steps.Bind(static step => step.Steps) switch {

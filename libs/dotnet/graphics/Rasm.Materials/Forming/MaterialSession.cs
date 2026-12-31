@@ -35,9 +35,6 @@ internal sealed unsafe class MaterialSession : IDisposable {
     private Seq<SurfaceTexture> Atlas { get; }
     internal MaterialProgram Program { get; private set; }
     internal MaterialInstance Instance { get; private set; }
-    internal MaterialLibrary Library => Program.Library;
-
-    internal Seq<SurfaceTexture> Textures => Atlas + atomic(() => _given.Value) + Program.Pictures.Textures;
 
     private MaterialSession(nint address, DesignCall edit, Action<nint> destroy, MaterialProgram program, MaterialDomain domain) {
         Seq<SurfaceTexture> atlas = domain is MaterialDomain.Object body ? Kept(body.Atlas.Textures) : [];
@@ -48,6 +45,9 @@ internal sealed unsafe class MaterialSession : IDisposable {
             ignore((atlas + atomic(() => (Held: given.Value, Next: given.Swap(static _ => Seq<SurfaceTexture>())).Held)).Iter(static texture => texture.Dispose()));
         }, program.Native);
     }
+
+    internal MaterialLibrary Library => Program.Library;
+    internal Seq<SurfaceTexture> Textures => Atlas + atomic(() => _given.Value) + Program.Pictures.Textures;
 
     internal static Fin<(MaterialSession Session, material_domain Domain)> Of(MaterialProgram program, MaterialDomain domain, CreateCall create, DesignCall edit, Action<nint> destroy)
         => program.Design.Bound.Bind(design => Instanced(program, design, domain.Instance, (form, instance, pins) => {
@@ -66,15 +66,6 @@ internal sealed unsafe class MaterialSession : IDisposable {
             using PinnedMemory pins = new();
             return call((material_program*)address, owner.Parameters(design, pins), pins);
         }));
-
-    public void Dispose() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
-            return;
-        _dropping.Cancel();
-        _native.Dispose();
-        _turn.Dispose();
-        _dropping.Dispose();
-    }
 
     // --- [TURNS]
 
@@ -137,5 +128,16 @@ internal sealed unsafe class MaterialSession : IDisposable {
             _native.Follow(next.Native);
 
         (Program, Instance) = (next, owner);
+    }
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
+            return;
+        _dropping.Cancel();
+        _native.Dispose();
+        _turn.Dispose();
+        _dropping.Dispose();
     }
 }

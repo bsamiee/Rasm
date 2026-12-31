@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Drawing;
 using System.Runtime.Versioning;
 using LanguageExt.ClassInstances;
@@ -18,12 +17,6 @@ namespace Rasm.RhinoCommon.Tests.Documents.States;
 [SupportedOSPlatform("macos")]
 public sealed class SnapshotsTests(Fixtures fixtures) {
     private static readonly SnapshotState s_night = new("Night");
-
-    private static IO<(double Place, bool Shown, double Altitude)> Look(RhinoDoc doc, Guid id, int layer)
-        => IO.lift(() => (Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location.X, doc.Layers[layer].IsVisible, doc.RenderSettings.Sun.Altitude));
-
-    private static IO<Unit> Moved(RhinoDoc doc, Guid id, double distance)
-        => IO.lift(() => Assert.Equal(id, doc.Objects.Transform(id, Transform.Translation(distance, 0d, 0d), deleteOriginal: true)));
 
     [Fact]
     public async Task ARefusedEditLeavesTheModelAsItWasAndOneUndoTakesARestoreBackWithTheSun() {
@@ -52,6 +45,9 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         Assert.Equal(seen.Before, after);
     }
 
+    private static IO<(double Place, bool Shown, double Altitude)> Look(RhinoDoc doc, Guid id, int layer)
+        => IO.lift(() => (Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location.X, doc.Layers[layer].IsVisible, doc.RenderSettings.Sun.Altitude));
+
     [Fact]
     public async Task AnInnerEditRefusedAfterASaveOverASnapshotReturnsItsTextsAndThePlaceOfItsClippingPlane() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -73,8 +69,6 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         Assert.Equal(5d, place, RhinoMath.SqrtEpsilon);
     }
 
-    // --- [TEXTS]
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -94,5 +88,8 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
 
         Assert.Equal((Some("revised"), Option<string>.None, replaces ? Option<string>.None : Some("omitted")), (read.Find("A"), read.Find("B"), read.Find("C")));
     }
+
+    private static IO<Unit> Moved(RhinoDoc doc, Guid id, double distance)
+        => IO.lift(() => Assert.Equal(id, doc.Objects.Transform(id, Transform.Translation(distance, 0d, 0d), deleteOriginal: true)));
 }
 #endif

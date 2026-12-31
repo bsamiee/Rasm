@@ -55,18 +55,12 @@ internal sealed class S3Interpreter(Bucket objects, S3StageBackend staging, Opti
     }
 
     protected override StageBackend Staging => staging;
-
     internal Bucket Objects => objects;
 
     protected override StoreCapabilities Capabilities
         => StoreCapabilities.Batch | StoreCapabilities.BatchStreams | StoreCapabilities.Blobs | StoreCapabilities.PresignBlob
             | (objects.Has(S3Conditions.DeleteMatching) ? StoreCapabilities.BatchMatching : StoreCapabilities.None)
             | (objects.StageConditions.IsSucc ? StoreCapabilities.Stages : StoreCapabilities.None);
-
-    public override async ValueTask DisposeAsync() {
-        await (batch.IsNone ? staging.Close().Ensuring(IO.lift(objects.Dispose)) : IO.pure(unit)).RunAsync().ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
         => from pending in IO.lift(() => new DeleteBatch(objects))
@@ -75,9 +69,6 @@ internal sealed class S3Interpreter(Bucket objects, S3StageBackend staging, Opti
            from flushed in pending.Flush()
            from result in read
            select result;
-
-    private Execution<T> Read<T>(IO<T> effect, Option<string> key = default)
-        => Execution.Direct(batch.Fold(effect, (work, pending) => pending.Flush(key).Bind(_ => work)));
 
     protected override Fin<Execution<Option<BlobMeta>>> HeadBlob(string key)
         => objects.ValidKey(key).Map(valid => Read(objects.Head(valid).Map(static found => found.Map(static held => held.Blob)), Some(valid)));
@@ -115,6 +106,14 @@ internal sealed class S3Interpreter(Bucket objects, S3StageBackend staging, Opti
                 StorageReason.Invalid, (key, verb, expiry)))
             .Apply((valid, _) => Execution.Direct(Now.Bind(at => objects.Sign(valid, verb, at + expiry, configure))))
             .As();
+
+    private Execution<T> Read<T>(IO<T> effect, Option<string> key = default)
+        => Execution.Direct(batch.Fold(effect, (work, pending) => pending.Flush(key).Bind(_ => work)));
+
+    public override async ValueTask DisposeAsync() {
+        await (batch.IsNone ? staging.Close().Ensuring(IO.lift(objects.Dispose)) : IO.pure(unit)).RunAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,9 +123,7 @@ internal static class WriteConditions {
 
     extension(Option<Precondition> when) {
         internal string? IfMatch => when.Bind(static held => held is Precondition.Matching { Revision: var revision } ? Some(revision.To()) : None).ValueUnsafe();
-
         internal string? IfNoneMatch => when.Exists(static held => held is Precondition.Absent) ? "*" : null;
-
         internal StorageReason Refusal => when.Map(static held => held is Precondition.Absent ? StorageReason.Taken : StorageReason.Conflict).IfNone(StorageReason.PreconditionFailed);
 
         internal Fin<Option<Precondition>> Stated

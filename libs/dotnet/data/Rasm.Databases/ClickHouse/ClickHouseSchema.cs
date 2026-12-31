@@ -162,6 +162,13 @@ file sealed class DeclaredTable(string catalog, string name, Seq<ColumnShape> co
 
     internal Seq<(string Database, string Name)> Names => name.Cons(renamedFrom.ToSeq()).Map(table => (catalog, table));
 
+    private (Seq<(string From, string To)> Renames, ILookup<string, string> Targets, ILookup<string, ColumnShape> Present) Matched(Seq<ColumnShape> live) {
+        HashSet<string> existing = toHashSet(live.Map(static column => column.Name));
+        Seq<(string From, string To)> renames = renamedColumns.Filter(pair => existing.Contains(pair.From) && !existing.Contains(pair.To)).Strict();
+        ILookup<string, string> targets = renames.ToLookup(static pair => pair.From, static pair => pair.To, StringComparer.Ordinal);
+        return (renames, targets, live.ToLookup(column => targets[column.Name].FirstOrDefault() ?? column.Name, StringComparer.Ordinal));
+    }
+
     // --- [OBSERVATION]
 
     internal Option<SystemTable> LiveTarget(HashMap<(string Database, string Name), SystemTable> tables, out Option<SchemaStep> conflict) {
@@ -170,13 +177,6 @@ file sealed class DeclaredTable(string catalog, string name, Seq<ColumnShape> co
             .Bind(previous => tables.Find((catalog, previous)));
         conflict = named.Bind(_ => former.Map<SchemaStep>(previous => new SchemaStep.Hazard(name, $"both {previous.Name} and {name} exist")));
         return conflict.IsSome ? None : named || former;
-    }
-
-    private (Seq<(string From, string To)> Renames, ILookup<string, string> Targets, ILookup<string, ColumnShape> Present) Matched(Seq<ColumnShape> live) {
-        HashSet<string> existing = toHashSet(live.Map(static column => column.Name));
-        Seq<(string From, string To)> renames = renamedColumns.Filter(pair => existing.Contains(pair.From) && !existing.Contains(pair.To)).Strict();
-        ILookup<string, string> targets = renames.ToLookup(static pair => pair.From, static pair => pair.To, StringComparer.Ordinal);
-        return (renames, targets, live.ToLookup(column => targets[column.Name].FirstOrDefault() ?? column.Name, StringComparer.Ordinal));
     }
 
     internal bool NeedsNormalization(Seq<ColumnShape> live) {

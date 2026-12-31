@@ -11,11 +11,8 @@ internal readonly record struct EdgeSide(int Face, Vector3d Normal, Vector3d Int
 
 internal sealed record EdgePiece(int Edge, Interval Span, Line Chord, EdgeSide First, Option<EdgeSide> Second) {
     internal Seq<EdgeSide> Sides => First.Cons(Second.ToSeq());
-
     internal Option<(int First, int Second)> Faces => Second.Map(other => (int.Min(First.Face, other.Face), int.Max(First.Face, other.Face)));
-
     internal double Turn => Second.Map(other => Vector3d.VectorAngle(First.Normal, other.Normal)).IfNone(0d);
-
     internal EdgeKind Kind => Second.Map(other => First.Into * other.Normal > 0d ? EdgeKind.InnerCorner : EdgeKind.Arris).IfNone(EdgeKind.Boundary);
 }
 
@@ -48,8 +45,6 @@ internal sealed record MeshFacets(Point3d[] Centers, Vector3d[] Normals, double[
             .Select(edge => (Edge: edge, Chord: mesh.TopologyEdges.EdgeLine(edge)))
             .Select(row => new Seam(row.Edge, row.Chord, toSeq(mesh.TopologyEdges.GetConnectedFaces(row.Edge).Distinct().Select(face => Side(face, row.Chord))).Strict()))).Strict());
     }
-
-    // --- [CONTACTS]
 
     private static IO<Seq<Seam>> Divided(Tolerances tolerances, int faces, Seq<Seam> seams) {
         ForestDisjointSet<int> bodies = TopologyGraph.Partition(Enumerable.Range(0, faces),

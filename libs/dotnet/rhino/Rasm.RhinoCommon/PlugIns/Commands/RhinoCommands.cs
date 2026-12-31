@@ -26,6 +26,25 @@ public static class RhinoCommands {
     private static readonly AsyncSemaphore s_gate = new(1);
     private static readonly System.Threading.AsyncLocal<bool> s_serialized = new();
 
+    internal static IO<RhinoDoc> OpenDocument(RhinoDoc doc, bool includeHeadless = false)
+        => IO.lift(() => {
+            uint serial = doc.RuntimeSerialNumber;
+            return from open in Conversions.Document(serial).ToFin(Fault.Of(RhinoReason.Missing, serial))
+                   from live in Fault.Unless(!open.IsClosing, RhinoReason.Unavailable, serial)
+                   from interactive in Fault.Unless(includeHeadless || !open.IsHeadless, RhinoReason.Unsupported, serial)
+                   select open;
+        }).OnMainThread;
+
+    internal static Fin<T> Guarded<T>(Func<T> call, object subject)
+        => Try.lift(call).Run().MapFail(error => error.HasException<ApplicationException>() ? Fault.Of(RhinoReason.Unavailable, subject, inner: error) : error);
+
+    internal static IO<T> Serialized<T>(IO<T> work)
+        => IO.lift(static () => s_serialized.Value).Bind(nested => nested
+            ? work
+            : Scopes.Acquired(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token)))
+                .Bind(_ => work.OnMainThread.Holding(s_serialized, value: true))
+                .Bracket()).OnMainThread;
+
     // --- [ACTIVITY]
 
     public static DocumentEvent<CommandEventArgs> Began { get; } =
@@ -106,23 +125,4 @@ public static class RhinoCommands {
                 select result).Bracket()
             .MapFail(error => RhinoDoc.Live(serial).IsSome ? error : Fault.Of(RhinoReason.Unavailable, serial, inner: error));
     }
-
-    internal static IO<RhinoDoc> OpenDocument(RhinoDoc doc, bool includeHeadless = false)
-        => IO.lift(() => {
-            uint serial = doc.RuntimeSerialNumber;
-            return from open in Conversions.Document(serial).ToFin(Fault.Of(RhinoReason.Missing, serial))
-                   from live in Fault.Unless(!open.IsClosing, RhinoReason.Unavailable, serial)
-                   from interactive in Fault.Unless(includeHeadless || !open.IsHeadless, RhinoReason.Unsupported, serial)
-                   select open;
-        }).OnMainThread;
-
-    internal static Fin<T> Guarded<T>(Func<T> call, object subject)
-        => Try.lift(call).Run().MapFail(error => error.HasException<ApplicationException>() ? Fault.Of(RhinoReason.Unavailable, subject, inner: error) : error);
-
-    internal static IO<T> Serialized<T>(IO<T> work)
-        => IO.lift(static () => s_serialized.Value).Bind(nested => nested
-            ? work
-            : Scopes.Acquired(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token)))
-                .Bind(_ => work.OnMainThread.Holding(s_serialized, value: true))
-                .Bracket()).OnMainThread;
 }

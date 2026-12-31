@@ -14,8 +14,6 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [RECORDS]
-
 public delegate ref TMember FieldMember<TRecord, TMember>(ref TRecord record) where TRecord : unmanaged where TMember : unmanaged;
 
 public closed record FieldPart(int Offset) {
@@ -42,8 +40,6 @@ public closed record FieldPart(int Offset) {
     public sealed record Listing(int Offset, ReadOnlyMemory<byte> Rows, int Count) : FieldPart(Offset);
 }
 
-// --- [FIELDS]
-
 public class Field {
     private const float NearestLight = 1f / 1024f;
 
@@ -53,20 +49,34 @@ public class Field {
         [typeof(field_stroke)] = field_kind.stroke, [typeof(field_noise)] = field_kind.noise, [typeof(field_scatter)] = field_kind.scatter, [typeof(field_ornament)] = field_kind.ornament,
     }.ToFrozenDictionary();
 
-    private protected Field(Type record, ReadOnlyMemory<byte> bytes, Seq<FieldPart> parts, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (this, record, bytes, parts, lane);
-
-    private Field(Field held, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (held.Source, held.Record, held.Bytes, held.Parts, lane);
-
     public Field Source { get; }
-
     public Type Record { get; }
-
-    public uint Kind => (uint)(s_kinds.TryGetValue(Record, out field_kind kind) ? kind : field_kind.added);
     public ReadOnlyMemory<byte> Bytes { get; }
     public Seq<FieldPart> Parts { get; }
     public FieldLane Lane { get; }
-
     public Option<Response<Vector4>> Response { get; private init; }
+
+    private protected Field(Type record, ReadOnlyMemory<byte> bytes, Seq<FieldPart> parts, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (this, record, bytes, parts, lane);
+    private Field(Field held, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (held.Source, held.Record, held.Bytes, held.Parts, lane);
+
+    public uint Kind => (uint)(s_kinds.TryGetValue(Record, out field_kind kind) ? kind : field_kind.added);
+    public Field X => new(Worked, FieldLane.X);
+    public Field Y => new(Worked, FieldLane.Y);
+    public Field Z => new(Worked, FieldLane.Z);
+    public Field W => new(Worked, FieldLane.W);
+    public Field Each => new(Worked, FieldLane.Each);
+    public Field Luminance => new(Worked, FieldLane.Luminance);
+    public Field Shown => field ??= Lane is FieldLane.Each && Response.IsNone ? this : Of(new field_value()).Following(static (ref held) => ref held.value, this);
+    internal Field Single => Lane is FieldLane.Each ? new(this, FieldLane.Luminance) { Response = Response } : this;
+    private Field Worked => Response.IsNone ? this : Shown;
+
+    private Option<Vector4> Plain
+        => Record == typeof(field_value) && Parts.IsEmpty && Lane is FieldLane.Each && Response.IsNone ? Some(MemoryMarshal.Read<field_value>(Bytes.Span).value) : None;
+
+    public Seq<Picture> Pictures
+        => Ordered(this).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
+
+    public Seq<FieldPart.Following> Follows => Parts.Choose(static part => part is FieldPart.Following follows ? Some(follows) : None);
 
     // --- [SOURCES]
 
@@ -87,11 +97,8 @@ public class Field {
         => Pictured(new field_picture { place = new field_placement { origin = new Vector3(corner, 0f) }, extent = new Vector3(size, 0f) }, WrapMode.Periodic, Some(picture), sampling);
 
     public static implicit operator Field(float value) => new Vector4(value);
-
     public static implicit operator Field(Vector4 value) => Of(new field_value { value = value });
-
     public static implicit operator Field(Unicolour color) => Light(color);
-
     public static implicit operator Field(Picture picture) => Of(Some(picture));
 
     public static implicit operator Field(VolumeGrid grid)
@@ -112,29 +119,6 @@ public class Field {
             }).IfNone(field_sampling.linear),
         }).Showing(static (ref held) => ref held.picture, picture.Map(static held => (KernelResource)held));
 
-    // --- [NUMBERS]
-
-    public Field X => new(Worked, FieldLane.X);
-
-    public Field Y => new(Worked, FieldLane.Y);
-
-    public Field Z => new(Worked, FieldLane.Z);
-
-    public Field W => new(Worked, FieldLane.W);
-
-    public Field Each => new(Worked, FieldLane.Each);
-
-    public Field Luminance => new(Worked, FieldLane.Luminance);
-
-    public Field Shown => field ??= Lane is FieldLane.Each && Response.IsNone ? this : Of(new field_value()).Following(static (ref held) => ref held.value, this);
-
-    internal Field Single => Lane is FieldLane.Each ? new(this, FieldLane.Luminance) { Response = Response } : this;
-
-    private Field Worked => Response.IsNone ? this : Shown;
-
-    private Option<Vector4> Plain
-        => Record == typeof(field_value) && Parts.IsEmpty && Lane is FieldLane.Each && Response.IsNone ? Some(MemoryMarshal.Read<field_value>(Bytes.Span).value) : None;
-
     // --- [RESPONSES]
 
     public Field Through(params Seq<(float At, float Value)> points)
@@ -144,7 +128,6 @@ public class Field {
         => Through(Fraction.Partition(samples).Map(share => (length * share, level(share))));
 
     public Field Through(Response<float> numbers) => Answered(Worked, Vectors(numbers, static number => new Vector4(number)));
-
     public Field Through(Response<Vector4> vectors) => Answered(Worked.Single, vectors);
 
     public Field Through(Response<Unicolour> colors) {
@@ -192,27 +175,17 @@ public class Field {
     // --- [COMBINATIONS]
 
     public static Field operator +(Field first, Field second) => Joined(field_operation.sum, first, second, static (value, amount) => value + amount);
-
     public static Field operator -(Field first, Field second) => Joined(field_operation.difference, first, second, static (value, amount) => value - amount);
-
     public static Field operator *(Field first, Field second) => Joined(field_operation.product, first, second, static (value, amount) => value * amount);
-
     public static Field operator /(Field first, Field second) => Joined(field_operation.quotient, first, second);
 
     public static Field Min(Field first, Field second, float softness = 0f) => Joined(field_operation.least, first, second, softness: softness);
-
     public static Field Max(Field first, Field second, float softness = 0f) => Joined(field_operation.greatest, first, second, softness: softness);
-
     public static Field Above(Field first, Field second, float softness = 0f) => Joined(field_operation.above, first, second, softness: softness);
-
     public static Field Abs(Field value, float level = 0f) => Joined(field_operation.apart, value, level);
-
     public static Field Pow(Field value, Field exponent) => Joined(field_operation.power, value, exponent);
-
     public static Field Hypot(Field x, Field y) => Joined(field_operation.length, x, y);
-
     public static Field Heading(Field x, Field y) => Joined(field_operation.heading, x, y);
-
     public static Field Either(Field first, Field second) => Joined(field_operation.united, first, second);
 
     public static Field Lerp(Field first, Field second, Field share)
@@ -259,12 +232,7 @@ public class Field {
             },
             None: () => Reading.Pure(this).As());
 
-    public Seq<Picture> Pictures
-        => Ordered(this).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
-
     // --- [ORDER]
-
-    public Seq<FieldPart.Following> Follows => Parts.Choose(static part => part is FieldPart.Following follows ? Some(follows) : None);
 
     public byte[] Written(Func<Field, uint> number, Func<KernelResource, nint> shown, Func<ReadOnlyMemory<byte>, nint> rows) {
         byte[] bytes = Bytes.ToArray();
@@ -330,6 +298,5 @@ public sealed class RecordField<TRecord> : Field where TRecord : unmanaged {
         => With(new FieldPart.Listing(Offset(member), MemoryMarshal.AsBytes(rows).ToArray(), rows.Length));
 
     public RecordField<TRecord> With(Func<TRecord, TRecord> change) => new(change(_record), Parts);
-
     private RecordField<TRecord> With(FieldPart part) => new(_record, Parts.Add(part));
 }

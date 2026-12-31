@@ -17,6 +17,8 @@ internal sealed record ModeAppearance(Guid Id, Preference<Option<ViewportStyle>>
     private static readonly Ref<HashMap<Guid, Owned<ModeAppearance>>> s_modes = Ref(HashMap<Guid, Owned<ModeAppearance>>());
     private static readonly AsyncLocal<Guid> s_applying = new();
 
+    internal IO<Unit> Forget => Scopes.Clear(s_modes, Id) >> Edits.Write(None) >> Definition.Traverse(static entry => entry.Write(None)).As().Map(unit);
+
     internal IO<ViewportStyle> Over(ViewportStyle stated)
         => Edits.Read.Map(edits => edits.Map(change => change.Rebased(new ViewportStyle(), stated)).IfNone(stated));
 
@@ -44,16 +46,14 @@ internal sealed record ModeAppearance(Guid Id, Preference<Option<ViewportStyle>>
                 None: static () => IO.pure(Option<Guid>.None))
             : IO.pure(Option<Guid>.None);
 
-    internal IO<Unit> Forget => Scopes.Clear(s_modes, Id) >> Edits.Write(None) >> Definition.Traverse(static entry => entry.Write(None)).As().Map(unit);
-
     internal static IO<Unit> Reset(Guid id) => s_modes.Value.Find(id).Match(Some: static held => held.Value.Forget, None: static () => unitIO);
-
     internal static IO<Option<Guid>> Apply(Guid id, IO<Option<Guid>> publish) => publish.Holding(s_applying, id);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ModeStore {
+
     // --- [READS]
 
     internal static unsafe IO<Guid> Concept
@@ -68,7 +68,6 @@ internal static class ModeStore {
         => DisplayModes.With(id, Rows).Map(Some) | @catch(static error => error.Only(RhinoReason.Missing), IO.pure(Option<ModeTable>.None));
 
     internal static IO<T> With<T>(Guid id, bool builtIn, Func<DisplayModeDescription, IO<T>> body) => DisplayModes.With(id, draft => (builtIn ? LoadBuiltIn(draft) : unitIO) >> body(draft));
-
     private static IO<Unit> LoadBuiltIn(DisplayModeDescription draft) => IO.lift(() => Write(draft, builtIn: true));
 
     private static IO<T> Based<T>(Guid id, bool registered, Func<DisplayModeDescription, IO<T>> body)

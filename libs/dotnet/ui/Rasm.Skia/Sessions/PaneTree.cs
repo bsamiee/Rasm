@@ -64,7 +64,6 @@ internal sealed record PaneTree {
     }
 
     internal LayoutNode Content => SolvedTheme.IsGround(Layout.View) && Layout.Children is [var content] ? content : Layout;
-
     internal PaneColors Colors => Layout.Cascade.Colors;
     internal SKRect Window => SKRect.Create(Layout.Frame.Size);
 
@@ -75,23 +74,21 @@ internal sealed record PaneTree {
     internal Seq<LayoutNode> Transiting => Bearing(NodeTrait.Transiting);
     internal Seq<LayoutNode> Shortcuts => Bearing(NodeTrait.Shortcut);
     internal Seq<Seq<Key>> Highlighted => Bearing(NodeTrait.Highlighted).Map(static layout => layout.Path);
-    internal HashMap<Seq<Key>, BackdropShape> Backed => _hosting.Value.Backed;
 
+    internal HashMap<Seq<Key>, BackdropShape> Backed => _hosting.Value.Backed;
     internal Seq<BackdropShape> Backdrops => _hosting.Value.Backdrops;
     internal HashMap<Key, (SKRect Frame, SKRect Clip)> Placed => _hosting.Value.Placed;
     internal Seq<(SKRect Reach, SKRect Bounds)> Sampling => _hosting.Value.Sampling;
+
     internal Seq<(Seq<Key> Path, LivePicture Live, SKSize Footprint, SKRect Frame, SKRect Clip)> Pictured => _pictured.Value;
-
     internal SpatialIndex<PlacedNode> Spatial => _spatial.Value;
-
     internal HashMap<Seq<Key>, Scroller> Scrollers => _scrolling.Value.Scrollers;
+    internal HashMap<Seq<Key>, SKPoint> Shifts => _scrolling.Value.Shifts;
 
     internal HashMap<Seq<Key>, SKRect> Shown
         => toHashMap(Bearing(NodeTrait.Listing).Choose(layout => At(layout.Path).Map(static held => (held.Layout.Path,
             Seen: NodePlace.Absolute(SKRect.Intersect(held.Frame, held.Place.Clip), SKPoint.Empty - held.Frame.Location))))
             .Filter(static held => !held.Seen.IsEmpty));
-
-    internal HashMap<Seq<Key>, SKPoint> Shifts => _scrolling.Value.Shifts;
 
     private Seq<LayoutNode> Bearing(NodeTrait trait) => Layout.Bearing(trait).Strict();
 
@@ -134,8 +131,6 @@ internal sealed record PaneTree {
                 return (shown with { Damage = held.Change.Damage.Combine(shown.Damage) },
                     held.Scrolls.Union(held.Change.Tree.ScrollAncestors(lead).Map(static scroller => scroller.Stored)));
             });
-
-    private Seq<Scroller> ScrollAncestors(Seq<Key> path) => path.Inits.Rev().Tail.Choose(ScrollerAt);
 
     internal Reconciliation Fragment(Seq<Key> plot, Option<View> overlay) {
         Option<LayoutNode> was = Fragments.Find(plot);
@@ -187,6 +182,8 @@ internal sealed record PaneTree {
             .Cornered(plot.Plotted(SKPoint.Empty));
     }
 
+    private Seq<Scroller> ScrollAncestors(Seq<Key> path) => path.Inits.Rev().Tail.Choose(ScrollerAt);
+
     private Reconciliation Offset(HashMap<Seq<Key>, float> offsets, Seq<Seq<Key>> stored) {
         Seq<Seq<Key>> moved = Bearing(NodeTrait.Scrolling).Filter(layout => layout.View.Case<View.Scroll>()
             .Exists(scroll => stored.Exists(key => key == Scroller.KeyOf(layout, scroll)))).Map(static layout => layout.Path).Strict();
@@ -197,16 +194,6 @@ internal sealed record PaneTree {
     // --- [QUERIES]
 
     internal Option<SKRect> Frame(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(InteractionFrame(held)));
-
-    private static SKRect InteractionFrame(PlacedNode node)
-        => (from figure in node.Layout.View.Traced.Filter(_ => node.Layout.View.Behavior != Behavior.None)
-            from plot in node.Place.Plot
-            select SKRect.Inflate(Painted(figure, plot), node.Layout.Style.HalfStroke, node.Layout.Style.HalfStroke)).IfNone(node.Frame);
-
-    private static SKRect Painted(Figure figure, PlotFrame plot) {
-        using SKPath trace = Outline.Built(path => figure.Edges(path, plot, Pen.Hit));
-        return trace.Bounds;
-    }
 
     internal Seq<Seq<Key>> WithLabel(Seq<Key> path)
         => path.Cons(Index.Find(path).Bind(static layout => layout.View.Accessibility.LabelledBy).Bind(label =>
@@ -237,11 +224,8 @@ internal sealed record PaneTree {
     }
 
     internal Option<SKRect> Bounds(Seq<Key> path) => At(path).Map(static held => Damage.Painted(held.Layout, held.Place));
-
     internal Option<SKRect> Visible(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
-
     internal SKSize Preferred(SKSize offered) => Layouts.Preferred(Pass with { Prior = [] }, Layout, new SKSize(float.Max(Layout.MinimumWidth, offered.Width), offered.Height));
-
     internal Option<PlacedNode> FocusRing(Seq<Key> path) => At(path).Map(static held => held with { Style = held.Layout.Styled(StyleRole.FocusRing) });
 
     internal Option<Scroller> ScrollerAt(Seq<Key> path)
@@ -256,7 +240,6 @@ internal sealed record PaneTree {
             select placed.Place.Origin - owner.Frame.Location).IfNone(SKPoint.Empty);
 
     internal bool Owned(Seq<Key> path) => Owner(path).IsSome;
-
     internal Option<Seq<Key>> Owner(Seq<Key> path) => path.Inits.Rev().Find(prefix => Index.Find(prefix).Exists(static layout => layout.View.Behavior.Interaction.IsSome));
 
     internal Option<InteractionOwner> InteractionAt(Seq<Key> path)
@@ -281,6 +264,20 @@ internal sealed record PaneTree {
                 from laid in lines.Head.Map(first => lines.Tail.Fold(first, SKRect.Union))
                 select held with { Frame = SKRect.Create(held.Frame.Location + text.Origin + laid.Location, laid.Size) });
 
+    internal static Option<SKSize> Footprint(View view)
+        => view.Case<LivePicture>().Bind(static live => live.Rules.Footprint)
+            || view.Case<View.Image>().Bind(static image => image.Rules.Footprint);
+
+    private static SKRect InteractionFrame(PlacedNode node)
+        => (from figure in node.Layout.View.Traced.Filter(_ => node.Layout.View.Behavior != Behavior.None)
+            from plot in node.Place.Plot
+            select SKRect.Inflate(Painted(figure, plot), node.Layout.Style.HalfStroke, node.Layout.Style.HalfStroke)).IfNone(node.Frame);
+
+    private static SKRect Painted(Figure figure, PlotFrame plot) {
+        using SKPath trace = Outline.Built(path => figure.Edges(path, plot, Pen.Hit));
+        return trace.Bounds;
+    }
+
     private static Option<int> SpanAt(Key key) => key is Key.Position { Index: <= int.MaxValue and var index } ? Some((int)index) : None;
 
     private SKSize AncestorFootprint(Seq<Key> path, SKSize fallback)
@@ -291,10 +288,6 @@ internal sealed record PaneTree {
             select new SKSize(
                 fallback.Width * (envelope.Width / ancestor.Frame.Width),
                 fallback.Height * (envelope.Height / ancestor.Frame.Height))).Head.IfNone(fallback);
-
-    internal static Option<SKSize> Footprint(View view)
-        => view.Case<LivePicture>().Bind(static live => live.Rules.Footprint)
-            || view.Case<View.Image>().Bind(static image => image.Rules.Footprint);
 
     private (HashMap<Seq<Key>, BackdropShape> Backed, Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed,
         Seq<(SKRect Reach, SKRect Bounds)> Sampling) Hosting() {
@@ -478,12 +471,10 @@ internal sealed record Damage(Seq<SKRect> Areas) : Monoid<Damage> {
     }
 
     internal static Option<SKRect> Extents(LayoutNode layout, NodePlace place) => Projected(layout.SubtreeBounds, place);
-
     internal static SKRect Painted(LayoutNode layout, NodePlace place) => Projected(layout.Painted, place).IfNone(SKRect.Empty);
+    internal static Option<SKRect> Reached(PaneTree tree, Seq<Key> plot, LayoutNode fragment) => tree.At(plot).Bind(held => Extents(fragment, held.Place.Within(held.Layout, fragment, tree.Offsets)));
 
     private static Option<SKRect> Projected(SKRect bounds, NodePlace place)
         => Some(SKRect.Intersect(NodePlace.Absolute(bounds, place.Origin), place.Clip))
             .Filter(static clipped => !clipped.IsEmpty).Map(place.Transform.MapRect);
-
-    internal static Option<SKRect> Reached(PaneTree tree, Seq<Key> plot, LayoutNode fragment) => tree.At(plot).Bind(held => Extents(fragment, held.Place.Within(held.Layout, fragment, tree.Offsets)));
 }

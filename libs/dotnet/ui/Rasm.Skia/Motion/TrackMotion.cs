@@ -21,10 +21,9 @@ public sealed record TrackMotion {
         NodaTime.Duration start, TimingCurve curve, Seq<Key> keys)
         => (Target, From, Value, _extents, _curves, Start, Curve, Keys) = (target, from, to, extents, curves, start, curve, keys.Strict());
 
-    public static TrackMotion Settled(Key target, TrackPartition partition, NodaTime.Duration now, Seq<Key> keys = default) => Resting(target, partition, None, now, keys);
+    public Option<double> PointExtent => _extents.Map(static held => held.To);
 
-    private static TrackMotion Resting(Key target, TrackPartition partition, Option<double> extent, NodaTime.Duration now, Seq<Key> keys)
-        => new(target, partition, partition, extent.Map(static points => (points, points)), [], now, TimingCurve.Instant, keys);
+    public static TrackMotion Settled(Key target, TrackPartition partition, NodaTime.Duration now, Seq<Key> keys = default) => Resting(target, partition, None, now, keys);
 
     public static TrackMotion Between(Key target, TrackPartition from, TrackPartition to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
         => Between(target, from, to, None, now, curve, keys);
@@ -39,8 +38,6 @@ public sealed record TrackMotion {
         NodaTime.Duration now, TimingCurve curve, Seq<Key> keys)
         => curve.Animates && from.Count == to.Count && (from != to || extents.Exists(static held => held.From.CompareTo(held.To) is not 0))
             ? new(target, from, to, extents, [], now, curve, keys) : Resting(target, to, extents.Map(static held => held.To), now, keys);
-
-    public Option<double> PointExtent => _extents.Map(static held => held.To);
 
     public (TrackPartition Value, Option<double> PointExtent, Seq<double> Velocities, bool Settled) Sample(NodaTime.Duration now) {
         (double before, double after) = _extents.IfNone((1d, 1d));
@@ -83,4 +80,7 @@ public sealed record TrackMotion {
                 : new TrackMotion(target, shown, to, extent.Map(_ => (before, after)), curves, now, curve, order);
         }
     }
+
+    private static TrackMotion Resting(Key target, TrackPartition partition, Option<double> extent, NodaTime.Duration now, Seq<Key> keys)
+        => new(target, partition, partition, extent.Map(static points => (points, points)), [], now, TimingCurve.Instant, keys);
 }

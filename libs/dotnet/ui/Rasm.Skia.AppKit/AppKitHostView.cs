@@ -46,7 +46,7 @@ internal sealed class AppKitHostView : NSView {
         return ignore(_merged.Spacing = panes.Map(static pane => pane.Spacing).Max(0f));
     }
 
-    // --- [FRAMES]
+    // --- [PACING]
 
     internal bool CanTick => _link.IsSome && Phase != StagePhase.Hidden;
 

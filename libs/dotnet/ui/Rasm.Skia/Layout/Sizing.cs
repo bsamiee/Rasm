@@ -31,26 +31,19 @@ public sealed partial class PhysicalAxis {
     public PhysicalAxis Cross => Map(horizontal: Vertical, vertical: Horizontal);
 
     public float Of(Vector2 value) => value[Key];
-
     public float Of(SKSize size) => Map(horizontal: size.Width, vertical: size.Height);
-
     public float Of(UnitPoint point) => Of(point.Vector);
-
     public Vector2 With(Vector2 value, float along) => value.WithElement(Key, along);
+    public float End(SKRect rect) => Map(horizontal: rect.Right, vertical: rect.Bottom);
 
     public SKRect Spanned(SKRect frame, float start, float extent)
         => Map(horizontal: new SKRect(start, frame.Top, start + extent, frame.Bottom), vertical: new SKRect(frame.Left, start, frame.Right, start + extent));
-
-    public float End(SKRect rect) => Map(horizontal: rect.Right, vertical: rect.Bottom);
 }
 
 public closed record Sizing {
     public sealed record Fixed(StyleLength Extent) : Sizing;
-
     public sealed record Fit : Sizing;
-
     public sealed record Grow(Factor Weight) : Sizing;
-
     public sealed record Share(Fraction Of) : Sizing;
 
     public static Sizing Content { get; } = new Fit();
@@ -60,6 +53,16 @@ public closed record Sizing {
     public Option<StyleLength> Max { get; init; }
 
     internal bool Stretches => this is Grow;
+
+    public static Seq<float> Shared(Seq<Sizing> sizes, Seq<float> content, float space, SolvedTheme theme)
+        => TrackSize.Distributed(sizes.Map((sizing, index) => sizing.Track(content.At(index).IfNone(0f), space, theme)), space);
+
+    public static Seq<float> Shared(Seq<(float Minimum, float Maximum, float Weight)> rows, float space)
+        => TrackSize.Distributed(rows.Map(static row => {
+            float least = float.IsFinite(row.Minimum) ? float.Max(0f, row.Minimum) : 0f;
+            float most = float.IsNaN(row.Maximum) ? least : float.Max(least, row.Maximum);
+            return new TrackSize(least, most, float.IsFinite(row.Weight) && row.Weight > 0f ? row.Weight : 0f, least);
+        }), space);
 
     internal Option<float> Definite(SolvedTheme theme) => this is Fixed { Extent: var extent } ? Some(Clamped(theme.Points(extent), theme)) : None;
 
@@ -72,16 +75,6 @@ public closed record Sizing {
         (float least, float most) = Bounds(theme);
         return float.Min(most, float.MaxNumber(value, least));
     }
-
-    public static Seq<float> Shared(Seq<Sizing> sizes, Seq<float> content, float space, SolvedTheme theme)
-        => TrackSize.Distributed(sizes.Map((sizing, index) => sizing.Track(content.At(index).IfNone(0f), space, theme)), space);
-
-    public static Seq<float> Shared(Seq<(float Minimum, float Maximum, float Weight)> rows, float space)
-        => TrackSize.Distributed(rows.Map(static row => {
-            float least = float.IsFinite(row.Minimum) ? float.Max(0f, row.Minimum) : 0f;
-            float most = float.IsNaN(row.Maximum) ? least : float.Max(least, row.Maximum);
-            return new TrackSize(least, most, float.IsFinite(row.Weight) && row.Weight > 0f ? row.Weight : 0f, least);
-        }), space);
 
     internal TrackSize Track(float fit, float space, SolvedTheme theme, float floor = 0f) {
         (float least, float most) = Bounds(theme);

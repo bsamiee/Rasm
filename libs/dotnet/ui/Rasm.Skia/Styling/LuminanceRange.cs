@@ -28,15 +28,14 @@ public readonly record struct LuminanceRange {
         => ranges.Head.Map(first => ranges.Tail.Fold(first, static (held, next)
             => new LuminanceRange(double.Min(held.Darkest, next.Darkest), double.Max(held.Lightest, next.Lightest))));
 
-    internal static LuminanceRange At(double luminance) => new(luminance, luminance);
-
-    internal LuminanceRange Toward(double luminance, double share) => new(double.Lerp(Darkest, luminance, share), double.Lerp(Lightest, luminance, share));
-
     public double Contrast(double luminance, double alpha = 1d) {
         double nearest = double.Clamp(luminance, Darkest, Lightest);
         double composite = double.Lerp(nearest, luminance, alpha);
         return (double.Max(nearest, composite) + Flare) / (double.Min(nearest, composite) + Flare);
     }
+
+    internal static LuminanceRange At(double luminance) => new(luminance, luminance);
+    internal LuminanceRange Toward(double luminance, double share) => new(double.Lerp(Darkest, luminance, share), double.Lerp(Lightest, luminance, share));
 }
 
 public closed record ToneField {

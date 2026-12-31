@@ -20,10 +20,47 @@ namespace Rasm.RhinoCommon.Render;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3dm, RenderSettings) {
+    private sealed class Fields<T> : TypeShapeVisitor where T : class {
+        private static readonly Seq<Func<T, T, T, Option<Action>>> s_members = ReflectionTypeShapeProvider.Default.GetTypeShape<T>() is IObjectTypeShape<T> shape
+            ? toSeq(shape.Properties.Select(static property => property.Accept(new Fields<T>())).OfType<Func<T, T, T, Option<Action>>>()).Strict() : [];
 
-    // --- [REPLAY]
+        internal static void Restore(T prior, T applied, T current)
+            => (s_members.Choose(read => read(prior, applied, current)) + (prior, applied, current) switch {
+                (Sun before, Sun written, Sun live) => Changed(before.GetDateTime(DateTimeKind.Local), written.GetDateTime(DateTimeKind.Local), live.GetDateTime(DateTimeKind.Local))
+                    .Map<Action>(value => () => live.SetDateTime(value, DateTimeKind.Local)).ToSeq()
+                    + Changed(before.Vector, written.Vector, live.Vector).Filter(_ => before.ManualControlOn && live.ManualControlOn == written.ManualControlOn)
+                        .Map<Action>(value => () => live.Vector = value).ToSeq(),
+                _ => Seq<Action>(),
+            }).Strict().Iter(static apply => apply());
+
+        public override object? VisitProperty<TDeclaringType, TPropertyType>(IPropertyShape<TDeclaringType, TPropertyType> propertyShape, object? state = null)
+            => propertyShape is IPropertyShape<T, TPropertyType> { HasGetter: true, IsGetterPublic: true, HasSetter: true, IsSetterPublic: true } property
+                and not IPropertyShape<RenderSettings, TPropertyType> { Name: nameof(RenderSettings.BackgroundStyle) }
+                and not IPropertyShape<Sun, TPropertyType> { Name: nameof(Sun.Vector) or nameof(Sun.Azimuth) or nameof(Sun.Altitude) }
+                && property.AttributeProvider.GetCustomAttribute<ObsoleteAttribute>(inherit: true) is null ? Assign(property) : null;
+
+        private static Func<T, T, T, Option<Action>> Assign<TValue>(IPropertyShape<T, TValue> property) {
+            Getter<T, TValue> read = property.GetGetter();
+            Setter<T, TValue> write = property.GetSetter();
+            return (prior, applied, current) => (applied, current, property.Name) switch {
+                (RenderSettings a, RenderSettings b, nameof(RenderSettings.UseViewportSize)) when a.ImageSize != b.ImageSize => None,
+                (RenderSettings a, RenderSettings b, nameof(RenderSettings.RenderSource)) when RenderView.Of(a) != RenderView.Of(b) => None,
+                (RenderChannels a, RenderChannels b, nameof(RenderChannels.Mode)) when !Same(a.CustomList, b.CustomList) => None,
+                (Sun a, Sun b, nameof(Sun.ManualControlOn)) when a.ManualControlOn && a.Vector != b.Vector => None,
+                _ => Changed(read(ref prior), read(ref applied), read(ref current)).Map<Action>(value => () => write(ref current, value)),
+            };
+        }
+    }
 
     private static readonly Ref<HashMap<uint, (RenderSettings Original, RenderSettings Desired)>> s_replay = Ref(HashMap<uint, (RenderSettings, RenderSettings)>());
+
+    public static PresetLocation.Document Stored { get; } = new(
+        static doc => Dictionary(doc),
+        static header => new DictionaryOwner(
+            header.Settings(static settings => use(() => settings.RenderSettings).Bind(static render => IO.lift(() => render.AttachedDictionary.Clone())).Bracket()),
+            _ => IO.fail<LanguageExt.Unit>(Fault.Of(RhinoReason.Unwritable, header))));
+
+    // --- [REPLAY]
 
     private static IO<LanguageExt.Unit> Enqueued(RhinoDoc doc, RenderSettings prior, RenderSettings applied)
         => (from original in use(Opened(doc, Copied))
@@ -65,9 +102,7 @@ public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3d
         => Read(source, settings => use(() => part(settings)).Bind(held => IO.lift(() => read(held))).Bracket());
 
     public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Read(doc, Copied);
-
     private static IO<RenderSettings> Copied(RenderSettings settings) => Scopes.Transfer(settings.Duplicate, copy => EffectList.OrderedLike(copy, settings).Map(copy));
-
     private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettings, IO<T>> body) => use(() => doc.RenderSettings).Bind(body).Bracket();
 
     // --- [EDITS]
@@ -120,12 +155,6 @@ public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3d
         => IO.lift(() => ignore(doc.RenderSettings = settings))
             .Bind(_ => current?.Invoke() is false ? unitIO : Opened(doc, live => EffectList.OrderedLike(live, settings))).OnMainThread;
 
-    public static PresetLocation.Document Stored { get; } = new(
-        static doc => Dictionary(doc),
-        static header => new DictionaryOwner(
-            header.Settings(static settings => use(() => settings.RenderSettings).Bind(static render => IO.lift(() => render.AttachedDictionary.Clone())).Bracket()),
-            _ => IO.fail<LanguageExt.Unit>(Fault.Of(RhinoReason.Unwritable, header))));
-
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
         => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
             edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary))))) {
@@ -177,37 +206,5 @@ public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3d
             return Same(before, written) || !Same(written, Value(live)) ? unit
                 : before is null ? current.UserDictionary.Erase(key) : current.UserDictionary.Put(key, before);
         }).Map(static _ => unit);
-    }
-
-    private sealed class Fields<T> : TypeShapeVisitor where T : class {
-        private static readonly Seq<Func<T, T, T, Option<Action>>> s_members = ReflectionTypeShapeProvider.Default.GetTypeShape<T>() is IObjectTypeShape<T> shape
-            ? toSeq(shape.Properties.Select(static property => property.Accept(new Fields<T>())).OfType<Func<T, T, T, Option<Action>>>()).Strict() : [];
-
-        internal static void Restore(T prior, T applied, T current)
-            => (s_members.Choose(read => read(prior, applied, current)) + (prior, applied, current) switch {
-                (Sun before, Sun written, Sun live) => Changed(before.GetDateTime(DateTimeKind.Local), written.GetDateTime(DateTimeKind.Local), live.GetDateTime(DateTimeKind.Local))
-                    .Map<Action>(value => () => live.SetDateTime(value, DateTimeKind.Local)).ToSeq()
-                    + Changed(before.Vector, written.Vector, live.Vector).Filter(_ => before.ManualControlOn && live.ManualControlOn == written.ManualControlOn)
-                        .Map<Action>(value => () => live.Vector = value).ToSeq(),
-                _ => Seq<Action>(),
-            }).Strict().Iter(static apply => apply());
-
-        public override object? VisitProperty<TDeclaringType, TPropertyType>(IPropertyShape<TDeclaringType, TPropertyType> propertyShape, object? state = null)
-            => propertyShape is IPropertyShape<T, TPropertyType> { HasGetter: true, IsGetterPublic: true, HasSetter: true, IsSetterPublic: true } property
-                and not IPropertyShape<RenderSettings, TPropertyType> { Name: nameof(RenderSettings.BackgroundStyle) }
-                and not IPropertyShape<Sun, TPropertyType> { Name: nameof(Sun.Vector) or nameof(Sun.Azimuth) or nameof(Sun.Altitude) }
-                && property.AttributeProvider.GetCustomAttribute<ObsoleteAttribute>(inherit: true) is null ? Assign(property) : null;
-
-        private static Func<T, T, T, Option<Action>> Assign<TValue>(IPropertyShape<T, TValue> property) {
-            Getter<T, TValue> read = property.GetGetter();
-            Setter<T, TValue> write = property.GetSetter();
-            return (prior, applied, current) => (applied, current, property.Name) switch {
-                (RenderSettings a, RenderSettings b, nameof(RenderSettings.UseViewportSize)) when a.ImageSize != b.ImageSize => None,
-                (RenderSettings a, RenderSettings b, nameof(RenderSettings.RenderSource)) when RenderView.Of(a) != RenderView.Of(b) => None,
-                (RenderChannels a, RenderChannels b, nameof(RenderChannels.Mode)) when !Same(a.CustomList, b.CustomList) => None,
-                (Sun a, Sun b, nameof(Sun.ManualControlOn)) when a.ManualControlOn && a.Vector != b.Vector => None,
-                _ => Changed(read(ref prior), read(ref applied), read(ref current)).Map<Action>(value => () => write(ref current, value)),
-            };
-        }
     }
 }

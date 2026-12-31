@@ -35,6 +35,7 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PictureOperations {
+
     // --- [WORK]
 
     internal static Fin<Work> Plan(Picture.Filtered pass)

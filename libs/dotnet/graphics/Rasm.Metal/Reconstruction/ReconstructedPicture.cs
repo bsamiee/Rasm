@@ -30,6 +30,13 @@ public sealed class TemporalHistory : IDisposable {
     private uint _first;
     private bool _whole;
 
+    public Vector2 Jitter {
+        get {
+            lock (_gate)
+                return NativeMethods.reconstruction_jitter(_frames);
+        }
+    }
+
     internal Fin<TemporalFrame> Begin(int steps, bool reset, Option<IMTLCommandBuffer> lent) {
         Option<(nint Handle, MPSCommandBuffer Commands)> last;
         Fin<TemporalFrame> begun;
@@ -59,13 +66,6 @@ public sealed class TemporalHistory : IDisposable {
                         _steps = Some(steps.GetRange(0, index).Add((key, state)));
                         return (state.CreateLifetime(), false);
                     }));
-    }
-
-    public Vector2 Jitter {
-        get {
-            lock (_gate)
-                return NativeMethods.reconstruction_jitter(_frames);
-        }
     }
 
     internal Unit Ended(uint frame, bool completed) {
@@ -128,8 +128,6 @@ internal static unsafe class ReconstructedPicture {
             ViewReconstruction.Temporal frame => Scaled(scope, pass, destination, at => Moving(frame, at), frame.Guides, exposure: frame.Exposure),
             ViewReconstruction.Interpolated { Frame: var frame } between => Scaled(scope, pass, destination, at => Moving(frame, at), between: Some(between), exposure: frame.Exposure),
         };
-
-    // --- [SCALING]
 
     private static reconstruction_frame Moving(ViewReconstruction.Temporal frame, Func<Option<Picture>, nint> at) {
         Rectangle filled = frame.Filled.IfNone(default(Rectangle));

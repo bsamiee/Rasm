@@ -30,6 +30,7 @@ public enum FilmRole {
 public closed record FilmLight {
     public sealed record Color : FilmLight;
     public sealed record Layers : FilmLight;
+
     public sealed record Spectrum(
         Picture Slices,
         UnitsNet.Length Shortest,
@@ -41,7 +42,9 @@ public sealed record FilmDodge(Coverage Where) {
     public static FilmDodge Default { get; } = new(Coverage.Center);
 
     [Range(-8d, 8d)][Usual(-2d, 2d)] public float Light { get; init; } = -0.5f;
+
     [Range(-8d, 8d)][Usual(-1d, 1d)] public Vector3 Filter { get; init; }
+
     [Range(-4d, 4d)][Usual(-1d, 1d)] public float Contrast { get; init; }
 
     internal Fin<Field> Stops(Picture input, EffectContext context) {
@@ -63,9 +66,6 @@ public sealed partial record FilmProcess {
         DomainRule.Of(static (FilmProcess state) => state.Print, static state => new FilmStage().Cons(FilmStock.Presets.Map(static preset => (FilmStage)preset.Value)).Add(state.Print).Distinct()),
     ];
 
-    static Option<string> INamedValues<FilmProcess>.Described(FilmProcess value)
-        => Presets.Exists(preset => preset.Value == value) ? None : StateShape.Of<FilmStage>().Named(value.Camera);
-
     internal Fin<Unit> Loaded => Fault.Unless(!Camera.Stock.Layers.IsEmpty, ImagingReason.Missing, nameof(Camera));
 
     public Fin<ViewTransform> Developed()
@@ -75,6 +75,9 @@ public sealed partial record FilmProcess {
         => from admitted in Domain.Admitted(this)
            from loaded in Loaded
            select (Picture)new Picture.Generated(s_table, new FilmTable(this, working));
+
+    static Option<string> INamedValues<FilmProcess>.Described(FilmProcess value)
+        => Presets.Exists(preset => preset.Value == value) ? None : StateShape.Of<FilmStage>().Named(value.Camera);
 }
 
 public sealed record FilmTable(FilmProcess Process, Gamut Working) : PictureGenerator;
@@ -93,31 +96,34 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     public static FilmPhotograph Slide { get; } = new(FilmProcess.Slide) { Gauge = FilmGauge.Still35 };
     public static FilmPhotograph NightStreet { get; } = new(FilmProcess.RemovedBacking) { Gauge = FilmGauge.Still35 };
     public static FilmPhotograph AuthenticVintage { get; } = new(FilmProcess.Tungsten) { Gauge = FilmGauge.Super16, Print = FilmWear.Vintage };
+
     public static FilmPhotograph RetroGrainy { get; } = new(FilmProcess.Tungsten with {
         Camera = FilmProcess.Tungsten.Camera with { Stops = -2f, Development = new() { Push = 2f } },
     }) { Gauge = FilmGauge.Super8 };
+
     public static FilmPhotograph Dodged { get; } = new(FilmProcess.SilverPrint) { Gauge = FilmGauge.Still35, Dodging = [FilmDodge.Default, new(Coverage.Edges) { Light = 0.6f }] };
     public static FilmPhotograph Damaged { get; } = Default with { Camera = FilmWear.Dusty, Print = FilmWear.Damaged };
     public static FilmPhotograph Burning { get; } = AuthenticVintage with { Gauge = FilmGauge.Super8, Burn = FilmBurn.Default };
 
     public FilmGauge Gauge { get; init; } = FilmGauge.Super35;
     public Option<FilmGauge> PrintGauge { get; init; }
-
     public Vector3 CameraGrain { get; init; } = Vector3.One;
     public Vector3 PrintGrain { get; init; } = Vector3.One;
-
     public FilmWear Camera { get; init; } = new();
     public FilmWear Print { get; init; } = new();
-
     public Seq<FilmDodge> Dodging { get; init; }
-
     public Seq<LightLeak> Leaks { get; init; }
+
     [Range(0d, 1d)] public float Flicker { get; init; }
 
     [Range(-4d, 4d)][Usual(0d, 1d)] public float Starting { get; init; }
+
     [Range(0d, 1e5d)][Usual(1d, 6d)] public float Settling { get; init; } = 1f;
+
     [Range(0, int.MaxValue)] public int Length { get; init; }
+
     [Range(-4d, 4d)][Usual(0d, 1d)] public float Ending { get; init; }
+
     [Range(0d, 1e5d)][Usual(2d, 12d)] public float Slowing { get; init; } = 5f;
 
     public Option<FilmStop> Stop { get; init; }
@@ -126,18 +132,14 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     [Range(0d, 1d)] public float Color { get; init; } = 1f;
 
     public Coverage Marked { get; init; } = Coverage.Whole;
-
     public int First { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public int Seed { get; init; }
 
     public Option<FilmStop> Sticks => Burn.Map(static burn => burn.Stop) || Stop;
-
-    private Seq<string> Drawings => Camera.Drawings + Print.Drawings;
-
-    private Seq<FilmRole> Halos => Process.Print.Stock.Layers.IsEmpty ? [FilmRole.Returned] : [FilmRole.Returned, FilmRole.PrintReturned];
-
     public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Gauge.Needs(Clock, Sticks) + new EffectNeeds { Images = Drawings };
+    private Seq<string> Drawings => Camera.Drawings + Print.Drawings;
+    private Seq<FilmRole> Halos => Process.Print.Stock.Layers.IsEmpty ? [FilmRole.Returned] : [FilmRole.Returned, FilmRole.PrintReturned];
 
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads.Filter(_ => Burns(Seen(context)).Bind(static burn => burn.Behind).IsNone)

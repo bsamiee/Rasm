@@ -83,7 +83,6 @@ public closed record InputEvent {
     public sealed record Act(Key Element, AccessibilityAction Action) : InputEvent;
 
     public KeyModifiers Modifiers { get; init => field = value & KeyModifiers.All; }
-
     public Option<Key> Pane { get; init; }
 
     public Option<SKPoint> Location
@@ -128,13 +127,10 @@ public closed record InputEvent {
 
 internal static class InputCoordinates {
     internal static float Finite(float value) => float.IsFinite(value) ? value : 0f;
-
     internal static Vector2 Finite(Vector2 vector) => new(Finite(vector.X), Finite(vector.Y));
-
     internal static Option<SKPoint> OptionalFinite(Option<SKPoint> point) => point.Filter(static at => Figure.Placeable(at));
 
     internal static float Added(float held, float delta) => (float)double.Clamp((double)held + delta, float.MinValue, float.MaxValue);
-
     internal static Vector2 Added(Vector2 held, Vector2 delta) => new(Added(held.X, delta.X), Added(held.Y, delta.Y));
 
     internal static SKPoint Projected(Vector4 point) => point.W is not 0f and > float.NegativeInfinity and < float.PositiveInfinity

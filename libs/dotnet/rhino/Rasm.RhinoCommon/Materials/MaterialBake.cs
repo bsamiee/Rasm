@@ -44,14 +44,11 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
         = new ConcurrentLruBuilder<UInt128, MaterialBake>().WithCapacity(256).WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     public UInt128 Identity { get; init; }
-
     public UInt128 Build { get; init; }
-
     public double Width { get; init; }
     public float Gamma { get; init; } = 1f;
     public double Emission { get; init; } = 1d;
     public double ScatteringRadius { get; init; }
-
     private string Folder { get; init; } = "";
 
     internal (double Emission, double Relief, double Radius) Spans => (Emission, Relief, ScatteringRadius);
@@ -104,9 +101,9 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     // --- [STORAGE]
 
-    internal static Fin<string> Store() => Session.SettingsFolder.Map(static root => Path.Join(root.To(), "DesignMaterial"));
-
     internal static Fin<MaterialCache> Files => Store().Map(static folder => new MaterialCache(folder) { Share = Some(1d / 8d) });
+
+    internal static Fin<string> Store() => Session.SettingsFolder.Map(static root => Path.Join(root.To(), "DesignMaterial"));
 
     internal static Fin<MaterialBake> Read(string text)
         => from bake in RhinoJson.Decoded(nameof(MaterialBake), () => JsonSerializer.Deserialize<MaterialBake>(text))
@@ -127,11 +124,10 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
                select formed)
            select bake;
 
-    private bool IsPictured(MaterialSlot slot) => slot.Textured && File.Exists(Path.Join(Folder, slot.Picture));
-
     internal bool IsAvailable => Slots.All(slot => !slot.Textured || IsPictured(slot));
-
     internal Seq<FilePath> Pictures => toSeq(Slots).Filter(IsPictured).Choose(slot => FilePath.From(Path.Join(Folder, slot.Picture)).ToOption()).Strict();
+
+    private bool IsPictured(MaterialSlot slot) => slot.Textured && File.Exists(Path.Join(Folder, slot.Picture));
 
     internal IO<int> Unpack(Option<RhinoDoc> document)
         => document.Match(Some: doc => toSeq(Slots).Filter(slot => slot.Textured && !IsPictured(slot)).Strict().MapM(slot =>

@@ -24,8 +24,6 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PICTURES]
-
 [SupportedOSPlatform("macos27.0")]
 public sealed record ScenePicture(IMTLTexture Radiance) {
     public static Seq<PlaneRole> Drawn { get; } = [
@@ -41,16 +39,6 @@ public sealed record ScenePicture(IMTLTexture Radiance) {
     internal Seq<NativeHandle> Outputs => Seq(Radiance.Handle, Reflected.Map(static held => held.Handle).IfNone(default(NativeHandle)))
         + Drawn.Map(role => Planes.TryGetValue(role, out FrameTexture held) ? held.Texture.Handle : default).Strict();
 
-    public Fin<SurfaceLight> From(SceneFrame frame) {
-        return from view in frame.Views is [var only] ? Fin.Succ(only) : Fault.Of(MetalReason.Unsupported, frame.Views.Count)
-               from depths in Plane(PlaneRole.Depth).ToFin(Fault.Of(MetalReason.Missing, PlaneRole.Depth))
-               select new SurfaceLight(Picture.Of(TextureLease.Lent(Radiance), new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb)), view.Camera, depths) {
-                   Coding = view.Depth, Identities = Plane(PlaneRole.ObjectId),
-               };
-
-        Option<Picture> Plane(PlaneRole role) => Planes.TryGetValue(role, out FrameTexture held) ? Some(Picture.Of(TextureLease.Lent(held.Texture), new PixelContent.Values())) : None;
-    }
-
     internal unsafe Fin<material_picture> Parameters {
         get {
             return Fault.Unless(toSeq(Planes.Keys).ForAll(static role => Drawn.Exists(drawn => drawn == role)), MetalReason.Unsupported, nameof(Planes)).Map(_ => new material_picture {
@@ -63,6 +51,16 @@ public sealed record ScenePicture(IMTLTexture Radiance) {
 
             static void* Pointer(Option<IMTLTexture> texture) => (void*)texture.Map(static held => (nint)held.Handle).IfNone(0);
         }
+    }
+
+    public Fin<SurfaceLight> From(SceneFrame frame) {
+        return from view in frame.Views is [var only] ? Fin.Succ(only) : Fault.Of(MetalReason.Unsupported, frame.Views.Count)
+               from depths in Plane(PlaneRole.Depth).ToFin(Fault.Of(MetalReason.Missing, PlaneRole.Depth))
+               select new SurfaceLight(Picture.Of(TextureLease.Lent(Radiance), new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb)), view.Camera, depths) {
+                   Coding = view.Depth, Identities = Plane(PlaneRole.ObjectId),
+               };
+
+        Option<Picture> Plane(PlaneRole role) => Planes.TryGetValue(role, out FrameTexture held) ? Some(Picture.Of(TextureLease.Lent(held.Texture), new PixelContent.Values())) : None;
     }
 }
 
@@ -94,8 +92,6 @@ public sealed class SceneFrame : IDisposable {
 
     public void Dispose() => Picture.Dispose();
 }
-
-// --- [RENDERING]
 
 [SupportedOSPlatform("macos27.0")]
 public sealed class SceneRenderer : IDisposable {
@@ -149,6 +145,8 @@ public sealed class SceneRenderer : IDisposable {
                 return held;
             });
 
+    // --- [CLEANUP]
+
     public void Dispose() {
         _closed = true;
         _streams.Clear();
@@ -159,9 +157,7 @@ public sealed class SceneRenderer : IDisposable {
 [SupportedOSPlatform("macos27.0")]
 internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene, SceneTarget Target, SceneSampling Sampling, WorkPace Pace) {
     internal Option<NativeLighting> Lighting { get; init; }
-
     internal Func<SceneFrame, IO<Unit>>? Shown { get; init; }
-
     internal int Steps { get; init; } = int.MaxValue;
 }
 
@@ -269,7 +265,6 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
                 (_standing, _drawn) = (Some(next), None);
                 return next;
             });
-
     }
 
     // --- [PICTURES]
@@ -358,6 +353,8 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         }
     }
 
+    // --- [CLEANUP]
+
     public void Dispose() {
         ignore(_standing.Iter(static held => {
             held.Native.Dispose();
@@ -380,7 +377,10 @@ internal sealed unsafe class NativeScene : IDisposable {
         _native = new(scene, static address => MetalMaterials.Interface->scene_destroy((material_scene*)address), library.Native);
     }
 
-    public void Dispose() => _native.Dispose();
+    internal (Vector3 Least, Vector3 Most) Bounds => _native.Retained(static address => {
+        material_bounds bounds = MetalMaterials.Interface->scene_bounds_read((material_scene*)address);
+        return (bounds.least, bounds.most);
+    });
 
     internal static Fin<NativeScene> Stated(
         MetalMaterials library, Option<NativeScene> held, Seq<MaterialProgram> programs, Func<PinnedMemory, Fin<Seq<material_shape>>> shapes, CancellationToken cancellation) {
@@ -398,11 +398,6 @@ internal sealed unsafe class NativeScene : IDisposable {
         return Fault.Unless(programs.ForAll(static program => program.Library is MetalMaterials), MaterialReason.Invalid, nameof(MaterialProgram))
             .Bind(_ => programs.Fold(stated, static (inner, program) => () => program.Design.Bound.Bind(design => design.Retained(() => program.Native.Retained(_ => inner()))))());
     }
-
-    internal (Vector3 Least, Vector3 Most) Bounds => _native.Retained(static address => {
-        material_bounds bounds = MetalMaterials.Interface->scene_bounds_read((material_scene*)address);
-        return (bounds.least, bounds.most);
-    });
 
     internal Fin<(Camera Camera, DepthRange Depth)> Framed(SceneFraming framing, PixelExtent extent) {
         shading_camera_view view = _native.Retained(address => MetalMaterials.Interface->scene_shot_read((material_scene*)address, framing.Parameters, (float)extent.Width / extent.Height)).view;
@@ -435,4 +430,6 @@ internal sealed unsafe class NativeScene : IDisposable {
                 return (holds ? scheduling_status.done : status, total);
             }
         }, nameof(ScenePicture)))), stop);
+
+    public void Dispose() => _native.Dispose();
 }

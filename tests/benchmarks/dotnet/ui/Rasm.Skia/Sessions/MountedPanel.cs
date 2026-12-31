@@ -44,11 +44,11 @@ internal sealed class MountedPanel : IDisposable {
     internal static SKSize Viewport { get; } = new(960f, 640f);
     internal static SKImageInfo RasterFormat { get; } = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
 
-    private MountedPanel(FontCatalog fonts, SolvedTheme theme, Mount mount) => (Fonts, SolvedTheme, Mount) = (fonts, theme, mount);
-
     internal FontCatalog Fonts { get; }
     internal SolvedTheme SolvedTheme { get; }
     internal Mount Mount { get; }
+
+    private MountedPanel(FontCatalog fonts, SolvedTheme theme, Mount mount) => (Fonts, SolvedTheme, Mount) = (fonts, theme, mount);
 
     internal static MountedPanel Open(TextScript script, SKSize size) {
         FontCatalog fonts = new([s_typeface]);

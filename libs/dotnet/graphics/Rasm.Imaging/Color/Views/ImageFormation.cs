@@ -60,16 +60,6 @@ public sealed record CurveControls(
 }
 
 public closed record ToneMapping {
-    [Display(Name = "ACES Output")]
-    public static ToneMapping AcesOutput { get; } = new Fixed(nameof(AcesOutput), static (_, display) => ViewTransform.Aces(display));
-    [Display(Name = "ACES Fitted")]
-    public static ToneMapping AcesFitted { get; } = new Fixed(nameof(AcesFitted), static (_, _) => ViewTransform.AcesFitted);
-    [Display(Name = "Tony McMapface")]
-    public static ToneMapping TonyMcMapface { get; } = new Fixed(nameof(TonyMcMapface), static (_, _) => ViewTransform.TonyMcMapface());
-    public static ToneMapping Reinhard { get; } = new Fixed(nameof(Reinhard), static (working, _) => ViewTransform.Curve(working, ToneCurveShape.Reinhard.Unbounded));
-    [Display(Name = "PBR Neutral")]
-    public static ToneMapping PbrNeutral { get; } = new Fixed(nameof(PbrNeutral), static (_, _) => ViewTransform.PbrNeutral);
-
     private sealed record Fixed(string Name, Func<Gamut, DisplayDevice, Fin<ViewTransform>> Formed) : ToneMapping;
 
     [Display(Name = "AgX")]
@@ -154,6 +144,20 @@ public closed record ToneMapping {
         [property: Range(0f, 16f)] Option<float> White) : ToneMapping {
         public static Hable Default { get; } = new(0.15f, 0.5f, 0.1f, 0.2f, 0.02f, 0.3f, float.Log2(11.2f));
     }
+
+    [Display(Name = "ACES Output")]
+    public static ToneMapping AcesOutput { get; } = new Fixed(nameof(AcesOutput), static (_, display) => ViewTransform.Aces(display));
+
+    [Display(Name = "ACES Fitted")]
+    public static ToneMapping AcesFitted { get; } = new Fixed(nameof(AcesFitted), static (_, _) => ViewTransform.AcesFitted);
+
+    [Display(Name = "Tony McMapface")]
+    public static ToneMapping TonyMcMapface { get; } = new Fixed(nameof(TonyMcMapface), static (_, _) => ViewTransform.TonyMcMapface());
+
+    public static ToneMapping Reinhard { get; } = new Fixed(nameof(Reinhard), static (working, _) => ViewTransform.Curve(working, ToneCurveShape.Reinhard.Unbounded));
+
+    [Display(Name = "PBR Neutral")]
+    public static ToneMapping PbrNeutral { get; } = new Fixed(nameof(PbrNeutral), static (_, _) => ViewTransform.PbrNeutral);
 
     public Fin<ViewTransform> Transform(Gamut working, DisplayDevice display)
         => this switch {

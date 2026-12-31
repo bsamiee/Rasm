@@ -32,7 +32,6 @@ public sealed partial record Stipple : IEffect<Stipple>, IDomains<Stipple> {
     public static Seq<DomainRule<Stipple>> Domains { get; } = [DomainRule.Of(static (Stipple state) => state.Stamp, static _ => EffectFiles.Picture)];
 
     public Option<string> Stamp { get; init; }
-
     public Option<FormGuides> Form { get; init; }
 
     public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Stamp.ToSeq() };
@@ -66,66 +65,63 @@ public sealed record SprayMask(Coverage Aim) {
 }
 
 public sealed record PaintedSheet : IEffect<PaintedSheet> {
-    // --- [PAINTINGS]
-
     public static PaintedSheet Default { get; } = new();
     public static PaintedSheet WetInWet { get; } = Default with { Media = [PaintMedium.WetInWet], Steps = [PaintStep.LeftWet, PaintStep.Dropped] };
+
     public static PaintedSheet Oil { get; } = Default with {
         Media = [PaintMedium.Oil],
         Sheet = PaintSheet.Canvas,
         Steps = [PaintStep.BlockedIn, PaintStep.WorkedUp, PaintStep.Detailed],
         Light = new SheetLight { TowardRight = -0.7f, TowardDown = -0.5f, TowardNear = 0.5f, Ambient = 0.5f, Spread = Angle.FromDegrees(5d) },
     };
+
     public static PaintedSheet FourEarths { get; } = Oil with { Media = [PaintMedium.FourEarths] };
+
     public static PaintedSheet OilOverWatercolor { get; } = Oil with {
         Media = [PaintMedium.Watercolor, PaintMedium.Oil],
         Sheet = PaintSheet.Rough,
         Steps = [PaintStep.Washed, PaintStep.WorkedUp with { Medium = 2 }, PaintStep.Detailed],
     };
+
     public static PaintedSheet MixedMedia { get; } = Oil with {
         Media = [PaintMedium.Watercolor, PaintMedium.Gouache, PaintMedium.Oil],
         Sheet = PaintSheet.ColdPressed,
         Steps = [PaintStep.Washed, PaintStep.Scumbled, PaintStep.TouchedIn with { Medium = 2 }, PaintStep.WorkedUp with { Medium = 3 }],
     };
+
     public static PaintedSheet Illumination { get; } = Default with {
         Media = [PaintMedium.Gouache, PaintMedium.Illumination],
         Sheet = PaintSheet.HotPressed,
         Steps = [PaintStep.Washed, PaintStep.Spattered with { Medium = 2, Spray = PaintSpray.Flicked with { Mix = [1f] } }],
         Light = new SheetLight { TowardRight = -0.35f, TowardDown = -0.2f, TowardNear = 1f, Ambient = 0.5f, Spread = Angle.FromRadians(0.08d) },
     };
+
     public static PaintedSheet DryBrush { get; } = Default with { Sheet = PaintSheet.Rough, Steps = [PaintStep.Washed, PaintStep.Scumbled] };
+
     public static PaintedSheet Sprayed { get; } = Default with {
         Media = [PaintMedium.HangingEnamel],
         Steps = [PaintStep.Washed, PaintStep.Sprayed with { Drawing = 1, Spray = PaintSpray.Can with { Mix = [1f] }, Seconds = PaintStep.LeftWet.Seconds }],
         Sprays = [new SprayMask(Coverage.Center)],
     };
+
     public static PaintedSheet Spattered { get; } = Default with {
         Steps = [PaintStep.Washed, PaintStep.Spattered with { Spray = PaintSpray.Flicked with { Mix = [1f] } }],
     };
 
-    // --- [SETTINGS]
-
     [Range(0.001d, 100d)][Usual(0.1d, 1d)] public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromCentimeters(30d);
 
     public PaintSheet Sheet { get; init; } = PaintSheet.ColdPressed;
-
     public Seq<PaintMedium> Media { get; init; } = [PaintMedium.Watercolor];
-
     public Seq<PaintStep> Steps { get; init; } = [PaintStep.Washed];
-
     public Seq<SprayMask> Sprays { get; init; }
-
     public SheetLight Light { get; init; } = new() { TowardNear = 1f, Ambient = 1f };
-
     public Option<FormGuides> Form { get; init; }
-
-    // --- [PAINTING]
-
-    private Seq<Option<SprayMask>> Drawings => Sprays.Take(Steps.Fold(0, static (last, step) => int.Max(last, step.Drawing)))
-        .Map((spray, index) => Steps.Exists(step => step.Drawing == index + 1) ? Some(spray) : None);
 
     public EffectNeeds Needs => Drawings.Somes().Fold(Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None),
         static (needs, spray) => needs + spray.Aim.Needs + spray.Stencil.Needs);
+
+    private Seq<Option<SprayMask>> Drawings => Sprays.Take(Steps.Fold(0, static (last, step) => int.Max(last, step.Drawing)))
+        .Map((spray, index) => Steps.Exists(step => step.Drawing == index + 1) ? Some(spray) : None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Picture seen = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);

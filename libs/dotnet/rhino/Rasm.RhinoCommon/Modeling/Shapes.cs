@@ -11,11 +11,10 @@ namespace Rasm.RhinoCommon.Modeling;
 public abstract record Shapes : IDisposable {
     private readonly StrongBox<int> _released = new();
 
-    public abstract Seq<GeometryBase> Geometry { get; }
-
     public Seq<Finding> Findings { get; init; }
-
     public Seq<(Seq<int> At, Error Error)> Refused { get; init; }
+
+    public abstract Seq<GeometryBase> Geometry { get; }
 
     internal Fin<Unit> Complete => Refused.IsEmpty
         ? unit
@@ -40,22 +39,21 @@ public abstract record Shapes : IDisposable {
             from result in steps.FoldM(initial, (prior, step) => Scopes.Replace(current, Scopes.Captured(apply(prior, step).Scoped(Some(scope)), replaced)))
             select result).BracketFail();
 
+    private protected Option<Seq<IDisposable>> Claim(bool disposing = true)
+        => disposing && Interlocked.Exchange(ref _released.Value, 1) is 0 ? Some(toSeq(Owned)) : None;
+
     public void Dispose() {
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }
 
     protected virtual void Dispose(bool disposing) => Claim(disposing).Iter(static owned => Calls.Disposed(owned));
-
-    private protected Option<Seq<IDisposable>> Claim(bool disposing = true)
-        => disposing && Interlocked.Exchange(ref _released.Value, 1) is 0 ? Some(toSeq(Owned)) : None;
 }
 
 public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public Seq<Seq<int>> Sources { get; init; }
 
     public bool HasSources => Sources.Count == Values.Count;
-
     public override Seq<GeometryBase> Geometry => [.. Values];
 
     public IO<T> Only => IO.lift(() => Claim().Match<Fin<T>>(
@@ -125,15 +123,14 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
 public sealed record Batch<TShapes> : Shapes where TShapes : Shapes {
     public Seq<(int Source, TShapes Made)> Made { get; }
 
-    public override Seq<GeometryBase> Geometry => Made.Bind(static row => row.Made.Geometry).Strict();
-
-    protected override IEnumerable<IDisposable> Owned => Made.Select(static row => row.Made).AsEnumerable();
-
     public Batch(Seq<(int Source, TShapes Made)> made, Seq<(Seq<int> At, Error Error)> refused = default) {
         Made = made;
         Findings = made.Bind(static row => row.Made.Findings).Strict();
         Refused = refused + made.Bind(static row => row.Made.Refused.Map(refusal => (At: row.Source.Cons(refusal.At).Strict(), refusal.Error))).Strict();
     }
+
+    public override Seq<GeometryBase> Geometry => Made.Bind(static row => row.Made.Geometry).Strict();
+    protected override IEnumerable<IDisposable> Owned => Made.Select(static row => row.Made).AsEnumerable();
 }
 
 public closed record Finding {
@@ -142,23 +139,14 @@ public closed record Finding {
     }
 
     public sealed record Smoothness(Brep.VariationalPatchResult Result) : Finding;
-
     public sealed record RailFit(Seq<double> Deviations, Seq<double> FaceAngles, double BezierAngle, double BezierCurvature) : Finding;
-
     public sealed record Catenary(Point3d Apex, double Parameter, double Length) : Finding;
-
     public sealed record Strain(Seq<(Line Flat, Line Source)> Lengths, Seq<MeshFace> Areas) : Finding;
-
     public sealed record Located(DefectKind Kind, Seq<Point3d> At) : Finding;
-
     public sealed record Unused(Seq<int> Inputs) : Finding;
-
     public sealed record ToleranceRaised(double Tolerance, Seq<int> Inputs) : Finding;
-
     public sealed record FailedCutters(Seq<int> Inputs) : Finding;
-
     public sealed record Code(Enum Value) : Finding;
-
     public sealed record Log(string Text) : Finding;
 
     internal static Seq<Finding> Locations(params Seq<(DefectKind Kind, Seq<Point3d> At)> rows)

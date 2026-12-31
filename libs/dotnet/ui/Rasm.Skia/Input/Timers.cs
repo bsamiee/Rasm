@@ -8,9 +8,7 @@ namespace Rasm.Skia.Input;
 
 internal closed record FrameSchedule {
     internal sealed record Event : FrameSchedule;
-
     internal sealed record Frame : FrameSchedule;
-
     internal sealed record At(NodaTime.Duration Due) : FrameSchedule;
 
     internal FrameSchedule Sooner(FrameSchedule other)

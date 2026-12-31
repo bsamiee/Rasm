@@ -30,7 +30,6 @@ public sealed record Flakes(
     };
 
     public Option<Clustering> Clusters { get; init; }
-
     public Fraction Thinness { get; init; } = Fraction.Clamped(0.04f);
 
     [Range(0d, 1d)]

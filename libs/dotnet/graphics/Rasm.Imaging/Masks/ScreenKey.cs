@@ -14,9 +14,11 @@ namespace Rasm.Imaging.Masks;
 
 public sealed record ScreenKey(Seq<Unicolour> Backings) : IEffect<ScreenKey>, IDomains<ScreenKey> {
     public static ScreenKey Default { get; } = new([new Unicolour(ColourSpace.Rgb, 0d, 1d, 0d)]);
+
     public static Seq<EffectLook<ScreenKey>> Looks { get; } = [
         new("Green", Default), new("Blue", new ScreenKey([new Unicolour(ColourSpace.Rgb, 0d, 0d, 1d)])),
     ];
+
     public static Seq<DomainRule<ScreenKey>> Domains { get; } = [
         DomainRule.Of(static (ScreenKey state) => state.Plate, static _ => EffectFiles.Picture),
         DomainRule.Of(static (ScreenKey state) => state.Ground, static _ => EffectFiles.Picture),
@@ -27,7 +29,9 @@ public sealed record ScreenKey(Seq<Unicolour> Backings) : IEffect<ScreenKey>, ID
     public Unicolour Light { get; init; } = new(ColourSpace.Rgb, 0d);
     public Option<Coverage> Core { get; init; }
     public Option<Coverage> Holdout { get; init; }
+
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public Fraction Balance { get; init; } = Fraction.Half;
+
     public LevelRange Bounds { get; init; } = new ChromaKey().Bounds;
     public Fraction Spill { get; init; } = Fraction.Half;
 

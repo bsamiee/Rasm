@@ -22,11 +22,8 @@ namespace Rasm.Skia.Tests.Controls.Forms;
 
 public sealed class FormTests(RasterFixture raster) {
     internal sealed record Gauge(double Amount);
-
     internal sealed record Extent(double X, double Y, double Z);
-
     internal sealed record Scaled(Extent Scale);
-
     internal sealed record Exposed(double Exposure, string Note, string Opacity);
 
     private static Snapshot<T> Held<T>(T state) where T : notnull => new([state], static (_, _) => unitIO);

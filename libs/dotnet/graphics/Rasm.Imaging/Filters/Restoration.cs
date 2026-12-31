@@ -22,6 +22,8 @@ namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [DEBANDING]
+
 public sealed record Deband(
     [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)][property: Usual(0d, 0.04d)] float Threshold = 2f / byte.MaxValue,
     [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 4f)] float Dither = 1f) : IEffect<Deband> {
@@ -32,7 +34,6 @@ public sealed record Deband(
     bool IEffect<Deband>.Idle => (float)Radius is 0f && Dither is 0f;
 
     public Option<EffectReach> Reach(EffectContext context) => context.Reach(Evened(new Picture.Frame(), context));
-
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Some<EffectResult>(context.Generated(Evened(input, context)));
 
     private Debanding Evened(Picture input, EffectContext context)
@@ -45,20 +46,23 @@ public sealed record Deband(
 
 public sealed record Debanding(Picture Picture, float Radius, float Threshold, float Dither) : PictureGenerator {
     public float Stored { get; init; } = 1f / byte.MaxValue;
-
     public Transfer Curve { get; init; } = new Transfer.Linear();
     public Gamut Working { get; init; } = Gamut.StandardRgb;
-
     public Point Origin { get; init; }
 }
+
+// --- [DEFRINGING]
 
 public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe> {
     public static Defringe Default { get; } = new();
     public static Seq<EffectLook<Defringe>> Looks { get; } = [new("Purple", Default), new("Green", new Defringe { Hue = Angle.FromDegrees(120d) }), new("Every Hue", new Defringe { HueWidth = Angle.FromDegrees(180d) })];
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
+
     [Range(0.1f, 16f)] public float Contrast { get; init; } = 2f;
+
     public Angle Hue { get; init; } = Angle.FromDegrees(288d);
+
     [Range(0d, double.Pi, MinimumIsExclusive = true)]
     public Angle HueWidth { get; init; } = Angle.FromDegrees(60d);
 
@@ -73,12 +77,17 @@ public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction)][proper
 
 public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
 
+// --- [DEFLICKERING]
+
 public sealed record Deflicker : IEffect<Deflicker> {
     public static Deflicker Default { get; } = new();
 
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public Fraction Amount { get; init; } = Fraction.MaxValue;
+
     [Range(0d, double.PositiveInfinity)] public float Limit { get; init; } = 1f;
+
     [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Rise { get; init; } = NodaTime.Duration.FromMilliseconds(200);
+
     [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Fall { get; init; } = NodaTime.Duration.FromMilliseconds(200);
 
     public bool Idle => Amount == Fraction.MinValue || Limit is 0f;
@@ -101,16 +110,21 @@ public sealed record Deflicker : IEffect<Deflicker> {
 
 public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
 
+// --- [DEHAZING]
+
 public closed record Dehaze : IEffect<Dehaze> {
     public sealed record Measured : Dehaze {
         [Range(0f, 8f)] public float Selectivity { get; init; } = 1f;
+
         [Range(0.01f, 1f)] public float Spread { get; init; } = 0.07f;
     }
 
     public sealed record Depth : Dehaze {
         [Range(0f, float.MaxValue)] public float Density { get; init; } = 0.015f;
+
         public Unicolour Air { get; init; } = new(ColourSpace.RgbLinear, 1d);
         public ShortSideLength RefinementRadius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));
+
         [Range(float.Epsilon, 1f)] public float EdgeTolerance { get; init; } = 0.04f;
     }
 
@@ -118,7 +132,9 @@ public closed record Dehaze : IEffect<Dehaze> {
     public static Seq<EffectLook<Dehaze>> Looks { get; } = [new(nameof(Measured), Default), new(nameof(Depth), new Depth()), new("Mist", new Measured { Strength = -0.5f })];
 
     [Range(-1f, 1f)] public float Strength { get; init; } = 0.65f;
+
     [Range(float.Epsilon, 1f)] public float MinimumTransmission { get; init; } = 0.1f;
+
     [Range(0f, 1f)] public float AirTolerance { get; init; } = 0.25f;
 
     public EffectNeeds Needs => this is Depth { Density: not 0f } && Strength is not 0f ? new EffectNeeds { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
@@ -153,6 +169,8 @@ public closed record Dehaze : IEffect<Dehaze> {
 
 public sealed record DepthVeil(Picture Distances, float Density) : PictureGenerator;
 
+// --- [NOISE_REMOVAL]
+
 public sealed record NoiseRemoval(
     [property: Range(0f, 8f)][property: Usual(0d, 3d)] float Luminance = 1f,
     [property: Range(0f, 8f)][property: Usual(0d, 3d)] float Chroma = 2f) : IEffect<NoiseRemoval> {
@@ -163,18 +181,13 @@ public sealed record NoiseRemoval(
     [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public Option<float> Clipping { get; init; }
 
     public Option<NoiseProfile> Profile { get; init; }
-
     public Coverage Strength { get; init; } = Coverage.Whole;
 
-    private Option<NoiseProfile> Known => Profile.Filter(static held => !held.Sizes.IsEmpty);
-
-    private float Clipped => Clipping.IfNone(float.PositiveInfinity);
-
-    private NoiseReduction Quieting => new(Luminance, Chroma, Levels) { Profile = Profile, Clipping = Clipped };
-
     public bool Idle => this is { Luminance: 0f, Chroma: 0f };
-
     public EffectNeeds Needs => Strength.Needs;
+    private Option<NoiseProfile> Known => Profile.Filter(static held => !held.Sizes.IsEmpty);
+    private float Clipped => Clipping.IfNone(float.PositiveInfinity);
+    private NoiseReduction Quieting => new(Luminance, Chroma, Levels) { Profile = Profile, Clipping = Clipped };
 
     public Option<EffectReach> Reach(EffectContext context)
         => from placed in Strength.Reach(context)
@@ -199,9 +212,9 @@ public sealed record NoiseReduction(float Luminance, float Chroma, int Levels) :
 public sealed record NoiseProfile(
     [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Shot,
     [property: Range(0f, float.MaxValue)] float Read) {
-    public Seq<NoisePower> Sizes { get; init; }
-
     internal const int Usual = 5;
+
+    public Seq<NoisePower> Sizes { get; init; }
 
     internal static IO<Option<NoiseProfile>> Found(PixelReader picture, IRenderer renderer, int sizes = Usual, float clipping = float.PositiveInfinity)
         => picture.Sampled(side: 1 << 10, most: 4).Bind(squares => renderer.Measured(Picture.Of(squares).Read(new Measurement.Noise(sizes) { ClippingLevel = clipping }).ToOption()));
@@ -211,22 +224,26 @@ public sealed record NoiseProfile(
 
 public sealed record NoisePower([property: Range(0f, float.MaxValue)] float Light, [property: Range(0f, float.MaxValue)] float Color);
 
+// --- [HEALING]
+
 public closed record Healing : IEffect<Healing> {
     public sealed record Matched : Healing {
         public ShortSideLength SearchDistance { get; init; } = ShortSideLength.Create(0.1f);
         public Angle Course { get; init; } = Angle.Zero;
         public Option<ShortSideLength> Aside { get; init; }
+
         [Range(1, 4)] public int Radius { get; init; } = 3;
+
         [Range(0f, 16f)][Usual(0.2d, 1d)] public float Spread { get; init; } = 0.5f;
+
         [Range(1, 8)] public int Rounds { get; init; } = 3;
+
         public Coverage Source { get; init; } = Coverage.Whole;
         public int Seed { get; init; }
     }
 
     public sealed record Cloned(Vector2 Offset) : Healing;
-
     public sealed record Recorded : Healing;
-
     public sealed record Smoothed : Healing;
 
     private static readonly Coverage s_spot = new CoverageSource.Shape(ShapePrimitive.Default with { Width = ShortSideLength.Create(0.04f), Height = ShortSideLength.Create(0.04f) }, ShortSideLength.Create(0.004f));
@@ -239,22 +256,20 @@ public closed record Healing : IEffect<Healing> {
     ];
 
     public Coverage Holes { get; init; } = s_spot;
-
     public Option<ShortSideLength> Widest { get; init; }
-
     public RepairStage Stage { get; init; } = RepairStage.Density;
 
     [Range(0f, float.MaxValue)][Usual(0d, 1d)] public float Grain { get; init; } = 1f;
 
     public Option<NoiseProfile> Noise { get; init; }
 
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + (this is Recorded ? new EffectNeeds { Shot = true, Time = true } : EffectNeeds.None);
     private Option<NoiseProfile> Known => Noise.Filter(static held => !held.Sizes.IsEmpty);
+    private Coverage Patches => this is Matched { Source: var source } ? source : Coverage.Whole;
 
     public Option<Func<PixelReader, IRenderer, IO<Healing>>> Measuring()
         => Grain is 0f || Known.IsSome ? None : Some<Func<PixelReader, IRenderer, IO<Healing>>>((picture, renderer) =>
             NoiseProfile.Found(picture, renderer).Map(found => this with { Noise = found || Noise }));
-
-    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + (this is Recorded ? new EffectNeeds { Shot = true, Time = true } : EffectNeeds.None);
 
     public Healing Over(Healing held) => Holes == s_spot ? this with { Holes = held.Holes, Widest = held.Widest } : this;
 
@@ -271,8 +286,6 @@ public closed record Healing : IEffect<Healing> {
            from allowed in Patches.Plane(input, context)
            from filled in place.Traverse(plane => Filled(input, plane, allowed, context)).As()
            select filled.Map(EffectResult (repair) => new Picture.Filtered(input, repair));
-
-    private Coverage Patches => this is Matched { Source: var source } ? source : Coverage.Whole;
 
     private RepairFilter Around(Picture place, EffectContext context)
         => new(new Picture.Positional(place, new PositionalOperation.Channels(place, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed))) {
@@ -369,15 +382,19 @@ public sealed partial class RepairResult {
     public static readonly RepairResult Places = new();
 }
 
+// --- [DEBLURRING]
+
 public closed record Deblurring : IEffect<Deblurring> {
     public sealed record Focus : Deblurring {
         [Range(0d, double.PositiveInfinity)][Usual(0.001d, 0.01d)] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
+
         public LensPupil Pupil { get; init; } = LensPupil.Round;
     }
 
     public sealed record Shake : Deblurring {
         public ShortSideLength Length { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(12d));
         public Angle Direction { get; init; } = Angle.Zero;
+
         [Range(-0.5d, 0.5d)][Usual(-0.02d, 0.02d)] public Angle Turn { get; init; } = Angle.Zero;
     }
 
@@ -386,10 +403,11 @@ public closed record Deblurring : IEffect<Deblurring> {
     }
 
     public sealed record Pictured(Option<string> Path = default) : Deblurring, IDomains<Pictured> {
-        [Range(1, 64)][Usual(1d, 9d)] public int Columns { get; init; } = 1;
-        [Range(1, 64)][Usual(1d, 9d)] public int Rows { get; init; } = 1;
-
         public static Seq<DomainRule<Pictured>> Domains { get; } = [DomainRule.Of(static (Pictured state) => state.Path, static _ => EffectFiles.Picture)];
+
+        [Range(1, 64)][Usual(1d, 9d)] public int Columns { get; init; } = 1;
+
+        [Range(1, 64)][Usual(1d, 9d)] public int Rows { get; init; } = 1;
     }
 
     public static Deblurring Default { get; } = new Focus();
@@ -453,6 +471,7 @@ public closed record Deblurring : IEffect<Deblurring> {
 public sealed record DeblurFilter(Blur Blur) : ImageFilter {
     public const int MostTaps = 255;
     public const int MostDeviation = 21;
+
     public float Noise { get; init; } = 0.003f;
     public float Smoothness { get; init; } = 10f;
     public float Overshoot { get; init; } = 0.5f;
@@ -464,12 +483,12 @@ public sealed record DeblurFilter(Blur Blur) : ImageFilter {
 }
 
 public sealed record ShakenBlur(Vector2 Way, float Turn = 0f);
-
 public sealed record CornerBlur(float Deviation);
-
 public sealed record BlurSheet(Picture Spreads, int Columns, int Rows);
 
 public readonly union Blur(Picture, ShakenBlur, CornerBlur, BlurSheet);
+
+// --- [CUTOUT]
 
 public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     public static Cutout Default { get; } = new();
@@ -478,18 +497,13 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     public static Seq<DomainRule<Cutout>> Domains { get; } = [DomainRule.Of(static (Cutout state) => state.Backdrop, static _ => EffectFiles.Picture)];
 
     public Coverage Matte { get; init; } = new CoverageSource.Subject();
-
     public Foreground Edge { get; init; } = Foreground.Hair;
-
     public Option<string> Backdrop { get; init; }
-
     public Option<Unicolour> Color { get; init; }
-
     public Option<DepthRelight> Light { get; init; }
 
-    private bool Steady => Edge.HalfLife > NodaTime.Duration.Zero;
-
     public EffectNeeds Needs => Matte.Needs + Light.Map(static light => light.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Backdrop.ToSeq(), Time = Steady, Shot = Steady };
+    private bool Steady => Edge.HalfLife > NodaTime.Duration.Zero;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from image in Backdrop.Traverse(context.Image).As()

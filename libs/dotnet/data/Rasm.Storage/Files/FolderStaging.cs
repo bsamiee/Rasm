@@ -12,9 +12,7 @@ namespace Rasm.Storage.Files;
 internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, StageLock> stages) : StageBackend {
     private sealed record StageFiles(string Key, FolderPath Folder, FilePath Manifest, FilePath Complete, FilePath Lock) {
         internal IO<StageLock> Acquire => StageLock.TryAcquire(Lock, unlinkOnDispose: true);
-
         internal bool HasContent => Directory.Exists(Folder) || File.Exists(Manifest);
-
         internal bool Exists => HasContent || File.Exists(Lock) || File.Exists(Complete);
 
         internal Instant Modified
@@ -23,7 +21,6 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
                 : Instant.Max(File.GetLastWriteTimeUtc(Manifest).ToInstant(), File.GetLastWriteTimeUtc(Lock).ToInstant());
 
         internal Fin<FilePath> PathOf(StageEntry entry) => FolderAddress.Parts(entry.RelativeName).Bind(Folder.File);
-
         internal FilePath Ledger(string relative) => FilePath.From(Path.Join(Folder.To(), FileStage.Temporary.To(), relative)).ThrowIfFail();
     }
 
@@ -33,6 +30,28 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
     private static readonly StoreCodec<FileReceipt> s_receipts = StoreCodec.Json<FileReceipt>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
     protected override StringComparer EntryComparer => StringComparer.OrdinalIgnoreCase;
+
+    internal IO<Unit> Write(StageEntry entry, BlobSource source, BlobHeaders headers)
+        => from path in IO.lift(FilePath.From(Path.Join(files.Address.Root.To(), entry.StagedKey)))
+           from confined in IO.lift(() => files.Address.Confined(path))
+           from written in source switch {
+               BlobSource.Stored stored => IO.lift(files.Address.ResolvedFile(stored.Key))
+                   .Bind(existing => files.ReadCopy(existing, stored.Key, (encode, inherited) => files.WithHeaders(path, encode, headers.Over(inherited)))),
+               BlobSource.PathWriter native when headers != new BlobHeaders() => FileStage.Use(path, stage => stage.Write(path, native)
+                   .Bind(staged => files.WithHeaders(path, BlobSource.Copy(() => IO.lift(staged.OpenRead)), headers))),
+               BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter
+                   => headers == new BlobHeaders() ? FilePublication.Together([(path, source)], FileWriteMode.Overwrite, files.Contained)
+                       : IO.lift(source.Encoder).Bind(encode => files.WithHeaders(path, encode, headers)),
+           }
+           select written;
+
+    private Fin<StageFiles> Stage(Guid stageId, string prefix)
+        => from path in files.Address.Staged<FilePath>($"{prefix}/{stageId:N}")
+           from folder in FolderPath.From(path.To())
+           from manifest in FolderEntries.Beside(path, FolderAddress.Manifest)
+           from complete in FolderEntries.Beside(path, FolderAddress.Complete)
+           from gate in FolderEntries.Beside(path, FolderAddress.Lock)
+           select new StageFiles(Path.GetRelativePath(files.Address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, complete, gate);
 
     // --- [LOCKS]
 
@@ -60,6 +79,19 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
                    .IfFail(error => Unlocked(stage).MapFail(cleanup => error + cleanup).Bind(_ => IO.fail<T>(error)))
                select value).Uninterrupted
            select result;
+
+    private IO<T> Held<T>(StageFiles stage, IO<T> body)
+        => iff(IO.lift(() => stages.ContainsKey(stage.Lock)),
+            body,
+            NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire.RetryWhile(files.Address.StageRetry, StorageReason.Contended.IsCauseOf))
+                .Using(_ => body, static (held, result) => FolderLocks.Released(IO.lift(held.Dispose), result))).As();
+
+    private IO<Unit> Unlocked(StageFiles stage)
+        => NativeFiles.OffUi(
+            from held in IO.lift(() => stages.Find(stage.Lock))
+            from removed in IO.lift(() => stages.Remove(stage.Lock))
+            from disposed in held.Traverse(gate => IO.lift(gate.Dispose)).As()
+            select unit);
 
     // --- [MANIFESTS]
 
@@ -246,6 +278,12 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
            from flushed in files.Address.Durability.Flush(stage.Manifest.Folder)
            select unit;
 
+    private IO<Unit> Forgotten(StageFiles stage)
+        => files.Address.Owner switch {
+            FolderOwner.Store => unitIO,
+            FolderOwner.Caller => NativeFiles.OffUi(IO.lift(() => File.Delete(stage.Complete)) | @catch(NativeFiles.Missing, static _ => IO.pure(unit))),
+        };
+
     protected override IO<Seq<Guid>> DiscoverStale(string prefix, Option<Instant> cutoff)
         => from folder in IO.lift(files.Address.Staged<FolderPath>(prefix))
            from confined in IO.lift(() => files.Address.Confined(folder))
@@ -274,47 +312,4 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
             .Bracket();
 
     private static bool Stale(StageFiles stage, Option<Instant> cutoff) => cutoff.ForAll(limit => stage.Modified <= limit);
-
-    // --- [STAGES]
-
-    internal IO<Unit> Write(StageEntry entry, BlobSource source, BlobHeaders headers)
-        => from path in IO.lift(FilePath.From(Path.Join(files.Address.Root.To(), entry.StagedKey)))
-           from confined in IO.lift(() => files.Address.Confined(path))
-           from written in source switch {
-               BlobSource.Stored stored => IO.lift(files.Address.ResolvedFile(stored.Key))
-                   .Bind(existing => files.ReadCopy(existing, stored.Key, (encode, inherited) => files.WithHeaders(path, encode, headers.Over(inherited)))),
-               BlobSource.PathWriter native when headers != new BlobHeaders() => FileStage.Use(path, stage => stage.Write(path, native)
-                   .Bind(staged => files.WithHeaders(path, BlobSource.Copy(() => IO.lift(staged.OpenRead)), headers))),
-               BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter
-                   => headers == new BlobHeaders() ? FilePublication.Together([(path, source)], FileWriteMode.Overwrite, files.Contained)
-                       : IO.lift(source.Encoder).Bind(encode => files.WithHeaders(path, encode, headers)),
-           }
-           select written;
-
-    private Fin<StageFiles> Stage(Guid stageId, string prefix)
-        => from path in files.Address.Staged<FilePath>($"{prefix}/{stageId:N}")
-           from folder in FolderPath.From(path.To())
-           from manifest in FolderEntries.Beside(path, FolderAddress.Manifest)
-           from complete in FolderEntries.Beside(path, FolderAddress.Complete)
-           from gate in FolderEntries.Beside(path, FolderAddress.Lock)
-           select new StageFiles(Path.GetRelativePath(files.Address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, complete, gate);
-
-    private IO<Unit> Forgotten(StageFiles stage)
-        => files.Address.Owner switch {
-            FolderOwner.Store => unitIO,
-            FolderOwner.Caller => NativeFiles.OffUi(IO.lift(() => File.Delete(stage.Complete)) | @catch(NativeFiles.Missing, static _ => IO.pure(unit))),
-        };
-
-    private IO<T> Held<T>(StageFiles stage, IO<T> body)
-        => iff(IO.lift(() => stages.ContainsKey(stage.Lock)),
-            body,
-            NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire.RetryWhile(files.Address.StageRetry, StorageReason.Contended.IsCauseOf))
-                .Using(_ => body, static (held, result) => FolderLocks.Released(IO.lift(held.Dispose), result))).As();
-
-    private IO<Unit> Unlocked(StageFiles stage)
-        => NativeFiles.OffUi(
-            from held in IO.lift(() => stages.Find(stage.Lock))
-            from removed in IO.lift(() => stages.Remove(stage.Lock))
-            from disposed in held.Traverse(gate => IO.lift(gate.Dispose)).As()
-            select unit);
 }

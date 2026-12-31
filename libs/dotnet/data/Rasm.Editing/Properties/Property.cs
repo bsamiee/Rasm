@@ -19,33 +19,20 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
     public Option<string> Help { get; init; }
 
     public abstract StateShape Shape { get; }
-
     public abstract bool Settable { get; }
-
-    public abstract Seq<TState> Across(TState state, int count);
-
-    public abstract Bound In(Snapshot<TState> state, bool primary = false);
-
-    public abstract Option<double> Number(TState state);
-
-    public abstract Option<Scale> Measure(TState state);
-
-    public abstract string Said(TState state, QuantityFormat format);
-
-    public abstract Option<Fin<TState>> Changed(TState state, Func<double, double> change);
-
     public abstract Option<Func<TState, Fin<TState>>> Reset { get; }
 
+    public abstract Seq<TState> Across(TState state, int count);
+    public abstract Bound In(Snapshot<TState> state, bool primary = false);
+    public abstract Option<double> Number(TState state);
+    public abstract Option<Scale> Measure(TState state);
+    public abstract string Said(TState state, QuantityFormat format);
+    public abstract Option<Fin<TState>> Changed(TState state, Func<double, double> change);
     public abstract TResult Open<TResult>(IShapeReader<TResult> reader);
-
     public abstract Property<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
-
     public abstract Property<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull;
-
     public abstract Property<TState> Scaled(Func<Scale, Scale> change);
-
     public abstract Property<TState> Defaulted(Func<TState, TState> rest);
-
     public abstract Seq<Difference<TState>> Differences(TState start, TState end);
 }
 
@@ -85,8 +72,12 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public Property(Key key, string name, Func<TState, Option<T>> read) : base(key, name) => Read = read;
 
     public override StateShape Shape => ResolvedShape.IfNone(StateShape.Of<T>);
-
     public override bool Settable => Write.IsSome;
+
+    public override Option<Func<TState, Fin<TState>>> Reset
+        => Write.Bind(_ => Default).Map<Func<TState, Fin<TState>>>(rest => state => rest(state).Match(Some: value => Written(state, value), None: () => state));
+
+    // --- [ACCESS]
 
     public override Bound<T> In(Snapshot<TState> state, bool primary = false) {
         Option<TState> first = state.Targets.Head;
@@ -136,9 +127,6 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
                 None: () => write(target, at));
         });
 
-    public override Option<Func<TState, Fin<TState>>> Reset
-        => Write.Bind(_ => Default).Map<Func<TState, Fin<TState>>>(rest => state => rest(state).Match(Some: value => Written(state, value), None: () => state));
-
     public override string Said(TState state, QuantityFormat format)
         => Read(state).Map(value => {
             Domain<T> domain = Domain(state);
@@ -147,7 +135,6 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         }).IfNone(Name);
 
     public override Option<double> Number(TState state) => Read(state).Bind(Domain<T>.Number);
-
     public override Option<Scale> Measure(TState state) => Domain(state).Measure;
 
     public override Option<Fin<TState>> Changed(TState state, Func<double, double> change)
@@ -155,6 +142,8 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
            from number in Domain<T>.Number(value)
            from made in Domain<T>.Numbered(Some(value), change(number))
            select made.Bind(held => Written(state, Domain(state).Nearest(held).At));
+
+    // --- [TRANSFORMS]
 
     public Property<TState, TOther> Mapped<TOther>(Func<T, TOther> read, Func<TOther, Fin<T>> write, Option<Func<TState, Domain<TOther>>> domain = default) where TOther : notnull
         => Projected((_, value) => Some(read(value)), (state, value) => write(value).Bind(original => Written(state, original)), domain.IfNone(static () => static _ => new Domain<TOther>.Any()));
@@ -204,6 +193,8 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             (state, value) => Domain<T>.Multiplied(value, 1d / Times(state, factor)).Bind(held => Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(own => own(state, held))),
             state => Domain(state).Rescaled(Times(state, factor))) with { ResolvedShape = ResolvedShape };
 
+    private double Times(TState state, Func<TState, double> factor) => Domain(state).Times(factor(state)).IfNone(1d);
+
     public override Property<TState, T> Scaled(Func<Scale, Scale> change)
         => this with {
             Domain = state => Domain(state) switch {
@@ -214,10 +205,9 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     public override Property<TState, T> Defaulted(Func<TState, TState> rest) => this with { Default = Some<Func<TState, Option<T>>>(state => Read(rest(state))) };
 
-    private double Times(TState state, Func<TState, double> factor) => Domain(state).Times(factor(state)).IfNone(1d);
+    // --- [INSPECTION]
 
     public override Seq<TState> Across(TState state, int count) => Domain(state).Spread(Read(state), count).Choose(value => Written(state, value).ToOption());
-
     public override TResult Open<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
     public override Seq<Difference<TState>> Differences(TState start, TState end)
@@ -340,7 +330,7 @@ public static class Property {
             }.Under(property) with { Default = property.Default.Map<Func<TState, Option<T>>>(static rest => state => rest(state).Map(static held => held.Value)) };
     }
 
-    // --- [MEMBERS]
+    // --- [LOOKUPS]
 
     public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member) where TState : notnull where T : notnull
         => Of<TState, T>(StateShape.Of<TState>(), Chain(member.Body));
@@ -399,6 +389,13 @@ public static class Property {
 
     // --- [CHAINS]
 
+    public static Key Keyed(LambdaExpression member) => Keyed(Chain(member.Body));
+
+    public static Key Keyed(Seq<Key> path) {
+        Key.Path flattened = new(path);
+        return flattened.Segments is [var only] ? only : flattened;
+    }
+
     private static Seq<Key> Chain(Expression body)
         => body switch {
             MemberExpression { Expression: { } owner, Member: var member } => Chain(owner)
@@ -407,11 +404,4 @@ public static class Property {
             ParameterExpression => [],
             _ => Fault.Of(EditingReason.Unreadable, body).Throw<Seq<Key>>(),
         };
-
-    public static Key Keyed(LambdaExpression member) => Keyed(Chain(member.Body));
-
-    public static Key Keyed(Seq<Key> path) {
-        Key.Path flattened = new(path);
-        return flattened.Segments is [var only] ? only : flattened;
-    }
 }

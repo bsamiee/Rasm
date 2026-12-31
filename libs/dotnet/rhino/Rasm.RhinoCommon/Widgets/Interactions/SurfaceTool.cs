@@ -15,41 +15,6 @@ namespace Rasm.RhinoCommon.Widgets.Interactions;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, HeldKey, IO<Unit>> Picked) {
-    public Func<Option<FaceHit>, HeldKey, IO<Unit>> Hovered { get; init; } = static (_, _) => unitIO;
-    public Func<FaceHit, Option<string>> Tooltip { get; init; } = static _ => None;
-
-    private Option<Func<FaceHit, Option<FaceHit>, EditPhase, IO<Unit>>> Dragged { get; init; }
-
-    public SurfaceTool Dragging(Func<FaceHit, Option<FaceHit>, EditPhase, IO<Unit>> dragged) => this with { Dragged = Some(dragged) };
-
-    private IO<Unit> Drag(FaceHit from, Option<FaceHit> over, EditPhase phase) => Dragged.Map(run => run(from, over, phase)).IfNone(unitIO);
-
-    public Func<EditPhase, IO<bool>> Carried(RhinoDoc doc) {
-        Ref<(Option<FaceHit> Hit, HeldKey Keys)> hovered = Ref((Hit: Option<FaceHit>.None, Keys: HeldKey.None));
-        return phase => IO.lift(() => Session.Run(
-            from hit in phase != EditPhase.Cancel && IsIdle(doc) ? Under() : IO.pure(Option<FaceHit>.None)
-            from keys in HeldKeys.Read
-            from answered in phase == EditPhase.Commit
-                ? hit.Traverse(held => Picked(held, keys)).As().Map(static _ => unit).Ensuring(Told(None, keys)) : Told(hit, keys)
-            select hit.IsSome));
-
-        IO<Option<FaceHit>> Under()
-            => Pointer.Over(doc).Bind(site => site.Match(Some: found => Picks.Face(found.Row.Viewport, found.At, Accepts), None: static () => IO.pure(Option<FaceHit>.None))).Bracket();
-
-        IO<Unit> Told(Option<FaceHit> hit, HeldKey keys)
-            => hovered.Exchange(_ => (hit, keys)).Bind(prior => when(prior != (hit, keys), Hovered(hit, keys)).As());
-    }
-
-    private static bool IsIdle(RhinoDoc doc) => !doc.IsClosing && !doc.IsCommandRunning && !RhinoGet.InGet(doc);
-
-    public IO<Unit> Hold(RhinoDoc doc, IO<Unit> ended)
-        => (from surfaces in IO.lift(() => new Surfaces(this, doc) { DisplayOrder = 0 })
-            from added in Scopes.Acquired(Calls.Accepted(() => doc.ViewUserInterface.Add(surfaces)),
-                _ => IO.lift(surfaces.Unregister).Ensuring(IO.lift(() => (surfaces.Abandoned(), surfaces.Reported(None)))).OnMainThread)
-            from moved in Pointer.Events.In(doc).Within(mouse => IO.lift(() => ignore(surfaces.Yields = mouse.Kind is not MouseEventKind.Leave && mouse.Args.IsOverGumball() is not GumballMode.None)))
-            from escaped in HeldKeys.Escaped.Within(_ => IO.lift(() => !surfaces.Abandoned() && IsIdle(doc)).Bind(ends => when(ends, ended).As()))
-            select unit).OnMainThread;
-
     private sealed class Surfaces(SurfaceTool tool, RhinoDoc doc) : ViewControl<IO<Unit>> {
         private (PointF At, uint View, uint Projection) _site;
         private Option<FaceHit> _hovered;
@@ -70,16 +35,6 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
             _ = dragged.Iter(from => ignore(Session.Run(tool.Drag(from, None, EditPhase.Cancel))));
             return dragged.IsSome;
         }
-
-        private static bool Apart(PointF at, MouseState mouse)
-            => float.Hypot(mouse.DeviceLocation.X - at.X, mouse.DeviceLocation.Y - at.Y) > ModelAidSettings.MousePickboxRadius * mouse.DpiScale;
-
-        private Option<FaceHit> Under(MouseState mouse)
-            => mouse.At((site, viewport, client) => {
-                Point2d parent = Viewports.ToParent(viewport.Bounds, client);
-                return Conversions.Present(site.Document == doc.RuntimeSerialNumber, new System.Drawing.Point((int)double.Round(parent.X, MidpointRounding.ToEven), (int)double.Round(parent.Y, MidpointRounding.ToEven)))
-                    .Bind(at => Session.Run(Picks.Face(viewport, at, tool.Accepts)).ToOption().Flatten());
-            });
 
         protected override bool IsMouseOver(MouseState mouse) {
             (PointF At, uint View, uint Projection) site = (mouse.DeviceLocation, mouse.View?.RuntimeSerialNumber ?? 0u, mouse.View?.ActiveViewport.ChangeCounter ?? 0u);
@@ -113,5 +68,49 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
         }
 
         protected override IO<Unit> Ran(RhinoDoc doc, IO<Unit> work) => work;
+
+        private static bool Apart(PointF at, MouseState mouse)
+            => float.Hypot(mouse.DeviceLocation.X - at.X, mouse.DeviceLocation.Y - at.Y) > ModelAidSettings.MousePickboxRadius * mouse.DpiScale;
+
+        private Option<FaceHit> Under(MouseState mouse)
+            => mouse.At((site, viewport, client) => {
+                Point2d parent = Viewports.ToParent(viewport.Bounds, client);
+                return Conversions.Present(site.Document == doc.RuntimeSerialNumber, new System.Drawing.Point((int)double.Round(parent.X, MidpointRounding.ToEven), (int)double.Round(parent.Y, MidpointRounding.ToEven)))
+                    .Bind(at => Session.Run(Picks.Face(viewport, at, tool.Accepts)).ToOption().Flatten());
+            });
     }
+
+    public Func<Option<FaceHit>, HeldKey, IO<Unit>> Hovered { get; init; } = static (_, _) => unitIO;
+    public Func<FaceHit, Option<string>> Tooltip { get; init; } = static _ => None;
+    private Option<Func<FaceHit, Option<FaceHit>, EditPhase, IO<Unit>>> Dragged { get; init; }
+
+    public SurfaceTool Dragging(Func<FaceHit, Option<FaceHit>, EditPhase, IO<Unit>> dragged) => this with { Dragged = Some(dragged) };
+
+    public Func<EditPhase, IO<bool>> Carried(RhinoDoc doc) {
+        Ref<(Option<FaceHit> Hit, HeldKey Keys)> hovered = Ref((Hit: Option<FaceHit>.None, Keys: HeldKey.None));
+        return phase => IO.lift(() => Session.Run(
+            from hit in phase != EditPhase.Cancel && IsIdle(doc) ? Under() : IO.pure(Option<FaceHit>.None)
+            from keys in HeldKeys.Read
+            from answered in phase == EditPhase.Commit
+                ? hit.Traverse(held => Picked(held, keys)).As().Map(static _ => unit).Ensuring(Told(None, keys)) : Told(hit, keys)
+            select hit.IsSome));
+
+        IO<Option<FaceHit>> Under()
+            => Pointer.Over(doc).Bind(site => site.Match(Some: found => Picks.Face(found.Row.Viewport, found.At, Accepts), None: static () => IO.pure(Option<FaceHit>.None))).Bracket();
+
+        IO<Unit> Told(Option<FaceHit> hit, HeldKey keys)
+            => hovered.Exchange(_ => (hit, keys)).Bind(prior => when(prior != (hit, keys), Hovered(hit, keys)).As());
+    }
+
+    public IO<Unit> Hold(RhinoDoc doc, IO<Unit> ended)
+        => (from surfaces in IO.lift(() => new Surfaces(this, doc) { DisplayOrder = 0 })
+            from added in Scopes.Acquired(Calls.Accepted(() => doc.ViewUserInterface.Add(surfaces)),
+                _ => IO.lift(surfaces.Unregister).Ensuring(IO.lift(() => (surfaces.Abandoned(), surfaces.Reported(None)))).OnMainThread)
+            from moved in Pointer.Events.In(doc).Within(mouse => IO.lift(() => ignore(surfaces.Yields = mouse.Kind is not MouseEventKind.Leave && mouse.Args.IsOverGumball() is not GumballMode.None)))
+            from escaped in HeldKeys.Escaped.Within(_ => IO.lift(() => !surfaces.Abandoned() && IsIdle(doc)).Bind(ends => when(ends, ended).As()))
+            select unit).OnMainThread;
+
+    private IO<Unit> Drag(FaceHit from, Option<FaceHit> over, EditPhase phase) => Dragged.Map(run => run(from, over, phase)).IfNone(unitIO);
+
+    private static bool IsIdle(RhinoDoc doc) => !doc.IsClosing && !doc.IsCommandRunning && !RhinoGet.InGet(doc);
 }

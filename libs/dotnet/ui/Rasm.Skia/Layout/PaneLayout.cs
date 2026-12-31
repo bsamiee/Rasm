@@ -99,6 +99,26 @@ internal static class PaneLayout {
         return SKRect.Inflate(standard, -float.Min(pad, standard.Width / 2f), -float.Min(pad, standard.Height / 2f));
     }
 
+    private static bool Fits(PaneAsk ask, SolvedTheme theme, SKSize room)
+        => room is { Width: > 0f, Height: > 0f }
+            && room.Width >= ask.Content.Width.Bounds(theme).Least
+            && room.Height >= ask.Content.Height.Bounds(theme).Least;
+
+    private static Option<SKSize> Sized(PaneAsk ask, SolvedTheme theme, SKSize room) {
+        float Extent(Sizing sizing, float space, float content) => float.Min(space, sizing.Based(sizing.Stretches ? space : content, space, theme));
+        return Fits(ask, theme, room) ? Fit() : None;
+
+        Option<SKSize> Fit() {
+            Option<SKSize> natural = ask.Content.Width is Sizing.Fit ? Some(ask.Fitted(room.Width)) : None;
+            float width = Extent(ask.Content.Width, room.Width, natural.Map(static fit => fit.Width).IfNone(0f));
+            float height = Extent(ask.Content.Height, room.Height, ask.Content.Height is Sizing.Fit
+                ? natural.Filter(_ => width.CompareTo(room.Width) is 0).IfNone(() => ask.Fitted(width)).Height : 0f);
+            return width > 0f && height > 0f ? Some(new SKSize(width, height)) : None;
+        }
+    }
+
+    // --- [FLOATING]
+
     private static SKRect Travel(SKRect room, SKSize size)
         => new(room.Left, room.Top, float.Max(room.Left, Before(room.Right, size.Width)), float.Max(room.Top, Before(room.Bottom, size.Height)));
 
@@ -146,6 +166,8 @@ internal static class PaneLayout {
         }
     }
 
+    // --- [BESIDE]
+
     private static Option<PaneFrame> Beside(Stage stage, SolvedTheme theme, CultureInfo culture, PaneAsk ask) {
         float margin = theme.Points(Gap.Float);
         Option<SKRect> detached = stage.Detached(ask.Region);
@@ -185,23 +207,5 @@ internal static class PaneLayout {
 
         float Outside(float preferred, float opposite) => float.Clamp(
             ask.Flips && (preferred < least || preferred > most) && opposite >= least && opposite <= most ? opposite : preferred, least, most);
-    }
-
-    private static bool Fits(PaneAsk ask, SolvedTheme theme, SKSize room)
-        => room is { Width: > 0f, Height: > 0f }
-            && room.Width >= ask.Content.Width.Bounds(theme).Least
-            && room.Height >= ask.Content.Height.Bounds(theme).Least;
-
-    private static Option<SKSize> Sized(PaneAsk ask, SolvedTheme theme, SKSize room) {
-        float Extent(Sizing sizing, float space, float content) => float.Min(space, sizing.Based(sizing.Stretches ? space : content, space, theme));
-        return Fits(ask, theme, room) ? Fit() : None;
-
-        Option<SKSize> Fit() {
-            Option<SKSize> natural = ask.Content.Width is Sizing.Fit ? Some(ask.Fitted(room.Width)) : None;
-            float width = Extent(ask.Content.Width, room.Width, natural.Map(static fit => fit.Width).IfNone(0f));
-            float height = Extent(ask.Content.Height, room.Height, ask.Content.Height is Sizing.Fit
-                ? natural.Filter(_ => width.CompareTo(room.Width) is 0).IfNone(() => ask.Fitted(width)).Height : 0f);
-            return width > 0f && height > 0f ? Some(new SKSize(width, height)) : None;
-        }
     }
 }

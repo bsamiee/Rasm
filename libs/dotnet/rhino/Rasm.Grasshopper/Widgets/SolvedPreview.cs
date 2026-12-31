@@ -26,11 +26,6 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
     private sealed record Adoption(Scene Scene, ObjectSolutionState State, Option<WidgetPresentation> Receipt, BoundingBox Bounds);
 
     private sealed record Drawing(Seq<(IterationPreview Solve, WidgetMarks Marks)> Rows, WidgetPreview Display, WidgetMarks Unmarked) {
-        internal static Drawing Of(Scene scene)
-            => new(scene.Model.IsNone ? [] : Solved(scene.Result).Map(row =>
-                    (row, scene.Display.Marks(row.Meta, row.Output.Bind(output => scene.Display.Overrides.Find(output))))).Strict(),
-                scene.Display, scene.Display.Marks(MetaData.Empty, None));
-
         internal bool HasWidgets => Rows.Exists(static row => row.Solve.Preview is Widget);
 
         internal Widget Shown
@@ -38,6 +33,11 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
 
         internal Seq<(int Index, IterationPreview Solve, Func<RhinoDoc, IO<Unit>> Hold)> Holds
             => Rows.Choose(static (index, row) => !row.Marks.Hidden && row.Solve.Preview is Func<RhinoDoc, IO<Unit>> hold ? Some((index, row.Solve, hold)) : None).Strict();
+
+        internal static Drawing Of(Scene scene)
+            => new(scene.Model.IsNone ? [] : Solved(scene.Result).Map(row =>
+                    (row, scene.Display.Marks(row.Meta, row.Output.Bind(output => scene.Display.Overrides.Find(output))))).Strict(),
+                scene.Display, scene.Display.Marks(MetaData.Empty, None));
 
         internal Widget Projected(Widget widget, Tolerances tolerances)
             => Display.Project(widget, tolerances.Absolute, WidgetStyleSheet.Empty, part => part.HoverInstance.Bind(RowOf).Bind(index => Rows.At(index)).Map(static row => row.Marks).IfNone(Unmarked));
@@ -95,12 +95,12 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
 
     public override BoundingBox Bounds => BoundingBox.Union(_model.Bounds, _adopted.Value.Map(static shown => shown.Bounds).IfNone(BoundingBox.Empty));
 
+    internal override Option<HashMap<Key, WidgetPresentation>> Receipts
+        => _adopted.Value.Map(static shown => toHashMap(shown.Receipt.ToSeq().Map(static receipt => ((Key)new Key.Named(nameof(SolvedPreview)), receipt))));
+
     public override IO<BoundingBox> BoundsIn(RhinoDoc model, Guid viewport)
         => _mounts.ValueIO.Bind(mounts => Calls.Each(mounts.Find(model.RuntimeSerialNumber).ToSeq().Map(mount => mount.Value.BoundsIn(viewport))))
             .Map(boxes => boxes.Somes().Fold(_model.BoundsIn(model), BoundingBox.Union));
-
-    internal override Option<HashMap<Key, WidgetPresentation>> Receipts
-        => _adopted.Value.Map(static shown => toHashMap(shown.Receipt.ToSeq().Map(static receipt => ((Key)new Key.Named(nameof(SolvedPreview)), receipt))));
 
     public override IO<bool> IsPresented(ObjectSolutionState state, uint model, Guid viewport, WidgetPreview preview)
         => _adopted.ValueIO.Bind(adopted => adopted

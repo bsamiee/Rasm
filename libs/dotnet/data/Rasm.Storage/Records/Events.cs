@@ -43,11 +43,8 @@ public sealed partial class StreamKey {
 }
 
 public sealed record RecordedEvent<T>(StreamKey Stream, long Version, long Sequence, Instant At, T Data, Seq<(string Kind, string Value)> Tags) where T : class;
-
 public sealed record StreamReceipt(StreamKey Stream, long Version, long LastSequence);
-
 public sealed record EventPage<T>(Seq<RecordedEvent<T>> Events, long NextSequence, bool HasMore) where T : class;
-
 public sealed record EventHistoryOutcome<TState>(TState State, long LastSequence, long EventsRead, bool EndOfHistory);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

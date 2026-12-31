@@ -30,7 +30,39 @@ public interface IEffectRegistration {
 
 public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistration
     where TSelf : DefinedEffect<TSelf, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull {
+    private sealed class EffectProgress(PostEffectPipeline pipeline, int height) {
+        private readonly Lock _gate = new();
+        private Fin<Unit> _result = unit;
+        private int _rows = -1;
+        private bool _closed;
+
+        internal IO<Unit> Accepted => Report(1d, final: true);
+
+        internal IO<Unit> Report(double fraction) => Report(fraction, final: false);
+
+        private IO<Unit> Report(double fraction, bool final) => IO.lift(() => {
+            lock (_gate)
+                return _closed ? unit : (_result =
+                    from accepted in _result
+                    from valid in guard<Error>(fraction is >= 0d and <= 1d, () => Fault.Of(RhinoReason.OutOfRange, fraction))
+                    let rows = (int)(fraction * height)
+                    from reported in final || rows > _rows ? Reported(_rows = rows) : unit
+                    select unit);
+        });
+
+        internal void Close() {
+            lock (_gate) _closed = true;
+        }
+
+        private unsafe Fin<Unit> Reported(int rows)
+            => Native.Available
+                ? Native.Value<bool>(pipeline, proceed => NativeMethods.rhino_post_effect_report((IRhRdkPostEffectPipeline*)pipeline.CppPointer, rows, proceed), pipeline)
+                    .Bind(static resumed => resumed ? Fin.Succ(unit) : Errors.Cancelled)
+                : Try.lift(() => ((IProgress<int>)pipeline).Report(rows)).Run();
+    }
+
     private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);
+    private static readonly LanguageExt.Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
 
     private readonly EffectDefinition<TState> _definition;
     private readonly Atom<(TState State, bool Stored, Option<Guid> Rendering)> _held;
@@ -46,7 +78,6 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     }
 
     static IO<Unit> IEffectRegistration.Prepare() => IO.lift(PreparedDefinition).Map(unit);
-
     internal static Fin<EffectDefinition<TState>> PreparedDefinition() => s_prepared.Value.Match(Some: Fin.Succ, None: ValidateDefinition);
 
     private static Fin<EffectDefinition<TState>> ValidateDefinition()
@@ -56,8 +87,6 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
            select s_prepared.Swap(prior => prior || Some(built)).IfNone(built);
 
     // --- [EXECUTION]
-
-    private static readonly LanguageExt.Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
 
     public sealed override Guid[] RequiredChannels => [.. RenderChannel.Rgba.Id.Cons(_definition.Needs(_held.Value.State).Map(static channel => channel.Id)).Distinct()];
 
@@ -170,37 +199,6 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                Report = report,
            };
 
-    private sealed class EffectProgress(PostEffectPipeline pipeline, int height) {
-        private readonly Lock _gate = new();
-        private Fin<Unit> _result = unit;
-        private int _rows = -1;
-        private bool _closed;
-
-        internal IO<Unit> Accepted => Report(1d, final: true);
-
-        internal IO<Unit> Report(double fraction) => Report(fraction, final: false);
-
-        private IO<Unit> Report(double fraction, bool final) => IO.lift(() => {
-            lock (_gate)
-                return _closed ? unit : (_result =
-                    from accepted in _result
-                    from valid in guard<Error>(fraction is >= 0d and <= 1d, () => Fault.Of(RhinoReason.OutOfRange, fraction))
-                    let rows = (int)(fraction * height)
-                    from reported in final || rows > _rows ? Reported(_rows = rows) : unit
-                    select unit);
-        });
-
-        internal void Close() {
-            lock (_gate) _closed = true;
-        }
-
-        private unsafe Fin<Unit> Reported(int rows)
-            => Native.Available
-                ? Native.Value<bool>(pipeline, proceed => NativeMethods.rhino_post_effect_report((IRhRdkPostEffectPipeline*)pipeline.CppPointer, rows, proceed), pipeline)
-                    .Bind(static resumed => resumed ? Fin.Succ(unit) : Errors.Cancelled)
-                : Try.lift(() => ((IProgress<int>)pipeline).Report(rows)).Run();
-    }
-
     // --- [PARAMETERS]
 
     public sealed override bool GetParam(string param, ref object v) {
@@ -239,7 +237,6 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
     public sealed override void AddUISections(PostEffectUI ui)
         => ignore(Session.Run(_definition.Sections.IterM(build => IO.lift(() => ui.AddSection(new EffectSection<TState>(this, _definition, build))))));
-
     public sealed override bool DisplayHelp() => Session.Run(_definition.Help.Traverse(static topic => Calls.Accepted(() => RhinoHelp.Show(topic)).OnMainThread).As().Map(static shown => shown.IsSome)).IfFail(alternative: false);
 
     // --- [CLEANUP]
@@ -257,20 +254,12 @@ file sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, IColl
     private Option<(HostView.Section View, HostedSection Hosted)> _built;
     private Option<ICollapsibleSectionHolder2> _holder;
 
+    public override Guid PostEffectId { get; }
+
     internal EffectSection(PostEffect effect, EffectDefinition<TState> definition, Func<RhinoDoc, StateSource<TState>, HostView.Section> build)
         => (PostEffectId, _stage, _definition, _build) = (effect.Id, effect.PostEffectType, definition, build);
 
     private Option<(HostView.Section View, HostedSection Hosted)> Built => _built = _built || Resolved();
-
-    private Option<(HostView.Section View, HostedSection Hosted)> Resolved()
-        => Session.Run(IO.lift(() => Conversions.Required(
-                Optional(ViewModel?.GetData(ProviderIds.RdkRendering, bForWrite: false, bAutoChangeBracket: false) as Rendering)
-                    .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(rendering.RhinoDocumentId()))),
-                subject: (PostEffectId, typeof(RhinoDoc)))))
-            .ToOption()
-            .Map(doc => (Document: doc, View: _build(doc, State)))
-            .Map(built => (built.View, new HostedSection(this, built.View, IO.pure(new RowScope(built.View.Identity, Some(built.Document))), Some(Edited), () => Excluded)));
-
     private HostEvent<Unit> Edited => SectionModels.DataChanged(this, ProviderIds.RdkRenderingPostEffects);
 
     private IO<Seq<TState>> Read => IO.lift(() => Optional(GetParameter(EffectList.StateParameter, defaultValue: null))
@@ -285,30 +274,30 @@ file sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, IColl
                       from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, _definition.Encoded(value)))).As()
                       select unit);
 
+    private Option<(HostView.Section View, HostedSection Hosted)> Resolved()
+        => Session.Run(IO.lift(() => Conversions.Required(
+                Optional(ViewModel?.GetData(ProviderIds.RdkRendering, bForWrite: false, bAutoChangeBracket: false) as Rendering)
+                    .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(rendering.RhinoDocumentId()))),
+                subject: (PostEffectId, typeof(RhinoDoc)))))
+            .ToOption()
+            .Map(doc => (Document: doc, View: _build(doc, State)))
+            .Map(built => (built.View, new HostedSection(this, built.View, IO.pure(new RowScope(built.View.Identity, Some(built.Document))), Some(Edited), () => Excluded)));
+
     // --- [IDENTITY]
 
-    public override Guid PostEffectId { get; }
-
     public override string SettingsTag => Identity.ToString("D", CultureInfo.InvariantCulture);
-
     Guid ICollapsibleSection.Id => Identity;
-
     public override Guid PlugInId => Session.Product.IfFail(Guid.Empty);
-
     public override LocalizeStringPair Caption => Built.Map(static built => built.View.Title).IfNone(static () => new LocalizeStringPair("", ""));
-
     public override int SectionHeight => Built.Map(static built => built.Hosted.Height).IfNone(0);
-
     public override bool Hidden => Excluded || Built.ForAll(static built => built.Hosted.Hidden);
 
     private Guid Identity => Conversions.Unset(Built.Map(static built => built.View.Id));
-
     private bool Excluded => !GetPostEffects(_stage).Any(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
 
     // --- [HEADER]
 
     IHeaderButtonHandler? ICollapsibleSection2.NewHeaderButtonHandler() => Built.Bind(static built => built.Hosted.Header).ValueUnsafe();
-
     void ICollapsibleSection2.OnAttachingToHolder(ICollapsibleSectionHolder2 holder) => _holder = Some(holder);
 
     void ICollapsibleSection2.OnAttachedToHolder(ICollapsibleSectionHolder2 holder) {
@@ -317,13 +306,9 @@ file sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, IColl
     }
 
     void ICollapsibleSection2.OnDetachingFromHolder(ICollapsibleSectionHolder2 holder) => _built.Iter(static built => built.Hosted.Visible(shown: false));
-
     void ICollapsibleSection2.OnDetachedFromHolder(ICollapsibleSectionHolder2 holder) => ReleaseHolder();
-
     bool ICollapsibleSection2.EnableHeaderButton(int index, bool bEnable) => _holder.Exists(holder => holder.EnableHeaderButton(this, index, bEnable));
-
     bool ICollapsibleSection2.ShowHeaderButton(int index, bool bShow) => _holder.Exists(holder => holder.ShowHeaderButton(this, index, bShow));
-
     void ICollapsibleSection3.UpdateView(uint flags) => Built.Iter(static built => built.Hosted.Reread());
 
     // --- [CLEANUP]

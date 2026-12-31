@@ -12,6 +12,7 @@ namespace Rasm.RhinoCommon.Tests.Documents;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DocumentSourceTests(Fixtures fixtures) {
+
     // --- [BORROWING]
 
     [Fact]

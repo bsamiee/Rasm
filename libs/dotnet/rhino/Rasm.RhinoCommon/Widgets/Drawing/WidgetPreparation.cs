@@ -15,6 +15,7 @@ internal sealed class WidgetPreparation : IDisposable {
         internal object Owner { get; } = new();
         internal Option<ForkIO<Unit>> Worker { get; init; }
         internal Option<Fin<object>> Result { get; init; }
+
         internal Option<object> Value => Result.Bind(static outcome => outcome.ToOption());
     }
 

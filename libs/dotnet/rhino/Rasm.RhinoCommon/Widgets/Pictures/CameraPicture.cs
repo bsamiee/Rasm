@@ -36,7 +36,6 @@ public sealed class CameraFrame : IDisposable {
     public IMTLTexture Texture { get; }
     public Option<ToneField.Grid> Tones { get; init; }
     public Option<SKColorSpace> ColorSpace { get; init; }
-
     public float EdrHeadroom { get; init; } = 1f;
 
     public CameraFrame(IMTLTexture texture, IDisposable owner) : this(texture, new Shares(owner)) { }
@@ -76,7 +75,6 @@ public sealed class CameraFrame : IDisposable {
 
 public sealed record CameraSample(Guid Viewport, Option<ToneField.Grid> Tones) : IDisposable {
     internal CameraPicture.FrameKey Source { get; init; }
-
     public Option<(CameraFrame Picture, SKColorSpace ColorSpace, SKRect Frame)> Surface { get; init; }
 
     internal CameraSample Retained()
@@ -129,14 +127,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     internal Option<(WidgetPart Part, int Primitive)> Occurrence { get; init; }
 
-    public (CameraPicture Left, CameraPicture Right) Divided(UnitLine edge, CameraPicture right, object group)
-        => (this with { FrameGroup = Some(group), Side = Some(edge) },
-            right with { FrameGroup = Some(group), Side = Some(new UnitLine(edge.To, edge.From)) });
-
     internal FrameKey Frame => new(new Track(Projection, FrameGroup, Identity), Camera, Content);
-
     internal Slot Batch => new(FrameGroup.IsSome, FrameGroup.IfNone(() => (Identity, SnapCropToPixels, MaximumPixels)), Projection, Camera);
-
     internal bool Fills => this is { Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true };
 
     internal Option<Guid> ScopedViewport
@@ -147,6 +139,10 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         DisplayIdentity.Target(at.Part).Map(static target => (object)target)
             .IfNone(() => at.Part.HoverKey.Map(static key => (object)key).IfNone(Identity)),
         at.Part.Primitives.Take(at.Primitive).Count(prior => prior is CameraPicture other && Equals(other.Identity, Identity))));
+
+    public (CameraPicture Left, CameraPicture Right) Divided(UnitLine edge, CameraPicture right, object group)
+        => (this with { FrameGroup = Some(group), Side = Some(edge) },
+            right with { FrameGroup = Some(group), Side = Some(new UnitLine(edge.To, edge.From)) });
 
     internal CameraPicture Mounted(WidgetPart part, int primitive)
         => this with {

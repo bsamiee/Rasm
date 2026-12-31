@@ -25,10 +25,12 @@ namespace Rasm.Grasshopper.Canvases;
 
 internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, FontCatalog fonts) : IPaneHost {
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
+
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);
     private readonly Ref<Option<Stage>> _staged = Ref(Option<Stage>.None);
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
+
     private bool OwnsDocument => ReferenceEquals(canvas.Document, document);
     private bool Interacting => canvas.FocusObject is PanInteraction or ZoomInteraction;
     private bool Moving => _motion.Value.IsSome || Interacting;
@@ -143,6 +145,8 @@ internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document
     public IO<Unit> Request(HostRequest request) => IO.lift(() => OwnsDocument).Bind(owned => when(owned, docked.Request(request)).As());
 
     public IO<T> Invoke<T>(IO<T> work) => docked.Invoke(work);
+
+    // --- [CLEANUP]
 
     public void Dispose() => _scope.Dispose();
 }

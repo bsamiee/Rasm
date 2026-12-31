@@ -33,7 +33,6 @@ public abstract record Port {
     public required Access Access { get; init; }
     public required Requirement Requirement { get => Access is Access.Item && HasDefault ? Requirement.MayBeMissing : field; init; }
     public required PortCodec Codec { get; init; }
-    public abstract Type ValueType { get; }
     public AccessVariability Variability { get; init; } = AccessVariability.None;
     public Placement Placement { get; init; } = new Placement.Wired();
     public Modifiers Modifiers { get; init; } = Modifiers.Empty;
@@ -51,13 +50,6 @@ public abstract record Port {
 
     internal Name Origin { get => field == Name.Empty ? Key : field; init; } = Name.Empty;
 
-    public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, PortCodec<T>? codec = null) where T : notnull
-        => new Slot(key, StateShape.Worded(key.Label)).Leaf<T>(access, (side, access) is (Side.Input, Access.Item) ? Requirement.MustExist : Requirement.MayBeMissing,
-            codec ?? PortCodec.For<T>(side).IfNone(static () => new PortCodec<T>()));
-
-    public static Port<T> Panel<T>(Name key, T initial, string category = "") where T : notnull
-        => Of<T>(Side.Input, key) with { Default = Some(initial), Placement = new Placement.Panel(category) };
-
     internal Seq<Guid> Pins
         => Placement switch {
             Placement.Pinned { Pin: var pin } => [pin],
@@ -65,11 +57,29 @@ public abstract record Port {
             Placement.Wired or Placement.Optional or Placement.Repeated or Placement.Viewport => Codec.Pins,
         };
 
+    public abstract Type ValueType { get; }
     internal abstract bool HasDefault { get; }
-
     internal abstract string Explained { get; }
-
     internal bool IsSettled => HasDefault || Placement is Placement.Pinned;
+
+    public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, PortCodec<T>? codec = null) where T : notnull
+        => new Slot(key, StateShape.Worded(key.Label)).Leaf<T>(access, (side, access) is (Side.Input, Access.Item) ? Requirement.MustExist : Requirement.MayBeMissing,
+            codec ?? PortCodec.For<T>(side).IfNone(static () => new PortCodec<T>()));
+
+    public static Port<T> Panel<T>(Name key, T initial, string category = "") where T : notnull
+        => Of<T>(Side.Input, key) with { Default = Some(initial), Placement = new Placement.Panel(category) };
+
+    public static Option<UiNumber> Bounds<T>(double low, double high, Option<T> current = default, Option<int> decimals = default) where T : notnull
+        => Conversions.Present(double.IsFinite(low) && double.IsFinite(high) && high > low,
+                (Low: decimal.CreateSaturating(low), High: decimal.CreateSaturating(high)))
+            .Filter(static limits => limits.Low > decimal.MinValue && limits.High < decimal.MaxValue && limits.High > limits.Low)
+            .Map(limits => {
+                bool integral = Type.GetTypeCode(ShapeArchive.Keyed(typeof(T)).Map(static keyed => keyed.Shape.Type).IfNone(typeof(T)))
+                    is >= TypeCode.SByte and <= TypeCode.UInt64;
+                int precision = int.Clamp(decimals.IfNone(integral ? 0 : 2), UiNumber.MinDecimals, UiNumber.MaxDecimals);
+                decimal start = current.Bind(Domain.Number).Filter(double.IsFinite).Map(decimal.CreateSaturating).IfNone(limits.Low);
+                return UiNumber.Standard(limits.Low, limits.High, start, precision);
+            });
 
     internal abstract Port RepeatedItem(int index);
 
@@ -102,18 +112,6 @@ public abstract record Port {
         => !chain.IsEmpty && MemberPaths.Exists(path => path.Count - chain.Count is >= 0 and var start
             && owner.IsAssignableFrom(path[start].Owner)
             && path.Skip(start).Map(static step => step.Member).SequenceEqual(chain, StringComparer.Ordinal));
-
-    public static Option<UiNumber> Bounds<T>(double low, double high, Option<T> current = default, Option<int> decimals = default) where T : notnull
-        => Conversions.Present(double.IsFinite(low) && double.IsFinite(high) && high > low,
-                (Low: decimal.CreateSaturating(low), High: decimal.CreateSaturating(high)))
-            .Filter(static limits => limits.Low > decimal.MinValue && limits.High < decimal.MaxValue && limits.High > limits.Low)
-            .Map(limits => {
-                bool integral = Type.GetTypeCode(ShapeArchive.Keyed(typeof(T)).Map(static keyed => keyed.Shape.Type).IfNone(typeof(T)))
-                    is >= TypeCode.SByte and <= TypeCode.UInt64;
-                int precision = int.Clamp(decimals.IfNone(integral ? 0 : 2), UiNumber.MinDecimals, UiNumber.MaxDecimals);
-                decimal start = current.Bind(Domain.Number).Filter(double.IsFinite).Map(decimal.CreateSaturating).IfNone(limits.Low);
-                return UiNumber.Standard(limits.Low, limits.High, start, precision);
-            });
 }
 
 public sealed record Port<T> : Port where T : notnull {
@@ -121,14 +119,18 @@ public sealed record Port<T> : Port where T : notnull {
     public Option<Tree<T>> Initial { get; init; }
     public Option<UiNumber> Hint { get; init; }
     public Seq<Rule<T>> Rules { get; init; }
-    public override Type ValueType => typeof(T);
-
     internal Option<T> WhenEmpty { get; init; }
 
+    public override Type ValueType => typeof(T);
     internal override bool HasDefault => Default.IsSome;
 
     internal override string Explained
         => Codec.Explained(string.Join(Environment.NewLine, Conversions.Present(Nomen.Info).ToSeq() + (Default || WhenEmpty).Map(static value => $"{DerivedDefaults<T>.Named(value)} when empty.").ToSeq()));
+
+    internal StoredValueKey<T> Saved => new(Key.ToString()) {
+        Form = TypeDefinition.Declared<T>().Map(static type => type.Storage).IfNone(StoredForm.Of<T>),
+        Formerly = Formerly.Map(static name => name.ToString()).Strict(),
+    };
 
     internal override Port RepeatedItem(int index)
         => this with {
@@ -142,11 +144,6 @@ public sealed record Port<T> : Port where T : notnull {
         };
 
     // --- [DATA]
-
-    internal StoredValueKey<T> Saved => new(Key.ToString()) {
-        Form = TypeDefinition.Declared<T>().Map(static type => type.Storage).IfNone(StoredForm.Of<T>),
-        Formerly = Formerly.Map(static name => name.ToString()).Strict(),
-    };
 
     internal override Fin<object?> Setting(Component owner, Solving? at = null)
         => (Placement switch {
@@ -291,19 +288,14 @@ public closed record Placement {
     }
 
     public sealed record Panel(string Category) : Placement;
-
     public sealed record Pinned(Guid Pin) : Placement;
-
     public sealed record Repeated(int Minimum = 1, int Maximum = int.MaxValue) : Placement;
-
     public sealed record Viewport(ViewportWidget Widget) : Placement;
 }
 
 public closed record Rule<T> where T : notnull {
     public sealed record Verify(Func<T, bool> Holds, string Text, string Details = "") : Rule<T>;
-
     public sealed record Rectify(Func<T, bool> Holds, Func<T, T> Repair, string Text, string Details = "") : Rule<T>;
-
     public sealed record Host(HostCheck<T> Check) : Rule<T>;
 
     internal Fin<T> Entered(T value, Name key)

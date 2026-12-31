@@ -13,7 +13,6 @@ namespace Rasm.RhinoCommon.Tests.Documents.Units;
 
 public sealed class UnitTextTests {
     private static readonly Gen<(string Text, double Millimeters)> s_suffixed = Gen.OneOf(("mm", 1d), ("cm", 10d), ("m", 1000d), ("in", 25.4d), ("ft", 304.8d));
-
     private static readonly LengthUnit s_custom = LengthUnit.FromCustomUnitSystem("brick module", 0.25d);
 
     // --- [LENGTHS]

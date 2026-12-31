@@ -19,14 +19,19 @@ namespace Rasm.Grasshopper.Canvases;
 public readonly union FloatingPlacement(FloatingPosition, PointF, Func<Document, Option<PointF>>, ObjectQuery);
 
 public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingPlacement Placement) {
+    private sealed record FloatingTarget(Document? Document, IDocumentObject? Object = null, Option<PointF> Anchor = default) {
+        internal Option<SelectionResult> Pick => Object is { Document: not null } owner ? Anchor.Map(point => CanvasOperations.Pick(owner, point)) : None;
+
+        internal bool Matches(FloatingTarget? prior)
+            => prior is not null && ReferenceEquals(prior.Document, Document) && ReferenceEquals(prior.Object, Object);
+    }
+
     public Func<IAttributes, PointF> Locate { get; init; } = static attributes => attributes.Pivot;
     public Option<Color> Colour { get; init; }
     public Option<Color> CheckedColour { get; init; }
     public Option<FloatingButtonHandler> MouseDown { get; init; }
     public Option<FloatingButtonHandler> MouseUp { get; init; }
     public HostEvent<Unit> Changed { get; init; } = HostEvent.Empty<Unit>();
-
-    // --- [ATTACHMENT]
 
     internal static IO<Unit> Attached(Canvas canvas, FloatingCommand item)
         => from buttons in IO.lift(() => canvas.FloatingButtons)
@@ -69,13 +74,6 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
                 .Within(args => number.State.Read.Bind(current => current.EqualsFull(args.NewValue) ? unitIO
                     : Current(canvas, item).Exists(target => item.Command.Available(canvas, target.Pick))
                         ? number.State.Write(args.NewValue).Ensuring(number.State.Read.Bind(Show)) : Show(current)));
-    }
-
-    private sealed record FloatingTarget(Document? Document, IDocumentObject? Object = null, Option<PointF> Anchor = default) {
-        internal Option<SelectionResult> Pick => Object is { Document: not null } owner ? Anchor.Map(point => CanvasOperations.Pick(owner, point)) : None;
-
-        internal bool Matches(FloatingTarget? prior)
-            => prior is not null && ReferenceEquals(prior.Document, Document) && ReferenceEquals(prior.Object, Object);
     }
 
     private static Option<FloatingTarget> Current(Canvas canvas, FloatingCommand item)

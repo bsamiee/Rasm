@@ -38,49 +38,6 @@ public static class Logging {
         }
     }
 
-    public static JsonLayout JsonLines(Resource resource, Layout? body = null) => JsonLines(ResourceJson(resource), body);
-
-    private static string ResourceJson(Resource resource)
-        => JsonSerializer.Serialize(ImmutableDictionary<string, object>.Empty.WithComparers(StringComparer.Ordinal).SetItems(resource.Attributes));
-
-    private static JsonLayout JsonLines(string resource, Layout? body) {
-        JsonLayout attributes = new() {
-            RenderEmptyObject = false,
-            IncludeEventProperties = true,
-            IncludeScopeProperties = true,
-            Attributes = {
-                ExceptionField("exception.type", static entry => entry.Exception?.GetType().FullName),
-                ExceptionField("exception.message", static entry => entry.Exception?.Message),
-                ExceptionField("exception.stacktrace", static entry => entry.Level >= NLog.LogLevel.Error ? entry.Exception?.ToString() : null),
-            },
-        };
-        attributes.ExcludeProperties.UnionWith(attributes.Attributes.Select(static attribute => attribute.Name));
-        return new() {
-            Attributes = {
-                new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
-                new JsonAttribute("severity_text", "${level:uppercase=true}"),
-                new JsonAttribute("severity_number", Layout<int>.FromMethod(static entry => entry.Level.Ordinal * 4 + 1, LayoutRenderOptions.ThreadAgnostic), encode: false),
-                new JsonAttribute("body", body ?? "${message:raw=true}"),
-                new JsonAttribute("scope", "${logger}"),
-                Trace("trace_id", static activity => activity.TraceId.ToHexString()),
-                Trace("span_id", static activity => activity.SpanId.ToHexString()),
-                Trace("trace_flags", static activity => ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture)),
-                new JsonAttribute("attributes", attributes),
-                new JsonAttribute("resource", Layout.FromLiteral(resource), encode: false),
-            },
-        };
-    }
-
-    private static JsonAttribute Trace(string key, Func<Activity, string> read)
-        => new(key, Layout<string?>.FromMethod(_ => Activity.Current is { TraceId: var trace, SpanId: var span } activity && trace != default && span != default
-            ? read(activity)
-            : null));
-
-    private static JsonAttribute ExceptionField(string key, Func<NLog.LogEventInfo, string?> read)
-        => new(key, Layout<string?>.FromMethod(entry => read(entry)
-            ?? (entry.HasProperties && entry.Properties.TryGetValue(key, out object? value) && value is string text ? text
-                : NLog.ScopeContext.TryGetProperty(key, out object? scoped) && scoped is string detail ? detail : null)));
-
     private static ConfigureOptions<LoggerFilterOptions> Reloaded(NLog.LogFactory factory, Seq<SettingRejection> startup, Func<LogSettings> read,
         string resource, Option<LogLevel> mirror, Action<LoggingConfiguration>? configure, Func<Layout>? body) {
         Lock gate = new();
@@ -111,4 +68,47 @@ public static class Logging {
             }
         });
     }
+
+    public static JsonLayout JsonLines(Resource resource, Layout? body = null) => JsonLines(ResourceJson(resource), body);
+
+    private static JsonLayout JsonLines(string resource, Layout? body) {
+        JsonLayout attributes = new() {
+            RenderEmptyObject = false,
+            IncludeEventProperties = true,
+            IncludeScopeProperties = true,
+            Attributes = {
+                ExceptionField("exception.type", static entry => entry.Exception?.GetType().FullName),
+                ExceptionField("exception.message", static entry => entry.Exception?.Message),
+                ExceptionField("exception.stacktrace", static entry => entry.Level >= NLog.LogLevel.Error ? entry.Exception?.ToString() : null),
+            },
+        };
+        attributes.ExcludeProperties.UnionWith(attributes.Attributes.Select(static attribute => attribute.Name));
+        return new() {
+            Attributes = {
+                new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
+                new JsonAttribute("severity_text", "${level:uppercase=true}"),
+                new JsonAttribute("severity_number", Layout<int>.FromMethod(static entry => entry.Level.Ordinal * 4 + 1, LayoutRenderOptions.ThreadAgnostic), encode: false),
+                new JsonAttribute("body", body ?? "${message:raw=true}"),
+                new JsonAttribute("scope", "${logger}"),
+                Trace("trace_id", static activity => activity.TraceId.ToHexString()),
+                Trace("span_id", static activity => activity.SpanId.ToHexString()),
+                Trace("trace_flags", static activity => ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture)),
+                new JsonAttribute("attributes", attributes),
+                new JsonAttribute("resource", Layout.FromLiteral(resource), encode: false),
+            },
+        };
+    }
+
+    private static JsonAttribute ExceptionField(string key, Func<NLog.LogEventInfo, string?> read)
+        => new(key, Layout<string?>.FromMethod(entry => read(entry)
+            ?? (entry.HasProperties && entry.Properties.TryGetValue(key, out object? value) && value is string text ? text
+                : NLog.ScopeContext.TryGetProperty(key, out object? scoped) && scoped is string detail ? detail : null)));
+
+    private static JsonAttribute Trace(string key, Func<Activity, string> read)
+        => new(key, Layout<string?>.FromMethod(_ => Activity.Current is { TraceId: var trace, SpanId: var span } activity && trace != default && span != default
+            ? read(activity)
+            : null));
+
+    private static string ResourceJson(Resource resource)
+        => JsonSerializer.Serialize(ImmutableDictionary<string, object>.Empty.WithComparers(StringComparer.Ordinal).SetItems(resource.Attributes));
 }

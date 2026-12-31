@@ -39,6 +39,13 @@ internal sealed class ScopedTimeProvider(TimeProvider fallback) : TimeProvider {
 internal sealed class PostgresSources(PostgresAddress address, StoreSchema schema, MappingSchema mapping, DataOptions options, SqlDialect dialect, NpgsqlDataSource direct,
     NpgsqlDataSource pooled, NpgsqlDataSource read, Option<NpgsqlDataSource> standby, IDocumentStore events, ScopedTimeProvider clock, Option<ProjectionCoordinator> daemon,
     PostgresListener notices, IO<Unit> close) : IAsyncDisposable {
+    private const int MaxIdentifierBytes = 63;
+
+    private static readonly SearchValues<char> s_slot = SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789_");
+    private static readonly MappingSchema s_scalars = new();
+
+    internal static IDataProvider Provider { get; } = PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v19);
+
     internal PostgresAddress Address { get; } = address;
     internal StoreSchema Schema { get; } = schema;
     internal MappingSchema Mapping { get; } = mapping;
@@ -51,9 +58,8 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
     internal Option<ProjectionCoordinator> Daemon { get; } = daemon;
     internal PostgresListener Notices { get; } = notices;
 
-    private const int MaxIdentifierBytes = 63;
-    private static readonly SearchValues<char> s_slot = SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789_");
-    private static readonly MappingSchema s_scalars = new();
+    internal Atom<(Option<WalFence> Fence, long Observed, bool UnknownCommit)> Written { get; } = Atom((Option<WalFence>.None, 0L, false));
+    internal Atom<long> RequiredFence { get; } = Atom(0L);
 
     static PostgresSources() {
         Seq<(Type Type, DataType Kind, string? Db)> scalars = [
@@ -74,9 +80,6 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
             .SetConverter<Vector, ReadOnlyMemory<float>>(static embedding => embedding.Memory);
     }
 
-    internal static IDataProvider Provider { get; } = PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v19);
-    internal Atom<(Option<WalFence> Fence, long Observed, bool UnknownCommit)> Written { get; } = Atom((Option<WalFence>.None, 0L, false));
-    internal Atom<long> RequiredFence { get; } = Atom(0L);
     internal bool Replicated => Standby.IsSome;
 
     internal NpgsqlDataSource this[SqlAccess access]
@@ -132,8 +135,6 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
                        standby, eventStore, clock, daemon, notices, release.Value);
         }, static (release, result) => when(result.IsFail, release.Value));
 
-    public ValueTask DisposeAsync() => new(close.RunAsync(CancellationToken.None).AsTask());
-
     internal static IO<NpgsqlConnection> Opened(NpgsqlDataSource source)
         => IO.liftVAsync(env => source.OpenConnectionAsync(env.Token)).Transferring(connection =>
             IO.lift(PostgresAddress.ValidateServerVersion(connection.PostgreSqlVersion)).Map(_ => connection));
@@ -178,9 +179,7 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
     // --- [NAMES]
 
     internal static string Quote(string name) => SchemaUtils.QuoteName(name, SchemaUtils.IdentifierUsage.General);
-
     internal static PostgresqlObjectName Named(EntityDescriptor entity) => new(entity.SchemaName ?? "public", entity.TableName, SchemaUtils.IdentifierUsage.General);
-
     internal static string Qualified(EntityDescriptor entity, string index) => $"{Quote(Named(entity).Schema)}.{Quote(index)}";
 
     internal static string Owner(PostgresAddress address)
@@ -194,8 +193,11 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
     }
 
     internal static string Bounded(string name) => Encoding.UTF8.GetByteCount(name) switch { <= MaxIdentifierBytes => name, _ => Fingerprint(name) };
-
     internal static string Listed(Seq<ColumnDescriptor> columns) => string.Join(", ", columns.Map(static column => Quote(column.ColumnName)));
 
     private static string Fingerprint(string value) => Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(value)));
+
+    // --- [CLEANUP]
+
+    public ValueTask DisposeAsync() => new(close.RunAsync(CancellationToken.None).AsTask());
 }

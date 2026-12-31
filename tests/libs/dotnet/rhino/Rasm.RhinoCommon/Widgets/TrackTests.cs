@@ -14,6 +14,12 @@ namespace Rasm.RhinoCommon.Tests.Widgets;
 public sealed class TrackTests {
     private static readonly double s_close = ModelGrid.Model.Absolute;
 
+    private static DraftingAids Drafting(Plane frame, double spacing, bool snapping) {
+        ModelAidSettingsState aids = ModelAidSettings.GetDefaultState();
+        aids.GridSnap = snapping;
+        return new DraftingAids(aids, new ConstructionPlane { Plane = frame, SnapSpacing = spacing });
+    }
+
     // --- [SHAPES]
 
     [Fact]
@@ -71,12 +77,6 @@ public sealed class TrackTests {
         });
 
     // --- [GRID_LATTICE]
-
-    private static DraftingAids Drafting(Plane frame, double spacing, bool snapping) {
-        ModelAidSettingsState aids = ModelAidSettings.GetDefaultState();
-        aids.GridSnap = snapping;
-        return new DraftingAids(aids, new ConstructionPlane { Plane = frame, SnapSpacing = spacing });
-    }
 
     [Fact]
     public void TheGridLatticeFollowsTheConstructionPlaneOnlyWhileGridSnapIsOn()

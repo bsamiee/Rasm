@@ -123,6 +123,11 @@ public static partial class ErrorDiagnostics {
             _ => None,
         };
 
+    internal static void AddTags(ITagCollector collector, TagList attributes) {
+        foreach ((string key, object? value) in attributes)
+            collector.Add(key, value);
+    }
+
     private static Unit Emit(Error error, Error primary, Activity? span, ILogger? logger, string member, ActivityTagsCollection? tags) {
         string type = primary.ErrorType;
         TagList attributes = new([
@@ -147,11 +152,6 @@ public static partial class ErrorDiagnostics {
             else
                 Threw(sink, member, type, thrown, attributes);
         });
-    }
-
-    internal static void AddTags(ITagCollector collector, TagList attributes) {
-        foreach ((string key, object? value) in attributes)
-            collector.Add(key, value);
     }
 
     [LoggerMessage(Level = LogLevel.Error, SkipEnabledCheck = true, Message = "{code.function.name} failed with {error.type}: {error.message}")]

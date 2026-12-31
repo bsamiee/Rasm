@@ -22,6 +22,31 @@ namespace Rasm.Skia.Tests.Interactions;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class InteractionTests(RasterFixture ui) {
+    private static readonly Key s_slider = new Key.Named("slider");
+
+    private (Mount Shown, Atom<Seq<Edit<float>>> Edits) Slid(PhysicalAxis along, float value) {
+        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
+        View face = new Interaction.Drag<float>(new Bound<float>(s_slider, "Value", Some(value), Observe(edits)) { Settable = true }, Grips.Along(along, Lens.identity<float>())) {
+            Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
+        }.Drawn(new PlotPlane.Track(along, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()).Styled(new DragStyle { Fine = Factor.Unit }) with {
+            Key = s_slider,
+            Width = Fixed(200f),
+            Height = Fixed(200f),
+            Accessibility = new() { Role = AccessibilityRole.Group },
+        };
+        return (ui.Open(new View.Flex(along.Cross, face), new SKSize(400f, 300f)), edits);
+    }
+
+    private (Mount Shown, SKRect Frame) Pressable(Interaction.Press press) {
+        Key button = new Key.Named("button");
+        Mount shown = ui.Open(new View.Layers(new View.Layers {
+            Key = button,
+            Behavior = Behavior.None with { Interaction = press },
+            Width = Fixed(80f), Height = Fixed(32f),
+            Accessibility = new() { Role = AccessibilityRole.Button },
+        }), new SKSize(400f, 300f));
+        return (shown, Framed(shown, button));
+    }
 
     // --- [SELECTION]
 
@@ -72,21 +97,6 @@ public sealed class InteractionTests(RasterFixture ui) {
     }
 
     // --- [DRAGGING]
-
-    private static readonly Key s_slider = new Key.Named("slider");
-
-    private (Mount Shown, Atom<Seq<Edit<float>>> Edits) Slid(PhysicalAxis along, float value) {
-        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        View face = new Interaction.Drag<float>(new Bound<float>(s_slider, "Value", Some(value), Observe(edits)) { Settable = true }, Grips.Along(along, Lens.identity<float>())) {
-            Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
-        }.Drawn(new PlotPlane.Track(along, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()).Styled(new DragStyle { Fine = Factor.Unit }) with {
-            Key = s_slider,
-            Width = Fixed(200f),
-            Height = Fixed(200f),
-            Accessibility = new() { Role = AccessibilityRole.Group },
-        };
-        return (ui.Open(new View.Flex(along.Cross, face), new SKSize(400f, 300f)), edits);
-    }
 
     [Fact]
     public void InvertedScrollingKeepsTheDragMovingInTheDeviceDirection() {
@@ -194,17 +204,6 @@ public sealed class InteractionTests(RasterFixture ui) {
     }
 
     // --- [PRESSES]
-
-    private (Mount Shown, SKRect Frame) Pressable(Interaction.Press press) {
-        Key button = new Key.Named("button");
-        Mount shown = ui.Open(new View.Layers(new View.Layers {
-            Key = button,
-            Behavior = Behavior.None with { Interaction = press },
-            Width = Fixed(80f), Height = Fixed(32f),
-            Accessibility = new() { Role = AccessibilityRole.Button },
-        }), new SKSize(400f, 300f));
-        return (shown, Framed(shown, button));
-    }
 
     public static TheoryData<EditPhase, bool> Interruptions => new() { { EditPhase.Cancel, false }, { EditPhase.Commit, true } };
 

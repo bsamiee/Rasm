@@ -26,6 +26,7 @@ namespace Rasm.Sqlite;
 internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, JsonSerializerOptions json, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, s_dialect, database, ambient) {
     private static readonly ConditionalWeakTable<StoreSchema, ConcurrentDictionary<Option<string>, Lazy<Fin<SqliteSchema>>>> s_schemas = [];
+
     private static readonly HashMap<int, StorageReason> s_reasons = toHashMap(Seq<(StorageReason Reason, Seq<int> Codes)>(
             (StorageReason.Contended, [raw.SQLITE_BUSY, raw.SQLITE_LOCKED]),
             (StorageReason.Full, [raw.SQLITE_FULL]),
@@ -35,11 +36,14 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             (StorageReason.Corrupt, [raw.SQLITE_CORRUPT, raw.SQLITE_NOTADB]),
             (StorageReason.AccessDenied, [raw.SQLITE_PERM, raw.SQLITE_READONLY, raw.SQLITE_AUTH]))
         .Bind(static row => row.Codes.Map(code => (code, row.Reason))));
+
     private static readonly SqlDialect s_dialect = new(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft), FaultedSqlite) { TablePrefix = "_" };
 
     protected override MappingSchema Mapping => database.Schema.Mapping;
-
     protected override StoreCapabilities Capabilities => base.Capabilities | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Search;
+
+    private IO<Seq<SchemaStep>> ApplySchema(SchemaMode mode)
+        => database.Session(SqlAccess.Write, None, db => database.Schema.Apply(db, mode), suspendForeignKeys: true);
 
     // --- [LIFECYCLE]
 
@@ -140,9 +144,6 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             SchemaMode.PlanOnly => Session(SqlAccess.Read, database.Schema.Inspect, Some(IsolationLevel.Serializable)),
             SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild => Execution.Direct(ApplySchema(mode).MapFail(Faulted), static applied => applied),
         };
-
-    private IO<Seq<SchemaStep>> ApplySchema(SchemaMode mode)
-        => database.Session(SqlAccess.Write, None, db => database.Schema.Apply(db, mode), suspendForeignKeys: true);
 
     protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect) {
         return Fault.Unless(policy.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(SqliteInterpreter), policy.SilentSubscribers))

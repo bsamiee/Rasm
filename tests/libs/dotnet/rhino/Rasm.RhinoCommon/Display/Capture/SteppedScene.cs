@@ -11,7 +11,6 @@ namespace Rasm.RhinoCommon.Tests.Display.Capture;
 
 internal static class SteppedScene {
     internal static Point3d OnBlock { get; } = new(3, 2, 4);
-
     internal static Point3d OnSlab { get; } = new(-3, -2, 1);
 
     internal static IO<(Brep Block, Brep Slab)> Solids

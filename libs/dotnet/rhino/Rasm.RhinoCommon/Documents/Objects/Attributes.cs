@@ -15,19 +15,12 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 public closed record DecalEdit {
     public sealed record Add(DecalCreateParams Value) : DecalEdit;
-
     public sealed record Update(int Crc, Decal Value) : DecalEdit;
-
     public sealed record Move(int Crc, Transform By) : DecalEdit;
-
     public sealed record Show(int Crc, bool Visible) : DecalEdit;
-
     public sealed record Order(int Crc, int Position) : DecalEdit;
-
     public sealed record Remove(int Crc) : DecalEdit;
-
     public sealed record Cull : DecalEdit;
-
     public sealed record Clear : DecalEdit;
 }
 
@@ -144,9 +137,7 @@ public sealed record HatchAppearance(
             }).As();
 
     private static bool Filled(Option<Color> wanted, Color held) => wanted.Map(static color => color.ToArgb()) == Conversions.Present(held).Map(static color => color.ToArgb());
-
     private static (ItemColorSource, Color) Display(ObjectAttributes row) => (row.HatchBoundaryColorSource, row.HatchBoundaryColor);
-
     private static (ItemColorSource, Color) Print(ObjectAttributes row) => (row.HatchBoundaryPlotColorSource, row.HatchBoundaryPlotColor);
 }
 

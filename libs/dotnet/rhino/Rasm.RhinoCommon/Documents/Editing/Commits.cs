@@ -11,23 +11,16 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 
 public closed record Redraw {
     public sealed record AllViews(bool Deferred = false) : Redraw;
-
     public sealed record View(RhinoView Target) : Redraw;
-
     public sealed record Suppressed(bool Deferred, bool RepaintLayers) : Redraw;
-
     public sealed record Silent : Redraw;
-
     public sealed record Overlays(Option<RhinoView> Target = default) : Redraw;
 }
 
 public closed record Recording {
     public sealed record Own(uint SerialNumber) : Recording;
-
     public sealed record Joined : Recording;
-
     public sealed record Empty : Recording;
-
     public sealed record Unrecorded : Recording;
 }
 

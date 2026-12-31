@@ -25,6 +25,11 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 internal static unsafe class ComponentContent {
     private static readonly ConcurrentDictionary<Type, Seq<PropertyInfo>> s_settings = new();
 
+    private static Seq<(string Key, string? Value)> UserStrings(int count, Func<NameValueCollection?> read)
+        => count is 0 || read() is not { Count: > 0 } strings
+            ? []
+            : toSeq(strings.AllKeys.OfType<string>().Order(StringComparer.Ordinal).Select(key => (key, strings.Get(key)))).Strict();
+
     // --- [VALUES]
 
     internal static Seq<PropertyInfo> Settings(Type owner)
@@ -58,11 +63,6 @@ internal static unsafe class ComponentContent {
         ];
     }
 
-    private static Seq<(string Key, string? Value)> UserStrings(int count, Func<NameValueCollection?> read)
-        => count is 0 || read() is not { Count: > 0 } strings
-            ? []
-            : toSeq(strings.AllKeys.OfType<string>().Order(StringComparer.Ordinal).Select(key => (key, strings.Get(key)))).Strict();
-
     internal static Seq<(Guid TypeId, int DictCount, uint DictSerial, Transform Xform)> UserData(CommonObject owner)
         => !owner.HasUserData
             ? []
@@ -83,7 +83,7 @@ internal static unsafe class ComponentContent {
                 .Distinct()
                 .Order()).Strict();
 
-    // --- [EQUALITY]
+    // --- [COMPARISON]
 
     internal static bool Same<T>(T live, T staged) where T : CommonObject
         => ReferenceEquals(live, staged) || (live, staged) switch {
@@ -97,8 +97,6 @@ internal static unsafe class ComponentContent {
                 && UserData(left) == UserData(right),
             _ => false,
         };
-
-    // --- [HASHING]
 
     internal static Option<UInt128> Digest(CommonObject owner)
         => Native.Available && owner is ObjectAttributes or DimensionStyle or HatchPattern or Linetype or SectionStyle

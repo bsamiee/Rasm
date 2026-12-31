@@ -12,13 +12,9 @@ public enum CapFaces {
 
 public sealed record PrimitiveMesh : ISingleOperation<GeometricPrimitive, Mesh> {
     public FaceDivisions Divisions { get; init; } = new FaceDivisions.Counts();
-
     public Option<SphereTiling> SphereTiling { get; init; }
-
     public (bool Bottom, bool Top) Caps { get; init; } = (true, true);
-
     public CapFaces CapFaces { get; init; }
-
     public bool Circumscribe { get; init; }
 
     public IO<Mesh> Run(Conditions conditions, GeometricPrimitive primitive) => Made(primitive, split: true);

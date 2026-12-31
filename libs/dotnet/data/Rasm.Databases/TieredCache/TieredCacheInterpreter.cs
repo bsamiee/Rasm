@@ -17,9 +17,7 @@ internal sealed class TieredCacheInterpreter(
     Option<CommandScope.Batch> batch = default) : StoreInterpreter(now) {
     private abstract class Entry<TValue> {
         internal abstract IO<Option<(TValue Value, bool Stale)>> Lookup(bool allowStale);
-
         internal abstract IO<TValue> Fill(Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy);
-
         internal abstract IO<Unit> Set(TValue value, Option<CacheEntryPolicy> policy);
     }
 
@@ -32,10 +30,6 @@ internal sealed class TieredCacheInterpreter(
         Func<TStored, Fin<TValue>> decode) : Entry<TValue> {
         internal override IO<Option<(TValue Value, bool Stale)>> Lookup(bool allowStale)
             => Read(tiers.FreshLookupOptions, stale: false).Bind(found => found.IsNone && allowStale ? Read(tiers.StaleLookupOptions, stale: true) : IO.pure(found));
-
-        private IO<Option<(TValue Value, bool Stale)>> Read(FusionCacheEntryOptions options, bool stale)
-            => IO.liftVAsync(env => tiers.Cache.TryGetAsync<TStored>(storageKey, options: options, token: env.Token)).MapFail(ValkeyConnection.Faulted)
-                .Bind(found => found.HasValue ? IO.lift(decode(found.Value).Map(value => Some((Value: value, Stale: stale)))) : IO.pure(Option<(TValue Value, bool Stale)>.None));
 
         internal override IO<Unit> Set(TValue value, Option<CacheEntryPolicy> policy)
             => IO.lift(encode(value)).Bind(stored => IO.liftVAsync(env => tiers.Cache.SetAsync(
@@ -59,6 +53,10 @@ internal sealed class TieredCacheInterpreter(
                 return Store(context, policy, await factory(stale).RunAsync(token).ConfigureAwait(false));
             }
         }
+
+        private IO<Option<(TValue Value, bool Stale)>> Read(FusionCacheEntryOptions options, bool stale)
+            => IO.liftVAsync(env => tiers.Cache.TryGetAsync<TStored>(storageKey, options: options, token: env.Token)).MapFail(ValkeyConnection.Faulted)
+                .Bind(found => found.HasValue ? IO.lift(decode(found.Value).Map(value => Some((Value: value, Stale: stale)))) : IO.pure(Option<(TValue Value, bool Stale)>.None));
 
         private FusionCacheEntryOptions Options(Option<CacheEntryPolicy> policy) => policy.Fold(tiers.Cache.DefaultEntryOptions, CacheTiers.Entry);
 
@@ -97,10 +95,7 @@ internal sealed class TieredCacheInterpreter(
 
     protected override StoreCapabilities Capabilities => tiered.Valkey.IsSome ? ValkeyCapabilities : StoreCapabilities.Cache;
 
-    public override async ValueTask DisposeAsync() {
-        await release.Match(Some: static dispose => dispose(), None: static () => ValueTask.CompletedTask).ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
+    // --- [SCOPES]
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
         => batch.IsSome
@@ -111,6 +106,8 @@ internal sealed class TieredCacheInterpreter(
                     None: () => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Scope: scope)))),
                 Scope.WriteTransaction or Scope.ReadTransaction => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Scope: scope))),
             };
+
+    // --- [CACHE]
 
     protected override Fin<Execution<Option<(TValue Value, bool Stale)>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
         => Resolve(entry).Map(bound => Execution.Direct(bound.Lookup(allowStale)));
@@ -172,6 +169,8 @@ internal sealed class TieredCacheInterpreter(
         Fin<Entry<TValue>> MissingCodec() => Fault.Of(StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Value: typeof(TValue)));
     }
 
+    // --- [NOTICES]
+
     protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => tiered.Valkey.Match(Some: connection => connection.OpenWatch(Now, channel, prefix), None: () => base.OpenWatch(channel, prefix));
 
@@ -181,4 +180,11 @@ internal sealed class TieredCacheInterpreter(
                 Some: pending => connection.Publish(pending, channel, message),
                 None: () => connection.Publish(new CommandScope.Direct(connection.Database), channel, message)),
             None: () => base.Publish(channel, message));
+
+    // --- [CLEANUP]
+
+    public override async ValueTask DisposeAsync() {
+        await release.Match(Some: static dispose => dispose(), None: static () => ValueTask.CompletedTask).ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 }

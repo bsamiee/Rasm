@@ -17,7 +17,6 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
     }
 
     private sealed record Clicks(Option<CommandItem<Macro>> Left, Option<CommandItem<Macro>> Right, Option<Link> Link);
-
     private sealed record Slot(int Group, string Seed, CommandItem<Macro> Item, Option<ToolbarLayout> Child, Seq<(HostPlatforms Scope, Clicks Presses)> Routes);
 
     private static readonly Guid s_sidebar = new(0x7491ffac, 0xebf2, 0x4214, 0xbf, 0x42, 0xd3, 0xd1, 0xe4, 0xe0, 0xf0, 0xe1);
@@ -29,6 +28,7 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
 
     internal Guid Id { get; } = id;
     internal HostPlatforms Scope { get; } = scope;
+
     internal bool Visible => !_slots.IsEmpty;
     internal Seq<ToolbarLayout> Reachable => toSeq(SuperEnumerable.TraverseDepthFirst(this, static row => row._slots.Choose(static slot => slot.Child)));
 

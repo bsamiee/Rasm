@@ -12,6 +12,7 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 public sealed partial class SurfaceMapping {
     public static readonly SurfaceMapping Pushup = new(static (surface, curve, span, tolerance) => Calls.Many<Curve>(() => [surface.Pushup(curve, tolerance, span)]));
     public static readonly SurfaceMapping Pullback = new(static (surface, curve, span, tolerance) => Calls.Many<Curve>(() => [surface.Pullback(curve, tolerance, span)]));
+
     public static readonly SurfaceMapping PullToFace = new(static (surface, curve, span, tolerance) => surface is BrepFace face
         ? (span == curve.Domain ? IO.pure(curve) : Scopes.Acquired(Calls.Of(() => curve.Trim(span))))
            .Bind(piece => Calls.Many(() => Curve.PullToBrepFace(piece, face, tolerance))).Bracket()
@@ -26,9 +27,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
 
     public sealed record Through(params Seq<GeometryAddress> Points) : FaceCurve {
         public bool Closed { get; init; }
-
         public bool CoveringSpace { get; init; }
-
         public Seq<double> Refinements { get; init; }
 
         [Range(0, int.MaxValue)] public int Insertions { get; init; } = 1;
@@ -67,11 +66,8 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
         private delegate rhino_status SolveEntry(rhino_rows samples, ON_Geometry** curve);
 
         public bool Periodic { get; init; }
-
         public bool CoveringSpace { get; init; }
-
         public Option<int> Levels { get; init; }
-
         public nuint MaxSamples { get; init; }
 
         public unsafe IO<Seq<(Point2d At, double Parameter, Option<int> Node)>> Solved(Surface surface)

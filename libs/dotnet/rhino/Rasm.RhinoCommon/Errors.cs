@@ -62,14 +62,11 @@ public static class RhinoResults {
     }
 
     public static bool NotCancelled(Error error) => error.CausalChain().All(static cause => !cause.IsCancellation);
-
     public static bool Refused(Error error) => error.IsExpected && NotCancelled(error);
 
     extension(Error error) {
         public bool Only(params Seq<RhinoReason> reasons) => error.Count > 0 && AllMatch(error, reasons);
-
         public bool EndsCommand => Raises(error, static reason => s_endings.Exists(ending => ending.Reason == Some(reason)));
-
         public Error Indexed(int index) => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault.At(index) : leaf)).As());
     }
 

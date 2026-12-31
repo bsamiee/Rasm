@@ -25,13 +25,16 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Thickness { get; init; } = UnitsNet.Length.FromMeters(0.35m);
 
     [Range(1, ShadingTypes.shading_occlusion_most_slices)][Usual(1d, 8d)] public int Slices { get; init; } = 3;
+
     [Range(1, ShadingTypes.shading_occlusion_most_steps)][Usual(4d, 32d)] public int Steps { get; init; } = 8;
+
     public int Seed { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Smoothing { get; init; } = UnitsNet.Length.FromMeters(0.35m);
 
     [Range(0f, 64f)] public float NormalPower { get; init; } = 8f;
+
     public ShortSideLength FilterStride { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(2d));
 
     bool IEffect<AmbientOcclusion>.Idle => Strength is 0f;
@@ -48,8 +51,8 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
     public static SunShadow Default { get; } = new();
 
     public Option<Vector3> Direction { get; init; }
-
     public Vector3 Up { get; init; } = Vector3.UnitZ;
+
     [Range(0d, double.Pi / 2d)] public Angle Radius { get; init; } = Angle.FromDegrees(0.2666m);
 
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromMeters(12m);
@@ -69,7 +72,9 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
     [Range(1, ShadingTypes.shading_shadow_most_steps)][Usual(8d, 64d)] public int Steps { get; init; } = 24;
 
     [Range(0.125f, 8f)][Usual(1d, 3d)] public float Growth { get; init; } = 1f;
+
     [Range(1, 48)][Usual(1d, 16d)] public int Samples { get; init; } = 3;
+
     public int Seed { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -115,6 +120,7 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
     [Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
 
     [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public float PriorIllumination { get; init; } = 1f;
+
     public Unicolour PriorColor { get; init; } = Css.White;
 
     [Range(0f, 1f)] public float Retained { get; init; } = 1f;
@@ -128,7 +134,6 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
     [Range(0f, 1f)] public float Ambient { get; init; } = 1f;
 
     public Unicolour AmbientColor { get; init; } = Css.White;
-
     public Vector3 Sky { get; init; }
 
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
@@ -217,6 +222,7 @@ public sealed record SurfaceRelief(
     [property: Range(0f, float.MaxValue)][property: Usual(0d, 4d)] float Depth = 1f)
     : IEffect<SurfaceRelief> {
     public static SurfaceRelief Default { get; } = new();
+
     public static Seq<EffectLook<SurfaceRelief>> Looks { get; } = [
         new("Form", Default), new("Scan", new SurfaceRelief(0f, 0f, 2.5f) { Broad = 0.6f }), new("Machined", new SurfaceRelief(1.2f, 1.2f, 0f) { Broad = 0f }),
     ];
@@ -224,7 +230,6 @@ public sealed record SurfaceRelief(
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromMeters(0.5d);
 
     public ShortSideLength Near { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1d));
-
     public ShortSideLength Far { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(8d));
 
     [Range(0f, 1f)] public float Broad { get; init; } = 0.35f;
@@ -250,6 +255,7 @@ public enum SurfaceTone {
 public sealed record SurfaceTones(
     [property: Range(0f, 1f)] float Kept = 0f) : IEffect<SurfaceTones>, IDomains<SurfaceTones> {
     public static SurfaceTones Default { get; } = new();
+
     public static Seq<EffectLook<SurfaceTones>> Looks { get; } = [
         new("Clay", Default),
         new("Warm and Cool", new SurfaceTones(0.4f) {
@@ -261,23 +267,17 @@ public sealed record SurfaceTones(
     public static Seq<DomainRule<SurfaceTones>> Domains { get; } = [DomainRule.Of(static (SurfaceTones state) => state.Sphere, static _ => EffectFiles.Picture)];
 
     public SurfaceTone Tone { get; init; } = SurfaceTone.Light;
-
     public LevelRange Values { get; init; } = new(-1f, 1f);
-
     public ColorRamp Colors { get; init; } = Ramps.Between(new Unicolour(ColourSpace.Rgb, 0.27d, 0.23d, 0.21d), new Unicolour(ColourSpace.Rgb, 0.93d, 0.87d, 0.8d));
-
     public Option<string> Sphere { get; init; }
-
     public SurfaceTone RowTone { get; init; } = SurfaceTone.Up;
     public LevelRange RowValues { get; init; } = new(1f, -1f);
-
     public Angle Turn { get; init; } = Angle.Zero;
-
     public Seq<Unicolour> Materials { get; init; }
-
     public Option<Vector3> Light { get; init; }
 
     [Range(0f, float.MaxValue)][Usual(0d, 1d)] public float Highlight { get; init; }
+
     [Range(1f, float.MaxValue)][Usual(8d, 128d)] public float Shininess { get; init; } = 32f;
 
     public EffectNeeds Needs => new() { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal], Images = Sphere.ToSeq() };
@@ -296,19 +296,12 @@ public sealed record TriplanarTexture(
     UnitsNet.Length Tile) {
     public ScenePlane Plane { get; init; } = ScenePlane.Level;
     public Angle Turn { get; init; } = Angle.Zero;
-
     public Option<float> Relief { get; init; }
-
     public bool Signed { get; init; }
-
     public float Sharpness { get; init; } = 4f;
-
     public float Shifting { get; init; }
-
     public float Turning { get; init; }
-
     public float Blend { get; init; } = 4f;
-
     public Option<uint> Material { get; init; }
     public int Seed { get; init; }
 }

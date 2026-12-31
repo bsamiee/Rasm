@@ -23,13 +23,13 @@ public class FilmBenchmarks : RendererBenchmarks {
         return Drawn(_next++);
     }
 
+    private PixelFrame Drawn(int frame)
+        => Resource.Rendered(new Picture.Filtered(_street, new FilmFilter(
+            s_film, new FilmRun(PixelExtent.Reference, NodaTime.Duration.FromSeconds(frame / 24d)), Gamut.StandardRgb)), PixelExtent.Reference).Run();
+
     protected override void Verify() {
         (PixelFrame first, PixelFrame second, PixelFrame scene) = (Drawn(_next++), Drawn(_next++), Resource.Rendered(_street, PixelExtent.Reference).Run());
         MetalGpuDiagnoser.ExpectCommandBuffers(3);
         DigestValidator.Require(nameof(Photograph), first.Digest != second.Digest && first.Digest != scene.Digest);
     }
-
-    private PixelFrame Drawn(int frame)
-        => Resource.Rendered(new Picture.Filtered(_street, new FilmFilter(
-            s_film, new FilmRun(PixelExtent.Reference, NodaTime.Duration.FromSeconds(frame / 24d)), Gamut.StandardRgb)), PixelExtent.Reference).Run();
 }

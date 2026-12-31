@@ -14,8 +14,6 @@ public sealed class MeshBodyTests {
         Slots = new([7, 9]), Parts = new([3, 5]),
     };
 
-    private static IEnumerable<T> Cornered<T>(MeshBody mesh, ReadOnlyMemory<T> values) => mesh.Triangles.ToArray().Select(vertex => values.Span[(int)vertex]);
-
     // --- [TANGENTS]
 
     [Fact]
@@ -30,6 +28,8 @@ public sealed class MeshBodyTests {
         Assert.Equal<uint>([7, 9], mesh.Slots.ToArray());
         Assert.Equal<uint>([3, 5], mesh.Parts.ToArray());
     }
+
+    private static IEnumerable<T> Cornered<T>(MeshBody mesh, ReadOnlyMemory<T> values) => mesh.Triangles.ToArray().Select(vertex => values.Span[(int)vertex]);
 
     [Fact]
     public void ATangentStaysAcrossANormalThatRunsAlongItsGradient() {

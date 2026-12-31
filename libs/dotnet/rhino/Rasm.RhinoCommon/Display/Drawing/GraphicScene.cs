@@ -37,7 +37,6 @@ internal sealed class GraphicScene : IDisposable {
     // --- [DRAWING]
 
     internal BoundingBox Bounds => BoundingBox.Union(_bounds.Still, Graphic.Joined(_bounds.Moving, Transform.Identity));
-
     internal bool Draws => _stages.Exists(static held => !held.Value.IsEmpty);
 
     internal void Draw(DisplayPipeline pipeline, params ReadOnlySpan<GraphicStage> stages) {

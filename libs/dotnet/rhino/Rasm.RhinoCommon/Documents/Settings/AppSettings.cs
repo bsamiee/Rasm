@@ -14,6 +14,8 @@ namespace Rasm.RhinoCommon.Documents.Settings;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppSettings {
+    private const char SourceSeparator = ';';
+
     private static readonly SettingsNode s_general = SettingsNode.Options.Child("General");
     private static readonly SettingsNode s_mouse = SettingsNode.Options.Child("Mouse");
     private static readonly SettingsNode s_modelAid = SettingsNode.Options.Child("ModelAid");
@@ -59,12 +61,8 @@ public static class AppSettings {
     // --- [FILES]
 
     public static Preference<Option<FilePath>> TemplateFile { get; } = Location<FilePath>(static () => FileSettings.TemplateFile, static path => FileSettings.TemplateFile = path);
-
     public static Preference<Option<FolderPath>> TemplateFolder { get; } = Location<FolderPath>(static () => FileSettings.TemplateFolder, static path => FileSettings.TemplateFolder = path);
-
     public static Preference<Option<FolderPath>> BackupFileFolder { get; } = Location<FolderPath>(static () => FileSettings.BackupFileFolder, static path => FileSettings.BackupFileFolder = path);
-
-    private const char SourceSeparator = ';';
 
     public static Preference<Seq<string>> PackageSources { get; } =
         Of(
@@ -191,7 +189,6 @@ public static class AppSettings {
     // --- [EDIT_DELAYS]
 
     public static Preference<Option<NodaTime.Duration>> TextChangingDelay { get; } = Delay(Stored<double>(s_runtime, "TextChangingEventsDelay"));
-
     public static Preference<Option<NodaTime.Duration>> StepDelay { get; } = Delay(Stored<double>(s_runtime, "StepEventsDelay"));
 
     private static Preference<Option<NodaTime.Duration>> Delay(Preference<Option<double>> seconds)
@@ -200,7 +197,6 @@ public static class AppSettings {
     // --- [STORES]
 
     public static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
-
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
 
     private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, new Key.Named(key));

@@ -157,8 +157,6 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         Assert.Empty(Assert.Single(jobs).Rendered);
     }
 
-    // --- [FIXTURES]
-
     private async Task<FolderPath> FolderAsync() => FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail();
 
     private static async Task<Seq<Guid>> SubmittedAsync(RenderQueue queue, RenderProgram<string, int> program, params Seq<(string Title, int Frames)> views)

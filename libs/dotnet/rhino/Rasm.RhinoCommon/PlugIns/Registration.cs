@@ -15,7 +15,6 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 public closed record Registration {
     private sealed record Scan(Type Type, IO<Unit> Prepared, Func<Assembly, Guid, IO<Unit>> Install) : Registration;
-
     private sealed record Direct(Func<PlugIn, IO<Unit>> Install) : Registration;
 
     private static readonly Ref<HashSet<Guid>> s_userData = Ref(HashSet<Guid>());
@@ -23,11 +22,8 @@ public closed record Registration {
     // --- [SCANNED]
 
     public static Registration Content<T>(Option<IO<Unit>> prepared = default) where T : RenderContent => new Scan(typeof(T), prepared.IfNone(unitIO), Contents);
-
     public static Registration Effect<T>(Option<IO<Unit>> prepared = default) where T : PostEffect => new Scan(typeof(T), prepared.IfNone(unitIO), Effects);
-
     public static Registration LightManager<T>() where T : LightManagerSupport, new() => new Scan(typeof(T), unitIO, Providers);
-
     public static Registration DisplayMode<T>() where T : RealtimeDisplayModeClassInfo, new() => new Scan(typeof(T), unitIO, Modes);
 
     // --- [DIRECT]
@@ -57,10 +53,9 @@ public closed record Registration {
                    select unit).Uninterrupted.OnMainThread);
 
     public static Registration CustomObject<T>() where T : RhinoObject, new() => new Direct(static _ => use(static () => new T()).Map(unit).Bracket());
-
     public static Registration ObjectManager<T>() where T : IDefined<ObjectManagerDefinition> => new Direct(static _ => T.Definition.Registered);
 
-    // --- [REGISTRATION]
+    // --- [INSTALL]
 
     public static IO<Unit> Register(PlugIn plugIn, params Seq<Registration> rows)
         => toSeq(rows.OfType<Scan>().GroupBy(static row => row.Install))
@@ -69,9 +64,7 @@ public closed record Registration {
             >> toSeq(rows.OfType<Direct>()).IterM(row => row.Install(plugIn));
 
     private static IO<Unit> Contents(Assembly assembly, Guid owner) => Registered(assembly, owner, RenderContent.RegisterContent);
-
     private static IO<Unit> Effects(Assembly assembly, Guid owner) => Registered(assembly, owner, PostEffect.RegisterPostEffect);
-
     private static IO<Unit> Providers(Assembly assembly, Guid owner) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, owner));
 
     private static IO<Unit> Modes(Assembly assembly, Guid owner)

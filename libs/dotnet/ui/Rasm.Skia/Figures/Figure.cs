@@ -58,18 +58,15 @@ public closed record Figure : IInterpolated<Figure> {
 
         public Points(Samples across, Samples up) : this(toSeq(across.Items.Zip(up.Items, static (x, y) => new Vector2(x, y))).Strict()) { }
 
+        internal bool UsesSprites => Marker.IsSome || Sizes.IsSome || Values.IsSome || Opacity.IsSome;
+        internal override Seq<Marker> Art => Marker.ToSeq();
+        private protected override Seq<Vector2> Located => At;
+        private protected override Option<(Samples Values, Option<Axis> Scale)> Colors => Values.Map(values => (values, Intensity));
+
         public bool Equals([NotNullWhen(true)] Points? other)
             => other is not null && base.Equals(other) && Same(At, other.At) && (Values, Intensity, Sizes, Opacity, Marker) == (other.Values, other.Intensity, other.Sizes, other.Opacity, other.Marker);
 
         public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), At, Values, Intensity, Sizes, Opacity, Marker);
-
-        internal bool UsesSprites => Marker.IsSome || Sizes.IsSome || Values.IsSome || Opacity.IsSome;
-
-        private protected override Seq<Vector2> Located => At;
-
-        private protected override Option<(Samples Values, Option<Axis> Scale)> Colors => Values.Map(values => (values, Intensity));
-
-        internal override Seq<Marker> Art => Marker.ToSeq();
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
             Interior(path, frame, pen);
@@ -112,10 +109,10 @@ public closed record Figure : IInterpolated<Figure> {
 
         private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Values);
 
-        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
-
         public override DataExtent Extent(PhysicalAxis along)
             => along.Switch(this, horizontal: static bars => bars.Values.Spanned(bars.Domain, 0.5d), vertical: static bars => bars.Floor.Extent.Joined(bars.Values.Extent));
+
+        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => new BarColumns(this, frame).Enclose(path, pen);
 
@@ -142,6 +139,8 @@ public closed record Figure : IInterpolated<Figure> {
         private Box(float at, float minimum, float lower, float median, float upper, float maximum)
             => (At, Minimum, Lower, Median, Upper, Maximum) = (at, minimum, lower, median, upper, maximum);
 
+        private protected override Seq<Vector2> Located => [new(At, Median)];
+
         [MethodShape]
         public static Fin<Box> Validated(float at, float minimum, float lower, float median, float upper, float maximum)
             => Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= lower && lower <= median && median <= upper && upper <= maximum,
@@ -151,8 +150,6 @@ public closed record Figure : IInterpolated<Figure> {
             => Fault.Unless(samples.FiniteCount > 0, SkiaReason.Missing, samples.Items.Length)
                 .Map(_ => ArrayStatistics.FiveNumberSummaryInplace([.. samples.Items.Where(float.IsFinite).Select(static value => (double)value)]))
                 .Bind(five => Validated(at, (float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]));
-
-        private protected override Seq<Vector2> Located => [new(At, Median)];
 
         public override DataExtent Extent(PhysicalAxis along)
             => along.Switch(this, horizontal: static box => DataExtent.Of(box.At - (float)box.Width / 2f, box.At + (float)box.Width / 2f),
@@ -181,14 +178,14 @@ public closed record Figure : IInterpolated<Figure> {
 
         internal Field(int columns, int rows, Samples values) => (Columns, Rows, Values) = (columns, rows, values);
 
+        private protected override Option<(Samples Values, Option<Axis> Scale)> Colors => (Values, Intensity);
+
         [MethodShape]
         public static Fin<Field> Validated(int columns, int rows, Samples values)
             => Fault.Unless(columns > 0 && rows > 0 && Math.BigMul(columns, rows) == values.Items.Length, SkiaReason.Range, (columns, rows, values.Items.Length))
                 .Map(_ => new Field(columns, rows, values));
 
         public Option<float> Cell(int index) => Values.At(index).Filter(float.IsFinite);
-
-        private protected override Option<(Samples Values, Option<Axis> Scale)> Colors => (Values, Intensity);
 
         private protected override Seq<DataPoint> Read(PlotPlane plane) => toSeq(Enumerable.Range(0, Values.Items.Length)).Choose(index => Reading(plane, index));
 
@@ -246,6 +243,9 @@ public closed record Figure : IInterpolated<Figure> {
         public Option<Samples> Widths { get; init; }
         public Seq<Seq<Vector2>> Holes { get; init; }
 
+        internal override Seq<Marker> Art => Start.ToSeq() + End.ToSeq();
+        private protected override Seq<Vector2> Located => Vertices;
+
         public bool Equals([NotNullWhen(true)] Path? other)
             => other is not null && base.Equals(other) && Same(Vertices, other.Vertices) && (Closed, Interpolation, Straight, Start, End, Widths, Holes)
                 == (other.Closed, other.Interpolation, other.Straight, other.Start, other.End, other.Widths, other.Holes);
@@ -265,10 +265,6 @@ public closed record Figure : IInterpolated<Figure> {
                 => toSeq(Range(0, line.NumPoints - (line.IsClosed ? 1 : 0)))
                     .Map(index => new Vector2((float)line.CoordinateSequence.GetX(index), (float)line.CoordinateSequence.GetY(index))).Strict();
         }
-
-        private protected override Seq<Vector2> Located => Vertices;
-
-        internal override Seq<Marker> Art => Start.ToSeq() + End.ToSeq();
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
             path.FillType = Holes.IsEmpty ? path.FillType : SKPathFillType.EvenOdd;
@@ -325,7 +321,6 @@ public closed record Figure : IInterpolated<Figure> {
         public Interpolation Interpolation { get; init; } = Interpolation.Linear;
 
         public Curve(Samples samples) : this(samples.Indexed, samples) { }
-
         public Curve(AxisRange domain, Func<float, float> function, int samples = 256) : this(domain, new Samples(domain, function, int.Max(2, samples))) { }
 
         private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Samples);
@@ -335,7 +330,6 @@ public closed record Figure : IInterpolated<Figure> {
                 vertical: static curve => curve.Fill.Map(static floor => floor.Extent).IfNone(DataExtent.Empty).Joined(curve.Samples.Extent));
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Trace(path, frame, pen, None);
-
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => Fill.Iter(floor => Trace(path, frame, pen, floor));
 
         private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
@@ -428,15 +422,19 @@ public closed record Figure : IInterpolated<Figure> {
     private static readonly Messages s_messages = Messages.Of(typeof(Figure).Assembly);
 
     public bool Continuous => this is Path or Curve;
-
     public Seq<DataPoint> Data => Sampled.Match(Some: static held => held.Values.Data(held.Domain), None: () => Located.Map((at, index) => Datum(index, at)));
+
+    public Option<Box> Distribution
+        => this switch {
+            Box box => Some(box),
+            Points or Path => Box.Of(0f, Samples.Of(Located.Map(static at => at.Y))).ToOption(),
+            Region or Bars or Field or Label or Curve or Grid => Recorded.Bind(static values => Box.Of(0f, values).ToOption()),
+        };
 
     internal virtual Seq<Marker> Art => [];
 
     private protected virtual Option<(AxisRange Domain, Samples Values)> Sampled => None;
-
     private protected virtual Seq<Vector2> Located => [];
-
     private protected virtual Option<(Samples Values, Option<Axis> Scale)> Colors => None;
 
     private Option<Samples> Recorded => this is Field grid ? Some(grid.Values) : Sampled.Map(static held => held.Values);
@@ -448,6 +446,10 @@ public closed record Figure : IInterpolated<Figure> {
             _ => this,
         };
 
+    public static bool Placeable(Vector2 at) => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(at));
+    public static bool Placeable(SKRect box)
+        => Placeable(box.Location) && Placeable(new Vector2(box.Right, box.Bottom)) && Placeable(new Vector2(box.Width, box.Height));
+
     internal float[] Fractions()
         => Colors.Map(held => {
             float[] values = [.. held.Values.Items];
@@ -458,16 +460,11 @@ public closed record Figure : IInterpolated<Figure> {
             return values;
         }).IfNone([]);
 
-    private DataPoint Datum(int index, Vector2 at) => new(index, at) { Intensity = Colors.Bind(held => held.Values.At(index)).Filter(float.IsFinite) };
+    internal static bool HasArea(SKRect box) => box is { Width: > 0f, Height: > 0f } && Placeable(box);
 
     private protected virtual Seq<DataPoint> Read(PlotPlane plane) => Data;
 
-    public static bool Placeable(Vector2 at) => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(at));
-
-    public static bool Placeable(SKRect box)
-        => Placeable(box.Location) && Placeable(new Vector2(box.Right, box.Bottom)) && Placeable(new Vector2(box.Width, box.Height));
-
-    internal static bool HasArea(SKRect box) => box is { Width: > 0f, Height: > 0f } && Placeable(box);
+    private DataPoint Datum(int index, Vector2 at) => new(index, at) { Intensity = Colors.Bind(held => held.Values.At(index)).Filter(float.IsFinite) };
 
     private static bool Same(Seq<Vector2> one, Seq<Vector2> other)
         => one.AsSpan() == other.AsSpan() || MemoryMarshal.AsBytes(one.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(other.AsSpan()));
@@ -482,13 +479,6 @@ public closed record Figure : IInterpolated<Figure> {
 
     public Seq<(DataPoint Datum, string Formatted)> Tabular(PlotPlane plane, QuantityFormat format)
         => Read(plane).Map(datum => (datum, Spoken(plane, datum, format))).Strict();
-
-    public Option<Box> Distribution
-        => this switch {
-            Box box => Some(box),
-            Points or Path => Box.Of(0f, Samples.Of(Located.Map(static at => at.Y))).ToOption(),
-            Region or Bars or Field or Label or Curve or Grid => Recorded.Bind(static values => Box.Of(0f, values).ToOption()),
-        };
 
     public string Describe(string label, PlotPlane plane, QuantityFormat format) {
         int count = Recorded.Map(static values => values.FiniteCount).IfNone(() => this is Region ? 1 : Data.Count(static datum => Placeable(datum.Value)));
@@ -568,11 +558,8 @@ public closed record Figure : IInterpolated<Figure> {
     // --- [DRAWING]
 
     internal virtual void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) { }
-
     internal virtual void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) { }
-
     internal virtual float Weight(PlotFrame frame, Pen pen) => 1f;
-
     internal virtual Seq<(Marker Marker, SKPoint At, float Degrees)> Markers(SKPath edge) => [];
 
     private static Seq<Vector2[]> Unbroken(Vector2[] fractions) => Samples.Runs(System.Array.ConvertAll(fractions, Placeable), 0, fractions.Length).Map(run => fractions[run.Start..run.End]);

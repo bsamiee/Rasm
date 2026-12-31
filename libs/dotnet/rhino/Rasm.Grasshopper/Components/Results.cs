@@ -14,11 +14,8 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union Preview(Widget, Seq<ModelPart>, Func<RhinoDoc, IO<Unit>>, Action<DisplayBag, CancellationToken>);
-
 public sealed record Previewed<T>(T Value, Preview Preview) where T : notnull;
-
 internal sealed record IterationPreview(int Index, Preview Preview, MetaData Meta, Option<Guid> Output, Option<NodaTime.Duration> Playback);
-
 public sealed record Refined<T>(IO<T> Coarse, params Seq<Func<T, IO<T>>> Finer) where T : notnull;
 
 internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
@@ -108,11 +105,8 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
     public Seq<SolveRemedy> Remedies { get; init; }
 
     public static SolveNotice Remark(string text, Option<string> details = default) => new(MessageLevel.Remark, text) { Details = details };
-
     public static SolveNotice Warning(string text, Option<string> details = default) => new(MessageLevel.Warning, text) { Details = details };
-
     public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error) => error.FoldM(leaf => Seq(Notice(leaf, absent))).As();
-
     internal static bool Cancels(Error error) => error.IsCancellation || error.Is(Errors.Cancelled);
 
     private static SolveNotice Notice(Error leaf, MessageLevel absent)

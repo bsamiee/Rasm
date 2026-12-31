@@ -48,7 +48,6 @@ public sealed partial class IconSlot {
     public static readonly IconSlot ApplicationIcon = new(IO.pure(256), None);
 
     public IO<int> Extent { get; }
-
     private Option<IO<System.Drawing.Size>> Native { get; }
 
     public IO<System.Drawing.Size> Square => Extent.Map(static extent => new System.Drawing.Size(extent, extent));

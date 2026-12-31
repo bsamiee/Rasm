@@ -29,6 +29,7 @@ internal static class Statistics {
     private sealed record Sample(PlannedSource Picture, shading_color_alpha Alpha, Gamut Working) {
         internal Option<Picture> Within { get; init; }
         internal Rectangle Region { get; init; }
+
         internal imaging_measured Colors => Statistics.Colors(Region, Working, Alpha);
 
         internal imaging_measured Levels(PixelMeasure ranged)
@@ -202,8 +203,6 @@ internal static class Statistics {
 
     private static PlannedOperation Alone(Sample sample, imaging_measured pixels, imaging_measured_column column, Option<SteadyReading> steady = default)
         => sample.Asked([Answering(steady)], [pixels with { column = column }], (pins, asked) => Held(pins, asked, steady) with { single = true.Flag });
-
-    // --- [CLIPS]
 
     private static imaging_measurement_role Answering(Option<SteadyReading> steady) => steady.IsSome ? imaging_measurement_role.followed : imaging_measurement_role.readings;
 
@@ -423,7 +422,6 @@ internal static class Statistics {
     }
 
     private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, subject).Map(_ => texel);
-
     private static Vector4 Cell(ReadOnlyMemory2D<Vector4> texels, int row, imaging_measured_column column) => texels.Span[row, (int)column];
 
     private static ReadOnlyMemory<Vector4> Contiguous(ReadOnlyMemory2D<Vector4> texels) {

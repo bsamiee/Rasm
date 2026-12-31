@@ -13,14 +13,10 @@ public sealed record Terrain(
     ScenePlane Plane,
     UnitsNet.Length Width, UnitsNet.Length Length) {
     public UnitsNet.Length Rise { get; init; } = UnitsNet.Length.FromMeters(1);
-
     public int Steps { get; init; } = 192;
-
     public uint Object { get; init; } = 1u;
     public uint Material { get; init; }
-
     public Option<(double X, double Y, double Z)> Origin { get; init; }
-
     public bool Mapped { get; private init; }
 
     public (double X, double Y, double Z) Place => Origin.IfNone(Plane.Origin);

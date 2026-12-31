@@ -31,10 +31,19 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
     };
 
     public Option<Seq<Guid>> Clients { get; init; }
-
     public bool Animate { get; init; }
-
     public bool WarnUnsaved { get; init; }
+
+    private static Seq<string> Names(RhinoDoc doc) => Conversions.Rows(doc.Snapshots.Names);
+    private static IO<Unit> Deleted(RhinoDoc doc, string name) => Calls.Accepted(() => doc.Snapshots.Delete(name));
+
+    private static Fin<ReadOnlyMemory<byte>> Stored(RhinoDoc doc, Option<string> name = default, Guid client = default)
+        => Native.Sent(name, title => Native.Read<byte, ReadOnlyMemory<byte>>(
+            (name, client), static bytes => bytes.ToArray(), rows => NativeMethods.rhino_snapshot_data_read(doc.RuntimeSerialNumber, title, client, *rows)));
+
+    private static Fin<Unit> Store(RhinoDoc doc, ReadOnlyMemory<byte> data, Option<string> name = default, Guid client = default)
+        => Native.Sent(name, title => Native.Pinned(data, bytes => Native.Value<Unit>(
+            (name, client), _ => NativeMethods.rhino_snapshot_data_write(doc.RuntimeSerialNumber, title, client, bytes, (nuint)data.Length), doc)));
 
     // --- [STATES]
 
@@ -62,9 +71,21 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
 
     protected override IO<Unit> DeleteCore(RhinoDoc doc) => SetAside(doc, doc.Snapshots.Contains, name => Deleted(doc, name));
 
-    private static Seq<string> Names(RhinoDoc doc) => Conversions.Rows(doc.Snapshots.Names);
+    private static IO<Unit> Imported(RhinoDoc doc, FilePath path, Option<Seq<string>> names)
+        => from whole in IO.lift(Fault.Unless(names.IsNone, RhinoReason.Unsupported, names))
+           from allowed in IO.lift(() => Fault.Unless(
+               !doc.IsHeadless && (!Command.InCommand() || Command.InScriptRunnerCommand()), RhinoReason.Unsupported, (doc.IsHeadless, InCommand: Command.InCommand())))
+           from script in IO.lift(() => Calls.Quoted($"_-Snapshots _Import {path.To()} _Enter"))
+           from held in IO.lift(() => toHashSet(Names(doc)))
+           from ran in EditTransaction.Created(Calls.Script(doc, script), _ =>
+               IO.lift(() => Names(doc).Filter(name => !held.Contains(name)).Strict()).Bind(added => added.IterM(name => Deleted(doc, name))))
+           select unit;
 
-    private static IO<Unit> Deleted(RhinoDoc doc, string name) => Calls.Accepted(() => doc.Snapshots.Delete(name));
+    public IO<ViewInfo> ReadView(RhinoDoc doc)
+        => Scopes.Transfer(static () => new ViewInfo(), view => IO.lift(() => Native.Sent(Name, title => Native.Value<byte>(
+                Name, _ => NativeMethods.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (ON_3dmView*)view.NonConstPointer()), view)))
+            .Map(_ => view))
+            .OnMainThread;
 
     // --- [UNDO]
 
@@ -96,16 +117,6 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
         => from name in IO.lift(Aside)
            from saved in Calls.Accepted(() => doc.Snapshots.Save(name))
            select new DocumentHold(Calls.Accepted(() => doc.Snapshots.Restore(name)), when(IO.lift(() => doc.IsLive), Deleted(doc, name)).As());
-
-    private static IO<Unit> Imported(RhinoDoc doc, FilePath path, Option<Seq<string>> names)
-        => from whole in IO.lift(Fault.Unless(names.IsNone, RhinoReason.Unsupported, names))
-           from allowed in IO.lift(() => Fault.Unless(
-               !doc.IsHeadless && (!Command.InCommand() || Command.InScriptRunnerCommand()), RhinoReason.Unsupported, (doc.IsHeadless, InCommand: Command.InCommand())))
-           from script in IO.lift(() => Calls.Quoted($"_-Snapshots _Import {path.To()} _Enter"))
-           from held in IO.lift(() => toHashSet(Names(doc)))
-           from ran in EditTransaction.Created(Calls.Script(doc, script), _ =>
-               IO.lift(() => Names(doc).Filter(name => !held.Contains(name)).Strict()).Bind(added => added.IterM(name => Deleted(doc, name))))
-           select unit;
 
     // --- [CLIENTS]
 
@@ -142,14 +153,6 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
         => Edited(doc, ReadData(doc, client).Bind(prior => unless(prior.Span.SequenceEqual(data.Span), UndoRecords.Write(
             doc, Name, IO.pure(prior), stored => IO.lift(() => Store(doc, stored, Name, client)), (ReadOnlyMemory<byte>)data.ToArray())).As()));
 
-    private static Fin<ReadOnlyMemory<byte>> Stored(RhinoDoc doc, Option<string> name = default, Guid client = default)
-        => Native.Sent(name, title => Native.Read<byte, ReadOnlyMemory<byte>>(
-            (name, client), static bytes => bytes.ToArray(), rows => NativeMethods.rhino_snapshot_data_read(doc.RuntimeSerialNumber, title, client, *rows)));
-
-    private static Fin<Unit> Store(RhinoDoc doc, ReadOnlyMemory<byte> data, Option<string> name = default, Guid client = default)
-        => Native.Sent(name, title => Native.Pinned(data, bytes => Native.Value<Unit>(
-            (name, client), _ => NativeMethods.rhino_snapshot_data_write(doc.RuntimeSerialNumber, title, client, bytes, (nuint)data.Length), doc)));
-
     // --- [MATERIALS]
 
     public static IO<Seq<Guid>> Holding(RhinoDoc doc, Seq<Guid> contents)
@@ -167,12 +170,4 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
             .SelectMany(static client => client.Attributes("client_data").Select(static held => held.Value).Concat(client.Elements("client_data").Select(static held => held.Value)))
             .Distinct(StringComparer.Ordinal).Select(static data => Convert.FromBase64String(data[(data.LastIndexOf(':') + 1)..]))).Strict();
     }
-
-    // --- [VIEW]
-
-    public IO<ViewInfo> ReadView(RhinoDoc doc)
-        => Scopes.Transfer(static () => new ViewInfo(), view => IO.lift(() => Native.Sent(Name, title => Native.Value<byte>(
-                Name, _ => NativeMethods.rhino_snapshot_view_read(doc.RuntimeSerialNumber, title, (ON_3dmView*)view.NonConstPointer()), view)))
-            .Map(_ => view))
-            .OnMainThread;
 }

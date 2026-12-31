@@ -15,9 +15,7 @@ namespace Rasm.Imaging.Print;
 
 public sealed record FormLead {
     public Option<Picture> Form { get; init; }
-
     public Option<Picture> Outlines { get; init; }
-
     public Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion { get; init; }
 }
 
@@ -27,13 +25,9 @@ public sealed record FormGuides : IDomains<FormGuides> {
     ];
 
     public Seq<LiquifyStroke> Strokes { get; init; }
-
     public bool Surface { get; init; }
-
     public Option<string> Normals { get; init; }
-
     public bool Outlines { get; init; }
-
     public bool Carried { get; init; }
 
     internal EffectNeeds Needs

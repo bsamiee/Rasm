@@ -50,7 +50,6 @@ public sealed partial class CurveMeasure {
     private partial Fin<Seq<double>> Read(Curve curve, Interval span, Seq<double> parameters);
 
     public Fin<Seq<double>> Parameters(Curve curve, Seq<double> coordinates, Option<Interval> within = default) => curve.Subdomain(within).Bind(span => Located(curve, span, coordinates));
-
     public Fin<Seq<double>> Coordinates(Curve curve, Seq<double> parameters, Option<Interval> within = default) => curve.Subdomain(within).Bind(span => Read(curve, span, parameters));
 
     private static Fin<Seq<double>> Shares(Seq<double> values)

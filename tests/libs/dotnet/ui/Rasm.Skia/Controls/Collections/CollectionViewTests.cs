@@ -21,7 +21,6 @@ namespace Rasm.Skia.Tests.Controls.Collections;
 
 public sealed class CollectionViewTests(RasterFixture ui) {
     internal sealed record Tagged(string Name, [property: System.ComponentModel.DataAnnotations.Key] string Code);
-
     internal sealed record Catalogued(Seq<Tagged> Rows);
 
     [Fact]
@@ -80,8 +79,6 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         Assert.Equal(Some(wanted.Name), Assert.Single(nodes, node => node.Path.Last == Some<Key>(new Key.Named(wanted.Code))).Properties.Label);
         Assert.DoesNotContain(nodes, node => node.Path.Last == Some<Key>(new Key.Named(other.Code)));
     }
-
-    // --- [DRAGS]
 
     [Theory]
     [InlineData(false)]

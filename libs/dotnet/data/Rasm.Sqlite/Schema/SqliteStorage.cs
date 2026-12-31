@@ -41,8 +41,10 @@ internal static class SqliteStorage {
             static (string text) => decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)),
         Stored(StrictType.Text, static whole => whole.ToString(CultureInfo.InvariantCulture), static (string text) => ulong.Parse(text, CultureInfo.InvariantCulture)),
     ];
+
     private static readonly FrozenDictionary<string, StrictType> s_sqlTypes = Enum.GetValues<StrictType>()
         .ToFrozenDictionary(static type => type.Sql, StringComparer.OrdinalIgnoreCase);
+
     private static readonly FrozenDictionary<Type, StrictType> s_types = s_columns.ToFrozenDictionary(static row => row.Member, static row => row.Type);
 
     internal static MappingSchema Schema { get; } = new FluentMappingBuilder(s_columns

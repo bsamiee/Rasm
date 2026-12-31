@@ -15,7 +15,6 @@ namespace Rasm.RhinoCommon.Widgets.Interactions;
 
 public sealed record StripRow(params Seq<StripTile> Tiles) {
     public Option<WidgetStyle> Divider { get; init; }
-
     public bool Uniform { get; init; }
 
     internal Seq<StripLine> Laid(SolvedTheme theme, double room) {
@@ -61,7 +60,6 @@ internal sealed record StripLine(double Height, double Gap, Option<WidgetStyle> 
 public sealed record StripTile(Readout Label) {
     public PartInput Input { get; init; } = PartInput.Idle;
     public Option<Readout> Help { get; init; }
-
     public Seq<Readout> Captions { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
     public Option<Key> Key { get; init; }

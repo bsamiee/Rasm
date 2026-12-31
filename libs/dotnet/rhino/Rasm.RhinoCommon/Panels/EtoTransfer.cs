@@ -16,6 +16,29 @@ namespace Rasm.RhinoCommon.Panels;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EtoTransfer {
+    public static Option<DataTransfer> Copied => Read(Clipboard.Instance);
+
+    private static Unit Write(IDataObject target, DataTransfer transfer, Option<string> token) {
+        token.Iter(identity => target.SetString(identity, DataTransfer.Format));
+        return transfer switch {
+            null or CarriedItems => unit,
+            string text => ignore(target.Text = text),
+            Seq<FileSystemInfo> files => ignore(target.Uris = [.. files.Map(static entry => new Uri(entry.FullName))]),
+            Unicolour color => Colored(color),
+            SKData picture => ignore(target.Image = new Bitmap(picture.ToArray())),
+        };
+
+        Unit Colored(Unicolour color) {
+            Unicolour standard = color.ConvertToConfiguration(Configuration.Default);
+            if (target is Widget { Platform.IsMac: true }) {
+                Rgb rgb = standard.Rgb;
+                target.SetObject(new Color((float)rgb.R, (float)rgb.G, (float)rgb.B, (float)standard.Alpha.A), DataFormats.Color);
+            }
+
+            target.Text = standard.Hex;
+            return unit;
+        }
+    }
 
     // --- [CLIPBOARD]
 
@@ -40,8 +63,6 @@ public static class EtoTransfer {
     private static void Published(DataObject data) {
         if (data.ControlObject is System.Windows.IDataObject native) System.Windows.Clipboard.SetDataObject(native, copy: true);
     }
-
-    public static Option<DataTransfer> Copied => Read(Clipboard.Instance);
 
     public static Option<DataTransfer> Read(IDataObject source)
         => (OperatingSystem.IsMacOS() ? ReadAppKit(source) : None)
@@ -90,27 +111,5 @@ public static class EtoTransfer {
         }
 
         void Follow(EditPhase phase) => outside.Iter(follow => ignore(HostFaults.Observed(follow(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None)));
-    }
-
-    private static Unit Write(IDataObject target, DataTransfer transfer, Option<string> token) {
-        token.Iter(identity => target.SetString(identity, DataTransfer.Format));
-        return transfer switch {
-            null or CarriedItems => unit,
-            string text => ignore(target.Text = text),
-            Seq<FileSystemInfo> files => ignore(target.Uris = [.. files.Map(static entry => new Uri(entry.FullName))]),
-            Unicolour color => Colored(color),
-            SKData picture => ignore(target.Image = new Bitmap(picture.ToArray())),
-        };
-
-        Unit Colored(Unicolour color) {
-            Unicolour standard = color.ConvertToConfiguration(Configuration.Default);
-            if (target is Widget { Platform.IsMac: true }) {
-                Rgb rgb = standard.Rgb;
-                target.SetObject(new Color((float)rgb.R, (float)rgb.G, (float)rgb.B, (float)standard.Alpha.A), DataFormats.Color);
-            }
-
-            target.Text = standard.Hex;
-            return unit;
-        }
     }
 }

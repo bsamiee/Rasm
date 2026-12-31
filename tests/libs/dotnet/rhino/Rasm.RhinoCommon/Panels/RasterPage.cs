@@ -15,6 +15,10 @@ namespace Rasm.RhinoCommon.Tests.Panels;
 internal sealed class RasterPage : IDisposable, IAsyncDisposable {
     private readonly Atom<Seq<IDisposable>> _opened = Atom(Seq<IDisposable>());
 
+    internal FakeTimeProvider Clock { get; } = new();
+    internal EtoPaneHost Host { get; }
+    internal Form Owner { get; } = new() { ShowActivated = false, ShowInTaskbar = false };
+
     internal RasterPage() => Host = new EtoPaneHost(Clock);
 
     internal RasterPage(Size client) : this() {
@@ -26,15 +30,9 @@ internal sealed class RasterPage : IDisposable, IAsyncDisposable {
         }
     }
 
-    internal FakeTimeProvider Clock { get; } = new();
-
-    internal EtoPaneHost Host { get; }
-
-    internal Form Owner { get; } = new() { ShowActivated = false, ShowInTaskbar = false };
+    internal static Task<RasterPage> ShownAsync(Size client) => Application.Instance.InvokeAsync(() => new RasterPage(client));
 
     internal FloatingForm Popup => Assert.Single(Application.Instance.Windows.OfType<FloatingForm>(), window => window.Owner == Owner);
-
-    internal static Task<RasterPage> ShownAsync(Size client) => Application.Instance.InvokeAsync(() => new RasterPage(client));
 
     internal void Show(Size client) {
         Owner.Content = Host.Docked;

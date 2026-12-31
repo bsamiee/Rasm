@@ -105,7 +105,7 @@ internal static class Restoration {
         };
     }
 
-    // --- [LENS_AND_LAMP]
+    // --- [BLUR]
 
     internal static Fin<PlannedOperation> Stated(DeblurFilter filter, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
         (Option<Picture> spread, int columns, int rows) = filter.Blur switch {

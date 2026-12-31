@@ -36,6 +36,7 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
     }
 
     private static readonly ConditionalWeakTable<sqlite3, string> s_extensions = [];
+
     private readonly AsyncSemaphore _writer = new(1);
     private readonly AsyncSemaphore _readers = new(address.MaxReaders);
     private readonly Lock _admission = new();
@@ -45,26 +46,18 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
     private int _active;
     private Error? _savepointFailure;
 
+    private DataOptions Options { get; } = new DataOptions().UseMappingSchema(schema.Mapping)
+        .UseBulkCopyMaxParametersForBatch(raw.sqlite3_limit(writerHandle, raw.SQLITE_LIMIT_VARIABLE_NUMBER, -1));
+
     internal SqliteAddress Address => address;
     internal SqliteSchema Schema => schema;
     internal int BusyTimeoutMs => busyTimeoutMs;
 
-    private DataOptions Options { get; } = new DataOptions().UseMappingSchema(schema.Mapping)
-        .UseBulkCopyMaxParametersForBatch(raw.sqlite3_limit(writerHandle, raw.SQLITE_LIMIT_VARIABLE_NUMBER, -1));
+    // --- [CONNECTIONS]
 
     internal static Fin<sqlite3> Handle(SqliteConnection connection)
         => Optional(connection.Handle).Filter(static held => !held.IsClosed && !held.IsInvalid)
             .ToFin(Fault.Of(StorageReason.Unavailable, typeof(SqliteConnection)));
-
-    internal Fin<Unit> Active(sqlite3 handle)
-        => ReferenceEquals(handle, writerHandle) && _savepointFailure is Error failure
-            ? failure
-            : Fault.Unless(raw.sqlite3_get_autocommit(handle) is 0, StorageReason.Conflict, typeof(SqliteTransaction));
-
-    internal static IO<T> OffUi<T>(IO<T> work)
-        => IO.liftVAsync(env => SynchronizationContext.Current is null
-            ? work.RunAsync(env)
-            : new ValueTask<T>(Task.Run(() => work.RunAsync(env).AsTask(), env.Token)));
 
     internal static IO<SqliteConnection> Connect(string source, Option<string> vector, int busyTimeout)
         => IO.lift(() => new SqliteConnection(source)).Transferring(connection =>
@@ -78,6 +71,18 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
                 })));
             })
             select connection);
+
+    // --- [SESSIONS]
+
+    internal Fin<Unit> Active(sqlite3 handle)
+        => ReferenceEquals(handle, writerHandle) && _savepointFailure is Error failure
+            ? failure
+            : Fault.Unless(raw.sqlite3_get_autocommit(handle) is 0, StorageReason.Conflict, typeof(SqliteTransaction));
+
+    internal static IO<T> OffUi<T>(IO<T> work)
+        => IO.liftVAsync(env => SynchronizationContext.Current is null
+            ? work.RunAsync(env)
+            : new ValueTask<T>(Task.Run(() => work.RunAsync(env).AsTask(), env.Token)));
 
     internal IO<T> Session<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> work, bool suspendForeignKeys = false)
         => OffUi(IO.lift(Admit)
@@ -182,6 +187,8 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
         return current;
     }
 
+    // --- [SAVEPOINTS]
+
     internal IO<T> Savepoint<T>(DbTransaction transaction, Func<IO<T>> work)
         => IO.lift(() => {
             string name = nameof(Savepoint) + Guid.NewGuid().ToString("N");
@@ -215,6 +222,8 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
                 _writeInterrupt.Arm(token);
         }
     }
+
+    // --- [CLEANUP]
 
     public ValueTask DisposeAsync() {
         lock (_admission) {

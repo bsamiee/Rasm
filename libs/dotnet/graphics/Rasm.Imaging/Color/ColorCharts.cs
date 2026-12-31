@@ -25,6 +25,7 @@ public sealed partial class ColorChart {
         new(0.8436985288f, 0.8806903203f, 0.6936778752f), new(0.5665335579f, 0.5899709702f, 0.4828473821f), new(0.3495921991f, 0.3648652066f, 0.3013565492f),
         new(0.1835495863f, 0.1906228754f, 0.1566717383f), new(0.08448968042f, 0.08817234828f, 0.07391630753f), new(0.03042544265f, 0.03151319431f, 0.02656724434f),
     ]);
+
     public static ColorChart SpyderCheckr24 { get; } = new(6, 21, [
         new(0.3076822512f, 0.4234772396f, 0.3374520529f), new(0.2452835592f, 0.2348654227f, 0.3416765010f), new(0.1037198781f, 0.1279977883f, 0.0523456534f),
         new(0.1692686551f, 0.1858660205f, 0.2666809013f), new(0.3952982368f, 0.3553099128f, 0.1928659515f), new(0.1113998964f, 0.0966807861f, 0.0490883941f),
@@ -109,27 +110,12 @@ public sealed partial class ChartSamples {
 public sealed record ChartPlacement {
     private static readonly Seq<Vector2> s_corners = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
 
-    private ChartPlacement(ColorChart chart, FrameQuad quad, float footprint) => (Chart, Quad, Footprint) = (chart, quad, footprint);
-
     public ColorChart Chart { get; }
     public FrameQuad Quad { get; }
     public float Footprint { get; }
-
     public Option<(PanoramaView View, LensProjection.Rectilinear Lens)> Panorama { get; init; }
 
-    [MethodShape]
-    public static Fin<ChartPlacement> Validated(ColorChart chart, FrameQuad quad, float footprint)
-        => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new ChartPlacement(chart, quad, footprint));
-
-    public static Fin<ChartPlacement> Centered(ColorChart chart, RectangleF bounds, float share, float footprint)
-        => Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
-            .Bind(_ => {
-                float aspect = (float)chart.Columns / chart.Rows;
-                float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
-                RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
-                return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
-                    .Bind(quad => Validated(chart, quad, footprint));
-            });
+    private ChartPlacement(ColorChart chart, FrameQuad quad, float footprint) => (Chart, Quad, Footprint) = (chart, quad, footprint);
 
     public Seq<Seq<Vector2>> Footprints {
         get {
@@ -146,6 +132,20 @@ public sealed record ChartPlacement {
             }).Strict();
         }
     }
+
+    [MethodShape]
+    public static Fin<ChartPlacement> Validated(ColorChart chart, FrameQuad quad, float footprint)
+        => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new ChartPlacement(chart, quad, footprint));
+
+    public static Fin<ChartPlacement> Centered(ColorChart chart, RectangleF bounds, float share, float footprint)
+        => Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
+            .Bind(_ => {
+                float aspect = (float)chart.Columns / chart.Rows;
+                float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
+                RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
+                return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
+                    .Bind(quad => Validated(chart, quad, footprint));
+            });
 
     public (bool Mirrored, Option<(Angle Smallest, Angle Largest)> Skewed, Seq<int> Outside) Findings(PixelExtent frame, Angle skew) {
         Seq<Vector2> corners = [Quad.TopLeft, Quad.TopRight, Quad.BottomRight, Quad.BottomLeft];

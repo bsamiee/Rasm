@@ -22,17 +22,17 @@ internal sealed record EffectWindows {
     private readonly long _margin;
     private readonly long _side;
 
+    internal PixelExtent Extent { get; }
+    internal EffectReach Reach { get; }
+    internal int Reduction { get; }
+
     private EffectWindows(PixelExtent extent, EffectReach reach, PixelExtent largest, int reduction) {
         (Extent, Reach, Reduction, _largest, _margin) = (extent, reach, reduction, largest, 2L * (reach.Pixels + reach.Grid - 1L));
         _side = long.Min(largest.ShortSide, long.Max((long)double.Sqrt(WindowedPicture.DrawnPixels), _margin + _margin / 2L));
         _whole = extent.Reduced(reduction);
     }
 
-    internal PixelExtent Extent { get; }
-
     internal Rectangle Parts => new(0, 0, _whole.Width, _whole.Height);
-    internal EffectReach Reach { get; }
-    internal int Reduction { get; }
 
     internal static Fin<EffectWindows> Of(PixelExtent extent, EffectReach reach, PixelExtent largest, int reduction = 1) {
         EffectWindows windows = new(extent, reach | new EffectReach(0, reduction), largest, reduction);
@@ -106,8 +106,6 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
            from streams in IO.lift(planned.Windows.Streams(part, chosen.Pictures.Map(picture => Cut(picture.Pass, part).Content.Encoded(Some(picture.Encoding))).Strict(), (cell, window) =>
                Drawn(settled, window, planned.Windows.Within(cell, window), sweeps, graph => choose(graph).Map(static found => found.Pictures.Map(static picture => (picture.Pass, Some(picture.Encoding)))))))
            select (streams, chosen.Value);
-
-    // --- [WINDOWS]
 
     private IO<(EffectGraph Graph, EffectWindows Windows)> Planned(EffectChain chain, Option<Func<EffectGraph, UInt128, EffectSweep, Seq<Picture>>> sweeps, Option<EffectSweep> made = default)
         => from opened in Open(None)

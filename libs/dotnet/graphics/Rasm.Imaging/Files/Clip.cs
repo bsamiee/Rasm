@@ -26,6 +26,8 @@ public sealed record Clip(string Source) : IDomains<Clip> {
 
     public WrapMode Ending { get; init; } = WrapMode.Clamp;
 
+    private static Seq<string> Movies => OperatingSystem.IsMacOSVersionAtLeast(26) ? AppleMovies.Extensions : [];
+
     // --- [TIMES]
 
     internal Option<(int Index, double Since, double Pace)> At(EffectContext context, PictureSequence held) {
@@ -54,8 +56,6 @@ public sealed record Clip(string Source) : IDomains<Clip> {
     // --- [READING]
 
     public IO<FileMetadata> Metadata() => Open(Source).Map(static held => held.Metadata);
-
-    private static Seq<string> Movies => OperatingSystem.IsMacOSVersionAtLeast(26) ? AppleMovies.Extensions : [];
 
     internal static IO<PictureSequence> Open(string path)
         => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))

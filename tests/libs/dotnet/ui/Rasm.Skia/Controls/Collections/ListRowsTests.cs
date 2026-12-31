@@ -22,11 +22,6 @@ namespace Rasm.Skia.Tests.Controls.Collections;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ListRowsTests(RasterFixture ui) {
-    private static Seq<Key> Keys(int count) => [.. Enumerable.Range(1, count).Select(static index => new Key.Ordinal((uint)index))];
-
-    private static CollectionView<Key> Listed(Seq<Key> keys, Arrangement.List arrangement)
-        => new(Bound.ReadOnly(new Key.Named("rows"), "Rows", keys), static key => new Item<Key>(key.Identifier), identity) { Arrangement = arrangement };
-
     [Fact]
     public void RowsShareTheHeightOfTheListUpToTheirLimitAndNeverBelowTheirContent() {
         Arrangement.List rows = new() { Height = Fixed(200f), RowHeight = Sizing.Fill with { Max = new StyleLength(64f) } };
@@ -110,4 +105,9 @@ public sealed class ListRowsTests(RasterFixture ui) {
         Assert.Contains("Retry last", Texts(drawn), StringComparer.Ordinal);
         Assert.DoesNotContain("Rename", Texts(drawn), StringComparer.Ordinal);
     }
+
+    private static Seq<Key> Keys(int count) => [.. Enumerable.Range(1, count).Select(static index => new Key.Ordinal((uint)index))];
+
+    private static CollectionView<Key> Listed(Seq<Key> keys, Arrangement.List arrangement)
+        => new(Bound.ReadOnly(new Key.Named("rows"), "Rows", keys), static key => new Item<Key>(key.Identifier), identity) { Arrangement = arrangement };
 }

@@ -17,15 +17,11 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 
 public abstract record Prompt<T>(string Text) {
     public bool TransparentCommands { get; init; } = true;
-
-    public bool Bare => TransparentCommands && Routes == new PromptRoutes<T>();
-
     internal PromptRoutes<T> Routes { get; init; } = new();
-
     internal bool Reopened { get; init; }
 
+    public bool Bare => TransparentCommands && Routes == new PromptRoutes<T>();
     internal string Shown => LocalText.Of(Text).Local;
-
     private IO<T> Unanswered => Routes.Enter.Map(static enter => enter.Then).IfNone(() => IO.fail<T>(Fault.Of(RhinoReason.Nothing, Text)));
 
     public abstract IO<T> Ask(RhinoDoc doc);
@@ -40,9 +36,7 @@ public abstract record Prompt<T>(string Text) {
     // --- [ANSWERS]
 
     public bool Accepts(GetResult result) => result is GetResult.Nothing ? Routes.Enter.IsSome : Routes.Rows.Exists(row => row.Result == result);
-
     public Prompt<T> OnEnter(IO<T> then, Option<string> shown = default) => this with { Routes = Routes with { Enter = Some((Shown: shown, Then: then)) } };
-
     public Prompt<T> OnUndo(IO<T> then) => this with { Routes = Routes.With(PromptRoute<T>.Undo(then)) };
 
     public Prompt<T> OnTyped<TValue>(Domain<TValue> domain, Func<TValue, IO<T>> then, Option<TValue> @default = default) where TValue : notnull
@@ -62,7 +56,6 @@ public abstract record Prompt<T>(string Text) {
         => this with { Routes = Routes.With(PromptRoute<T>.Of(GetResult.CustomMessage, static _ => { }, (getter, _) => Calls.Of(getter.CustomMessage).Bind(then))) };
 
     public Prompt<T> OnRefusal(Func<Error, IO<T>> then) => this with { Routes = Routes with { Refusal = Some(then) } };
-
     public Prompt<T> Offering(params Seq<(string Name, Func<RhinoDoc, IO<T>> Chosen)> choices) => this with { Routes = Routes.With(PromptOptions.Choose(choices)) };
 
     public Prompt<T> Offering<TState>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
@@ -136,17 +129,11 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<Next<TS
     }
 
     public Func<TState, Seq<Property<TState>>> Properties { get; init; } = static _ => [];
-
     public Seq<Row<TState>> Rows { get; init; }
-
     public Func<TState, TState, TState> Rewind { get; init; } = static (_, earlier) => earlier;
-
     public Option<Func<TState, TState, bool>> Undoable { get; init; }
-
     public Func<TState, Commit<TState>, IO<Next<TState, T>>> Changed { get; init; } = static (state, commit) => IO.lift(commit.Change(state)).Map(Next.Loop<TState, T>);
-
     public Func<TState, IO<Next<TState, T>>> Executed { get; init; } = static state => IO.pure(Next.Loop<TState, T>(state));
-
     internal Option<CommandRun> Command { get; init; }
 
     public override IO<T> Ask(RhinoDoc doc)
@@ -201,8 +188,6 @@ internal sealed record OpenedRequest<TAnswer>(Func<RhinoDoc, IO<Request<TAnswer>
         => Open(doc).Bind(request => request.Ask(doc, prompt, answered)).Bracket();
 }
 
-// --- [ROUTES]
-
 internal sealed record PromptRoutes<T> {
     internal Option<(Option<string> Shown, IO<T> Then)> Enter { get; init; }
     internal Option<(HostEvent<Unit> Signal, IO<T> Then)> Change { get; init; }
@@ -248,7 +233,6 @@ internal sealed class PromptWake(RhinoDoc doc) {
     private Option<Error> _failure;
 
     internal bool Signalled => _interrupt is null;
-
     internal IO<Unit> Changed => IO.lift(() => Interrupt(None));
 
     internal IO<Unit> Fail(Error error) => IO.lift(() => Interrupt(Some(error)));
@@ -278,9 +262,7 @@ public static class Prompt {
     }
 
     public static Prompt<TAnswer> Of<TAnswer>(string text, Request<TAnswer> request) => Of(text, request, static answer => IO.pure(answer));
-
     public static Prompt<T> Of<TAnswer, T>(string text, Request<TAnswer> request, Func<TAnswer, IO<T>> answered) => new Prompt<TAnswer, T>(text, request, answered);
-
     public static Prompt<T> Choose<T>(string text, IO<T> entered) => Of(text, new OptionRequest(), _ => entered).OnEnter(entered);
 
     public static Prompt<T> Choose<T>(string text, Seq<T> items, Func<T, string> named)

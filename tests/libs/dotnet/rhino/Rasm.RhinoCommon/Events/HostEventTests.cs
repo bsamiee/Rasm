@@ -10,6 +10,8 @@ namespace Rasm.RhinoCommon.Tests.Events;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HostEventTests {
+    private static IO<bool> Answered(NamedCallback name, string entry)
+        => name.Call(static _ => { }, args => Conversions.Present(args.TryGetBool(entry, out bool held), held));
 
     // --- [SUBSCRIPTIONS]
 
@@ -69,9 +71,6 @@ public sealed class HostEventTests {
     }
 
     // --- [NAMED_CALLBACKS]
-
-    private static IO<bool> Answered(NamedCallback name, string entry)
-        => name.Call(static _ => { }, args => Conversions.Present(args.TryGetBool(entry, out bool held), held));
 
     [Fact]
     public async Task ACallbackThatFailsToFinishCannotReportItselfHandled() {

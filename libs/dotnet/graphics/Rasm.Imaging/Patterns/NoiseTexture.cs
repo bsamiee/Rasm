@@ -30,9 +30,7 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     };
 
     public static NoiseTexture Default { get; } = new();
-
     public static NoiseTexture TurbulentNoise { get; } = Default with { Noise = Default.Noise with { Evolution = 0.3f } };
-
     public static NoiseTexture BlockNoise { get; } = Default with { Noise = Default.Noise with { Basis = White.Default } };
 
     public static NoiseTexture Diamonds { get; } = Default with {
@@ -129,29 +127,40 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
 
     public NoiseSource Noise { get; init; } = NoiseSource.Default with { ScaleX = ShortSideLength.Create(1f / 5f), ScaleY = ShortSideLength.Create(1f / 5f) };
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
+
     public NoiseSource Bend { get; init; } = new(
         new WaveNoise { Phase = Angle.FromRadians(-3), DetailScale = 1.3f }, ShortSideLength.Create(1f / 5f), ShortSideLength.Create(1f / 5f)) {
         Octaves = new Octaves { Roughness = 0.186957f }, Distortion = 0.5532f,
     };
+
     public ColorRamp Colors { get; init; } = Ramps.Sampled(
         static value => new Unicolour(ColourSpace.RgbLinear, value, value, value, 0.5d * value * value), 0f, 0.5f, 1f);
+
     [Range(0d, double.PositiveInfinity)] public float Contrast { get; init; } = 1f;
+
     public Angle Lighting { get; init; } = Angle.FromDegrees(135);
     public float Shadow { get; init; }
+
     [Range(0d, 1d)]
     public float Lit { get; init; }
+
     [Range(0d, 1d)]
     public float Risen { get; init; }
+
     public float Level { get; init; }
+
     [Usual(-2d, 2d)] public float Lean { get; init; }
+
     public Option<Backlight> Sun { get; init; }
     public Option<ShortSideLength> SourceHeight { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Option<VortexField> VortexShape { get; init; }
     public Option<FieldEnvelope> Envelope { get; init; }
     public Option<Blackbody> Incandescence { get; init; }
+
     [Range(0d, 1d)]
     public float Cooling { get; init; }
+
     [Range(0d, double.PositiveInfinity)] public Option<float> Extinction { get; init; }
 
     public EffectNeeds Needs

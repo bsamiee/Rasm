@@ -15,15 +15,10 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 public sealed record PrimitiveSubD : ISingleOperation<GeometricPrimitive, SubD> {
     public FaceDivisions Divisions { get; init; } = new FaceDivisions.Counts { Around = 8 };
-
     public Option<SphereTiling> SphereTiling { get; init; }
-
     public SubDEndCapStyle Cap { get; init; } = SubDEndCapStyle.Quads;
-
     public SubDEdgeTag CapEdges { get; init; } = SubDEdgeTag.Crease;
-
     public double Sharpness { get; init; } = SubDEdgeSharpness.SmoothValue;
-
     public SubDComponentLocation VertexLocation { get; init; } = SubDComponentLocation.Surface;
 
     public IO<SubD> Run(Conditions conditions, GeometricPrimitive primitive)
@@ -72,11 +67,8 @@ public sealed record PrimitiveSubD : ISingleOperation<GeometricPrimitive, SubD> 
 
 public sealed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>> {
     public Option<Func<SubDCreationOptions>> MeshOptions { get; init; }
-
     public SubDFromSurfaceMethods SurfaceMethod { get; init; } = SubDFromSurfaceMethods.SubDFriendlyFit;
-
     public bool Corners { get; init; } = true;
-
     public Option<(bool CreaseEdges, bool PreserveSymmetry)> Joined { get; init; }
 
     public IO<Shapes<SubD>> Run(Conditions conditions, Seq<GeometryBase> sources) {
@@ -142,11 +134,9 @@ public closed record SubDLoft : ISingleOperation<Seq<SurfaceSection>, SubD> {
     }
 
     public sealed record OnRail(Rail Rail) : SubDLoft;
-
     public sealed record OnRails(Curve First, Curve Second) : SubDLoft;
 
     public bool Closed { get; init; }
-
     public bool Corners { get; init; }
 
     public IO<SubD> FromChains(Conditions conditions, Seq<SubDChain> sections)

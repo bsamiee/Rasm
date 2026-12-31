@@ -11,6 +11,8 @@ namespace Rasm.Imaging.Benchmarks.Files;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 public class DocumentBenchmarks : CodecBenchmarks<PictureFile.Document, PictureFile.Document> {
+    public static Seq<OutputDepth> Depths => PictureFile.Document.Depths.Filter(static depth => depth.Bits > OutputDepth.UInt8.Bits);
+
     [Params(PictureSize.Proxy480, PictureSize.FullHd)]
     public PictureSize Size { get; init; }
 
@@ -19,8 +21,6 @@ public class DocumentBenchmarks : CodecBenchmarks<PictureFile.Document, PictureF
 
     [ParamsSource(nameof(Depths))]
     public OutputDepth Depth { get; init; } = OutputDepth.UInt16;
-
-    public static Seq<OutputDepth> Depths => PictureFile.Document.Depths.Filter(static depth => depth.Bits > OutputDepth.UInt8.Bits);
 
     private protected override PictureFile.Document Image {
         get {

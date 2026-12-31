@@ -12,11 +12,8 @@ namespace Rasm.Imaging.Film;
 
 public sealed partial record FilmBurn : IEffect<FilmBurn> {
     public FilmStop Stop { get; init; } = FilmStop.Default;
-
     public FilmGauge Gauge { get; init; } = FilmGauge.Super8;
-
     public Option<Clip> Behind { get; init; }
-
     public NodaTime.Duration Still { get; init; } = NodaTime.Duration.FromSeconds(11);
 
     [Range(1, int.MaxValue)] public int HeatSize { get; init; } = 256;
@@ -35,13 +32,6 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
               from burned in Laid(new Picture.Filtered(scene.Context.Decoded(scene.Input), film), context)
               select Some<EffectResult>(context.Encoded(burned.Opaque));
 
-    private NodaTime.Duration Seen(EffectContext context) => context.Time.IfNone(Stop.Start + Still);
-
-    private Fin<FilmBurnFilter> Film(EffectContext context)
-        => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), [], None)
-           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new FilmBurnFilter(this, small) { Heats = true })
-           select new FilmBurnFilter(this, run) { Heat = heat };
-
     internal Fin<Option<Picture>> Heat(EffectContext context, int standing, FilmRun run, Func<FilmRun, ImageFilter> film)
         => from bound in PixelExtent.Validated(HeatSize, HeatSize)
            let size = context.Canvas.Fitted(bound)
@@ -56,6 +46,13 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
         => Behind.Traverse(clip => context.Clip(clip).Map(held => clip.At(context, held).Map(shown => held.Covering(shown.Index, context.Extent)))).As().Map(behind => behind.Flatten().Match(
             Some: shown => BlendingMode.Normal.Composite(new Picture.Transformed(shown.Opaque, new ColorTransform.Affine(Matrix4x4.CreateTranslation(-Vector3.One))), passed, 1f, []),
             None: () => passed));
+
+    private Fin<FilmBurnFilter> Film(EffectContext context)
+        => from run in FilmRun.Of(context, Seen(context), context.Seeded(Seed), [], None)
+           from heat in Heat(context, context.Numbered(run.Time - Stop.Stood(run.Time)), run, small => new FilmBurnFilter(this, small) { Heats = true })
+           select new FilmBurnFilter(this, run) { Heat = heat };
+
+    private NodaTime.Duration Seen(EffectContext context) => context.Time.IfNone(Stop.Start + Still);
 }
 
 public sealed record FilmBurnFilter(FilmBurn Burn, FilmRun Run) : ImageFilter {

@@ -17,21 +17,10 @@ namespace Rasm.Editing.Properties;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StateJson {
-    private const string Discriminator = "$type";
-    private const string AfterLast = "-";
-
-    private static readonly ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> s_lenient = [];
-    private static readonly Func<Type, Seq<(string Identifier, Type Type)>> s_cases = memoUnsafe<Type, Seq<(string Identifier, Type Type)>>(static root => (ClosedRecord.Below(root) switch {
-        { IsEmpty: true } => toSeq(root.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-            .Filter(held => held.GetGenericArguments().Length == root.GenericTypeArguments.Length)
-            .Map(held => held.IsGenericTypeDefinition ? held.MakeGenericType(root.GenericTypeArguments) : held)
-            .Filter(held => held is { IsClass: true, IsSealed: true } && held.IsAssignableTo(root)),
-        var below => below.Filter(static held => !held.IsAbstract),
-    }).Map(held => (ClosedRecord.Identifier(root, held), held)).Strict());
-
     private sealed record Row(Seq<string> Path, Seq<Key> Setting, JsonNode? Value, Type? Type) {
         internal bool Known { get; init; } = true;
         internal bool Needed { get; init; }
+
         internal Key Key => Property.Keyed(Setting);
     }
 
@@ -75,6 +64,53 @@ public static class StateJson {
         }
     }
 
+    private sealed class MemberConverter : JsonConverterFactory {
+        public override bool CanConvert(Type typeToConvert)
+            => typeToConvert is { IsClass: true, IsAbstract: true, IsSealed: false, ContainsGenericParameters: false } && !ClosedRecord.Members(typeToConvert).IsEmpty;
+
+        public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options)
+            => (JsonConverter?)Activator.CreateInstance(typeof(MemberConverter<>).MakeGenericType(typeToConvert));
+    }
+
+    private sealed class MemberConverter<T> : JsonConverter<T> where T : class {
+        private static readonly Seq<(string Name, string Identifier, object Item)> s_members = ClosedRecord.Members(typeof(T));
+
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => (JsonNode.Parse(ref reader) switch {
+                JsonValue text when text.TryGetValue(out string? member) => s_members.Find(held => string.Equals(held.Identifier, member, StringComparison.Ordinal)).Map(static held => held.Item),
+                JsonObject held when held[Discriminator] is JsonValue kind && kind.TryGetValue(out string? identifier) && held.Remove(Discriminator)
+                    => s_cases(typeof(T)).Find(row => string.Equals(row.Identifier, identifier, StringComparison.Ordinal)).Bind(row => Optional(held.Deserialize(row.Type, options))),
+                _ => Option<object>.None,
+            }).ValueUnsafe() as T ?? throw new JsonException($"{typeof(T).Name} holds no case or member of that name");
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+            => s_members.Find(held => held.Item.Equals(value)).Match(
+                Some: held => writer.WriteStringValue(held.Identifier),
+                None: () => Tagged(value, options).WriteTo(writer, options));
+
+        private static JsonObject Tagged(T value, JsonSerializerOptions options) {
+            string identifier = s_cases(typeof(T)).Find(held => held.Type == value.GetType()).Map(static held => held.Identifier)
+                .IfNone(() => throw new JsonException($"{value.GetType().Name} is no case of {typeof(T).Name}"));
+            JsonObject held = JsonSerializer.SerializeToNode(value, value.GetType(), options) as JsonObject
+                ?? throw new JsonException($"{identifier} of {typeof(T).Name} holds no members");
+            held.Insert(0, Discriminator, identifier);
+            return held;
+        }
+    }
+
+    private const string Discriminator = "$type";
+    private const string AfterLast = "-";
+
+    private static readonly ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> s_lenient = [];
+
+    private static readonly Func<Type, Seq<(string Identifier, Type Type)>> s_cases = memoUnsafe<Type, Seq<(string Identifier, Type Type)>>(static root => (ClosedRecord.Below(root) switch {
+        { IsEmpty: true } => toSeq(root.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+            .Filter(held => held.GetGenericArguments().Length == root.GenericTypeArguments.Length)
+            .Map(held => held.IsGenericTypeDefinition ? held.MakeGenericType(root.GenericTypeArguments) : held)
+            .Filter(held => held is { IsClass: true, IsSealed: true } && held.IsAssignableTo(root)),
+        var below => below.Filter(static held => !held.IsAbstract),
+    }).Map(held => (ClosedRecord.Identifier(root, held), held)).Strict());
+
     extension(JsonSerializerOptions options) {
         public JsonSerializerOptions WithCases()
             => new(options) {
@@ -114,9 +150,15 @@ public static class StateJson {
     private static Fin<TState> Deserialized<TState>(JsonSerializerOptions options, JsonNode? json) where TState : notnull
         => Try.lift(() => Optional(json.Deserialize<TState>(options)).ToFin(Fault.Of(EditingReason.Missing, typeof(TState)))).Run();
 
-    // --- [TREES]
+    private static void Cased(JsonTypeInfo info) {
+        Seq<(string Identifier, Type Type)> cases = info is { Kind: JsonTypeInfoKind.Object, Type: { IsAbstract: true, IsValueType: false }, PolymorphismOptions: null } ? s_cases(info.Type) : [];
+        _ = cases.Iter(held => (info.PolymorphismOptions ??= new JsonPolymorphismOptions()).DerivedTypes.Add(new JsonDerivedType(held.Type, held.Identifier)));
+    }
 
     private static bool Marked(string name) => name.StartsWith('$');
+    private static string Placed(int index) => string.Create(CultureInfo.InvariantCulture, $"{index}");
+
+    // --- [TREES]
 
     private static bool Alike(JsonObject held, JsonObject read)
         => read.Where(static entry => Marked(entry.Key)).All(entry => JsonNode.DeepEquals(held[entry.Key], entry.Value));
@@ -143,8 +185,6 @@ public static class StateJson {
                     .Select(name => KeyValuePair.Create(name, Child(kept[name], name))));
         }
     }
-
-    private static string Placed(int index) => string.Create(CultureInfo.InvariantCulture, $"{index}");
 
     private static (JsonNode? Core, Seq<Row> Remaining) Parts(JsonSerializerOptions options, Row row) {
         return (row.Value, Contract(options, row.Type, row.Value)) switch {
@@ -247,48 +287,5 @@ public static class StateJson {
                     .Find(held => string.Equals(held.Identifier, identifier, StringComparison.Ordinal))
                     .Match(Some: held => Contract(options, held.Type, json: null), None: () => info)
                 : info;
-    }
-
-    // --- [CASES]
-
-    private static void Cased(JsonTypeInfo info) {
-        Seq<(string Identifier, Type Type)> cases = info is { Kind: JsonTypeInfoKind.Object, Type: { IsAbstract: true, IsValueType: false }, PolymorphismOptions: null } ? s_cases(info.Type) : [];
-        _ = cases.Iter(held => (info.PolymorphismOptions ??= new JsonPolymorphismOptions()).DerivedTypes.Add(new JsonDerivedType(held.Type, held.Identifier)));
-    }
-
-    // --- [MEMBERS]
-
-    private sealed class MemberConverter : JsonConverterFactory {
-        public override bool CanConvert(Type typeToConvert)
-            => typeToConvert is { IsClass: true, IsAbstract: true, IsSealed: false, ContainsGenericParameters: false } && !ClosedRecord.Members(typeToConvert).IsEmpty;
-
-        public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options)
-            => (JsonConverter?)Activator.CreateInstance(typeof(MemberConverter<>).MakeGenericType(typeToConvert));
-    }
-
-    private sealed class MemberConverter<T> : JsonConverter<T> where T : class {
-        private static readonly Seq<(string Name, string Identifier, object Item)> s_members = ClosedRecord.Members(typeof(T));
-
-        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-            => (JsonNode.Parse(ref reader) switch {
-                JsonValue text when text.TryGetValue(out string? member) => s_members.Find(held => string.Equals(held.Identifier, member, StringComparison.Ordinal)).Map(static held => held.Item),
-                JsonObject held when held[Discriminator] is JsonValue kind && kind.TryGetValue(out string? identifier) && held.Remove(Discriminator)
-                    => s_cases(typeof(T)).Find(row => string.Equals(row.Identifier, identifier, StringComparison.Ordinal)).Bind(row => Optional(held.Deserialize(row.Type, options))),
-                _ => Option<object>.None,
-            }).ValueUnsafe() as T ?? throw new JsonException($"{typeof(T).Name} holds no case or member of that name");
-
-        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
-            => s_members.Find(held => held.Item.Equals(value)).Match(
-                Some: held => writer.WriteStringValue(held.Identifier),
-                None: () => Tagged(value, options).WriteTo(writer, options));
-
-        private static JsonObject Tagged(T value, JsonSerializerOptions options) {
-            string identifier = s_cases(typeof(T)).Find(held => held.Type == value.GetType()).Map(static held => held.Identifier)
-                .IfNone(() => throw new JsonException($"{value.GetType().Name} is no case of {typeof(T).Name}"));
-            JsonObject held = JsonSerializer.SerializeToNode(value, value.GetType(), options) as JsonObject
-                ?? throw new JsonException($"{identifier} of {typeof(T).Name} holds no members");
-            held.Insert(0, Discriminator, identifier);
-            return held;
-        }
     }
 }

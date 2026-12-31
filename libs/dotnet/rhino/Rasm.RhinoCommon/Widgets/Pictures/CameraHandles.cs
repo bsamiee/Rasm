@@ -35,16 +35,16 @@ public static class CameraHandles {
             }) { Role = WidgetRole.Caught }).ToSeq(),
         ]);
 
-    private static WidgetPart Stroke(Seq<ScalarPoint> points, bool target, bool closed)
-        => new(new Primitive.Path(points) { Closed = closed, End = closed || target ? DimensionStyle.ArrowType.None : DimensionStyle.ArrowType.OpenArrow }) {
-            Role = target ? WidgetRole.Guide : WidgetRole.Track,
-            Style = new WidgetStyle { OccludedOpacity = 0.55d },
-        };
-
     public static Widget Frustum(CameraView camera)
         => camera.Edges(new Interval(0d, camera.TargetDepth)).Map(static edges =>
             new Widget(new WidgetPart(edges.Map<Primitive>(static line => new Primitive.Path((ScalarPoint)line.From, (ScalarPoint)line.To))) {
                 Role = WidgetRole.Guide,
                 Style = new WidgetStyle { OccludedOpacity = 1d },
             })).IfFail(Widget.Empty);
+
+    private static WidgetPart Stroke(Seq<ScalarPoint> points, bool target, bool closed)
+        => new(new Primitive.Path(points) { Closed = closed, End = closed || target ? DimensionStyle.ArrowType.None : DimensionStyle.ArrowType.OpenArrow }) {
+            Role = target ? WidgetRole.Guide : WidgetRole.Track,
+            Style = new WidgetStyle { OccludedOpacity = 0.55d },
+        };
 }

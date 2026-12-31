@@ -51,9 +51,7 @@ public sealed record Grid(
     };
 
     public Option<ShortSideLength> LineWidth { get; init; }
-
     public Option<Coverage> Widest { get; init; }
-
     public Option<NoiseWarp> Warp { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -66,7 +64,6 @@ public sealed record Grid(
     public int SquashPeriod { get; init; }
 
     public Fraction ColorSpread { get; init; } = Fraction.MaxValue;
-
     public Option<ShortSideLength> Feather { get; init; }
 
     public EffectNeeds Needs => Widest.Map(static held => held.Needs).IfNone(EffectNeeds.None) + (Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
@@ -138,21 +135,16 @@ public sealed record Stripes(
     public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f,
         Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d, 0.4d), Fraction.MinValue, Fraction.MaxValue));
 
-    public Fraction Duty { get; init; } = Fraction.Half;
-
-    public Option<Coverage> Longest { get; init; }
-
-    public Option<NoiseWarp> Warp { get; init; }
-
-    public Fraction Radial { get; init; }
-
     public static Stripes Rings { get; } = Default with { Radial = Fraction.MaxValue };
 
+    public Fraction Duty { get; init; } = Fraction.Half;
+    public Option<Coverage> Longest { get; init; }
+    public Option<NoiseWarp> Warp { get; init; }
+    public Fraction Radial { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    private Option<Coverage> Square => Longest.Filter(_ => Profile is WaveProfile.Square);
-
     public EffectNeeds Needs => Square.Map(static held => held.Needs).IfNone(EffectNeeds.None) + (Speed is not 0f || Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
+    private Option<Coverage> Square => Longest.Filter(_ => Profile is WaveProfile.Square);
 
     public Option<EffectReach> Reach(EffectContext context)
         => Square.Match(Some: held => held.Reach(context), None: static () => new EffectReach(0));

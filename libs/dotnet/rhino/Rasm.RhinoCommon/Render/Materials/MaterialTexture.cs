@@ -30,6 +30,19 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         TextureType.Opacity, TextureType.PBR_OpacityIor, TextureType.PBR_OpacityRoughness, TextureType.Bump, TextureType.PBR_Displacement,
     ];
 
+    public Option<Either<double, UnitsNet.Length>> Amount { get; init; }
+    public bool Enabled { get; init; } = true;
+    public Seq<Step<RenderContent>> Edits { get; init; }
+    public Option<TextureProjection> Projection { get; init; }
+    public Option<bool> Linear { get; init; }
+    public Option<bool> UseAlpha { get; init; }
+    public bool IsNormalMap { get; init; }
+
+    public Option<FilePath> File {
+        get => Optional(Source as ContentSource.Image).Map(static image => image.File) || field.Filter(_ => Source is ContentSource.Xml);
+        private init;
+    }
+
     public static IO<Unit> Trim(FolderPath folder, Seq<string> extensions, Seq<FilePath> pending, double share = 1d / 8d)
         => (from room in folder.FreeBytes
             from files in IO.lift(() => toSeq(new DirectoryInfo(folder.To()).EnumerateFiles()
@@ -54,18 +67,6 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     private static bool Number(string digest) => digest.Length is 32 && digest.All(char.IsAsciiHexDigit);
 
     public static bool Colored(TextureType role) => role is TextureType.PBR_BaseColor or TextureType.PBR_SubsurfaceScattering or TextureType.PBR_Emission;
-
-    public Option<Either<double, UnitsNet.Length>> Amount { get; init; }
-    public bool Enabled { get; init; } = true;
-    public Seq<Step<RenderContent>> Edits { get; init; }
-    public Option<TextureProjection> Projection { get; init; }
-    public Option<bool> Linear { get; init; }
-    public Option<bool> UseAlpha { get; init; }
-    public bool IsNormalMap { get; init; }
-    public Option<FilePath> File {
-        get => Optional(Source as ContentSource.Image).Map(static image => image.File) || field.Filter(_ => Source is ContentSource.Xml);
-        private init;
-    }
 
     // --- [IMAGES]
 
@@ -109,6 +110,8 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
     // --- [SLOTS]
 
+    public Step<RenderContent> Applied => Edited(None);
+
     public static Option<string> Slot(RenderMaterial material, TextureType role)
         => Conversions.Present(material.TypeId == ContentUuids.PhysicallyBasedMaterialType
             ? PhysicallyBased.FromTextureType(role) : material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(role)));
@@ -133,8 +136,6 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                 };
             });
         }).Strict());
-
-    public Step<RenderContent> Applied => Edited(None);
 
     internal Step<RenderContent> Edited(Option<MaterialTexture> previous)
         => Step.Then<RenderContent>(target =>
@@ -173,7 +174,6 @@ public enum BakeSide { Back, Front }
 
 public sealed record TextureBake(RhinoObject Owner, Size Size) {
     public Seq<InstanceObject> Ancestry { get; init; }
-
     public Option<RenderMaterial> Material { get; init; }
 
     public BakeSide Side { get; init; } = BakeSide.Front;

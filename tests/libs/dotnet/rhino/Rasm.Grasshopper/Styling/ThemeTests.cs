@@ -22,6 +22,8 @@ public sealed class ThemeTests {
     private const PropertyId Face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex;
     private const PropertyId Side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab;
 
+    private static Fin<VectorIcon> Drawn => ComponentIcons.Svg("""<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="gh:Input" /></svg>""");
+
     // --- [SKINS]
 
     [Fact]
@@ -121,8 +123,6 @@ public sealed class ThemeTests {
             Assert.All(["", "<svg"], static text => Expect.FailedReason(ComponentIcons.Svg(text), RhinoReason.Invalid));
             _ = Expect.FailedReason(ComponentIcons.Embedded(typeof(ThemeTests).Assembly, "missing/icon.svg"), RhinoReason.Missing);
         }).OnMainThread);
-
-    private static Fin<VectorIcon> Drawn => ComponentIcons.Svg("""<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="gh:Input" /></svg>""");
 
     [Fact]
     public Task ComponentIconsTransitionHonoursMotionAndRejectsInvalidOrMissingStates()

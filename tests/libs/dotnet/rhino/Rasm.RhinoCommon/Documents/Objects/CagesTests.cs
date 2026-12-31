@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;

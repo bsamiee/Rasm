@@ -24,15 +24,11 @@ public sealed record UsdMaterials : MaterialFormat {
     private const string Either = ".usd";
 
     public Option<MaterialShape> Shape { get; init; }
-
     public bool OpenPbr { get; init; } = true;
 
     public override string Name => "USD";
-
     public override Seq<string> Extensions => [Package, Text, Either, Binary];
-
     public override Seq<string> Written => [Package, Text, Either];
-
     public override Seq<MaterialProperty> Properties => (FidelityTable.PreviewSurface.Stated + (OpenPbr ? FidelityTable.OpenPbr.Stated : [])).Distinct().Strict();
 
     public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps)
@@ -70,14 +66,20 @@ internal sealed class UsdAsset {
     private const float CentimetersPerMeter = 100f;
 
     private static readonly SurfacePicture s_body = new("preview_diffuse", SurfacePicture.Substrate, static point => new Vector4(point.matte * (1f - point.metalness), 1f)) { Color = true };
+
     private static readonly SurfacePicture s_facing = new("preview_specular", [MaterialProperty.Specular, MaterialProperty.SpecularIor, .. SurfacePicture.Substrate],
         static point => new Vector4(Vector3.Lerp(point.reflectance, point.metal, point.metalness), 1f)) { Color = true };
+
     private static readonly SurfacePicture s_color = new("preview_color", SurfacePicture.Substrate, static point => new Vector4(Vector3.Lerp(point.matte, point.metal, point.metalness), 1f)) { Color = true };
+
     private static readonly SurfacePicture s_surface = new("preview_orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
         static point => new Vector4(point.visibility, point.roughness, point.metalness, 1f));
+
     private static readonly SurfacePicture s_light = SurfacePicture.Light with { Suffix = "preview_emissive" };
+
     private static readonly SurfacePicture s_presence = new("preview_opacity", [MaterialProperty.GeometryOpacity, MaterialProperty.Conductor, .. SurfacePicture.Clear],
         static point => new Vector4(point.opacity * (1f - point.transmission * (1f - point.metalness)), 0f, 0f, 1f));
+
     private static readonly SurfacePicture s_normal = SurfacePicture.Normal with { Suffix = "preview_normal" };
     private static readonly SurfacePicture s_relief = SurfacePicture.Relief("preview_height");
 
@@ -124,12 +126,6 @@ internal sealed class UsdAsset {
 
     // --- [WRITING]
 
-    internal Seq<(string Name, BlobSource Source)> Files(string file) => [
-        (file, new BlobSource.Bytes(Encoding.UTF8.GetBytes(UsdText.Write(Layer)))),
-        .. toSeq(_pictures.Values).Filter(static picture => picture.IsMap).Map(picture => (PackedPicture.FileName(_stem, picture.Picture.Suffix), (BlobSource)new BlobSource.Writer(picture.Packed.Write))),
-        .. _graph.Map(static graph => graph.Images).ToSeq().Flatten(),
-    ];
-
     private UsdLayer Layer {
         get {
             string material = _mesh.IsSome ? $"/{_name}/Materials/{_name}" : $"/{_name}";
@@ -142,6 +138,14 @@ internal sealed class UsdAsset {
                 ]);
         }
     }
+
+    private static Seq<(string Key, UsdValue Value)> Luminance => [("customData", new UsdValue.Dictionary([("double", LuminanceKey, new UsdValue.Number(1d))]))];
+
+    internal Seq<(string Name, BlobSource Source)> Files(string file) => [
+        (file, new BlobSource.Bytes(Encoding.UTF8.GetBytes(UsdText.Write(Layer)))),
+        .. toSeq(_pictures.Values).Filter(static picture => picture.IsMap).Map(picture => (PackedPicture.FileName(_stem, picture.Picture.Suffix), (BlobSource)new BlobSource.Writer(picture.Packed.Write))),
+        .. _graph.Map(static graph => graph.Images).ToSeq().Flatten(),
+    ];
 
     private Seq<UsdPrim> Material(string path) {
         Option<(Seq<UsdPrim> Nodes, Seq<UsdAttribute> Outputs)> graph = _graph.Map(held => Nodes(held.Graph, $"{path}/OpenPBR"));
@@ -159,6 +163,32 @@ internal sealed class UsdAsset {
         };
         return [root, .. PreviewNodes(path), .. graph.IsSome ? Seq(new UsdPrim($"{path}/OpenPBR", "NodeGraph")) : [], .. graph.Map(static held => held.Nodes).ToSeq().Flatten()];
     }
+
+    private UsdPrim Mesh(string path, string material, MeshBody mesh) {
+        Seq<Vector3> positions = toSeq(MemoryMarshal.ToEnumerable(mesh.Positions)).Strict();
+        Seq<(string, UsdValue)> vertex = [("interpolation", new UsdValue.Text("vertex"))];
+        return new UsdPrim(path, "Mesh") {
+            Metadata = [(UsdPrim.SchemaKey, new UsdValue.List([new UsdValue.Text("MaterialBindingAPI")]))],
+            Attributes = [
+                UsdAttribute.Of("bool", "doubleSided", new UsdValue.Number(1d)) with { Uniform = true },
+                UsdAttribute.Of("float3[]", "extent", Points([positions.Reduce(Vector3.Min), positions.Reduce(Vector3.Max)])),
+                UsdAttribute.Of("int[]", "faceVertexCounts", new UsdValue.List(toSeq(Enumerable.Repeat<UsdValue>(new UsdValue.Number(3d), mesh.Triangles.Length / 3)))),
+                UsdAttribute.Of("int[]", "faceVertexIndices", new UsdValue.List(toSeq(MemoryMarshal.ToEnumerable(mesh.Triangles)).Map<UsdValue>(static index => new UsdValue.Number(index)))),
+                new UsdAttribute("rel", "material:binding") { Sources = [material] },
+                UsdAttribute.Of("normal3f[]", "normals", Points(toSeq(MemoryMarshal.ToEnumerable(mesh.Normals.Values)))) with { Metadata = vertex },
+                UsdAttribute.Of("point3f[]", "points", Points(positions)),
+                UsdAttribute.Of("texCoord2f[]", $"primvars:{_chart}", new UsdValue.List(toSeq(MemoryMarshal.ToEnumerable(mesh.Coordinates.Values)).Map(static at => UsdValue.Of(at.X, at.Y)))) with { Metadata = vertex },
+                UsdAttribute.Of("token", "subdivisionScheme", new UsdValue.Text("none")) with { Uniform = true },
+                .. mesh.Origin is (0d, 0d, 0d) ? [] : Seq(
+                    UsdAttribute.Of("double3", Placement, new UsdValue.Tuple([mesh.Origin.X, mesh.Origin.Y, mesh.Origin.Z])),
+                    UsdAttribute.Of("token[]", "xformOpOrder", new UsdValue.List([new UsdValue.Text(Placement)])) with { Uniform = true }),
+            ],
+        };
+
+        static UsdValue Points(Seq<Vector3> values) => new UsdValue.List(values.Map(static at => UsdValue.Of(at.X, at.Y, at.Z)));
+    }
+
+    private static UsdAttribute Id(string identifier) => UsdAttribute.Of("token", "info:id", new UsdValue.Text(identifier)) with { Uniform = true };
 
     // --- [PREVIEW_SURFACE]
 
@@ -222,10 +252,6 @@ internal sealed class UsdAsset {
         };
     }
 
-    private static Seq<(string Key, UsdValue Value)> Luminance => [("customData", new UsdValue.Dictionary([("double", LuminanceKey, new UsdValue.Number(1d))]))];
-
-    private static UsdAttribute Id(string identifier) => UsdAttribute.Of("token", "info:id", new UsdValue.Text(identifier)) with { Uniform = true };
-
     private static string Wrap(WrapMode mode) => mode is WrapMode.Periodic ? "repeat" : MaterialExr.AddressMode(mode);
 
     // --- [OPEN_PBR]
@@ -263,7 +289,6 @@ internal sealed class UsdAsset {
     }
 
     private static string UsdOf(string? type) => s_types.Find(row => string.Equals(row.MaterialX, type, StringComparison.Ordinal)).Map(static row => row.Usd).IfNone("token");
-
     internal static string MaterialXOf(string type) => s_types.Find(row => string.Equals(row.Usd, type, StringComparison.Ordinal)).Map(static row => row.MaterialX).IfNone(type);
 
     private static UsdValue Literal(string type, string value, float scale) => type switch {
@@ -272,32 +297,6 @@ internal sealed class UsdAsset {
         "bool" => new UsdValue.Number(value is "true" ? 1d : 0d),
         _ => UsdValue.Of([.. value.Split(',').Select(part => float.Parse(part, CultureInfo.InvariantCulture) * scale)]),
     };
-
-    // --- [GEOMETRY]
-
-    private UsdPrim Mesh(string path, string material, MeshBody mesh) {
-        Seq<Vector3> positions = toSeq(MemoryMarshal.ToEnumerable(mesh.Positions)).Strict();
-        Seq<(string, UsdValue)> vertex = [("interpolation", new UsdValue.Text("vertex"))];
-        return new UsdPrim(path, "Mesh") {
-            Metadata = [(UsdPrim.SchemaKey, new UsdValue.List([new UsdValue.Text("MaterialBindingAPI")]))],
-            Attributes = [
-                UsdAttribute.Of("bool", "doubleSided", new UsdValue.Number(1d)) with { Uniform = true },
-                UsdAttribute.Of("float3[]", "extent", Points([positions.Reduce(Vector3.Min), positions.Reduce(Vector3.Max)])),
-                UsdAttribute.Of("int[]", "faceVertexCounts", new UsdValue.List(toSeq(Enumerable.Repeat<UsdValue>(new UsdValue.Number(3d), mesh.Triangles.Length / 3)))),
-                UsdAttribute.Of("int[]", "faceVertexIndices", new UsdValue.List(toSeq(MemoryMarshal.ToEnumerable(mesh.Triangles)).Map<UsdValue>(static index => new UsdValue.Number(index)))),
-                new UsdAttribute("rel", "material:binding") { Sources = [material] },
-                UsdAttribute.Of("normal3f[]", "normals", Points(toSeq(MemoryMarshal.ToEnumerable(mesh.Normals.Values)))) with { Metadata = vertex },
-                UsdAttribute.Of("point3f[]", "points", Points(positions)),
-                UsdAttribute.Of("texCoord2f[]", $"primvars:{_chart}", new UsdValue.List(toSeq(MemoryMarshal.ToEnumerable(mesh.Coordinates.Values)).Map(static at => UsdValue.Of(at.X, at.Y)))) with { Metadata = vertex },
-                UsdAttribute.Of("token", "subdivisionScheme", new UsdValue.Text("none")) with { Uniform = true },
-                .. mesh.Origin is (0d, 0d, 0d) ? [] : Seq(
-                    UsdAttribute.Of("double3", Placement, new UsdValue.Tuple([mesh.Origin.X, mesh.Origin.Y, mesh.Origin.Z])),
-                    UsdAttribute.Of("token[]", "xformOpOrder", new UsdValue.List([new UsdValue.Text(Placement)])) with { Uniform = true }),
-            ],
-        };
-
-        static UsdValue Points(Seq<Vector3> values) => new UsdValue.List(values.Map(static at => UsdValue.Of(at.X, at.Y, at.Z)));
-    }
 }
 
 internal sealed class UsdNetwork {
@@ -347,7 +346,6 @@ internal sealed class UsdNetwork {
         => data.Bind(held => held is UsdValue.Dictionary dictionary ? dictionary.Entries.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value) : None);
 
     private Option<UsdPrim> Terminal(string output) => Linked(_material, output).Map(static found => found.Prim);
-
     private Option<(UsdPrim Prim, string Port)> Linked(UsdPrim prim, string port) => prim.Attribute(port).Bind(static held => held.Sources.Head).Bind(Producer);
 
     private Option<(UsdPrim Prim, string Port)> Producer(string source)
@@ -374,9 +372,7 @@ internal sealed class UsdNetwork {
     }
 
     private static XElement Link(string port, (UsdPrim Prim, string Port) source) => new("input", new XAttribute("name", port), new XAttribute("type", port), Source(source));
-
     private static Seq<XAttribute> Source((UsdPrim Prim, string Port) source) => [new("nodename", Flat(source.Prim.Path)), new("output", source.Port[Outputs.Length..])];
-
     private static string Flat(string path) => path[1..].Replace('/', '_');
 
     private XElement Element(UsdPrim prim, FrozenSet<string> colors) {

@@ -7,9 +7,9 @@ namespace Rasm.RhinoCommon.Display.Viewport;
 public sealed record PictureTile(Rectangle Area, Rectangle Drawn);
 
 public sealed record PictureTiles(Size Largest) {
-    public PictureTiles(int side) : this(new Size(side, side)) { }
-
     public int Border { get; init; } = 64;
+
+    public PictureTiles(int side) : this(new Size(side, side)) { }
 
     public static PictureTiles Within(long bytes, int pixelBytes) => new(bytes > 0 && pixelBytes > 0 ? int.CreateSaturating(double.Sqrt((double)bytes / pixelBytes)) : 0);
 

@@ -62,15 +62,15 @@ internal sealed class ResourcePool : IDisposable {
     private long _trimmed = long.MinValue;
     private long _frame = long.MinValue;
 
-    internal ResourcePool(RenderCachePolicy policy) => (Policy, Stopping) = (policy, _shutdown.Token);
-
     private Seq<ICacheSlot> Slots { get; set; }
     internal RenderCachePolicy Policy { get; }
     internal CancellationToken Stopping { get; }
+
+    internal ResourcePool(RenderCachePolicy policy) => (Policy, Stopping) = (policy, _shutdown.Token);
+
     internal long Frame => Volatile.Read(ref _frame);
 
     internal void Join(ICacheSlot slot) => Slots = Slots.Add(slot);
-
     internal void Charge(long bytes) => Interlocked.Add(ref _bytes, bytes);
 
     internal void Trim(NodaTime.Duration now) {
@@ -126,7 +126,6 @@ internal sealed class ResourceCache<TKey, TValue> : ICacheSlot where TKey : notn
         }).Strict();
 
     internal TValue GetOrAdd(ResourceLease resources, TKey key, Func<TValue> make) => Hold(resources, Acquire(key, _ => Counted(make())));
-
     internal Fin<TValue> GetOrAdd(ResourceLease resources, TKey key, Func<Fin<TValue>> make) => Try.lift(() => Hold(resources, Acquire(key, _ => make().Map(value => Counted(value))))).Run();
 
     internal Fin<TValue> GetOrAdd<TOwner>(ResourceLease resources, TKey key, Func<TKey, Fin<TOwner>> acquire, Func<TOwner, Fin<TValue>> make)

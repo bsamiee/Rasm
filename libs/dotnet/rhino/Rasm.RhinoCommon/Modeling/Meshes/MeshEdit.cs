@@ -12,7 +12,6 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 
 public sealed record MeshBoundary(Seq<int> Vertices, Polyline Outline) {
     public bool IsClosed => Outline.IsClosed;
-
     public double Length => Outline.Length;
 
     public static IO<Seq<MeshBoundary>> Of(Mesh mesh) => Operations.Detached(Seq(mesh), static held => IO.lift(() => Traced(held[0])));
@@ -72,15 +71,18 @@ public closed record MeshEdit : GeometryEdit {
 
     public static MeshEdit CullUnusedVertices { get; } = new Plain(nameof(CullUnusedVertices), static mesh => mesh.Vertices.CullUnused());
     public static MeshEdit CullDegenerateFaces { get; } = new Plain(nameof(CullDegenerateFaces), static mesh => mesh.Faces.CullDegenerateFaces());
+
     public static MeshEdit CullZeroAreaFaces { get; } = new Plain(nameof(CullZeroAreaFaces), static mesh => {
         int repaired = 0;
         int removed = mesh.Faces.RemoveZeroAreaFaces(ref repaired);
         return removed < 0 ? removed : removed + repaired;
     });
+
     public static MeshEdit CullDuplicateFaces { get; } = new Plain(nameof(CullDuplicateFaces), static mesh => Dropped(mesh.Faces.ExtractDuplicateFaces()));
     public static MeshEdit CullHangingFaces { get; } = new Plain(nameof(CullHangingFaces), static mesh => Dropped(mesh.ExtractNonManifoldEdges(selective: true)));
     public static MeshEdit FaceOutward { get; } = new Plain(nameof(FaceOutward), static mesh => Outward(mesh).Return(0L));
     public static MeshEdit UnifyNormals { get; } = new Plain(nameof(UnifyNormals), static mesh => mesh.UnifyNormals());
+
     public static MeshEdit ComputeNormals { get; } = new Plain(nameof(ComputeNormals), static mesh =>
         mesh.FaceNormals.ComputeFaceNormals() && mesh.Normals.ComputeNormals() ? mesh.Normals.Count : -1);
 
@@ -125,7 +127,6 @@ public closed record MeshEdit : GeometryEdit {
     // --- [REPAIR]
 
     public sealed record HealNaked(double Distance) : MeshEdit;
-
     public sealed record MatchEdges(double Distance) : MeshEdit { public bool Ratchet { get; init; } }
 
     public sealed record CullShells(double Diameter) : MeshEdit {
@@ -151,7 +152,6 @@ public closed record MeshEdit : GeometryEdit {
     }
 
     public sealed record Quadrangulate(double Angle, double DiagonalRatio) : MeshEdit;
-
     public sealed record AddNgons(int MinimumSides, int MinimumFaces) : MeshEdit { public bool AllowHoles { get; init; } }
 
     public sealed record RemoveNgons : MeshEdit {

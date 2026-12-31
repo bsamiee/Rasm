@@ -13,6 +13,11 @@ namespace Rasm.Storage.Records;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberName] string Operation = "") {
+    private IQueryable<WorkRow> Items(DataConnection db) {
+        string name = Name;
+        return db.GetTable<WorkRow>().TagQuery(Operation).Where(row => row.Queue == name);
+    }
+
     // --- [SUBMISSION]
 
     internal Func<DataConnection, Instant, IO<WriteOutcome<Guid>>> Enqueue(string partition, EncodedBytes data, int priority, int maxAttempts, Option<NodaTime.Duration> delay,
@@ -216,11 +221,6 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
         IQueryable<WorkRow> after = filter.After.Fold(stale, static (current, cursor) => current.Where(row => row.Id > cursor));
         IQueryable<WorkRow> updated = filter.UpdatedSince.Fold(after, static (current, since) => current.Where(row => row.UpdatedAt >= since));
         return filter.Limit.Fold<IQueryable<WorkRow>>(updated.OrderBy(static row => row.Id), static (current, count) => current.Take(count));
-    }
-
-    private IQueryable<WorkRow> Items(DataConnection db) {
-        string name = Name;
-        return db.GetTable<WorkRow>().TagQuery(Operation).Where(row => row.Queue == name);
     }
 
     // --- [TRANSITIONS]

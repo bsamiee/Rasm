@@ -34,6 +34,7 @@ public sealed partial class ImageFormat {
 
     public static readonly ImageFormat Exr = new("exr", toSeq(OutputDepth.Items).Filter(static depth => depth.Levels.IsNone).Strict(),
         Described | ImageFacts.Alpha | ImageFacts.Unbounded | ImageFacts.Integers | ImageFacts.Color | ImageFacts.Window | ImageFacts.Layers);
+
     public static readonly ImageFormat Tiff = new("tif", toSeq(OutputDepth.Items).Strict(), Described | ImageFacts.Alpha | ImageFacts.Unbounded | ImageFacts.Color | ImageFacts.Layers);
     public static readonly ImageFormat Png = new("png", [OutputDepth.UInt8, OutputDepth.UInt16], Described | Levelled | ImageFacts.Alpha | ImageFacts.Color);
     public static readonly ImageFormat Jpeg = new("jpg", [OutputDepth.UInt8], Described | ImageFacts.Color, lossy: true);
@@ -44,16 +45,15 @@ public sealed partial class ImageFormat {
     public static readonly ImageFormat Bmp = new("bmp", [OutputDepth.UInt8], ImageFacts.Alpha | ImageFacts.Color | ImageFacts.Density);
     public static readonly ImageFormat Targa = new("tga", [OutputDepth.UInt8], ImageFacts.Alpha);
 
-    public Seq<OutputDepth> Depths { get; }
-    public ImageFacts Holds { get; }
-
-    public bool Lossy { get; }
-
     public static Scale Qualities { get; } = Scale.Count.Within(1d, 100d);
 
-    public string Extension => $".{Key}";
+    public Seq<OutputDepth> Depths { get; }
+    public ImageFacts Holds { get; }
+    public bool Lossy { get; }
 
     private ImageFormat(string key, Seq<OutputDepth> depths, ImageFacts holds) : this(key, depths, holds, lossy: false) { }
+
+    public string Extension => $".{Key}";
 
     public static Option<ImageFormat> Of(string path)
         => Path.GetExtension(path).TrimStart('.').ToUpperInvariant() switch {

@@ -38,18 +38,6 @@ public class SectionBenchmarks {
     [Benchmark]
     public SectionShapes Cut() => _slices = DigestValidator.Required(_scope).Run(DigestValidator.Required(_section));
 
-    [IterationCleanup]
-    public void Verify() {
-        using SectionShapes slices = DigestValidator.Required(Interlocked.Exchange(ref _slices, value: null));
-        DigestValidator.RequireEqual(nameof(Cut), _expected, Validate(slices));
-    }
-
-    [GlobalCleanup]
-    public void Release() {
-        using SectionShapes? remaining = Interlocked.Exchange(ref _slices, value: null);
-        RhinoBenchHost.CloseSession(ref _scope);
-    }
-
     private ulong Validate(SectionShapes slices) {
         double tolerance = ModelGrid.Model.Absolute;
         double perimeter = 2d * (_box.Diagonal.X + _box.Diagonal.Y);
@@ -63,5 +51,17 @@ public class SectionBenchmarks {
                 && entry.Item.Max.DistanceTo(new Point3d(_box.Max.X, _box.Max.Y, z)) <= tolerance;
         }));
         return DigestValidator.HashSpan(bounds.AsSpan());
+    }
+
+    [IterationCleanup]
+    public void Verify() {
+        using SectionShapes slices = DigestValidator.Required(Interlocked.Exchange(ref _slices, value: null));
+        DigestValidator.RequireEqual(nameof(Cut), _expected, Validate(slices));
+    }
+
+    [GlobalCleanup]
+    public void Release() {
+        using SectionShapes? remaining = Interlocked.Exchange(ref _slices, value: null);
+        RhinoBenchHost.CloseSession(ref _scope);
     }
 }

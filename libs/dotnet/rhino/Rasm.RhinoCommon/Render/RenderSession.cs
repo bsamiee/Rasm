@@ -38,36 +38,27 @@ public enum SessionControl {
 
 public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable, bool CanPause) {
     public bool Runs => Status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused or RenderStatus.Waiting;
-
     internal bool Open => Runs || Status is RenderStatus.Quiescent;
 }
 
 public sealed unsafe record RenderSession {
     private readonly uint _document;
 
-    private RenderSession(Guid id, uint document, RenderFrame frame, Rectangle dataWindow) => (Id, _document, Frame, DataWindow) = (id, document, frame, dataWindow);
-
     public Guid Id { get; }
     public RenderFrame Frame { get; }
     public Rectangle DataWindow { get; init; }
-
     public Option<RenderJob> Job { get; init; }
-
     internal Option<CameraView> SourceCamera { get; init; }
     internal Func<CameraView, Fin<CameraView>> Placed { get; init; } = Fin.Succ;
 
-    public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
+    private RenderSession(Guid id, uint document, RenderFrame frame, Rectangle dataWindow) => (Id, _document, Frame, DataWindow) = (id, document, frame, dataWindow);
 
-    public HostEvent<Unit> Changed(RenderWindowChange change) => RenderEvents.WindowChanged(Id, change);
+    public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
 
     public IO<CameraView> Camera
         => SourceCamera.Match(
             Some: camera => Frame.Size.Bind(size => IO.lift(camera.Sized(size))),
             None: () => NativeCamera).OnMainThread;
-
-    public IO<CameraView> Reframe(CameraView camera) => Camera.Bind(actual => IO.lift(Reframe(camera, actual)));
-
-    internal Fin<CameraView> Reframe(CameraView camera, CameraView actual) => Placed(camera.In(actual.Unit)).Bind(view => view.Sized(actual.Pixels));
 
     private IO<CameraView> NativeCamera
         => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))
@@ -85,6 +76,10 @@ public sealed unsafe record RenderSession {
         => Rows(new() { id = Id }).Bind(rows => IO.lift(rows.Head.ToFin(Fault.Of(RhinoReason.Missing, Id)).Bind(static row => Conversions.Known((RenderStatus)row.status).Map(status =>
             new RenderSessionState(status, row.canceled, row.renderer, NodaTime.Duration.FromSeconds(row.elapsed_seconds), row.valuable, row.can_pause)))));
 
+    public HostEvent<Unit> Changed(RenderWindowChange change) => RenderEvents.WindowChanged(Id, change);
+    public IO<CameraView> Reframe(CameraView camera) => Camera.Bind(actual => IO.lift(Reframe(camera, actual)));
+    internal Fin<CameraView> Reframe(CameraView camera, CameraView actual) => Placed(camera.In(actual.Unit)).Bind(view => view.Sized(actual.Pixels));
+
     public IO<Option<RenderSessionState>> Control(SessionControl control) {
         IO<Unit> commanded = IO.lift(() => Command(Id, (rhino_render_session_command)control)).OnMainThread;
         return State.Bind(state => (control, state.Status) switch {
@@ -100,8 +95,6 @@ public sealed unsafe record RenderSession {
 
     internal static Fin<Unit> Command(Guid session, rhino_render_session_command command)
         => Native.Value<Unit>(session, _ => NativeMethods.rhino_render_session_control(session, command));
-
-    // --- [LOOKUP]
 
     public static IO<Option<RenderSession>> Find(Guid session) => Rows(new() { id = session }).Map(static rows => rows.Head.Bind(Opened)).OnMainThread;
 

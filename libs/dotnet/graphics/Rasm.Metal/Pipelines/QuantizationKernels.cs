@@ -20,8 +20,6 @@ namespace Rasm.Metal.Pipelines;
 internal static class QuantizationKernels {
     private static readonly ConditionalWeakTable<DitherPattern.Ordered, Fin<Picture>> s_screens = [];
 
-    // --- [STEPS]
-
     internal static ColorStep Uniform(QuantizationScheme.Uniform uniform) {
         imaging_quantized rounding = Rounding(uniform);
         return ColorStep.Of(imaging_color_step_code.quantized, bind => rounding with {
@@ -34,8 +32,6 @@ internal static class QuantizationKernels {
             },
         });
     }
-
-    // --- [PASSES]
 
     internal static IO<Unit> Rounded(CommandScope scope, QuantizationScheme scheme, MPSImage input, MPSImage destination)
         => (from size in IO.lift(input.Dimensions)
@@ -70,8 +66,6 @@ internal static class QuantizationKernels {
                 (imaging_dither_role.scene, input), (imaging_dither_role.palette, scheme is QuantizationScheme.Palettized ? entries : new PlannedSource(Option<Picture>.None)), (imaging_dither_role.thresholds, thresholds),
             ]));
     }
-
-    // --- [RECORDS]
 
     private static imaging_quantized Rounding(QuantizationScheme.Uniform uniform)
         => new() {

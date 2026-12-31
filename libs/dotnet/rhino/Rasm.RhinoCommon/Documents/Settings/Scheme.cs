@@ -14,10 +14,10 @@ namespace Rasm.RhinoCommon.Documents.Settings;
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class Scheme {
     private const string Prefix = "Scheme__";
+
     public static Scheme Default { get; } = Create("Default");
 
     public static Scheme Current => TryCreate(RhinoApp.SchemeName, out Scheme? current) ? current : Default;
-
     public static IO<Scheme> Active => IO.lift(static () => Current).OnMainThread;
 
     public static IO<Seq<Scheme>> Installed
@@ -38,9 +38,7 @@ public sealed partial class Scheme {
     public string FolderName => NamePart.Create(Prefix + _value).To();
 
     public Fin<FolderPath> Folder(PlugIn plugIn, bool allUsers = false) => Under(allUsers ? plugIn.SettingsDirectoryAllUsers : plugIn.SettingsDirectory);
-
     public Fin<FolderPath> Folder(Skin skin) => Under(skin.SettingsDirectory);
-
     private Fin<FolderPath> Under(string settings) => FolderPath.From(Path.Join(settings, FolderName));
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)

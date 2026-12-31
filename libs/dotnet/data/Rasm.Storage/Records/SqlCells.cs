@@ -22,6 +22,13 @@ internal sealed record CellRow<TCell>(string Scope, string Key, Revision Revisio
 }
 
 internal sealed record SqlCells<TCell>(string Scope, [CallerMemberName] string Operation = "") {
+    private IQueryable<CellRow<TCell>> Live(DataConnection db, Instant at, Option<Revision> pinned = default) {
+        string scope = Scope;
+        return pinned.Fold(
+            db.GetTable<CellRow<TCell>>().TagQuery(Operation).Where(row => row.Scope == scope && (row.ExpiresAt == null || row.ExpiresAt > at)),
+            static (rows, revision) => rows.Where(row => row.Revision == revision));
+    }
+
     // --- [READS]
 
     internal Func<DataConnection, Instant, IO<Option<T>>> Get<T>(string key, Func<CellRow<TCell>, T> read)
@@ -33,6 +40,17 @@ internal sealed record SqlCells<TCell>(string Scope, [CallerMemberName] string O
         => (db, at) => IO
             .liftAsync(env => project(Paged(db, at, page)).ToArrayAsync(env.Token))
             .Map(found => toSeq(found).Map(read).Strict());
+
+    private IQueryable<CellRow<TCell>> Paged(DataConnection db, Instant at, Page page) {
+        IQueryable<CellRow<TCell>> prefixed = page.Prefix.Fold(
+            Live(db, at),
+            static (rows, prefix) => CellSql.UpperBound(prefix).Fold(
+                rows.Where(row => string.CompareOrdinal(row.Key, prefix) >= 0),
+                static (bounded, upper) => bounded.Where(row => string.CompareOrdinal(row.Key, upper) < 0)));
+        IQueryable<CellRow<TCell>> ordered = page.After.Fold(prefixed, static (rows, after) => rows.Where(row => string.CompareOrdinal(row.Key, after) > 0))
+            .OrderBy(static row => row.Key);
+        return page.Limit.Fold(ordered, static (rows, count) => rows.Take(count));
+    }
 
     // --- [WRITES]
 
@@ -103,26 +121,6 @@ internal sealed record SqlCells<TCell>(string Scope, [CallerMemberName] string O
 
     private static Fin<Option<Revision>> Pinned(Option<Precondition> when)
         => Precondition.Revisioned(when).Map(_ => when.Bind(static rule => rule is Precondition.Matching match ? Some(match.Revision) : None));
-
-    // --- [ROWS]
-
-    private IQueryable<CellRow<TCell>> Live(DataConnection db, Instant at, Option<Revision> pinned = default) {
-        string scope = Scope;
-        return pinned.Fold(
-            db.GetTable<CellRow<TCell>>().TagQuery(Operation).Where(row => row.Scope == scope && (row.ExpiresAt == null || row.ExpiresAt > at)),
-            static (rows, revision) => rows.Where(row => row.Revision == revision));
-    }
-
-    private IQueryable<CellRow<TCell>> Paged(DataConnection db, Instant at, Page page) {
-        IQueryable<CellRow<TCell>> prefixed = page.Prefix.Fold(
-            Live(db, at),
-            static (rows, prefix) => CellSql.UpperBound(prefix).Fold(
-                rows.Where(row => string.CompareOrdinal(row.Key, prefix) >= 0),
-                static (bounded, upper) => bounded.Where(row => string.CompareOrdinal(row.Key, upper) < 0)));
-        IQueryable<CellRow<TCell>> ordered = page.After.Fold(prefixed, static (rows, after) => rows.Where(row => string.CompareOrdinal(row.Key, after) > 0))
-            .OrderBy(static row => row.Key);
-        return page.Limit.Fold(ordered, static (rows, count) => rows.Take(count));
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

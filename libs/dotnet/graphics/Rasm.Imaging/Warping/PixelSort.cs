@@ -17,15 +17,10 @@ namespace Rasm.Imaging.Warping;
 public closed record SortOrder {
     public sealed record Spans(PixelMeasure Measure, ColorEncoding Encoding, float Low, float High) : SortOrder {
         public bool Stops { get; init; }
-
         public Angle Heading { get; init; }
-
         public bool Descending { get; init; }
-
         public float Margin { get; init; }
-
         public float Jitter { get; init; }
-
         public int Length { get; init; }
 
         [Range(0f, 1f)] public float Raggedness { get; init; }
@@ -33,17 +28,11 @@ public closed record SortOrder {
         [Range(0f, 1f)] public float Share { get; init; } = 1f;
 
         public HashSeed Seed { get; init; }
-
         public Point Origin { get; init; }
-
         public bool Moves { get; init; }
-
         public Option<Picture> Within { get; init; }
-
         public Option<Picture> Weight { get; init; }
-
         public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
-
         public Option<(NodaTime.Duration Time, NodaTime.Duration Interval)> Hold { get; init; }
     }
 
@@ -66,11 +55,8 @@ public sealed record PixelSort(
     public static PixelSort Default { get; } = new(PixelMeasure.Light, 0f, 0.3f);
 
     public bool Stops { get; init; }
-
     public Angle Heading { get; init; }
-
     public bool Descending { get; init; }
-
     public Option<ShortSideLength> Length { get; init; }
 
     [Range(0f, 1f)] public float Raggedness { get; init; }

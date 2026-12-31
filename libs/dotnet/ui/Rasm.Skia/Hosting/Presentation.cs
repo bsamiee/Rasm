@@ -26,10 +26,7 @@ public sealed record Presentation(Seq<PresentedPane> Panes) {
     public Option<Key> KeyboardOwner => Entering.Map(static session => session.Pane) || Focused;
 
     public Option<PresentedPane> Find(Key pane) => Panes.Find(held => held.Key == pane);
-
     public Option<PresentedPane> Hit(SKPoint stage, Touches needed) => Panes.Rev().Find(pane => pane.Accepts(stage, needed));
-
-    // --- [ACCESSIBILITY]
 
     public Seq<AccessibilityNotice> Notices(Presentation prior, Key pane)
         => Find(pane).ToSeq().Bind(held => {
@@ -72,14 +69,11 @@ public sealed record PresentedPane(Key Key, PanePlane Plane, SKRect Frame, Paint
     public AccessibilityTree Accessibility { get; init; } = AccessibilityTree.Empty;
 
     public bool Visible => Opacity > 0f && Clip is { Width: > 0f, Height: > 0f };
+    public SKRect LocalClip => SKRect.Create(Local(Clip.Location), Clip.Size);
+    public bool Samples => Backdrops.Exists(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass);
 
     public SKPoint Local(SKPoint stage) => stage - Frame.Location;
-
     public SKPoint Staged(SKPoint local) => local + Frame.Location;
-
-    public SKRect LocalClip => SKRect.Create(Local(Clip.Location), Clip.Size);
-
-    public bool Samples => Backdrops.Exists(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass);
 
     public bool Accepts(SKPoint stage, Touches needed) {
         SKPoint at = Local(stage);

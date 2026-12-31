@@ -23,11 +23,10 @@ public enum AnimationQuality { Draft, RenderedPreview, Rendered }
 
 [method: JsonConstructor]
 public sealed record CameraCue(Guid Occurrence, Guid View) {
-    public CameraCue(Guid view) : this(Guid.NewGuid(), view) { }
-
     public Option<Easing> Departure { get; init; } = Some(Easing.Linear);
-
     public Option<double> Station { get; init; }
+
+    public CameraCue(Guid view) : this(Guid.NewGuid(), view) { }
 
     internal CameraCue Indexed(int index)
         => this with { Occurrence = ContentKeys.Of(nameof(CameraCue), key => ContentKeys.Id(key, View).Integer(index)).Id };
@@ -39,24 +38,19 @@ public sealed record ScheduledCue(CameraCue Cue, int Frame) {
 
 public sealed record MotionPath(CameraPath Path, bool Target, Func<CameraPath, AnimationKind> Replaced) {
     public CameraPath Drawn() => Under(Path);
-
     public AnimationKind Redrawn(CameraPath drawn) => Replaced(Over(Path, drawn));
 
     private static CameraPath Under(CameraPath path) => path is CameraPath.AboveGround walk ? Under(walk.Plan) : path;
-
     private static CameraPath Over(CameraPath path, CameraPath drawn) => path is CameraPath.AboveGround walk ? walk with { Plan = Over(walk.Plan, drawn) } : drawn;
 }
 
 public closed record AnimationKind {
     public sealed record Orbit(Point3d Pivot, Vector3d Axis, [property: Unit(AngleUnit.Radian)] double Sweep) : AnimationKind;
-
     public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind;
-
     public sealed record CameraAndTarget(CameraPath Camera, CameraPath Target) : AnimationKind;
 
     public sealed record Flythrough(CameraPath Path) : AnimationKind {
         public Option<double> LookAhead { get; init; }
-
         public Option<CameraPath> RecordedTargets { get; init; }
     }
 
@@ -124,19 +118,16 @@ public closed record AnimationKind {
 }
 
 public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomains<AnimationSequence> {
-    public Option<string> ViewportName { get; init; }
-
-    public AnimationQuality Quality { get; init; } = AnimationQuality.Rendered;
-
-    public Option<Guid> DisplayMode { get; init; }
-
-    public Option<FilePath> Output { get; init; }
+    private static readonly NodaTime.Duration s_whole = NodaTime.Duration.FromSeconds(1);
 
     public static Seq<DomainRule<AnimationSequence>> Domains { get; } = [
         DomainRule.Of(static (AnimationSequence state) => state.Frames, static state => Scale.Count.Above(state.Kind.LeastFrames)),
     ];
 
-    private static readonly NodaTime.Duration s_whole = NodaTime.Duration.FromSeconds(1);
+    public Option<string> ViewportName { get; init; }
+    public AnimationQuality Quality { get; init; } = AnimationQuality.Rendered;
+    public Option<Guid> DisplayMode { get; init; }
+    public Option<FilePath> Output { get; init; }
 
     public int Count => Kind is AnimationKind.Sun sun ? sun.Window.Frames.Count : Frames;
 

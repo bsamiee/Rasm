@@ -35,8 +35,10 @@ internal sealed class Paintings {
 
     internal abstract record Asset(DisplayImage? Source) {
         internal sealed record Image(DisplayImage Value, double Dpi) : Asset(Value);
+
         internal sealed record Inset(DisplayImage.Pixels Value, int Side, double Zoom, UnitPoint Sample, SKFilterMode Filter,
             Option<LensOutline> Mask, Color Wash, Color Rim, float Width, double Opacity) : Asset(Value);
+
         internal sealed record Label(object Key, Action<SKCanvas> Draw) : Asset((DisplayImage?)null) {
             public bool Equals([NotNullWhen(true)] Label? other) => other is not null && Key.Equals(other.Key);
             public override int GetHashCode() => Key.GetHashCode();

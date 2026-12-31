@@ -8,13 +8,14 @@ namespace Rasm.RhinoCommon.Compute;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record GrasshopperItem(string Type, string Data);
-
 internal sealed record TreeWire(string ParamName, OrderedDictionary<string, GrasshopperItem?[]> InnerTree);
 
 public sealed record GrasshopperTree {
     private readonly Seq<(Seq<int> Path, Seq<Option<object>> Items)> _branches;
 
     private GrasshopperTree(Seq<(Seq<int> Path, Seq<Option<object>> Items)> branches) => _branches = branches.Strict();
+
+    internal int Release => ComputeJson.Release(_branches.Bind(static branch => branch.Items.Somes()));
 
     public static GrasshopperTree Of<T>(params Seq<T> values) where T : notnull => OfBranches([(Path: Seq(0), Items: values.Map(static value => Some(value)))]);
 
@@ -30,10 +31,6 @@ public sealed record GrasshopperTree {
             _ => Fault.Of(RhinoReason.Mismatched, (held.GetType(), typeof(T))),
         }).MapFail(error => Fault.Of(RhinoReason.Mismatched, (Written(branch.Path), index, typeof(T)), inner: error))).As())
             .Map(items => (branch.Path, items.Strict())));
-
-    // --- [WIRE]
-
-    internal int Release => ComputeJson.Release(_branches.Bind(static branch => branch.Items.Somes()));
 
     internal Fin<TreeWire> Wire(string name, int rhinoVersion, Func<GrasshopperItem, Fin<Unit>> admitted)
         => Calls.Each(_branches, (branch, _) => (

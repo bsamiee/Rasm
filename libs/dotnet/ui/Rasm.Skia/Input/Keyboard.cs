@@ -24,7 +24,6 @@ internal sealed record Keyboard {
     internal uint Asked { get; init; }
 
     internal Option<Seq<Key>> Focused => Focus.Map(static focus => focus.Node);
-
     internal Option<Key> Pane => Entering.Map(static session => session.Pane) || Focus.Filter(static focus => focus.Traversed).Bind(static focus => focus.Node.Head);
 
     internal Option<int> Revision(HitMap map, Seq<Key> path)
@@ -94,11 +93,6 @@ internal sealed record Keyboard {
            }
            select recorded;
 
-    private (Keyboard Next, Seq<IO<Unit>> Effects) Struck(Seq<Key> owner, Interaction.Chord chord, Option<Shortcut.Pressed> held, InputEvent.Pressed pressed) {
-        (Shortcut.Pressed next, Reply reply) = chord.Struck(new Shortcut.Pressed(pressed.Key) { Modifiers = pressed.Modifiers }, held);
-        return (this with { Recording = reply.Track.Map(track => (owner, next, track)) }, reply.Effects);
-    }
-
     internal Seq<(Seq<Key> Target, Shortcut Keys)> Chorded(HitMap map, Key pane) {
         Key first = Focused.Bind(static focus => focus.Head).IfNone(pane);
         return toSeq(map.Panes.Map(static held => held.Tree).Filter(tree => !map.Inert(tree.Pane)).OrderBy(tree => tree.Pane != first))
@@ -107,6 +101,11 @@ internal sealed record Keyboard {
                               where Entering.IsNone || !shortcut.Rests
                               from target in layout.Preorder.Find(held => !held.Style.Phase.Has(StyleState.Disabled) && map.Speaks(held.Path))
                               select (Target: target.Path, Keys: shortcut));
+    }
+
+    private (Keyboard Next, Seq<IO<Unit>> Effects) Struck(Seq<Key> owner, Interaction.Chord chord, Option<Shortcut.Pressed> held, InputEvent.Pressed pressed) {
+        (Shortcut.Pressed next, Reply reply) = chord.Struck(new Shortcut.Pressed(pressed.Key) { Modifiers = pressed.Modifiers }, held);
+        return (this with { Recording = reply.Track.Map(track => (owner, next, track)) }, reply.Effects);
     }
 }
 
@@ -166,7 +165,6 @@ internal static class KeyboardRouting {
                     .Bind(text => resting.Numbered(new InputEvent.Inserted(text) { Modifiers = modifiers }, now))).IfNone(resting);
 
             Option<Mount> Acted() => action.Bind(act => resting.Performed(pane, new InputEvent.Perform(act) { Modifiers = modifiers }));
-
             bool Struck(Shortcut keys) => keys.Struck(key, modifiers, convention);
 
             Option<Mount> Triggered() {
@@ -226,10 +224,6 @@ internal static class KeyboardRouting {
             => mount.Keys.Held.IsEmpty ? mount : toSeq(mount.Keys.Held.Values).Fold(mount with { Keys = mount.Keys with { Held = [] } },
                 (held, node) => held.Addressed(map, new Gesture.Perform(InputAction.Press), node).IfNone(held));
 
-        private Option<TextSession> NumericEntry(HitMap map)
-            => mount.Keys.Entering.Filter(session => !session.IsComposing && mount.Laid.Openings.Layers(map).Exists(view =>
-                view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane));
-
         internal Option<Mount> Numbered(InputEvent.Inserted input, NodaTime.Duration now) {
             HitMap map = mount.Laid.Map;
             return (input.Modifiers is KeyModifiers.None or KeyModifiers.Shift && KeyEquivalent.StartsNumber(input.Text, mount.Theme.Host.Format.Culture.NumberFormat)) switch {
@@ -257,5 +251,9 @@ internal static class KeyboardRouting {
                 .Bind(session => mount.Laid.Resolved(session.Field)).Map(field => mount.Refocused(Some(field))).IfNone(mount);
             return held.Keys.Focused.Bind(focus => held.Edited(map, focus, new Gesture.Text(input))).IfNone(mount);
         }
+
+        private Option<TextSession> NumericEntry(HitMap map)
+            => mount.Keys.Entering.Filter(session => !session.IsComposing && mount.Laid.Openings.Layers(map).Exists(view =>
+                view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane));
     }
 }

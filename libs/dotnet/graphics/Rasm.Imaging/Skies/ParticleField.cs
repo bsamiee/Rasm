@@ -63,8 +63,6 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         Radiance = -0.15f,
     };
 
-    // --- [MATTER]
-
     public Scatter Elements { get; init; } =
         new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
 
@@ -72,9 +70,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         new Unicolour(ColourSpace.RgbLinear, 1d, 0.72d, 0.28d), new Unicolour(ColourSpace.RgbLinear, 1d, 0.90d, 0.62d));
 
     public Option<float> Radiance { get; init; } = -0.35f;
-
     public ColorRamp Coating { get; init; } = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.035d, 0.028d, 0.022d, 0.82d));
-
     public bool Covering { get; init; } = true;
 
     [Range(0d, 1d)]
@@ -88,16 +84,15 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     [Range(0d, 1d)] public float Haze { get; init; }
 
-    // --- [MOTION]
-
     public Angle Heading { get; init; } = Angle.FromDegrees(40);
     public float ScreenSpeed { get; init; } = 0.02f;
+
     [Range(0d, double.PositiveInfinity)] public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
+
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
+
     public float Evolution { get; init; } = 0.16f;
     public EffectClock Clock { get; init; } = EffectClock.Default;
-
-    // --- [DEPTH]
 
     [Range(1d, double.PositiveInfinity)]
     public float Depth { get; init; } = 6f;
@@ -110,21 +105,18 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     public float Focus { get; init; } = 0.5f;
 
-    // --- [LENS]
-
     public Shutter Shutter { get; init; } = Shutter.Cine;
-
     public Iris Aperture { get; init; } = Iris.Round;
     public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(0.0042f);
     public float Fringe { get; init; }
+
     [Range(0d, double.PositiveInfinity)] public float Rim { get; init; }
+
     [Range(0d, 1d)] public float RimWidth { get; init; } = 0.22f;
+
     [Range(0d, 1d)] public float CatEye { get; init; }
 
-    // --- [LOWERING]
-
     private bool Visible => !Elements.IsEmpty && Aperture.Obstruction is not 1f && (Covering || Radiance.IsSome);
-
     private int Layers => (ScreenSpeed is not 0f || Nearest.IsSome) && DepthVariation > 0f && Depth > 1f ? 4 : 1;
 
     private Scatter Glinting
@@ -144,6 +136,10 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     public EffectNeeds Needs
         => Visible ? Glinting.Needs + (ScreenSpeed is 0f && Turbulence.IsNone && Twinkle * TwinkleRate is 0f ? Elements.Timed(Clock) : Clock.Needs)
             + new EffectNeeds { Guides = Nearest.IsSome ? [PlaneRole.Depth] : [] } : EffectNeeds.None;
+
+    private float Spread => float.Pow(Depth, DepthVariation / Layers);
+
+    // --- [LOWERING]
 
     public Option<EffectReach> Reach(EffectContext context)
         => !Visible ? new EffectReach(0)
@@ -172,8 +168,6 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
                   BlendingMode.Normal.Composite(under, over, 1f, [], Covering ? AlphaComposition.SrcOver : AlphaComposition.Light, Some(context.Blending))), input, Diffusion)) { AddsLight = !Covering });
 
     // --- [LAYERS]
-
-    private float Spread => float.Pow(Depth, DepthVariation / Layers);
 
     private Fin<Seq<(PopulationLayer Population, Picture Drawn, Option<MotionBlur> Exposure, float Distance)>> Motes(Picture input, EffectContext context) {
         float step = float.Pow(Depth, 1f / Layers);

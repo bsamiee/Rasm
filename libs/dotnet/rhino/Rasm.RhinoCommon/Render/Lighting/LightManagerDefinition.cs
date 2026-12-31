@@ -24,7 +24,6 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
     // --- [IDENTITY]
 
     public sealed override Guid PluginId() => Session.Product.IfFail(Guid.Empty);
-
     public sealed override Guid RenderEngineId() => PluginId();
 
     // --- [READS]
@@ -81,9 +80,7 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
             .As().Map(static edited => edited.IsSome)).IfFail(alternative: false);
 
     public sealed override bool OnEditLight(RhinoDoc doc, ref LightArray light_array) => Requested(doc, light_array, TSelf.Definition.Edit);
-
     public sealed override void GroupLights(RhinoDoc doc, ref LightArray light_array) => ignore(Requested(doc, light_array, TSelf.Definition.Group));
-
     public sealed override void UnGroup(RhinoDoc doc, ref LightArray light_array) => ignore(Requested(doc, light_array, TSelf.Definition.Ungroup));
 
     private static bool Requested(RhinoDoc doc, LightArray lights, Option<Func<RhinoDoc, Seq<Guid>, IO<Unit>>> request)

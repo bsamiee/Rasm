@@ -29,23 +29,14 @@ internal sealed record TexelChannel(
     internal bool Covers(TexelChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
 }
 
-// --- [MATERIALS]
-
 public sealed record ListedMaterial(string Name, string Title) {
     public Option<MaterialRole> Role { get; init; }
-
     public Option<string> Kind { get; init; }
-
     public Option<string> Family { get; init; }
-
     public Option<string> Source { get; init; }
-
     public Seq<string> Terms { get; init; }
-
     public Option<PictureAppearance> Appearance { get; init; }
-
     public Option<(string File, UnitsNet.Length Width, UnitsNet.Length Height)> Picture { get; init; }
-
     public Option<string> Design { get; init; }
 
     public Option<StageList> List => Role.Bind(static role => role switch {
@@ -83,10 +74,10 @@ public sealed record MaterialPreset {
 
     internal Option<(MaterialListing Listing, string Record)> Origin { get; init; }
 
-    internal string Record => MaterialLibrary.Text(Origin.Map(static held => held.Record));
-
     [JsonConstructor]
     internal MaterialPreset() { }
+
+    internal string Record => MaterialLibrary.Text(Origin.Map(static held => held.Record));
 
     public Option<T> Read<TRecord, T>(MaterialMember<TRecord, T> member) where TRecord : unmanaged where T : unmanaged => Value<TRecord>().Map(record => member(ref record));
 
@@ -109,8 +100,6 @@ public sealed record MaterialCase(string Name, string Title) {
     [JsonInclude] internal long Value { get; init; }
 }
 
-// --- [CONTROLS]
-
 internal sealed record MaterialCondition(string Path, string Case);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
@@ -130,7 +119,6 @@ internal closed record MaterialParameter {
     internal closed record Valued : MaterialParameter {
         public parameter_scalar Scalar { get; init; }
         public Seq<string> LaneNames { get; init; }
-
         public bool PerPiece { get; init; }
 
         internal bool Whole => Scalar is not (parameter_scalar.float32 or parameter_scalar.float16);
@@ -198,9 +186,7 @@ internal closed record MaterialParameter {
 
     internal sealed record Number : Valued {
         public bool ColorSpread { get; init; }
-
         public bool Share { get; init; }
-
         public bool Seed { get; init; }
     }
 
@@ -231,13 +217,9 @@ internal closed record MaterialParameter {
     }
 
     internal sealed record Entry([property: JsonPropertyName("part")] string List) : Valued;
-
     internal sealed record Surface : Valued;
-
     internal sealed record Field : Valued;
-
     internal sealed record Word : Valued;
-
     internal sealed record Part([property: JsonPropertyName("part")] string Record) : MaterialParameter;
     internal sealed record Rows([property: JsonPropertyName("part")] string Record) : MaterialParameter;
     internal sealed record Picture : MaterialParameter;
@@ -251,22 +233,14 @@ internal closed record MaterialParameter {
     public required int Offset { get; init; }
     public string Meaning { get; init; } = "";
     public Option<parameter_subject> Subject { get; init; }
-
     public bool Supplied { get; init; }
-
     public Option<string> Counts { get; init; }
-
     public Option<MaterialCondition> When { get; init; }
-
     public Option<int> Count { get; init; }
-
     public int Stride { get; init; }
-
     public int Lanes { get; init; }
     public parameter_unit Unit { get; init; }
-
     public string Code { get; init; } = "";
-
     public Option<double> Least { get; init; }
     public Option<double> Most { get; init; }
     public Option<double> UsualLeast { get; init; }
@@ -274,7 +248,6 @@ internal closed record MaterialParameter {
 
     internal Option<double> Low => UsualLeast || Least;
     internal Option<double> High => UsualMost || Most;
-
     internal bool Repeats => this is Rows || Count.IsSome;
 }
 
@@ -282,23 +255,18 @@ internal sealed record MaterialPlace(MaterialRecord Record, MaterialParameter Pa
     public int Offset { get; } = Within.Filter(static held => held.Parameter is not MaterialParameter.Rows).Map(static held => held.Offset).IfNone(0)
         + Parameter.Offset + Index.IfNone(0) * (Parameter.Repeats ? Parameter.Stride : Parameter is MaterialParameter.Valued valued ? valued.Scalar.Size : 0);
 
-    public Option<int> Entry => Parameter.Repeats ? Index : None;
-
-    public Option<int> Lane => Parameter.Repeats ? None : Index;
-
     public Option<parameter_subject> Subject { get; } = Parameter.Subject || Record.Subject || Within.Bind(static held => held.Subject);
+
+    public Option<int> Entry => Parameter.Repeats ? Index : None;
+    public Option<int> Lane => Parameter.Repeats ? None : Index;
 
     public string Path => Within.Map(static held => $"{held.Path}.").IfNone("") + Parameter.Name
         + Index.Map(static at => string.Create(CultureInfo.InvariantCulture, $"[{at}]")).IfNone("");
 
     public string Title => Within.Map(held => $"{held.Label} {char.ToLowerInvariant(Label[0])}{Label[1..]}").IfNone(Label);
-
     internal string Label => Entry.Map(at => string.Create(CultureInfo.InvariantCulture, $"{Parameter.Title} {at + 1}")).IfNone(Parameter.Title);
-
     public Seq<MaterialPlace> Around => Within.Map(static held => held.Cons(held.Around)).IfNone([]);
-
     public bool IsList => Parameter.Repeats && Entry.IsNone;
-
     internal int Lanes => Lane.IsSome ? 1 : Parameter.Lanes;
 
     internal MaterialPlace At(int index) => new(Record, Parameter, Within, index);
@@ -310,26 +278,19 @@ internal sealed record MaterialPlace(MaterialRecord Record, MaterialParameter Pa
         => Parameter is MaterialParameter.Valued valued ? valued.Write(lanes, record[Offset..]) : unit;
 }
 
-// --- [RECORDS]
-
 internal sealed record MaterialRecord(string Name, string Title, int Size) {
     public Option<MaterialRole> Role { get; init; }
-
     public string Meaning { get; init; } = "";
     public Option<string> Family { get; init; }
     public Option<parameter_subject> Subject { get; init; }
     public Seq<string> Synonyms { get; init; }
-
     public int Surfaces { get; init; }
-
     public float Width { get; init; }
-
     public int Lanes { get; init; }
     public Seq<MaterialParameter> Parameters { get; init; }
     public Seq<MaterialPreset> Presets { get; init; }
 
     internal Option<MaterialPreset> Preset(string name) => Presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal));
-
     internal Seq<MaterialPlace> Members(Option<MaterialPlace> within) => Parameters.Map(parameter => new MaterialPlace(this, parameter, within));
 }
 
@@ -339,7 +300,6 @@ internal sealed record MaterialLooks {
     private const float Alike = 0.03f;
 
     public ImmutableArray<double> Ground { get; init; } = [];
-
     public ImmutableDictionary<string, ImmutableDictionary<string, Look>> Stages { get; init; } = [];
     public ImmutableDictionary<string, Look> Chains { get; init; } = [];
 
@@ -352,8 +312,6 @@ internal sealed record MaterialLooks {
         };
 }
 
-// --- [LISTING]
-
 public sealed record MaterialListing {
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
         AllowOutOfOrderMetadataProperties = true,
@@ -363,10 +321,21 @@ public sealed record MaterialListing {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
+    internal static ReadOnlyMemory<byte> Source { get; } = Embedded();
+    public static MaterialListing Current { get; } = Read(Source.Span, Beside());
+
+    private static readonly FrozenDictionary<string, TexelChannel> s_exchanged = Current.Channels.DistinctBy(static channel => channel.Exchange, StringComparer.Ordinal)
+        .ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
+
+    private static readonly Func<(MaterialListing Listing, string Record, string Preset), Option<(byte[] Bytes, Seq<byte[]> Rows)>> s_values
+        = memoUnsafe<(MaterialListing Listing, string Record, string Preset), Option<(byte[] Bytes, Seq<byte[]> Rows)>>(static key =>
+            from record in key.Listing.Record(key.Record) from preset in record.Preset(key.Preset) select key.Listing.Stored(record, preset));
+
     private readonly FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
 
     [JsonInclude] internal ImmutableArray<TexelChannel> Channels { get; init; } = [];
     [JsonInclude] internal ImmutableDictionary<string, MaterialPreset> Chains { get; init; } = [];
+
     [JsonInclude]
     internal ImmutableDictionary<string, ImmutableArray<double>> Deviations {
         get;
@@ -386,17 +355,10 @@ public sealed record MaterialListing {
     }
 
     private MaterialLooks Looks { get; init; } = new();
-
     public string Digest { get; init; } = "";
+    public Seq<string> MeasuredSpreads { get; private init; }
 
     // --- [READING]
-
-    internal static ReadOnlyMemory<byte> Source { get; } = Embedded();
-
-    public static MaterialListing Current { get; } = Read(Source.Span, Beside());
-
-    private static readonly FrozenDictionary<string, TexelChannel> s_exchanged = Current.Channels.DistinctBy(static channel => channel.Exchange, StringComparer.Ordinal)
-        .ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
 
     private static byte[] Beside() {
         string file = Path.Combine(Path.GetDirectoryName(typeof(MaterialListing).Assembly.Location) ?? AppContext.BaseDirectory, "rasm-materials-looks.json");
@@ -427,15 +389,12 @@ public sealed record MaterialListing {
         };
 
     public bool Equals([NotNullWhen(true)] MaterialListing? other) => ReferenceEquals(this, other);
-
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
 
     // --- [SCENES]
 
     public Seq<(string Path, string Title, string Help, Scale Scale)> Surroundings => Scales<material_light_sources>();
-
     public Seq<(string Path, string Title, string Help, Scale Scale)> Strands => Scales<material_strand_point>() + Scales<shading_surface_fiber>();
-
     public Seq<(string Path, string Title, string Help, Scale Scale)> Sampling => Scales<material_sampling>();
 
     private Seq<(string Path, string Title, string Help, Scale Scale)> Scales<T>() where T : unmanaged
@@ -443,8 +402,6 @@ public sealed record MaterialListing {
             .Map(static place => (place.Path, place.Title, place.Parameter.Meaning, MaterialEditor.Scaled(place.Parameter, place.Parameter is MaterialParameter.Valued { Whole: true }))).Strict();
 
     // --- [MATERIALS]
-
-    public Seq<string> MeasuredSpreads { get; private init; }
 
     public Seq<ListedMaterial> Materials
         => toSeq((Stages(static role => role is MaterialRole.Substance or MaterialRole.Finish or MaterialRole.Wear, static (_, stage) => Formed(stage))
@@ -478,7 +435,6 @@ public sealed record MaterialListing {
     // --- [PLACES]
 
     internal Option<MaterialRecord> Record(string name) => _records.TryGetValue(name, out MaterialRecord? found) ? Some(found) : None;
-
     internal Seq<MaterialPlace> Places(MaterialRecord record) => Places(record, None, static _ => true, static place => place.Parameter.Count.IfNone(0));
 
     internal Seq<MaterialPlace> Places(
@@ -525,10 +481,6 @@ public sealed record MaterialListing {
         };
 
     // --- [VALUES]
-
-    private static readonly Func<(MaterialListing Listing, string Record, string Preset), Option<(byte[] Bytes, Seq<byte[]> Rows)>> s_values
-        = memoUnsafe<(MaterialListing Listing, string Record, string Preset), Option<(byte[] Bytes, Seq<byte[]> Rows)>>(static key =>
-            from record in key.Listing.Record(key.Record) from preset in record.Preset(key.Preset) select key.Listing.Stored(record, preset));
 
     internal Option<TRecord> Value<TRecord>(string preset) where TRecord : unmanaged => s_values((this, typeof(TRecord).Name, preset)).Map(static held => MemoryMarshal.Read<TRecord>(held.Bytes));
 

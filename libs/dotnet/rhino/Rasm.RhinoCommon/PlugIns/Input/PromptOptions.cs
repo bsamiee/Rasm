@@ -24,8 +24,6 @@ namespace Rasm.RhinoCommon.PlugIns.Input;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PromptOptions {
-    private static readonly ConditionalWeakTable<GetBaseClass, System.Collections.Generic.HashSet<string>> s_shown = [];
-
     private sealed record Listing<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation, Seq<TState> Targets)
         : CommandReader<TState, Option<PromptRoute<T>>> where TState : notnull {
         private sealed record Fielded(Listing<TState, T> Owner) : FieldReader<TState, Option<PromptRoute<T>>> {
@@ -80,6 +78,8 @@ internal static class PromptOptions {
         private static PromptRoute<T> Labeled(Command<TState> command, Func<GetBaseClass, LocalizeStringPair, IO<(int Option, IO<T> Then)>> add)
             => new(GetResult.Option, (getter, _) => Shown(getter, command.Name.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(static name => ScriptWord.OptionName(name))).Bind(name => add(getter, name)));
     }
+
+    private static readonly ConditionalWeakTable<GetBaseClass, System.Collections.Generic.HashSet<string>> s_shown = [];
 
     // --- [LOWERING]
 

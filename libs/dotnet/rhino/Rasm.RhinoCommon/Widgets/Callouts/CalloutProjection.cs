@@ -15,16 +15,22 @@ public sealed class CalloutProjection {
     private readonly Option<(CalloutViewport View, Point2d Origin)> _live;
     private readonly Option<Curve> _clip;
 
+    public Point3d Calibration { get; }
+    public double Zoom { get; }
+    public double PointsPerUnit { get; }
+
     private CalloutProjection(Plane frame, double pointsPerUnit, Option<Curve> clip, Point3d calibration, double zoom = 1d,
         Option<(CalloutViewport View, Point2d Origin)> live = default)
         => (_frame, PointsPerUnit, _clip, Calibration, Zoom, _live) = (frame, pointsPerUnit, clip, calibration, zoom, live);
 
     public Point3d Focus => _frame.Origin;
-    public Point3d Calibration { get; }
     public bool IsPerspective => _live.Exists(static source => source.View.IsPerspective);
-    public double Zoom { get; }
-    public double PointsPerUnit { get; }
     public CalloutScale Scale => new(PointsPerUnit);
+
+    private static Option<Vector2d> PlanarOffset(Plane plane, Point3d point)
+        => point.IsValid && plane.ClosestParameter(point, out double x, out double y) ? Some(new Vector2d(x, y)) : None;
+
+    // --- [PROJECTION]
 
     public Primitive.Inset.Model Model(double radius)
         => _live.Match(
@@ -73,9 +79,15 @@ public sealed class CalloutProjection {
                                              ? Paths(curve, tolerances).Map(path => (Kind: trace.SilhouetteType, Component: trace.GeometryComponentIndex, Through: path))
                                              : []).Strict()).Bracket());
 
+    // --- [FITTING]
+
     public static Option<CalloutProjection> At(Plane plane, Point3d focus, double pointsPerUnit)
         => plane.IsValid && focus.IsValid && pointsPerUnit is > 0d and < double.PositiveInfinity
             ? Some(new CalloutProjection(plane with { Origin = focus }, pointsPerUnit, None, focus)) : None;
+
+    public static Option<CalloutProjection> At(RhinoViewport viewport, Point3d focus, double zoom, Option<Point3d> calibration = default)
+        => zoom is > 0d and < double.PositiveInfinity ? CalloutViewport.Of(viewport)
+            .Bind(screen => Live(viewport, screen, focus, calibration, _ => Some(zoom), None)) : None;
 
     public static Option<CalloutProjection> Fit(Plane plane, Point3d focus, Seq<Point3d> subject, double radius, Option<Curve> clip = default)
         => from local in Conversions.Present(plane.IsValid && focus.IsValid, plane with { Origin = focus })
@@ -91,18 +103,6 @@ public sealed class CalloutProjection {
                select (Project: new Func<Point2d, Point2d>(point => point.IsValid ? new((point - center) * scale) : Point2d.Unset), Scale: scale);
     }
 
-    private static Point2d Center(Seq<Point2d> points) {
-        Box2d bounds = Box2d.Spanning(points.Map(static point => new Vector2d(point.X, point.Y)));
-        return new Point2d(double.Lerp(bounds.X.T0, bounds.X.T1, 0.5d), double.Lerp(bounds.Y.T0, bounds.Y.T1, 0.5d));
-    }
-
-    private static Option<Vector2d> PlanarOffset(Plane plane, Point3d point)
-        => point.IsValid && plane.ClosestParameter(point, out double x, out double y) ? Some(new Vector2d(x, y)) : None;
-
-    public static Option<CalloutProjection> At(RhinoViewport viewport, Point3d focus, double zoom, Option<Point3d> calibration = default)
-        => zoom is > 0d and < double.PositiveInfinity ? CalloutViewport.Of(viewport)
-            .Bind(screen => Live(viewport, screen, focus, calibration, _ => Some(zoom), None)) : None;
-
     public static Option<CalloutProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom,
         Option<Point3d> calibration = default, Option<Curve> clip = default)
         => CalloutViewport.Of(viewport).Bind(screen => Fit(viewport, screen, focus, subject, radius, zoom, calibration, clip));
@@ -116,6 +116,11 @@ public sealed class CalloutProjection {
         Option<Point3d> calibration = default, Option<Curve> clip = default)
         => Live(viewport, screen, focus, calibration, origin => Fitted(edges.Choose(screen.Segment)
             .Bind(span => Seq(screen.Local(origin, span.From), screen.Local(origin, span.To))), radius, clip, screen.Dpi, zoom), clip);
+
+    private static Point2d Center(Seq<Point2d> points) {
+        Box2d bounds = Box2d.Spanning(points.Map(static point => new Vector2d(point.X, point.Y)));
+        return new Point2d(double.Lerp(bounds.X.T0, bounds.X.T1, 0.5d), double.Lerp(bounds.Y.T0, bounds.Y.T1, 0.5d));
+    }
 
     private static Option<CalloutProjection> Live(RhinoViewport viewport, CalloutViewport screen, Point3d focus, Option<Point3d> calibration,
         Func<Point2d, Option<double>> fit, Option<Curve> clip)
@@ -141,18 +146,21 @@ public sealed class CalloutProjection {
 }
 
 public readonly record struct CalloutViewport {
-    private CalloutViewport(RhinoViewport view, ViewportScreen screen, Plane camera, Interval depth, double dpi)
-        => (Id, Revision, Screen, Camera, IsPerspective, Depth, Dpi) = (view.Id, view.ChangeCounter, screen, camera, view.IsPerspectiveProjection, depth, dpi);
-
     public Guid Id { get; }
-    public System.Drawing.Rectangle Port => Screen.Port;
-    public Vector3d Forward => -Camera.ZAxis;
     public bool IsPerspective { get; }
     public double Dpi { get; private init; }
     internal Plane Camera { get; }
     private uint Revision { get; }
     private ViewportScreen Screen { get; }
     private Interval Depth { get; }
+
+    private CalloutViewport(RhinoViewport view, ViewportScreen screen, Plane camera, Interval depth, double dpi)
+        => (Id, Revision, Screen, Camera, IsPerspective, Depth, Dpi) = (view.Id, view.ChangeCounter, screen, camera, view.IsPerspectiveProjection, depth, dpi);
+
+    public System.Drawing.Rectangle Port => Screen.Port;
+    public Vector3d Forward => -Camera.ZAxis;
+
+    // --- [PROJECTION]
 
     public static Option<CalloutViewport> Of(RhinoViewport? viewport, double? dpi = null)
         => from view in Optional(viewport)
@@ -164,16 +172,50 @@ public readonly record struct CalloutViewport {
                ? Some(new Interval(near, far)) : None
            select new CalloutViewport(view, screen, camera, depth, density);
 
-    internal bool Current(RhinoViewport viewport) => viewport.Id == Id && viewport.ChangeCounter == Revision && viewport.Bounds == Port;
-
     public CalloutViewport Scaled(double scale) => this with { Dpi = Dpi * scale };
-
-    internal Vector2d Local(Point2d origin, Point2d client) => new((client.X - origin.X) / Dpi, (origin.Y - client.Y) / Dpi);
-
     public Option<Point2d> Project(Point3d point) => Screen.Project(point);
+
+    public Option<Point3d> Unproject(RhinoViewport viewport, Point2d client, Plane plane)
+        => Current(viewport) ? ViewportProjection.Lift(viewport, Port, client, plane) : None;
+
+    internal bool Current(RhinoViewport viewport) => viewport.Id == Id && viewport.ChangeCounter == Revision && viewport.Bounds == Port;
 
     internal Option<Point2d> ProjectVisible(Point3d point)
         => point.IsValid && Depth.IncludesParameter(-Camera.DistanceTo(point)) ? Project(point) : None;
+
+    internal Seq<(Point2d From, Point2d To)> Contour(Seq<Point3d> outline) {
+        CalloutViewport view = this;
+        return outline.Zip(outline.Count is 1 ? outline : outline.Skip(1)).Choose(span => view.Segment(new Line(span.First, span.Second)));
+    }
+
+    internal Option<(Point2d From, Point2d To)> Segment(Line edge) {
+        CalloutViewport view = this;
+        return edge.From.IsValid && edge.To.IsValid
+            ? from span in Box2d.Slab(-Camera.DistanceTo(edge.From), edge.Direction * Forward, Depth)
+              from first in view.Project(edge.PointAt(span.T0))
+              from last in view.Project(edge.PointAt(span.T1))
+              select (From: first, To: last)
+            : None;
+    }
+
+    internal Vector2d Local(Point2d origin, Point2d client) => new((client.X - origin.X) / Dpi, (origin.Y - client.Y) / Dpi);
+
+    internal Box2d Local(Point2d origin, SKRect rect) {
+        Vector2d bottom = Local(origin, new Point2d(rect.Left, rect.Bottom));
+        Vector2d top = Local(origin, new Point2d(rect.Right, rect.Top));
+        return new Box2d(new Interval(bottom.X, top.X), new Interval(bottom.Y, top.Y));
+    }
+
+    internal Point2d Client(Point2d origin, Vector2d offset) => new(origin.X + offset.X * Dpi, origin.Y - offset.Y * Dpi);
+    internal Box2d Room(Point2d origin) => Local(origin, SKRect.Create(Port.Width, Port.Height));
+
+    internal SKRect ClientBounds(Point2d origin, Box2d box) {
+        Point2d top = Client(origin, new Vector2d(box.X.T0, box.Y.T1));
+        Point2d bottom = Client(origin, new Vector2d(box.X.T1, box.Y.T0));
+        return new SKRect((float)top.X, (float)top.Y, (float)bottom.X, (float)bottom.Y);
+    }
+
+    // --- [MEASUREMENT]
 
     public Option<(double Length, double Facing)> Measure(Line edge, Plane face) {
         CalloutViewport view = this;
@@ -210,40 +252,6 @@ public readonly record struct CalloutViewport {
             using SKPath? outside = area.Op(hole, SKPathOp.Difference);
             return outside is { IsEmpty: true };
         }
-    }
-
-    public Option<Point3d> Unproject(RhinoViewport viewport, Point2d client, Plane plane)
-        => Current(viewport) ? ViewportProjection.Lift(viewport, Port, client, plane) : None;
-
-    internal Seq<(Point2d From, Point2d To)> Contour(Seq<Point3d> outline) {
-        CalloutViewport view = this;
-        return outline.Zip(outline.Count is 1 ? outline : outline.Skip(1)).Choose(span => view.Segment(new Line(span.First, span.Second)));
-    }
-
-    internal Option<(Point2d From, Point2d To)> Segment(Line edge) {
-        CalloutViewport view = this;
-        return edge.From.IsValid && edge.To.IsValid
-            ? from span in Box2d.Slab(-Camera.DistanceTo(edge.From), edge.Direction * Forward, Depth)
-              from first in view.Project(edge.PointAt(span.T0))
-              from last in view.Project(edge.PointAt(span.T1))
-              select (From: first, To: last)
-            : None;
-    }
-
-    internal Point2d Client(Point2d origin, Vector2d offset) => new(origin.X + offset.X * Dpi, origin.Y - offset.Y * Dpi);
-
-    internal Box2d Room(Point2d origin) => Local(origin, SKRect.Create(Port.Width, Port.Height));
-
-    internal Box2d Local(Point2d origin, SKRect rect) {
-        Vector2d bottom = Local(origin, new Point2d(rect.Left, rect.Bottom));
-        Vector2d top = Local(origin, new Point2d(rect.Right, rect.Top));
-        return new Box2d(new Interval(bottom.X, top.X), new Interval(bottom.Y, top.Y));
-    }
-
-    internal SKRect ClientBounds(Point2d origin, Box2d box) {
-        Point2d top = Client(origin, new Vector2d(box.X.T0, box.Y.T1));
-        Point2d bottom = Client(origin, new Vector2d(box.X.T1, box.Y.T0));
-        return new SKRect((float)top.X, (float)top.Y, (float)bottom.X, (float)bottom.Y);
     }
 }
 

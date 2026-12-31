@@ -13,20 +13,19 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     private const string StampForm = "yyyy:MM:dd HH:mm:ss";
     private const string ZoneForm = "zzz";
     private const string FieldBreak = ": ";
+
     private static readonly SearchValues<char> s_descriptionDelimiters = SearchValues.Create("\0\r\n\f\u0085\u2028\u2029");
 
     public static FileMetadata Empty { get; } = new(None, None, None, Map<string, string>());
 
     public Option<UnitsNet.Luminance> Peak { get; init; }
-
     public Option<UnitsNet.Luminance> Average { get; init; }
-
     public Option<DisplayDevice> Mastered { get; init; }
-
     internal Option<ushort> FocalLengthIn35mmFilm { get; init; }
 
     public Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
     public Option<string> Zone => Created.Map(static created => string.Create(CultureInfo.InvariantCulture, $"{created:zzz}"));
+
     public Fin<Option<string>> Description
         => Fields.IsEmpty
             ? Option<string>.None
@@ -42,8 +41,6 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
             | (Peak.IsSome || Average.IsSome ? ImageFacts.LightLevels : ImageFacts.None) | (Mastered.IsSome ? ImageFacts.Mastering : ImageFacts.None);
 
     internal FileMetadata Levelled(UnitsNet.Luminance peak, UnitsNet.Luminance average) => this with { Peak = Peak | Some(peak), Average = Average | Some(average) };
-
-    // --- [READING]
 
     public Option<float> FocalLength(PixelExtent picture)
         => FocalLengthIn35mmFilm.Filter(static length => length > 0).Map(length => length / 36f * int.Max(picture.Width, picture.Height));

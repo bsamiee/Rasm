@@ -16,6 +16,60 @@ internal sealed record KeyForm(StateShape Shape, Func<object, Fin<object>> Key, 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ShapeArchive {
+    private sealed record Building(IReader Node, StateShape Shape) : IShapeReader<Fin<object>> {
+        public Fin<object> Read<T>() where T : notnull
+            => FormatOf(Shape).Members
+                .Filter(member => Node.HasItemOrNode(member.Key.Identifier))
+                .Traverse(member => Restored(Node, member.Key.Identifier, member.Shape, Assistant(member.Shape))
+                    .Map(value => (member.Key, value)))
+                .As()
+                .Map(static values => toHashMap(values))
+                .Bind(values => Shape.Built<T>(member => values.Find(member.Key)))
+                .Map(static object (made) => made);
+    }
+
+    internal static class Forms<T> where T : notnull {
+        private static readonly StateShape s_shape = StateShape.Of<T>();
+
+        internal static StoredForm<T> Stored { get; } = new(
+            static (writer, name, value) => Written(writer, name, s_shape, value, Assistant()),
+            static (reader, name) => Restored(reader, name, s_shape, Assistant()).Bind(static made => Conversions.Cast<T>(made, typeof(T))));
+
+        private static Option<ITypeAssistant> Assistant()
+            => ShapeArchive.Assistant(s_shape).Filter(static assistant => assistant is not DeclaredAssistant<T>);
+    }
+
+    private sealed record Format(Seq<StateMember> Members, Option<KeyForm> Key,
+        Func<object, Option<object>> Present, Func<object, object> Wrapped, object Absent);
+
+    private sealed record Formatting(StateShape Shape) : IShapeReader<Format> {
+        public Format Read<T>() where T : notnull
+            => new(toSeq((Shape.Parameters + Shape.Stored).DistinctBy(static member => member.Key)).Strict(),
+                Shape.Key.Bind(static key => key.Read(new Keying<T>())),
+                static held => held is Option<T> optional ? optional.Map(static object (value) => value) : Some(held),
+                static held => held is T value ? Some(value) : Option<T>.None,
+                Option<T>.None);
+    }
+
+    private sealed record Keying<T> : IShapeReader<Option<KeyForm>> where T : notnull {
+        public Option<KeyForm> Read<TKey>() where TKey : notnull
+            => StateShape.Keys<T, TKey>().Map(static form => new KeyForm(
+                StateShape.Of<TKey>(),
+                value => value is T held ? form.ToKey(held) : Fault.Of(RhinoReason.Mismatched, (value.GetType(), typeof(T))),
+                key => key is TKey held ? form.FromKey(held).Map(static object (made) => made) : Fault.Of(RhinoReason.Mismatched, (key.GetType(), typeof(TKey)))));
+    }
+
+    private sealed record Collecting(StateShape Element, Seq<object> Items) : IShapeReader<Fin<object>> {
+        public Fin<object> Read<TCollection>() where TCollection : notnull => Element.Read(new Gathering<TCollection>(Items));
+    }
+
+    private sealed record Gathering<TCollection>(Seq<object> Items) : IShapeReader<Fin<object>> where TCollection : notnull {
+        public Fin<object> Read<TElement>() where TElement : notnull
+            => from make in StateShape.Collection<TCollection, TElement>().Bind(static form => form.Made).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TCollection)))
+               from items in Items.Traverse(static item => item is TElement held ? Fin.Succ(held) : Fault.Of(RhinoReason.Mismatched, (item.GetType(), typeof(TElement)))).As()
+               select (object)make(items);
+    }
+
     private static readonly Name s_case = new("Case");
     private static readonly Name s_count = new("Count");
     private static readonly Name s_item = new("Item");
@@ -26,7 +80,6 @@ internal static class ShapeArchive {
     // --- [FORMS]
 
     internal static Option<KeyForm> Keyed(Type type) => FormatOf(StateShape.Of(type)).Key;
-
     private static Format FormatOf(StateShape shape) => s_formats.GetValue(shape, static held => held.Read(new Formatting(held)));
 
     private static Option<ITypeAssistant> Assistant(StateShape shape)
@@ -152,62 +205,4 @@ internal static class ShapeArchive {
         => Field(node, s_count, DataType.Integer32, node.Integer32)
             .Bind(count => Fault.Unless(count is >= 0 && count <= System.Array.MaxLength, RhinoReason.OutOfRange, (node.Name, count))
                 .Map(_ => toSeq(Enumerable.Range(0, count))));
-
-    private sealed record Building(IReader Node, StateShape Shape) : IShapeReader<Fin<object>> {
-        public Fin<object> Read<T>() where T : notnull
-            => FormatOf(Shape).Members
-                .Filter(member => Node.HasItemOrNode(member.Key.Identifier))
-                .Traverse(member => Restored(Node, member.Key.Identifier, member.Shape, Assistant(member.Shape))
-                    .Map(value => (member.Key, value)))
-                .As()
-                .Map(static values => toHashMap(values))
-                .Bind(values => Shape.Built<T>(member => values.Find(member.Key)))
-                .Map(static object (made) => made);
-    }
-
-    internal static class Forms<T> where T : notnull {
-        private static readonly StateShape s_shape = StateShape.Of<T>();
-
-        internal static StoredForm<T> Stored { get; } = new(
-            static (writer, name, value) => Written(writer, name, s_shape, value, Assistant()),
-            static (reader, name) => Restored(reader, name, s_shape, Assistant()).Bind(static made => Conversions.Cast<T>(made, typeof(T))));
-
-        private static Option<ITypeAssistant> Assistant()
-            => ShapeArchive.Assistant(s_shape).Filter(static assistant => assistant is not DeclaredAssistant<T>);
-    }
-
-    // --- [KEYING]
-
-    private sealed record Format(Seq<StateMember> Members, Option<KeyForm> Key,
-        Func<object, Option<object>> Present, Func<object, object> Wrapped, object Absent);
-
-    private sealed record Formatting(StateShape Shape) : IShapeReader<Format> {
-        public Format Read<T>() where T : notnull
-            => new(toSeq((Shape.Parameters + Shape.Stored).DistinctBy(static member => member.Key)).Strict(),
-                Shape.Key.Bind(static key => key.Read(new Keying<T>())),
-                static held => held is Option<T> optional ? optional.Map(static object (value) => value) : Some(held),
-                static held => held is T value ? Some(value) : Option<T>.None,
-                Option<T>.None);
-    }
-
-    private sealed record Keying<T> : IShapeReader<Option<KeyForm>> where T : notnull {
-        public Option<KeyForm> Read<TKey>() where TKey : notnull
-            => StateShape.Keys<T, TKey>().Map(static form => new KeyForm(
-                StateShape.Of<TKey>(),
-                value => value is T held ? form.ToKey(held) : Fault.Of(RhinoReason.Mismatched, (value.GetType(), typeof(T))),
-                key => key is TKey held ? form.FromKey(held).Map(static object (made) => made) : Fault.Of(RhinoReason.Mismatched, (key.GetType(), typeof(TKey)))));
-    }
-
-    // --- [COLLECTIONS]
-
-    private sealed record Collecting(StateShape Element, Seq<object> Items) : IShapeReader<Fin<object>> {
-        public Fin<object> Read<TCollection>() where TCollection : notnull => Element.Read(new Gathering<TCollection>(Items));
-    }
-
-    private sealed record Gathering<TCollection>(Seq<object> Items) : IShapeReader<Fin<object>> where TCollection : notnull {
-        public Fin<object> Read<TElement>() where TElement : notnull
-            => from make in StateShape.Collection<TCollection, TElement>().Bind(static form => form.Made).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TCollection)))
-               from items in Items.Traverse(static item => item is TElement held ? Fin.Succ(held) : Fault.Of(RhinoReason.Mismatched, (item.GetType(), typeof(TElement)))).As()
-               select (object)make(items);
-    }
 }

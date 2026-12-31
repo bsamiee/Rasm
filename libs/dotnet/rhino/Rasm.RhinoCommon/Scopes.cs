@@ -13,11 +13,8 @@ namespace Rasm.RhinoCommon;
 
 public sealed class Owned<T> {
     public T Value { get; }
-
     public EnvIO Scope { get; }
-
     public IO<Unit> Release { get; }
-
     internal IO<Unit> End { get; }
 
     internal Owned(T value, EnvIO scope, Resources owner) {
@@ -59,7 +56,6 @@ file sealed class LayeredProperty<T>(Func<T> read, Action<T> write) {
 public sealed class LatestWork {
     private sealed class Turn : IDisposable {
         internal CancellationTokenSource Cancellation { get; } = new();
-
         internal TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Dispose() {
@@ -185,12 +181,6 @@ public static class Scopes {
              from value in IO.lift(opened)
              select value).BracketFail());
 
-    private static IO<ReentrantSemaphore> SerialGate
-        => Session.Threading.Bind(static threading => IO.lift(() => ReentrantSemaphore.Create(1, threading, ReentrantSemaphore.ReentrancyMode.NotRecognized)));
-
-    private static IO<T> Entered<T>(ReentrantSemaphore gate, IO<T> body, CancellationToken cancellation)
-        => IO.liftVAsync(environment => gate.ExecuteAsync(() => body.RunAsync(environment), cancellation));
-
     public static IO<T> Serialized<T>(IO<T> body, EnvIO owner)
         => Shared(Acquired(SerialGate), owner).Bind(gate => IO.env.Bind(caller => Entered(gate, body, caller.Token)));
 
@@ -218,6 +208,12 @@ public static class Scopes {
         }
     }
 
+    private static IO<ReentrantSemaphore> SerialGate
+        => Session.Threading.Bind(static threading => IO.lift(() => ReentrantSemaphore.Create(1, threading, ReentrantSemaphore.ReentrancyMode.NotRecognized)));
+
+    private static IO<T> Entered<T>(ReentrantSemaphore gate, IO<T> body, CancellationToken cancellation)
+        => IO.liftVAsync(environment => gate.ExecuteAsync(() => body.RunAsync(environment), cancellation));
+
     // --- [TRANSFERS]
 
     public static IO<TOut> Transfer<T, TOut>(
@@ -229,9 +225,7 @@ public static class Scopes {
             .Bind(held => Attached(to(held)).Scoped(Some(parent))).BracketFail());
 
     public static IO<Seq<T>> Transfer<T>(Seq<IO<T>> values) where T : IDisposable => Transferred(values, static value => Seq(value));
-
     public static IO<Seq<Option<T>>> Transfer<T>(Seq<IO<Option<T>>> values) where T : IDisposable => Transferred(values, static found => found.ToSeq());
-
     public static IO<Seq<Seq<T>>> Transfer<T>(Seq<IO<Seq<T>>> values) where T : IDisposable => Transferred(values, static rows => rows);
 
     private static IO<Seq<TItem>> Transferred<TItem, T>(Seq<IO<TItem>> values, Func<TItem, Seq<T>> owned) where T : IDisposable {
@@ -261,7 +255,6 @@ public static class Scopes {
         => Replaced(body, owned => slots.Exchange(held => held.AddOrUpdate(key, owned)).Map(held => held.Find(key)));
 
     public static IO<Unit> Clear<T>(Ref<Option<Owned<T>>> slot) => slot.Exchange(static _ => None).Bind(Release).Uninterrupted;
-
     public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key) => slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release).Uninterrupted;
 
     private static IO<T> Replaced<T>(IO<T> body, Func<Owned<T>, IO<Option<Owned<T>>>> exchange)

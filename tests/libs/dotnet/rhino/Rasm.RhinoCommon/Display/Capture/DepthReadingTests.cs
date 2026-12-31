@@ -1,7 +1,3 @@
-#if !WINDOWS
-using Rasm.RhinoCommon.Display.Cameras;
-using Rhino.Display;
-#endif
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -9,6 +5,10 @@ using Rasm.RhinoCommon.Display.Capture;
 using Rasm.RhinoCommon.Documents.Views;
 using Rhino;
 using Xunit;
+#if !WINDOWS
+using Rasm.RhinoCommon.Display.Cameras;
+using Rhino.Display;
+#endif
 
 namespace Rasm.RhinoCommon.Tests.Display.Capture;
 
@@ -16,6 +16,10 @@ namespace Rasm.RhinoCommon.Tests.Display.Capture;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class DepthReadingTests(Fixtures fixtures) {
+#if !WINDOWS
+    private static readonly Rectangle s_crop = new(5, 10, 130, 90);
+#endif
+
     [Theory]
     [InlineData(false, Traits = [nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.OSX)])]
 #if !WINDOWS
@@ -46,20 +50,6 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
     }
 
 #if !WINDOWS
-    private static readonly Rectangle s_crop = new(5, 10, 130, 90);
-
-    private static IO<T> Computed<T>(Func<DepthReading, IO<T>> read) {
-        CameraView plan = new(new Plane(new Point3d(0, 0, 20), Vector3d.XAxis, Vector3d.YAxis), Point3d.Origin, new CameraLens.Parallel(7.5d),
-            new FrustumWindow(-10d, 10d, -7.5d, 7.5d, 1d, 30d), new Size(200, 150), default);
-        return RhinoHost.Native(
-            from solids in SteppedScene.Solids
-            from projection in use(IO.lift(() => plan.Projection()))
-            from value in DepthReading.Read(new DepthSource.Computed(projection, [(73u, solids.Block, None), (19u, solids.Slab, None)], plan.Pixels) {
-                Region = Some(s_crop), Facing = CullFaceMode.DrawFrontFaces, Workers = Some(2),
-            }, read)
-            select value);
-    }
-
     [Fact]
     public Task AComputedSceneGivesEachPixelItsPlaceItsObjectAndAShadeFromWhiteNearestToBlack() {
         Seq<System.Drawing.Point> pixels = [new(130, 55), new(70, 95), new(10, 55)];
@@ -88,6 +78,18 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
 
         Assert.Equal(Some(1), refusal.Index);
         Assert.Equal(outside, refusal.Subject);
+    }
+
+    private static IO<T> Computed<T>(Func<DepthReading, IO<T>> read) {
+        CameraView plan = new(new Plane(new Point3d(0, 0, 20), Vector3d.XAxis, Vector3d.YAxis), Point3d.Origin, new CameraLens.Parallel(7.5d),
+            new FrustumWindow(-10d, 10d, -7.5d, 7.5d, 1d, 30d), new Size(200, 150), default);
+        return RhinoHost.Native(
+            from solids in SteppedScene.Solids
+            from projection in use(IO.lift(() => plan.Projection()))
+            from value in DepthReading.Read(new DepthSource.Computed(projection, [(73u, solids.Block, None), (19u, solids.Slab, None)], plan.Pixels) {
+                Region = Some(s_crop), Facing = CullFaceMode.DrawFrontFaces, Workers = Some(2),
+            }, read)
+            select value);
     }
 #endif
 }

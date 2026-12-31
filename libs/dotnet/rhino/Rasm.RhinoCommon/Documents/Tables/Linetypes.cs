@@ -34,7 +34,6 @@ public sealed partial class BuiltInLinetype {
         }));
 
     public int Index => s_rows.Value[this].Index;
-
     public string Name => s_rows.Value[this].Name;
 
     [UseDelegateFromConstructor]
@@ -99,42 +98,22 @@ public sealed record LinetypePreview(Seq<Seq<Vector2>> Dashes, Seq<Seq<Vector2>>
 public sealed record LinetypeShape(GeometryBase Geometry, double LocalOffset);
 
 public sealed class Linetypes : CurrentTable<Linetype> {
+    public static Linetypes Table { get; } = new();
+
     private Linetypes() { }
 
-    public static Linetypes Table { get; } = new();
+    private static Seq<double> Segments(Linetype linetype)
+        => toSeq(Range(0, linetype.SegmentCount)).Map(index => {
+            linetype.GetSegment(index, out double length, out bool solid);
+            return solid ? length : -length;
+        }).Strict();
+
+    private static Seq<Point2d> Taper(Linetype linetype) => toSeq(linetype.GetTaperPoints()).Strict();
 
     // --- [ROWS]
 
-    protected override RhinoDocCommonTable<Linetype> Host(RhinoDoc doc) => doc.Linetypes;
-
-    protected override IO<Option<Linetype>> Located(RhinoDoc doc, ComponentRef<Linetype> address, bool deleted)
-        => address switch {
-            int index when index < 0 => IO.lift(() => Optional(doc.Linetypes.FindIndex(index))).OnMainThread,
-            Guid or int or string => base.Located(doc, address, deleted),
-        };
-
-    protected override Linetype Copy(Linetype live) => new(live);
-
-    protected override string FreeName(RhinoDoc doc) => doc.Linetypes.GetUnusedLinetypeName();
-
-    protected override int Insert(RhinoDoc doc, Linetype row) => doc.Linetypes.Add(row);
-
     protected override Option<Func<RhinoDoc, Linetype, int>> Reference => Some<Func<RhinoDoc, Linetype, int>>(static (doc, row) => doc.Linetypes.AddReferenceLinetype(row));
-
-    protected override bool Write(RhinoDoc doc, Linetype row, int index) => doc.Linetypes.Modify(row, index, quiet: true);
-
     protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.Linetypes.Undelete(index));
-
-    protected override int CurrentIndex(RhinoDoc doc) => doc.Linetypes.CurrentLinetypeIndex;
-
-    protected override bool Activate(RhinoDoc doc, int index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true);
-
-    protected internal override Func<Linetype, bool> InUse(RhinoDoc doc) {
-        Func<Linetype, bool> used = base.InUse(doc);
-        return row => row.InUse || used(row);
-    }
-
-    // --- [CONTENT]
 
     protected override Seq<(Func<Linetype, object?> Read, Func<Linetype, Step<Linetype>> Take)> Contents => [
         (static row => Segments(row), static prior => SetPattern(Pattern(prior))),
@@ -153,6 +132,26 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             })).Map(unit).Bracket())),
         Texts(static row => row.GetUserStrings(), static row => row),
     ];
+
+    protected override RhinoDocCommonTable<Linetype> Host(RhinoDoc doc) => doc.Linetypes;
+
+    protected override IO<Option<Linetype>> Located(RhinoDoc doc, ComponentRef<Linetype> address, bool deleted)
+        => address switch {
+            int index when index < 0 => IO.lift(() => Optional(doc.Linetypes.FindIndex(index))).OnMainThread,
+            Guid or int or string => base.Located(doc, address, deleted),
+        };
+
+    protected override Linetype Copy(Linetype live) => new(live);
+    protected override string FreeName(RhinoDoc doc) => doc.Linetypes.GetUnusedLinetypeName();
+    protected override int Insert(RhinoDoc doc, Linetype row) => doc.Linetypes.Add(row);
+    protected override bool Write(RhinoDoc doc, Linetype row, int index) => doc.Linetypes.Modify(row, index, quiet: true);
+    protected override int CurrentIndex(RhinoDoc doc) => doc.Linetypes.CurrentLinetypeIndex;
+    protected override bool Activate(RhinoDoc doc, int index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true);
+
+    protected internal override Func<Linetype, bool> InUse(RhinoDoc doc) {
+        Func<Linetype, bool> used = base.InUse(doc);
+        return row => row.InUse || used(row);
+    }
 
     // --- [PATTERN]
 
@@ -174,14 +173,6 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     private static Fin<bool> Millimeters(LengthUnit unit) => unit == LengthUnit.Millimeters ? true : unit == LengthUnit.Inches ? false : Fault.Of(RhinoReason.Unsupported, unit);
 
-    private static Seq<double> Segments(Linetype linetype)
-        => toSeq(Range(0, linetype.SegmentCount)).Map(index => {
-            linetype.GetSegment(index, out double length, out bool solid);
-            return solid ? length : -length;
-        }).Strict();
-
-    // --- [TAPER]
-
     public static unsafe Step<Linetype> SetTaper(Seq<Point2d> points) {
         Seq<Point2d> ordered = points.Strict();
         return Step.Write<Linetype>(row => (ordered.Count, Native.Available) switch {
@@ -199,8 +190,6 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                 return Fault.Unless(Taper(row) == ordered, RhinoReason.Declined, ordered);
             });
     }
-
-    private static Seq<Point2d> Taper(Linetype linetype) => toSeq(linetype.GetTaperPoints()).Strict();
 
     // --- [SHAPES]
 
@@ -289,22 +278,18 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
 public sealed record PlotWeight {
     private const double ObjectWeight = -10d;
+
+    public static PlotWeight Default { get; } = new(0d);
+    public static PlotWeight NoPlot { get; } = new(-1d);
+
     private readonly double _millimeters;
 
     private PlotWeight(double millimeters) => _millimeters = millimeters;
 
-    public static PlotWeight Default { get; } = new(0d);
-
-    public static PlotWeight NoPlot { get; } = new(-1d);
-
     public Option<UnitsNet.Length> Width => Some(_millimeters).Filter(static width => width > 0d).Map(static width => UnitsNet.Length.FromMillimeters(Quantities.Exact(width)));
 
     public static PlotWeight Of(LineWidth width) => FromHost(width.Width.Millimeters.ToDouble());
-
-    // --- [HOST]
-
     public static PlotWeight FromHost(double millimeters) => millimeters < 0d ? NoPlot : new PlotWeight(millimeters);
-
     public double ToHost() => _millimeters;
 
     public static Option<PlotWeight> FromSection(double millimeters)

@@ -18,9 +18,7 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 public closed record LinkedModel {
     public sealed record Opened(uint Document) : LinkedModel;
-
     public sealed record Stored(FilePath Path) : LinkedModel;
-
     public sealed record Missing(Guid Definition) : LinkedModel;
 }
 

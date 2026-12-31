@@ -35,9 +35,6 @@ public class ArchiveDiffBenchmarks {
     [Benchmark]
     public ArchiveDiff Since() => DigestValidator.Required(_after).Since(DigestValidator.Required(_before));
 
-    [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(Since), _expected, Digest());
-
     private ulong Digest() {
         ArchiveDiff diff = Since();
         DigestValidator.Require(nameof(Since), _added.Count == Replacements
@@ -56,4 +53,7 @@ public class ArchiveDiffBenchmarks {
             (ulong)diff.Unlinked.Count,
         ]);
     }
+
+    [GlobalCleanup]
+    public void Verify() => DigestValidator.RequireEqual(nameof(Since), _expected, Digest());
 }

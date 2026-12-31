@@ -9,11 +9,6 @@ namespace Rasm.Drafting.Tests.Materials;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MaterialsTests {
-    private static StyleMetrics Style(int model) => new(SheetSize.A2, DrawingScale.FromTerms(1, model).ThrowIfFail());
-
-    private static Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Rectangle(double width, double height)
-        => new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, UnitsNet.Length.FromMeters(width), UnitsNet.Length.FromMeters(height)).Outline;
-
     [Fact]
     public void AnUnhatchedCutTakesTheExtraWideOutlineAndAThinOneIsBlackened() {
         DrawingMarks bare = SectionMaterial.NcsBoardInsulation.Cut(Rectangle(1d, 1d), Style(100));
@@ -48,4 +43,9 @@ public sealed class MaterialsTests {
         Assert.All(proposed.Strokes[1].Points, static at => Assert.Equal(UnitsNet.Length.Zero, at.Y));
         Assert.All(proposed.Strokes[2].Points, static at => Assert.Equal(UnitsNet.Length.Zero, at.X));
     }
+
+    private static StyleMetrics Style(int model) => new(SheetSize.A2, DrawingScale.FromTerms(1, model).ThrowIfFail());
+
+    private static Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Rectangle(double width, double height)
+        => new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, UnitsNet.Length.FromMeters(width), UnitsNet.Length.FromMeters(height)).Outline;
 }

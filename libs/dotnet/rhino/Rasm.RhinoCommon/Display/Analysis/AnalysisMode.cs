@@ -105,8 +105,6 @@ public record AnalysisMode(Guid Id) {
     public static IO<AnalysisMode> Register<TMode>() where TMode : VisualAnalysisMode, new()
         => Calls.Of(static () => VisualAnalysisMode.Register(typeof(TMode))).Map(static mode => new AnalysisMode(mode.Id)).OnMainThread;
 
-    // --- [OBJECTS]
-
     public IO<AnalysisChange> Set(RhinoDoc doc, ObjectTarget target, Func<RhinoObject, bool> enabled, Redraw redraw)
         => (from mode in Calls.Of(() => VisualAnalysisMode.Find(Id))
             from found in target switch {

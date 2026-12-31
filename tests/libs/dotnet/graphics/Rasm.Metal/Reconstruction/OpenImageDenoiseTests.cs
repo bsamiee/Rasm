@@ -61,6 +61,14 @@ public sealed class OpenImageDenoiseTests(DenoisingHost host) : IClassFixture<De
         Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], tolerance, ImageError);
     }
 
+    private static double ImageError(Vector3[] expected, Vector3[] actual)
+        => expected.Length == actual.Length
+            ? expected.Zip(actual, static (reference, pixel) => {
+                Vector3 error = Vector3.Abs(pixel - reference) / Vector3.Max(Vector3.One, Vector3.Abs(reference));
+                return float.Max(error.X, float.Max(error.Y, error.Z));
+            }).Max()
+            : double.PositiveInfinity;
+
     [Fact]
     public async Task DenoisingKeepsCoverageAtEveryPixel() {
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
@@ -115,12 +123,4 @@ public sealed class OpenImageDenoiseTests(DenoisingHost host) : IClassFixture<De
 
         Assert.Contains(wrongAlbedo ? "albedo" : "normal", $"{refused.Subject}", StringComparison.Ordinal);
     }
-
-    private static double ImageError(Vector3[] expected, Vector3[] actual)
-        => expected.Length == actual.Length
-            ? expected.Zip(actual, static (reference, pixel) => {
-                Vector3 error = Vector3.Abs(pixel - reference) / Vector3.Max(Vector3.One, Vector3.Abs(reference));
-                return float.Max(error.X, float.Max(error.Y, error.Z));
-            }).Max()
-            : double.PositiveInfinity;
 }

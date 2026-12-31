@@ -25,7 +25,6 @@ public sealed record MaterialMatch(
     ListedMaterial Material,
     double Score) {
     public Seq<MaterialClue> Why { get; init; }
-
     public Seq<string> Missed { get; init; }
 }
 
@@ -39,21 +38,14 @@ internal sealed record MaterialAnswers(Seq<double> Weights, HashMap<int, Materia
     internal MaterialReading this[int material] => Found.Find(material).IfNone(default(MaterialReading));
 }
 
-// --- [SEARCH]
-
 public sealed partial record MaterialSearch {
     private static readonly FastConcurrentLru<string, Option<Unicolour>> s_english = new(Xkcd.All.Count() + Css.All.Count() + IsccNbs.All.Count());
 
     public string Words { get; init; } = "";
-
     public Option<PictureAppearance> Look { get; init; }
-
     public AppearanceSearch Likeness { get; init; } = AppearanceSearch.Default;
-
     public Func<string, Option<Unicolour>> ColorNames { get; init; } = static _ => None;
-
     public double ColorWorth { get; init; } = 0.75d;
-
     public float ColorReach { get; init; } = 1.5f;
 
     [GeneratedRegex(@"[^\s,;،؛、，；]+", RegexOptions.CultureInvariant)]
@@ -124,8 +116,6 @@ public sealed partial record MaterialSearch {
     private static Option<MaterialAnswer> Better(Option<MaterialAnswer> color, Option<MaterialAnswer> told)
         => color.Filter(held => told.ForAll(other => held.Worth >= other.Worth)) || told;
 
-    // --- [COLORS]
-
     private Seq<(int First, int Count, Unicolour Color)> Colors(Seq<string> words)
         => toSeq(LanguageExt.List.unfold(0, first => first < words.Count
             ? Some(toSeq(Range(1, words.Count - first)).Rev().Map(count => (Count: count, Name: string.Join(' ', words.Skip(first).Take(count))))
@@ -141,8 +131,6 @@ public sealed partial record MaterialSearch {
             .Map(row => (row.Item.Index, new MaterialAnswer(new MaterialClue.Alike(row.Difference), ColorWorth * double.Exp(-row.Difference.Distance)))));
 }
 
-// --- [CATALOG]
-
 public sealed unsafe class MaterialCatalog : IDisposable {
     private readonly MaterialLibrary _library;
     private readonly NativeResource _search;
@@ -157,8 +145,6 @@ public sealed unsafe class MaterialCatalog : IDisposable {
         Materials = (own + library.Listing.Materials).Strict();
         _listed = Materials.Map(static (material, index) => (material.Name, Index: index)).Skip(own.Count).ToFrozenDictionary(static row => row.Name, static row => row.Index, StringComparer.Ordinal);
     }
-
-    public void Dispose() => _search.Dispose();
 
     public static Fin<MaterialCatalog> Of(MaterialLibrary library, Seq<ListedMaterial> own = default) {
         using PinnedMemory pins = new();
@@ -181,8 +167,6 @@ public sealed unsafe class MaterialCatalog : IDisposable {
             null => Materials,
             var known => Materials.Map(material => material with { Appearance = known(material) || material.Appearance }).Strict(),
         }, Answers, among);
-
-    // --- [WORDS]
 
     private Fin<MaterialAnswers> Answers(string text)
         => text switch {
@@ -224,4 +208,6 @@ public sealed unsafe class MaterialCatalog : IDisposable {
     private static Option<MaterialAnswer> Answer(material_answer answer)
         => answer.kind is MaterialAnswerKind.None ? None
             : Some(new MaterialAnswer(new MaterialClue.Told(answer.kind, MaterialLibrary.Text(answer.text), MaterialLibrary.Text(answer.place)), answer.worth));
+
+    public void Dispose() => _search.Dispose();
 }

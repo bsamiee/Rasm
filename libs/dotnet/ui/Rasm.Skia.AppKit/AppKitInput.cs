@@ -22,7 +22,6 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     private bool _settled;
 
     internal Option<TextSession> Session { get; private set; }
-
     public NSString[] ValidAttributesForMarkedText { get; }
 
     internal AppKitTextInput(NSView pane, TextSession session, Func<InputEvent, bool> sent, Func<NSEvent, bool> struck) {
@@ -45,13 +44,32 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     internal void Detached() => (Session, _settled) = (None, false);
 
+    private static Option<(int Start, int End)> Within(NSRange range, string text)
+        => range.Location >= 0 && range.Location <= text.Length && range.Length >= 0
+            ? Some(TextSelection.ClampRange(text, (int)range.Location, (int)(range.Location + nint.Min(range.Length, text.Length - range.Location))))
+            : None;
+
     // --- [RANGES]
 
     public NSRange SelectedRange => Session.Map(static held => AppKitInput.CocoaRange(held.Selection.Range)).IfNone(default(NSRange));
-
     public NSRange MarkedRange => Session.Bind(static held => held.Selection.Marked).Map(AppKitInput.CocoaRange).IfNone(new NSRange(NSRange.NotFound, 0));
-
     public bool HasMarkedText => Session.Exists(static held => held.Selection.HasMarkedText);
+
+    [Export("unionRectInVisibleSelectedRange")]
+    public CGRect UnionRectInVisibleSelectedRange
+        => (from session in Session
+            from held in _held
+            let range = session.Selection.Range
+            let rects = session.Geometry.Map(geo => geo.SelectionRects(range.Start, range.End)).IfNone([session.Frame])
+            from combined in rects.Head.Map(first => rects.Tail.Fold(first, SKRect.Union))
+            let clipped = SKRect.Intersect(combined, held.Pane.VisibleRect().Skia)
+            where !clipped.IsEmpty
+            from screened in held.Pane.Screened(clipped)
+            select screened).IfNone(CGRect.Empty);
+
+    [Export("documentVisibleRect")]
+    public CGRect DocumentVisibleRect
+        => _held.Bind(static held => held.Pane.Screened(held.Pane.VisibleRect().Skia)).IfNone(CGRect.Empty);
 
     public NSAttributedString? GetAttributedSubstring(NSRange proposedRange, out NSRange actualRange) {
         Option<(NSRange Range, string Text)> content =
@@ -104,27 +122,6 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     [Export("drawsVerticallyForCharacterAtIndex:")]
     public bool DrawsVertically(nuint charIndex) => false;
 
-    [Export("unionRectInVisibleSelectedRange")]
-    public CGRect UnionRectInVisibleSelectedRange
-        => (from session in Session
-            from held in _held
-            let range = session.Selection.Range
-            let rects = session.Geometry.Map(geo => geo.SelectionRects(range.Start, range.End)).IfNone([session.Frame])
-            from combined in rects.Head.Map(first => rects.Tail.Fold(first, SKRect.Union))
-            let clipped = SKRect.Intersect(combined, held.Pane.VisibleRect().Skia)
-            where !clipped.IsEmpty
-            from screened in held.Pane.Screened(clipped)
-            select screened).IfNone(CGRect.Empty);
-
-    [Export("documentVisibleRect")]
-    public CGRect DocumentVisibleRect
-        => _held.Bind(static held => held.Pane.Screened(held.Pane.VisibleRect().Skia)).IfNone(CGRect.Empty);
-
-    private static Option<(int Start, int End)> Within(NSRange range, string text)
-        => range.Location >= 0 && range.Location <= text.Length && range.Length >= 0
-            ? Some(TextSelection.ClampRange(text, (int)range.Location, (int)(range.Location + nint.Min(range.Length, text.Length - range.Location))))
-            : None;
-
     // --- [EDITS]
 
     public void InsertText(NSObject text, NSRange replacementRange)
@@ -156,15 +153,6 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         => Session.Filter(static held => !held.ReadOnly && held.IsComposing)
             .Map(static session => session.Stamp(new InputEvent.Inserted("") { Unmark = true })).Iter(Settled);
 
-    private void Settled(InputEvent input) {
-        _settled = true;
-        try {
-            _ = Sent(input);
-        } finally {
-            _settled = false;
-        }
-    }
-
     [Export("doCommandBySelector:")]
     public void Commanded(Selector selector) {
         bool handled = Session.Exists(session => DispatchedSelector(session, selector.Name));
@@ -172,6 +160,15 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             _held.Iter(static held => Optional(NSApplication.SharedApplication.CurrentEvent)
                 .Filter(static pressed => pressed.Type is NSEventType.KeyDown)
                 .Iter(pressed => ignore(held.Struck(pressed))));
+        }
+    }
+
+    private void Settled(InputEvent input) {
+        _settled = true;
+        try {
+            _ = Sent(input);
+        } finally {
+            _settled = false;
         }
     }
 
@@ -283,10 +280,6 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 public static class AppKitInput {
     internal static NSRange CocoaRange((int Start, int End) span) => new(span.Start, span.End - span.Start);
 
-    extension(NSEventModifierMask flags) {
-        public KeyModifiers KeyModifiers => MacKeys.Modifiers((ulong)flags);
-    }
-
     // --- [PLACEMENT]
 
     extension(CGPoint point) {
@@ -303,22 +296,22 @@ public static class AppKitInput {
 
     extension(NSView view) {
         internal Option<CGRect> Screened(SKRect local) => Optional(view.Window).Map(window => window.ConvertRectToScreen(view.ConvertRectToView(local.Native, aView: null)));
-
         internal Option<SKPoint> Located(CGPoint screen) => Optional(view.Window).Map(window => view.ConvertPointFromView(window.ConvertPointFromScreen(screen), aView: null).Skia);
     }
 
+    // --- [EVENTS]
+
+    extension(NSEventModifierMask flags) {
+        public KeyModifiers KeyModifiers => MacKeys.Modifiers((ulong)flags);
+    }
+
     extension(NSEvent theEvent) {
-
-        // --- [KEYS]
-
         public Option<(KeyEquivalent Key, KeyModifiers Modifiers)> Stroke
             => MacKeys.Stroke(theEvent.KeyCode, (ulong)theEvent.ModifierFlags, theEvent.CharactersIgnoringModifiers, held => theEvent.GetCharacters((NSEventModifierFlags)held));
 
         internal Option<KeyModifiers> Tabbed
             => theEvent.Type is NSEventType.KeyDown
                 ? theEvent.Stroke.Filter(static struck => struck.Key is ConsoleKey.Tab).Map(static struck => struck.Modifiers & KeyModifiers.Shift) : None;
-
-        // --- [POINTER]
 
         internal PointerButton Button
             => (theEvent.ButtonNumber, theEvent.ModifierFlags.HasFlag(NSEventModifierMask.ControlKeyMask)) switch {

@@ -22,7 +22,6 @@ public sealed record CacheEntryPolicy(
     Option<NodaTime.Duration> Jitter = default,
     Option<float> EagerRefresh = default) {
     public Option<NodaTime.Duration> FailSafeThrottle { get; init; }
-
     public Option<long> Size { get; init; }
 
     public Fin<CacheEntryPolicy> Validated()

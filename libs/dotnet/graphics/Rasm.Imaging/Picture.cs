@@ -49,7 +49,6 @@ public closed class Picture : KernelResource {
 
     public sealed class Positional(Picture input, PositionalOperation operation) : InputPass(input) {
         public PositionalOperation Operation { get; } = operation;
-
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
 
@@ -59,7 +58,6 @@ public closed class Picture : KernelResource {
 
     public sealed class Warped(Picture input, Warp warp) : InputPass(input) {
         public Warp Warp { get; } = warp;
-
         public Option<PlaneRole> Role { get; init; }
     }
 
@@ -71,15 +69,10 @@ public closed class Picture : KernelResource {
     public sealed class Pattern(PixelExtent extent, Field field) : Picture {
         public PixelExtent Extent { get; } = extent;
         public Field Field { get; } = field;
-
         public Option<(PixelExtent Extent, UnitRect Part)> Whole { get; init; }
-
         public (bool Across, bool Down) Closed { get; init; }
-
         public double Seconds { get; init; }
-
         public double Shutter { get; init; }
-
         public PixelContent Stated { get; init; } = s_light;
     }
 
@@ -102,7 +95,6 @@ public closed class Picture : KernelResource {
 
     public sealed class Masked(Picture input, Seq<Mask> masks) : InputPass(input) {
         public Seq<Mask> Masks { get; } = masks;
-
         public Option<Picture> Before { get; init; }
     }
 
@@ -132,34 +124,12 @@ public closed class Picture : KernelResource {
     public sealed class Kernel(KernelRun run, int output = 0) : Picture {
         public KernelRun Run { get; } = run;
         public int Output { get; } = output;
-
         public PixelContent Stated { get; init; } = s_colors;
     }
 
     private static readonly PixelContent s_values = new PixelContent.Values();
     private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
     private static readonly PixelContent s_light = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.LinearSrgb));
-
-    // --- [CONTENT]
-
-    public static Picture Of(PixelFrame frame) => new Image(new PixelSource.Frame(frame));
-
-    public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new PixelSource.Held(texture, content));
-
-    public static Picture Of(PixelReader pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
-
-    public static Picture Of(PixelFrame frame, ColorEncoding working)
-        => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
-
-    public Picture Converted(ColorEncoding source, ColorEncoding target)
-        => source == target ? this : new Transformed(this, source.To(target)) { Encoding = target };
-
-    public Reading<T> Read<T>(IMeasurement<T> measurement) where T : notnull {
-        Measured request = measurement.Of(this);
-        return new([request], found => found(request).Bind(Fin<T> (value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, request.Measurement)));
-    }
-
-    public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels, Option<int> width = default) => PixelFrame.Row(texels, new PixelContent.Values(), width).Map(Of);
 
     public PixelContent Content
         => this switch {
@@ -211,13 +181,6 @@ public closed class Picture : KernelResource {
             InputPass pass => pass.Input.Content,
         };
 
-    private static PixelContent Uploaded(PixelContent content) => Worked(content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
-        ? content.WithAlpha(AlphaConvention.Associated) : content);
-
-    private static PixelContent Worked(PixelContent content) => content is PixelContent.Colors { Headroom: > 1f } colors ? colors with { Headroom = 1f } : content;
-
-    // --- [ADJUSTMENTS]
-
     public Picture Opaque => Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
         ? this : new Positional(this, new PositionalOperation.AlphaConversion(AlphaConvention.Opaque));
 
@@ -226,6 +189,32 @@ public closed class Picture : KernelResource {
         PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.AlphaConversion(AlphaConvention.Straight)).Opaque,
         PixelContent.Colors => Opaque,
     };
+
+    // --- [CONTENT]
+
+    public static Picture Of(PixelFrame frame) => new Image(new PixelSource.Frame(frame));
+    public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new PixelSource.Held(texture, content));
+    public static Picture Of(PixelReader pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
+
+    public static Picture Of(PixelFrame frame, ColorEncoding working)
+        => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
+
+    public Picture Converted(ColorEncoding source, ColorEncoding target)
+        => source == target ? this : new Transformed(this, source.To(target)) { Encoding = target };
+
+    public Reading<T> Read<T>(IMeasurement<T> measurement) where T : notnull {
+        Measured request = measurement.Of(this);
+        return new([request], found => found(request).Bind(Fin<T> (value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, request.Measurement)));
+    }
+
+    public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels, Option<int> width = default) => PixelFrame.Row(texels, new PixelContent.Values(), width).Map(Of);
+
+    private static PixelContent Uploaded(PixelContent content) => Worked(content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
+        ? content.WithAlpha(AlphaConvention.Associated) : content);
+
+    private static PixelContent Worked(PixelContent content) => content is PixelContent.Colors { Headroom: > 1f } colors ? colors with { Headroom = 1f } : content;
+
+    // --- [ADJUSTMENTS]
 
     public Picture WithAlpha(Picture source)
         => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
@@ -265,10 +254,11 @@ public closed class Picture : KernelResource {
 
 public sealed record PictureSequence(PixelExtent Extent, double Rate, Func<int, Picture> Picture) {
     public Option<int> Count { get; init; }
-
     public FileMetadata Metadata { get; init; } = FileMetadata.Empty;
 
     public int At(NodaTime.Duration time) => At(time, Rate);
+
+    internal static int At(NodaTime.Duration time, double rate) => int.CreateSaturating(double.Floor(time.TotalSeconds * rate + 1e-6d));
 
     internal Picture Covering(int index, PixelExtent extent) {
         double scale = double.Max((double)extent.Width / Extent.Width, (double)extent.Height / Extent.Height);
@@ -291,6 +281,4 @@ public sealed record PictureSequence(PixelExtent Extent, double Rate, Func<int, 
                     or Imaging.Picture.Generated or Imaging.Picture.Pattern or Imaging.Picture.Composited or Imaging.Picture.Kernel => None,
             };
     }
-
-    internal static int At(NodaTime.Duration time, double rate) => int.CreateSaturating(double.Floor(time.TotalSeconds * rate + 1e-6d));
 }

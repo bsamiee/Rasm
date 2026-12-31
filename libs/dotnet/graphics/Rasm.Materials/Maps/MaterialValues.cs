@@ -7,7 +7,6 @@ namespace Rasm.Materials.Maps;
 
 public closed record MapPlacement((WrapMode Across, WrapMode Down) Edges) {
     public sealed record Tile(Option<UnitsNet.Length> Width = default) : MapPlacement((WrapMode.Periodic, WrapMode.Periodic));
-
     public sealed record Unwrapped(Option<string> UvMap = default, Option<UnitsNet.Length> Pitch = default) : MapPlacement((WrapMode.Clamp, WrapMode.Clamp));
 
     public sealed record Constant : MapPlacement {
@@ -30,8 +29,6 @@ public sealed record MaterialValues {
 
     private MaterialValues(material_texel texel, HashSet<int> lanes, HashSet<int> varying)
         => (Texel, Lanes, Varying) = (lanes.Contains((int)MaterialProperty.CoatHeight) ? texel : texel with { coat_height = texel.height }, lanes, varying);
-
-    // --- [CREATION]
 
     public static MaterialValues Of(material_texel texel)
         => Of(texel, texel) switch {
@@ -73,7 +70,6 @@ public sealed record MaterialValues {
             None: () => new MaterialValues(held.Texel, held.Lanes.Remove((int)property + lane), held.Varying.TryAdd((int)property + lane))));
 
     internal MaterialValues Mapped(MaterialProperty property, Func<Vector4, Vector4> value) => new(Texel.With(property, value(Texel.Values(property))), Lanes, Varying);
-
     internal MaterialValues Without(MaterialProperty property) => new(Texel.With(property, property.Channel.Unformed.AsSpan()), Lanes.RemoveRange(property.Floats), Varying.RemoveRange(property.Floats));
 
     internal MaterialValues Shared(MaterialValues other) {

@@ -1,6 +1,6 @@
 using CsCheck;
-using Rasm.Testing;
 using Rasm.Editing.Values;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Editing.Tests.Values;

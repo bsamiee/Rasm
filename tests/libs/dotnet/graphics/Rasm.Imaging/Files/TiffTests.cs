@@ -18,6 +18,16 @@ namespace Rasm.Imaging.Tests.Files;
 public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
     private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Opaque, ColorEncoding.LinearSrgb);
 
+    private static byte[] Bytes<T>(params ReadOnlySpan<T> samples) where T : unmanaged => MemoryMarshal.AsBytes(samples).ToArray();
+
+    private static void State(Tiff tiff, params (TiffTag Tag, object[] Values)[] stated) {
+        (TiffTag Tag, object[] Values)[] fields = [
+            (TiffTag.IMAGEWIDTH, [1]), (TiffTag.IMAGELENGTH, [1]), (TiffTag.BITSPERSAMPLE, [32]), (TiffTag.SAMPLEFORMAT, [SampleFormat.IEEEFP]),
+            (TiffTag.SAMPLESPERPIXEL, [3]), (TiffTag.PHOTOMETRIC, [Photometric.RGB]), (TiffTag.PLANARCONFIG, [PlanarConfig.CONTIG]), .. stated,
+        ];
+        Assert.All(fields, field => Assert.True(tiff.SetField(field.Tag, field.Values)));
+    }
+
     // --- [SAMPLES]
 
     [Fact]
@@ -79,16 +89,6 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
     }
 
     // --- [LAYOUTS]
-
-    private static byte[] Bytes<T>(params ReadOnlySpan<T> samples) where T : unmanaged => MemoryMarshal.AsBytes(samples).ToArray();
-
-    private static void State(Tiff tiff, params (TiffTag Tag, object[] Values)[] stated) {
-        (TiffTag Tag, object[] Values)[] fields = [
-            (TiffTag.IMAGEWIDTH, [1]), (TiffTag.IMAGELENGTH, [1]), (TiffTag.BITSPERSAMPLE, [32]), (TiffTag.SAMPLEFORMAT, [SampleFormat.IEEEFP]),
-            (TiffTag.SAMPLESPERPIXEL, [3]), (TiffTag.PHOTOMETRIC, [Photometric.RGB]), (TiffTag.PLANARCONFIG, [PlanarConfig.CONTIG]), .. stated,
-        ];
-        Assert.All(fields, field => Assert.True(tiff.SetField(field.Tag, field.Values)));
-    }
 
     public static TheoryData<int, Photometric, byte[][], float[]> Layouts => new() {
         { 16, Photometric.RGB, [Bytes((Half)0.25f, (Half)0.5f, (Half)0.75f, (Half)1f, (Half)0.125f, (Half)0.375f)], [0.25f, 0.5f, 0.75f, 1f, 1f, 0.125f, 0.375f, 1f] },

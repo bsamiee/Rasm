@@ -12,12 +12,10 @@ namespace Rasm.Storage.Files;
 internal sealed record SidecarEntry(Revision Revision, Option<int> SchemaVersion, Instant UpdatedAt, long ByteCount, long Written, ContentDigest Digest, BlobHeaders Headers) {
     public Option<(ulong VolumeId, ulong FileId)> FileId { get; init; }
 
-    internal FileReceipt Receipt(string key) => new(key, ByteCount, Digest, FileId, Revision) { Headers = Some(Headers) };
-
-    internal BlobMeta Describe(string key) => new(key, ByteCount, Some(Digest), Revision, UpdatedAt, Headers);
-
     internal FileStamp Stamp => new(FileId, ByteCount, new DateTime(Written, DateTimeKind.Utc));
 
+    internal FileReceipt Receipt(string key) => new(key, ByteCount, Digest, FileId, Revision) { Headers = Some(Headers) };
+    internal BlobMeta Describe(string key) => new(key, ByteCount, Some(Digest), Revision, UpdatedAt, Headers);
     internal Stored<T> Describe<T>(string key, T value) => new(key, value, Revision, UpdatedAt, ByteCount, SchemaVersion);
 }
 
@@ -37,7 +35,6 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
     internal sealed record PinnedFile(FileStream Stream, SidecarEntry Entry);
 
     internal FolderAddress Address { get; } = address;
-
     internal IO<Instant> Now { get; } = now;
 
     internal Durability Contained

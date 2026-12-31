@@ -29,11 +29,24 @@ public sealed class LayoutTests(RasterFixture ui) {
             Width = Fixed(width), Height = Fixed(height),
         };
 
+    private static Seq<AccessibilityNode> Realized(Mount mount)
+        => mount.Accessibility[Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
+
+    private static Sizing Within(Sizing track, float least, float most) => track with { Min = new StyleLength(least), Max = new StyleLength(most) };
+
     private Mount Mounted(View view, SKSize size, CultureInfo? culture = null) {
         HostAppearance host = ui.Host;
         SolvedTheme theme = culture is null ? ui.Solved : ui.Solved.Theme.Solved(host with { Format = new QuantityFormat(culture) }).ThrowIfFail();
         return ui.Stage(SKRect.Create(size), theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next;
     }
+
+    private Mount Hundred(PhysicalAxis along, SKSize size, CultureInfo? culture = null)
+        => Mounted(new View.Scroll(along, new View.List(along, toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict(), static key => Cell(key, 20f, 20f)) {
+            Extent = new StyleLength(20f),
+        }), size, culture);
+
+    private PresentedPane Settled(Stage stage, PaneContent pane)
+        => Assert.Single(ui.Over(stage).Show([pane], NodaTime.Duration.Zero).ThrowIfFail().Next.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
 
     // --- [PANELS]
 
@@ -158,14 +171,6 @@ public sealed class LayoutTests(RasterFixture ui) {
 
     // --- [SCROLLING]
 
-    private Mount Hundred(PhysicalAxis along, SKSize size, CultureInfo? culture = null)
-        => Mounted(new View.Scroll(along, new View.List(along, toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict(), static key => Cell(key, 20f, 20f)) {
-            Extent = new StyleLength(20f),
-        }), size, culture);
-
-    private static Seq<AccessibilityNode> Realized(Mount mount)
-        => mount.Accessibility[Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
-
     [Fact]
     public void ScrollingReplacesDistantRowsWithTheVisibleWindowAndItsNeighbours() {
         InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(40f, 40f), new Vector2(0f, -600f)) { Precise = true };
@@ -251,8 +256,6 @@ public sealed class LayoutTests(RasterFixture ui) {
             });
         });
 
-    private static Sizing Within(Sizing track, float least, float most) => track with { Min = new StyleLength(least), Max = new StyleLength(most) };
-
     [Fact]
     public void AnInvertedMaximumCannotShrinkATrackBelowItsMinimum()
         => Gen.Int[1, 200].Sample(least => {
@@ -298,9 +301,6 @@ public sealed class LayoutTests(RasterFixture ui) {
     }
 
     // --- [REGIONS]
-
-    private PresentedPane Settled(Stage stage, PaneContent pane)
-        => Assert.Single(ui.Over(stage).Show([pane], NodaTime.Duration.Zero).ThrowIfFail().Next.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
 
     [Fact]
     public void AMenuFlipsAboveAnAnchorAtTheBottomOfTheStage() {

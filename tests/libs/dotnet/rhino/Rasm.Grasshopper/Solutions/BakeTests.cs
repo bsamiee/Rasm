@@ -15,6 +15,17 @@ namespace Rasm.Grasshopper.Tests.Solutions;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class BakeTests(Fixtures fixtures) {
+    private static Tree<Point3d> Points(params double[] xs) => Garden.TreeFromList(xs.Select(static x => new Point3d(x, 0, 0)));
+    private static File3dmObject Found(File3dm file, Guid id) => Assert.IsType<File3dmObject>(file.Objects.FindId(id));
+    private static double X(GeometryBase shape) => Assert.IsType<Point>(shape).Location.X;
+    private static double PointX(RhinoDoc document, Guid id) => Assert.IsType<PointObject>(document.Objects.FindId(id)).PointGeometry.Location.X;
+
+    private static Seq<double> Held(BakeTarget target)
+        => toSeq((target switch {
+            RhinoDoc document => Conversions.Rows(document.Objects.GetObjectList(ObjectType.Point)).Map(static held => held.Geometry),
+            File3dm file => Conversions.Rows(file.Objects).Map(static held => held.Geometry),
+        }).Map(X).Order()).Strict();
+
     // --- [SLOTS]
 
     [Fact]
@@ -131,6 +142,12 @@ public sealed class BakeTests(Fixtures fixtures) {
             select unit).Bracket().OnMainThread);
     }
 
+    private static (Guid Process, int Twig, int Item, int Part, double X) Slot(File3dm file, Guid id) {
+        File3dmObject held = Found(file, id);
+        Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(held, out BakeKey key));
+        return (key.ProcessGuid, key.TwigIndex, key.ItemIndex, key.PartIndex, X(held.Geometry));
+    }
+
     [Fact]
     public Task AddingAnotherCopyLeavesTheOriginalAndUpdatingConsolidatesDuplicateSlots()
         => RhinoHost.RunAsync((
@@ -149,26 +166,4 @@ public sealed class BakeTests(Fixtures fixtures) {
                 Assert.Equal((Assert.Single(updated.Objects), 11d), (only.Attributes.ObjectId, X(only.Geometry)));
             })
             select unit).Bracket().OnMainThread);
-
-    // --- [SETUP]
-
-    private static Tree<Point3d> Points(params double[] xs) => Garden.TreeFromList(xs.Select(static x => new Point3d(x, 0, 0)));
-
-    private static File3dmObject Found(File3dm file, Guid id) => Assert.IsType<File3dmObject>(file.Objects.FindId(id));
-
-    private static (Guid Process, int Twig, int Item, int Part, double X) Slot(File3dm file, Guid id) {
-        File3dmObject held = Found(file, id);
-        Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(held, out BakeKey key));
-        return (key.ProcessGuid, key.TwigIndex, key.ItemIndex, key.PartIndex, X(held.Geometry));
-    }
-
-    private static double X(GeometryBase shape) => Assert.IsType<Point>(shape).Location.X;
-
-    private static double PointX(RhinoDoc document, Guid id) => Assert.IsType<PointObject>(document.Objects.FindId(id)).PointGeometry.Location.X;
-
-    private static Seq<double> Held(BakeTarget target)
-        => toSeq((target switch {
-            RhinoDoc document => Conversions.Rows(document.Objects.GetObjectList(ObjectType.Point)).Map(static held => held.Geometry),
-            File3dm file => Conversions.Rows(file.Objects).Map(static held => held.Geometry),
-        }).Map(X).Order()).Strict();
 }

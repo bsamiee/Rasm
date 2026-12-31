@@ -17,16 +17,21 @@ internal sealed record PictureDigest(
     object Self, Func<(XxHash128 Digest, Seq<UInt128> Edges), KernelResource, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Resource, Func<PixelSource, Fin<UInt128>> Content) {
     private sealed class Shape(Type type) {
         internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
+
         internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>
             toSeq(level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).OrderBy(static field =>
                 field.Name, StringComparer.Ordinal))).Strict();
+
         internal bool Unordered { get; } = type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(HashMap<,>)
             || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>));
+
         internal bool Enumerated { get; } = type.IsAssignableTo(typeof(IEnumerable)) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>));
         internal bool Referenceless { get; } = Unreferenced(type);
+
         internal Option<Func<XxHash128, object, XxHash128>> Packed { get; } = type.IsSZArray
             ? Optional(type.GetElementType()).Filter(static element => element.IsValueType && Unreferenced(element)).Map(static element => Written(Rows<int>, element))
             : type.IsValueType && Unreferenced(type) ? Some(Written(Raw<int>, type)) : None;
+
         internal bool Plain { get; } = Element(type) is { } element && Unreferenced(element);
 
         private static Func<XxHash128, object, XxHash128> Written(Func<XxHash128, object, XxHash128> packed, Type type)

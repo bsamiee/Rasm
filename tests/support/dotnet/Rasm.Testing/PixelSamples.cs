@@ -22,7 +22,6 @@ public static class PixelSamples {
     }
 
     public static Action<Span<float>> Fill(int width, int height, Func<(int X, int Y, int Index), Vector4> sample) => Fill(Create(width, height, sample));
-
     public static Action<Span<float>> Fill(ReadOnlyMemory<Vector4> pixels) => block => pixels.Span.CopyTo(Pixels(block, pixels.Length));
 
     private static Span<Vector4> Pixels(Span<float> block, int count) {

@@ -31,20 +31,20 @@ internal sealed record RoleStyle {
     internal float Opacity { get; }
     internal float Overhang { get; }
     internal float HalfStroke { get; }
-    private bool Faded { get; }
-    private ViewPhase Shown { get; }
-    private ViewStyle Basis { get; }
     internal SKColorF Background { get; }
     internal PaneColors Colors { get; }
-    private PaneColors Beneath { get; }
-    private SolvedTheme Solved { get; }
-    private Option<Angle> Accent { get; }
-    private HashMap<LengthProperty, StyleLength> Lengths { get; }
-
     internal Option<ColorValue> Solid { get; }
     internal Option<ColorValue> Lead { get; }
     internal PaintInputs Inputs { get; }
     internal PaintInputs FilterInputs { get; }
+
+    private bool Faded { get; }
+    private ViewPhase Shown { get; }
+    private ViewStyle Basis { get; }
+    private PaneColors Beneath { get; }
+    private SolvedTheme Solved { get; }
+    private Option<Angle> Accent { get; }
+    private HashMap<LengthProperty, StyleLength> Lengths { get; }
 
     internal RoleStyle(SolvedTheme theme, PaneColors colors, PaneColors beneath, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing,
         Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type, SKColorF background, bool ownsRole = true) {
@@ -85,6 +85,21 @@ internal sealed record RoleStyle {
         _hash = HashCode.Combine(role, Phase.Tone, Phase.Marks.Count, Accent, Motion, Opacity, Type, background);
     }
 
+    internal Option<TimingCurve> Transition => Cascaded.Transition.Filter(_ => Motion != MotionLevel.None)
+        .Map(curve => Motion == MotionLevel.Less && curve.Animates ? Solved.Timing.Fade.Reduced() : curve);
+
+    internal Seq<Paint> Fills => Cascaded.Fills.IfNone([]);
+    internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone([]);
+    internal ColorValue Text => Cascaded.Text.IfNone(s_inherited);
+    internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
+    internal Seq<FilterEffect> Filters => Cascaded.Filters.IfNone([]);
+    internal Shape Shape => Cascaded.Shape.IfNone(s_rounded);
+    internal CornerCurve Curve => Cascaded.Curve.IfNone(Solved.Theme.Rounding.Curve);
+    internal Option<Backdrop> Backdrop => Cascaded.Backdrop;
+
+    internal bool Covers => Shape is Shape.Rounded or Shape.Capsule
+        || (Shape is Shape.Placed { Inner: Shape.Rounded or Shape.Capsule, Unit: var unit } && unit.Contains(SKRect.Create(1f, 1f)));
+
     public bool Equals([NotNullWhen(true)] RoleStyle? other)
         => ReferenceEquals(this, other)
             || (other is not null && _hash == other._hash && ReferenceEquals(Role, other.Role)
@@ -94,22 +109,6 @@ internal sealed record RoleStyle {
                 && Solved == other.Solved && Enclosing == other.Enclosing);
 
     public override int GetHashCode() => _hash;
-
-    internal Option<TimingCurve> Transition => Cascaded.Transition.Filter(_ => Motion != MotionLevel.None)
-        .Map(curve => Motion == MotionLevel.Less && curve.Animates ? Solved.Timing.Fade.Reduced() : curve);
-
-    // --- [CHANNELS]
-
-    internal Seq<Paint> Fills => Cascaded.Fills.IfNone([]);
-    internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone([]);
-    internal ColorValue Text => Cascaded.Text.IfNone(s_inherited);
-    internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
-    internal Seq<FilterEffect> Filters => Cascaded.Filters.IfNone([]);
-    internal Shape Shape => Cascaded.Shape.IfNone(s_rounded);
-    internal CornerCurve Curve => Cascaded.Curve.IfNone(Solved.Theme.Rounding.Curve);
-    internal bool Covers => Shape is Shape.Rounded or Shape.Capsule
-        || (Shape is Shape.Placed { Inner: Shape.Rounded or Shape.Capsule, Unit: var unit } && unit.Contains(SKRect.Create(1f, 1f)));
-    internal Option<Backdrop> Backdrop => Cascaded.Backdrop;
 
     private ViewStyle Accessible(ViewStyle style)
         => Phase.Has(StyleState.LessTransparency) ? style with {
@@ -141,11 +140,8 @@ internal sealed record RoleStyle {
     // --- [COLORS]
 
     internal Option<SKColorF> Color(ColorValue value) => Color(value, None);
-
-    internal Seq<(Shadow Shadow, SKColorF Color)> Cast(Seq<Shadow> shadows) => shadows.Choose(shadow => Color(shadow.Color).Map(color => (Shadow: shadow, Color: color))).Strict();
-
     internal Option<SKColorF> Color(ColorValue value, Option<ColorValue> data) => Resolved(value, data).Map(static held => held.Color.Value);
-
+    internal Seq<(Shadow Shadow, SKColorF Color)> Cast(Seq<Shadow> shadows) => shadows.Choose(shadow => Color(shadow.Color).Map(color => (Shadow: shadow, Color: color))).Strict();
     internal Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data = default) => Resolved(value, data).Map(static held => held.Pigment);
 
     private Option<(Unicolour Pigment, Lazy<SKColorF> Color)> Resolved(ColorValue value, Option<ColorValue> data)
@@ -181,6 +177,7 @@ internal sealed record RoleStyle {
 
 internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {
     private static readonly DerivedCache<SolvedTheme, (PaneColors Colors, Tier Tier), Cascade> s_roots = new(capacity: 64);
+
     private static readonly DerivedCache<SolvedTheme, (Cascade Scope, Option<StyleRole> Role, HashSet<StyleState> States, Option<Fraction> Surface,
         Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), Cascade> s_entered = new(capacity: 1024);
 

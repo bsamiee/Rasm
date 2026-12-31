@@ -41,6 +41,17 @@ public class MeshFieldBenchmarks {
     [Benchmark]
     public Shapes<Curve> Levels() => _cuts = DigestValidator.Required(_scope).Run(DigestValidator.Required(_contours));
 
+    private void Validate(Shapes<Curve> contours) {
+        double length = double.Hypot(Extent, Extent * Slope);
+        double tolerance = ModelGrid.Model.Absolute;
+        DigestValidator.Require(nameof(Levels), contours.Values.Count == _levels.Count && contours.Values.Zip(contours.Sources).ForAll(row =>
+            row.Second is [var level]
+            && double.Abs(row.First.GetLength() - length) <= tolerance
+            && row.First.TryGetPolyline(out Polyline points) && points.All(point => double.Abs(point.X + Slope * double.Abs(point.Y - Extent / 2d) - _levels[level]) <= tolerance)
+            && double.Abs(double.Min(row.First.PointAtStart.Y, row.First.PointAtEnd.Y)) <= tolerance
+            && double.Abs(double.Max(row.First.PointAtStart.Y, row.First.PointAtEnd.Y) - Extent) <= tolerance));
+    }
+
     [IterationCleanup]
     public void Verify() {
         using Shapes<Curve> cuts = DigestValidator.Required(Interlocked.Exchange(ref _cuts, value: null));
@@ -51,17 +62,6 @@ public class MeshFieldBenchmarks {
     public void Release() {
         using Shapes<Curve>? remaining = Interlocked.Exchange(ref _cuts, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
-    }
-
-    private void Validate(Shapes<Curve> contours) {
-        double length = double.Hypot(Extent, Extent * Slope);
-        double tolerance = ModelGrid.Model.Absolute;
-        DigestValidator.Require(nameof(Levels), contours.Values.Count == _levels.Count && contours.Values.Zip(contours.Sources).ForAll(row =>
-            row.Second is [var level]
-            && double.Abs(row.First.GetLength() - length) <= tolerance
-            && row.First.TryGetPolyline(out Polyline points) && points.All(point => double.Abs(point.X + Slope * double.Abs(point.Y - Extent / 2d) - _levels[level]) <= tolerance)
-            && double.Abs(double.Min(row.First.PointAtStart.Y, row.First.PointAtEnd.Y)) <= tolerance
-            && double.Abs(double.Max(row.First.PointAtStart.Y, row.First.PointAtEnd.Y) - Extent) <= tolerance));
     }
 }
 
@@ -94,6 +94,14 @@ public class ImplicitMeshBenchmarks {
     [Benchmark]
     public Shapes<Mesh> Isosurface() => _surface = RhinoBenchHost.Run(DigestValidator.Required(_extract), Cancellation);
 
+    private (int Vertices, int Faces) Validate(Shapes<Mesh> result) {
+        DigestValidator.Require(nameof(Isosurface), result.Values is [var mesh] && mesh.IsValid && mesh.Faces.Count > 0
+            && mesh.Vertices.ToPoint3dArray().All(point =>
+                double.Abs(double.Sin(point.X) * double.Cos(point.Y) + double.Sin(point.Y) * double.Cos(point.Z) + double.Sin(point.Z) * double.Cos(point.X)) <= Span / Resolution));
+        Mesh extracted = result.Values[0];
+        return (extracted.Vertices.Count, extracted.Faces.Count);
+    }
+
     [IterationCleanup]
     public void Verify() {
         using Shapes<Mesh> result = DigestValidator.Required(Interlocked.Exchange(ref _surface, value: null));
@@ -104,12 +112,4 @@ public class ImplicitMeshBenchmarks {
 
     [GlobalCleanup]
     public void Release() => Interlocked.Exchange(ref _surface, value: null)?.Dispose();
-
-    private (int Vertices, int Faces) Validate(Shapes<Mesh> result) {
-        DigestValidator.Require(nameof(Isosurface), result.Values is [var mesh] && mesh.IsValid && mesh.Faces.Count > 0
-            && mesh.Vertices.ToPoint3dArray().All(point =>
-                double.Abs(double.Sin(point.X) * double.Cos(point.Y) + double.Sin(point.Y) * double.Cos(point.Z) + double.Sin(point.Z) * double.Cos(point.X)) <= Span / Resolution));
-        Mesh extracted = result.Values[0];
-        return (extracted.Vertices.Count, extracted.Faces.Count);
-    }
 }

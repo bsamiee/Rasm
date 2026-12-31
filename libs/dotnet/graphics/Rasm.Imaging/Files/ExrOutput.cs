@@ -15,17 +15,15 @@ namespace Rasm.Imaging.Files;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ExrOutput {
-    private static readonly WriterLimits s_limits = new(maximumUncompressedBlockByteCount: System.Array.MaxLength, maximumEncodedBlockByteCount: System.Array.MaxLength);
-
     private sealed record LayerPlan(ExrLayer<PixelReader> Source, bool Colored, OutputDepth Depth, Seq<Channel> Channels) {
+        internal bool Integers => Channels[0].PixelType is PixelType.UInt;
+
         internal static LayerPlan Of(ExrLayer<PixelReader> source, OutputDepth color) {
             bool colored = source is { Channels.Alpha.IsSome: true, Pixels.Content: PixelContent.Colors };
             OutputDepth depth = source.Depth.IfNone(colored ? color : OutputDepth.Float32);
             PixelType type = source is { Channels.Names.Count: 1, Pixels.Integers: true } ? PixelType.UInt : depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float;
             return new(source, colored, depth, source.Channels.Names.Map(name => new Channel(source.Name.Match(layer => $"{layer}.{name}", () => name), type)).Strict());
         }
-
-        internal bool Integers => Channels[0].PixelType is PixelType.UInt;
 
         internal Rows Rows(PixelFrame frame, Rectangle region) {
             (int row, int column) = (region.Y - frame.Origin.Y, region.X - frame.Origin.X);
@@ -81,16 +79,6 @@ internal static class ExrOutput {
         private readonly long[] _table = new long[offsets[^1]];
         private readonly long _end = stream.Position;
 
-        internal async ValueTask<Fin<Unit>> StoredAsync(int part, int block, ImmutableArray<int> place, ReadOnlyMemory<byte> chunk, CancellationToken token) {
-            int entry = offsets[part] + block;
-            if (_table[entry] is not 0L) return Fault.Of(ImagingReason.Repeated, (part, block));
-
-            _table[entry] = stream.Position - origin;
-            await stream.WriteAsync(MemoryMarshal.AsBytes([.. multipart ? [part] : System.Array.Empty<int>(), .. place]).ToArray(), token).ConfigureAwait(false);
-            await stream.WriteAsync(chunk, token).ConfigureAwait(false);
-            return unit;
-        }
-
         internal IO<Unit> Ended
             => IO.lift(Fault.Unless(!_table.Contains(0L), ImagingReason.Refused, _table.Count(static offset => offset is 0L))).Bind(_ => IO.liftVAsync(async environment => {
                 long after = stream.Position;
@@ -101,6 +89,16 @@ internal static class ExrOutput {
                 await stream.FlushAsync(environment.Token).ConfigureAwait(false);
                 return unit;
             }));
+
+        internal async ValueTask<Fin<Unit>> StoredAsync(int part, int block, ImmutableArray<int> place, ReadOnlyMemory<byte> chunk, CancellationToken token) {
+            int entry = offsets[part] + block;
+            if (_table[entry] is not 0L) return Fault.Of(ImagingReason.Repeated, (part, block));
+
+            _table[entry] = stream.Position - origin;
+            await stream.WriteAsync(MemoryMarshal.AsBytes([.. multipart ? [part] : System.Array.Empty<int>(), .. place]).ToArray(), token).ConfigureAwait(false);
+            await stream.WriteAsync(chunk, token).ConfigureAwait(false);
+            return unit;
+        }
     }
 
     private sealed class Lane : IDisposable {
@@ -136,6 +134,7 @@ internal static class ExrOutput {
         private readonly ImmutableArray<(LayerPlan Plan, StreamingImageResizer Resizer, ArrayPoolBufferWriter<Vector4> Pixels, ArrayPoolBufferWriter<uint> Integers)> _layers = [.. layers.Map(layer => (
             layer, new StreamingImageResizer(full.Width, full.Height, half.Width, half.Height, 4, PixelType.Float, ResizeFilter.Box),
             new ArrayPoolBufferWriter<Vector4>(), new ArrayPoolBufferWriter<uint>()))];
+
         private int _top;
         private int _taken;
 
@@ -191,6 +190,8 @@ internal static class ExrOutput {
             layer.Integers.Dispose();
         });
     }
+
+    private static readonly WriterLimits s_limits = new(maximumUncompressedBlockByteCount: System.Array.MaxLength, maximumEncodedBlockByteCount: System.Array.MaxLength);
 
     // --- [PLANNING]
 

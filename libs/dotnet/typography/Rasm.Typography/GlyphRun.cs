@@ -16,20 +16,13 @@ internal enum RunKind {
 public sealed record GlyphRun {
     private static readonly Comparer<int> s_descending = Comparer<int>.Create(static (first, second) => second.CompareTo(first));
 
-    internal GlyphRun(ResolvedStyle style, SKTypeface typeface) => (Style, Typeface) = (style, typeface);
-
     public SKTypeface Typeface { get; }
     public ReadOnlyMemory<ushort> Glyphs { get; internal init; }
     public ReadOnlyMemory<SKPoint> Positions { get; internal init; }
     public ReadOnlyMemory<float> Advances { get; internal init; }
     public SKFontMetrics Metrics { get; internal init; }
-    public Option<int> Source => Style.Source;
-    public float Size => Style.FontSize * Em;
-    public TextDirection Direction => Bidi.Direction(BidiLevel);
-    public float Width => AdvanceTo(End);
     internal RunKind Kind { get; init; }
     internal float Rise { get; init; }
-    internal float Origin => Direction is TextDirection.RightToLeft ? Carets.Span[^1] : Carets.Span[0];
     internal ResolvedStyle Style { get; }
     internal int Start { get; init; }
     internal int Length { get; init; }
@@ -41,8 +34,15 @@ public sealed record GlyphRun {
     internal float Em { get; init; }
     internal bool HasColorBitmaps { get; init; }
     internal bool IsTab { get; private init; }
-    internal int End => Start + Length;
 
+    internal GlyphRun(ResolvedStyle style, SKTypeface typeface) => (Style, Typeface) = (style, typeface);
+
+    public Option<int> Source => Style.Source;
+    public float Size => Style.FontSize * Em;
+    public TextDirection Direction => Bidi.Direction(BidiLevel);
+    public float Width => AdvanceTo(End);
+    internal float Origin => Direction is TextDirection.RightToLeft ? Carets.Span[^1] : Carets.Span[0];
+    internal int End => Start + Length;
     private Comparer<int> Order => Direction is TextDirection.RightToLeft ? s_descending : Comparer<int>.Default;
 
     // --- [DRAWING]
@@ -86,7 +86,6 @@ public sealed record GlyphRun {
     // --- [MEASUREMENT]
 
     internal float Caret(int index) => Carets.Span[int.Clamp(index - Start, 0, Length)] - Origin;
-
     internal float AdvanceTo(int offset) => (Carets.Span[offset - Start] - Carets.Span[0]) * (Direction is TextDirection.RightToLeft ? -1f : 1f);
 
     internal static (float Baseline, float Height) Extent(SKFontMetrics metrics, float lineHeight, float rise = 0f, (float Baseline, float Height) minimum = default) {

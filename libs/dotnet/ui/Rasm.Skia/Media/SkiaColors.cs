@@ -69,6 +69,7 @@ internal sealed class ColorBoundary {
 internal static class SkiaColors {
     private const double Toe = 1d / 4096d;
     private const int RoundTrip = 6;
+
     private static readonly float[] s_probes = [1f / 64f, 0.05f, 0.25f, 0.5f, 0.75f];
     private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_fitted = [];
 
@@ -141,9 +142,7 @@ internal static class SkiaColors {
 
     extension(SKColorF color) {
         internal Unicolour ToUnicolour() => new(ColourSpace.Rgb, color.Red, color.Green, color.Blue, color.Alpha);
-
         internal Unicolour ToUnicolour(Configuration gamut) => gamut == Configuration.Default ? color.ToUnicolour() : color.ToUnicolour().ConvertToConfiguration(gamut);
-
         internal double Contrast(SKColorF ground) => color.ToUnicolour().ContrastOver(ground.ToUnicolour());
 
         internal SKColorFilter Tinting(bool mask = true) {

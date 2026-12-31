@@ -45,6 +45,9 @@ public closed record Notation {
     public Seq<UnitKey> Subunits { get; init; }
     public Option<UnitKey> Stored { get; init; }
 
+    private static Option<UnitInfo> Registered(UnitKey unit)
+        => UnitsNetSetup.Default.Quantities.TryGetUnitInfo(unit, out UnitInfo? info) ? Some(info) : None;
+
     // --- [UNITS]
 
     public Option<UnitInfo> UnitInfo
@@ -90,13 +93,13 @@ public closed record Notation {
 
     internal static bool Additive(UnitInfo unit) => QuantityValue.IsZero(unit.ConversionToBase.Evaluate(QuantityValue.Zero));
 
-    private static Option<UnitInfo> Registered(UnitKey unit)
-        => UnitsNetSetup.Default.Quantities.TryGetUnitInfo(unit, out UnitInfo? info) ? Some(info) : None;
-
     // --- [CONVERSION]
 
-    public double FromBase(double value) => Converted(Grounded(value), UnitInfo, fromBase: true);
+    private Option<UnitInfo> StoredUnit => Stored.Bind(Registered);
+    internal double ZeroBase => ToBase(0d) is var zero && double.IsFinite(zero) ? zero : 0d;
+    internal bool Uniform => UnitInfo.ForAll(static unit => unit.ConversionToBase is { Exponent: 1, NestedFunction: null });
 
+    public double FromBase(double value) => Converted(Grounded(value), UnitInfo, fromBase: true);
     public double ToBase(double value) => Converted(Converted(value, UnitInfo, fromBase: false), StoredUnit, fromBase: true);
 
     public double DeltaFromBase(double delta, double around = 0d)
@@ -105,18 +108,11 @@ public closed record Notation {
     public double DeltaToBase(double delta, double around = 0d)
         => Converted(Converted(delta, UnitInfo, fromBase: false, Grounded(around)), StoredUnit, fromBase: true, Grounded(around));
 
-    private Option<UnitInfo> StoredUnit => Stored.Bind(Registered);
-
     internal double Grounded(double value) => Converted(value, StoredUnit, fromBase: false);
-
     internal double Kept(double value) => Converted(value, StoredUnit, fromBase: true);
 
     internal QuantityValue Returned(QuantityValue value, Option<QuantityValue> around = default)
         => StoredUnit.Map(unit => Converted(value, unit, fromBase: true, around)).IfNone(value);
-
-    internal double ZeroBase => ToBase(0d) is var zero && double.IsFinite(zero) ? zero : 0d;
-
-    internal bool Uniform => UnitInfo.ForAll(static unit => unit.ConversionToBase is { Exponent: 1, NestedFunction: null });
 
     internal double Raised(double factor)
         => this switch {
@@ -184,14 +180,23 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         ["tau"] = double.Tau,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
+    [GeneratedRegex("[^\u0000-\u007F]", RegexOptions.CultureInvariant)]
+    private static partial Regex LocalCharacters { get; }
+
+    [GeneratedRegex("(?<=[0-9])\\.(?=[0-9])", RegexOptions.CultureInvariant)]
+    private static partial Regex DecimalPoint { get; }
+
+    [GeneratedRegex("⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+", RegexOptions.CultureInvariant)]
+    private static partial Regex Superscripts { get; }
+
     public Func<Notation, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Notation, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
-
     public bool Grouped { get; init; }
-
     private double SpatialFactor { get; init; } = 1d;
 
     private DurationPattern TimePattern => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", Culture);
+    private string Point => Regex.Escape(Culture.NumberFormat.NumberDecimalSeparator);
+    private string RationalPattern => $"[0-9]+/[0-9]+(?![0-9]|{Point}[0-9])";
 
     public QuantityFormat Rescaled(double factor)
         => SpatialFactor * factor is > 0d and < double.PositiveInfinity and var combined && combined != SpatialFactor
@@ -296,7 +301,6 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     // --- [READING]
 
     public Fin<double> Read(Notation notation, double whole, string text) => ReadAmount(notation, whole, text);
-
     public Fin<double> ReadDelta(Notation notation, double current, string text) => ReadAmount(notation, current, text, Some(1));
 
     public Fin<double> Read(Scale scale, double current, string text)
@@ -495,9 +499,9 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
 
     // --- [TEXT]
 
-    private string Point => Regex.Escape(Culture.NumberFormat.NumberDecimalSeparator);
-
-    private string RationalPattern => $"[0-9]+/[0-9]+(?![0-9]|{Point}[0-9])";
+    public static string DecimalDigits(string text)
+        => Ascii.IsValid(text) ? text : string.Concat(text.EnumerateRunes().Select(static rune =>
+            Rune.GetUnicodeCategory(rune) is UnicodeCategory.DecimalDigitNumber ? ((char)('0' + (int)Rune.GetNumericValue(rune))).ToString() : rune.ToString()));
 
     private string AmountPattern() {
         NumberFormatInfo format = Culture.NumberFormat;
@@ -542,19 +546,6 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         }).Replace('"', '″');
     }
 
-    public static string DecimalDigits(string text)
-        => Ascii.IsValid(text) ? text : string.Concat(text.EnumerateRunes().Select(static rune =>
-            Rune.GetUnicodeCategory(rune) is UnicodeCategory.DecimalDigitNumber ? ((char)('0' + (int)Rune.GetNumericValue(rune))).ToString() : rune.ToString()));
-
     private static string Replaced(string text, string before, string after)
         => before.Length is 0 || string.Equals(before, after, StringComparison.Ordinal) ? text : text.Replace(before, after, StringComparison.Ordinal);
-
-    [GeneratedRegex("[^\u0000-\u007F]", RegexOptions.CultureInvariant)]
-    private static partial Regex LocalCharacters { get; }
-
-    [GeneratedRegex("(?<=[0-9])\\.(?=[0-9])", RegexOptions.CultureInvariant)]
-    private static partial Regex DecimalPoint { get; }
-
-    [GeneratedRegex("⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+", RegexOptions.CultureInvariant)]
-    private static partial Regex Superscripts { get; }
 }

@@ -67,5 +67,4 @@ public sealed partial class PlaneRole {
 }
 
 public sealed record DepthMeters(Picture Distances, float Meters) : PictureGenerator;
-
 public sealed record UnitNormals(Picture Sums) : PictureGenerator;

@@ -26,9 +26,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     public sealed record Depth : Defocus {
         public Option<UnitsNet.Length> FocusDistance { get; init; }
-
         public Option<Lens> Lens { get; init; }
-
         public Option<Vector3> FocusNormal { get; init; }
     }
 
@@ -58,12 +56,13 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     public Varying<ShortSideLength> Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.02f));
     public LensPupil Pupil { get; init; } = LensPupil.Round;
     public LensGlass Glass { get; init; } = LensGlass.Default;
+
     [Range(0d, 12d)][Usual(0d, 4d)] public float Highlights { get; init; }
+
     public Option<string> Opening { get; init; }
     public bool GrainKept { get; init; }
 
     public bool Idle => (float)Radius.Value is 0f || Pupil.Iris.Obstruction is 1f;
-
     public EffectNeeds Needs => new EffectNeeds { Guides = this is Depth ? [PlaneRole.Depth] : [], Images = Opening.ToSeq() } + Radius.Needs;
 
     public Option<EffectReach> Reach(EffectContext context) => GrainKept ? None : Bokeh.Reach(context, Radius, Blurred);
@@ -140,6 +139,7 @@ public sealed record DefocusFilter(LensPupil Pupil, double Radius) : ImageFilter
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Bokeh {
+
     // --- [WINDOWS]
 
     internal static Option<EffectReach> Reach(EffectContext context, Varying<ShortSideLength> radius, Func<Picture, EffectContext, Fin<Option<DefocusFilter>>> blurred)

@@ -20,21 +20,6 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 
 [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
 public sealed class LayoutTests {
-    private static IO<RelayGraph> Placed(PointF[] pivots, params Seq<(int Source, int Target)> wires)
-        => from graph in RelayGraph.Of(pivots.Length, wires)
-           from laid in IO.lift(() => Assert.All(graph.Relays, (relay, at) => {
-               relay.Attributes.Pivot = pivots[at];
-               relay.Attributes.Layout(Shape.Default);
-           })).OnMainThread
-           select graph;
-
-    private static IO<EditResult> Arranged(RelayGraph graph, params Seq<ObjectPlacement> placements)
-        => graph.Document.Edit(("Arrange", "Relays"), DocumentEdit.Arrange(ObjectQuery.Everything, placements));
-
-    private static Seq<PointF> Pivots(RelayGraph graph) => graph.Relays.Map(static relay => relay.Attributes.Pivot).Strict();
-
-    private static Seq<RectangleF> Bounds(RelayGraph graph) => graph.Relays.Map(static relay => relay.Attributes.AggregateBounds).Strict();
-
     [Fact]
     public Task AJointAlignmentAndStackUsesVisualOrderAndUndoesInOneStep()
         => Gen.Int[1, 80].Select(Gen.Int[-500, 500]).SampleAsync(static async (gap, origin) => {
@@ -140,4 +125,18 @@ public sealed class LayoutTests {
                 Assert.Equal(new PointF(230, 205), Pivots(graph)[1]);
             })
             select unit).Bracket().OnMainThread);
+
+    private static IO<RelayGraph> Placed(PointF[] pivots, params Seq<(int Source, int Target)> wires)
+        => from graph in RelayGraph.Of(pivots.Length, wires)
+           from laid in IO.lift(() => Assert.All(graph.Relays, (relay, at) => {
+               relay.Attributes.Pivot = pivots[at];
+               relay.Attributes.Layout(Shape.Default);
+           })).OnMainThread
+           select graph;
+
+    private static IO<EditResult> Arranged(RelayGraph graph, params Seq<ObjectPlacement> placements)
+        => graph.Document.Edit(("Arrange", "Relays"), DocumentEdit.Arrange(ObjectQuery.Everything, placements));
+
+    private static Seq<PointF> Pivots(RelayGraph graph) => graph.Relays.Map(static relay => relay.Attributes.Pivot).Strict();
+    private static Seq<RectangleF> Bounds(RelayGraph graph) => graph.Relays.Map(static relay => relay.Attributes.AggregateBounds).Strict();
 }

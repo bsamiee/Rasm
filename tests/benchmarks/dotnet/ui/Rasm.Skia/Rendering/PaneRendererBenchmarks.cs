@@ -75,18 +75,6 @@ public class PaneRendererBenchmarks : IDisposable {
     [Benchmark]
     public Unit Draw() => DigestValidator.Required(_paint).Run();
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            SKSurface surface = DigestValidator.Required(_surface);
-            DigestValidator.Require(nameof(Draw), EraseRow(surface, _row) != _expected);
-            _ = Draw();
-            DigestValidator.RequireEqual(nameof(Draw), _expected, PixelDigest(surface));
-        } finally {
-            Dispose();
-        }
-    }
-
     private static ulong EraseRow(SKSurface surface, SKRect row) {
         SKCanvas canvas = surface.Canvas;
         using (new SKAutoCanvasRestore(canvas)) {
@@ -100,6 +88,18 @@ public class PaneRendererBenchmarks : IDisposable {
     private static ulong PixelDigest(SKSurface surface) {
         using SKPixmap pixels = surface.PeekPixels();
         return DigestValidator.HashSpan(pixels.GetPixelSpan());
+    }
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            SKSurface surface = DigestValidator.Required(_surface);
+            DigestValidator.Require(nameof(Draw), EraseRow(surface, _row) != _expected);
+            _ = Draw();
+            DigestValidator.RequireEqual(nameof(Draw), _expected, PixelDigest(surface));
+        } finally {
+            Dispose();
+        }
     }
 
     public void Dispose() {

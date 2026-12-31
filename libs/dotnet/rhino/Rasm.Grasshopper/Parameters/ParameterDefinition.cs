@@ -103,11 +103,8 @@ public sealed record PinDefinition<T>(Guid Id, T Fallback) : ValueDefinition<T>(
 
 internal interface IDeclaredParameter : IDragAware {
     public bool CanDrag { get; }
-
     public bool HasActiveModifiers { get; }
-
     public bool Shades { get; }
-
     public FrozenSet<string> ValueNames { get; }
 }
 
@@ -115,8 +112,6 @@ internal interface IDeclaredParameter : IDragAware {
 
 public static class ParameterValue {
     extension(IParameter parameter) {
-        public bool IsDriven() => parameter.Inputs.Count > 0 || parameter.IsModified;
-
         internal bool IsModified
             => !parameter.Modifiers.IsEmpty
                 || (parameter is AbstractParameter { ExpressionEnabled: true, ExpressionText: var expression } && !string.IsNullOrWhiteSpace(expression))
@@ -126,6 +121,8 @@ public static class ParameterValue {
             => Optional(parameter.Document).Exists(document =>
                 WireGraph.Ends(document, parameter.Inputs).Exists(source => source is Listen { ClusterInput: true } && Presetless(document, source.Outputs))
                 || WireGraph.Ends(document, parameter.Outputs).Exists(target => target is Shout { ClusterOutput: true } && Presetless(document, target.Inputs)));
+
+        public bool IsDriven() => parameter.Inputs.Count > 0 || parameter.IsModified;
     }
 
     private static bool Presetless(Document document, Connections wires)

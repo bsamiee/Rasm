@@ -14,10 +14,7 @@ namespace Rasm.RhinoCommon.Documents.Annotation;
 
 public sealed record DrawnCurve(Curve Curve, Option<LineRole> Role) {
     public Option<StrokeStyle> Stroke { get; init; }
-
     public Option<(PlacedObject Source, ClippingPlaneObject Clipper)> Section { get; init; }
-
-    // --- [DRAWING]
 
     public static IO<Seq<Guid>> Draw(
         RhinoDoc doc, Seq<DrawnCurve> curves, LineGroup lineGroup, Transform placement, ObjectAttributes attributes,
@@ -59,8 +56,6 @@ public sealed record DrawnCurve(Curve Curve, Option<LineRole> Role) {
 
     private static IO<ObjectAttributes> Styled(RhinoDoc doc, StrokeStyle stroke, ObjectAttributes attributes)
         => use(attributes.Duplicate).Bind(held => Linetypes.Worn(doc, stroke).Bind(worn => EditStage.InPlace<ObjectAttributes>().Apply(held, worn)));
-
-    // --- [SECTIONS]
 
     private static IO<ObjectAttributes> Edged(SectionStyle style, ObjectAttributes cut)
         => from held in use(cut.Duplicate)

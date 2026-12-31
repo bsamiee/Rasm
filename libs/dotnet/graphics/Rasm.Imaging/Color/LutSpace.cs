@@ -48,8 +48,6 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 
     public ColorTransform Around(ColorEncoding working, ColorTransform step) => ColorTransform.Of([working.To(Encoding), Into, step, Back, Encoding.To(working)]);
 
-    // --- [BAKING]
-
     public IO<ColorTransform> Baked(IRenderer renderer, int size, Func<Picture, Picture> graded, Gamut working, ColorEncoding target)
         => from nodes in IO.lift(Nodes(size, renderer.Largest))
            from extent in IO.lift(Folded(nodes, renderer.Largest))

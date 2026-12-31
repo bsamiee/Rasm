@@ -9,13 +9,11 @@ namespace Rasm.S3;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, ContentDigest> Digests, Option<string> Version, Option<string> Provenance) {
+    internal const string ProvenanceField = "publication-entry";
     private const string MetadataPrefix = "x-amz-meta-";
     private const string DigestPrefix = "digest-";
-    internal const string ProvenanceField = "publication-entry";
 
     internal bool Holds(FileReceipt receipt) => Blob.ByteCount == receipt.ByteCount && Digests.Find(receipt.Digest.Kind) == Some(receipt.Digest);
-
-    private static string Field(string name) => name.StartsWith(MetadataPrefix, StringComparison.OrdinalIgnoreCase) ? name[MetadataPrefix.Length..] : name;
 
     internal static string Name(DigestKind kind) => DigestPrefix + kind.Key;
 
@@ -72,20 +70,19 @@ internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, Content
         => ContentDigest.TryParse(text, CultureInfo.InvariantCulture, out ContentDigest? digest) && digest.Kind == kind
             ? digest
             : Fault.Of(StorageReason.Corrupt, (Key: key, Kind: kind, Text: text));
+
+    private static string Field(string name) => name.StartsWith(MetadataPrefix, StringComparison.OrdinalIgnoreCase) ? name[MetadataPrefix.Length..] : name;
 }
 
 internal sealed class ObjectStream(IDisposable response, Stream content, string key, long length, Action? release) : Stream {
     private IDisposable? _response = response;
     private long _remaining = length;
 
-    public override bool CanRead => _response is not null && content.CanRead;
-
-    public override bool CanSeek => false;
-
-    public override bool CanWrite => false;
-
     public override long Length { get; } = length;
 
+    public override bool CanRead => _response is not null && content.CanRead;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
     public override long Position { get => Length - _remaining; set => throw new NotSupportedException(); }
 
     public override int Read(Span<byte> buffer) {
@@ -118,11 +115,8 @@ internal sealed class ObjectStream(IDisposable response, Stream content, string 
     }
 
     public override void Flush() => throw new NotSupportedException();
-
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
     public override void SetLength(long value) => throw new NotSupportedException();
-
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     protected override void Dispose(bool disposing) {

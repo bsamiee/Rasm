@@ -26,11 +26,8 @@ public sealed record PlacedScene(Seq<BoundedObject> Subject, Seq<BoundedObject> 
 
 public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Reach) {
     public Vector3d Rain { get; init; } = -Vector3d.ZAxis;
-
     public Option<double> Gap { get; init; }
-
     public Option<Guid> Viewport { get; init; }
-
     public ObjectTarget Among { get; init; } = ObjectTarget.All.Shaped;
 
     public IO<PlacedScene> Find(Conditions conditions, RhinoDoc doc, ObjectTarget subject)
@@ -79,35 +76,6 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
     }
 }
 
-public static class SurfaceParts {
-    extension(Mesh mesh) {
-        public Seq<Point3d> TriangleCorners {
-            get {
-                Point3d[] points = mesh.Vertices.ToPoint3dArray();
-                return toSeq(mesh.Faces.ToIntArray(asTriangles: true)).Map(vertex => points[vertex]).Strict();
-            }
-        }
-    }
-
-    extension(Extrusion extrusion) {
-        public Seq<ComponentIndex> Sides => [
-            .. Enumerable.Range(0, extrusion.ProfileCount).Select(static index => new ComponentIndex(ComponentIndexType.ExtrusionWallSurface, index)),
-            .. Conversions.Present(extrusion.IsCappedAtBottom, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 0)).ToSeq(),
-            .. Conversions.Present(extrusion.IsCappedAtTop, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 1)).ToSeq(),
-        ];
-    }
-
-    extension(SubD subd) {
-        public Option<ComponentIndex> FaceOf(BrepFace patch) {
-            uint id = patch.ProxyBrepSubDFaceId switch {
-                0 when subd.ClosestPoint(patch.PointAt(patch.Domain(0).Mid, patch.Domain(1).Mid), out Point3d _, out SubDComponentParameter parameter) => parameter.ActiveFaceId,
-                var known => known,
-            };
-            return Conversions.Present(id is not 0u, new ComponentIndex(ComponentIndexType.SubdFace, (int)id));
-        }
-    }
-}
-
 public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<ComponentIndex>> Faces) {
     private sealed record Part(Mesh Mesh, Func<int, Option<ComponentIndex>> Name);
 
@@ -123,6 +91,9 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
             .Map(static rows => toHashMap(rows))
             .Map(meshes => bodies.Choose(body => meshes.Find(body.Object.Object.RuntimeSerialNumber).Filter(static made => made.Mesh.Faces.Count > 0)
                 .Map(made => new PlacedMesh(body, made.Mesh, made.Faces))).Strict());
+
+    private static IO<Unit> Turned(Mesh mesh)
+        => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true));
 
     // --- [PARTS]
 
@@ -174,13 +145,41 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
                select (Mesh: mesh, Faces: faces))
            select closed;
 
-    private static IO<Unit> Turned(Mesh mesh)
-        => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true));
-
     private static Seq<Option<ComponentIndex>> Named(Mesh raw, Seq<Option<ComponentIndex>> names, Mesh mesh)
         => (Same: raw.Faces.Count == mesh.Faces.Count, names.Distinct().Strict()) switch {
             (true, _) => names,
             (false, [var only]) => toSeq(Range(0, mesh.Faces.Count)).Map(_ => only).Strict(),
             _ => toSeq(Range(0, mesh.Faces.Count)).Map(face => Optional(raw.ClosestMeshPoint(mesh.Faces.GetFaceCenter(face), 0d)).Bind(found => names[found.FaceIndex])).Strict(),
         };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class SurfaceParts {
+    extension(Mesh mesh) {
+        public Seq<Point3d> TriangleCorners {
+            get {
+                Point3d[] points = mesh.Vertices.ToPoint3dArray();
+                return toSeq(mesh.Faces.ToIntArray(asTriangles: true)).Map(vertex => points[vertex]).Strict();
+            }
+        }
+    }
+
+    extension(Extrusion extrusion) {
+        public Seq<ComponentIndex> Sides => [
+            .. Enumerable.Range(0, extrusion.ProfileCount).Select(static index => new ComponentIndex(ComponentIndexType.ExtrusionWallSurface, index)),
+            .. Conversions.Present(extrusion.IsCappedAtBottom, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 0)).ToSeq(),
+            .. Conversions.Present(extrusion.IsCappedAtTop, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 1)).ToSeq(),
+        ];
+    }
+
+    extension(SubD subd) {
+        public Option<ComponentIndex> FaceOf(BrepFace patch) {
+            uint id = patch.ProxyBrepSubDFaceId switch {
+                0 when subd.ClosestPoint(patch.PointAt(patch.Domain(0).Mid, patch.Domain(1).Mid), out Point3d _, out SubDComponentParameter parameter) => parameter.ActiveFaceId,
+                var known => known,
+            };
+            return Conversions.Present(id is not 0u, new ComponentIndex(ComponentIndexType.SubdFace, (int)id));
+        }
+    }
 }

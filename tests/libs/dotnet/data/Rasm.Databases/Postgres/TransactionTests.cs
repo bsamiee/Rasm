@@ -25,7 +25,6 @@ public sealed record Statement(Guid Id, long Total);
 
 public sealed class StatementProjection : SingleStreamProjection<Statement, Guid> {
     public static Statement Create(Posted entry) => new(entry.Account, entry.Amount);
-
     public static Statement Apply(Posted entry, Statement statement) => statement with { Total = statement.Total + entry.Amount };
 }
 
@@ -36,8 +35,11 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     private sealed record Account(string Name, long Amount);
 
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUtc(2026, 1, 1, 0, 0));
+
     private static readonly StoreSchema s_accounts = StoreSchema.Empty.Entity<Account>(static map => map
         .HasAttribute(new TableAttribute("accounts") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Name));
+
+    // --- [RECORDS]
 
     [Fact(Timeout = 60_000)]
     public async Task ASerializableRetryRecomputesTheBalanceFromTheWinningCommit() {
@@ -118,6 +120,8 @@ public sealed class TransactionTests(PostgresCluster cluster) {
         Assert.Equal(rows.LongLength, count);
         Assert.Equivalent(new Account[] { new(new string('آ', 90000) + "\n\"", 3), new("cash", 7) }, rows, strict: true);
     }
+
+    // --- [EVENTS]
 
     [Fact(Timeout = 60_000)]
     public async Task ACommittedEventCannotAdvanceTheLogPastAnEarlierUncommittedSequence() {

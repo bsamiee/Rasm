@@ -34,9 +34,6 @@ public sealed record NamedCallback(string Name) {
                 select handler).OnMainThread,
             handler => IO.lift(() => Remove(handler)).OnMainThread).Map(unit);
 
-    private Unit Remove(EventHandler<NamedParametersEventArgs> handler)
-        => ReferenceEquals(HostUtils._namedCallbacks.GetValueOrDefault(Name), handler) ? fun(() => HostUtils.RemoveNamedCallback(Name))() : unit;
-
     public static Option<Unit> Handled(NamedParametersEventArgs args) => Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);
 
     public IO<T> Call<T>(Action<NamedParametersEventArgs> arguments, Func<NamedParametersEventArgs, Option<T>> read)
@@ -45,17 +42,17 @@ public sealed record NamedCallback(string Name) {
             from executed in IO.lift(() => Fault.Unless(HostUtils.ExecuteNamedCallback(Name, args), RhinoReason.Declined, Name))
             from value in IO.lift(Conversions.Required(read(args), subject: Name))
             select value).Bracket().OnMainThread;
+
+    private Unit Remove(EventHandler<NamedParametersEventArgs> handler)
+        => ReferenceEquals(HostUtils._namedCallbacks.GetValueOrDefault(Name), handler) ? fun(() => HostUtils.RemoveNamedCallback(Name))() : unit;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class ApplicationEvents {
     public static HostEvent<Unit> Initialized { get; } = HostEvent.Of(static h => RhinoApp.Initialized += h, static h => RhinoApp.Initialized -= h);
-
     public static HostEvent<Unit> Closing { get; } = HostEvent.Of(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h);
-
     public static HostEvent<Unit> EscapeKeyPressed { get; } = HostEvent.Of(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h);
-
     public static HostEvent<Unit> MainLoop { get; } = HostEvent.Of(static h => RhinoApp.MainLoop += h, static h => RhinoApp.MainLoop -= h);
 
     public static HostEvent<Unit> Fronted { get; } =
@@ -63,7 +60,6 @@ public static unsafe class ApplicationEvents {
             .Choose(static _ => Conversions.Present(Application.Instance.IsActive, unit));
 
     public static HostEvent<Unit> LazyTimer { get; } = NativeEvents.Of(rhino_event_flags.lazy_timer, static _ => Some(unit));
-
     public static HostEvent<Unit> RendererChanged { get; } = HostEvent.Of(static h => RhinoApp.RendererChanged += h, static h => RhinoApp.RendererChanged -= h);
 
     public static HostEvent<LicenseStateChangedEventArgs> LicenseStateChanged { get; } =

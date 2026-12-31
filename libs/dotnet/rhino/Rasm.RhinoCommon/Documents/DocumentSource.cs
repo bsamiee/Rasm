@@ -27,19 +27,15 @@ public closed record DocumentSource {
     }
 
     public sealed record Modeless : DocumentSource;
-
     public sealed record Target : DocumentSource;
-
     public sealed record Keyed(uint Serial) : DocumentSource;
 
     public sealed record Window(FilePath Path) : DocumentSource {
         public bool Close { get; init; }
-
         public bool Interactive { get; init; }
     }
 
     public sealed record NewWindow(Option<FilePath> Template = default) : DocumentSource;
-
     public sealed record Headless(Option<FilePath> Template = default) : DocumentSource;
 
     public sealed record Read(FilePath Path, ReadFormat Format = default) : DocumentSource {
@@ -51,7 +47,6 @@ public closed record DocumentSource {
     private static readonly FileExtension s_worksession = FileExtension.Create(".rws");
 
     public static implicit operator DocumentSource(RhinoDoc document) => new Live(document);
-
     public static implicit operator DocumentSource(FilePath path) => new Read(path);
 
     // --- [SCOPES]

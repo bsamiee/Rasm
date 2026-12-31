@@ -55,8 +55,6 @@ public sealed record RegionMap(
 
     public Seq<imaging_region> Regions => toSeq(Entries.ToArray()).Filter(static region => region.area > 0f).Strict();
 
-    // --- [FOLLOWING]
-
     public Picture Drawn(Func<imaging_region, Vector4> value, Vector4 outside = default) {
         int width = int.Clamp(Entries.Length, 1, 1 << 12);
         Vector4[] rows = [.. Enumerable.Range(0, (int.Max(Entries.Length, 1) + width - 1) / width * width).Select(entry =>

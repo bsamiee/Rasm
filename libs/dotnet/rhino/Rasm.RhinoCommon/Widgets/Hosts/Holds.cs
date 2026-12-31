@@ -77,21 +77,27 @@ internal sealed class EditSamples(Func<IO<Unit>, IO<Unit>> together, Func<EditSa
 }
 
 internal sealed record PartHold(WidgetPart Part, ScalarScope Scope, Point3d Anchor, EditSamples Samples, object Owner) {
+    private sealed record TypedNumber<T>(Bound Value, Prompt<T> Prompt, Func<double, IO<T>> Accept) : IShapeReader<Prompt<T>> {
+        public Prompt<T> Read<TValue>() where TValue : notnull
+            => Value is Bound<TValue> { Settable: true } typed && typed.InBaseCoordinates() is { Domain: Domain<TValue>.Measured domain } basis
+                && BoundComponents.For(typed).ToOption().Exists(static codec => codec.Count is 1)
+                ? Prompt.OnTyped(domain, value => IO.lift(() => typed.FromBaseCoordinates(value).Bind(number =>
+                    Domain.Number(number).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))).Bind(Accept), basis.Value)
+                : Prompt;
+    }
+
     private static readonly Drag s_still = new();
 
     internal Option<(Guid Viewport, Point2d Client, double Dpi, Option<Point3d> Surface)> Contact { get; init; }
     internal Option<SolvedTheme> Theme { get; init; }
     internal Option<Bound> Value { get; init; } = Part.Input.Held;
 
+    internal IO<Unit> Started => Samples.Started([Part], Owner);
+    internal IO<Unit> Released => Samples.Release(Owner).Map(unit);
+    internal IO<Unit> Cancelled => Samples.Together(Moved(Anchor, EditPhase.Cancel)).Ensuring(Released);
     private Drag Drag => Part.Input is PartInput.Hold hold ? hold.Drag : s_still;
 
-    internal IO<Unit> Started => Samples.Started([Part], Owner);
-
     internal IO<Unit> Moved(Point3d to, EditPhase phase) => Drag.Moved(this, to, phase);
-
-    internal IO<Unit> Released => Samples.Release(Owner).Map(unit);
-
-    internal IO<Unit> Cancelled => Samples.Together(Moved(Anchor, EditPhase.Cancel)).Ensuring(Released);
 
     internal Fin<Seq<StagedEdit>> Prepared(Point3d to)
         => Part.Input is PartInput.Hold ? Drag.Prepared(this, to) : Fault.Of(RhinoReason.Mismatched, Part.StableTarget);
@@ -102,15 +108,6 @@ internal sealed record PartHold(WidgetPart Part, ScalarScope Scope, Point3d Anch
     internal Prompt<T> Typed<T>(Prompt<T> prompt, Func<IO<Unit>, IO<T>> accept)
         => prompt.Accepts(GetResult.Number) ? prompt : Value.Map(value => value.Read(new TypedNumber<T>(value, prompt,
             number => accept(Samples.Together(Drag.Entered(this, value, number)))))).IfNone(prompt);
-
-    private sealed record TypedNumber<T>(Bound Value, Prompt<T> Prompt, Func<double, IO<T>> Accept) : IShapeReader<Prompt<T>> {
-        public Prompt<T> Read<TValue>() where TValue : notnull
-            => Value is Bound<TValue> { Settable: true } typed && typed.InBaseCoordinates() is { Domain: Domain<TValue>.Measured domain } basis
-                && BoundComponents.For(typed).ToOption().Exists(static codec => codec.Count is 1)
-                ? Prompt.OnTyped(domain, value => IO.lift(() => typed.FromBaseCoordinates(value).Bind(number =>
-                    Domain.Number(number).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))).Bind(Accept), basis.Value)
-                : Prompt;
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

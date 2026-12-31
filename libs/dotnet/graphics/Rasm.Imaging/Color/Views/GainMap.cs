@@ -24,7 +24,9 @@ public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
     public Vector3 Gamma { get; init; } = Vector3.One;
     public Vector3 StandardOffset { get; init; } = new(1f / 64f);
     public Vector3 AlternateOffset { get; init; } = new(1f / 64f);
+
     [Range(1f, float.MaxValue)] public float StandardHeadroom { get; init; } = 1f;
+
     [Range(1f, float.MaxValue)] public float AlternateHeadroom { get; init; } = 8f;
 
     [Range(1f, float.MaxValue)] public Option<float> DisplayHeadroom { get; init; }

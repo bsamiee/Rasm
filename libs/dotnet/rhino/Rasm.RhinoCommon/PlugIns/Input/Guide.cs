@@ -45,9 +45,7 @@ public sealed record Guide {
     ];
 
     public Option<GuideConstraint> Constraint { get; init; }
-
     public GuidePermits Permits { get; init; } = GuidePermits.Standard;
-
     public ElevatorMode Elevator { get; init; } = ElevatorMode.Off;
     public CursorStyle Cursor { get; init; } = CursorStyle.Default;
     public bool ProjectsSnaps { get; init; }
@@ -193,16 +191,15 @@ public sealed record GuideGeometry(GeometryBase Geometry) {
 }
 
 public sealed record ViewPlane {
+    public static ViewPlane Target { get; } = new(rhino_constraint_kind.target_plane);
+
     internal rhino_constraint_kind Kind { get; }
     public Option<Plane> Crossed { get; }
     internal bool ThroughBase { get; }
 
     private ViewPlane(rhino_constraint_kind kind, Option<Plane> crossed = default, bool throughBase = false) => (Kind, Crossed, ThroughBase) = (kind, crossed, throughBase);
 
-    public static ViewPlane Target { get; } = new(rhino_constraint_kind.target_plane);
-
     public static ViewPlane Construction(bool throughBase = true) => new(rhino_constraint_kind.construction_plane, throughBase: throughBase);
-
     public static ViewPlane Crossing(Plane plane) => new(rhino_constraint_kind.virtual_plane, plane);
 }
 
@@ -235,7 +232,6 @@ public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPl
 
 public sealed record ObjectReference(Guid ObjectId, Option<ComponentIndex> Component = default) {
     public Option<uint> Document { get; init; }
-
     public Option<uint> RuntimeSerial { get; init; }
 
     public static ObjectReference Of(ObjRef reference)

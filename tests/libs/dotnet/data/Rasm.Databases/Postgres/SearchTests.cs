@@ -19,10 +19,6 @@ public sealed class SearchTests(PostgresCluster cluster) {
 
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUtc(2026, 1, 1, 0, 0));
 
-    private static StoreSchema Points(VectorIndexKind index, VectorMetric metric = VectorMetric.Cosine)
-        => StoreSchema.Empty.Entity(static map => map.HasAttribute(new TableAttribute("points") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id),
-            [new SchemaSpec<Point>.Vector("directions", ColumnRef.Of(static (Point p) => p.Embedding), 2, metric, index, VectorQuantization.Float32)]);
-
     [Fact]
     public async Task CosineSearchRanksEligibleRowsByAngleRegardlessOfQueryMagnitude() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -154,4 +150,8 @@ public sealed class SearchTests(PostgresCluster cluster) {
         Seq<Hit<PageText>> hits = await store.Run(SearchIndex.Query<PageText>(new SearchRequest(phrase), 5)).RunAsync(token);
         Assert.Equal(1, Assert.Single(hits).Value.Id);
     }
+
+    private static StoreSchema Points(VectorIndexKind index, VectorMetric metric = VectorMetric.Cosine)
+        => StoreSchema.Empty.Entity(static map => map.HasAttribute(new TableAttribute("points") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id),
+            [new SchemaSpec<Point>.Vector("directions", ColumnRef.Of(static (Point p) => p.Embedding), 2, metric, index, VectorQuantization.Float32)]);
 }

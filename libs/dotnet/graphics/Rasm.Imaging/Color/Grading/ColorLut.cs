@@ -17,16 +17,18 @@ public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<Colo
             static _ => new FileRules(FileChoice.Open) { Kinds = [("Color table", toSeq(LutFormat.Items).Map(static format => format.Extension))] })];
 
     [Range(0f, 1f)] public float KeptTone { get; init; }
+
     [Range(0f, 1f)] public float KeptColor { get; init; }
+
     public bool Extended { get; init; }
 
     public EffectNeeds Needs => new() { Luts = Lut.ToSeq() };
 
-    private ColorTransform Kept(ColorTransform table) => ColorTransform.Of(table.Steps.Map(step => step is ColorTransform.Cube cube
-        ? cube with { KeptTone = KeptTone, KeptColor = KeptColor, Extended = Extended } : step));
-
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Lut.Traverse(path => (context.Lut(path), Input.Space).Apply(EffectResult (table, space) => new Picture.Transformed(input, space.Around(context.Encoding, Kept(table)))).As()).As();
+
+    private ColorTransform Kept(ColorTransform table) => ColorTransform.Of(table.Steps.Map(step => step is ColorTransform.Cube cube
+        ? cube with { KeptTone = KeptTone, KeptColor = KeptColor, Extended = Extended } : step));
 }
 
 public closed record LutInput {

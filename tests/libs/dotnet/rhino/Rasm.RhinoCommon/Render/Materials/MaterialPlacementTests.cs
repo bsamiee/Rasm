@@ -12,14 +12,6 @@ namespace Rasm.RhinoCommon.Tests.Render.Materials;
 public sealed class MaterialPlacementTests {
     private const double Close = 1e-4;
 
-    private static IO<Seq<(double U, double V)>> Read(TexturePlacement placed, params Seq<(Point3d At, Vector3d Facing)> samples)
-        => placed.Evaluate(samples).Map(static rows => rows.Map(static row => (row.Texture.X, row.Texture.Y)).Strict());
-
-    private static void Reads((double U, double V) expected, (double U, double V) actual, double tolerance = Close) {
-        Assert.Equal(expected.U, actual.U, tolerance);
-        Assert.Equal(expected.V, actual.V, tolerance);
-    }
-
     [Fact]
     public async Task EvaluatingAPlacedTextureUndoesTheObjectTransformBeforeNormalizingTheMappingBox() {
         Transform local = Transform.Translation(12, -7, 0) * Transform.Rotation(Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
@@ -83,5 +75,13 @@ public sealed class MaterialPlacementTests {
         }));
         Reads((read[0].U, 0), read[0]);
         Reads((read[0].U + 1, 2), read[1]);
+    }
+
+    private static IO<Seq<(double U, double V)>> Read(TexturePlacement placed, params Seq<(Point3d At, Vector3d Facing)> samples)
+        => placed.Evaluate(samples).Map(static rows => rows.Map(static row => (row.Texture.X, row.Texture.Y)).Strict());
+
+    private static void Reads((double U, double V) expected, (double U, double V) actual, double tolerance = Close) {
+        Assert.Equal(expected.U, actual.U, tolerance);
+        Assert.Equal(expected.V, actual.V, tolerance);
     }
 }

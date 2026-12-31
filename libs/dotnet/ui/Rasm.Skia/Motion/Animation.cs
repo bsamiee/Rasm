@@ -7,12 +7,12 @@ namespace Rasm.Skia.Motion;
 [ValueObject<float>(AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(Critical))]
 [ValidationError<Fault<SkiaReason>>]
 public readonly partial struct Bounce {
+    internal double Damping => _value >= 0f ? 1d - _value : 1d / (1d + _value);
+
     [MethodShape]
     public static Fin<Bounce> Validated(float value) => TryCreate(value, out Bounce bounce, out Fault<SkiaReason>? fault) ? bounce : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float value) => validationError = value is > -1f and < 1f ? null : Fault.Of(SkiaReason.Range, value);
-
-    internal double Damping => _value >= 0f ? 1d - _value : 1d / (1d + _value);
 }
 
 public closed record TimingCurve {

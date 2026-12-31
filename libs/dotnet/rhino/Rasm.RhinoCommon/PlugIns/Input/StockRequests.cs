@@ -47,17 +47,6 @@ public enum CircleMode {
 }
 
 public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(int Degree, int PointCount)> Deformation)> {
-    public Option<Point3d> First { get; init; }
-    public Option<Point3d> Second { get; init; }
-    public Option<Point3d> Third { get; init; }
-    public Option<double> DefaultSize { get; init; }
-    public Option<int> Degree { get; init; }
-    public Option<int> PointCount { get; init; }
-    public Option<bool> AllowDeformable { get; init; }
-    public Option<bool> Deformable { get; init; }
-    public Option<bool> UseActiveLayerLinetype { get; init; }
-    public Option<string> RadiusPrompt { get; init; }
-
     private protected readonly record struct Answer(Result Status, TShape Shape, bool Deformable, int Degree, int PointCount);
 
     private protected interface IGetter : IDisposable {
@@ -69,9 +58,21 @@ public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(in
         public Result Get(out TShape shape);
     }
 
+    public Option<Point3d> First { get; init; }
+    public Option<Point3d> Second { get; init; }
+    public Option<Point3d> Third { get; init; }
+    public Option<double> DefaultSize { get; init; }
+    public Option<int> Degree { get; init; }
+    public Option<int> PointCount { get; init; }
+    public Option<bool> AllowDeformable { get; init; }
+    public Option<bool> Deformable { get; init; }
+    public Option<bool> UseActiveLayerLinetype { get; init; }
+    public Option<string> RadiusPrompt { get; init; }
+
     private protected abstract RadialRequest<TShape> Basic { get; }
-    private protected abstract Answer Managed();
     private protected abstract rhino_shape_getter_kind Kind { get; }
+
+    private protected abstract Answer Managed();
     private protected abstract rhino_shape_request._data_e__Union Data(PinnedMemory held);
     private protected abstract TShape Shape(rhino_shape_answer answer);
 
@@ -110,6 +111,8 @@ public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(in
 }
 
 public sealed record ArcRequest : RadialRequest<Arc> {
+    private sealed class ArcGetter : GetArc, IGetter;
+
     public ArcMode Mode { get; init; }
     public Option<Vector3d> Normal { get; init; }
     public Option<double> Angle { get; init; }
@@ -120,14 +123,12 @@ public sealed record ArcRequest : RadialRequest<Arc> {
     public Option<string> PointOnArcPrompt { get; init; }
     public Option<string> DirectionPrompt { get; init; }
 
-    private sealed class ArcGetter : GetArc, IGetter;
-
     private protected override RadialRequest<Arc> Basic => new ArcRequest();
+    private protected override rhino_shape_getter_kind Kind => rhino_shape_getter_kind.arc;
 
     private protected override Answer Managed()
         => Managed<ArcGetter>(getter => DefaultSize.Iter(size => getter.DefaultRadius = size));
 
-    private protected override rhino_shape_getter_kind Kind => rhino_shape_getter_kind.arc;
     private protected override Arc Shape(rhino_shape_answer answer) => answer.data.arc;
 
     private protected override unsafe rhino_shape_request._data_e__Union Data(PinnedMemory held)
@@ -141,6 +142,8 @@ public sealed record ArcRequest : RadialRequest<Arc> {
 }
 
 public sealed record CircleRequest : RadialRequest<Circle> {
+    private sealed class CircleGetter : GetCircle, IGetter;
+
     public CircleMode Mode { get; init; }
     public Option<Plane> Plane { get; init; }
     public Option<bool> UseDiameter { get; init; }
@@ -151,9 +154,8 @@ public sealed record CircleRequest : RadialRequest<Circle> {
     public Option<string> ThirdPrompt { get; init; }
     public Option<string> DiameterPrompt { get; init; }
 
-    private sealed class CircleGetter : GetCircle, IGetter;
-
     private protected override RadialRequest<Circle> Basic => new CircleRequest { UseDiameter = UseDiameter };
+    private protected override rhino_shape_getter_kind Kind => rhino_shape_getter_kind.circle;
 
     private protected override Answer Managed()
         => Managed<CircleGetter>(getter => {
@@ -161,7 +163,6 @@ public sealed record CircleRequest : RadialRequest<Circle> {
             DefaultSize.Iter(size => getter.DefaultSize = size);
         });
 
-    private protected override rhino_shape_getter_kind Kind => rhino_shape_getter_kind.circle;
     private protected override Circle Shape(rhino_shape_answer answer) => answer.data.circle;
 
     private protected override unsafe rhino_shape_request._data_e__Union Data(PinnedMemory held)
@@ -229,7 +230,6 @@ file static unsafe class ShapeArguments {
 
 public static class StockRequest {
     private delegate Result MeshGetter<T>(ref int vertical, ref int around, out T shape);
-
     private delegate Result CappedMeshGetter<T>(ref int vertical, ref int around, ref int cap, out T shape);
 
     // --- [CURVES]
@@ -376,9 +376,7 @@ public static class StockRequest {
     // --- [WHOLE]
 
     public static Request<NurbsCurve> Spiral { get; } = Of(static _ => Acquired(RhinoGet.GetSpiral(out NurbsCurve spiral), spiral, identity));
-
     public static Request<NurbsCurve> Helix { get; } = Of(static _ => Acquired(RhinoGet.GetHelix(out NurbsCurve helix), helix, identity));
-
     public static Request<Plane> Plane { get; } = Of(static _ => Acquired(RhinoGet.GetPlane(out Plane plane), plane, identity));
 
     public static Request<LinearDimension> LinearDimension { get; } =

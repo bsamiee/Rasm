@@ -22,14 +22,14 @@ public abstract class SurfaceTexture : IDisposable {
 
     private protected abstract void Release();
 
-    protected virtual void Dispose(bool disposing) {
-        if (disposing)
-            Release();
-    }
-
     public void Dispose() {
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        if (disposing)
+            Release();
     }
 }
 
@@ -38,13 +38,13 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
 
     public shading_texture_memory Memory { get; }
 
+    private MemoryTexture(PixelExtent extent, shading_texture_memory memory, Array? own) : base(extent) => (Memory, _own) = (memory, own);
+
     private static int Bytes(TextureScalar scalar) => scalar switch {
         TextureScalar.Float32 or TextureScalar.Uint32 or TextureScalar.Int32 => sizeof(float),
         TextureScalar.Float16 or TextureScalar.Uint16 or TextureScalar.Int16 or TextureScalar.Unorm16 => sizeof(short),
         TextureScalar.Uint8 or TextureScalar.Int8 or TextureScalar.Unorm8 => sizeof(byte),
     };
-
-    private MemoryTexture(PixelExtent extent, shading_texture_memory memory, Array? own) : base(extent) => (Memory, _own) = (memory, own);
 
     // --- [CREATION]
 
@@ -72,8 +72,6 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
     }
 
     public override Option<SurfaceTexture> Retain() => Some<SurfaceTexture>(this);
-
     internal override Unit Detached() => unit;
-
     private protected override void Release() => GC.KeepAlive(_own);
 }

@@ -23,13 +23,9 @@ public sealed record MaterialImport(string Name, MaterialMaps Maps, Seq<string> 
 
 public abstract record MaterialFormat {
     public static Seq<MaterialFormat> Listed => [new MaterialX(), new GltfMaterials(), new UsdMaterials(), new MaterialExr(), TextureSet.Separate];
-
     public abstract string Name { get; }
-
     public abstract Seq<string> Extensions { get; }
-
     public virtual Seq<string> Written => Extensions;
-
     public virtual Seq<MaterialProperty> Properties => material_texel.Properties;
 
     public static Option<MaterialFormat> Of(string path)
@@ -52,11 +48,11 @@ public abstract record MaterialFormat {
 }
 
 public sealed class MaterialShape {
+    public static MaterialShape Alone { get; } = new(static _ => Option<MeshBody>.None);
+
     private readonly Func<MaterialMaps, Fin<Option<MeshBody>>> _body;
 
     private MaterialShape(Func<MaterialMaps, Fin<Option<MeshBody>>> body) => _body = body;
-
-    public static MaterialShape Alone { get; } = new(static _ => Option<MeshBody>.None);
 
     public static MaterialShape Sheet(int across = 1, int down = 1)
         => new(maps => Fault.Unless(across > 0 && down > 0, ImagingReason.Range, (across, down)).Map(_ => Some(Flat(maps, new Vector2(across, down)))));
@@ -78,8 +74,6 @@ public sealed class MaterialShape {
         };
     }
 }
-
-// --- [LISTING]
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 internal sealed record FormatListing(

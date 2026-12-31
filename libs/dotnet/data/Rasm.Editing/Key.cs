@@ -42,18 +42,17 @@ public closed record Key {
 
     private protected Key(string identifier) => Identifier = identifier;
 
-    public Key Under(Key outer) => new Path([outer, this]);
-
     public static Path Composed(params Seq<Key> parts)
         => new(parts.Bind(static part => Seq(new Position(part is Path path ? (uint)path.Segments.Count + 1u : 0u), part)));
+
+    public Key Under(Key outer) => new Path([outer, this]);
+    public Key Caption() => new Path([this, new Named(nameof(Caption))]);
 
     public bool Ends(Seq<Key> path)
         => path.Last == Some(this) || (this is Path target && path.Fold(Some(0), (matched, segment) => matched.Bind(count => segment switch {
             Path nested => target.Segments.AsSpan()[count..].StartsWith(nested.Segments.AsSpan()) ? Some(count + nested.Segments.Count) : None,
             Named or Ordinal or Position or Slot => target.Segments.At(count) == Some(segment) ? Some(count + 1) : None,
         })).Exists(count => count == target.Segments.Count));
-
-    public Key Caption() => new Path([this, new Named(nameof(Caption))]);
 
     public bool Within(Key outer)
         => (this, outer) switch {

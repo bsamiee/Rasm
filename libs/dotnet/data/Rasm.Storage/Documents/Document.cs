@@ -8,9 +8,7 @@ namespace Rasm.Storage.Documents;
 
 public closed record Envelope<T, TRaw> {
     public sealed record Decoded(T Value) : Envelope<T, TRaw>;
-
     public sealed record Absent : Envelope<T, TRaw>;
-
     public sealed record Newer(TRaw Raw) : Envelope<T, TRaw>;
 
     public Option<T> Present => this is Decoded(var value) ? Some(value) : None;
@@ -22,9 +20,7 @@ public sealed record Stored<T>(string Key, T Value, Revision Revision, Instant U
 
 public closed record DocumentEntry<T> {
     public sealed record Decoded(Stored<T> Stored) : DocumentEntry<T>;
-
     public sealed record Incompatible(Stored<EncodedBytes> Raw) : DocumentEntry<T>;
-
     public sealed record Corrupt(Stored<Unit> Metadata, Error Error) : DocumentEntry<T>;
 
     public string Key => this switch {
@@ -38,9 +34,7 @@ public closed record DocumentEntry<T> {
 
 public closed record UpdateOutcome<T> {
     public sealed record Updated(T Value, Revision Revision) : UpdateOutcome<T>;
-
     public sealed record Incompatible(Stored<EncodedBytes> Raw) : UpdateOutcome<T>;
-
     public sealed record Conflicted(Stored<T> Remote, MergeOutcome<T> Conflict) : UpdateOutcome<T>;
 }
 

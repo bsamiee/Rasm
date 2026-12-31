@@ -37,6 +37,7 @@ public class ObjectPlacementBenchmarks {
     private sealed record PlacementCase(IO<Seq<(IDocumentObject Object, PointF Pivot)>> Arrange, HashMap<Guid, PointF> Expected);
 
     private const int Rows = 10;
+
     private RhinoBenchHost.Scope? _scope;
     private PlacementCase? _case;
     private Seq<(IDocumentObject Object, PointF Pivot)> _moves;
@@ -93,15 +94,6 @@ public class ObjectPlacementBenchmarks {
     public Seq<(IDocumentObject Object, PointF Pivot)> Arranged()
         => _moves = DigestValidator.Required(_scope).Run(DigestValidator.Required(_case).Arrange);
 
-    [GlobalCleanup]
-    public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => {
-            HashMap<Guid, PointF> expected = DigestValidator.Required(_case).Expected;
-            HashMap<Guid, PointF> actual = Pivots(_moves);
-            DigestValidator.Require("Measured placement retained the validated object-to-pivot correspondence",
-                _moves.Count == expected.Count && actual == expected);
-        }).OnMainThread);
-
     private static (Component Source, Component Target, int Input) Link(Component source, Component target, int input) => (source, target, input);
 
     private static HashMap<Guid, PointF> Pivots(Seq<(IDocumentObject Object, PointF Pivot)> moves)
@@ -121,4 +113,13 @@ public class ObjectPlacementBenchmarks {
             .All(other => other.Right <= entry.Item.Left || entry.Item.Bottom <= other.Top || other.Bottom <= entry.Item.Top)));
         return moved;
     }
+
+    [GlobalCleanup]
+    public void Verify()
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => {
+            HashMap<Guid, PointF> expected = DigestValidator.Required(_case).Expected;
+            HashMap<Guid, PointF> actual = Pivots(_moves);
+            DigestValidator.Require("Measured placement retained the validated object-to-pivot correspondence",
+                _moves.Count == expected.Count && actual == expected);
+        }).OnMainThread);
 }

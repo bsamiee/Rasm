@@ -10,11 +10,8 @@ namespace Rasm.Materials.Forming;
 
 public sealed record VisibleStep {
     public Option<double> Color { get; init; }
-
     public Option<double> Gloss { get; init; }
-
     public Option<UnitsNet.Angle> Slope { get; init; }
-
     public Option<double> Coverage { get; init; }
 
     internal material_threshold Parameters(double times) => new() {
@@ -32,8 +29,6 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
     Option<Rectangle> Bounds) : IDisposable {
     public bool IsEmpty => Bounds.IsNone;
 
-    public void Dispose() => Steps.Dispose();
-
     public ReadOnlyMemory2D<float> Values() {
         Span2D<Half> steps = Steps.Texels<Half>();
         float[] values = GC.AllocateUninitializedArray<float>(steps.Width * steps.Height);
@@ -44,8 +39,6 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
 
     internal Option<MaterialInfluence> Retain() => Steps.Retain().Map(steps => this with { Steps = steps });
 
-    // --- [FINDING]
-
     public static IO<MaterialInfluence> Between(MaterialRaster raster, MaterialDesign other, VisibleStep? least = null, double times = 1d)
         => raster.Compared(other, (least ?? new()).Parameters(times)).Map(held => new MaterialInfluence(held.Steps, raster.Placement,
             held.Found.greatest, held.Found.covered > 0u ? (double)held.Found.marked / held.Found.covered : 0d,
@@ -53,4 +46,6 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
 
     public static IO<MaterialInfluence> Of(MaterialRaster raster, string place, VisibleStep? least = null, double part = 1d / 20d)
         => IO.lift(() => raster.Design.Moved(place, part)).Bind(moved => Between(raster, moved.Design, least, moved.Times));
+
+    public void Dispose() => Steps.Dispose();
 }

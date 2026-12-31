@@ -21,8 +21,6 @@ public sealed unsafe class MeshShape : IDisposable {
         Origin = body.Origin;
     }
 
-    public void Dispose() => _shape.Dispose();
-
     internal IO<nint> Held => use(() => {
         bool held = false;
         _shape.DangerousAddRef(ref held);
@@ -72,16 +70,20 @@ public sealed unsafe class MeshShape : IDisposable {
                 return NativeMethods.mesh_atlas_create((mesh_shape*)shape, &stated, cancelled, share, First(pitch), (mesh_atlas**)made);
             });
         });
+
+    public void Dispose() => _shape.Dispose();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class MeshCalls {
     internal delegate Fin<T> Walk<T>(nint held, uint* cancelled, double* share);
-
     internal delegate mesh_status Making(nint* made);
-
     internal delegate mesh_status Listing<T>(T* rows, nuint capacity, nuint* count) where T : unmanaged;
+
+    public static IO<Unit> Loaded
+        => IO.lift(static () => Checked(NativeMethods.mesh_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods)))
+            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MeshReason.Missing, typeof(NativeMethods), inner: error) : error);
 
     extension(NativeResource native) {
         public IO<T> Walked<T>(Option<IProgress<double>> progress, Walk<T> walk)
@@ -92,10 +94,6 @@ internal static unsafe class MeshCalls {
     extension(Rectangle window) {
         public int Count => checked(window.Width * window.Height);
     }
-
-    public static IO<Unit> Loaded
-        => IO.lift(static () => Checked(NativeMethods.mesh_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods)))
-            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MeshReason.Missing, typeof(NativeMethods), inner: error) : error);
 
     public static uint Chosen(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);
 

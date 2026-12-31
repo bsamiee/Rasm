@@ -16,9 +16,6 @@ namespace Rasm.RhinoCommon.Tests.Display.Capture;
 public sealed class CaptureTests(Fixtures fixtures) {
     private static readonly Seq<CaptureSource> s_pictures = Seq(3, 5, 7).Map<CaptureSource>(static width => IO.lift(() => new Bitmap(width, 1))).Strict();
 
-    private static CaptureFormat Encoded(Func<Bitmap, Stream, IO<Unit>> encode)
-        => new(FileExtension.Create(".png")) { Encode = Some<Func<Bitmap, Option<double>, Stream, IO<Unit>>>((bitmap, _, stream) => encode(bitmap, stream)) };
-
     [Fact]
     public async Task AFailedSecondEncodingPublishesNoPicturesAndLeavesNoStagingFiles() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
@@ -77,4 +74,7 @@ public sealed class CaptureTests(Fixtures fixtures) {
         Assert.Equal((Guid.Empty, Seq<Guid>()), Assert.IsType<(Guid, Seq<Guid>)>(refusal.Subject));
         Assert.Equal((detail, Seq(selected)), await RhinoHost.RunAsync(shown));
     }
+
+    private static CaptureFormat Encoded(Func<Bitmap, Stream, IO<Unit>> encode)
+        => new(FileExtension.Create(".png")) { Encode = Some<Func<Bitmap, Option<double>, Stream, IO<Unit>>>((bitmap, _, stream) => encode(bitmap, stream)) };
 }

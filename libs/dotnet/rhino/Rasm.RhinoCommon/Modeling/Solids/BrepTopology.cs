@@ -6,7 +6,6 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 
 public closed record TopologyTrim(Curve Curve) {
     public sealed record Along(int Edge, bool Rev3d, Curve Curve, Option<IsoStatus> Iso) : TopologyTrim(Curve);
-
     public sealed record Singular(int Vertex, Curve Curve, IsoStatus Iso) : TopologyTrim(Curve);
 
     internal Fin<(BrepTrim Trim, Option<IsoStatus> Iso)> Attached(BrepLoop loop, Seq<BrepVertex> vertices, Seq<BrepEdge> edges, int at)
@@ -22,7 +21,6 @@ public closed record TopologyTrim(Curve Curve) {
 
 public closed record TopologyFace(int Surface) {
     public sealed record Trimmed(int Surface, bool Reversed, IterableNE<(BrepLoopType Type, IterableNE<TopologyTrim> Trims)> Loops) : TopologyFace(Surface);
-
     public sealed record Planar(int Surface, IterableNE<(BrepLoopType Type, IterableNE<Curve> Boundary)> Loops) : TopologyFace(Surface);
 
     internal Fin<Seq<(BrepTrim Trim, Option<IsoStatus> Iso)>> Added(Brep brep, Seq<int> surfaces, Seq<BrepVertex> vertices, Seq<BrepEdge> edges, int at)

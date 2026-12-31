@@ -19,6 +19,8 @@ namespace Rasm.Metal.Passes;
 internal static class Contours {
     private const float MostSwell = 8f;
 
+    private static Seq<FieldChain> Bare => [new(MemoryMarshal.AsBytes<imaging_contour_line>([default]).ToArray(), default, [])];
+
     internal static Fin<PlannedOperation> Stated(Outlines outlines, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures) {
         Seq<ContourLine> lines = outlines.Lines.Filter(static line => !line.Sources.IsEmpty).Map(line => outlines.Window.Fold(line, (held, window) => Within(held, window.Extent, new Rectangle(window.Origin, new Size(size.Width, size.Height))))).Strict();
         return from deep in Fault.Unless(outlines.Depth.IsSome || lines.ForAll(static line => line.Taper.IsNone && line.World.IsNone), ImagingReason.Missing, nameof(outlines.Depth))
@@ -68,8 +70,6 @@ internal static class Contours {
 
     private static Vector4 Associated(Vector4 light) => new(light.AsVector3() * light.W, light.W);
 
-    // --- [MARKS]
-
     private static imaging_contour_mark Marked(ContourMarks marks, MTLPixelFormat format)
         => marks switch {
             ContourMarks.Mask mask => new() { kind = imaging_contour_kind.mask, limit = mask.Level },
@@ -85,10 +85,6 @@ internal static class Contours {
             ContourMarks.Crease crease => new() { kind = imaging_contour_kind.crease, limit = (float)crease.Turn.Radians },
             ContourMarks.Silhouette silhouette => new() { kind = imaging_contour_kind.silhouette, limit = silhouette.Bend },
         };
-
-    // --- [LINES]
-
-    private static Seq<FieldChain> Bare => [new(MemoryMarshal.AsBytes<imaging_contour_line>([default]).ToArray(), default, [])];
 
     private static Fin<FieldChain> Followed(ContourLine line) {
         float width = line.World.Exists(static across => across == UnitsNet.Length.Zero) ? 0f

@@ -59,8 +59,6 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                 select Shapes<Brep>.Sourced(pieces, static made => new Shapes<Brep>(made)),
         }).Bracket());
 
-        // --- [RAILS]
-
         IO<Seq<Brep>> Along(OnRail one)
             => from rail in IO.lift(() => one.Rail.ForSweep)
                from laid in SurfaceSection.Repeated(conditions, one.Rail, sections)
@@ -129,8 +127,6 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                select made;
     }
 
-    // --- [PROFILES]
-
     private IO<Seq<Brep>> Turned(Revolved revolved, Curve profile)
         => revolved switch {
             { Rail.IsNone: true, ScaleHeight: false, Axis: var axis, Angles: var angles } =>
@@ -143,7 +139,6 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
 
     internal static IO<Seq<Brep>> Faced(Func<Surface?> make, [CallerArgumentExpression(nameof(make))] string expression = "")
         => Scopes.Acquired(Calls.Of(make, expression)).Bind(static surface => Calls.Of(() => Brep.CreateFromSurface(surface))).Map(static brep => Seq(brep)).Bracket();
-
 }
 
 public sealed record Pipe(Law Radius) : IOperation<Curve, Shapes<Brep>> {

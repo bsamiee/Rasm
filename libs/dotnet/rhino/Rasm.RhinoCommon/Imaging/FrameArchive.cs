@@ -27,9 +27,6 @@ public sealed class FrameArchive : IRenderedFrame {
 
     private static readonly FileCache<FrameArchive> s_read = new(static path => IO.lift(FilePath.From(path)).Bind(Opened), HeldHeaders);
 
-    private FrameArchive(FilePath file, UInt128 key, PixelExtent extent, Gamut working, CameraView camera, Rectangle window, Seq<RenderGuide> guides)
-        => (File, Key, Extent, Working, Camera, Window, Guides) = (file, key, extent, working, camera, window, guides);
-
     public FilePath File { get; }
     public PixelExtent Extent { get; }
     public Gamut Working { get; }
@@ -41,6 +38,9 @@ public sealed class FrameArchive : IRenderedFrame {
     public Option<CameraView> PreviousCamera { get; private init; }
     public Seq<RenderOwnerId> Owners { get; private init; }
     internal UInt128 Key { get; }
+
+    private FrameArchive(FilePath file, UInt128 key, PixelExtent extent, Gamut working, CameraView camera, Rectangle window, Seq<RenderGuide> guides)
+        => (File, Key, Extent, Working, Camera, Window, Guides) = (file, key, extent, working, camera, window, guides);
 
     public IO<Size> Size => IO.pure(new Size(Extent.Width, Extent.Height));
     public IO<FrameChannels> Channels => IO.pure(FrameChannels.Of(FrameSource.ChannelsFor(Guides).Map(static channel => channel.Id).Strict(), Some(RenderChannel.Rgba.Id)));

@@ -23,9 +23,7 @@ public sealed record ComparedPicture(ItemPicture Picture) {
     public Option<ImageRules> Rules { get; init; }
 
     public static implicit operator ComparedPicture(ItemPicture picture) => new(picture);
-
     public static implicit operator ComparedPicture(ImageSource source) => new((ItemPicture)source);
-
     public static implicit operator ComparedPicture(Content<ImageSource> content) => new((ItemPicture)content);
 
     internal View Placed(ImageRegistration registration, ImageRules rules, Option<ImageRendering> rendering, Option<ElementStyle> backing = default) {
@@ -70,6 +68,7 @@ public closed record ComparisonMode {
 
     private static readonly StyleRole s_measured = new();
     private static readonly SKBlender s_difference = SKBlender.CreateBlendMode(SKBlendMode.Difference);
+
     private static readonly Func<ColorRamp, FilterEffect> s_scaled = memo<ColorRamp, FilterEffect>(static ramp => FilterEffect.Runtime.Validated(
         """
         uniform shader ramp;
@@ -88,6 +87,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     private static readonly StyleRole s_blended = new();
     private static readonly Shape s_rectangle = new Shape.Rounded();
     private static readonly ElementStyle s_piece = ElementStyle.Styled(StyleRole.Card, new ViewStyle { Lengths = [(LengthProperty.Inset, new StyleLength(0f))] });
+
     private static readonly ElementStyle s_divider = ElementStyle.Styled(new StyleRole(),
         ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, Gap.Cell), (LengthProperty.Reach, Gap.Cell)] });
 

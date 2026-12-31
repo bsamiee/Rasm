@@ -17,6 +17,7 @@ public closed record PointSpread {
     public sealed record Diffraction(Cameras.Diffraction Star, Gamut Working) : PointSpread {
         public Option<Picture> Opening { get; init; }
     }
+
     public sealed record Bokeh(LensPupil Pupil, Vector4 Radii) : PointSpread {
         public LensGlass Glass { get; init; } = LensGlass.Default;
 
@@ -41,9 +42,11 @@ public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
         public Gaussian(double sigma, WrapMode border) : this(sigma, sigma, border) { }
     }
+
     public sealed record Correlation(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
+
     public sealed record Scale(PixelExtent Extent, Resampling Shrinking, Resampling Growing) : ImageFilter {
         public Scale(PixelExtent extent, Resampling filter) : this(extent, filter, filter) { }
 
@@ -52,11 +55,13 @@ public closed record ImageFilter {
         public (WrapMode Across, WrapMode Down) Border { get; init; } = (WrapMode.Clamp, WrapMode.Clamp);
         public bool Apart { get; init; }
     }
+
     public sealed record Residual(Picture Reference, Picture Estimate) : ImageFilter;
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record NormalScores : ImageFilter;
     public sealed record Extremum(double Radius, ExtremumShape Shape) : ImageFilter;
+
     public sealed record Guided(Picture Guide, int Radius, float Tolerance, Gamut Working) : ImageFilter {
         public float Color { get; init; } = 1f;
         public float Black { get; init; }
@@ -64,6 +69,7 @@ public closed record ImageFilter {
         public Option<int> Downsample { get; init; }
         public Option<Picture> Weights { get; init; }
     }
+
     internal static Fin<int> TapsWithin(double radius)
         => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
 }
@@ -81,11 +87,11 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
     public static Seq<DomainRule<GuidedFilter>> Domains { get; } = [DomainRule.Of(static (GuidedFilter state) => state.Guide, static _ => EffectFiles.Picture)];
 
     public Option<string> Guide { get; init; }
-
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));
-
     public Option<int> Downsample { get; init; }
+
     [Range(float.Epsilon, 1f)] public float EdgeTolerance { get; init; } = 0.04f;
+
     [Range(0f, 4f)] public float Color { get; init; } = 1f;
 
     public EffectNeeds Needs => new() { Images = Guide.ToSeq() };

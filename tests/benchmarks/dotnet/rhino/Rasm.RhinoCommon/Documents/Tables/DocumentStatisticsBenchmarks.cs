@@ -38,9 +38,6 @@ public class DocumentStatisticsBenchmarks {
     [Benchmark]
     public DocumentStatistics Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
 
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
-
     private static ulong Digest(SceneSpec scene, DocumentStatistics statistics) {
         int placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
         int surfacesAndSolids = scene.SurfaceCount + scene.BrepCount + scene.BlockDefinitionCount * scene.ObjectsPerBlock;
@@ -62,4 +59,7 @@ public class DocumentStatisticsBenchmarks {
         ];
         return DigestValidator.HashSpan(summary);
     }
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

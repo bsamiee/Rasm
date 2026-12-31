@@ -13,10 +13,6 @@ namespace Rasm.Metal.Tests.Commands;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HostCommandsTests(TestHost host) {
-    private static IMTLCommandBuffer Opened() => Assert.IsType<IMTLCommandBuffer>(TestHost.Renderer.Queue.CommandBuffer(), exactMatch: false);
-
-    private static IO<Unit> Ended(IMTLCommandBuffer commands) => use(Submission.Of(commands)).Bind(static submission => submission.Completed).Bracket();
-
     [Fact(Timeout = 15000)]
     public async Task AStepNobodyPreparedIsRefusedAndItsHostCommitsTheBufferAllTheSame() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -40,6 +36,8 @@ public sealed class HostCommandsTests(TestHost host) {
         Assert.Equal(new Vector4(8f, 16f, 32f, 1f), Assert.Single(TextureSamples.Read(output)));
     }
 
+    private static IO<Unit> Ended(IMTLCommandBuffer commands) => use(Submission.Of(commands)).Bind(static submission => submission.Completed).Bracket();
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -55,4 +53,6 @@ public sealed class HostCommandsTests(TestHost host) {
 
         bool Continues(IMTLCommandBuffer commands) => history.Begin(1, reset: false, Some(commands)).ThrowIfFail().Continues;
     }
+
+    private static IMTLCommandBuffer Opened() => Assert.IsType<IMTLCommandBuffer>(TestHost.Renderer.Queue.CommandBuffer(), exactMatch: false);
 }

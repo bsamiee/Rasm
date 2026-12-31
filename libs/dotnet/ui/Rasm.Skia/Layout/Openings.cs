@@ -24,7 +24,6 @@ internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal bool IsSubmenu => Opening.Tier == Tier.Menu && Owner.View.Accessibility.Role == Some(AccessibilityRole.MenuItem);
 
     internal bool Holds(Seq<Key> path) => path.Head == Some(Pane);
-
     internal bool Live(HitMap map) => map.Frame(Pane).IsSome || map.Tree(Anchor).Exists(tree => !map.Inert(tree.Pane));
 }
 
@@ -128,15 +127,15 @@ internal sealed record Openings {
     internal Option<OpenedView> Listing(HitMap map)
         => Completing.Bind(completion => Layers(map).Find(view => view.Identity == completion.Anchor));
 
+    internal Openings Kept(HashMap<Seq<Key>, Option<SKPoint>> open)
+        => this with { Open = open, Hovered = Hovered.Filter(open.ContainsKey) };
+
     private Option<Completion> Completed(HitMap map, TextSession session)
         => from field in Optional(session.Field as Key.Path)
            from view in map.Triggers.Find(held => held.Opening.Matching.IsSome && field.Segments.StartsWith(new Key.Path(held.Anchor).Segments))
            from match in view.Opening.Matching
            select Completing.Filter(held => ReferenceEquals(held.Opening, view.Opening) && string.Equals(held.Text, session.Selection.Text, StringComparison.Ordinal))
                .IfNone(() => new Completion(view.Anchor, view.Opening, session.Selection.Text, match(session.Selection.Text)));
-
-    internal Openings Kept(HashMap<Seq<Key>, Option<SKPoint>> open)
-        => this with { Open = open, Hovered = Hovered.Filter(open.ContainsKey) };
 
     // --- [TIMING]
 

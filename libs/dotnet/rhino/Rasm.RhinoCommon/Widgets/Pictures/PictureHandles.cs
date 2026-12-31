@@ -28,11 +28,12 @@ public static class PictureHandles {
     extension(Rectangle3d sheet) {
         private Interval Down => new(sheet.Y.T1, sheet.Y.T0);
         private bool HasArea => sheet.IsValid && sheet.Width > 0d && sheet.Height > 0d;
+        internal Seq<Point3d> CornerPoints => s_corners.Map(point => sheet.PointAt(point));
+        private Guide Planar => new() { Constraint = Some<GuideConstraint>(sheet.Plane) };
+
+        // --- [COORDINATES]
 
         public Point3d PointAt(UnitPoint point) => sheet.PointAt((float)point.X, 1d - (float)point.Y);
-
-        private ScalarPoint Placed(Bound<UnitPoint> across, Bound<UnitPoint> down)
-            => ScalarPoint.On(sheet.Plane, sheet.X.T0 + across.Number() * sheet.Width, sheet.Y.T1 - down.Number(1) * sheet.Height);
 
         public Option<UnitPoint> CoordinatesAt(Point3d point)
             => sheet.HasArea && sheet.Plane.ClosestParameter(point, out double x, out double y)
@@ -56,10 +57,9 @@ public static class PictureHandles {
             Point3d At(double at) => sheet.Plane.PointAt(origin.X + at * run.X, origin.Y + at * run.Y);
         }
 
-        internal Seq<Point3d> CornerPoints => s_corners.Map(point => sheet.PointAt(point));
+        // --- [SHAPES]
 
         public Primitive.Path Slider(double height = 0.2d, double inset = 0.22d) => new(sheet.PointAt(inset, height), sheet.PointAt(1d - inset, height));
-
         public Primitive.Path Outline() => new(sheet.CornerPoints.Map(static point => (ScalarPoint)point)) { Closed = true };
 
         public Widget Brackets(double points, WidgetStyle style)
@@ -74,8 +74,9 @@ public static class PictureHandles {
                 Style = new WidgetStyle { Fill = Some(WidgetPaint.Transparent), Stroke = Some(WidgetPaint.Transparent) },
             };
 
-        public Handle Point(Bound<UnitPoint> at, Option<Seq<UnitPoint>> snaps = default) => Handles.Of(sheet.Dragged(at, sheet.SnapsAt(snaps)));
+        // --- [HANDLES]
 
+        public Handle Point(Bound<UnitPoint> at, Option<Seq<UnitPoint>> snaps = default) => Handles.Of(sheet.Dragged(at, sheet.SnapsAt(snaps)));
         public Handle Point(Bound<Vector2> at, Option<Seq<UnitPoint>> snaps = default) => Handles.Of(sheet.Dragged(at, sheet.SnapsAt(snaps)));
 
         public Widget Line(Bound<UnitLine> line, Option<Seq<UnitPoint>> snaps = default)
@@ -254,7 +255,8 @@ public static class PictureHandles {
                 _ => Widget.Empty,
             }));
 
-        private Guide Planar => new() { Constraint = Some<GuideConstraint>(sheet.Plane) };
+        private ScalarPoint Placed(Bound<UnitPoint> across, Bound<UnitPoint> down)
+            => ScalarPoint.On(sheet.Plane, sheet.X.T0 + across.Number() * sheet.Width, sheet.Y.T1 - down.Number(1) * sheet.Height);
 
         private Seq<Point3d> SnapsAt(Option<Seq<UnitPoint>> grid)
             => grid.Map(static points => points.Distinct()).IfNone(s_grid).Map(at => sheet.PointAt(at)).Strict();
@@ -305,6 +307,5 @@ public static class PictureHandles {
     }
 
     internal static Seq<UnitPoint> CornersOf(UnitRect area) => s_corners.Map(area.At);
-
     private static (Scalar, Scalar) Span(Interval basis, Interval range) => (basis.ParameterAt(range.T0), basis.ParameterAt(range.T1));
 }

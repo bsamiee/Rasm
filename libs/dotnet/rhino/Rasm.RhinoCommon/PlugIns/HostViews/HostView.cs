@@ -81,9 +81,7 @@ public closed record HostView {
 
     public sealed record Page : HostView {
         public OptionsDialogPage.PageType Kind { get; init; }
-
         public CommitMode Commit { get; init; } = OperatingSystem.IsMacOS() ? CommitMode.Immediate : CommitMode.Revertible;
-
         public bool NavigationBold { get; init; }
         public Option<System.Drawing.Color> NavigationColor { get; init; }
         public Seq<Page> SubPages { get; init; }
@@ -103,9 +101,7 @@ public closed record HostView {
         public ObjectType SupportedTypes { get; init; } = ObjectType.AnyObject;
         public bool AllObjectsMustBeSupported { get; init; }
         public bool SupportsSubObjects { get; init; }
-
         public Seq<ViewportType> ViewportTypes { get; init; }
-
         public int Index { get; init; } = -1;
     }
 
@@ -117,11 +113,8 @@ public closed record HostView {
     public Seq<Func<RowScope, IO<Mounted>>> Children { get; init; }
 
     public Guid Id => IdOf(Identity);
-
     public LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
-
     public string HelpTopic => Conversions.Unset(ViewCatalog.Topic(Help));
-
     public IO<Unit> ShowHelp => ViewCatalog.Topic(Help).Traverse(static topic => Calls.Accepted(() => RhinoHelp.Show(topic)).OnMainThread).As().Map(static _ => unit);
 
     public IO<Mounted> Open(Option<RhinoDoc> document) => Open(new RowScope(Identity, document));
@@ -188,9 +181,7 @@ public enum CommitMode { Immediate, Revertible, Deferred }
 
 public sealed record RowScope(Type Identity, Option<RhinoDoc> Document) {
     public CommitMode Mode { get; init; }
-
     public Settlements Held { get; init; } = new();
-
     public IO<Seq<RhinoObject>> Objects { get; init; } = IO.pure(Seq<RhinoObject>());
     public IO<SelectionSet> Selected { get; init; } = IO.pure(SelectionSet.Empty);
     public IO<Option<RhinoViewport>> Viewport { get; init; } = IO.pure(Option<RhinoViewport>.None);
@@ -198,7 +189,6 @@ public sealed record RowScope(Type Identity, Option<RhinoDoc> Document) {
     public Func<IO<Unit>, IO<Unit>> Modify { get; init; } = static edit => edit;
 
     public IO<RhinoDoc> DocumentIO => IO.lift(() => Conversions.Required(Document, subject: Identity));
-
     public Fin<SettingsNode> Settings => SettingsNode.Current.Map(node => node.Child(HostView.IdOf(Identity).ToString("D", CultureInfo.InvariantCulture)));
 
     public IO<StateSource<T>> Over<T>(StateSource<T> source) where T : notnull
@@ -291,14 +281,12 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
 }
 
 public class HostFrame : Panel {
-    public HostFrame(Func<IO<Mounted>> mount) => Hosted = new HostedView(this, mount);
-
-    public HostFrame(Func<HostFrame, IO<Mounted>> mount) => Hosted = new HostedView(this, () => mount(this));
-
     internal HostedView Hosted { get; }
 
-    protected IO<Unit> Showing(bool visible) => Hosted.Showing(visible);
+    public HostFrame(Func<IO<Mounted>> mount) => Hosted = new HostedView(this, mount);
+    public HostFrame(Func<HostFrame, IO<Mounted>> mount) => Hosted = new HostedView(this, () => mount(this));
 
+    protected IO<Unit> Showing(bool visible) => Hosted.Showing(visible);
     protected Unit Reread() => Hosted.Reread();
 
     protected override void OnPreLoad(EventArgs e) {

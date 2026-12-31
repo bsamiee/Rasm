@@ -7,7 +7,6 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 public sealed record Decomposition(Vector3d Translation, Transform Rotation, Transform Orthogonal, Vector3d Diagonal) {
     public Option<double> Dilation => Conversions.Present(Diagonal.X == Diagonal.Y && Diagonal.Y == Diagonal.Z, Diagonal.X);
-
     public Transform Composed => Transform.Translation(Translation) * Rotation * Stretched(Diagonal);
 
     private Transform Stretched(Vector3d diagonal) => Orthogonal * Transform.Diagonal(diagonal) * Orthogonal.Transpose();
@@ -40,8 +39,6 @@ public sealed record Decomposition(Vector3d Translation, Transform Rotation, Tra
             M20 = matrix[2, 0], M21 = matrix[2, 1], M22 = matrix[2, 2],
         };
     }
-
-    // --- [INTERPOLATION]
 
     public static Fin<Func<double, Fin<Transform>>> Between(Transform start, Transform end, double tolerance)
         => from first in Of(start, tolerance)

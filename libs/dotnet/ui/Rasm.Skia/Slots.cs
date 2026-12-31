@@ -3,7 +3,7 @@ using Rasm.Editing;
 
 namespace Rasm.Skia;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 internal static class Slots {
     internal static Key Edge { get; } = Named();

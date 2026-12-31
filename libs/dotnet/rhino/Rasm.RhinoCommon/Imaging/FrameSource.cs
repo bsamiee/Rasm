@@ -29,6 +29,7 @@ namespace Rasm.RhinoCommon.Imaging;
 public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.Length> Distance, Option<Guid> Object, Option<Guid> Material) {
     public Seq<Guid> ObjectCandidates { get; init; }
     public Seq<Guid> MaterialCandidates { get; init; }
+
     public bool SharedObjectId => ObjectCandidates.Count > 1;
     public bool SharedMaterialId => MaterialCandidates.Count > 1;
 
@@ -88,33 +89,32 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
 }
 
 public sealed class FrameSource : IRenderedFrame {
+    public PixelFrame Light { get; }
+    public Rectangle Window { get; }
+    public HashMap<PlaneRole, PixelFrame> Planes { get; }
+    public Seq<RenderOwnerId> Owners { get; }
+    internal Seq<(RenderGuide Role, PixelFrame Frame)> Guides { get; }
+    internal HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> Owned { get; }
+    internal HashMap<Guid, ushort> RenderIds { get; }
+    internal HashSet<RenderWindow.StandardChannels> Identifiable { get; }
+
     private FrameSource(PixelFrame light, Seq<(RenderGuide Role, PixelFrame Frame)> guides, Rectangle window, Seq<RenderOwnerId> owners) {
         (Light, Guides, Window, Owners, Planes) = (light, guides, window, owners, toHashMap(guides.Map(static guide => (guide.Role.Plane, guide.Frame))));
         (Owned, RenderIds) = (toHashMap(owners.Map(static row => ((row.Channel, row.Id), row.Owners))), RenderOwnerId.Unique(owners));
         Identifiable = toHashSet(owners.Filter(static row => row.Owners.Count is 1).Map(static row => row.Channel));
     }
 
-    public PixelFrame Light { get; }
-    public Rectangle Window { get; }
-    public HashMap<PlaneRole, PixelFrame> Planes { get; }
     public Seq<PlaneRole> Roles => Guides.Map(static guide => guide.Role.Plane);
     public Gamut Working => Light.Content.Encoding.Map(static encoding => encoding.Gamut).IfNone(Gamut.StandardRgb);
-    public Seq<RenderOwnerId> Owners { get; }
     public Seq<RenderChannel> Channels => ChannelsFor(Captured);
-    public static Seq<RenderChannel> ChannelsFor(Seq<RenderGuide> roles) => RenderChannel.Rgba.Cons(roles.Map<RenderChannel>(static role => role.Channel));
-    internal Seq<(RenderGuide Role, PixelFrame Frame)> Guides { get; }
     private Seq<RenderGuide> Captured => Guides.Map(static guide => guide.Role);
-    internal HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> Owned { get; }
-    internal HashMap<Guid, ushort> RenderIds { get; }
-    internal HashSet<RenderWindow.StandardChannels> Identifiable { get; }
     internal UInt128 Digest => Light.Digest;
-
     IO<Size> IRenderedFrame.Size => IO.pure(Light.Window.Size);
     IO<FrameChannels> IRenderedFrame.Channels => IO.pure(Available);
-
     Option<Seq<RenderOwnerId>> IRenderedFrame.Owners => Some(Owners);
-
     public FrameChannels Available => FrameChannels.Of(Channels.Map(static channel => channel.Id).Strict(), Some(RenderChannel.Rgba.Id));
+
+    public static Seq<RenderChannel> ChannelsFor(Seq<RenderGuide> roles) => RenderChannel.Rgba.Cons(roles.Map<RenderChannel>(static role => role.Channel));
 
     // --- [CAPTURE]
 

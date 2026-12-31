@@ -43,44 +43,19 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, TSta
     public Option<Func<RenderContent, TState, IO<Seq<string>>>> Embedded { get; init; }
 }
 
-public static class ContentDefinition {
-    public static StateSource<TState> Selected<TState>(RowScope scope) where TState : notnull {
-        return StateSource.Of(
-            Held<TState>(scope).Bind(static held => IO.lift(() => held.Traverse(static defined => defined.Read()).As()).OnMainThread),
-            (HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h).Choose(args => Shown(args.Content))
-                + HostEvent.Of<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
-                    .Choose(args => Shown(args.Content))).Feed,
-            commit => {
-                IO<Unit> edit = Held<TState>(scope).Bind(held => held.IterM(defined => defined.Change(commit.Change).Map(unit)));
-                return scope.Document.Match(Some: doc => Commits.Commit(doc, commit.Name, edit).Map(unit), None: () => edit);
-            });
-
-        Option<Unit> Shown(RenderContent? content)
-            => Conversions.Present(content is IDefinedContent<TState> && scope.Document.ForAll(doc => content.DocumentAssoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber), unit);
-    }
-
-    private static IO<Seq<ContentBinding<TState>>> Held<TState>(RowScope scope) where TState : notnull
-        => scope.Contents.Match(
-            Some: static selected => selected.Map(static contents => contents.Choose(static content => Optional((content as IDefinedContent<TState>)?.Binding)).Strict()),
-            None: () => IO.fail<Seq<ContentBinding<TState>>>(Fault.Of(RhinoReason.Mismatched, scope.Identity)));
-}
-
 public sealed class ContentBinding<TState>(RenderContent content, ContentDefinition<TState> definition) where TState : notnull {
     private readonly Seq<(Field Field, ContentField<TState> Row)> _fields = Session.Run(Bound(content, definition)).ThrowIfFail();
     private readonly Atom<TState> _context = Atom(definition.Default);
 
-    private static IO<Seq<(Field Field, ContentField<TState> Row)>> Bound(RenderContent content, ContentDefinition<TState> definition)
-        => (from dynamic in when(
-                definition.Fields.Exists(static row => row.Limits.IsSome),
-                Scopes.Acquired(IO.lift(() => content.BeginCreateDynamicFields(automatic: false)), _ => IO.lift(content.EndCreateDynamicFields))).As()
-            from bound in IO.lift(() => definition.Fields.Traverse(row => row
-                .Bind(row, content, Conversions.Unset(row.Prompt.Map(static prompt => LocalText.Of(prompt).Local)), definition.Default)
-                .Map(field => (Field: field, Row: row))).As())
-            from attached in IO.lift(() => bound.Iter(held => content.BindParameterToField(held.Field.Name, held.Field, RenderContent.ChangeContexts.UI)))
-            select bound).Bracket();
-
     public TState State
         => Read().IfFail(error => Session.Failed(error, definition.Caption).Return(definition.Default));
+
+    internal string TypeName => LocalText.Of(definition.Caption).Local;
+    internal string TypeDescription => LocalText.Of(definition.Help).Local;
+
+    internal IEnumerable<string> FilesToEmbed
+        => _fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()))
+            + definition.Embedded.Map(files => Session.Run(files(content, State)).IfFail(static _ => Seq<string>())).IfNone([]);
 
     public Fin<TState> Read()
         => _fields.FoldM(_context.Value, static (state, bound) => bound.Row.Read(bound.Field, state)).As().Map(state => Retain(state).Return(state));
@@ -102,14 +77,6 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
             from refreshed in when(changes.IsEmpty && definition.Context.IsSome && !EqualityComparer<TState>.Default.Equals(current, next), Contents.Refresh(content)).As()
             select written).OnMainThread;
 
-    internal string TypeName => LocalText.Of(definition.Caption).Local;
-
-    internal string TypeDescription => LocalText.Of(definition.Help).Local;
-
-    internal IEnumerable<string> FilesToEmbed
-        => _fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()))
-            + definition.Embedded.Map(files => Session.Run(files(content, State)).IfFail(static _ => Seq<string>())).IfNone([]);
-
     internal bool Icon(Size size, out Bitmap? bitmap)
         => (bitmap = definition.Icon.Bind(icon => Session.Run(Icons.Raster(icon, size)).ToOption()).ValueUnsafe()) is not null;
 
@@ -126,47 +93,49 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
                 definition.Sections.At(section).Map(static caption => LocalText.Of(caption).Local).IfNone(TypeName), section)))).Map(static _ => unit);
 
     internal Option<bool> AcceptsChild(Guid type, string slot) => definition.AcceptsChild.Map(accepts => Session.Run(IO.lift(() => accepts(type, slot))).IfFail(alternative: false));
-
     internal Option<bool> Compatible(Guid engine) => definition.Compatible.Map(compatible => Session.Run(IO.lift(() => compatible(engine))).IfFail(alternative: false));
-
     internal bool Defaults() => Session.Run(definition.Defaults.IfNone(IO.pure(value: true))).IfFail(alternative: false);
-
     internal Option<string> SlotName(RenderMaterial.StandardChildSlots slot) => definition.Fields.Find(field => field.Slot == Some(slot)).Map(static field => field.Key);
-
     internal string[] Excluded(string[] names) => [.. names, .. definition.Fields.Filter(static field => !field.Hashed).Map(static field => field.Key)];
+
+    private static IO<Seq<(Field Field, ContentField<TState> Row)>> Bound(RenderContent content, ContentDefinition<TState> definition)
+        => (from dynamic in when(
+                definition.Fields.Exists(static row => row.Limits.IsSome),
+                Scopes.Acquired(IO.lift(() => content.BeginCreateDynamicFields(automatic: false)), _ => IO.lift(content.EndCreateDynamicFields))).As()
+            from bound in IO.lift(() => definition.Fields.Traverse(row => row
+                .Bind(row, content, Conversions.Unset(row.Prompt.Map(static prompt => LocalText.Of(prompt).Local)), definition.Default)
+                .Map(field => (Field: field, Row: row))).As())
+            from attached in IO.lift(() => bound.Iter(held => content.BindParameterToField(held.Field.Name, held.Field, RenderContent.ChangeContexts.UI)))
+            select bound).Bracket();
 }
 
 public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedContent<TState>
     where TSelf : DefinedMaterial<TSelf, TState>, IDefined<ContentDefinition<TState>> where TState : notnull {
-    protected DefinedMaterial() => Binding = new(this, TSelf.Definition);
-
     public ContentBinding<TState> Binding { get; }
+
+    protected DefinedMaterial() => Binding = new(this, TSelf.Definition);
 
     protected virtual uint Revision => 0u;
 
-    protected abstract IO<Unit> Simulated(TState state, Material simulation, RenderTexture.TextureGeneration generation);
-
     public sealed override string TypeName => Binding.TypeName;
-
     public sealed override string TypeDescription => Binding.TypeDescription;
-
     public sealed override IEnumerable<string> FilesToEmbed => Binding.FilesToEmbed;
 
     public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => Binding.Icon(size, out bitmap);
-
     protected sealed override void OnAddUserInterfaceSections() => Binding.Sections();
 
     public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName)
         => Binding.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
 
     public sealed override bool IsCompatible(Guid renderEngineId) => Binding.Compatible(renderEngineId).IfNone(() => base.IsCompatible(renderEngineId));
-
     protected sealed override bool OnGetDefaultsInteractive() => Binding.Defaults();
 
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames)
         => base.CalculateRenderHash2(flags, Binding.Excluded(excludeParameterNames)) ^ Revision;
 
     public sealed override string TextureChildSlotName(StandardChildSlots slot) => Binding.SlotName(slot).IfNone(() => base.TextureChildSlotName(slot));
+
+    protected abstract IO<Unit> Simulated(TState state, Material simulation, RenderTexture.TextureGeneration generation);
 
     public sealed override void SimulateMaterial(ref Material simulation, RenderTexture.TextureGeneration tg) {
         base.SimulateMaterial(ref simulation, tg);
@@ -176,71 +145,61 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
 
 public abstract class DefinedTexture<TSelf, TState> : RenderTexture, IDefinedContent<TState>
     where TSelf : DefinedTexture<TSelf, TState>, IDefined<ContentDefinition<TState>> where TState : notnull {
-    protected DefinedTexture() => Binding = new(this, TSelf.Definition);
-
-    public ContentBinding<TState> Binding { get; }
-
-    protected abstract Color4f Sample(TState state, Point3d uvw, Vector3d duvwdx, Vector3d duvwdy, TextureEvaluatorFlags flags);
-
-    public sealed override string TypeName => Binding.TypeName;
-
-    public sealed override string TypeDescription => Binding.TypeDescription;
-
-    public sealed override IEnumerable<string> FilesToEmbed => Binding.FilesToEmbed;
-
-    public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => Binding.Icon(size, out bitmap);
-
-    protected sealed override void OnAddUserInterfaceSections() => Binding.Sections();
-
-    public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName)
-        => Binding.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
-
-    public sealed override bool IsCompatible(Guid renderEngineId) => Binding.Compatible(renderEngineId).IfNone(() => base.IsCompatible(renderEngineId));
-
-    protected sealed override bool OnGetDefaultsInteractive() => Binding.Defaults();
-
-    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, Binding.Excluded(excludeParameterNames));
-
-    public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags)
-        => new Evaluator(evaluatorFlags, this, Binding.State, (evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping), LocalMappingTransform) switch {
-            (false, { IsIdentity: false } local) => local,
-            _ => null,
-        });
-
     private sealed class Evaluator(TextureEvaluatorFlags flags, DefinedTexture<TSelf, TState> texture, TState state, Transform? mapping) : TextureEvaluator(flags) {
         private readonly TextureEvaluatorFlags _flags = flags;
 
         public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy)
             => mapping is { } local ? texture.Sample(state, local * uvw, local * duvwdx, local * duvwdy, _flags) : texture.Sample(state, uvw, duvwdx, duvwdy, _flags);
     }
-}
-
-public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment, IDefinedContent<TState>
-    where TSelf : DefinedEnvironment<TSelf, TState>, IDefined<ContentDefinition<TState>> where TState : notnull {
-    protected DefinedEnvironment() => Binding = new(this, TSelf.Definition);
 
     public ContentBinding<TState> Binding { get; }
 
-    protected abstract IO<Unit> Simulated(TState state, SimulatedEnvironment simulation, bool isForDataOnly);
+    protected DefinedTexture() => Binding = new(this, TSelf.Definition);
 
     public sealed override string TypeName => Binding.TypeName;
-
     public sealed override string TypeDescription => Binding.TypeDescription;
-
     public sealed override IEnumerable<string> FilesToEmbed => Binding.FilesToEmbed;
 
     public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => Binding.Icon(size, out bitmap);
-
     protected sealed override void OnAddUserInterfaceSections() => Binding.Sections();
 
     public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName)
         => Binding.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
 
     public sealed override bool IsCompatible(Guid renderEngineId) => Binding.Compatible(renderEngineId).IfNone(() => base.IsCompatible(renderEngineId));
-
     protected sealed override bool OnGetDefaultsInteractive() => Binding.Defaults();
-
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, Binding.Excluded(excludeParameterNames));
+
+    protected abstract Color4f Sample(TState state, Point3d uvw, Vector3d duvwdx, Vector3d duvwdy, TextureEvaluatorFlags flags);
+
+    public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags)
+        => new Evaluator(evaluatorFlags, this, Binding.State, (evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping), LocalMappingTransform) switch {
+            (false, { IsIdentity: false } local) => local,
+            _ => null,
+        });
+}
+
+public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment, IDefinedContent<TState>
+    where TSelf : DefinedEnvironment<TSelf, TState>, IDefined<ContentDefinition<TState>> where TState : notnull {
+    public ContentBinding<TState> Binding { get; }
+
+    protected DefinedEnvironment() => Binding = new(this, TSelf.Definition);
+
+    public sealed override string TypeName => Binding.TypeName;
+    public sealed override string TypeDescription => Binding.TypeDescription;
+    public sealed override IEnumerable<string> FilesToEmbed => Binding.FilesToEmbed;
+
+    public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => Binding.Icon(size, out bitmap);
+    protected sealed override void OnAddUserInterfaceSections() => Binding.Sections();
+
+    public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName)
+        => Binding.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
+
+    public sealed override bool IsCompatible(Guid renderEngineId) => Binding.Compatible(renderEngineId).IfNone(() => base.IsCompatible(renderEngineId));
+    protected sealed override bool OnGetDefaultsInteractive() => Binding.Defaults();
+    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, Binding.Excluded(excludeParameterNames));
+
+    protected abstract IO<Unit> Simulated(TState state, SimulatedEnvironment simulation, bool isForDataOnly);
 
     public sealed override void SimulateEnvironment(ref SimulatedEnvironment simulation, bool isForDataOnly) {
         base.SimulateEnvironment(ref simulation, isForDataOnly);
@@ -252,7 +211,6 @@ public sealed record ContentScope(RenderContentKind Kinds) {
     public Seq<Guid> Types { get; init; }
 
     public bool Covers(RenderContent content) => Contents.Covers(Kinds, content) && (Types.IsEmpty || Types.Exists(type => type == content.TypeId));
-
     internal bool Covers(Seq<RenderContent> selected) => !selected.IsEmpty && selected.ForAll(Covers);
 }
 
@@ -274,31 +232,18 @@ file sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSect
             Some(SectionModels.DataChanged(this, ProviderIds.ContentSelection)), () => Excluded);
     }
 
-    // --- [IDENTITY]
-
     Guid ICollapsibleSection.Id => _section.View.Id;
-
     public override string SettingsTag => _section.View.Id.ToString("D", CultureInfo.InvariantCulture);
-
     public override LocalizeStringPair Caption => _section.View.Title;
-
     public override Guid PlugInId => Session.Product.IfFail(Guid.Empty);
-
     public override int SectionHeight => _hosted.Height;
-
     public override bool Hidden => Excluded || _hosted.Hidden;
 
-    public override IHeaderButtonHandler NewHeaderButtonHandler() => _hosted.Header.IfNone(base.NewHeaderButtonHandler);
-
-    // --- [CALLBACKS]
-
-    public override void UpdateView(uint flags) => _hosted.Reread();
-
     private IO<Seq<RenderContent>> Selected => use(GetSelection).Map(static selection => Conversions.Rows(selection)).Bracket();
-
     private bool Excluded => base.Hidden || !Session.Run(Selected).Exists(_section.Scope.Covers);
 
-    // --- [CLEANUP]
+    public override IHeaderButtonHandler NewHeaderButtonHandler() => _hosted.Header.IfNone(base.NewHeaderButtonHandler);
+    public override void UpdateView(uint flags) => _hosted.Reread();
 
     protected override void Dispose(bool disposing) {
         Conversions.Present(disposing, _hosted).Iter(static held => held.Dispose());
@@ -355,7 +300,6 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
            select value;
 
     public IO<Unit> Write(RenderContent content, T value) => IO.lift(() => toSeq(JsonSerializer.SerializeToUtf8Bytes(value, Format))).Bind(bytes => Stored(content, Some(bytes)));
-
     public IO<Unit> Remove(RenderContent content) => Stored(content, None);
 
     private IO<Unit> Stored(RenderContent content, Option<Seq<byte>> bytes)
@@ -396,7 +340,6 @@ file sealed class DefinedContentSerializer(ContentSerializer row)
     // --- [DESCRIPTIONS]
 
     public override string EnglishDescription => row.EnglishDescription;
-
     public override string LocalDescription => LocalText.Of(row.EnglishDescription).Local;
 
     // --- [CALLBACKS]
@@ -436,4 +379,28 @@ file sealed class DefinedContentSerializer(ContentSerializer row)
         });
 
     private static IO<T> OnFile<T>(string path, RhinoReason reason, Func<FilePath, IO<T>> run) => IO.lift(FilePath.From(path)).Bind(run).MapFail(error => Fault.Of(reason, path, inner: error));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class ContentDefinition {
+    public static StateSource<TState> Selected<TState>(RowScope scope) where TState : notnull {
+        return StateSource.Of(
+            Held<TState>(scope).Bind(static held => IO.lift(() => held.Traverse(static defined => defined.Read()).As()).OnMainThread),
+            (HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h).Choose(args => Shown(args.Content))
+                + HostEvent.Of<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
+                    .Choose(args => Shown(args.Content))).Feed,
+            commit => {
+                IO<Unit> edit = Held<TState>(scope).Bind(held => held.IterM(defined => defined.Change(commit.Change).Map(unit)));
+                return scope.Document.Match(Some: doc => Commits.Commit(doc, commit.Name, edit).Map(unit), None: () => edit);
+            });
+
+        Option<Unit> Shown(RenderContent? content)
+            => Conversions.Present(content is IDefinedContent<TState> && scope.Document.ForAll(doc => content.DocumentAssoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber), unit);
+    }
+
+    private static IO<Seq<ContentBinding<TState>>> Held<TState>(RowScope scope) where TState : notnull
+        => scope.Contents.Match(
+            Some: static selected => selected.Map(static contents => contents.Choose(static content => Optional((content as IDefinedContent<TState>)?.Binding)).Strict()),
+            None: () => IO.fail<Seq<ContentBinding<TState>>>(Fault.Of(RhinoReason.Mismatched, scope.Identity)));
 }

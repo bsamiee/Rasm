@@ -21,6 +21,7 @@ public enum VirtualListStep {
 public class LayoutsBenchmarks : IDisposable {
     private const float RowExtent = 28f;
     private const float ScrollOffset = 960f;
+
     private static readonly Key s_listKey = new Key.Named("list");
 
     private MountedPanel? _panel;
@@ -79,15 +80,6 @@ public class LayoutsBenchmarks : IDisposable {
 
     private LayoutNode Arranged() => Layouts.Arrange(DigestValidator.Required(_pass), DigestValidator.Required(_root), MountedPanel.Pane, DigestValidator.Required(_view), MountedPanel.Viewport);
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Arrange), _expected, FrameDigest(ListNode(Arranged())));
-        } finally {
-            Dispose();
-        }
-    }
-
     private static (HashMap<Seq<Key>, LayoutNode> Prior, LayoutPass Pass) PagePass(LayoutPass openPass, Cascade root, View view, Seq<Key> listPath, SKSize viewport) {
         LayoutNode opened = Layouts.Arrange(openPass, root, MountedPanel.Pane, view, viewport);
         HashMap<Seq<Key>, LayoutNode> prior = toHashMap(opened.Preorder.Map(static node => (node.Path, node)));
@@ -101,6 +93,15 @@ public class LayoutsBenchmarks : IDisposable {
         => arranged.Children.Find(static child => child.View is View.List).IfNone(static () => throw new InvalidDataException("The scroll container has no virtualized list."));
 
     private static ulong FrameDigest(LayoutNode list) => DigestValidator.HashSpan([list.Frame, .. list.Children.Map(static child => child.Frame)]);
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            DigestValidator.RequireEqual(nameof(Arrange), _expected, FrameDigest(ListNode(Arranged())));
+        } finally {
+            Dispose();
+        }
+    }
 
     public void Dispose() {
         Dispose(disposing: true);

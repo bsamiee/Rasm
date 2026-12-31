@@ -25,6 +25,8 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
         (NavigationTextIsBold, NavigationTextColor) = (page.NavigationBold, Conversions.Unset(page.NavigationColor));
     }
 
+    private IO<Unit> Settled(IO<Unit> settle) => settle >> IO.lift(() => { Modified = false; });
+
     // --- [PAGE]
 
     public override string LocalPageTitle => _page.Title.Local;
@@ -39,26 +41,18 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
         => _control ??= new(() => Mounting(new RowScope(_page.Identity, _document) { Mode = _page.Commit, Held = _held }).Bind(static mounted => mounted.Styled));
 
     public override bool ShowApplyButton => _page.Commit is CommitMode.Deferred;
-
     public override bool ShowDefaultsButton => true;
 
     // --- [CALLBACKS]
 
     public override bool OnActivate(bool active) => Session.Run(PageControl.Hosted.Showing(active)).IsSucc;
-
     public override void OnHelp() => ignore(Session.Run(_page.ShowHelp));
-
     public override bool OnApply() => Session.Run(Settled(_held.Accept)).IsSucc;
-
     public override void OnCancel() => ignore(Session.Run(Settled(_held.Discard)));
-
     public override void OnDefaults() => ignore(PageControl.Hosted.Run(static mounted => mounted.Reset));
-
     public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_page, new RowScope(_page.Identity, Some(doc)));
 
     // --- [MOUNTING]
-
-    private IO<Unit> Settled(IO<Unit> settle) => settle >> IO.lift(() => { Modified = false; });
 
     private IO<Mounted> Mounting(RowScope scope)
         => from mounted in _page.Open(scope)
@@ -89,9 +83,9 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
 internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable {
     private sealed record PageContext(uint Serial, Seq<RhinoObject> Objects, SelectionSet Selection, Option<RhinoViewport> Viewport) {
-        internal Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(Serial));
-
         internal Seq<(Guid Id, uint Revision)> Targets { get; } = Objects.Map(static item => (item.Id, item.RuntimeSerialNumber)).Strict();
+
+        internal Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(Serial));
     }
 
     private readonly HostView.PropertiesPage _page;
@@ -104,17 +98,11 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     // --- [PAGE]
 
     public override string EnglishPageTitle => _page.Presentation.Name;
-
     public override string LocalPageTitle => _page.Title.Local;
-
     public override PropertyPageType PageType => _page.PageType;
-
     public override ObjectType SupportedTypes => _page.SupportedTypes;
-
     public override bool AllObjectsMustBeSupported => _page.AllObjectsMustBeSupported;
-
     public override bool SupportsSubObjects => _page.SupportsSubObjects;
-
     public override int Index => _page.Index;
 
     public override System.Drawing.Icon? PageIcon(System.Drawing.Size sizeInPixels)
@@ -135,11 +123,8 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     }
 
     public override void UpdatePage(ObjectPropertiesPageEventArgs e) => Refresh(Capture(e));
-
     public override bool OnActivate(bool active) => Session.Run(PageControl.Hosted.Showing(active)).IsSucc;
-
     public override void OnHelp() => ignore(Session.Run(_page.ShowHelp));
-
     public override Result RunScript(ObjectPropertiesPageEventArgs e) => HostedView.Scripted(_page, Scope(IO.pure(Some(Capture(e)))) with { Document = Optional(e.Document) });
 
     // --- [TARGETS]

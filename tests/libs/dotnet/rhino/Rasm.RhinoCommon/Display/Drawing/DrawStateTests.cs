@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.Versioning;

@@ -25,7 +25,6 @@ internal sealed record Dispatch(Seq<HostRequest> Requests, Seq<IO<Unit>> Effects
         };
 
     internal Dispatch Damaging(Key pane, Damage damage) => this with { Damaged = Damaged.AddOrUpdate(pane, held => held.Combine(damage), () => damage) };
-
     internal Dispatch Requesting(HostRequest request) => this with { Requests = Requests.Add(request) };
 
     // --- [FOCUS]

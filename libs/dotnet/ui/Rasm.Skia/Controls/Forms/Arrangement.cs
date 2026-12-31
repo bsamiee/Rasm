@@ -17,9 +17,7 @@ public sealed partial class FramePolicy {
 
 public closed record Arrangement {
     public sealed record Form : Arrangement;
-
     public sealed record Line : Arrangement;
-
     public sealed record Icons : Arrangement;
 
     public sealed record List : Arrangement {
@@ -36,6 +34,7 @@ public closed record Arrangement {
 
     public sealed record Frames : Arrangement {
         private readonly FramePolicy? _widths;
+
         public Sizing Height { get; init; } = Sizing.Content;
         public Sizing Rest { get; init; } = Sizing.Content;
         public FramePolicy Widths { get => _widths ?? FramePolicy.Adaptive; init => _widths = value; }
@@ -48,6 +47,7 @@ public closed record Arrangement {
         public Option<StyleLength> CaptionMin { get; init; }
         public UnitPoint CaptionAlignment { get; init; } = UnitPoint.Bottom;
         public FootprintPolicy Footprint { get; init; } = FootprintPolicy.Default;
+
         public Option<(StyleLength BelowWidth, StyleLength BelowHeight, Frames Compact)> Compact {
             get => field.Map(inner => (inner.BelowWidth, inner.BelowHeight, inner.Compact with {
                 Footprint = inner.Compact.Footprint.Inherit(Footprint),

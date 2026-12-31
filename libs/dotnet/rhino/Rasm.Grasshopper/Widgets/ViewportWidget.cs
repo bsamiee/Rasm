@@ -110,12 +110,12 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
 }
 
 internal closed record WidgetSeat(string Id, GrasshopperIO.Name Name, string Caption, ViewportWidget Widget) {
-    internal static Key Whole { get; } = new Key.Path([]);
-
     internal sealed record Input(Port Port, ViewportWidget Widget) : WidgetSeat(Port.Key.ToString(), Port.Key, Port.Nomen.Name, Widget);
 
     internal sealed record Argument(string Id, GrasshopperIO.Name Name, string Caption, ViewportWidget Widget, Seq<(Key At, Port Port)> Inputs)
         : WidgetSeat(Id, Name, Caption, Widget);
+
+    internal static Key Whole { get; } = new Key.Path([]);
 
     internal Option<Port> Origin
         => this switch {

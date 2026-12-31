@@ -71,6 +71,11 @@ file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectCh
         return new EffectChain(effects, unread);
     }
 
+    public override void Write(Utf8JsonWriter writer, EffectChain value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize(writer, value.Unread.Fold(
+            value.Effects.Select(effect => JsonSerializer.SerializeToElement(EffectEntry.Of(effect, options), options)).ToImmutableList(),
+            static (rows, stored) => rows.Insert(int.Clamp(stored.At, 0, rows.Count), stored.Entry)), options);
+
     private (ImmutableHashSet<Guid> Seen, Seq<Effect> Effects, Seq<StoredEffect> Unread) ReadRow(
         (ImmutableHashSet<Guid> Seen, Seq<Effect> Effects, Seq<StoredEffect> Unread) stack, JsonElement row, JsonSerializerOptions options) {
         int at = stack.Effects.Count + stack.Unread.Count;
@@ -99,11 +104,6 @@ file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectCh
 
     private static Option<JsonElement> Member(JsonElement held, string name)
         => held.ValueKind is JsonValueKind.Object && held.TryGetProperty(name, out JsonElement member) ? Some(member) : None;
-
-    public override void Write(Utf8JsonWriter writer, EffectChain value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, value.Unread.Fold(
-            value.Effects.Select(effect => JsonSerializer.SerializeToElement(EffectEntry.Of(effect, options), options)).ToImmutableList(),
-            static (rows, stored) => rows.Insert(int.Clamp(stored.At, 0, rows.Count), stored.Entry)), options);
 }
 
 file sealed class VaryingConverter : JsonConverterFactory {

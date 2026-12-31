@@ -33,13 +33,11 @@ public sealed record PowerReason : DomainType<PowerReason, string> {
         };
 
     public string To() => _value;
-
     public override string ToString() => _value;
 }
 
 public closed partial record MachinePower {
     public sealed record Sleep : MachinePower;
-
     public sealed record ShutDown(NodaTime.Duration Delay) : MachinePower;
 
     [SupportedOSPlatform("macos")]
@@ -158,6 +156,17 @@ public closed partial record MachinePower {
             }
         });
 
+    private static Fin<Process> Start(ProcessStartInfo command) {
+        try {
+            return Process.Start(command) switch {
+                null => new ProcessReason.Unstarted(Command(command)),
+                var process => process,
+            };
+        } catch (Win32Exception error) {
+            return new ProcessReason.Unstarted(Command(command), Error.New(error));
+        }
+    }
+
     private static async ValueTask<bool> ReadyAsync(Process process, CancellationToken token) {
         try {
             await process.StandardInput.WriteLineAsync(ReadOnlyMemory<char>.Empty, token).ConfigureAwait(false);
@@ -188,27 +197,16 @@ public closed partial record MachinePower {
         async Task<T> RunBodyAsync() => await body.RunAsync(scope).ConfigureAwait(false);
     }
 
-    private static Fin<Process> Start(ProcessStartInfo command) {
-        try {
-            return Process.Start(command) switch {
-                null => new ProcessReason.Unstarted(Command(command)),
-                var process => process,
-            };
-        } catch (Win32Exception error) {
-            return new ProcessReason.Unstarted(Command(command), Error.New(error));
-        }
+    private static async ValueTask ReapAsync(Process process) {
+        Fin<Unit> stopped = process.HasExited ? unit : Try.lift(() => process.Kill(entireProcessTree: true)).Run();
+        _ = stopped.BindFail(error => process.HasExited ? unit : error).ThrowIfFail();
+        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private static Fin<Unit> Exited(Process process, string output)
         => process.ExitCode is 0 ? unit : new ProcessReason.Exited(Command(process.StartInfo), process.ExitCode, Optional(output));
 
     private static string Command(ProcessStartInfo command) => string.Join(' ', command.ArgumentList.Prepend(command.FileName));
-
-    private static async ValueTask ReapAsync(Process process) {
-        Fin<Unit> stopped = process.HasExited ? unit : Try.lift(() => process.Kill(entireProcessTree: true)).Run();
-        _ = stopped.BindFail(error => process.HasExited ? unit : error).ThrowIfFail();
-        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-    }
 
     // --- [DARWIN]
 
@@ -294,6 +292,14 @@ public closed partial record MachinePower {
             select value).Bracket();
 
     [SupportedOSPlatform("windows")]
+    private static IO<T> Requested<T>(SafeFileHandle request, PowerRequestType type, IO<T> body)
+        => use(
+                IO.lift(Fin<PowerRequestType> () => PowerSetRequest(request, type) ? type : ProcessReason.Refusal(nameof(PowerSetRequest))),
+                active => IO.lift(Fin<Unit> () => PowerClearRequest(request, active) ? unit : ProcessReason.Refusal(nameof(PowerClearRequest))))
+            .Bind(_ => body)
+            .Bracket();
+
+    [SupportedOSPlatform("windows")]
     private static (SafeFileHandle Request, int Status) OpenRequest(string reason) {
         SafeFileHandle request;
         unsafe {
@@ -303,14 +309,6 @@ public closed partial record MachinePower {
 
         return (request, Marshal.GetLastPInvokeError());
     }
-
-    [SupportedOSPlatform("windows")]
-    private static IO<T> Requested<T>(SafeFileHandle request, PowerRequestType type, IO<T> body)
-        => use(
-                IO.lift(Fin<PowerRequestType> () => PowerSetRequest(request, type) ? type : ProcessReason.Refusal(nameof(PowerSetRequest))),
-                active => IO.lift(Fin<Unit> () => PowerClearRequest(request, active) ? unit : ProcessReason.Refusal(nameof(PowerClearRequest))))
-            .Bind(_ => body)
-            .Bracket();
 
     [LibraryImport("kernel32", SetLastError = true)]
     [SupportedOSPlatform("windows")]

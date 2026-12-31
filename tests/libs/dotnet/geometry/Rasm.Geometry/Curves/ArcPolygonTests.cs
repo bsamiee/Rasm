@@ -9,8 +9,6 @@ namespace Rasm.Geometry.Tests.Curves;
 public sealed class ArcPolygonTests {
     private const double Tolerance = 1e-6d;
 
-    private static ArcPolygon Disc(Complex center, double radius) => new([new(center - radius, 1d), new(center + radius, 1d)]);
-
     [Fact]
     public void AnOpeningWhollyInsideBecomesAHoleWhoseSidesTheCutMade() {
         ArcPolygon wall = ArcPolygon.Rectangle(0d, 0d, 4d, 3d);
@@ -25,6 +23,8 @@ public sealed class ArcPolygonTests {
         Assert.Equal(double.Pi, Assert.Single(wall.Intersection(window, Tolerance)).Area, 1e-12);
         Assert.Empty(window.Difference(wall, Tolerance));
     }
+
+    private static ArcPolygon Disc(Complex center, double radius) => new([new(center - radius, 1d), new(center + radius, 1d)]);
 
     [Theory]
     [InlineData(-4e-7d)]

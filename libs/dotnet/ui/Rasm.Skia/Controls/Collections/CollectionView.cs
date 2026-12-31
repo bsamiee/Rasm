@@ -28,6 +28,10 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<Content<Seq<T>>> Arrival { get; init; }
     public Option<Func<T, float>> Estimate { get; init; }
 
+    internal HashSet<Key> Selected { get; private init; }
+    internal Option<Bound<SessionLayout>> Layout { get; private init; }
+    internal QuantityFormat Format { get => field ?? Items.Format; private init; }
+
     // --- [FINDING]
 
     public Search Find { get; init; } = Search.Everything;
@@ -92,18 +96,14 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     // --- [DRAWING]
 
     internal Search Asked => Find.With(Query);
-
     internal bool Hierarchical => Children.IsSome && Arrangement is Arrangement.List or Arrangement.Form or Arrangement.Table;
-
     internal bool Receives => Moved.IsSome && Arrangement is Arrangement.List or Arrangement.Form or Arrangement.Table;
-
-    internal HashSet<Key> Selected { get; private init; }
-
-    internal Option<Bound<SessionLayout>> Layout { get; private init; }
-
-    internal QuantityFormat Format { get => field ?? Items.Format; private init; }
-
+    internal Seq<(Key Column, ListSortDirection Direction)> Sorts => Sort.Bind(static sort => sort.Value).IfNone([]);
     private Seq<T> Current => Arrival.Bind(static content => content.Current).IfNone(() => Items.Value.IfNone([]));
+
+    private Option<(HashSet<Key> Keys, Option<Key> Owner)> Unfolded
+        => Open.Map<(HashSet<Key> Keys, Option<Key> Owner)>(static open => (open.Value.IfNone([]), None))
+            || Layout.Map<(HashSet<Key> Keys, Option<Key> Owner)>(layout => (layout.Value.Map(static held => held.Unfolded).IfNone([]), Key));
 
     public CollectionView<T> WithSelection(Option<Key> current, Func<T, IO<Unit>> pick)
         => this with {
@@ -129,7 +129,13 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         return Disabled ? Query.Above(mixed.WithState(StyleState.Disabled)) : Query.Above(mixed, first);
     }
 
-    // --- [ARRANGEMENTS]
+    // --- [ARRANGEMENT]
+
+    internal View Arriving(CollectionRows<T> rows, CultureInfo culture, Func<View> drawn) {
+        return Arrival.Map(content => content.Drawn(_ => Found())).IfNone(Found);
+
+        View Found() => (rows.Keys.IsEmpty ? Query.Unfound(culture) : None).IfNone(drawn);
+    }
 
     private (View Drawn, Option<IO<Unit>> First) Populated(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
@@ -195,12 +201,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         };
     }
 
-    internal View Arriving(CollectionRows<T> rows, CultureInfo culture, Func<View> drawn) {
-        return Arrival.Map(content => content.Drawn(_ => Found())).IfNone(Found);
-
-        View Found() => (rows.Keys.IsEmpty ? Query.Unfound(culture) : None).IfNone(drawn);
-    }
-
     private View Segmented(CollectionRows<T> rows, CultureInfo culture, Func<ItemViews<T>, View> faced)
         => Chooser(rows).Segmented(PhysicalAxis.Horizontal, Items.Name, rows.Rows.Map(row => {
             ItemViews<T> item = new(this, rows, row, culture);
@@ -210,10 +210,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Accessibility = new() { Label = item.Face.Name, Help = item.Help },
             });
         }), Transfers(rows));
-
-    // --- [COLUMNS]
-
-    internal Seq<(Key Column, ListSortDirection Direction)> Sorts => Sort.Bind(static sort => sort.Value).IfNone([]);
 
     // --- [LINES]
 
@@ -329,9 +325,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     // --- [ITEMS]
 
-    private Fin<Seq<T>> Rewritten(Seq<T> items, Seq<Seq<Key>> paths, Func<T, Fin<Option<T>>> change)
-        => OutlineRow<T>.Rewritten(items, paths, Identity, from read in Children from write in WithChildren select (read, write), change);
-
     internal Snapshot<T> Targets(CollectionRows<T> rows, OutlineRow<CollectionItem<T>> row)
         => SnapshotOf((Arrangement is not (Arrangement.Sheets or Arrangement.List { ExpandSelection: true }) && Selected.Contains(row.Key)
             ? rows.Rows.Filter(held => Selected.Contains(held.Key)).Strict() : [row]).Map(static held => (held.Item.Item, held.Path)));
@@ -347,11 +340,10 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         };
     }
 
-    // --- [FOLDING]
+    private Fin<Seq<T>> Rewritten(Seq<T> items, Seq<Seq<Key>> paths, Func<T, Fin<Option<T>>> change)
+        => OutlineRow<T>.Rewritten(items, paths, Identity, from read in Children from write in WithChildren select (read, write), change);
 
-    private Option<(HashSet<Key> Keys, Option<Key> Owner)> Unfolded
-        => Open.Map<(HashSet<Key> Keys, Option<Key> Owner)>(static open => (open.Value.IfNone([]), None))
-            || Layout.Map<(HashSet<Key> Keys, Option<Key> Owner)>(layout => (layout.Value.Map(static held => held.Unfolded).IfNone([]), Key));
+    // --- [FOLDING]
 
     internal bool Opened(Key key) => Unfolded.Exists(held => held.Keys.Contains(held.Owner.Map(key.Under).IfNone(key)));
 

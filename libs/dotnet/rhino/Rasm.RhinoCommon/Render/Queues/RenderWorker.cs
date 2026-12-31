@@ -70,26 +70,12 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
     // --- [CONTROL]
 
     public static HostEvent<Unit> Changed => JobTurn.Changed;
-
     public static IO<Seq<QueuedJob>> Running => JobTurn.All;
 
     public static IO<bool> Working(FolderPath folder) => s_workers.ValueIO.Map(held => toSeq(held.Keys).Exists(place => place.Folder == folder));
-
     public static IO<bool> Control(Guid id, SessionControl control) => JobTurn.Control(id, control);
 
     // --- [WORK]
-
-    public static IO<Seq<QueuedJob>> Render(RhinoDoc doc, TimeProvider clock, Seq<(string Title, JobPlan Plan)> views, Func<RenderWorker, RenderWorker>? settings = null)
-        => IO.lift(static () => FolderPath.From(Directory.CreateTempSubdirectory(nameof(RenderQueue)).FullName)).Using(folder => {
-            RenderQueue queue = RenderQueue.In(folder);
-            RenderProgram<int, int> program = new(nameof(Render), 1, (_, turn) => IO.pure(views[turn.Work].Plan));
-            RenderWorker worker = new(queue, [program]) { Clock = clock, Open = _ => new DocumentSource.Live(doc) };
-            return from jobs in IO.lift(views.Map((view, index) => program.Job(view.Title, view.Plan.Planned.Count, index)).Traverse(identity).As())
-                   from submitted in queue.Submitted(doc, jobs, copied: false)
-                   from ran in (settings?.Invoke(worker) ?? worker).Run
-                   from rendered in queue.Read(program)
-                   select rendered;
-        }, RenderQueue.Removed);
 
     public IO<Unit> Run {
         get {
@@ -104,6 +90,18 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                 (prior, result) => when(result.IsFail && !prior.ContainsKey(here), s_workers.Exchange(held => held.Remove(here)).Map(unit)));
         }
     }
+
+    public static IO<Seq<QueuedJob>> Render(RhinoDoc doc, TimeProvider clock, Seq<(string Title, JobPlan Plan)> views, Func<RenderWorker, RenderWorker>? settings = null)
+        => IO.lift(static () => FolderPath.From(Directory.CreateTempSubdirectory(nameof(RenderQueue)).FullName)).Using(folder => {
+            RenderQueue queue = RenderQueue.In(folder);
+            RenderProgram<int, int> program = new(nameof(Render), 1, (_, turn) => IO.pure(views[turn.Work].Plan));
+            RenderWorker worker = new(queue, [program]) { Clock = clock, Open = _ => new DocumentSource.Live(doc) };
+            return from jobs in IO.lift(views.Map((view, index) => program.Job(view.Title, view.Plan.Planned.Count, index)).Traverse(identity).As())
+                   from submitted in queue.Submitted(doc, jobs, copied: false)
+                   from ran in (settings?.Invoke(worker) ?? worker).Run
+                   from rendered in queue.Read(program)
+                   select rendered;
+        }, RenderQueue.Removed);
 
     private IO<Unit> Cleaned(Store store, WorkerId worker)
         => from folder in IO.lift(Scratch)
@@ -216,11 +214,6 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private Fin<FolderPath> Tiles => RenderQueue.JobTiles(worker.Scratch, opening.Id);
     private WorkOutcome Returned => WorkOutcome.Retry(place - lease.ExpiresAt - Elapsed(_taken, worker.Clock.GetTimestamp()));
 
-    public void Dispose() {
-        _stop.Dispose();
-        _saving.Dispose();
-    }
-
     // --- [CONTROL]
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_changes).Signal();
@@ -228,18 +221,16 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     internal static IO<Seq<QueuedJob>> All
         => s_running.ValueIO.Bind(static running => toSeq(running.Values).MapM(static turn => turn.Rendering.Map(turn.Shown)));
 
+    private static IO<Unit> Signalled => s_changes.SwapIO(static revision => revision + 1).Map(unit);
+    private IO<Unit> Stopped => IO.liftAsync(() => _stop.CancelAsync().ToUnit());
+    private IO<Option<RenderSession>> Rendering => _document.ValueIO.Bind(static open => open.Traverse(RenderJob.Current).As().Map(static found => found.Flatten()));
+
     internal static IO<bool> Control(Guid id, SessionControl control)
         => s_running.ValueIO.Bind(running => running.Find(id).Traverse(turn => control switch {
             SessionControl.Pause => turn.Toggle(pause: true),
             SessionControl.Resume => turn.Toggle(pause: false),
             SessionControl.Stop or SessionControl.Close => turn.Stopped,
         }).As()).Bind(static found => Signalled.Map(_ => found.IsSome));
-
-    private static IO<Unit> Signalled => s_changes.SwapIO(static revision => revision + 1).Map(unit);
-
-    private IO<Unit> Stopped => IO.liftAsync(() => _stop.CancelAsync().ToUnit());
-
-    private IO<Option<RenderSession>> Rendering => _document.ValueIO.Bind(static open => open.Traverse(RenderJob.Current).As().Map(static found => found.Flatten()));
 
     private QueuedJob Shown(Option<RenderSession> session)
         => _job.Value with { State = new JobState.Rendering(owner) { Frame = _job.Value.Frame, Document = _document.Value, Session = session, Paused = !_going.IsSet } };
@@ -469,4 +460,11 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             from saved in scope.Checkpoint(RenderQueue.Encoded(next))
             from told in Signalled
             select next).Bracket();
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        _stop.Dispose();
+        _saving.Dispose();
+    }
 }

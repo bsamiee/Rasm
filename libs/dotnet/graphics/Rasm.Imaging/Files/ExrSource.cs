@@ -45,19 +45,19 @@ public sealed class ExrSource {
         _groups = Parts.Map(static (header, index) => (Header: header, Index: index)).Bind(static part => Groups(part.Header, part.Index)).Strict();
     }
 
-    internal static IO<ExrSource> Opened(ImageBytes bytes, string name, bool partial)
-        => from held in IO.lift(() => ExrBytes.Opened(bytes))
-           from idle in use(static () => new ConcurrentBag<ExrReader>(), static readers => IO.lift(() => toSeq(readers).Iter(static reader => reader.Dispose())))
-           from reader in held.Reader()
-           from pooled in IO.lift(() => idle.Add(reader))
-           select new ExrSource(held, name, partial, reader, idle);
-
     public Seq<ExrPlane> Planes => _groups.Map(static group => group.Plane);
     public Seq<string> Layers => Planes.Bind(static plane => plane.PartName.ToSeq() + plane.Layer.ToSeq()).Distinct().Strict();
     public FileMetadata Metadata => ExrHeader.Metadata(Parts[0]);
 
     internal OpenedImage Image => new(Metadata, IO.pure(Layers), reading => IO.lift(Named(reading.Layer).Bind(view => Streamed(view, 0, reading.Partial))
         .Map(stream => reading.Values ? stream.As(new PixelContent.Values()) : stream)));
+
+    internal static IO<ExrSource> Opened(ImageBytes bytes, string name, bool partial)
+        => from held in IO.lift(() => ExrBytes.Opened(bytes))
+           from idle in use(static () => new ConcurrentBag<ExrReader>(), static readers => IO.lift(() => toSeq(readers).Iter(static reader => reader.Dispose())))
+           from reader in held.Reader()
+           from pooled in IO.lift(() => idle.Add(reader))
+           select new ExrSource(held, name, partial, reader, idle);
 
     // --- [READING]
 

@@ -15,6 +15,8 @@ public sealed class ViewFixture : IDisposable {
     private readonly FontCatalog _fonts = new();
     private readonly Lazy<SolvedTheme> _theme;
 
+    internal HostAppearance Host { get; }
+
     public ViewFixture() {
         Host = new HostAppearance(
             new ColorScheme(Css.White, new Unicolour("#111111"), new Unicolour("#005FCC")),
@@ -26,7 +28,6 @@ public sealed class ViewFixture : IDisposable {
         _theme = new(() => Host.Solved().ThrowIfFail());
     }
 
-    internal HostAppearance Host { get; }
     internal SolvedTheme Solved => _theme.Value;
     internal BuildContext Context => new(Solved, ViewPhase.Of([]), Tier.Panel, Host.Format, 400f);
 

@@ -16,6 +16,7 @@ namespace Rasm.Imaging.Pixels;
 [SupportedOSPlatform("macos26.0")]
 public static class CoreImageFrames {
     private static readonly Lazy<Fin<CIContext>> s_context = new(static () => Optional(CIContext.Create()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CIContext))));
+
     private static readonly Lazy<Fin<NSString>> s_colorSpace = new(static () => {
         const string Symbol = "kCIImageColorSpace";
         nint library = Dlfcn.dlopen(Constants.CoreImageLibrary, Dlfcn.Mode.Lazy | Dlfcn.Mode.Local);
@@ -25,15 +26,6 @@ public static class CoreImageFrames {
             ignore(library is not 0 ? Dlfcn.dlclose(library) : 0);
         }
     });
-
-    private static int RowBytes(PixelExtent extent) => checked(extent.Width * Unsafe.SizeOf<Vector4>());
-
-    internal static NSData Copied<T>(ReadOnlySpan<T> values) where T : unmanaged {
-        unsafe {
-            fixed (T* start = values)
-                return NSData.FromBytes((nint)start, (nuint)values.Length * (nuint)sizeof(T));
-        }
-    }
 
     extension(PixelFrame frame) {
         public IO<CIImage> ToCoreImage()
@@ -67,4 +59,13 @@ public static class CoreImageFrames {
                from image in use(() => CIImage.FromImageBuffer(buffer, new CIImageInitializationOptions(options)))
                select image;
     }
+
+    internal static NSData Copied<T>(ReadOnlySpan<T> values) where T : unmanaged {
+        unsafe {
+            fixed (T* start = values)
+                return NSData.FromBytes((nint)start, (nuint)values.Length * (nuint)sizeof(T));
+        }
+    }
+
+    private static int RowBytes(PixelExtent extent) => checked(extent.Width * Unsafe.SizeOf<Vector4>());
 }

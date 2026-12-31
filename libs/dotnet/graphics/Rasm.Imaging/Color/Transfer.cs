@@ -15,8 +15,6 @@ public closed partial record Transfer : IConvertible<string> {
     public sealed record Linear : Transfer;
 
     public sealed record Gamma : Transfer {
-        internal Gamma(float exponent, float offset = 0f, Option<string> key = default) => (Exponent, Offset, Key) = (exponent, offset, key);
-
         public static Gamma Srgb { get; } = new(2.4f, 0.055f, "srgb");
         public static Gamma Rec1886 { get; } = new(2.4f);
         public static Gamma Rec709 { get; } = new(1f / 0.45f, 0.099f, "rec709");
@@ -24,6 +22,8 @@ public closed partial record Transfer : IConvertible<string> {
         public float Exponent { get; }
         public float Offset { get; }
         internal Option<string> Key { get; }
+
+        internal Gamma(float exponent, float offset = 0f, Option<string> key = default) => (Exponent, Offset, Key) = (exponent, offset, key);
 
         internal (float Scale, float Shift, float Slope, float Joint) Curve
             => ExponentStyle.Joint(new(Exponent), new(Offset)) switch {
@@ -50,10 +50,10 @@ public closed partial record Transfer : IConvertible<string> {
     }
 
     public sealed record Pq : Transfer {
-        private Pq(DynamicRange range) => Luminance = Levels(range);
-
         public static Pq High { get; } = new(DynamicRange.High);
         internal static Pq Standard { get; } = new(DynamicRange.Standard);
+
+        private Pq(DynamicRange range) => Luminance = Levels(range);
 
         public static Fin<Pq> Of(DynamicRange range) => Displayed(range).Map(static displayed => new Pq(displayed));
     }
@@ -61,10 +61,15 @@ public closed partial record Transfer : IConvertible<string> {
     public sealed record Hlg : Transfer {
         private static readonly DynamicRange s_scene = new(DynamicRange.High.WhiteLuminance, DynamicRange.High.MaxLuminance, 0d, hlgWhiteLevel: 1d);
 
-        private Hlg(DynamicRange range) => Luminance = Levels(range);
-
         public static Hlg High { get; } = new(DynamicRange.High);
         internal static Hlg Standard { get; } = new(DynamicRange.Standard);
+
+        private Hlg(DynamicRange range) => Luminance = Levels(range);
+
+        private double SystemGamma => (Luminance.Peak / DynamicRange.High.MaxLuminance) switch {
+            >= 0.4d and <= 2d and var peak => double.FusedMultiplyAdd(0.42d, double.Log10(peak), 1.2d),
+            var peak => 1.2d * double.Pow(1.111d, double.Log2(peak)),
+        };
 
         public static Fin<Hlg> Of(DynamicRange range) => Displayed(range).Map(static displayed => new Hlg(displayed));
 
@@ -73,11 +78,6 @@ public closed partial record Transfer : IConvertible<string> {
             double span = 1d - lift;
             return decode ? ((float)span, (float)lift) : ((float)(1d / span), (float)(-lift / span));
         }
-
-        private double SystemGamma => (Luminance.Peak / DynamicRange.High.MaxLuminance) switch {
-            >= 0.4d and <= 2d and var peak => double.FusedMultiplyAdd(0.42d, double.Log10(peak), 1.2d),
-            var peak => 1.2d * double.Pow(1.111d, double.Log2(peak)),
-        };
 
         internal (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) Response(Vector3 weights) {
             double gamma = SystemGamma;
@@ -98,22 +98,18 @@ public closed partial record Transfer : IConvertible<string> {
     }
 
     public sealed record Log : Transfer {
-        private Log(Preset<shading_transfer> named) => (Key, Stated) = (named.Key.Replace('_', '-'), named.Value);
-
         public static Log AcesCc { get; } = new(TransferPresets.Acescc);
         public static Log AcesCct { get; } = new(TransferPresets.Acescct);
         internal static Log Log100 { get; } = Decades("log100", "Logarithm over a range of 100 to 1", 0.5f);
         internal static Log Log100Sqrt { get; } = Decades("log100_sqrt", "Logarithm over a range of 316 to 1", 0.4f);
-
         public static Seq<Preset<Log>> Presets { get; } = TransferPresets.All.Map(static preset => preset.Map(_ => new Log(preset))).Strict();
 
         internal string Key { get; }
         internal shading_transfer Stated { get; }
+
+        private Log(Preset<shading_transfer> named) => (Key, Stated) = (named.Key.Replace('_', '-'), named.Value);
+
         public LogCurve Curve => LogCurve.Of(Stated.logarithm);
-
-        public bool Equals([NotNullWhen(true)] Log? other) => other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal);
-
-        public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Key);
 
         internal (Func<float, float> Light, Func<float, float> Signal) Functions {
             get {
@@ -135,6 +131,10 @@ public closed partial record Transfer : IConvertible<string> {
                 };
             }
         }
+
+        public bool Equals([NotNullWhen(true)] Log? other) => other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal);
+
+        public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Key);
 
         private static Log Decades(string key, string title, float slope)
             => new(new Preset<shading_transfer>(key, title, new() {
@@ -160,6 +160,25 @@ public closed partial record Transfer : IConvertible<string> {
         }
     }
 
+    private const string GammaForm = "gamma";
+    private const string PqForm = "pq";
+    private const string HlgForm = "hlg";
+
+    private static readonly Func<(Transfer Function, Gamut Working), (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal)> s_responses
+        = memo(static (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) ((Transfer Function, Gamut Working) encoding) => encoding.Function switch {
+            Gamma gamma => Channels(gamma.Functions),
+            Pq { Range: var range } => Channels((
+                signal => (float)RgbModels.Rec2100Pq.ToLinear(float.Clamp(signal, 0f, 1f), range),
+                light => (float)RgbModels.Rec2100Pq.FromLinear(double.Clamp(light, 0d, 10_000d / range.WhiteLuminance), range))),
+            Hlg hlg => hlg.Response(encoding.Working.Luminance),
+            Log log => Channels(log.Functions),
+            Linear => (identity, identity),
+        });
+
+    public static Seq<Transfer> Known { get; } = [new Linear(), Gamma.Srgb, Gamma.Rec709, Gamma.Rec1886, Pq.High, Hlg.High, Pq.Standard, Hlg.Standard, .. Log.Presets.Map(static preset => preset.Value), Log.Log100, Log.Log100Sqrt];
+
+    private static readonly FrozenDictionary<string, Transfer> s_named = Known.ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
+
     private protected (double White, double Peak, double Black, double HlgWhite) Luminance { get; init; } = Levels(DynamicRange.Standard);
 
     public DynamicRange Range
@@ -179,7 +198,6 @@ public closed partial record Transfer : IConvertible<string> {
     // --- [SIGNAL]
 
     public ColorTransform Encode => Transform(decode: false, Gamut.Rec2020);
-
     public ColorTransform Decode => Transform(decode: true, Gamut.Rec2020);
 
     internal ColorTransform Transform(bool decode, Gamut working)
@@ -205,31 +223,12 @@ public closed partial record Transfer : IConvertible<string> {
 
     internal (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) Response(Gamut working) => s_responses((this, working));
 
-    private static readonly Func<(Transfer Function, Gamut Working), (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal)> s_responses
-        = memo(static (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) ((Transfer Function, Gamut Working) encoding) => encoding.Function switch {
-            Gamma gamma => Channels(gamma.Functions),
-            Pq { Range: var range } => Channels((
-                signal => (float)RgbModels.Rec2100Pq.ToLinear(float.Clamp(signal, 0f, 1f), range),
-                light => (float)RgbModels.Rec2100Pq.FromLinear(double.Clamp(light, 0d, 10_000d / range.WhiteLuminance), range))),
-            Hlg hlg => hlg.Response(encoding.Working.Luminance),
-            Log log => Channels(log.Functions),
-            Linear => (identity, identity),
-        });
-
     private static (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) Channels((Func<float, float> Light, Func<float, float> Signal) pair)
         => (Channels(pair.Light), Channels(pair.Signal));
 
     private static Func<Vector3, Vector3> Channels(Func<float, float> curve) => color => new(curve(color.X), curve(color.Y), curve(color.Z));
 
     // --- [TEXT]
-
-    private const string GammaForm = "gamma";
-    private const string PqForm = "pq";
-    private const string HlgForm = "hlg";
-
-    public static Seq<Transfer> Known { get; } = [new Linear(), Gamma.Srgb, Gamma.Rec709, Gamma.Rec1886, Pq.High, Hlg.High, Pq.Standard, Hlg.Standard, .. Log.Presets.Map(static preset => preset.Value), Log.Log100, Log.Log100Sqrt];
-
-    private static readonly FrozenDictionary<string, Transfer> s_named = Known.ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
 
     public string ToValue()
         => this switch {

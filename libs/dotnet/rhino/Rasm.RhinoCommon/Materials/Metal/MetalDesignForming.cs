@@ -36,16 +36,14 @@ public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
 
     public int CoarsestSpacing { get; init => field = int.Clamp(value, 1, TexturePool.MaximumExtent); } = 4;
 
+    public override Option<IO<IRenderer>> Renderer => Some(MetalRenderer.Default.Map<IRenderer>(static renderer => renderer));
+
     public override IO<MaterialLibrary> Library(MaterialDesign design) => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library);
 
     public override IO<MaterialLibrary> Open(Seq<string> shaderLibraries)
         => MetalMaterials.Default.Bind(standard => MetalMaterials.Open(standard.Device, shaderLibraries: shaderLibraries)).Map<MaterialLibrary>(static library => library);
 
     public override Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => Some(MaterialPainter.Open(document, clock, this));
-
-    public override Option<IO<IRenderer>> Renderer => Some(MetalRenderer.Default.Map<IRenderer>(static renderer => renderer));
-
-    // --- [PICTURES]
 
     public override IO<PixelFrame> Picture(MaterialDesign design, DesignPicture asked)
         => (from library in MetalMaterials.For(design)
@@ -79,15 +77,10 @@ internal sealed class MaterialPainter : ISurfacePainter {
     }
 
     private sealed record Subject(MaterialDesign Design, MaterialDomain.Tile Domain, Laying Laid, float Depth);
-
     private sealed record Wanted(Option<Subject> Subject, HashMap<Guid, ulong> Views);
-
     private sealed record Former(TexturePool Textures, MaterialDomain.Tile Domain, MaterialSampler Sampler);
-
     private sealed record Sample(System.Drawing.Point First, int Spacing, MaterialPoints Points);
-
     private sealed record Look(ShadingSnapshot Snapshot, Option<Sample> Seen);
-
     private sealed record Shown(ulong Generation, Subject Subject, int Spacing);
 
     private const int Lanes = sizeof(uint);

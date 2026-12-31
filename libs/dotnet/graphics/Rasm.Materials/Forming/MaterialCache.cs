@@ -14,7 +14,6 @@ namespace Rasm.Materials.Forming;
 
 public sealed record MaterialCache(string Folder) {
     public MaterialExr Format { get; init; } = new() { Compression = ExrCompression.Uncompressed };
-
     public Option<double> Share { get; init; }
 
     public IO<MaterialMaps> Maps(
@@ -28,10 +27,14 @@ public sealed record MaterialCache(string Folder) {
                                                                              select written).Bracket())
            select maps;
 
-    private Fin<FilePath> FileOf(UInt128 key) => FilePath.From(Path.GetFullPath(Path.Join(Folder, key.ToString("x32", CultureInfo.InvariantCulture) + ImageFormat.Exr.Extension)));
-
-    private IO<MaterialMaps> Read(FilePath file)
-        => Format.Read(file.To()).Bind(static found => IO.lift(found.Head.Map(static import => import.Maps).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(MaterialMaps)))));
+    public IO<MaterialMaps> Maps(UInt128 key, Func<Stream, IO<Unit>> form)
+        => from file in IO.lift(() => FileOf(key))
+           from held in Find(file)
+           from maps in held.Match(Some: IO.pure, None: () => from written in FilePublication.Write(file, form, durability: Durability.Atomic)
+                                                              from formed in Read(file)
+                                                              from swept in IO.lift(Swept)
+                                                              select formed)
+           select maps;
 
     public IO<Option<MaterialMaps>> Find(UInt128 key) => IO.lift(() => FileOf(key)).Bind(Find);
 
@@ -41,14 +44,10 @@ public sealed record MaterialCache(string Folder) {
                 static _ => IO.pure(Option<MaterialMaps>.None))
             : IO.pure(Option<MaterialMaps>.None);
 
-    public IO<MaterialMaps> Maps(UInt128 key, Func<Stream, IO<Unit>> form)
-        => from file in IO.lift(() => FileOf(key))
-           from held in Find(file)
-           from maps in held.Match(Some: IO.pure, None: () => from written in FilePublication.Write(file, form, durability: Durability.Atomic)
-                                                              from formed in Read(file)
-                                                              from swept in IO.lift(Swept)
-                                                              select formed)
-           select maps;
+    private Fin<FilePath> FileOf(UInt128 key) => FilePath.From(Path.GetFullPath(Path.Join(Folder, key.ToString("x32", CultureInfo.InvariantCulture) + ImageFormat.Exr.Extension)));
+
+    private IO<MaterialMaps> Read(FilePath file)
+        => Format.Read(file.To()).Bind(static found => IO.lift(found.Head.Map(static import => import.Maps).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(MaterialMaps)))));
 
     private static UInt128 Key(UInt128 design, MaterialLibrary library, MaterialDomain.Tile tile, Seq<MaterialProperty> properties)
         => ContentKeys.Of("Tile", hash => hash.Integer(design).Integer(library.Digest).Integer(tile.Extent.Width).Integer(tile.Extent.Height)

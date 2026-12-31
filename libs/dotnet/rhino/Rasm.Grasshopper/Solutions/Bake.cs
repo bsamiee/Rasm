@@ -35,11 +35,8 @@ public sealed record BakeResult(Seq<Guid> Objects) {
     public Seq<Guid> Created { get; init; }
     public Seq<Guid> Changed { get; init; }
     public Seq<Guid> Removed { get; init; }
-
     public Seq<Guid> Edited { get; init; }
-
     public Seq<Guid> Deleted { get; init; }
-
     public Seq<Error> Losses { get; init; }
 
     internal BakeResult With(BakeResult next)
@@ -59,6 +56,8 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
     public MetaPattern Meta { get; init; }
     public Option<ObjectAttributes> Fallback { get; init; }
     public Func<BakeItem, Seq<ModelPart>> Parts { get; init; } = static item => item.Shapes();
+
+    private Option<Guid> Traced => Source.Filter(id => id != Guid.Empty && Mode is BakeUpdateMode.Update);
 
     public static Bake Named(string process, ITree values) => new(process, GeometryStashObject.NameToGuid(process), values);
 
@@ -101,8 +100,6 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             File3dm => work,
         };
     }
-
-    private Option<Guid> Traced => Source.Filter(id => id != Guid.Empty && Mode is BakeUpdateMode.Update);
 
     // --- [RECONCILIATION]
 
@@ -195,7 +192,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             same: row.Content.Exists(held => held.Shape == entry.Piece.Shape && held.Dress == entry.Piece.Dress)))))).Strict(), free);
     }
 
-    // --- [VALUES]
+    // --- [PREPARATION]
 
     private Seq<(BakeItem Item, int Twig, Seq<ModelPart> Parts)> Items() {
         Func<Type, Option<ITypeAssistant>> assistants = memoUnsafe(static (Type type) => Optional(TypeAssistantServer.FindByType(type)).Filter(static assistant => assistant.ZupportsBake));

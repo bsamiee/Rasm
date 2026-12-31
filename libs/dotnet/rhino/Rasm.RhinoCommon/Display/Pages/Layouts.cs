@@ -37,19 +37,15 @@ public sealed partial class LayoutName {
 
 public sealed record MarkStyle(ComponentRef<Layer> Layer, ComponentRef<DimensionStyle> Lettering) {
     public string Key { get; init; } = "sheet-frame";
-
     public HashMap<TitleField, FieldText> Fields { get; init; }
 }
 
 public sealed record LayoutSheet(LayoutName Name, Sheet Sheet, Option<string> Description, Option<MarkStyle> Frame, Option<string> Printer);
-
 public sealed record LayoutGroup(LayoutName Name, Option<string> Description, Seq<LayoutName> Members);
 
 public closed record LayoutSource {
     public sealed record Created(LayoutSheet Sheet) : LayoutSource;
-
     public sealed record Copy(RhinoPageView Page, LayoutName Name, bool Geometry = true) : LayoutSource;
-
     public sealed record Imported(FilePath File, Guid Page, LayoutName Name) : LayoutSource;
 }
 
@@ -86,6 +82,16 @@ public static class Layouts {
                     before => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Strict())
                         .Bind(static strays => Calls.Each(strays.Map(Closed)).Map(unit)))),
         });
+
+    public static IO<PageViewGroup> Ensure(RhinoDoc doc, LayoutGroup layout)
+        => (from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()).ToLookup(static page => page.PageName, StringComparer.OrdinalIgnoreCase))
+            from members in IO.lift(() => (Conversions.Unique(layout.Members, identity),
+                    layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
+                .Apply(static (_, found) => found).As())
+            from row in PageViewGroups.Table.Put(doc, new ComponentRef<PageViewGroup>(layout.Name),
+                layout.Description.Map(static text => Step.Set(static (PageViewGroup held) => held.Description, text)).ToSeq())
+            from assigned in PageViewGroups.Assign(doc, row.Id, members)
+            select row).OnMainThread;
 
     public static IO<(UnitsNet.Length Width, UnitsNet.Length Height)> Extent(RhinoPageView page)
         => IO.lift(() => {
@@ -140,7 +146,6 @@ public static class Layouts {
         => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => edit.Apply(made, Closed)));
 
     private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name) => Optional(doc.Views.GetPageViews().Where(page => name == page.PageName).MinBy(static page => page.PageNumber));
-
     private static IO<Unit> Closed(RhinoPageView page) => Calls.Accepted(page.Close);
 
     private static IO<DocumentHold> Kept(RhinoPageView page)
@@ -154,18 +159,6 @@ public static class Layouts {
                 Step.Set(static (RhinoPageView view) => view.PageHeight, size.Height)))
             + description.Map(static text => Step.Set(static (RhinoPageView view) => view.Description, text)).ToSeq()
             + printer.Map(static name => Step.Set(static (RhinoPageView view) => view.PrinterName, name)).ToSeq());
-
-    // --- [GROUPS]
-
-    public static IO<PageViewGroup> Ensure(RhinoDoc doc, LayoutGroup layout)
-        => (from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()).ToLookup(static page => page.PageName, StringComparer.OrdinalIgnoreCase))
-            from members in IO.lift(() => (Conversions.Unique(layout.Members, identity),
-                    layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
-                .Apply(static (_, found) => found).As())
-            from row in PageViewGroups.Table.Put(doc, new ComponentRef<PageViewGroup>(layout.Name),
-                layout.Description.Map(static text => Step.Set(static (PageViewGroup held) => held.Description, text)).ToSeq())
-            from assigned in PageViewGroups.Assign(doc, row.Id, members)
-            select row).OnMainThread;
 
     // --- [MARKS]
 
@@ -235,7 +228,6 @@ public static class Layouts {
         => stream.Rows(points, static (held, point) => held.Number(Millimeters(point.X)).Number(Millimeters(point.Y)));
 
     private static double Millimeters(UnitsNet.Length length) => length.Millimeters.ToDouble();
-
     private static double Ink(StrokeStyle style) => (style.Screening.DecimalFractions * (1 - style.Transparency.DecimalFractions)).ToDouble();
 
     private static IO<Guid> Definition(RhinoDoc doc, DefinitionMetadata metadata, DrawingMarks marks, bool onPage, Layer layer, DimensionStyle lettering) {

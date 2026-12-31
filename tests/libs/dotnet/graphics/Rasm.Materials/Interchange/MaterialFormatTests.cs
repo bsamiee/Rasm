@@ -19,14 +19,14 @@ namespace Rasm.Materials.Tests.Interchange;
 
 public sealed class MaterialFormatTests(Fixtures fixtures) {
     private const float Relief = 0.02f;
+
     private static readonly PixelExtent s_size = PixelExtent.Validated(64, 64).ThrowIfFail();
+
     private static readonly MaterialMaps s_hazed = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Base, [0.5f, 0.5f, 0.5f, 1f]).With(MaterialProperty.SpecularRoughness, [0.1f])
         .With(MaterialProperty.Haze, [1f, 0.5f, 0.25f, 0.4f]).With(MaterialProperty.HazeRoughness, [0.6f]).With(MaterialProperty.HazeWithin, [0.5f])).ThrowIfFail();
 
     private static PixelFrame Row(params ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).ThrowIfFail();
-
     private static material_texel Sampled(MaterialMaps maps, int x) => maps.Sample(new(x, 0)).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample)));
-
     private static async Task<MaterialImport> OpenedAsync(MaterialFormat format, string path) => Assert.Single(await format.Read(path).RunAsync(TestContext.Current.CancellationToken));
 
     private async Task<MaterialImport> ReturnedAsync(MaterialFormat format, MaterialMaps maps, string file) {
@@ -63,19 +63,6 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         MaterialMaps[] orders = [Assert.Single(await new TextureSet().Read(matches).RunAsync(token)).Maps, Assert.Single(await new TextureSet().Read(matches.Rev()).RunAsync(token)).Maps];
         return [.. orders.SelectMany(static maps => new[] { Sampled(maps, 0), Sampled(maps, 1) })];
     }
-
-    private async Task<(TextureMatch Match, shading_surface_properties Surface)> TaggedAsync(string name, string layout) {
-        string path = await fixtures.PathAsync($"{name}.png");
-        await using (FileStream stream = File.Create(path))
-            await new PictureFile.Raster(Row(new Vector4(0.5f, 0.5f, 0.5f, 0.25f)), ImageFormat.Png, OutputDepth.UInt8) { Alpha = true }
-                .Write(FileMetadata.Empty with { Fields = Map(("material:texture", layout)) }, stream).RunAsync(TestContext.Current.CancellationToken);
-        TextureMatch match = Assert.Single(await TextureSet.Match([path]).RunAsync(TestContext.Current.CancellationToken));
-        return (match, Sampled(Assert.Single(await new TextureSet().Read([match]).RunAsync(TestContext.Current.CancellationToken)).Maps, 0).surface);
-    }
-
-    private static float Turn(int at) => float.Tau * at / s_size.Width;
-
-    private static Vector2 Slope(int x, int y) => Relief * float.Tau * new Vector2(float.Cos(Turn(x)) * float.Sin(Turn(y)), float.Sin(Turn(x)) * float.Cos(Turn(y)));
 
     // --- [EXR]
 
@@ -135,6 +122,9 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         Assert.Equal((Some(UnitsNet.Length.FromMeters(1d)), Option<UnitsNet.Length>.None), (assumed.AssumedWidth, stated.AssumedWidth));
         Expect.Close([2f * Relief, 4f * Relief], [assumed.Maps.Range(MaterialProperty.Height).Most.X, stated.Maps.Range(MaterialProperty.Height).Most.X], 0.1f * Relief);
     }
+
+    private static float Turn(int at) => float.Tau * at / s_size.Width;
+    private static Vector2 Slope(int x, int y) => Relief * float.Tau * new Vector2(float.Cos(Turn(x)) * float.Sin(Turn(y)), float.Sin(Turn(x)) * float.Cos(Turn(y)));
 
     [Theory]
     [InlineData("Wall_BaseMap", "color.0", "color.1", "color.2")]
@@ -269,6 +259,15 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         Assert.All(await ReadBothWaysAsync(await MatchedAsync(new TextureSet("packed", [
             Laid("packed", [.. Enumerable.Range(0, 3).Select(static lane => new TextureLane(MaterialProperty.Base, lane)), new TextureLane(MaterialProperty.BaseMetalness)]) with { Color = true },
         ]), metal)), static (texel, at) => Expect.Close([0.25f + 0.5f * (at % 2), 1f], [texel.surface.conductor[3], texel.surface.opacity], 1e-3f));
+    }
+
+    private async Task<(TextureMatch Match, shading_surface_properties Surface)> TaggedAsync(string name, string layout) {
+        string path = await fixtures.PathAsync($"{name}.png");
+        await using (FileStream stream = File.Create(path))
+            await new PictureFile.Raster(Row(new Vector4(0.5f, 0.5f, 0.5f, 0.25f)), ImageFormat.Png, OutputDepth.UInt8) { Alpha = true }
+                .Write(FileMetadata.Empty with { Fields = Map(("material:texture", layout)) }, stream).RunAsync(TestContext.Current.CancellationToken);
+        TextureMatch match = Assert.Single(await TextureSet.Match([path]).RunAsync(TestContext.Current.CancellationToken));
+        return (match, Sampled(Assert.Single(await new TextureSet().Read([match]).RunAsync(TestContext.Current.CancellationToken)).Maps, 0).surface);
     }
 
     [Theory]

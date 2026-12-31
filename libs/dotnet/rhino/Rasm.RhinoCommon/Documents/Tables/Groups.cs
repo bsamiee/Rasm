@@ -18,6 +18,8 @@ public sealed record GroupSpec(string Name, ObjectTarget Members) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Groups {
+    private static Seq<Guid> Members(GroupTable table, Group group)
+        => Conversions.Rows(table.GroupMembers(group.Index)).Map(static row => row.Id).Strict();
 
     // --- [ROWS]
 
@@ -27,10 +29,7 @@ public static class Groups {
     public static IO<Group> Find(RhinoDoc doc, ComponentRef<Group> address)
         => IO.lift(() => doc.Groups).Bind(table => address.Find(table)).OnMainThread;
 
-    private static Seq<Guid> Members(GroupTable table, Group group)
-        => Conversions.Rows(table.GroupMembers(group.Index)).Map(static row => row.Id).Strict();
-
-    // --- [TEXT]
+    // --- [WRITES]
 
     public static IO<Unit> WriteText(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
         => Commits.Write(doc,
@@ -41,8 +40,6 @@ public static class Groups {
                 toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(edits.ToSeq().Map(entry => (entry.Key, held.Find(entry.Key)))))))
             from written in UserText.Write(live, edits)
             select written);
-
-    // --- [WRITES]
 
     public static IO<Group> Put(RhinoDoc doc, ComponentRef<Group> address, GroupSpec spec)
         => Commits.Write(doc,

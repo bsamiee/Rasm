@@ -37,17 +37,14 @@ public sealed record InstanceSeries(DefinitionMetadata Metadata, GeometryBase Sh
 }
 
 public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<InstanceObject> Within) {
-    public static implicit operator PlacedObject(RhinoObject standing) => new(standing, Transform.Identity, []);
-
     public Option<ComponentIndex> Part { get; internal init; }
 
     public Seq<Guid> Path => Within.Map(static outer => outer.Id).Add(Object.Id).Strict();
-
     public RhinoObject Owner => Within.Head.Map<RhinoObject>(static outer => outer).IfNone(Object);
-
     public bool IsLocal => !Object.IsReference && Within.ForAll(static block => !block.IsReference && block.InstanceDefinition is { IsLinkedType: false, IsReference: false });
-
     public bool IsShared => Within.Exists(static block => block.InstanceDefinition.UseCount() > 1);
+
+    public static implicit operator PlacedObject(RhinoObject standing) => new(standing, Transform.Identity, []);
 
     public bool Shows(Option<Guid> viewport = default) => Shows(Object, viewport) && Within.ForAll(outer => Shows(outer, viewport));
 
@@ -62,11 +59,60 @@ public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<I
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class Instances {
+    private sealed class Walk {
+        private readonly Func<PlacedObject, BlockEntry> _enters;
+        private readonly Func<InstanceDefinition, (Seq<(Option<RhinoObject> Piece, int Index, int Inside)> Pieces, int Count)> _parts;
 
-    // --- [FACTS]
+        internal Walk(Func<PlacedObject, BlockEntry> enters) {
+            _enters = enters;
+            _parts = memoUnsafe((InstanceDefinition definition) => {
+                Seq<Option<RhinoObject>> pieces = toSeq(definition.GetObjects()).Map(static piece => Optional(piece)).Strict();
+                Seq<int> starts = pieces.Scan(pieces.Count, (start, piece) => start + piece.Bind(static item => Defined(item)).Map(nested => _parts!(nested).Count).IfNone(0)).Strict();
+                return (pieces.Map((piece, index) => (piece, index, starts[index])).Strict(), starts[pieces.Count]);
+            });
+        }
+
+        internal Seq<PlacedObject> Of(RhinoObject item) => Entered(item, 0);
+        internal Seq<PlacedObject> Of(InstanceObject block, int part) => Part(new PlacedObject(block, Transform.Identity, []), block, 0, part);
+
+        private Seq<PlacedObject> Part(PlacedObject at, InstanceObject instance, int start, int part)
+            => Inside(at, instance, start)
+                .Find(child => child.Index == part || Defined(child.Piece.Object).Exists(nested => part >= child.Start && part < child.Start + _parts(nested).Count))
+                .ToSeq().Bind(child => child.Index != part && child.Piece.Object is InstanceObject nested
+                    ? Part(child.Piece, nested, child.Start, part) : Entered(child.Piece, child.Start));
+
+        private Seq<PlacedObject> Entered(PlacedObject at, int start) => (_enters(at), at.Object) switch {
+            (BlockEntry.None, _) => [],
+            (var entry, InstanceObject instance) => (entry.HasFlag(BlockEntry.Keep) ? Seq(at) : []) + (entry.HasFlag(BlockEntry.Open) ? Inside(at, instance, start).Bind(child => Entered(child.Piece, child.Start)) : []),
+            _ => Seq(at),
+        };
+
+        private Seq<(PlacedObject Piece, int Index, int Start)> Inside(PlacedObject at, InstanceObject instance, int start) {
+            Transform placement = at.Placement * instance.InstanceXform;
+            Seq<InstanceObject> within = at.Within.Add(instance);
+            return Defined(instance).ToSeq().Bind(definition => _parts(definition).Pieces).Bind(row => row.Piece.ToSeq().Map(piece => (
+                new PlacedObject(piece, placement, within) { Part = Some(new ComponentIndex(ComponentIndexType.InstanceDefinitionPart, start + row.Index)) },
+                start + row.Index, start + row.Inside)));
+        }
+
+        private static Option<InstanceDefinition> Defined(RhinoObject item) => Optional((item as InstanceObject)?.InstanceDefinition);
+    }
+
+    private sealed record Editing(
+        Func<RhinoObject, Seq<Step<ObjectAttributes>>> Attributes, Option<Func<RhinoObject, Seq<Step<GeometryBase>>>> Geometry, AtomHashMap<Variation, Guid> Made);
+
+    private sealed record Variation(Guid Definition, HashMap<Guid, (bool Edited, Option<Variation> Inside)> Members) {
+        internal static Variation Of(Seq<(Seq<InstanceObject> Within, Guid Object)> pieces)
+            => new(pieces[0].Within[0].InstanceDefinition.Id, toHashMap(pieces.GroupBy(static row => row.Within.Tail.Head.Map(static nested => nested.Id).IfNone(row.Object)).Select(static group => {
+                (Seq<(Seq<InstanceObject> Within, Guid Object)> inside, Seq<(Seq<InstanceObject> Within, Guid Object)> own) = toSeq(group).Partition(static row => row.Within.Count > 1);
+                return (group.Key, (Edited: !own.IsEmpty, Inside: Conversions.Present(!inside.IsEmpty, inside).Map(static rows => Of(rows.Map(static row => (row.Within.Tail, row.Object)).Strict()))));
+            })));
+    }
 
     [GeneratedRegex(@"%<\s*BlockAttributeText\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BlockAttributeText { get; }
+
+    // --- [FACTS]
 
     extension(InstanceDefinition definition) {
         public IO<Seq<TextFields.InstanceAttributeField>> AttributeFields
@@ -102,46 +148,6 @@ public static partial class Instances {
         => Calls.Of(() => doc.Objects.FindId(owner)).Bind(found => part.Match(
             Some: index => IO.lift(() => Conversions.Cast<InstanceObject>(found, owner).Bind(block => Conversions.Required(Placed(block, index).Head, subject: index))),
             None: () => IO.pure<PlacedObject>(found))).OnMainThread;
-
-    private sealed class Walk {
-        private readonly Func<PlacedObject, BlockEntry> _enters;
-        private readonly Func<InstanceDefinition, (Seq<(Option<RhinoObject> Piece, int Index, int Inside)> Pieces, int Count)> _parts;
-
-        internal Walk(Func<PlacedObject, BlockEntry> enters) {
-            _enters = enters;
-            _parts = memoUnsafe((InstanceDefinition definition) => {
-                Seq<Option<RhinoObject>> pieces = toSeq(definition.GetObjects()).Map(static piece => Optional(piece)).Strict();
-                Seq<int> starts = pieces.Scan(pieces.Count, (start, piece) => start + piece.Bind(static item => Defined(item)).Map(nested => _parts!(nested).Count).IfNone(0)).Strict();
-                return (pieces.Map((piece, index) => (piece, index, starts[index])).Strict(), starts[pieces.Count]);
-            });
-        }
-
-        internal Seq<PlacedObject> Of(RhinoObject item) => Entered(item, 0);
-
-        internal Seq<PlacedObject> Of(InstanceObject block, int part) => Part(new PlacedObject(block, Transform.Identity, []), block, 0, part);
-
-        private Seq<PlacedObject> Part(PlacedObject at, InstanceObject instance, int start, int part)
-            => Inside(at, instance, start)
-                .Find(child => child.Index == part || Defined(child.Piece.Object).Exists(nested => part >= child.Start && part < child.Start + _parts(nested).Count))
-                .ToSeq().Bind(child => child.Index != part && child.Piece.Object is InstanceObject nested
-                    ? Part(child.Piece, nested, child.Start, part) : Entered(child.Piece, child.Start));
-
-        private Seq<PlacedObject> Entered(PlacedObject at, int start) => (_enters(at), at.Object) switch {
-            (BlockEntry.None, _) => [],
-            (var entry, InstanceObject instance) => (entry.HasFlag(BlockEntry.Keep) ? Seq(at) : []) + (entry.HasFlag(BlockEntry.Open) ? Inside(at, instance, start).Bind(child => Entered(child.Piece, child.Start)) : []),
-            _ => Seq(at),
-        };
-
-        private Seq<(PlacedObject Piece, int Index, int Start)> Inside(PlacedObject at, InstanceObject instance, int start) {
-            Transform placement = at.Placement * instance.InstanceXform;
-            Seq<InstanceObject> within = at.Within.Add(instance);
-            return Defined(instance).ToSeq().Bind(definition => _parts(definition).Pieces).Bind(row => row.Piece.ToSeq().Map(piece => (
-                new PlacedObject(piece, placement, within) { Part = Some(new ComponentIndex(ComponentIndexType.InstanceDefinitionPart, start + row.Index)) },
-                start + row.Index, start + row.Inside)));
-        }
-
-        private static Option<InstanceDefinition> Defined(RhinoObject item) => Optional((item as InstanceObject)?.InstanceDefinition);
-    }
 
     // --- [PLACEMENT]
 
@@ -202,17 +208,6 @@ public static partial class Instances {
                 .IterM(alike => Varied(doc, alike.Key, alike.Count(), edit).Bracket().Bind(definition =>
                     unless(definition == alike.Key.Definition, ReplaceDefinition(doc, new ObjectTarget.Ids(toSeq(alike).Strict()), definition).Map(unit)).As()))
             select varied);
-    }
-
-    private sealed record Editing(
-        Func<RhinoObject, Seq<Step<ObjectAttributes>>> Attributes, Option<Func<RhinoObject, Seq<Step<GeometryBase>>>> Geometry, AtomHashMap<Variation, Guid> Made);
-
-    private sealed record Variation(Guid Definition, HashMap<Guid, (bool Edited, Option<Variation> Inside)> Members) {
-        internal static Variation Of(Seq<(Seq<InstanceObject> Within, Guid Object)> pieces)
-            => new(pieces[0].Within[0].InstanceDefinition.Id, toHashMap(pieces.GroupBy(static row => row.Within.Tail.Head.Map(static nested => nested.Id).IfNone(row.Object)).Select(static group => {
-                (Seq<(Seq<InstanceObject> Within, Guid Object)> inside, Seq<(Seq<InstanceObject> Within, Guid Object)> own) = toSeq(group).Partition(static row => row.Within.Count > 1);
-                return (group.Key, (Edited: !own.IsEmpty, Inside: Conversions.Present(!inside.IsEmpty, inside).Map(static rows => Of(rows.Map(static row => (row.Within.Tail, row.Object)).Strict()))));
-            })));
     }
 
     private static IO<Guid> Varied(RhinoDoc doc, Variation variation, int uses, Editing edit)

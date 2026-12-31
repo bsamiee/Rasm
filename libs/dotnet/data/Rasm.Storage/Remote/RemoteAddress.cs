@@ -68,9 +68,7 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
     private static readonly StreamPipeReaderOptions s_reader = new(leaveOpen: true);
 
     internal Uri Endpoint => address.Endpoint;
-
     internal RemoteCatalog Catalog => address.Catalog;
-
     internal RemoteLimits Receiving => limits;
 
     internal IO<StoreInterpreter> Open()
@@ -215,6 +213,7 @@ internal sealed class WriteProgress<T> {
 
 file sealed class UploadContent(Frame.Open frame, RemoteLimits limits, Func<PipeWriter, IO<bool>> write, CancellationToken token) : HttpContent {
     private static readonly StreamPipeWriterOptions s_writer = new(leaveOpen: true);
+
     private readonly TaskCompletionSource<bool> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _abort = new();
     private int _started;

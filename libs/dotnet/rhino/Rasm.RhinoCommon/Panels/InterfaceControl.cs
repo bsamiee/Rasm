@@ -23,7 +23,6 @@ public sealed class InterfaceControl : Panel {
     private Option<IDisposable> _shown;
 
     public Func<Key, AccessibilityProperties, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
-
     public OverlayHost Host { get; }
 
     public InterfaceControl(TimeProvider clock, Func<NSEvent, Option<NSResponder>, bool>? interceptsKey = null) {
@@ -31,34 +30,7 @@ public sealed class InterfaceControl : Panel {
         (Host, Content) = OperatingSystem.IsMacOS() && Platform.Instance.IsMac ? OnAppKit(interceptsKey) : OnEto();
     }
 
-    private IO<Control> Placed(Key key, Option<AccessibilityNode> node) => Native(key, node.Map(static held => held.Properties).IfNone(AccessibilityProperties.Empty));
-
-    private (OverlayHost Host, Control Docked) OnEto() {
-        EtoPaneHost host = new(_clock) { Native = Placed };
-        return (host, host.Docked);
-    }
-
-    [SupportedOSPlatform("macos")]
-    private (OverlayHost Host, Control Docked) OnAppKit(Func<NSEvent, Option<NSResponder>, bool>? interceptsKey) {
-        AppKitPaneHost host = new(_clock) {
-            Native = (key, node) => Placed(key, node).Bind(Attached),
-            InterceptsKey = interceptsKey ?? AppKitPaneHost.OutsideText,
-            FillsWindow = _ => Parent is Window,
-        };
-        return (host, new NativeControlHost(host.Docked));
-
-        static IO<(NSView View, IO<Unit> Removed)> Attached(Control control)
-            => IO.lift(() => {
-                control.AttachNative();
-                return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(SkiaReason.Refused, control.GetType().Name))
-                    .Map(view => (view, IO.lift(control.DetachNative)));
-            });
-    }
-
-    // --- [SESSION]
-
     public IO<InterfaceSession<Unit>> Show(View view) => Show(StateSource.Held(unit), _ => view);
-
     public IO<InterfaceSession<TState>> Show<TState>(StateSource<TState> state, Func<TState, View> view) where TState : notnull => Show(state, Interface.Of(view));
 
     public IO<InterfaceSession<TState>> Show<TState>(StateSource<TState> state, Interface<TState> declared, Option<StateSource<SessionLayout>> layout = default) where TState : notnull
@@ -88,6 +60,30 @@ public sealed class InterfaceControl : Panel {
                 _shown = Some<IDisposable>(session);
                 return session;
             })));
+    }
+
+    private IO<Control> Placed(Key key, Option<AccessibilityNode> node) => Native(key, node.Map(static held => held.Properties).IfNone(AccessibilityProperties.Empty));
+
+    private (OverlayHost Host, Control Docked) OnEto() {
+        EtoPaneHost host = new(_clock) { Native = Placed };
+        return (host, host.Docked);
+    }
+
+    [SupportedOSPlatform("macos")]
+    private (OverlayHost Host, Control Docked) OnAppKit(Func<NSEvent, Option<NSResponder>, bool>? interceptsKey) {
+        AppKitPaneHost host = new(_clock) {
+            Native = (key, node) => Placed(key, node).Bind(Attached),
+            InterceptsKey = interceptsKey ?? AppKitPaneHost.OutsideText,
+            FillsWindow = _ => Parent is Window,
+        };
+        return (host, new NativeControlHost(host.Docked));
+
+        static IO<(NSView View, IO<Unit> Removed)> Attached(Control control)
+            => IO.lift(() => {
+                control.AttachNative();
+                return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(SkiaReason.Refused, control.GetType().Name))
+                    .Map(view => (view, IO.lift(control.DetachNative)));
+            });
     }
 
     private Unit Closed() {

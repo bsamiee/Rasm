@@ -16,12 +16,10 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [OUTPUTS]
-
 public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLane> Lanes) {
-    public MaterialPlane(SurfaceTexture texture, MaterialProperty property) : this(texture, TextureLane.Every(property)) { }
-
     public Option<(LampEmitter Emitter, float Adaptation)> Lamp { get; init; }
+
+    public MaterialPlane(SurfaceTexture texture, MaterialProperty property) : this(texture, TextureLane.Every(property)) { }
 
     internal unsafe material_plane Parameters(MaterialLibrary library, PinnedMemory pins) {
         material_plane plane = new() {
@@ -46,11 +44,8 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
 
 public sealed record MaterialWindow {
     public Seq<MaterialPlane> Planes { get; init; }
-
     public Option<(SurfaceTexture Texture, ulong Mask)> Rows { get; init; }
-
     public Point First { get; init; }
-
     public uint Reduction { get; init; } = 1u;
 
     internal Seq<SurfaceTexture> Textures => Planes.Map(static plane => plane.Texture) + Rows.Map(static rows => rows.Texture).ToSeq();
@@ -65,8 +60,6 @@ public sealed record MaterialWindow {
     };
 }
 
-// --- [FINDINGS]
-
 public readonly record struct MaterialCost(
     long Bytes,
     long Least,
@@ -78,10 +71,7 @@ public sealed class MaterialMeasure {
     private readonly material_measure _found;
 
     public Seq<MaterialProperty> Properties { get; }
-
     public MaterialValues Constants { get; }
-
-    public ulong Rows => _found.varying;
 
     internal MaterialMeasure(material_measure found, Seq<MaterialProperty> properties) {
         (_found, Properties) = (found, properties);
@@ -89,6 +79,7 @@ public sealed class MaterialMeasure {
             .Fold(MaterialValues.Empty, (held, property) => held.With(property, LaneRange.Of(property, found.least, found.most)));
     }
 
+    public ulong Rows => _found.varying;
     public Seq<MaterialProperty> Varying => Properties.Filter(property => !Constants.Includes(property)).Strict();
 
     public Option<LaneRange> Range(MaterialProperty property) => property.Channel.Derived ? None : Some(LaneRange.Of(property, _found.least, _found.most));
@@ -99,8 +90,6 @@ public sealed record MaterialPlanes(PixelExtent Extent, MapPlacement Placement, 
 
     public void Dispose() => ignore(Textures.Iter(static row => row.Texture.Dispose()));
 }
-
-// --- [RASTERS]
 
 public sealed unsafe class MaterialRaster : IDisposable {
     private sealed class Portion(IProgress<double> whole, double before, double share) : IProgress<double> {
@@ -115,21 +104,23 @@ public sealed unsafe class MaterialRaster : IDisposable {
     private readonly Ref<Option<Unfinished>> _unfinished;
 
     public PixelExtent Extent { get; }
-
     public MapPlacement Placement { get; }
-
-    internal MaterialLibrary Library => _session.Library;
-
-    private Rectangle Whole => new(0, 0, Extent.Width, Extent.Height);
-
-    public MaterialDesign Design => _session.Program.Design;
-
-    public MaterialInstance Instance => _session.Instance;
-
-    public IO<MaterialSpacings> Spacings => _session.InTurn(IO.lift(() => _session.Program).Bind(static shown => shown.Spacings));
 
     private MaterialRaster(MaterialSession session, Ref<Option<Unfinished>> unfinished, PixelExtent extent, MapPlacement placement)
         => (_session, _unfinished, Extent, Placement) = (session, unfinished, extent, placement);
+
+    internal MaterialLibrary Library => _session.Library;
+    private Rectangle Whole => new(0, 0, Extent.Width, Extent.Height);
+    public MaterialDesign Design => _session.Program.Design;
+    public MaterialInstance Instance => _session.Instance;
+    public IO<MaterialSpacings> Spacings => _session.InTurn(IO.lift(() => _session.Program).Bind(static shown => shown.Spacings));
+
+    public MaterialCost Cost
+        => _session.Read(address => {
+            material_cost cost = Library.Table->bake_cost_read((material_bake*)address);
+            return new MaterialCost(checked((long)cost.bytes), checked((long)cost.least), checked((long)cost.allowed),
+                double.IsFinite(cost.seconds) ? Some(NodaTime.Duration.FromSeconds(cost.seconds)) : None, checked((int)cost.parts));
+        });
 
     internal static IO<MaterialRaster> Of(MaterialProgram program, MaterialDomain domain, float memory, WorkPace pace)
         => IO.lift(() => {
@@ -146,19 +137,10 @@ public sealed unsafe class MaterialRaster : IDisposable {
                    select new MaterialRaster(planned.Session, unfinished, extent, domain.Placement(planned.Domain));
         });
 
-    public void Dispose() => _session.Dispose();
-
     private static Unit Abandoned(Ref<Option<Unfinished>> unfinished)
         => atomic(() => (Held: unfinished.Value, Next: unfinished.Swap(static _ => None)).Held).Iter(static held => held.Planes.Dispose());
 
-    // --- [COST]
-
-    public MaterialCost Cost
-        => _session.Read(address => {
-            material_cost cost = Library.Table->bake_cost_read((material_bake*)address);
-            return new MaterialCost(checked((long)cost.bytes), checked((long)cost.least), checked((long)cost.allowed),
-                double.IsFinite(cost.seconds) ? Some(NodaTime.Duration.FromSeconds(cost.seconds)) : None, checked((int)cost.parts));
-        });
+    private static Seq<MaterialProperty> Asked(Seq<MaterialProperty> properties) => properties.IsEmpty ? material_texel.Properties : properties.Distinct().Strict();
 
     private static Option<IProgress<double>> Part(Option<IProgress<double>> progress, double before, double share)
         => progress.Map<IProgress<double>>(whole => new Portion(whole, before, share));
@@ -192,8 +174,6 @@ public sealed unsafe class MaterialRaster : IDisposable {
                             select (steps, found)).BracketFail());
 
     // --- [FORMING]
-
-    private static Seq<MaterialProperty> Asked(Seq<MaterialProperty> properties) => properties.IsEmpty ? material_texel.Properties : properties.Distinct().Strict();
 
     public IO<MaterialMeasure> Measure(Seq<MaterialProperty> properties = default, Option<IProgress<double>> progress = default) => _session.InTurn(Measured(Asked(properties), progress));
 
@@ -314,6 +294,10 @@ public sealed unsafe class MaterialRaster : IDisposable {
                          select Rectangle.Intersect(area, new Rectangle(x, y, across, down))).Strict();
         });
     }
+
+    // --- [CLEANUP]
+
+    public void Dispose() => _session.Dispose();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

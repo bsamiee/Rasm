@@ -28,8 +28,6 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
 
     public Presentation Shown { get; private set; } = Presentation.Empty;
 
-    public bool Dragging => _dragged.IsSome;
-
     public Action<Presentation> Presented { get; init; } = static _ => { };
     public Action Invalidated { get; init; } = static () => { };
     public Action<Error> Faulted { get; init; } = static _ => { };
@@ -40,17 +38,34 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     public SKSurfaceProperties Properties { get; init; } = new(SKPixelGeometry.Unknown);
     public RenderCachePolicy Cache { get; init; } = RenderCachePolicy.Default;
 
+    public bool Dragging => _dragged.IsSome;
+    public IO<Stage> Stage => IO.lift(() => _stage);
+    public IO<HostAppearance> Appearance => IO.lift(() => _appearance);
+
     private PaneRenderer Renderer => _renderer ??= new PaneRenderer(Device, Format, Properties, Cache);
+
+    private Seq<PresentedPane> Layers
+        => Shown.Panes.Filter(pane => _stage.Detached(pane.Region).IsNone)
+            + _dragged.Bind(static drag => drag.Held.Preview.Map(preview => new PresentedPane(drag.Held.Pane, PanePlane.Above,
+                SKRect.Create(drag.At - new SKPoint(preview.Bounds.MidX, preview.Bounds.MidY), preview.Bounds.Size), preview))).ToSeq();
+
+    private HostThread Thread => field ??= new HostThread(() => Environment.CurrentManagedThreadId == _thread, Post);
+
+    private IO<bool> Sent(HostSignal signal) => IO.lift(() => _answer).Bind(answer => answer(signal));
+
+    private void Post(Action work) {
+        if (_scheduler is { } scheduler) {
+            _ = scheduler.Schedule(work);
+            return;
+        }
+
+        _posted.Enqueue(work);
+        Invalidated();
+    }
 
     // --- [SIGNALS]
 
-    public IO<Stage> Stage => IO.lift(() => _stage);
-
-    public IO<HostAppearance> Appearance => IO.lift(() => _appearance);
-
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => { _answer = answer; });
-
-    private IO<bool> Sent(HostSignal signal) => IO.lift(() => _answer).Bind(answer => answer(signal));
 
     public IO<bool> Send(HostSignal signal)
         => signal switch {
@@ -60,6 +75,11 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
             NodaTime.Duration or Option<Spot> => Sent(signal),
             null => IO.pure(value: false),
         };
+
+    public IO<Unit> Request(HostRequest request)
+        => request is HostRequest.Drag drag && DragsInside
+            ? IO.lift(() => { _dragged = Shown.Find(drag.Pane).Map(pane => (drag, pane.Staged(drag.At))); })
+            : Requested(request);
 
     private (InputEvent Event, bool Dropping) Routed(InputEvent input)
         => _dragged.Bind(drag => Dropping(drag.Held, input)).Match(
@@ -76,11 +96,6 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
             InputEvent.Located or InputEvent.Hover or InputEvent.Pressed or InputEvent.Released or InputEvent.TextInput or InputEvent.Unfocused or InputEvent.Closed or InputEvent.Perform or InputEvent.Act => None,
         };
 
-    public IO<Unit> Request(HostRequest request)
-        => request is HostRequest.Drag drag && DragsInside
-            ? IO.lift(() => { _dragged = Shown.Find(drag.Pane).Map(pane => (drag, pane.Staged(drag.At))); })
-            : Requested(request);
-
     // --- [DRAWING]
 
     public IO<Unit> Draw(SKCanvas canvas, Option<SKImage> behind = default)
@@ -96,11 +111,6 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
                 if (Shown.Animates) Invalidated();
             }));
 
-    private Seq<PresentedPane> Layers
-        => Shown.Panes.Filter(pane => _stage.Detached(pane.Region).IsNone)
-            + _dragged.Bind(static drag => drag.Held.Preview.Map(preview => new PresentedPane(drag.Held.Pane, PanePlane.Above,
-                SKRect.Create(drag.At - new SKPoint(preview.Bounds.MidX, preview.Bounds.MidY), preview.Bounds.Size), preview))).ToSeq();
-
     public IO<Unit> Present(Presentation next)
         => IO.lift(() => {
             Seq<Painting> fresh = next.Panes.Filter(pane => !Shown.Find(pane.Key).Exists(held => ReferenceEquals(held.Painting, pane.Painting))).Map(static pane => pane.Painting).Strict();
@@ -114,19 +124,9 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
 
     // --- [DISPATCH]
 
-    private HostThread Thread => field ??= new HostThread(() => Environment.CurrentManagedThreadId == _thread, Post);
-
     public IO<T> Invoke<T>(IO<T> work) => IO.liftVAsync(env => Thread.RunAsync(() => work.RunAsync(env)));
 
-    private void Post(Action work) {
-        if (_scheduler is { } scheduler) {
-            _ = scheduler.Schedule(work);
-            return;
-        }
-
-        _posted.Enqueue(work);
-        Invalidated();
-    }
+    // --- [CLEANUP]
 
     public void Dispose() {
         if (_disposed) return;

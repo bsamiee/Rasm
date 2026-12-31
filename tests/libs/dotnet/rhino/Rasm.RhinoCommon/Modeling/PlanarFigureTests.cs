@@ -9,6 +9,9 @@ namespace Rasm.RhinoCommon.Tests.Modeling;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlanarFigureTests {
+
+    // --- [INPUTS]
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

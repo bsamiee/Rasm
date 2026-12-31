@@ -24,6 +24,8 @@ internal sealed class FolderInterpreter : StoreInterpreter {
     private readonly AtomHashMap<FilePath, StageLock> _stages;
     private readonly Option<Atom<(LanguageExt.HashSet<FolderPath> Folders, Seq<object> Receipts)>> _batch;
 
+    protected internal override StageBackend Staging { get; }
+
     internal FolderInterpreter(IO<Instant> now, FolderAddress address, AtomHashMap<FilePath, StageLock> stages, Option<Atom<(LanguageExt.HashSet<FolderPath> Folders, Seq<object> Receipts)>> batch)
         : base(now) {
         (_address, _stages, _batch) = (address, stages, batch);
@@ -33,8 +35,6 @@ internal sealed class FolderInterpreter : StoreInterpreter {
         _queues = new FolderQueues(address, _shared);
         Staging = new FolderStaging(_entries, stages);
     }
-
-    protected internal override StageBackend Staging { get; }
 
     protected internal override StoreCapabilities Capabilities
         => StoreCapabilities.Batch
@@ -47,11 +47,6 @@ internal sealed class FolderInterpreter : StoreInterpreter {
             | StoreCapabilities.Queues
             | StoreCapabilities.Maintain
             | StoreCapabilities.Watch;
-
-    public override ValueTask DisposeAsync() {
-        _ = _batch.IsNone ? _stages.Values.Iter(static gate => gate.Dispose()) : unit;
-        return base.DisposeAsync();
-    }
 
     // --- [SCOPES]
 
@@ -104,6 +99,24 @@ internal sealed class FolderInterpreter : StoreInterpreter {
                RandomAccess.GetLength(content.SafeFileHandle) == entry.ByteCount && ContentDigest.Compute(entry.Digest.Kind, bytes) == entry.Digest,
                () => Fault.Of(StorageReason.Contended, (Path: path, entry.Revision)))
            select entry.Describe(key, new EncodedBytes(kind, bytes));
+
+    // --- [MAINTENANCE]
+
+    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect) => _queues.Maintain(policy, inspect);
+
+    // --- [QUEUES]
+
+    protected internal override Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => _queues.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupe);
+
+    protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+        Option<string> partition, Option<int> maxActive) => _queues.Lease(queue, worker, lease, count, partition, maxActive);
+
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
+        => _queues.Apply(queue, id, token, update);
+
+    protected internal override Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action) => _queues.Release(queue, id, action);
+    protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => _queues.Inspect(queue, where);
 
     // --- [BLOBS]
 
@@ -189,23 +202,6 @@ internal sealed class FolderInterpreter : StoreInterpreter {
 
     internal override Fin<Execution<Seq<StagedSet>>> Stage(StageRequest request) => Staging.Answer(request, _shared);
 
-    // --- [QUEUES]
-
-    protected internal override Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
-        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => _queues.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupe);
-
-    protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
-        Option<string> partition, Option<int> maxActive) => _queues.Lease(queue, worker, lease, count, partition, maxActive);
-
-    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
-        => _queues.Apply(queue, id, token, update);
-
-    protected internal override Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action) => _queues.Release(queue, id, action);
-
-    protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => _queues.Inspect(queue, where);
-
-    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect) => _queues.Maintain(policy, inspect);
-
     // --- [NOTICES]
 
     protected internal override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
@@ -218,6 +214,13 @@ internal sealed class FolderInterpreter : StoreInterpreter {
                 from notice in started.Notices.runSource
                 from at in Now
                 select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at)), _address.WatchCapacity)));
+
+    // --- [CLEANUP]
+
+    public override ValueTask DisposeAsync() {
+        _ = _batch.IsNone ? _stages.Values.Iter(static gate => gate.Dispose()) : unit;
+        return base.DisposeAsync();
+    }
 }
 
 internal sealed class FolderListing(FolderEntries entries) {

@@ -62,7 +62,6 @@ public closed record Interior {
 
     public sealed record Planar : Interior {
         public Curve Curve { get; }
-
         public Plane Plane { get; }
 
         private Planar(Curve curve, Plane plane) => (Curve, Plane) = (curve, plane);

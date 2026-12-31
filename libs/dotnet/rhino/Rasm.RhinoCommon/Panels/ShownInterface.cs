@@ -22,23 +22,20 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     private readonly Atom<int> _followers = Atom(0);
     private EnvIO? _scope;
 
-    private ShownInterface(InterfaceSession<TState> session,
-        ShownWidget model, InterfaceControl control, ViewportArea area, DockedPane dock, EnvIO scope) => (Session, Model, Control, _area, Dock, _scope) = (session, model, control, area, dock, scope);
-
+    public InterfaceSession<TState> Session { get; }
+    public ShownWidget Model { get; }
+    public InterfaceControl Control { get; }
     internal DockedPane Dock { get; }
 
-    public InterfaceSession<TState> Session { get; }
-
-    public ShownWidget Model { get; }
-
-    public InterfaceControl Control { get; }
-
-    internal static IO<ShownInterface<TState>> Opened(PanelDefinition<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
-        => Scopes.Transfer(() => EnvIO.New(token: CancellationToken.None), scope => Acquired(declared, doc, state, panel).Scoped(scope));
+    private ShownInterface(InterfaceSession<TState> session,
+        ShownWidget model, InterfaceControl control, ViewportArea area, DockedPane dock, EnvIO scope) => (Session, Model, Control, _area, Dock, _scope) = (session, model, control, area, dock, scope);
 
     internal IO<Unit> Followed
         => Scopes.Acquired(_followers.SwapIO(static count => count + 1), _ =>
             _followers.SwapIO(static count => count - 1).Bind(left => when(left is 0, IO.lift(Dispose)).As()).OnMainThread).Map(static _ => unit);
+
+    internal static IO<ShownInterface<TState>> Opened(PanelDefinition<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
+        => Scopes.Transfer(() => EnvIO.New(token: CancellationToken.None), scope => Acquired(declared, doc, state, panel).Scoped(scope));
 
     private static IO<ShownInterface<TState>> Acquired(PanelDefinition<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock, ViewportPaneHost.InterceptsKey(doc)))

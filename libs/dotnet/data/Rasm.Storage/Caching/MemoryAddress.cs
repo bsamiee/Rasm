@@ -23,26 +23,6 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
 
     protected internal override StoreCapabilities Capabilities => StoreCapabilities.Cache;
 
-    public override async ValueTask DisposeAsync() {
-        Task closing;
-        lock (_gate) {
-            _closing ??= CloseAsync();
-            closing = _closing;
-        }
-
-        try {
-            await closing.ConfigureAwait(false);
-        } finally {
-            await base.DisposeAsync().ConfigureAwait(false);
-        }
-
-        Task CloseAsync() {
-            HashMap<string, CacheRegion> regions = _regions;
-            _regions = default;
-            return Task.WhenAll(regions.Values.Select(static region => region.DisposeAsync().AsTask()));
-        }
-    }
-
     protected internal override Fin<Execution<Option<(TValue Value, bool Stale)>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
         => Execution.Direct(IO.lift(() => Region(entry, create: false)).Bind(held => held.Match(
             Some: region => region.Lookup(entry.Key, Now),
@@ -105,6 +85,26 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
                 _regions = _regions.Add(region, added);
                 return added;
             });
+        }
+    }
+
+    public override async ValueTask DisposeAsync() {
+        Task closing;
+        lock (_gate) {
+            _closing ??= CloseAsync();
+            closing = _closing;
+        }
+
+        try {
+            await closing.ConfigureAwait(false);
+        } finally {
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
+
+        Task CloseAsync() {
+            HashMap<string, CacheRegion> regions = _regions;
+            _regions = default;
+            return Task.WhenAll(regions.Values.Select(static region => region.DisposeAsync().AsTask()));
         }
     }
 }

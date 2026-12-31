@@ -10,10 +10,6 @@ public sealed class EmpiricalDistribution {
     private readonly double[] _values;
     private readonly double[] _shares;
 
-    public double Least => _values[0];
-
-    public double Most => _values[^1];
-
     public double Weight { get; }
 
     private EmpiricalDistribution(double[] values, double[] weights) {
@@ -25,6 +21,9 @@ public sealed class EmpiricalDistribution {
         (_values, _shares) = (values, weights);
     }
 
+    public double Least => _values[0];
+    public double Most => _values[^1];
+
     public static Fin<EmpiricalDistribution> Of(Seq<double> values) => Of(values.Map(static value => (value, 1d)));
 
     public static Fin<EmpiricalDistribution> Of(IEnumerable<(double Value, double Weight)> samples) {
@@ -33,10 +32,7 @@ public sealed class EmpiricalDistribution {
             .Map(_ => new EmpiricalDistribution([.. held.Select(static sample => sample.Value)], [.. held.Select(static sample => sample.Weight)]));
     }
 
-    // --- [SHARES]
-
     public double ShareBelow(double value) => Between(value, _values, _shares, before: 0d);
-
     public double ValueAt(double share) => Between(double.Clamp(share, 0d, 1d), _shares, _values, before: Least);
 
     private static double Between(double at, ReadOnlySpan<double> known, ReadOnlySpan<double> sought, double before)

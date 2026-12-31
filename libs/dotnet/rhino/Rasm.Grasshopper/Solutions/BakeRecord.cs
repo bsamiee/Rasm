@@ -69,8 +69,6 @@ internal sealed record BakeRecord {
         => source.Filter(_ => this != prior).Traverse(id =>
             target.WriteText(id.ToString(), s_section, JsonSerializer.Serialize(this, RhinoJson.Options), staging)).As().Map(static _ => unit);
 
-    // --- [OBJECTS]
-
     internal Seq<BakedObject> Standing(Seq<(BakedObject Object, Func<Guid> Content)> found) {
         HashMap<Guid, Row> rows = toHashMap(Objects.Map(static row => (row.Id, row)));
         return found.Map(held => rows.Find(held.Object.Id).Match(
@@ -371,8 +369,6 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
         => Of(toSeq(definition.GetObjectIds()).Choose(id => Optional(file.Objects.FindId(id))).Map(member => Of(file.Manifest, member)));
 
     private static Guid Of(Seq<Guid> members) => ContentKeys.Of(nameof(InstanceDefinition), hash => hash.Rows(members.Strict(), static (held, member) => held.Id(member))).Id;
-
-    // --- [SHAPES]
 
     internal static Guid Of(GeometryBase shape)
         => ContentKeys.Of(shape.GetType().Name, hash => (shape.DataCRC(0u) switch {

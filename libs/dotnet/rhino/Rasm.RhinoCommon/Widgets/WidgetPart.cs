@@ -10,15 +10,12 @@ namespace Rasm.RhinoCommon.Widgets;
 
 public closed record PartFrame {
     public sealed record Model(Plane Plane) : PartFrame;
-
     public sealed record Sized(Plane Plane) : PartFrame;
-
     public sealed record Facing(ScalarPoint Origin) : PartFrame;
 }
 
 public closed record PartInput {
     public sealed record Passive : PartInput;
-    internal static PartInput Idle { get; } = new Passive();
 
     public sealed record Press(StateEdit Run) : PartInput {
         public Option<Key> Key { get; init; }
@@ -31,8 +28,9 @@ public closed record PartInput {
     }
 
     public sealed record Enclose(params Seq<(ScalarPoint At, Bound<bool> Flag)> Members) : PartInput;
-
     public sealed record Carry(StateEdit Drop, ObjectType Onto) : PartInput;
+
+    internal static PartInput Idle { get; } = new Passive();
 
     internal Option<Bound> Held
         => this switch {
@@ -59,7 +57,6 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<Readout> Readout { get; init; }
     public WidgetStyle ReadoutStyle { get; init; } = WidgetStyle.Empty;
     public Option<string> Tooltip { get; init; }
-
     public Option<Key> HoverInstance { get; init; }
     public Option<Key> FocusKey { get; init; }
     public Option<Scalar> Shown { get; init; }
@@ -150,9 +147,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         => (Input is PartInput.Press press ? press.Key : None) || (Input.Held || Step).Map(static bound => bound.Key);
 
     internal Option<Key> Occurrence => HoverInstance || Group.Bind(static group => group.Occurrence);
-
     internal Option<Key> StableTarget => FocusKey || Within(Keyed || (Scroll || Fields.Head).Map(static target => target.Key));
-
     internal Option<Key> HoverKey => Within(Keyed || Group.Bind(static group => group.Keyed));
 
     private Option<Key> Within(Option<Key> target) => target.Map(key => Occurrence.Map(part => part.Under(key)).IfNone(key)) || Occurrence;

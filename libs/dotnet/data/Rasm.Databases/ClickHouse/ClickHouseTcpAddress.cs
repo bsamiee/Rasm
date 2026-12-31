@@ -20,37 +20,13 @@ public sealed record ClickHouseTcpWriteReceipt(Seq<string> QueryIds);
 [Experimental(ClickHouseAddress.ExperimentalTcpDiagnosticId)]
 public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAddress, IHostedStoreAddress {
     internal Option<ILoggerFactory> Loggers { get; init; }
-
     public int InsertBatchSize { get; init; } = 50_000;
 
     TelemetryPlan IHostedStoreAddress.Telemetry => new(TraceSources: [ClickHouseTcpDiagnostics.ActivitySourceName]);
 
+    // --- [CONNECTION]
+
     StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
-
-    public static Operation<ClickHouseTcpWriteReceipt> InsertRows<TRow>(string table, Seq<TRow> rows, Seq<string> columns = default,
-        ClickHouseTcpInsertOptions? options = null) where TRow : class
-        => InsertRows(table, rows.AsEnumerable().ToAsyncEnumerable(), columns, options);
-
-    public static Operation<ClickHouseTcpWriteReceipt> InsertRows<TRow>(string table, IAsyncEnumerable<TRow> rows, Seq<string> columns = default,
-        ClickHouseTcpInsertOptions? options = null) where TRow : class
-        => Operation.For<ClickHouseTcpInterpreter, ClickHouseTcpWriteReceipt>(Replay.Once, (engine, scope) => engine.InsertRows(table, rows, columns, options, scope));
-
-    public static Operation<ClickHouseTcpWriteReceipt> InsertColumns(string table, IReadOnlyList<IColumn> columns, ClickHouseTcpInsertOptions? options = null)
-        => Operation.For<ClickHouseTcpInterpreter, ClickHouseTcpWriteReceipt>(Replay.Once, (engine, scope) => engine.InsertColumns(table, columns, options, scope));
-
-    public static Operation<TState> StreamBlocks<TState>(string sql, TState seed, Func<TState, Block, CancellationToken, ValueTask<TState>> step,
-        ClickHouseTcpQueryOptions? options = null)
-        => Operation.For<ClickHouseTcpInterpreter, TState>(Replay.Once, (engine, scope) => engine.StreamBlocks(sql, seed, step, options, scope));
-
-    public static Operation<TResult> StreamRows<TRow, TResult>(string sql, Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume,
-        ClickHouseTcpQueryOptions? options = null) where TRow : class
-        => Operation.For<ClickHouseTcpInterpreter, TResult>(Replay.Once, (engine, scope) => engine.StreamRows(sql, consume, options, scope));
-
-    public static Operation<Seq<TRow>> QueryRows<TRow>(string sql, ClickHouseTcpQueryOptions? options = null) where TRow : class
-        => Operation.For<ClickHouseTcpInterpreter, Seq<TRow>>(Replay.Idempotent, (engine, scope) => engine.QueryRows<TRow>(sql, options, scope));
-
-    public static Operation<string> Execute(string sql, ClickHouseTcpQueryOptions? options = null)
-        => Operation.For<ClickHouseTcpInterpreter, string>(Replay.Once, (engine, scope) => engine.Execute(sql, options, scope));
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) {
         static IO<object?> ProbeReadOnly(IClickHouseTcpClient client)
@@ -88,6 +64,35 @@ public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAdd
                from opened in Open().MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseTcpAddress), error))
                select (StoreInterpreter)new ClickHouseTcpInterpreter(now, opened.Source, opened.Owned, opened.Writable, InsertBatchSize);
     }
+
+    // --- [INSERTS]
+
+    public static Operation<ClickHouseTcpWriteReceipt> InsertRows<TRow>(string table, Seq<TRow> rows, Seq<string> columns = default,
+        ClickHouseTcpInsertOptions? options = null) where TRow : class
+        => InsertRows(table, rows.AsEnumerable().ToAsyncEnumerable(), columns, options);
+
+    public static Operation<ClickHouseTcpWriteReceipt> InsertRows<TRow>(string table, IAsyncEnumerable<TRow> rows, Seq<string> columns = default,
+        ClickHouseTcpInsertOptions? options = null) where TRow : class
+        => Operation.For<ClickHouseTcpInterpreter, ClickHouseTcpWriteReceipt>(Replay.Once, (engine, scope) => engine.InsertRows(table, rows, columns, options, scope));
+
+    public static Operation<ClickHouseTcpWriteReceipt> InsertColumns(string table, IReadOnlyList<IColumn> columns, ClickHouseTcpInsertOptions? options = null)
+        => Operation.For<ClickHouseTcpInterpreter, ClickHouseTcpWriteReceipt>(Replay.Once, (engine, scope) => engine.InsertColumns(table, columns, options, scope));
+
+    // --- [QUERIES]
+
+    public static Operation<TState> StreamBlocks<TState>(string sql, TState seed, Func<TState, Block, CancellationToken, ValueTask<TState>> step,
+        ClickHouseTcpQueryOptions? options = null)
+        => Operation.For<ClickHouseTcpInterpreter, TState>(Replay.Once, (engine, scope) => engine.StreamBlocks(sql, seed, step, options, scope));
+
+    public static Operation<TResult> StreamRows<TRow, TResult>(string sql, Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume,
+        ClickHouseTcpQueryOptions? options = null) where TRow : class
+        => Operation.For<ClickHouseTcpInterpreter, TResult>(Replay.Once, (engine, scope) => engine.StreamRows(sql, consume, options, scope));
+
+    public static Operation<Seq<TRow>> QueryRows<TRow>(string sql, ClickHouseTcpQueryOptions? options = null) where TRow : class
+        => Operation.For<ClickHouseTcpInterpreter, Seq<TRow>>(Replay.Idempotent, (engine, scope) => engine.QueryRows<TRow>(sql, options, scope));
+
+    public static Operation<string> Execute(string sql, ClickHouseTcpQueryOptions? options = null)
+        => Operation.For<ClickHouseTcpInterpreter, string>(Replay.Once, (engine, scope) => engine.Execute(sql, options, scope));
 }
 
 [Experimental(ClickHouseAddress.ExperimentalTcpDiagnosticId)]
@@ -96,20 +101,44 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
 
     protected override StoreCapabilities Capabilities => StoreCapabilities.None;
 
-    public override async ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) is 0 && ownsClient)
-            await client.DisposeAsync().ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
-
-    protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
-        => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(ClickHouseTcpInterpreter), Scope: scope)));
+    private static string QueryId(string? stated)
+        => string.IsNullOrWhiteSpace(stated) ? Guid.CreateVersion7().ToString("N") : stated;
 
     private static Fin<Unit> Unscoped<TSubject>(object operation, Option<Scope> scope)
         => Fault.Unless(scope.IsNone, StorageReason.Unsupported, (Engine: typeof(ClickHouseTcpInterpreter), Subject: typeof(TSubject), Operation: operation, Scope: scope));
 
     private Fin<Unit> Writable<TSubject>(object operation)
         => Fault.Unless(writable, StorageReason.AccessDenied, (Engine: typeof(ClickHouseTcpInterpreter), Subject: typeof(TSubject), Operation: operation));
+
+    // --- [SCOPES]
+
+    protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
+        => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(ClickHouseTcpInterpreter), Scope: scope)));
+
+    // --- [INSERTS]
+
+    internal Fin<Execution<ClickHouseTcpWriteReceipt>> InsertRows<TRow>(string table, IAsyncEnumerable<TRow> rows, Seq<string> columns, ClickHouseTcpInsertOptions? options,
+        Option<Scope> scope) where TRow : class
+        => (Writable<TRow>(nameof(InsertRows)), Unscoped<TRow>(nameof(InsertRows), scope), InsertPlan(table, columns, options))
+            .Apply((_, _, plan) => Execution.Direct(Send(rows, plan, options), static receipt => receipt))
+            .As();
+
+    internal Fin<Execution<ClickHouseTcpWriteReceipt>> InsertColumns(string table, IReadOnlyList<IColumn> columns, ClickHouseTcpInsertOptions? options, Option<Scope> scope)
+        => from _ in Writable<IColumn>(nameof(InsertColumns))
+           from unscoped in Unscoped<IColumn>(nameof(InsertColumns), scope)
+           from nonEmpty in Fault.Unless(columns is { Count: > 0 } && columns.All(static column => column is not null),
+               StorageReason.Invalid, (Table: table, Columns: columns is null ? 0 : columns.Count))
+           let expectedRows = columns[0].RowCount
+           from aligned in Fault.Unless(columns.All(column => column.RowCount == expectedRows), StorageReason.Invalid, (Table: table, ExpectedRows: expectedRows))
+           from plan in InsertPlan(table, toSeq(columns.Select(static column => column.Name)), options)
+           select expectedRows is 0
+               ? Execution.Direct(IO.pure(new ClickHouseTcpWriteReceipt([])))
+               : Execution.Direct(IO.lift(() => QueryId(options?.QueryId)).Bind(id =>
+                   IO.liftVAsync(env => IO.liftVAsync(() => client.InsertAsync(plan.Sql, columns,
+                           ChunkOptions(options, id, plan.ChunkSize, None), env.Token).ToUnit())
+                       .Map(_ => new ClickHouseTcpWriteReceipt([id]))
+                       .MapFail(error => Interrupted<IColumn>(error, [], id))
+                       .Uninterrupted.RunAsync(env))), static receipt => receipt);
 
     private Fin<(string Sql, int ChunkSize)> InsertPlan(string table, Seq<string> columns, ClickHouseTcpInsertOptions? options) {
         int chunkSize = options?.MaxRowsPerBlock ?? insertBatchSize;
@@ -134,12 +163,6 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
             ? new ClickHouseTcpInsertOptions { QueryId = queryId, MaxRowsPerBlock = chunkSize }
             : options with { QueryId = queryId, MaxRowsPerBlock = chunkSize, DeduplicationToken = scopedDedup };
     }
-
-    internal Fin<Execution<ClickHouseTcpWriteReceipt>> InsertRows<TRow>(string table, IAsyncEnumerable<TRow> rows, Seq<string> columns, ClickHouseTcpInsertOptions? options,
-        Option<Scope> scope) where TRow : class
-        => (Writable<TRow>(nameof(InsertRows)), Unscoped<TRow>(nameof(InsertRows), scope), InsertPlan(table, columns, options))
-            .Apply((_, _, plan) => Execution.Direct(Send(rows, plan, options), static receipt => receipt))
-            .As();
 
     private IO<ClickHouseTcpWriteReceipt> Send<TRow>(IAsyncEnumerable<TRow> rows, (string Sql, int ChunkSize) plan,
         ClickHouseTcpInsertOptions? options) where TRow : class
@@ -167,28 +190,7 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
             ClickHouseInterpreter.Faulted(evidence, error));
     }
 
-    internal Fin<Execution<ClickHouseTcpWriteReceipt>> InsertColumns(string table, IReadOnlyList<IColumn> columns, ClickHouseTcpInsertOptions? options, Option<Scope> scope)
-        => from _ in Writable<IColumn>(nameof(InsertColumns))
-           from unscoped in Unscoped<IColumn>(nameof(InsertColumns), scope)
-           from nonEmpty in Fault.Unless(columns is { Count: > 0 } && columns.All(static column => column is not null),
-               StorageReason.Invalid, (Table: table, Columns: columns is null ? 0 : columns.Count))
-           let expectedRows = columns[0].RowCount
-           from aligned in Fault.Unless(columns.All(column => column.RowCount == expectedRows), StorageReason.Invalid, (Table: table, ExpectedRows: expectedRows))
-           from plan in InsertPlan(table, toSeq(columns.Select(static column => column.Name)), options)
-           select expectedRows is 0
-               ? Execution.Direct(IO.pure(new ClickHouseTcpWriteReceipt([])))
-               : Execution.Direct(IO.lift(() => QueryId(options?.QueryId)).Bind(id =>
-                   IO.liftVAsync(env => IO.liftVAsync(() => client.InsertAsync(plan.Sql, columns,
-                           ChunkOptions(options, id, plan.ChunkSize, None), env.Token).ToUnit())
-                       .Map(_ => new ClickHouseTcpWriteReceipt([id]))
-                       .MapFail(error => Interrupted<IColumn>(error, [], id))
-                       .Uninterrupted.RunAsync(env))), static receipt => receipt);
-
-    private Fin<Execution<TResult>> Query<TSubject, TResult>(string sql, Option<Scope> scope, Func<CancellationToken, ValueTask<TResult>> run)
-        => (Fault.Unless(!string.IsNullOrWhiteSpace(sql), StorageReason.Invalid, nameof(sql)), Unscoped<TSubject>(nameof(Query), scope))
-            .Apply((_, _) => Execution.Direct(IO.liftVAsync(env => run(env.Token))
-                .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(TSubject), error))))
-            .As();
+    // --- [QUERIES]
 
     internal Fin<Execution<TState>> StreamBlocks<TState>(string sql, TState seed, Func<TState, Block, CancellationToken, ValueTask<TState>> step,
         ClickHouseTcpQueryOptions? options, Option<Scope> scope)
@@ -209,6 +211,17 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
             return id;
         });
 
-    private static string QueryId(string? stated)
-        => string.IsNullOrWhiteSpace(stated) ? Guid.CreateVersion7().ToString("N") : stated;
+    private Fin<Execution<TResult>> Query<TSubject, TResult>(string sql, Option<Scope> scope, Func<CancellationToken, ValueTask<TResult>> run)
+        => (Fault.Unless(!string.IsNullOrWhiteSpace(sql), StorageReason.Invalid, nameof(sql)), Unscoped<TSubject>(nameof(Query), scope))
+            .Apply((_, _) => Execution.Direct(IO.liftVAsync(env => run(env.Token))
+                .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(TSubject), error))))
+            .As();
+
+    // --- [CLEANUP]
+
+    public override async ValueTask DisposeAsync() {
+        if (Interlocked.Exchange(ref _disposed, 1) is 0 && ownsClient)
+            await client.DisposeAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 }

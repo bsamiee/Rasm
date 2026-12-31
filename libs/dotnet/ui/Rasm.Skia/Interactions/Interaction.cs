@@ -31,9 +31,6 @@ public sealed record DragStyle : Monoid<DragStyle> {
 }
 
 public closed record Interaction {
-
-    // --- [PRESSING]
-
     public sealed record Press(Func<SKRect, IO<Unit>> Run) : Interaction {
         public Option<NodaTime.Duration> Repeats { get; init; }
         public Option<Func<SKRect, IO<Unit>>> RepeatAction { get; init; }
@@ -59,8 +56,6 @@ public closed record Interaction {
                 delete: static held => held.Delete.Map<Func<SKRect, IO<Unit>>>(static run => _ => run));
     }
 
-    // --- [CHOOSING]
-
     public sealed record Choose(Seq<Key> Keys, Option<Bound<Selection>> Chosen = default) : Interaction {
         public Seq<Key> Keys {
             get;
@@ -85,13 +80,10 @@ public closed record Interaction {
         public Marquee Marquee { get; init; } = Marquee.Box;
 
         internal Lazy<HashSet<Key>> Members { get; private init; } = new(() => toHashSet(Keys));
-
         internal bool Reveal { get; init; } = true;
 
         internal Selection Current => Selection.Of(Chosen);
-
         internal Option<Bound<Selection>> Choosing => Chosen.Filter(static bound => bound.Settable);
-
         internal Option<Bound<Seq<Key>>> Reordering => Order.Filter(order => Ordered && order.Settable);
 
         private AccessibilityRole Composite
@@ -130,8 +122,6 @@ public closed record Interaction {
         }
     }
 
-    // --- [DRAGGING]
-
     public abstract record Drag : Interaction {
         public Option<Bound<Selection>> Chosen { get; init; }
         public Option<Marquee> Marquee { get; init; }
@@ -147,13 +137,10 @@ public closed record Interaction {
         private protected Drag() { }
 
         internal Selection Selected => Selection.Of(Chosen);
-
         internal Option<Bound<Selection>> Choosing => Chosen.Filter(static chosen => chosen.Settable);
-
         internal Option<Marquee> Encloses => Marquee.Filter(_ => Choosing.IsSome);
 
         public abstract View Drawn(PlotPlane plane, params Seq<View> ground);
-
         internal abstract Option<GripDrag> On(HitTarget aim);
     }
 
@@ -193,8 +180,6 @@ public closed record Interaction {
                from frame in aim.Frame
                select (GripDrag)new GripDrag<T>(this, current, aim, frame);
     }
-
-    // --- [NAVIGATING]
 
     public sealed record Navigate(Bound<PlotPlane> Plane) : Interaction {
         public HashSet<PhysicalAxis> Free { get; init; } = toHashSet(PhysicalAxis.Items);
@@ -242,14 +227,12 @@ public closed record Interaction {
 
         public Interaction Stepped(int notches) => new Press(_ => Moved(window => window.Stepped(notches)).IfNone(unitIO));
 
-        private Option<IO<Unit>> Moved(Func<PlotWindow, Option<PlotPlane>> next)
-            => Window.Bind(next).Filter(plane => Plane.Value != Some(plane)).Map(plane => Plane.Write(EditPhase.Commit, plane));
-
         internal Option<PlotNavigation> On(HitTarget aim)
             => Window.IsSome ? aim.Frame.Map(frame => new PlotNavigation(this, frame, aim.Owner.Layout.Styled(StyleRole.Handle)[LengthProperty.Extent])) : None;
-    }
 
-    // --- [TRACING]
+        private Option<IO<Unit>> Moved(Func<PlotWindow, Option<PlotPlane>> next)
+            => Window.Bind(next).Filter(plane => Plane.Value != Some(plane)).Map(plane => Plane.Write(EditPhase.Commit, plane));
+    }
 
     public sealed record Trace(Func<Seq<PointerPoint>, EditPhase, IO<Unit>> Drawn) : Interaction {
         public bool Closed { get; init; }
@@ -272,8 +255,6 @@ public closed record Interaction {
             });
     }
 
-    // --- [TEXT]
-
     public sealed record Select(Bound<TextSelection> Selection) : Interaction {
         public bool Secret { get; init; }
         public Option<int> Start { get; init; }
@@ -294,7 +275,6 @@ public closed record Interaction {
                select new TextSelection(content, int.Clamp(flow.Anchor - at, 0, content.Length), int.Clamp(flow.Focus - at, 0, content.Length)) { Affinity = flow.Affinity };
 
         internal bool Includes(string content) => Start.IsSome && Selection.Value.Exists(flow => Located(flow.Text, content).IsSome);
-
         internal bool HasVisibleSlice(PaneTree tree) => Selection.Value.Exists(flow => Slices(tree, flow.Text).Head.IsSome);
 
         internal Seq<TextGeometry> Slices(PaneTree tree, string flow)
@@ -317,7 +297,6 @@ public closed record Interaction {
         public Option<IO<Unit>> Closed { get; init; }
 
         internal Option<TextEditorState> Editor { get; init; }
-
         internal Option<string> Unconfirmed { get; init; }
 
         internal TextEditorState Limited(TextEditorState state) => state with { Multiline = Rules.Lines > 1, MaxLength = Rules.Length };
@@ -342,14 +321,20 @@ public closed record Interaction {
         }
     }
 
-    // --- [FILES]
-
     public sealed record Browse(FileRules Rules, Option<string> Current, Func<string, IO<Unit>> Chosen) : Interaction;
 
     // --- [ANSWERS]
 
-    internal static Reply Carried(IO<DataTransfer> lifted)
-        => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Lifted = Some((Keys: Seq<Key>(), Transfer: lifted)) }));
+    internal Option<IO<Unit>> Withdrawn => this is Choose { Picks: true, Choosing: var choosing } ? choosing.Map(static bound => bound.Edited(new Edit<Selection>(EditPhase.Cancel, static held => held))) : None;
+    internal bool Edits => this is Drag { Arranges: false } or Press { Repeats.IsSome: true };
+
+    internal bool RecordsTrail
+        => this switch {
+            Trace => true,
+            Choose { Marquee: var marquee } => marquee == Marquee.Lasso,
+            Drag { Encloses: var marquee } => marquee == Marquee.Lasso,
+            Press or Navigate or Select or Enter or Chord or Browse => false,
+        };
 
     internal Option<Reply> Began(Gesture gesture, HitTarget aim)
         => (this, gesture) switch {
@@ -397,8 +382,6 @@ public closed record Interaction {
             Navigate or Trace or Select or Enter or Chord or Browse => None,
         };
 
-    internal Option<IO<Unit>> Withdrawn => this is Choose { Picks: true, Choosing: var choosing } ? choosing.Map(static bound => bound.Edited(new Edit<Selection>(EditPhase.Cancel, static held => held))) : None;
-
     internal Option<CursorShape> Cursor(HitTarget aim, SKPoint at)
         => this switch {
             Press => aim.Owner.Layout.Style.Role == StyleRole.Link ? CursorShape.Pointer : CursorShape.Default,
@@ -411,15 +394,8 @@ public closed record Interaction {
             Chord or Browse => CursorShape.Default,
         };
 
-    internal bool RecordsTrail
-        => this switch {
-            Trace => true,
-            Choose { Marquee: var marquee } => marquee == Marquee.Lasso,
-            Drag { Encloses: var marquee } => marquee == Marquee.Lasso,
-            Press or Navigate or Select or Enter or Chord or Browse => false,
-        };
-
-    internal bool Edits => this is Drag { Arranges: false } or Press { Repeats.IsSome: true };
+    internal static Reply Carried(IO<DataTransfer> lifted)
+        => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Lifted = Some((Keys: Seq<Key>(), Transfer: lifted)) }));
 
     // --- [ELEMENTS]
 

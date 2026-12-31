@@ -20,9 +20,6 @@ public sealed class ToolbarTests(RasterFixture ui) {
             new Command<int>.Run(static target => target is 0 ? Fin.Succ(unitIO) : s_refusal) { Name = "Export", Help = "Write a copy" },
         ];
 
-    private View Button(Command<int> command, params Seq<int> targets)
-        => Assert.Single(Assert.IsType<View.Overflowing>(new Toolbar<int>([command], new Snapshot<int>(targets, static (_, _) => unitIO)).Build(ui.Context)).Views);
-
     [Theory]
     [MemberData(nameof(RefusedCommands), DisableDiscoveryEnumeration = true)]
     public void AButtonRefusedByAnyTargetSpeaksTheRefusalInPlaceOfItsHelpAndOffersNoAction(Command<int> command) {
@@ -46,4 +43,7 @@ public sealed class ToolbarTests(RasterFixture ui) {
         _ = Assert.IsType<Interaction.Press>(Assert.Single(button.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run();
         Assert.Equal<int>([3, 5], ran.Value);
     }
+
+    private View Button(Command<int> command, params Seq<int> targets)
+        => Assert.Single(Assert.IsType<View.Overflowing>(new Toolbar<int>([command], new Snapshot<int>(targets, static (_, _) => unitIO)).Build(ui.Context)).Views);
 }

@@ -46,9 +46,6 @@ public class CageLatticeBenchmarks {
     [Benchmark]
     public Seq<Point3d> Drag() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_drag));
 
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
-
     private static ulong Digest(Seq<Point3d> moved, Seq<Point3d> points) {
         DigestValidator.Require(nameof(Drag), moved.Count == points.Count && moved.Zip(points).ForAll(static pair => {
             Vector3d by = pair.First - s_lean * pair.Second;
@@ -57,4 +54,7 @@ public class CageLatticeBenchmarks {
         }) && moved.Zip(points).Exists(static pair => pair.First.DistanceTo(s_lean * pair.Second) > ModelGrid.Model.Absolute));
         return DigestValidator.HashSpan(moved.AsSpan());
     }
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

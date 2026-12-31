@@ -11,24 +11,8 @@ namespace Rasm.Sqlite.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class SqliteDocumentTests(Fixtures fixtures) : DocumentTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("drafts.db")).ThrowIfFail());
-}
-
-public sealed class SqliteValueTests : ValueTests {
-    protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(new SqliteAddress());
-}
-
 public sealed class RemoteDocumentTests(Fixtures fixtures) : DocumentTests {
     protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
-}
-
-public sealed class RemoteValueTests(Fixtures fixtures) : ValueTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
-}
-
-public sealed class SqliteRecordTests(Fixtures fixtures) : RecordTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail(), Schema, NodaTime.Duration.FromSeconds(5));
 }
 
 public sealed class RemoteRecordTests(Fixtures fixtures) : RecordTests {
@@ -55,4 +39,20 @@ public sealed class RemoteRecordTests(Fixtures fixtures) : RecordTests {
         _ = Expect.FailedReason(remote.Check(Operation.Transaction(static tx => tx.Run(KeyValue.Scan("keys")))), StorageReason.Unsupported);
         _ = Expect.FailedReason(remote.Check(Tables.Query(static _ => System.Array.Empty<int>().AsQueryable())), StorageReason.Unsupported);
     }
+}
+
+public sealed class RemoteValueTests(Fixtures fixtures) : ValueTests {
+    protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
+}
+
+public sealed class SqliteDocumentTests(Fixtures fixtures) : DocumentTests {
+    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("drafts.db")).ThrowIfFail());
+}
+
+public sealed class SqliteRecordTests(Fixtures fixtures) : RecordTests {
+    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail(), Schema, NodaTime.Duration.FromSeconds(5));
+}
+
+public sealed class SqliteValueTests : ValueTests {
+    protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(new SqliteAddress());
 }

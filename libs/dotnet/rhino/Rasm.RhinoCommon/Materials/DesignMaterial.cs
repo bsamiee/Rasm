@@ -48,17 +48,13 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
     }
 
     private protected bool IsDisposed => _disposed;
-
     public abstract Fin<MaterialFinish> Finish { get; }
-
     public Option<int> MappingChannel => Binding.Read().Bind(Worn).Map(static finish => finish.MappingChannel).ToOption();
+    public IO<MaterialAppearance> Appearance => IO.lift(() => Finish.Map<MaterialAppearance>(static finish => finish)).OnMainThread;
 
     public bool States(string field) => field is not (Maps or PhysicalMaterial.Multiplier);
 
-    public IO<MaterialAppearance> Appearance => IO.lift(() => Finish.Map<MaterialAppearance>(static finish => finish)).OnMainThread;
-
     public abstract IO<Unit> Prepare();
-
     public abstract Seq<IO<Material>> Simulated(RhinoDoc doc, MaterialAppearance stated);
 
     // --- [MAPS]
@@ -137,9 +133,6 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
 
 [Guid("5f0b9c52-7a0e-4a36-9d0c-3f6d1b8a24e7")]
 public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinish>, IDefined<ContentDefinition<MaterialFinish>> {
-    private const string Design = "design";
-    private const string Ready = "ready";
-
     private sealed class Request(MaterialFinish finish, DesignMaterial content, bool preview) {
         public MaterialFinish Finish { get; } = finish;
         public Option<uint> Document { get; } = Conversions.Serial(content.DocumentAssoc);
@@ -147,29 +140,11 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         public bool Preview { get; } = preview;
     }
 
+    private const string Design = "design";
+    private const string Ready = "ready";
+
     private static readonly DesignForming s_processor = new();
     private static readonly Atom<Option<(TimeProvider Clock, Option<DesignForming> Forming, Option<IconResource> Icon)>> s_host = Atom(Option<(TimeProvider Clock, Option<DesignForming> Forming, Option<IconResource> Icon)>.None);
-
-    private readonly Atom<Option<Request>> _requested = Atom(Option<Request>.None);
-    private readonly Atom<Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>> _settled = Atom(Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>.None);
-
-    public static Fin<DesignForming> Forming
-        => s_host.Value.Bind(static host => host.Forming).Match(Some: static forming => forming, None: static () => MaterialLibrary.Default.RunSafe().Map(static _ => s_processor));
-
-    public static IO<MaterialPreview> Preview(RhinoDoc doc) => MaterialPreview.Open(doc, Forming.ToOption().Bind(forming => forming.Painter(doc)));
-
-    public bool HasMaps => Shown.IsSome;
-
-    public bool IsFormed
-        => Binding.Read().ToOption().Exists(finish => Shown.Exists(bake => bake.Width == finish.Formed.Meters.ToDouble()) && (Forming.IsFail || _settled.Value == Some(finish.Formation)));
-
-    public override bool IsFromAnotherVersion => base.IsFromAnotherVersion || Walls.Exists(static wall => wall.IsFromAnotherVersion);
-
-    private Seq<FormedMaterial> Walls => Optional(DocumentOwner).ToSeq().Bind(doc => FormedMaterial.Of(doc, Id)).Strict();
-
-    public override Fin<MaterialFinish> Finish => Binding.Read();
-
-    private protected override Fin<MaterialFinish> Worn(MaterialFinish state) => state;
 
     public static Field<MaterialFinish, double> RepeatWidth { get; } = Row.Of<MaterialFinish, double>(
         "Repeat width", static finish => Some(finish.Width.Meters.ToDouble()),
@@ -209,8 +184,6 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             Presets = [("1,024", 1_024), ("2,048", 2_048), ("4,096", 4_096), ("8,192", 8_192)],
         }) { Name = "Texture coordinates and height" };
 
-    internal static Option<IconResource> RegisteredIcon => s_host.Value.Bind(static host => host.Icon);
-
     private static ContentDefinition<MaterialFinish> BaseDefinition { get; } = new(
         "Procedural", "A surface built and weathered at physical scale",
         new MaterialFinish(MaterialListing.Current.Materials.Find(static material => material.Role == Some(MaterialRole.Substance))
@@ -248,7 +221,26 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         Embedded = Pictures,
     };
 
+    private readonly Atom<Option<Request>> _requested = Atom(Option<Request>.None);
+    private readonly Atom<Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>> _settled = Atom(Option<(MaterialDesign Design, UnitsNet.Length Width, int Texels)>.None);
+
+    public static Fin<DesignForming> Forming
+        => s_host.Value.Bind(static host => host.Forming).Match(Some: static forming => forming, None: static () => MaterialLibrary.Default.RunSafe().Map(static _ => s_processor));
+
+    public bool HasMaps => Shown.IsSome;
+
+    public bool IsFormed
+        => Binding.Read().ToOption().Exists(finish => Shown.Exists(bake => bake.Width == finish.Formed.Meters.ToDouble()) && (Forming.IsFail || _settled.Value == Some(finish.Formation)));
+
+    public override bool IsFromAnotherVersion => base.IsFromAnotherVersion || Walls.Exists(static wall => wall.IsFromAnotherVersion);
+    private Seq<FormedMaterial> Walls => Optional(DocumentOwner).ToSeq().Bind(doc => FormedMaterial.Of(doc, Id)).Strict();
+    public override Fin<MaterialFinish> Finish => Binding.Read();
+    internal static Option<IconResource> RegisteredIcon => s_host.Value.Bind(static host => host.Icon);
     public static ContentDefinition<MaterialFinish> Definition => BaseDefinition with { Icon = RegisteredIcon };
+
+    public static IO<MaterialPreview> Preview(RhinoDoc doc) => MaterialPreview.Open(doc, Forming.ToOption().Bind(forming => forming.Painter(doc)));
+
+    private protected override Fin<MaterialFinish> Worn(MaterialFinish state) => state;
 
     public static Seq<Registration> Registered(TimeProvider clock, Option<DesignForming> forming = default, Option<IconResource> icon = default) => [
         Registration.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming, icon))).Map(unit)
@@ -454,11 +446,6 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             from current in unless(finish.Formation == request.Finish.Formation, IO.fail<Unit>(Errors.Cancelled)).As()
             select document).OnMainThread;
 
-    protected override void Dispose(bool disposing) {
-        _ = _requested.Swap(static _ => None);
-        base.Dispose(disposing);
-    }
-
     // --- [PARAMETERS]
 
     private Option<(MaterialFinish Finish, Seq<double> Lanes)> Control(string name)
@@ -513,5 +500,12 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
                from held in color.Member.Read(design).ToFin(Fault.Of(RhinoReason.Missing, place))
                from next in color.Member.Written(design, held with { Value = RhinoTheme.ToUnicolour(shown) })
                select next;
+    }
+
+    // --- [CLEANUP]
+
+    protected override void Dispose(bool disposing) {
+        _ = _requested.Swap(static _ => None);
+        base.Dispose(disposing);
     }
 }

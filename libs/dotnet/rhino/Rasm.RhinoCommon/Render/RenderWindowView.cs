@@ -26,13 +26,11 @@ internal static class Provider {
 internal sealed record ProviderId<T>(Guid Id) where T : class;
 
 public sealed record RenderWindowView(Func<IO<Option<RenderFrame>>, HostView.Section> View) {
-    public RenderWindowView(HostView.Section view) : this(_ => view) { }
-
     public Option<RenderPanels.ExtraSidePanePosition> Side { get; init; }
-
     public bool Opens { get; init; }
-
     public bool EveryRenderer { get; init; }
+
+    public RenderWindowView(HostView.Section view) : this(_ => view) { }
 
     private unsafe IO<Guid> Engine
         => EveryRenderer ? IO.lift(static () => Native.Value<Guid>(nameof(EveryRenderer), NativeMethods.rhino_universal_render_engine_read)) : IO.lift(static () => Session.Product);
@@ -64,14 +62,9 @@ internal abstract class RenderWindowFrame : HostFrame, IHelp {
     public string HelpUrl => _section.HelpTopic;
 
     public void OnVisibilityChanged(bool visible) => ignore(Session.Run(Showing(visible)));
-
     public void TabActivated(uint state) => OnVisibilityChanged(state is not 0);
-
     public void DisplayData() => Reread();
-
     public void DoHelp() => ignore(Session.Run(_section.ShowHelp));
-
-    public void Destroy() => Dispose();
 
     private static IO<Mounted> Opened(RenderWindowView view, HostFrame frame) {
         IO<Option<Guid>> session = view.Side.IsNone
@@ -84,6 +77,8 @@ internal abstract class RenderWindowFrame : HostFrame, IHelp {
                    .Open(render.Flatten().Bind(static found => found.Document)).Bind(static made => made.Styled)
                select mounted with { Listen = mounted.Listen >> RhinoTheme.Changed.Within(_ => mounted.Reread.OnMainThread) };
     }
+
+    public void Destroy() => Dispose();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

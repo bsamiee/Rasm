@@ -79,6 +79,15 @@ public class ComponentSolveBenchmarks {
             Cancellation);
     }
 
+    [Benchmark]
+    public SolutionReport Solve() {
+        SolveCase fixture = DigestValidator.Required(_case);
+        LoadCase load = ReferenceEquals(_last?.Load, fixture.Primary) ? fixture.Alternate : fixture.Primary;
+        SolutionReport report = DigestValidator.Required(_scope).Run(load.Solve);
+        _last = (load, report);
+        return report;
+    }
+
     private SolveCase Configured(Document document) {
         Random random = new(419);
         ImmutableArray<StructuralBay> bays = [.. Enumerable.Range(0, Items).Select(_ => new StructuralBay(
@@ -105,21 +114,8 @@ public class ComponentSolveBenchmarks {
         return new(component, WithLoads(bays), WithLoads([.. bays.Select(static bay => bay with { Load = bay.Load * AlternateLoadFactor })]));
     }
 
-    [Benchmark]
-    public SolutionReport Solve() {
-        SolveCase fixture = DigestValidator.Required(_case);
-        LoadCase load = ReferenceEquals(_last?.Load, fixture.Primary) ? fixture.Alternate : fixture.Primary;
-        SolutionReport report = DigestValidator.Required(_scope).Run(load.Solve);
-        _last = (load, report);
-        return report;
-    }
-
-    [GlobalCleanup]
-    public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope,
-            from last in IO.lift(() => _last ?? throw new InvalidOperationException("Grasshopper produced no measured solution."))
-            from verified in Validated(DigestValidator.Required(_case).Component, last.Load, last.Report)
-            select unit);
+    private Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, Func<StructuralBay, double> select)
+        => Garden.TreeFromArrays(bays.Select(select).Chunk(bays.Length / Branches).ToArray());
 
     private IO<Unit> Validated(ModularComponent component, LoadCase load, SolutionReport report)
         => IO.lift(environment => report.Valid().Bind(solution => {
@@ -139,6 +135,10 @@ public class ComponentSolveBenchmarks {
             })).As().Map(static _ => unit);
         })).OnMainThread;
 
-    private Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, Func<StructuralBay, double> select)
-        => Garden.TreeFromArrays(bays.Select(select).Chunk(bays.Length / Branches).ToArray());
+    [GlobalCleanup]
+    public void Verify()
+        => RhinoBenchHost.CloseSession(ref _scope,
+            from last in IO.lift(() => _last ?? throw new InvalidOperationException("Grasshopper produced no measured solution."))
+            from verified in Validated(DigestValidator.Required(_case).Component, last.Load, last.Report)
+            select unit);
 }

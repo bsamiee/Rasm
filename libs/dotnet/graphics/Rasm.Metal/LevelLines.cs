@@ -42,5 +42,4 @@ public sealed record LevelLines(Picture Field, PixelExtent Extent, Seq<float> Le
             frame = Transform, channels = Channels, levels = pins.Of<float>(levels), level_count = (uint)levels.Length, period = Period.IfNone(0f), smoothness = Smoothness,
             curve_capacity = (uint)curves, path_capacity = (uint)paths, least_loop = LeastLoop,
         };
-
 }

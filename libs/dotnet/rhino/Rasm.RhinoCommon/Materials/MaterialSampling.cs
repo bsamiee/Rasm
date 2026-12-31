@@ -36,6 +36,8 @@ public static class MaterialSampling {
         internal Func<(double Emission, double Relief, double Radius), Vector4, Vector4, Vector4> Restore { get; init; } = static (_, value, _) => value;
     }
 
+    private const string OneHighlight = "Rhino has one highlight, so the haze is taken into it";
+
     private static readonly Seq<Channel> s_channels = [
         new(TextureType.PBR_BaseColor, MaterialProperty.Color, "albedo", "diffuse", "basecolor", "basemap", "diff", "col", "colour") {
             Folded = [MaterialProperty.Haze, MaterialProperty.HazeWithin], Read = static (_, sample) => sample.AsVector3(),
@@ -92,8 +94,6 @@ public static class MaterialSampling {
             Restored = MaterialProperty.CoatHeight, Restore = static (spans, raised, _) => new Vector4((float)(spans.Relief * (raised.X - 0.5f))),
         },
     ];
-
-    private const string OneHighlight = "Rhino has one highlight, so the haze is taken into it";
 
     private static readonly FrozenDictionary<TextureType, Channel> s_byRole = s_channels.ToFrozenDictionary(static slot => slot.Role);
 

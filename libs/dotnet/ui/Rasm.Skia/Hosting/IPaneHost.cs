@@ -42,12 +42,8 @@ public interface IPaneHost : IDisposable {
     public IO<HostAppearance> Appearance { get; }
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer);
-
     public IO<Unit> Present(Presentation next);
-
     public IO<T> Invoke<T>(IO<T> work);
-
     public IO<Unit> Request(HostRequest request) => unitIO;
-
     public IO<Unit> Dispatch(object owner, IO<Unit> actions) => actions;
 }

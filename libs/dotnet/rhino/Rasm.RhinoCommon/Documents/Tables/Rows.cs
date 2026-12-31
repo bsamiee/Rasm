@@ -48,13 +48,11 @@ public sealed record ComponentIdentity(Guid Id, ModelComponentType Type) {
 
 public sealed record RowSpec<T>(string Key, Seq<Step<T>> Edits) where T : ModelComponent {
     public Option<ComponentRef<T>> Row { get; init; }
-
     public Option<ComponentRef<T>> Source { get; init; }
 }
 
 public closed record RowPlan<TRow, TSpec> {
     public sealed record Create(TSpec Spec) : RowPlan<TRow, TSpec>;
-
     public sealed record Change(TRow Row, TSpec Spec) : RowPlan<TRow, TSpec>;
 
     public sealed record Remove(TRow Row, Prune Prune) : RowPlan<TRow, TSpec> {
@@ -66,9 +64,7 @@ public closed record RowPlan<TRow, TSpec> {
 
 public sealed record RowChanges {
     public Seq<ComponentIdentity> Created { get; init; }
-
     public Seq<ComponentIdentity> Changed { get; init; }
-
     public Seq<ComponentIdentity> Removed { get; init; }
 
     public static RowChanges All(Seq<RowChanges> changes)
@@ -83,7 +79,6 @@ public sealed record RowChanges {
 
 public static class ComponentRef {
     internal static ModelComponentType Kind<T>() where T : ModelComponent => ManifestTable.GetModelComponentTypeFromGenericType<T>();
-
     public static IEqualityComparer<string> Names<T>() where T : ModelComponent => Names(Kind<T>());
 
     public static IEqualityComparer<string> Names(ModelComponentType kind)

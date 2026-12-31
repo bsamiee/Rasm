@@ -52,10 +52,7 @@ public sealed class QueuedJobTests(Fixtures fixtures) {
         Assert.Equal([frame], Assert.Single(jobs, job => job.Id == film).Rendered);
     }
 
-    // --- [FIXTURES]
-
     private static Task<T> RunAsync<T>(IO<T> effect) => effect.RunAsync(TestContext.Current.CancellationToken).AsTask();
-
     private static Task<Seq<QueuedJob>> ReadAsync(RenderQueue queue) => RunAsync(queue.Use(store => queue.Forecast(store, [s_study])));
 
     private static async Task<Guid> AddedAsync(RenderQueue queue, string program, int version, int frames, double weight = 1d, Option<NodaTime.Duration> delay = default) {

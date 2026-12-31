@@ -20,7 +20,6 @@ internal sealed class SessionLogger : ILogger, IDisposable {
     private Fin<ILogger> Composed => _composed.Value;
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => Composed.Match(Succ: held => held.BeginScope(state), Fail: static _ => null);
-
     public bool IsEnabled(LogLevel logLevel) => Composed.Exists(held => held.IsEnabled(logLevel));
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
@@ -71,7 +70,6 @@ public sealed class CommandWindowLoggerProvider : ILoggerProvider {
 
 file sealed class CommandWindowLogger(string category, ChannelWriter<string> lines) : ILogger {
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
     public bool IsEnabled(LogLevel logLevel) => logLevel is >= LogLevel.Warning and not LogLevel.None;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)

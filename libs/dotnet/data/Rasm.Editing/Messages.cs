@@ -28,6 +28,7 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
         private static readonly PatternParser s_parser = new();
         private static readonly FormatterLibrary s_formats = [];
         private static readonly MessageFormatter s_literals = new(useCache: false);
+
         private static readonly ICache<string, Template> s_templates = new ConcurrentLruBuilder<string, Template>()
             .WithKeyComparer(StringComparer.Ordinal).WithAtomicGetOrAdd().Build();
 
@@ -39,6 +40,9 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
                 Decode(text[(index is 0 ? 0 : requests[index - 1].SourceLiteral.EndIndex + 1)..request.SourceLiteral.StartIndex]), request))],
                 Decode(text[(requests.Count is 0 ? 0 : requests[^1].SourceLiteral.EndIndex + 1)..]));
         });
+
+        private static string Decode(string literal)
+            => literal.Contains('\'', StringComparison.Ordinal) ? s_literals.FormatMessage(literal, FrozenDictionary<string, object?>.Empty, CultureInfo.InvariantCulture) : literal;
 
         string IMessageFormatter.FormatMessage(string pattern, IReadOnlyDictionary<string, object?> argsMap, CultureInfo? culture) {
             Template template = Parsed(pattern);
@@ -53,9 +57,6 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
                 : throw new VariableNotFoundException(request.Variable);
             return value is not string && format is BaseValueFormatter or VariableFormatter ? culture.WithDigits(rendered) : rendered;
         }
-
-        private static string Decode(string literal)
-            => literal.Contains('\'', StringComparison.Ordinal) ? s_literals.FormatMessage(literal, FrozenDictionary<string, object?>.Empty, CultureInfo.InvariantCulture) : literal;
     }
 
     public static Messages Empty { get; } = new(static (_, _) => None);
@@ -64,6 +65,9 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
     private static readonly ConditionalWeakTable<CultureInfo, CultureInfo[]> s_cultures = [];
     private static readonly Messages s_library = Read(typeof(Messages).Assembly);
     private static readonly IMessageFormatter s_formatter = new Formatter();
+
+    [GeneratedRegex(@"(?:^|[./])messages[./](?<culture>[\w-]+)\.json$", RegexOptions.CultureInvariant)]
+    private static partial Regex Resource { get; }
 
     public static Messages Of(Assembly assembly) => s_catalogs.GetValue(assembly, static held => held == typeof(Messages).Assembly ? s_library : Read(held) | s_library);
 
@@ -103,9 +107,6 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
             .TakeWhile(static held => !held.Equals(CultureInfo.InvariantCulture)).Prepend(target)
             .Append(CultureInfo.GetCultureInfo("en")).Append(CultureInfo.InvariantCulture).Distinct()]))
             .Choose(language => Pattern(language, text).Map(pattern => (language, Pattern: pattern))).Head;
-
-    [GeneratedRegex(@"(?:^|[./])messages[./](?<culture>[\w-]+)\.json$", RegexOptions.CultureInvariant)]
-    private static partial Regex Resource { get; }
 
     private static Messages Read(Assembly assembly) {
         FrozenDictionary<string, FrozenDictionary<string, string?>> catalogs = assembly.GetManifestResourceNames()

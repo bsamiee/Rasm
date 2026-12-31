@@ -17,6 +17,7 @@ public class EffectChainBenchmarks {
     private readonly EffectContext _context = new(PixelExtent.Reference, Gamut.Acescg, DisplayDevice.DisplayP3) { Depth = OutputDepth.UInt8 };
     private readonly EffectFiles _files = EffectFiles.Create();
     private readonly Picture.Frame _input = new();
+
     private EffectChain _chain = EffectChain.Empty;
     private Guid _selected;
     private Seq<Effect> _replacement;
@@ -44,9 +45,6 @@ public class EffectChainBenchmarks {
     [Benchmark]
     public EffectChain Deserialize() => JsonSerializer.Deserialize(_json, EffectCatalog.Standard.Info) ?? throw new InvalidDataException("Decoded look chain was null.");
 
-    [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(EffectChain), _expected, Digest());
-
     private ulong Digest() {
         EffectChain edited = Apply();
         EffectGraph graph = Lower();
@@ -69,4 +67,7 @@ public class EffectChainBenchmarks {
             .. decoded.Effects.Map(static effect => (double)effect.Kind.Stage.Key),
         ]);
     }
+
+    [GlobalCleanup]
+    public void Verify() => DigestValidator.RequireEqual(nameof(EffectChain), _expected, Digest());
 }

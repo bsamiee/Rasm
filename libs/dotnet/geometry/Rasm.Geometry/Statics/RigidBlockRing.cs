@@ -70,7 +70,6 @@ public sealed record RigidBlockRing {
             => (carried.Moment * Reach - Middle.Cross(carried.Force), UnitHalf.Cross(carried.Force), UnitHalf.Dot(carried.Force));
 
         public double Normal(Complex reaction) => UnitHalf.Cross(reaction) + Dead.Shift;
-
         public double Bending(State state) => state.Moment * Reach + Dead.Moment - Middle.Cross(state.Reaction);
     }
 
@@ -90,21 +89,17 @@ public sealed record RigidBlockRing {
     private const int PrimalSimplex = 4;
     private const int Unscaled = 0;
     private const double CompressionResolution = 10d * SolverFeasibility;
+
     private readonly Loading _loading;
     private readonly Seq<(Section Center, Seq<Section> Faces)> _beds;
     private readonly Seq<Section> _sections;
     private readonly (int Sense, int Span) _sides;
 
     public Seq<Joint> Joints { get; }
-
     public Seq<Seq<Load>> Blocks { get; }
-
     public Seq<Seq<Joint>> Faces { get; }
-
     public double Tolerance { get; }
-
     public Option<double> Friction { get; }
-
     public Seq<Load> Hoops { get; }
 
     private RigidBlockRing(Seq<Joint> joints, Seq<Seq<Load>> blocks, Seq<Seq<Joint>> faces, double tolerance, Option<double> friction, Seq<Load> hoops, Loading loading, (int Sense, int Span) sides) {
@@ -117,7 +112,6 @@ public sealed record RigidBlockRing {
     }
 
     public Complex Resultant => _loading.Weight * _loading.Carried[^1].Force;
-
     private double Precision => Tolerance + _loading.Length * SolverFeasibility;
 
     public bool Equals([NotNullWhen(true)] RigidBlockRing? other) => other is not null && Tolerance == other.Tolerance && Joints == other.Joints
@@ -223,17 +217,6 @@ public sealed record RigidBlockRing {
            from greatest in Extreme(solver, HighsObjectiveSense.kMaximize, band, token)
            select (least, greatest);
 
-    private Fin<Option<(ThrustBand Band, ThrustLine Line)>> LeastThrust(HighsLpSolver solver, Seq<ThrustBand> bands, CancellationToken token)
-        => bands.FoldWhileM(
-            Option<(ThrustBand Band, ThrustLine Line)>.None,
-            (_, band) => LeastThrust(solver, band, token).Map(line => line.Map(held => (Band: band, Line: held))),
-            static pair => pair.State.IsNone).As();
-
-    private Fin<Option<ThrustLine>> LeastThrust(HighsLpSolver solver, ThrustBand band, CancellationToken token)
-        => PoseThrust(solver, band, token)
-            .Bind(_ => Extreme(solver, HighsObjectiveSense.kMinimize, band, token))
-            .BindFail(static error => error.HasReason(StaticsReason.Unstable) ? Option<ThrustLine>.None : error);
-
     public Fin<ThrustLine> Closest(double accuracy = 1e-7, CancellationToken token = default)
         => WithSolver(solver => Narrowest(solver, accuracy, token).Bind(narrowest => Resolved(narrowest.State)), token);
 
@@ -247,6 +230,17 @@ public sealed record RigidBlockRing {
                     full.Least.ToFin(Fault.Of(StaticsReason.Unsolved, ThrustBand.Ring)).Map(low => new ThrustAssessment(held.Line, factor, Some((held.Band, low, full.Greatest))))),
                 None: () => Resolved(narrowest.State).Map(line => new ThrustAssessment(line, factor, None)))
             select assessed, token);
+
+    private Fin<Option<(ThrustBand Band, ThrustLine Line)>> LeastThrust(HighsLpSolver solver, Seq<ThrustBand> bands, CancellationToken token)
+        => bands.FoldWhileM(
+            Option<(ThrustBand Band, ThrustLine Line)>.None,
+            (_, band) => LeastThrust(solver, band, token).Map(line => line.Map(held => (Band: band, Line: held))),
+            static pair => pair.State.IsNone).As();
+
+    private Fin<Option<ThrustLine>> LeastThrust(HighsLpSolver solver, ThrustBand band, CancellationToken token)
+        => PoseThrust(solver, band, token)
+            .Bind(_ => Extreme(solver, HighsObjectiveSense.kMinimize, band, token))
+            .BindFail(static error => error.HasReason(StaticsReason.Unstable) ? Option<ThrustLine>.None : error);
 
     public Fin<Option<(double Factor, ThrustLine Line)>> Capacity(Seq<Seq<Load>> live, Option<ThrustBand> band = default, CancellationToken token = default)
         => (Fault.Unless(live.Count == Blocks.Count, GeometryReason.Count, (live.Count, Blocks.Count)), Loaded(live))

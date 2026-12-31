@@ -23,8 +23,8 @@ public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properti
             Address = Key is Key.Path path && path.Segments == value ? path : new(value);
         }
     }
+
     private Key.Path? Address { get; init; }
-    public Key FullPath => Address ?? Key;
     internal Option<SKRect> Clip { get; init; }
     public Option<Key> NativeControl { get; init; }
     public Seq<(Key Command, string Name)> NamedActions { get; init; }
@@ -32,20 +32,19 @@ public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properti
     public bool CanSelect { get; init; }
     public bool Virtualized { get; init; }
 
+    public Key FullPath => Address ?? Key;
     public AccessibilityRole Role => Properties.Role.IfNone(AccessibilityRole.Group);
-
     internal (Key Path, AccessibilityRole Role, Option<Key> Native) Identity => (FullPath, Role, NativeControl);
-
-    public static bool SameElements(Seq<AccessibilityNode> left, Seq<AccessibilityNode> right)
-        => left.Map(static node => node.Identity) == right.Map(static node => node.Identity);
 
     public Option<SKRect> VisibleFrame
         => Some(Clip.Map(clip => SKRect.Intersect(Frame, clip)).IfNone(Frame)).Filter(static frame => frame is { Width: > 0f, Height: > 0f });
 
+    public static bool SameElements(Seq<AccessibilityNode> left, Seq<AccessibilityNode> right)
+        => left.Map(static node => node.Identity) == right.Map(static node => node.Identity);
+
     // --- [ACTIONS]
 
     public bool Enabled => !Phase.Has(StyleState.Disabled);
-
     public bool Focusable => Enabled && Actions.Exists(static act => act != InputAction.ScrollToVisible);
 
     public bool Offers(InputAction act) => act == InputAction.Focus ? Focusable : Enabled && Actions.Exists(act.Equals);
@@ -64,17 +63,16 @@ public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properti
     // --- [VALUES]
 
     public Option<AccessibilityRange> WritableRange => Properties.Range.Filter(range => Enabled && range.Settable);
-
     public Option<bool> Checked => Phase.Has(StyleState.Mixed) ? None : Some(Selected);
-
-    public NavigableText Text(Option<TextSession> entering = default) => new(this, entering);
-
-    public Option<string> Name(Option<TextSession> entering = default) => Properties.Label || Text(entering).Content.Filter(_ => IsWritten) || StatusAlone;
 
     internal Option<string> StatusAlone
         => Properties.StatusText.Filter(text => Role == AccessibilityRole.Status && Properties is { Value.IsNone: true, Range.IsNone: true } && Properties.Label != Some(text));
 
     internal bool IsWritten => Role == AccessibilityRole.Text || Role == AccessibilityRole.Heading || Properties.Grid.Exists(static grid => grid.IsHeader);
+    private bool Quiet => !Properties.Secret && Properties.Live.IsNone;
+
+    public NavigableText Text(Option<TextSession> entering = default) => new(this, entering);
+    public Option<string> Name(Option<TextSession> entering = default) => Properties.Label || Text(entering).Content.Filter(_ => IsWritten) || StatusAlone;
 
     internal Option<string> LiveText(QuantityFormat format)
         => Properties.Live.IsNone ? None : AccessibilityProperties.Joined([
@@ -84,31 +82,27 @@ public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properti
                     .Filter(static node => node.Quiet && (node.Role == AccessibilityRole.Text || node.Role == AccessibilityRole.Status)).Choose(node => node.Properties.Spoken(format))),
         ], distinct: true);
 
-    private bool Quiet => !Properties.Secret && Properties.Live.IsNone;
-
     // --- [COLLECTIONS]
 
     public Seq<AccessibilityNode> Items => Role.Owns.IsSome ? CollectOwned(Role, Children) : [];
-
     public bool Selected => Phase.Has(StyleState.Chosen) || Properties.Selected;
-
     public bool SelectsItems => Role.IsCollection && Role != AccessibilityRole.Menu;
-
     public bool SelectionRequired => Role == AccessibilityRole.RadioGroup || Role == AccessibilityRole.TabList;
-
     public int SelectedCount => Properties.SelectedCount.IfNone(() => Items.Filter(static item => item.Selected).Count);
 
     // --- [GRIDS]
 
     public bool HasGrid => Role == AccessibilityRole.Grid || Properties.Grid.Exists(static grid => grid.IsContainer);
-
-    public int GridCount(PhysicalAxis along) => Properties.Grid.Bind(grid => grid.Count(along)).IfNone(0);
-
     public Seq<AccessibilityNode> GridRows => CollectOwned(AccessibilityRole.Grid, Children).Filter(static item => item.GridRow);
 
     public Seq<AccessibilityNode> GridCells
         => GridRow ? CollectOwned(AccessibilityRole.Row, Children) : CollectOwned(AccessibilityRole.Grid, Children)
             .Bind(static item => item.GridRow ? CollectOwned(AccessibilityRole.Row, item.Children) : Seq(item));
+
+    internal bool CollectionWrapper => Role == AccessibilityRole.ScrollArea || Role == AccessibilityRole.Group;
+    internal bool GridRow => Role.IsGridRow(Properties.Grid);
+
+    public int GridCount(PhysicalAxis along) => Properties.Grid.Bind(grid => grid.Count(along)).IfNone(0);
 
     public Option<AccessibilityNode> CellAt(int row, int column) {
         Seq<AccessibilityNode> rows = GridRows;
@@ -136,10 +130,6 @@ public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properti
             .Map(target => GridHeaders(along).Filter(header => header.FullPath != cell.FullPath
                 && header.Properties.Grid.Exists(grid => grid.Overlaps(along, target.Position, target.Span))))
             .IfNone([]);
-
-    internal bool CollectionWrapper => Role == AccessibilityRole.ScrollArea || Role == AccessibilityRole.Group;
-
-    internal bool GridRow => Role.IsGridRow(Properties.Grid);
 
     internal bool OwnedBy(AccessibilityRole role)
         => role.AcceptsChild(Role) || (role == AccessibilityRole.Grid && GridRow)

@@ -68,21 +68,6 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
 
     private static async Task<MaterialImport> OpenedAsync(string path) => Assert.Single(await new UsdMaterials().Read(path).RunAsync(TestContext.Current.CancellationToken));
 
-    // --- [READING]
-
-    [Fact]
-    public async Task ALayerReadsAlikeFromTextAndFromTheBinaryPixarWrites() {
-        foreach (string path in new[] { await SavedAsync("paint.usda", Encoding.UTF8.GetBytes(Paint)), await SavedAsync("paint.usdc", Convert.FromBase64String(PaintByUsdCore2611)) }) {
-            MaterialImport import = await OpenedAsync(path);
-            material_texel texel = import.Maps.Values.Texel;
-
-            Assert.Equal(("Paint", Seq<string>()), (import.Name, import.Unread));
-            Expect.Close([0.5f, 0.25f, 0.125f, 0.75f, 0.02f], [texel.surface.@base[0], texel.surface.@base[1], texel.surface.@base[2], texel.surface.opacity, texel.height], 1e-5f);
-            Expect.Close([1f, 0.125f, 4f * 203f, 0.5f], [texel.surface.coat[3], texel.surface.coat_roughness, texel.surface.emission[3], texel.surface.emission[1]], 1e-5f);
-            Expect.Close([0.25f], [float.RootN(float.Pow(texel.surface.roughness, 4f) + 2f * float.Pow(0.125f, 4f), 4)], 1e-5f);
-        }
-    }
-
     // --- [WRITING]
 
     [Theory]
@@ -138,4 +123,19 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces { get; }
+
+    // --- [READING]
+
+    [Fact]
+    public async Task ALayerReadsAlikeFromTextAndFromTheBinaryPixarWrites() {
+        foreach (string path in new[] { await SavedAsync("paint.usda", Encoding.UTF8.GetBytes(Paint)), await SavedAsync("paint.usdc", Convert.FromBase64String(PaintByUsdCore2611)) }) {
+            MaterialImport import = await OpenedAsync(path);
+            material_texel texel = import.Maps.Values.Texel;
+
+            Assert.Equal(("Paint", Seq<string>()), (import.Name, import.Unread));
+            Expect.Close([0.5f, 0.25f, 0.125f, 0.75f, 0.02f], [texel.surface.@base[0], texel.surface.@base[1], texel.surface.@base[2], texel.surface.opacity, texel.height], 1e-5f);
+            Expect.Close([1f, 0.125f, 4f * 203f, 0.5f], [texel.surface.coat[3], texel.surface.coat_roughness, texel.surface.emission[3], texel.surface.emission[1]], 1e-5f);
+            Expect.Close([0.25f], [float.RootN(float.Pow(texel.surface.roughness, 4f) + 2f * float.Pow(0.125f, 4f), 4)], 1e-5f);
+        }
+    }
 }

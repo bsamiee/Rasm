@@ -105,12 +105,6 @@ public class ObjectEditsBenchmarks {
         return _last = committed;
     }
 
-    [IterationCleanup]
-    public void Cleanup() {
-        if (!Cancellation.IsCancellationRequested)
-            ValidateAndPurge(Cancellation);
-    }
-
     private void ValidateAndPurge(CancellationToken cancellation) {
         RhinoDoc document = DigestValidator.Required(_document);
         Committed<Seq<Guid>> committed = DigestValidator.Required(_last);
@@ -127,6 +121,12 @@ public class ObjectEditsBenchmarks {
             && curve.CurveGeometry is { } geometry
             && geometry.PointAtStart.DistanceTo(row.Baseline.From + offset) <= 1e-9d
             && geometry.PointAtEnd.DistanceTo(row.Baseline.To + offset) <= 1e-9d;
+    }
+
+    [IterationCleanup]
+    public void Cleanup() {
+        if (!Cancellation.IsCancellationRequested)
+            ValidateAndPurge(Cancellation);
     }
 
     [GlobalCleanup]

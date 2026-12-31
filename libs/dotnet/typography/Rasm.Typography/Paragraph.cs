@@ -28,18 +28,21 @@ public sealed record ParagraphStyle {
     public Option<float> KashidaShare { get; init => field = value.Map(static share => float.MinNumber(1f, float.MaxNumber(0f, share))); }
     public float SpaceStretch { get; init => field = float.MaxNumber(0f, value); } = 0.5f;
     public float MinimumKashidaEm { get; init => field = float.MaxNumber(0f, value); } = 0.25f;
+
     public Option<int> MaxLines { get; init; }
     public Option<float> MaxHeight { get; init; }
-
     public float Truncation { get; init => field = float.MinNumber(1f, float.MaxNumber(0f, value)); } = 1f;
 }
 
 internal sealed class Paragraph {
     private sealed record Chunk(int Start, int End, Seq<GlyphRun> Runs, (float Baseline, float Height) FallbackMetrics, bool HardBreak = false) {
         internal float Width { get; } = TextRuns.Width(Runs);
+
         internal (float Baseline, float Height) Metrics { get; } = Runs.Fold(FallbackMetrics,
             static (size, run) => GlyphRun.Extent(run.Metrics, run.Style.LineHeight, run.Rise, size));
     }
+
+    private const string Ellipsis = "…";
 
     private readonly CasedText _text;
     private readonly Seq<(int Start, int Length, ResolvedStyle Style)> _styles;
@@ -57,15 +60,12 @@ internal sealed class Paragraph {
     private readonly Lazy<TextLayout> _natural;
     private readonly Seq<Chunk> _unbroken;
     private TextLayout? _latest;
-    private const string Ellipsis = "…";
 
     internal FontCatalog Fonts { get; }
     internal Seq<TextRun> Runs { get; }
     internal TextStyle TextStyle { get; }
     internal CultureInfo Culture { get; }
     internal ParagraphStyle Style { get; }
-    internal string Text => _text.Written;
-    internal string DisplayText => _text.Shown;
     internal (float Baseline, float Height) EmptyLineMetrics { get; }
     internal float CapHeight { get; }
 
@@ -114,11 +114,14 @@ internal sealed class Paragraph {
         _natural = new(() => Flowed(float.PositiveInfinity));
     }
 
+    internal string Text => _text.Written;
+    internal string DisplayText => _text.Shown;
     internal Seq<int> WordBoundaries => _words.Value;
     internal Seq<int> GraphemeBoundaries => _graphemes.Value;
     internal ReadOnlySpan<int> DisplayBoundaries => _shownGraphemes.Value;
-
     internal float MinContentWidth => Fonts.Read(_minContent);
+    private bool SingleLine => Style.MaxLines.Exists(static max => max is 1);
+
     internal float LeanAt(int offset)
         => (Style.Alignment, DirectionAt(offset)) switch {
             (TextAlignment.Center, _) => 0.5f,
@@ -126,14 +129,13 @@ internal sealed class Paragraph {
                 or (TextAlignment.Auto or TextAlignment.Justified or TextAlignment.JustifiedAll, TextDirection.RightToLeft) => 1f,
             _ => 0f,
         };
+
     internal TextDirection DirectionAt(int offset) => _bidi.ParagraphDirection(offset);
-    private bool SingleLine => Style.MaxLines.Exists(static max => max is 1);
 
     internal Option<int> GroupAt(int offset)
         => _styles.Find(run => offset >= run.Start && offset < run.Start + run.Length).Bind(static run => run.Style.Group);
 
     internal int ToDisplay(int sourceOffset) => _text.ToShown(sourceOffset);
-
     internal int ToSource(int displayOffset) => _text.ToWritten(displayOffset);
 
     // --- [RUNS]
@@ -264,6 +266,10 @@ internal sealed class Paragraph {
 
     // --- [BREAKS]
 
+    internal static bool IsHardBreakChar(string text, int index)
+        => UnicodeProperties.GetLineBreakClass(text[index]) is UnicodeLineBreakClass.MandatoryBreak
+            or UnicodeLineBreakClass.CarriageReturn or UnicodeLineBreakClass.LineFeed or UnicodeLineBreakClass.NextLine;
+
     private (int[] Ends, int[] Measures, int[] Limits, float[] Reaches) Breaks() {
         int[] ends = [.. TextBoundaries.Lines(DisplayText, Culture, Style.LineBreakStrictness, Style.WordBreak).Skip(1)
             .Filter(end => DisplayBoundaries.BinarySearch(end) >= 0).AsEnumerable().Union(HardStops().Append(DisplayText.Length)).Order()];
@@ -278,10 +284,6 @@ internal sealed class Paragraph {
     private IEnumerable<int> HardStops()
         => Enumerable.Range(1, DisplayText.Length).Where(end => EndsWithHardBreak(end)
             && (end == DisplayText.Length || DisplayText[end - 1] is not '\r' || DisplayText[end] is not '\n'));
-
-    internal static bool IsHardBreakChar(string text, int index)
-        => UnicodeProperties.GetLineBreakClass(text[index]) is UnicodeLineBreakClass.MandatoryBreak
-            or UnicodeLineBreakClass.CarriageReturn or UnicodeLineBreakClass.LineFeed or UnicodeLineBreakClass.NextLine;
 
     private int Measured(int end, int floor) {
         int cursor = end;

@@ -35,16 +35,14 @@ public sealed record MeshProvider(
 }
 
 file sealed class ProviderHost(MeshProvider provider) : RenderMeshProvider {
+    private readonly ICache<UInt128, Task<Fin<Seq<Instance>>>> _builds = new ConcurrentLruBuilder<UInt128, Task<Fin<Seq<Instance>>>>().WithCapacity(provider.Capacity).Build();
+    private readonly ICache<(uint Document, Guid Object), Seq<Instance>> _finished = new ConcurrentLruBuilder<(uint, Guid), Seq<Instance>>().WithCapacity(provider.Capacity).Build();
+
     public override string Name => LocalText.Of(provider.Name).Local;
-
     public override Guid ProviderId => provider.Id;
-
     public override List<Guid> NonObjectIds => [.. Session.Run(provider.Ids).IfFail(Seq<Guid>())];
 
     // --- [MESHES]
-
-    private readonly ICache<UInt128, Task<Fin<Seq<Instance>>>> _builds = new ConcurrentLruBuilder<UInt128, Task<Fin<Seq<Instance>>>>().WithCapacity(provider.Capacity).Build();
-    private readonly ICache<(uint Document, Guid Object), Seq<Instance>> _finished = new ConcurrentLruBuilder<(uint, Guid), Seq<Instance>>().WithCapacity(provider.Capacity).Build();
 
     public override bool HasCustomRenderMeshes(MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid objectId, ref Flags flags, PlugIn plugin, DisplayPipelineAttributes attrs)
         => Session.Run(provider.Key(new(mt, vp) { Flags = flags, Requester = Optional(plugin), Display = Optional(attrs) }, doc, objectId)).Map(static key => key.IsSome).IfFail(alternative: true);

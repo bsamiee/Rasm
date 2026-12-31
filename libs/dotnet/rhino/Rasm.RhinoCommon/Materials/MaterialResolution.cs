@@ -25,6 +25,8 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [RESOLUTION]
+
 public sealed record SceneView(CameraView Camera) {
     public Option<Guid> Viewport { get; init; }
 
@@ -58,23 +60,15 @@ internal readonly record struct ShownRepeat(double Across, double Up, double Met
 
 public sealed record MaterialResolution(Guid Material, string Name, Size Held) {
     public Seq<string> Pictures { get; init; }
-
     public Option<Guid> Design { get; init; }
-
     public double Pixels { get; internal init; }
-
     public double Share { get; internal init; }
-
     internal Seq<Seq<ShownRepeat>> Views { get; init; }
 
     public bool Forms => Pictures.IsEmpty && Design.IsNone;
-
     public double Widest => Views.Flatten().Map(row => row.Texel(Held)).Max(0d);
-
     public UnitsNet.Length Width => UnitsNet.Length.FromMeters(Quantities.Exact(Views.Flatten().Fold(default(ShownRepeat), (held, row) => row.Texel(Held) > held.Texel(Held) ? row : held).Meters));
-
     public double Coarse => Views.Map(rows => rows.Filter(row => row.Texel(Held) > Pixels).Sum(static row => row.Share)).Max(0d);
-
     public bool IsFine => Coarse <= Share;
 
     public Size Enough {
@@ -86,8 +80,6 @@ public sealed record MaterialResolution(Guid Material, string Name, Size Held) {
             int Side(double shown) => int.Max(1, int.CreateSaturating(double.Ceiling(shown / Pixels)));
         }
     }
-
-    // --- [OPERATIONS]
 
     public static IO<Seq<MaterialResolution>> Read(RhinoDoc doc, Seq<SceneView> views, double pixels = 1d, double share = 0d,
         int samples = 1 << 20, int stepsPerOctave = 16, double maximumStretch = 256d)
@@ -111,7 +103,7 @@ public sealed record MaterialResolution(Guid Material, string Name, Size Held) {
            select rows.Map(row => sides.TryGetValue(row.Material, out int side) ? row with { Held = new Size(side, side) } : row).Strict();
 }
 
-// --- [MATERIALS] -----------------------------------------------------------------------
+// --- [MATERIALS]
 
 file sealed record WornMap(Guid Material, string Name, Size Held, TextureProjectionMode Projection, int Channel, Transform Local) {
     internal Seq<string> Pictures { get; init; }
@@ -150,7 +142,7 @@ file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
     }
 }
 
-// --- [SURFACES] ------------------------------------------------------------------------
+// --- [SURFACES]
 
 file readonly record struct Triangle(Point3d A, Point3d B, Point3d C) {
     internal Vector3d Normal => Vector3d.CrossProduct(B - A, C - A);
@@ -238,7 +230,7 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
     }
 }
 
-// --- [PICTURE] -------------------------------------------------------------------------
+// --- [PICTURE]
 
 file sealed record PictureLayer(ReadOnlyMemory2D<double> Depths, ReadOnlyMemory2D<uint> Ids, ReadOnlyMemory2D<uint> Triangles);
 

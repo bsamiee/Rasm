@@ -46,6 +46,8 @@ public class BooleanShapesBenchmarks {
         return _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_cut).Updated(ModelGrid.Model, _joints[_place]));
     }
 
+    private static Brep Slab(double center) => Brep.CreateFromBox(new BoundingBox(center - Joint / 2d, -Joint, -Joint, center + Joint / 2d, Width + Joint, Height + Joint));
+
     [IterationCleanup]
     public void Verify() {
         BooleanShapes<Brep> cut = DigestValidator.Required(_cut);
@@ -63,6 +65,4 @@ public class BooleanShapesBenchmarks {
         using BooleanShapes<Brep>? remaining = Interlocked.Exchange(ref _cut, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
     }
-
-    private static Brep Slab(double center) => Brep.CreateFromBox(new BoundingBox(center - Joint / 2d, -Joint, -Joint, center + Joint / 2d, Width + Joint, Height + Joint));
 }

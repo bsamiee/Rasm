@@ -19,17 +19,11 @@ public sealed record SectionHatch(int PatternIndex, double Rotation, double Scal
 
 public sealed record DrawingSubject(GeometryBase Geometry) {
     public string Name { get; init; } = "";
-
     public Transform Xform { get; init; } = Transform.Identity;
-
     public Seq<Plane> Clips { get; init; }
-
     public bool OccludingSections { get; init; }
-
     public Option<SectionHatch> Hatch { get; init; }
-
     public Option<RhinoDoc> Definitions { get; init; }
-
     public bool HiddenObjects { get; init; }
 
     public static Seq<Plane> ClipsOf(ClippingPlaneSurface surface)
@@ -37,8 +31,6 @@ public sealed record DrawingSubject(GeometryBase Geometry) {
             (var shown, true) => [new Plane(shown.Origin, shown.YAxis, shown.XAxis), shown with { Origin = shown.Origin + surface.PlaneDepth * shown.Normal }],
             (var shown, false) => [new Plane(shown.Origin, shown.YAxis, shown.XAxis)],
         };
-
-    // --- [PLACEMENT]
 
     internal static IO<Seq<PlacedSubject>> Placed(Seq<DrawingSubject> subjects)
         => from apart in IO.lift(static () => !RhinoApp.IsOnMainThread)
@@ -105,17 +97,11 @@ public enum LineKind { Cut, Profile, Edge, Tangent, Curve, Hidden }
 
 public sealed record HiddenLine(Curve Curve, int Subject, string Name, int Parent, HiddenLineDrawingSegment.Visibility Visibility, SilhouetteType Silhouette, ComponentIndex Component) {
     public Option<Plane> Clip { get; init; }
-
     public bool Wire { get; init; }
-
     public bool SceneSilhouette { get; init; }
-
     public Seq<HiddenLineDrawingSegment.SideFill> Sides { get; init; }
-
     public Option<double> Seam { get; init; }
-
     public bool Projecting { get; init; }
-
     public Option<Interval> Behind { get; init; }
 
     public Option<LineKind> Kind
@@ -136,17 +122,44 @@ public sealed record HiddenPoint(int Subject, string Name, Point3d Location, Hid
 }
 
 public sealed record HiddenLineShapes : Shapes<Curve> {
+    private sealed record Region(Seq<BoundingBox> Areas, Transform ToDrawing) {
+        private static bool Meets(BoundingBox area, BoundingBox box) => area.Min.X <= box.Max.X && area.Max.X >= box.Min.X && area.Min.Y <= box.Max.Y && area.Max.Y >= box.Min.Y;
+
+        internal bool Reaches(BoundingBox box) => Areas.Exists(area => Meets(area, box));
+        internal bool Holds(Point3d seen) => Reaches(new BoundingBox(seen, seen));
+
+        internal Seq<(HiddenLine Line, Interval Span)> Merged(Seq<(HiddenLine Line, bool Crossed)> old, Seq<(HiddenLine Line, Interval Span)> drawn, double tolerance) {
+            ILookup<(int Subject, ComponentIndex Component, SilhouetteType Silhouette), (HiddenLine Line, bool Crossed)> known =
+                old.ToLookup(static row => (row.Line.Subject, row.Line.Component, row.Line.Silhouette));
+            int next = old.Fold(-1, static (last, row) => int.Max(last, row.Line.Parent)) + 1;
+            return toSeq(drawn.GroupBy(static row => row.Line.Parent)).Bind(rows => {
+                HiddenLine source = rows.First().Line;
+                Seq<(HiddenLine Line, bool Crossed)> before = toSeq(known[(source.Subject, source.Component, source.Silhouette)])
+                    .Filter(row => rows.Any(fresh => Along(fresh.Line.Curve, row.Line.Curve))).Strict();
+                int parent = before.Head.Map(static row => row.Line.Parent).IfNone(next + source.Parent);
+                return toSeq(rows.GroupBy(static row => row.Line.Curve)).Bind(own => {
+                    Curve curve = own.Key;
+                    BoundingBox box = curve.GetBoundingBox(accurate: false);
+                    Seq<double> cuts = curve.Cuts(Areas.Filter(area => Meets(area, box)).Bind(static area => Seq(
+                        new Plane(area.Min, Vector3d.XAxis), new Plane(area.Min, Vector3d.YAxis), new Plane(area.Max, Vector3d.XAxis), new Plane(area.Max, Vector3d.YAxis))), tolerance);
+                    Seq<(HiddenLine Line, Interval Span)> redrawn = toSeq(own).Map(row => (row.Line with { Parent = parent }, row.Span)).Strict();
+                    Seq<(HiddenLine Line, Interval Span)> standing = before.Filter(static row => row.Crossed).Map(row => (row.Line with { Curve = curve, Behind = None }, row.Line.Curve.Domain)).Strict();
+                    return curve.Laid(redrawn + standing, cuts, tolerance, at => Holds(curve.PointAt(at)) ? redrawn : standing);
+                });
+            }).Strict();
+
+            bool Along(Curve segment, Curve held)
+                => held.Domain.Mid is var at && segment.Domain.IncludesParameter(at)
+                    && segment.PointAt(at) - ToDrawing * held.PointAt(at) is var apart && double.Hypot(apart.X, apart.Y) <= 2d * tolerance;
+        }
+    }
+
     private readonly HiddenLines _drawing;
     private readonly Seq<(object Content, BoundingBox Box)> _placed;
     private readonly Transform _seen;
 
     public Seq<HiddenLine> Lines { get; }
-
     public Seq<HiddenPoint> Points { get; }
-
-    public Transform WorldToDrawing => _drawing.Onto.Map(Transform.PlanarProjection).IfNone(_seen);
-
-    protected override IEnumerable<IDisposable> Owned => base.Owned.Append(_drawing.View);
 
     internal HiddenLineShapes(HiddenLines drawing, Seq<(object Content, BoundingBox Box)> placed, Transform seen, Seq<HiddenLine> lines, Seq<HiddenPoint> points)
         : base(lines.Map(static line => line.Curve).Strict()) {
@@ -154,13 +167,14 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
         Sources = lines.Map(static line => Seq(line.Subject)).Strict();
     }
 
+    public Transform WorldToDrawing => _drawing.Onto.Map(Transform.PlanarProjection).IfNone(_seen);
+    protected override IEnumerable<IDisposable> Owned => base.Owned.Append(_drawing.View);
+
     public BoundingBox Bounds(bool hidden = true)
         => Points.Filter(point => hidden || point.Visibility is HiddenLineDrawingPoint.Visibility.Visible).Fold(
             Lines.Filter(line => hidden || line.Visibility is HiddenLineDrawingSegment.Visibility.Visible)
                 .Fold(BoundingBox.Empty, static (box, line) => BoundingBox.Union(box, line.Curve.GetBoundingBox(accurate: true))),
             static (box, point) => BoundingBox.Union(box, point.Location));
-
-    // --- [REVISIONS]
 
     public IO<HiddenLineShapes> Updated(Conditions conditions, Seq<DrawingSubject> subjects)
         => DrawingSubject.Placed(subjects).Bind(placed => Revised(conditions, placed)).Bind(static finish => IO.lift(finish)).Bracket();
@@ -217,63 +231,22 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
     private Fin<Unit> Released(Seq<Curve> kept, HiddenLineShapes basis)
         => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated))).Map(owned => Calls.Disposed(toSeq(
             owned.AsEnumerable().Except<IDisposable>([.. kept, basis._drawing.View], ReferenceEqualityComparer.Instance))));
-
-    private sealed record Region(Seq<BoundingBox> Areas, Transform ToDrawing) {
-        private static bool Meets(BoundingBox area, BoundingBox box) => area.Min.X <= box.Max.X && area.Max.X >= box.Min.X && area.Min.Y <= box.Max.Y && area.Max.Y >= box.Min.Y;
-
-        internal bool Reaches(BoundingBox box) => Areas.Exists(area => Meets(area, box));
-
-        internal bool Holds(Point3d seen) => Reaches(new BoundingBox(seen, seen));
-
-        internal Seq<(HiddenLine Line, Interval Span)> Merged(Seq<(HiddenLine Line, bool Crossed)> old, Seq<(HiddenLine Line, Interval Span)> drawn, double tolerance) {
-            ILookup<(int Subject, ComponentIndex Component, SilhouetteType Silhouette), (HiddenLine Line, bool Crossed)> known =
-                old.ToLookup(static row => (row.Line.Subject, row.Line.Component, row.Line.Silhouette));
-            int next = old.Fold(-1, static (last, row) => int.Max(last, row.Line.Parent)) + 1;
-            return toSeq(drawn.GroupBy(static row => row.Line.Parent)).Bind(rows => {
-                HiddenLine source = rows.First().Line;
-                Seq<(HiddenLine Line, bool Crossed)> before = toSeq(known[(source.Subject, source.Component, source.Silhouette)])
-                    .Filter(row => rows.Any(fresh => Along(fresh.Line.Curve, row.Line.Curve))).Strict();
-                int parent = before.Head.Map(static row => row.Line.Parent).IfNone(next + source.Parent);
-                return toSeq(rows.GroupBy(static row => row.Line.Curve)).Bind(own => {
-                    Curve curve = own.Key;
-                    BoundingBox box = curve.GetBoundingBox(accurate: false);
-                    Seq<double> cuts = curve.Cuts(Areas.Filter(area => Meets(area, box)).Bind(static area => Seq(
-                        new Plane(area.Min, Vector3d.XAxis), new Plane(area.Min, Vector3d.YAxis), new Plane(area.Max, Vector3d.XAxis), new Plane(area.Max, Vector3d.YAxis))), tolerance);
-                    Seq<(HiddenLine Line, Interval Span)> redrawn = toSeq(own).Map(row => (row.Line with { Parent = parent }, row.Span)).Strict();
-                    Seq<(HiddenLine Line, Interval Span)> standing = before.Filter(static row => row.Crossed).Map(row => (row.Line with { Curve = curve, Behind = None }, row.Line.Curve.Domain)).Strict();
-                    return curve.Laid(redrawn + standing, cuts, tolerance, at => Holds(curve.PointAt(at)) ? redrawn : standing);
-                });
-            }).Strict();
-
-            bool Along(Curve segment, Curve held)
-                => held.Domain.Mid is var at && segment.Domain.IncludesParameter(at)
-                    && segment.PointAt(at) - ToDrawing * held.PointAt(at) is var apart && double.Hypot(apart.X, apart.Y) <= 2d * tolerance;
-        }
-    }
 }
 
 public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubject>, HiddenLineShapes> {
     public Option<Plane> Onto { get; init; }
-
     public bool Flatten { get; init; } = true;
-
     public bool TangentEdges { get; init; }
-
     public bool TangentSeams { get; init; }
-
     public bool HiddenCurves { get; init; }
-
     public bool SectionCuts { get; init; } = true;
-
     public bool OccludingSections { get; init; }
-
     public bool Threaded { get; init; } = true;
-
     public bool Rejoined { get; init; }
-
     public bool FitDepth { get; init; } = true;
-
     public Seq<Plane> Clips { get; init; }
+
+    // --- [DRAWING]
 
     public IO<HiddenLineShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects)
         => DrawingSubject.Placed(subjects).Bind(placed => Drawn(conditions, placed)).Bracket();
@@ -368,6 +341,16 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
            from moved in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
            select run[0].Line with { Curve = copy, Behind = behind };
 
+    private static IO<Curve> Cut(Tolerances tolerances, Seq<(HiddenLine Line, Interval Span)> run)
+        => run is [var only]
+            ? Calls.Of(() => only.Line.Curve.Trim(only.Span))
+            : (from whole in use(static () => new PolyCurve())
+               from pieces in run.MapM(static row => Scopes.Acquired(Calls.Of(() => row.Line.Curve.Trim(row.Span))))
+               from appended in IO.lift(() => Calls.Each(pieces, (piece, index) => Fault.Unless(whole.Append(piece), RhinoReason.Declined, piece.Domain, index)))
+               from made in Calls.Of(() => whole.Simplify(CurveSimplifyOptions.RebuildLines | CurveSimplifyOptions.Merge, tolerances.Absolute, tolerances.Angle) ?? whole.DuplicateCurve())
+               from spanned in IO.lift(() => ignore(made.Domain = new Interval(run[0].Span.T0, run[^1].Span.T1)))
+               select made).Bracket();
+
     private static Fin<int> Subject(HiddenLineDrawingObject? source, int index)
         => source?.Tag is int subject ? subject : Fault.Of(RhinoReason.Missing, nameof(HiddenLineDrawingObject), index);
 
@@ -408,16 +391,6 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                 })).Strict();
         }
     }
-
-    private static IO<Curve> Cut(Tolerances tolerances, Seq<(HiddenLine Line, Interval Span)> run)
-        => run is [var only]
-            ? Calls.Of(() => only.Line.Curve.Trim(only.Span))
-            : (from whole in use(static () => new PolyCurve())
-               from pieces in run.MapM(static row => Scopes.Acquired(Calls.Of(() => row.Line.Curve.Trim(row.Span))))
-               from appended in IO.lift(() => Calls.Each(pieces, (piece, index) => Fault.Unless(whole.Append(piece), RhinoReason.Declined, piece.Domain, index)))
-               from made in Calls.Of(() => whole.Simplify(CurveSimplifyOptions.RebuildLines | CurveSimplifyOptions.Merge, tolerances.Absolute, tolerances.Angle) ?? whole.DuplicateCurve())
-               from spanned in IO.lift(() => ignore(made.Domain = new Interval(run[0].Span.T0, run[^1].Span.T1)))
-               select made).Bracket();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

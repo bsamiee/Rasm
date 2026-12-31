@@ -89,30 +89,19 @@ public closed record ObjectTarget {
 
     public sealed record Window(RhinoViewport Viewport, WindowRegion Region, ObjectType Filter) : ObjectTarget {
         public bool Inside { get; init; } = true;
-
         public bool Crossing { get; init; }
     }
 
     public sealed record Named(NamedState State) : ObjectTarget;
-
     public sealed record Definition(Guid Id) : ObjectTarget;
-
     public sealed record InstancesOf(Guid Id) : ObjectTarget;
-
     public sealed record At(params Seq<Seq<Guid>> Paths) : ObjectTarget;
-
     public sealed record InGroup(ComponentRef<Group> Address) : ObjectTarget;
-
     public sealed record InMarkup(ComponentRef<Markup> Address) : ObjectTarget;
-
     public sealed record ClippedBy(Guid ClippingPlaneId) : ObjectTarget;
-
     public sealed record Union(Seq<ObjectTarget> Targets) : ObjectTarget;
-
     public sealed record Intersect(Seq<ObjectTarget> Targets) : ObjectTarget;
-
     public sealed record Except(ObjectTarget Included, ObjectTarget Excluded) : ObjectTarget;
-
     public sealed record Where(ObjectTarget Source, Func<RhinoObject, bool> Predicate) : ObjectTarget;
 
     public static Where InRegion(ObjectEnumeratorSettings settings, BoundingBox region)

@@ -57,12 +57,12 @@ public class ContentRowsBenchmarks {
     [Benchmark]
     public Seq<(Guid Id, (string Name, uint Hash) Row)> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
 
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_read)).Flatten().Bind(rows => IO.lift(() => Require(rows))));
-
     private void Require(Seq<(Guid Id, (string Name, uint Hash) Row)> rows)
         => DigestValidator.Require(nameof(Read), rows.Count == Materials
             && rows.Filter(static row => !row.Row.Name.StartsWith("Brick", StringComparison.Ordinal)).Count <= (Change is ListChange.RenameOne ? 1 : 0));
 
     private static void Renamed(RenderMaterial material) => material.SetName(material.Name is "Clay" ? "Brick" : "Clay", renameEvents: true, ensureNameUnique: false);
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_read)).Flatten().Bind(rows => IO.lift(() => Require(rows))));
 }

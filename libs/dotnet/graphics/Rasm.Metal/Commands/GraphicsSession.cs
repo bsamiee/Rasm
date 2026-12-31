@@ -16,6 +16,16 @@ namespace Rasm.Metal.Commands;
 internal sealed unsafe class GraphicsSession : IDisposable {
     internal delegate scheduling_status StreamCall(scheduling_commands* commands, void** retained, void** error);
 
+    private sealed class Continuation(CommandStream stream) {
+        internal Option<Error> Stopped { get; private set; }
+
+        internal nint Next(double seconds)
+            => Try.lift(() => (nint)stream.Continued(seconds).RootCommandBuffer.Handle).Run().IfFail(error => {
+                Stopped = Some(error);
+                return 0;
+            });
+    }
+
     internal NativeResource Native { get; }
 
     private GraphicsSession(graphics_session* session)
@@ -119,16 +129,6 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void* Next(void* context, double seconds) => (void*)GCHandle<Continuation>.FromIntPtr((nint)context).Target.Next(seconds);
 
-    private sealed class Continuation(CommandStream stream) {
-        internal Option<Error> Stopped { get; private set; }
-
-        internal nint Next(double seconds)
-            => Try.lift(() => (nint)stream.Continued(seconds).RootCommandBuffer.Handle).Run().IfFail(error => {
-                Stopped = Some(error);
-                return 0;
-            });
-    }
-
     // --- [PARTS]
 
     private Fin<Option<NativeResource>> Shaders(MetalRenderer renderer, Assembly library, Option<string> resource)
@@ -145,6 +145,8 @@ internal sealed unsafe class GraphicsSession : IDisposable {
             return NativeMethods.graphics_shaders_create((graphics_session*)session, &source, made, &error).Answered(error, library)
                 .Map(_ => new NativeResource((nint)(*made), static address => NativeMethods.graphics_shaders_destroy((graphics_shaders*)address)));
         })).Run();
+
+    // --- [CLEANUP]
 
     public void Dispose() => Native.Dispose();
 }

@@ -19,19 +19,7 @@ namespace Rasm.RhinoCommon.Render;
 public sealed record RenderView(RenderSettings.RenderingSources Source, string Name = "") {
     public static RenderView Active { get; } = new(RenderSettings.RenderingSources.ActiveViewport);
 
-    public static RenderView Viewport(string title) => new(RenderSettings.RenderingSources.SpecificViewport, title);
-
-    public static RenderView Named(string name) => new(RenderSettings.RenderingSources.NamedView, name);
-
-    public static RenderView Snapshot(string name) => new(RenderSettings.RenderingSources.SnapShot, name);
-
-    public static RenderView Of(RenderSettings settings)
-        => new(settings.RenderSource, settings.RenderSource switch {
-            RenderSettings.RenderingSources.ActiveViewport => "",
-            RenderSettings.RenderingSources.SpecificViewport => settings.SpecificViewport,
-            RenderSettings.RenderingSources.NamedView => settings.NamedView,
-            RenderSettings.RenderingSources.SnapShot => settings.Snapshot,
-        });
+    public ViewportTarget Target => Source is RenderSettings.RenderingSources.SpecificViewport ? Name : ViewportTarget.Active;
 
     public Step<RenderSettings> Chosen
         => Step.Write<RenderSettings>(settings => IO.lift(() => {
@@ -43,6 +31,18 @@ public sealed record RenderView(RenderSettings.RenderingSources Source, string N
                 RenderSettings.RenderingSources.SnapShot => ignore(settings.Snapshot = Name),
             };
         }));
+
+    public static RenderView Viewport(string title) => new(RenderSettings.RenderingSources.SpecificViewport, title);
+    public static RenderView Named(string name) => new(RenderSettings.RenderingSources.NamedView, name);
+    public static RenderView Snapshot(string name) => new(RenderSettings.RenderingSources.SnapShot, name);
+
+    public static RenderView Of(RenderSettings settings)
+        => new(settings.RenderSource, settings.RenderSource switch {
+            RenderSettings.RenderingSources.ActiveViewport => "",
+            RenderSettings.RenderingSources.SpecificViewport => settings.SpecificViewport,
+            RenderSettings.RenderingSources.NamedView => settings.NamedView,
+            RenderSettings.RenderingSources.SnapShot => settings.Snapshot,
+        });
 
     public static IO<CameraView> Rendering(RhinoDoc doc)
         => (from source in use(() => new RenderSourceView(doc))
@@ -56,8 +56,6 @@ public sealed record RenderView(RenderSettings.RenderingSources Source, string N
             RenderSettings.RenderingSources.NamedView => CameraView.Read(doc, new NamedViewState(Name)),
             RenderSettings.RenderingSources.SnapShot => RenderSettingsSource.Within(doc, [Chosen], Rendering(doc)),
         };
-
-    public ViewportTarget Target => Source is RenderSettings.RenderingSources.SpecificViewport ? Name : ViewportTarget.Active;
 
     public IO<Size> ViewportSize(RhinoDoc doc)
         => Source is RenderSettings.RenderingSources.NamedView or RenderSettings.RenderingSources.SnapShot
@@ -93,14 +91,11 @@ public sealed record PrintResolution(double PerInch, UnitSystem Unit) {
 }
 
 public sealed record RenderSize(Option<Size> Pixels = default) {
-    public Option<PrintResolution> Print { get; init; }
-
     public static ReadModel<Size> Rendering { get; } = new(
         DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.UndoRedone.Marks(),
         static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));
 
-    public static RenderSize Of(RenderSettings settings)
-        => settings.UseViewportSize ? new() : new(settings.ImageSize) { Print = Some(PrintResolution.Of(settings)) };
+    public Option<PrintResolution> Print { get; init; }
 
     public Step<RenderSettings> Chosen
         => Step.Write<RenderSettings>(settings => IO.lift(() => {
@@ -108,6 +103,9 @@ public sealed record RenderSize(Option<Size> Pixels = default) {
             _ = Pixels.Iter(pixels => settings.ImageSize = pixels);
             _ = Print.Iter(print => (settings.ImageDpi, settings.ImageUnitSystem) = (print.PerInch, print.Unit));
         }));
+
+    public static RenderSize Of(RenderSettings settings)
+        => settings.UseViewportSize ? new() : new(settings.ImageSize) { Print = Some(PrintResolution.Of(settings)) };
 
     public static Seq<RenderSize> Offered(IEnumerable<Size> presets) => [new(), .. toSeq(presets).Map(static size => new RenderSize(size))];
 
@@ -124,7 +122,6 @@ public closed record RenderRegion {
     public sealed record Pixels(Rectangle Area) : RenderRegion;
 
     public static RenderRegion ActionFrame { get; } = new SafeFrameArea(IsTitle: false);
-
     public static RenderRegion TitleFrame { get; } = new SafeFrameArea(IsTitle: true);
 
     public static Option<Share> Around(CameraView camera, Seq<BoundingBox> bounds, int padPixels, int minimumPixels)

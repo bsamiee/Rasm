@@ -14,39 +14,33 @@ namespace Rasm.Geometry.Curves;
 
 public readonly record struct CurvePoint(double Parameter, Vector3D<double> Position, Vector3D<double> Velocity, Vector3D<double> Acceleration) {
     public double Speed => Velocity.Norm;
-
     public Option<Vector3D<double>> Tangent => Speed is > 0d and < double.PositiveInfinity and var speed ? Some(Velocity / speed) : None;
-
     public double Curvature => Turning.Norm;
-
-    public double SignedCurvature(Vector3D<double> axis) => Turning.Dot(axis.Unit);
 
     private Vector3D<double> Turning => Speed switch {
         > 0d and < double.PositiveInfinity and var speed => (Velocity / speed).CrossExact(Acceleration / speed) / speed,
         _ => default,
     };
+
+    public double SignedCurvature(Vector3D<double> axis) => Turning.Dot(axis.Unit);
 }
 
 public closed record ParametricCurve {
-    private const double Beside = 1e-9d;
-
     private readonly record struct Meeting(int First, double FirstAt, int Second, double SecondAt);
 
-    public ParameterSpan Domain { get; }
+    private const double Beside = 1e-9d;
 
+    public ParameterSpan Domain { get; }
     public Seq<double> Joins { get; }
 
     private ParametricCurve(ParameterSpan domain, Seq<double> breaks)
         => (Domain, Joins) = (domain, domain.Start.Cons(breaks.Filter(at => at > domain.Start && at < domain.End)).Add(domain.End).Strict());
-
-    // --- [CASES]
 
     public sealed record Harmonic : ParametricCurve {
         private readonly Vector3D<double> _constant;
         private readonly Seq<(Vector3D<double> Cosine, Vector3D<double> Sine)> _dense;
 
         public Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> Terms { get; }
-
         public Vector3D<double> Drift { get; }
 
         private Harmonic(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift, ParameterSpan domain, Seq<double> cusps = default)
@@ -85,7 +79,6 @@ public closed record ParametricCurve {
                 [(0, new(0d, rollingRadius, 0d), default), (1, new(0d, -arm, 0d), new(-arm, 0d, 0d))], new(rollingRadius, 0d, 0d), arches, turns: arches));
 
         public static Fin<Harmonic> Epitrochoid((int Fixed, int Rolling) teeth, double rollingRadius, double arm) => Orbiting(teeth, rollingRadius, arm, sense: -1);
-
         public static Fin<Harmonic> Hypotrochoid((int Fixed, int Rolling) teeth, double rollingRadius, double arm) => Orbiting(teeth, rollingRadius, arm, sense: 1);
 
         private static Fin<Unit> Rolling((int Fixed, int Rolling) teeth, double rollingRadius, double arm)
@@ -148,9 +141,7 @@ public closed record ParametricCurve {
 
     public sealed record Superformula : ParametricCurve {
         public (int Numerator, int Denominator) Symmetry { get; }
-
         public (double N1, double N2, double N3) Exponents { get; }
-
         public (double A, double B) Radii { get; }
 
         private Superformula((int, int) symmetry, (double, double, double) exponents, (double, double) radii, ParameterSpan domain, Seq<double> corners) : base(domain, corners)
@@ -203,8 +194,6 @@ public closed record ParametricCurve {
         private readonly double _step;
         private readonly Complex _origin;
 
-        public Polynomial Curvature => Copied(_curvature);
-
         private Intrinsic(Polynomial curvature, ParameterSpan domain, double first, double step, int panels) : base(domain, []) {
             (_curvature, _first, _step) = (Copied(curvature), first, step);
             _turning = toSeq(_curvature.Integrate().Coefficients).Strict();
@@ -213,6 +202,8 @@ public closed record ParametricCurve {
             (double x, double y) = Reached(0d);
             _origin = new(x, y);
         }
+
+        public Polynomial Curvature => Copied(_curvature);
 
         [MethodShape]
         public static Fin<Intrinsic> Validated(Polynomial curvature, ParameterSpan domain)
@@ -449,9 +440,7 @@ public closed record ParametricCurve {
 
     public sealed record Offset : ParametricCurve {
         public ParametricCurve Curve { get; }
-
         public double Distance { get; }
-
         public Vector3D<double> Axis { get; }
 
         private Offset(ParametricCurve curve, double distance, Vector3D<double> axis) : base(curve.Domain, curve.Joins) => (Curve, Distance, Axis) = (curve, distance, axis);
@@ -478,7 +467,6 @@ public closed record ParametricCurve {
 
     public sealed record Trimmed : ParametricCurve {
         public ParametricCurve Curve { get; }
-
         public bool Reversed { get; }
 
         private Trimmed(ParametricCurve curve, ParameterSpan domain, bool reversed)
@@ -540,7 +528,7 @@ public closed record ParametricCurve {
            from whole in Joined.Validated([this, opposite], tolerance)
            select whole;
 
-    // --- [LENGTH]
+    // --- [ARC_LENGTH]
 
     public virtual double Length(Option<ParameterSpan> within = default, double relativeAccuracy = 1e-10d) {
         ParameterSpan span = within.IfNone(Domain);
@@ -660,13 +648,6 @@ public closed record ParametricCurve {
            from second in other.Sample(tolerance)
            select Crossed(other, first, second, tolerance, own: false);
 
-    private static bool Leaves(Seq<CurvePoint> samples, CurvePoint first, CurvePoint second, double reach) {
-        (double from, double to) = (double.Min(first.Parameter, second.Parameter), double.Max(first.Parameter, second.Parameter));
-        bool Away(CurvePoint at) => (at.Position - first.Position).Norm > reach;
-        return samples.Exists(at => at.Parameter > from && at.Parameter < to && Away(at))
-            && ((samples[0].Position - samples[^1].Position).Norm > reach || samples.Exists(at => (at.Parameter < from || at.Parameter > to) && Away(at)));
-    }
-
     private Seq<(CurvePoint First, CurvePoint Second)> Crossed(ParametricCurve other, Seq<CurvePoint> first, Seq<CurvePoint> second, double tolerance, bool own) {
         double reach = 2d * tolerance;
         STRtree<(CurvePoint Start, CurvePoint End, int Index)> tree = new();
@@ -707,6 +688,13 @@ public closed record ParametricCurve {
 
             return (at.Position - to.Position).Norm <= tolerance ? Some((at, to)) : None;
         }
+    }
+
+    private static bool Leaves(Seq<CurvePoint> samples, CurvePoint first, CurvePoint second, double reach) {
+        (double from, double to) = (double.Min(first.Parameter, second.Parameter), double.Max(first.Parameter, second.Parameter));
+        bool Away(CurvePoint at) => (at.Position - first.Position).Norm > reach;
+        return samples.Exists(at => at.Parameter > from && at.Parameter < to && Away(at))
+            && ((samples[0].Position - samples[^1].Position).Norm > reach || samples.Exists(at => (at.Parameter < from || at.Parameter > to) && Away(at)));
     }
 
     // --- [INTERLACING]

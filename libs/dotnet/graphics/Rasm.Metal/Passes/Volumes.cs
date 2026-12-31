@@ -37,8 +37,6 @@ internal static class LitVolumes {
             }, effect_flame_picture_role.picture, [(effect_flame_picture_role.glow, ColorKernels.Table(painted.Colors.Samples.AsSpan(), painted.Encoding.Transfer))]));
     }
 
-    // --- [RECORDS]
-
     internal static unsafe effect_volume_scene Stated(VolumePicture held, PinnedMemory pins, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default) {
         VolumeScene scene = held.Settings;
         Option<DrawnSlices> before = stream.Bind(static frames => frames.Before);

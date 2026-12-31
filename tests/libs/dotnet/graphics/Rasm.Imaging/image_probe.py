@@ -205,9 +205,9 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         }
 
 
-_REQUESTS = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+_REQUESTS = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
 
 
 def _required[T](value: T | None, error: Callable[[], str], /) -> T:

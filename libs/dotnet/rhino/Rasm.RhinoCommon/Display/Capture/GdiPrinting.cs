@@ -7,8 +7,8 @@ using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Display.Viewport;
 using Rasm.Traversals;
 using Rhino.Display;
-using Rhino.Runtime;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Display.Capture;
 

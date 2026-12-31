@@ -25,9 +25,7 @@ public enum DepthComparison {
 public closed record DepthSource {
     public sealed record View(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource {
         public Seq<Step<ZBufferCapture>> Steps { get; init; }
-
         public bool IncludeColor { get; init; }
-
         public bool CropColor { get; init; }
     }
 
@@ -37,9 +35,7 @@ public closed record DepthSource {
         public DepthComparison Comparison { get; init; }
         public CullFaceMode Facing { get; init; }
         public bool IncludeIds { get; init; } = true;
-
         public bool IncludeTriangles { get; init; }
-
         public Option<int> Workers { get; init; }
         public int BandsPerWorker { get; init; } = 4;
     }
@@ -49,23 +45,19 @@ public sealed class DepthReading {
     private readonly Transform _pixelToWorld;
     private readonly Transform _pixelToCamera;
 
-    private DepthReading(Size frame, Rectangle area, Transform pixelToWorld, Transform pixelToCamera, double[] depths)
-        => (FrameSize, Area, _pixelToWorld, _pixelToCamera, Depths) = (frame, area, pixelToWorld, pixelToCamera, new ReadOnlyMemory2D<double>(depths, area.Height, area.Width));
-
     public Size FrameSize { get; }
     public Rectangle Area { get; }
-
     public ReadOnlyMemory2D<double> Depths { get; }
-
     public Option<ReadOnlyMemory2D<uint>> Ids { get; private init; }
     public Option<ReadOnlyMemory2D<uint>> Triangles { get; private init; }
     public Option<Bitmap> Picture { get; private init; }
-
     public Option<Guid> Viewport { get; private init; }
-
     public Option<(uint Serial, uint Channel, int RenderPass, int NestLevel, double DpiScale, Rectangle ViewportPort, Option<FrameScreenPort> ScreenPort, Rectangle Framebuffer)> Pass { get; private init; }
 
-    // --- [VALUES]
+    private DepthReading(Size frame, Rectangle area, Transform pixelToWorld, Transform pixelToCamera, double[] depths)
+        => (FrameSize, Area, _pixelToWorld, _pixelToCamera, Depths) = (frame, area, pixelToWorld, pixelToCamera, new ReadOnlyMemory2D<double>(depths, area.Height, area.Width));
+
+    // --- [SAMPLES]
 
     public Option<(double Near, double Far)> Range {
         get {

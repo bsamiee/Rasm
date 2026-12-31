@@ -30,8 +30,6 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
 
     internal static Point2d On(Plane frame, Point3d point) => frame.ClosestParameter(point, out double along, out double up) ? new Point2d(along, up) : Point2d.Unset;
 
-    // --- [SURFACES]
-
     public IO<Seq<Seq<Point3d>>> PointsAt(Conditions conditions, Seq<Point2d> sheet)
         => Operations.Detached(Seq(Source), held => Stacked(conditions, held[0]).Bind(stack => IO.lift(() => sheet.Map(at =>
             toSeq(Intersection.MeshLine(stack.Mesh, new Line(new Point3d(at.X, at.Y, -stack.Gap), new Point3d(at.X, at.Y, stack.Gap * (1d + Layers.Max(0)))))
@@ -78,7 +76,6 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
 
 public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
     public Vector3d Up { get; init; } = Vector3d.ZAxis;
-
     public Option<Point3d> Origin { get; init; }
 
     [Range(0d, double.Pi, MaximumIsExclusive = true)]
@@ -101,8 +98,6 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
             from framed in IO.lift(Calls.Each(unfolded.Frames, static (frame, index) => Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame, index)))
             from flat in Calls.Of(() => UnfoldedMesh.Sheet(held[0], unfolded.Frames, Unit, static _ => 0d))
             select new UnfoldedMesh(mesh, flat, unfolded.Frames, unfolded.Pieces, unfolded.Seams, Unit) { Layers = unfolded.Layers });
-
-    // --- [FOLDS]
 
     private (Seq<Plane> Frames, Seq<int> Pieces, Seq<int> Layers, Seq<int> Seams) Unfolded(
         Tolerances tolerances, MeshFacets facets, Point3d origin, Option<(int Face, Point3d Foot)> nearest, Vector3d up, CancellationToken token) {

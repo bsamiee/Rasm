@@ -8,21 +8,14 @@ namespace Rasm.Editing.Quantities;
 
 public closed record ScaleCurve {
     public sealed record Linear : ScaleCurve;
-
     public sealed record Log(double Base = 10d) : ScaleCurve;
-
     public sealed record SymmetricLog(double Threshold) : ScaleCurve;
-
     public sealed record Power(double Exponent) : ScaleCurve;
-
     public sealed record Periodic(double Period) : ScaleCurve;
 
     public double Warped(double value) => Transform(value, inverse: false);
-
     public double Unwarped(double warped) => Transform(warped, inverse: true);
-
     public void Warp(Span<double> values) => Transform(values, inverse: false);
-
     public void Unwarp(Span<double> warped) => Transform(warped, inverse: true);
 
     private double Transform(double value, bool inverse) {

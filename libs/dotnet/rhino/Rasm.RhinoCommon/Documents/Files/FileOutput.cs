@@ -15,7 +15,6 @@ namespace Rasm.RhinoCommon.Documents.Files;
 [ValidationError<Fault<StorageReason>>]
 public closed partial record OutputFolder : IConvertible<string> {
     public sealed record Absolute(FolderPath Folder) : OutputFolder;
-
     public sealed record BesideDocument(Seq<NamePart> Segments) : OutputFolder;
 
     private const string DocumentMark = "//";
@@ -94,9 +93,7 @@ public sealed record OutputAddress(FolderPath Folder, NamePart Stem);
 
 public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mode = FileWriteMode.CreateNew) {
     public Seq<NamePart> Scope { get; init; }
-
     public OutputVersioning Version { get; init; } = new OutputVersioning.Unversioned();
-
     public Option<OutputConvention> Convention { get; init; }
 
     public Fin<Seq<OutputName>> Names(FileExtension extension, int count)

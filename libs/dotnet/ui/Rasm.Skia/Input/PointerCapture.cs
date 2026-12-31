@@ -47,15 +47,13 @@ internal closed record PointerCapture {
         internal SKRect Frame { get; init; } = Start.Frame;
 
         internal UnitPoint At => new(Share(Frame.Left - Start.Room.Left, Start.Room.Width - Frame.Width), Share(Frame.Top - Start.Room.Top, Start.Room.Height - Frame.Height));
+        internal Option<float> Width => Edge.Map(_ => Frame.Width);
+        internal CursorShape Cursor => Edge.Match(Some: static _ => CursorShape.Resizing(PhysicalAxis.Horizontal), None: static () => CursorShape.Move);
 
         internal Option<(float X, float Y)> Window(Stage stage)
             => (Edge.IsSome ? Start.Plane == PanePlane.Window
                 : !stage.Regions.IsEmpty && !stage.Regions.Exists(region => region.Frame.Contains(From + (Frame.Location - Start.Frame.Location))))
                 ? Some((Frame.Left - Start.Room.Left, Frame.Top - Start.Room.Top)) : None;
-
-        internal Option<float> Width => Edge.Map(_ => Frame.Width);
-
-        internal CursorShape Cursor => Edge.Match(Some: static _ => CursorShape.Resizing(PhysicalAxis.Horizontal), None: static () => CursorShape.Move);
 
         internal Pane Dragged(SKPoint at, float least)
             => this with {

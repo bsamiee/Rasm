@@ -11,6 +11,9 @@ namespace Rasm.Skia.Charts.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SeriesTests {
+    public static TheoryData<float[]> InvalidHistogramCuts => [new([0f]), new([0f, 0f, 1f]), new([1f, 0f]), new([0f, float.PositiveInfinity])];
+
+    private static T Plotted<T>(Series series) where T : Figure => Assert.IsType<T>(Assert.Single(series.Plotted.ToSeq()));
 
     // --- [HISTOGRAMS]
 
@@ -23,8 +26,6 @@ public sealed class SeriesTests {
             Assert.Equal([values.Count(static value => value is >= 0f and <= 1f), values.Count(static value => value is > 1f and <= 2f)],
                 Plotted<Figure.Bars>(series).Values.Items.ToArray());
         });
-
-    public static TheoryData<float[]> InvalidHistogramCuts => [new([0f]), new([0f, 0f, 1f]), new([1f, 0f]), new([0f, float.PositiveInfinity])];
 
     [Theory]
     [MemberData(nameof(InvalidHistogramCuts))]
@@ -75,6 +76,4 @@ public sealed class SeriesTests {
 
         Assert.True(refused.HasReason(ChartReason.Range));
     }
-
-    private static T Plotted<T>(Series series) where T : Figure => Assert.IsType<T>(Assert.Single(series.Plotted.ToSeq()));
 }

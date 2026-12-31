@@ -19,32 +19,19 @@ public sealed record DocumentFileMetrics(Option<FilePath> Path, Option<long> Fil
 
 public sealed record DocumentStatistics {
     public HashMap<ObjectType, int> Kinds { get; init; }
-
     public HashMap<ActiveSpace, int> Spaces { get; init; }
-
     public HashMap<ObjectMode, int> Modes { get; init; }
-
     public HashMap<Guid, int> LayerUsage { get; init; }
-
     public HashMap<Option<Guid>, int> MaterialUsage { get; init; }
-
     public HashMap<ObjectMaterialSource, int> MaterialSources { get; init; }
-
     public ulong MemoryEstimate { get; init; }
-
     public int OrphanedLayerCount { get; init; }
-
     public required HashMap<Guid, int> LayerDepths { get; init; }
-
     public required DefinitionGraph DefinitionGraph { get; init; }
 
     public int ObjectCount => Enumerable.Sum(Kinds.Values);
-
     public int LayerLevelCount => LayerDepths.Values.Fold(0, static (levels, depth) => int.Max(levels, depth + 1));
-
     public int PlacementCount => DefinitionGraph.Placements.Values.Sum(static placed => placed.Count);
-
-    // --- [READS]
 
     public static IO<DocumentStatistics> Read(RhinoDoc doc)
         => (from layers in Layers.Table.Rows(doc)
@@ -71,8 +58,6 @@ public sealed record DocumentStatistics {
             }).Bracket().OnMainThread;
 
     private static HashMap<TKey, int> Counted<T, TKey>(Seq<T> rows, Func<T, TKey> key) where TKey : notnull => LanguageExt.HashMap.createRange(rows.CountBy(key));
-
-    // --- [INTEGRITY]
 
     public static IO<(bool Sound, string Report)> Audit(RhinoDoc doc, bool attemptRepair = false)
         => use(static () => new TextLog())

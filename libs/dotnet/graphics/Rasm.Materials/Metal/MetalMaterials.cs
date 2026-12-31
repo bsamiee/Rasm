@@ -17,15 +17,11 @@ namespace Rasm.Materials.Metal;
 [SupportedOSPlatform("macos27.0")]
 public sealed unsafe class MetalMaterials : MaterialLibrary {
     private static readonly Lazy<nint> s_interface = new(static () => Matched(MetalInterface.InterfaceDigest, MetalInterface.material_interface_verify, static () => (nint)MetalInterface.material_interface_read()));
-
     private static readonly Lazy<Fin<MetalMaterials>> s_default = new(static () => Open(Optional(MTLDevice.SystemDefault)).RunSafe());
 
     private readonly Option<MetalRenderer> _renderer;
 
-    internal static material_interface* Interface => (material_interface*)s_interface.Value;
-
     public Option<IMTLDevice> Device { get; }
-
     public SceneRenderer Scenes { get; }
 
     private MetalMaterials(NativeResource native, Option<MetalRenderer> renderer, ShaderSources sources) : base(Interface, native, sources) {
@@ -34,13 +30,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
         Scenes = new SceneRenderer(this);
     }
 
-    protected override void Dispose(bool disposing) {
-        if (disposing)
-            Scenes.Dispose();
-        base.Dispose(disposing);
-        if (disposing)
-            _ = _renderer.Iter(static held => held.Dispose());
-    }
+    internal static material_interface* Interface => (material_interface*)s_interface.Value;
 
     // --- [OPENING]
 
@@ -73,7 +63,6 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
     // --- [TEXTURES]
 
     private Fin<TexturePool> Textures => _renderer.Map(static held => held.Textures).ToFin(Fault.Of(MaterialReason.Unsupported, nameof(Device)));
-
     internal override int LargestSide => _renderer.Map(static held => held.Textures.LargestSide).IfNone(base.LargestSide);
 
     internal override Fin<SurfaceTexture> Allocated(PixelExtent extent, int lanes, TextureScalar scalar, bool mapped)
@@ -118,4 +107,14 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
     internal IO<MetalRenderer> Renderer => IO.lift(_renderer.ToFin(Fault.Of(MetalReason.Unsupported, nameof(Device))));
 
     internal Fin<Unit> Compatible(IMTLDevice device) => Fault.Unless(Device.Exists(held => held.Handle == device.Handle), MetalReason.Invalid, nameof(IMTLDevice));
+
+    // --- [CLEANUP]
+
+    protected override void Dispose(bool disposing) {
+        if (disposing)
+            Scenes.Dispose();
+        base.Dispose(disposing);
+        if (disposing)
+            _ = _renderer.Iter(static held => held.Dispose());
+    }
 }

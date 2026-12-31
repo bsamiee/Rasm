@@ -18,15 +18,11 @@ public closed record CameraPath {
 
     public sealed record FromPoints(Seq<Point3d> Points) : CameraPath {
         public bool Smooth { get; init; }
-
         public bool Closed { get; init; }
-
         public bool Timed { get; init; }
 
         private bool RepeatsStart => !Timed && Points.Count > 2 && Points[0] == Points[^1];
-
         public bool IsClosed => Closed || RepeatsStart;
-
         public Seq<Point3d> Vertices => RepeatsStart ? Points.Take(Points.Count - 1).Strict() : Points;
 
         public Fin<FromPoints> Moved(int index, Point3d destination, double tolerance)
@@ -65,7 +61,6 @@ public enum CameraInterpolation { RelativePose, Spline }
 
 public sealed record CameraKeyframe(CameraView View) {
     public Option<Easing> Departure { get; init; } = Some(Easing.Linear);
-
     public Option<double> Station { get; init; }
 }
 
@@ -74,16 +69,19 @@ public sealed class CameraTrack {
 
     private readonly Func<double, Fin<CameraView>> _at;
 
+    public NodaTime.Duration Length { get; }
+    public bool IsClosed { get; }
+    public Seq<double> Marks { get; }
+    public Seq<double> Cuts { get; }
+
     private CameraTrack(NodaTime.Duration length, Func<double, Fin<CameraView>> at, bool closed = false, Seq<double> marks = default, Seq<double> cuts = default)
         => (Length, _at, IsClosed, Marks, Cuts) = (length, at, closed, marks, cuts);
 
-    public NodaTime.Duration Length { get; }
+    private static Fin<CameraTrack> Timed(NodaTime.Duration length, Func<double, Fin<CameraView>> at, bool closed = false, Seq<double> marks = default, Seq<double> cuts = default)
+        => Fault.Unless(length >= NodaTime.Duration.Zero, RhinoReason.OutOfRange, length).Map(_ => new CameraTrack(length, at, closed, marks, cuts));
 
-    public bool IsClosed { get; }
-
-    public Seq<double> Marks { get; }
-
-    public Seq<double> Cuts { get; }
+    private static double Progress(Easing easing, double share)
+        => double.Clamp(easing.At(share).Map(static point => point.Progress).IfNone(share), 0d, 1d);
 
     // --- [SAMPLING]
 
@@ -187,12 +185,6 @@ public sealed class CameraTrack {
             from view in start.Aimed(location, target)
             select view, eye.IsCyclic && aim.IsCyclic, eye.Marks);
 
-    private static Fin<CameraTrack> Timed(NodaTime.Duration length, Func<double, Fin<CameraView>> at, bool closed = false, Seq<double> marks = default, Seq<double> cuts = default)
-        => Fault.Unless(length >= NodaTime.Duration.Zero, RhinoReason.OutOfRange, length).Map(_ => new CameraTrack(length, at, closed, marks, cuts));
-
-    private static double Progress(Easing easing, double share)
-        => double.Clamp(easing.At(share).Map(static point => point.Progress).IfNone(share), 0d, 1d);
-
     // --- [KEYFRAMES]
 
     public static Fin<CameraTrack> Through(Seq<CameraKeyframe> keys, NodaTime.Duration length,
@@ -287,32 +279,23 @@ public sealed class CameraTrack {
 public sealed class CameraSequence {
     private readonly double _intervals;
 
+    public CameraTrack Track { get; }
+    public double Rate { get; }
+    public int Count { get; }
+
     internal CameraSequence(CameraTrack track, double rate, double intervals) {
         (Track, Rate) = (track, rate);
         Count = track.IsClosed ? int.Max(1, (int)double.Round(intervals, MidpointRounding.AwayFromZero)) : (int)intervals + 1;
         _intervals = track.IsClosed ? Count : intervals;
     }
 
-    public CameraTrack Track { get; }
-
-    public double Rate { get; }
-
-    public int Count { get; }
-
     public NodaTime.Duration Length => NodaTime.Duration.FromSeconds(Count / Rate);
-
     public Seq<int> Marks => Track.Marks.Map(Index).Strict();
-
     public Seq<int> Cuts => Track.Cuts.Map(Index).Strict();
 
     public CameraSequence Map(Func<CameraView, Fin<CameraView>> change) => new(Track.Map(change), Rate, _intervals);
-
-    // --- [FRAMES]
-
     public Fin<CameraView> Frame(int index) => Conversions.Within(index, Count).Bind(_ => Track.At(Share(index)));
-
     public Fin<Seq<CameraView>> Frames() => toSeq(Enumerable.Range(0, Count)).Traverse(Frame).As();
-
     public double Share(int index) => _intervals > 0d ? index / _intervals : 0d;
 
     public int Index(double share)

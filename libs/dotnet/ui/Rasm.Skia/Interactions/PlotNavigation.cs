@@ -38,13 +38,10 @@ public sealed record Brush(Bound<PlotPlane> Value) {
 
 internal sealed record PlotWindow(Interaction.Navigate Navigate, PlotPlane Plane) {
     internal PlotPlane Rest => Navigate.Plane.Default.IfNone(Plane);
-
     internal Seq<(PhysicalAxis Along, Axis Axis)> Movable => Plane.Dimensions.Filter(held => Navigate.Free.Contains(held.Along));
-
     internal Option<PlotPlane> Reset => Showing(Rest);
 
     internal Option<PlotPlane> Showing(PlotPlane next) => Selected(next).Bind(Contained);
-
     internal Option<PlotPlane> Stepped(int notches) => Zoomed(Plane.Center, Math.Pow((float)Navigate.Notch, notches)).Bind(Contained);
 
     internal Option<PlotPlane> Zoomed(Vector2 about, double factor)
@@ -86,16 +83,6 @@ internal sealed record PlotWindow(Interaction.Navigate Navigate, PlotPlane Plane
         => Navigate.Bounds.Map(bounds => plane.Over((along, axis) => bounds.Dimension(along).Filter(_ => Navigate.Free.Contains(along))
             .Match(Some: limit => Clamped(axis, limit.Domain), None: () => Some(axis)))).IfNone(Some(plane));
 
-    private static Option<Axis> Clamped(Axis axis, AxisRange limit) {
-        AxisRange current = axis.Domain;
-        double width = Math.Min((double)limit.High - limit.Low, (double)current.High - current.Low);
-        double low = Math.Max(limit.Low, Math.Min(current.Low, limit.High - width));
-        double high = low + width;
-        return current.Low >= limit.Low && current.High <= limit.High ? Some(axis)
-            : (current.From < current.To ? AxisRange.Validated((float)low, (float)high) : AxisRange.Validated((float)high, (float)low))
-                .ToOption().Bind(axis.WithDomain);
-    }
-
     internal Option<(double Least, double Most, Option<AxisRange> Bounds)> Room((PhysicalAxis Along, Axis Axis) held)
         => from rest in Rest.Dimension(held.Along)
            let span = Math.Abs((double)held.Axis.Domain.To - held.Axis.Domain.From)
@@ -105,11 +92,20 @@ internal sealed record PlotWindow(Interaction.Navigate Navigate, PlotPlane Plane
            let most = double.Min(Navigate.Magnification.Most / ratio, limits.Map(bound => Math.Abs((double)bound.To - bound.From) / span).IfNone(double.PositiveInfinity))
            where double.IsFinite(least) && most > 0d && least <= most
            select (least, most, limits);
+
+    private static Option<Axis> Clamped(Axis axis, AxisRange limit) {
+        AxisRange current = axis.Domain;
+        double width = Math.Min((double)limit.High - limit.Low, (double)current.High - current.Low);
+        double low = Math.Max(limit.Low, Math.Min(current.Low, limit.High - width));
+        double high = low + width;
+        return current.Low >= limit.Low && current.High <= limit.High ? Some(axis)
+            : (current.From < current.To ? AxisRange.Validated((float)low, (float)high) : AxisRange.Validated((float)high, (float)low))
+                .ToOption().Bind(axis.WithDomain);
+    }
 }
 
 internal sealed record PlotNavigation(Interaction.Navigate Navigate, PlotFrame Frame, float Extent) {
     private PlotWindow Window => new(Navigate, Frame.Plane);
-
     internal CursorShape Cursor => Navigate.Boxed ? CursorShape.Crosshair : CursorShape.Grab;
 
     internal Option<Reply> Began(Gesture gesture)

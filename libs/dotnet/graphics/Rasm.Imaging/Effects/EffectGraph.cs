@@ -25,9 +25,7 @@ public sealed record EffectStep(Effect Effect, Picture Input, EffectResult Resul
 
 public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Picture Root, EffectContext Context) {
     public EffectStage Through { get; init; } = EffectStage.Display;
-
     internal Seq<Effect> Chain { get; init; }
-
     internal Seq<Effect> Applied { get; init; }
 
     public Seq<(ColorTransform Color, float Mix)> Colors => Steps.Filter(IsWithin).Choose(static step => step.Color.Map(color => (Color: color, Mix: step.Effect.Mixed)));
@@ -40,8 +38,10 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
     }
 
     public Option<EffectReach> Reach => Steps.Traverse(static step => step.Reach).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (sum, reach) => sum + reach));
-
     public Seq<Effect> Unbounded => Steps.Filter(static step => step.Reach.IsNone).Map(static step => step.Effect);
+    internal EffectChain Before => new(Applied, []);
+    private Seq<Effect> All => Chain.IsEmpty ? Steps.Map(static step => step.Effect) : Chain;
+    private EffectContext Found => Context with { Surveyed = Surveyed, Swept = (key, sweep) => Start.Sweeps.Map(draw => draw(this, key, sweep)) };
 
     public Picture Colored(Picture input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
 
@@ -83,14 +83,10 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
 
-    private EffectContext Found => Context with { Surveyed = Surveyed, Swept = (key, sweep) => Start.Sweeps.Map(draw => draw(this, key, sweep)) };
-
     private EffectContext Supplied(Effect effect) {
         EffectContext found = Found with { Depth = Context.DisplayReferred ? Start.Depth : None, Key = Named(effect), Supply = new() };
         return Start.Solved.Find(effect.Id).Bind(static made => made.ToOption()).Map(made => made(found)).Fold(found, static (context, given) => context with { Supply = given });
     }
-
-    internal EffectChain Before => new(Applied, []);
 
     internal Fin<(Picture Input, EffectContext Context)> Standing(int frame) => frame == Context.Number ? (Root, Found) : At(frame, None);
 
@@ -134,8 +130,6 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
         return Stepped(new EffectGraph(start, [], input, start), Applied).Map(static graph => (graph.Root, graph.Found));
     }
 
-    private Seq<Effect> All => Chain.IsEmpty ? Steps.Map(static step => step.Effect) : Chain;
-
     private bool IsWithin(EffectStep step) => step.Effect.Kind.Stage <= Through;
 
     private EffectGraph Prefix(Seq<EffectStep> steps, Seq<Effect> chain)
@@ -166,16 +160,14 @@ public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float
     ];
 
     private Option<PixelExtent> Canvas { get; init; }
-
-    private double MaximumEdge => double.Floor(double.Cbrt(Canvas.Map(static canvas => (long)canvas.Width * canvas.Height).IfNone(PixelExtent.MaximumPixels)));
-
-    public EffectLut BoundedBy(PixelExtent canvas) => this with { Canvas = canvas };
-
     public Gamut Gamut { get; init; } = Gamut.StandardRgb;
     public Transfer Transfer { get; init; } = new Transfer.Linear();
     public LutFormat Format { get; init; } = LutFormat.Cube;
 
+    private double MaximumEdge => double.Floor(double.Cbrt(Canvas.Map(static canvas => (long)canvas.Width * canvas.Height).IfNone(PixelExtent.MaximumPixels)));
     public ColorEncoding Target => new(Gamut, Transfer);
+
+    public EffectLut BoundedBy(PixelExtent canvas) => this with { Canvas = canvas };
 
     public LutSpace Space(Gamut working) => LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low)));
 

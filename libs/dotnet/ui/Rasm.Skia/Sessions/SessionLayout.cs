@@ -24,9 +24,11 @@ public sealed partial class PanelState {
 
 public sealed record SessionView(Stage Stage, PanelState Panel, Key Tool, bool Hidden) {
     private readonly Option<Spot> _spot;
+
     internal Option<SpotReading> Reading { get; init; }
-    public Option<Spot> Spot { get => Reading.Fold(_spot, static (_, reading) => reading.Read()); init => _spot = value; }
     public Option<(Key Key, SKRect Frame)> Hover { get; init; }
+
+    public Option<Spot> Spot { get => Reading.Fold(_spot, static (_, reading) => reading.Read()); init => _spot = value; }
 
     public bool Equals([NotNullWhen(true)] SessionView? other)
         => other is not null && (Stage, Panel, Tool, Hidden, _spot, Hover, Reading.IsSome)
@@ -46,7 +48,6 @@ internal sealed class SpotReading(Option<Spot> latest) {
     }
 
     internal void Follow(Option<Spot> spot) => _latest = spot;
-
 }
 
 public sealed record SessionLayout(Key Tool) {
@@ -60,6 +61,7 @@ public sealed record SessionLayout(Key Tool) {
     public HashSet<Key> Linked { get; init; }
     public HashMap<Key, string> Queries { get; init; }
     public HashMap<Key, (int Anchor, int Focus, CaretAffinity Affinity, int Length)> Selected { get; init; }
+
     public Key Query => new Key.Named(nameof(Queries)).Under(Tool);
 }
 

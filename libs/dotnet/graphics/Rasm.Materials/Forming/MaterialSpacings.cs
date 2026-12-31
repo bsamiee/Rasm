@@ -11,7 +11,6 @@ namespace Rasm.Materials.Forming;
 
 public sealed record SpacingControl(string Place) {
     public bool IsAngle { get; init; }
-
     internal material_spacing_number Number { get; init; }
 }
 
@@ -35,13 +34,8 @@ public sealed unsafe class MaterialSpacing {
     private readonly shading_pattern_steps _steps;
 
     public MaterialStep Step { get; }
-
     public string Place { get; }
-
     public int Pattern { get; }
-
-    public SpacingSteps Steps => new(_steps.along, _steps.up, Angle.FromRadians(_steps.angle));
-
     public Seq<SpacingControl> Controls { get; }
 
     internal MaterialSpacing(MaterialSpacings all, Seq<MaterialStep> steps, material_spacing row) {
@@ -49,6 +43,8 @@ public sealed unsafe class MaterialSpacing {
         Controls = Seq(new ReadOnlySpan<material_spacing_control>(row.controls, checked((int)row.control_count))).Map(static control =>
             new SpacingControl(MaterialLibrary.Text(control.place)) { IsAngle = control.unit is parameter_unit.radian, Number = control.number }).Strict();
     }
+
+    public SpacingSteps Steps => new(_steps.along, _steps.up, Angle.FromRadians(_steps.angle));
 
     public SpacingFit Fit(MaterialDomain.Tile tile) {
         material_spacing_fit fit = _all.Library.Table->spacing_fit_read(_steps, _all.Sides(tile));
@@ -68,7 +64,6 @@ public sealed unsafe class MaterialSpacings {
     private readonly shading_pattern_steps[] _steps;
 
     internal MaterialLibrary Library { get; }
-
     public Seq<MaterialSpacing> Patterns { get; }
 
     private MaterialSpacings(MaterialProgram program, Seq<material_spacing> rows) {
@@ -83,8 +78,6 @@ public sealed unsafe class MaterialSpacings {
             scheduling_status status = program.Library.Table->program_spacings_read((material_program*)address, &rows, &count, error);
             return (status, Seq(new ReadOnlySpan<material_spacing>(rows, checked((int)count))));
         }, nameof(MaterialSpacings)).Map(rows => new MaterialSpacings(program, rows))));
-
-    // --- [SIZES]
 
     public (Option<UnitsNet.Length> Shorter, Option<UnitsNet.Length> Longer) Widths(MaterialDomain.Tile tile) {
         fixed (shading_pattern_steps* first = _steps)

@@ -23,14 +23,11 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
     };
 
     public Option<ViewportTarget> Source { get; init; }
-
     public Option<Plane> Plane { get; init; }
-
     public Func<ConstructionPlane, IO<Unit>> Stage { get; init; } = static _ => unitIO;
-
     public ViewportSet Targets { get; init; } = ViewportTarget.Active;
 
-    // --- [STATE]
+    // --- [LIFECYCLE]
 
     protected override IO<Unit> SaveCore(RhinoDoc doc)
         => from source in Source.Match(
@@ -48,9 +45,7 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
         => (this with { Name = from }).Read(doc).Bind(plane => IO.lift(() => { plane.Name = to; }) >> Put(doc, to, plane) >> unless(Table.Names.Equals(from, to), Put(doc, from, None)).As());
 
     protected override IO<Unit> DeleteCore(RhinoDoc doc) => Written(doc, Name, None);
-
     protected override IO<Unit> ArchiveCore(RhinoDoc doc, File3dm archive) => Read(doc).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane)));
-
     protected override IO<DocumentHold> Hold(RhinoDoc doc) => Held(doc, Targets);
 
     public IO<Unit> TransformBy(RhinoDoc doc, Transform xform)
@@ -66,7 +61,6 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
             select found);
 
     public IO<ConstructionPlane> Read(RhinoDoc doc) => Stored(doc, Name).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, Name)))).OnMainThread;
-
     public static IO<ConstructionPlane> Read(RhinoViewport viewport) => use(() => new ViewInfo(viewport)).Bind(static view => Read(view)).Bracket().OnMainThread;
 
     public static IO<ConstructionPlane> Read(ViewInfo view)

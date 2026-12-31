@@ -7,7 +7,6 @@ namespace Rasm.Imaging.Color.Grading;
 
 public sealed partial record GradingStyle {
     public bool Stops => Style is GradingStyleCode.Linear;
-
     internal (float Low, float High) Levels => Stops ? (-7f, 7f) : (0f, 1f);
 }
 

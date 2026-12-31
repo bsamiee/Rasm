@@ -56,8 +56,6 @@ internal static class Reprojections {
             count = (uint)joined.Layers.Count, seconds = joined.Seconds,
         };
 
-    // --- [EXPOSURE]
-
     private static unsafe imaging_motion_blur_scene Exposed(MotionBlur blur, PinnedMemory pins) {
         float interval = (float)blur.Interval.TotalSeconds;
         imaging_shutter shutter = blur.Shutter.Parameters();

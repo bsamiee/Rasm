@@ -22,14 +22,13 @@ public sealed partial record Shutter {
 }
 
 public sealed partial record Iris {
+    public float Circumradius => CameraTypes.imaging_iris_circumradius(Blades, Roundness);
+    public double Reach => Circumradius / double.Min(Squeeze, 1d);
+
     public static ImmutableArray<Vector2> Quadrature(int order = 16) {
         GaussLegendreRule rule = new(-1d, 1d, order);
         return [.. rule.Abscissas.Zip(rule.Weights, static (place, weight) => new Vector2((float)place, (float)weight))];
     }
-
-    public float Circumradius => CameraTypes.imaging_iris_circumradius(Blades, Roundness);
-
-    public double Reach => Circumradius / double.Min(Squeeze, 1d);
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]
@@ -127,6 +126,13 @@ public sealed partial class LensDistortion {
 
 public sealed record Camera(Matrix4x4 ViewToWorld, LensProjection Lens, Option<LensFocus> Focus) {
     internal Quaternion Orientation => Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(ViewToWorld));
+    public Option<LensProjection.Rectilinear> Rectilinear => Lens is LensProjection.Rectilinear rectilinear ? Some(rectilinear) : None;
+
+    public Fin<Matrix4x4> WorldToView
+        => Matrix4x4.Invert(ViewToWorld, out Matrix4x4 inverse)
+            && TensorPrimitives.IsFiniteAll(MemoryMarshal.Cast<Matrix4x4, float>(new ReadOnlySpan<Matrix4x4>(in inverse)))
+                ? inverse
+                : Fault.Of(ImagingReason.Range, ViewToWorld);
 
     internal Quaternion Turned(Camera other) => Quaternion.Concatenate(other.Orientation, Quaternion.Conjugate(Orientation));
 
@@ -150,24 +156,14 @@ public sealed record Camera(Matrix4x4 ViewToWorld, LensProjection Lens, Option<L
             return ViewWindow.Validated(entire.center, entire.size);
         }
     }
-
-    public Fin<Matrix4x4> WorldToView
-        => Matrix4x4.Invert(ViewToWorld, out Matrix4x4 inverse)
-            && TensorPrimitives.IsFiniteAll(MemoryMarshal.Cast<Matrix4x4, float>(new ReadOnlySpan<Matrix4x4>(in inverse)))
-                ? inverse
-                : Fault.Of(ImagingReason.Range, ViewToWorld);
-    public Option<LensProjection.Rectilinear> Rectilinear => Lens is LensProjection.Rectilinear rectilinear ? Some(rectilinear) : None;
 }
 
 public sealed partial record SensorCapture : IEffect<SensorCapture> {
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
-
     public Option<PlaneRole> InfraredPlane { get; init; }
-
     public Option<PlaneRole> LampPlane { get; init; }
 
     private bool Flickers => Flicker.Depth != Vector3.Zero && Flicker.Frequency > Frequency.Zero;
-
     public EffectNeeds Needs => (Flickers ? Clock.Needs : Clock.Reseeding) with { Guides = InfraredPlane.ToSeq() + LampPlane.ToSeq() };
 
     public Option<EffectReach> Reach(EffectContext context)

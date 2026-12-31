@@ -14,14 +14,6 @@ namespace Rasm.Metal.Tests.Passes;
 public sealed class MaskTests {
     private static readonly MaskKey s_lightness = MaskKey.Lightness(Gamut.StandardRgb);
 
-    private static Vector4[] Drawn(Picture picture) => [.. TestHost.Renderer.Rendered(picture).Run().View.Span];
-
-    private static Picture Gray(params float[] levels)
-        => TextureSamples.Pass(System.Array.ConvertAll(levels, static level => new Vector4(new Vector3(level), 1f)));
-
-    private static Vector4[] Patched(PixelExtent extent, float share)
-        => [.. TestHost.Renderer.Rendered(new Patches(Reach: 0.05f, Share: share).Drawn(new HashSeed(7, 0, 0)).Measured(extent), extent).Run().View.Span];
-
     [Fact]
     public void SubtractingBeforeMultiplyingChangesWhichLightSurvives() {
         Picture result = BlendingMode.Normal.Composite(Gray(0.25f), Gray(1f), 1f, [
@@ -63,4 +55,12 @@ public sealed class MaskTests {
         Vector4[] pixels = Patched(PixelExtent.Validated(256, 256).ThrowIfFail(), share);
         Assert.Equal(share, (float)pixels.Count(static pixel => pixel.X > 0f) / pixels.Length, 0.05f);
     }
+
+    private static Vector4[] Drawn(Picture picture) => [.. TestHost.Renderer.Rendered(picture).Run().View.Span];
+
+    private static Picture Gray(params float[] levels)
+        => TextureSamples.Pass(System.Array.ConvertAll(levels, static level => new Vector4(new Vector3(level), 1f)));
+
+    private static Vector4[] Patched(PixelExtent extent, float share)
+        => [.. TestHost.Renderer.Rendered(new Patches(Reach: 0.05f, Share: share).Drawn(new HashSeed(7, 0, 0)).Measured(extent), extent).Run().View.Span];
 }

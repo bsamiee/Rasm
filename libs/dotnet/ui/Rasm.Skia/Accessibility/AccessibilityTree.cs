@@ -398,22 +398,38 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
         Lazy<HashMap<Key, AccessibilityNode>> Parents, Lazy<HashMap<Key, Seq<AccessibilityNode>>> Titles);
 
     private static readonly ConditionalWeakTable<AccessibilityTree, Index> s_indexes = [];
-    private Seq<Key> Content { get; init; }
 
     public static AccessibilityTree Empty { get; } = new([], new QuantityFormat(CultureInfo.InvariantCulture));
+
+    private Seq<Key> Content { get; init; }
+
+    public Seq<AccessibilityNode> Flattened => Indexed.Nodes;
+
+    private Index Indexed => s_indexes.GetValue(this, static tree => {
+        Seq<(AccessibilityNode Node, Option<AccessibilityNode> Parent)> order = tree.Roots.Bind(static root =>
+            toSeq(SuperEnumerable.TraverseDepthFirst((Node: root, Parent: Option<AccessibilityNode>.None),
+                static held => held.Node.Children.Map(child => (child, Some(held.Node)))))).Strict();
+        Seq<AccessibilityNode> nodes = order.Map(static entry => entry.Node).Strict();
+        Lazy<HashMap<Key, AccessibilityNode>> byPath = new(() => toHashMap(nodes.Map(static node => (node.FullPath, node)).DistinctBy(static pair => pair.FullPath)));
+        Lazy<ILookup<Key, AccessibilityNode>> byKey = new(() => nodes.Bind(static node =>
+            Seq(node.Path.Last.Filter(key => key != node.Key), Some(node.Key).Filter(key => key != node.FullPath)).Somes().Map(key => (Key: key, Node: node)))
+            .ToLookup(static entry => entry.Key, static entry => entry.Node));
+        return new(nodes, byPath, byKey,
+            Parents: new(() => toHashMap(order.Choose(static entry => entry.Parent.Map(parent => (entry.Node.FullPath, parent))).DistinctBy(static pair => pair.FullPath))),
+            Titles: new(() => toHashMap(nodes.Choose(node => node.Properties.LabelledBy.Bind(key => byPath.Value.Find(key) || Optional(byKey.Value[key].TrySingle()))
+                .Map(label => (Label: label.FullPath, Node: node))).GroupBy(static held => held.Label, static held => held.Node)
+                .Select(static group => (group.Key, toSeq(group).Strict())))));
+    });
 
     internal static AccessibilityTree Of(HitMap map, PaneTree tree, HashSet<Seq<Key>> open)
         => new(map.Inert(tree.Pane) ? [] : new AccessibilityProjection(tree, open).Project(),
             tree.Layout.Cascade.Theme.Host.Format) { Content = tree.Content.Path };
-
-    public Seq<AccessibilityNode> Flattened => Indexed.Nodes;
 
     public Option<AccessibilityNode> Find(Key key)
         => FindByPath(key) || (Content.Count > 1 && key.Within(Content[0])
             ? FindByPath(new Key.Path(key is Key.Path path ? Content + path.Segments.Tail : Content)) : None) || Optional(Indexed.ByKey.Value[key].TrySingle());
 
     public Option<AccessibilityNode> FindByPath(Key fullPath) => Indexed.ByPath.Value.Find(fullPath);
-
     public Option<AccessibilityNode> ParentOf(Key key) => Find(key).Bind(node => Indexed.Parents.Value.Find(node.FullPath));
 
     public Seq<AccessibilityNode> Ancestors(Key key)
@@ -450,29 +466,13 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
             })).Find(entry => entry.Hit && (eligible?.Invoke(entry.Node) ?? true)).Map(static entry => entry.Node)).Head;
 
     internal bool Contains(Seq<Key> path) => FindByPath(new Key.Path(path)).IsSome;
-
-    private Index Indexed => s_indexes.GetValue(this, static tree => {
-        Seq<(AccessibilityNode Node, Option<AccessibilityNode> Parent)> order = tree.Roots.Bind(static root =>
-            toSeq(SuperEnumerable.TraverseDepthFirst((Node: root, Parent: Option<AccessibilityNode>.None),
-                static held => held.Node.Children.Map(child => (child, Some(held.Node)))))).Strict();
-        Seq<AccessibilityNode> nodes = order.Map(static entry => entry.Node).Strict();
-        Lazy<HashMap<Key, AccessibilityNode>> byPath = new(() => toHashMap(nodes.Map(static node => (node.FullPath, node)).DistinctBy(static pair => pair.FullPath)));
-        Lazy<ILookup<Key, AccessibilityNode>> byKey = new(() => nodes.Bind(static node =>
-            Seq(node.Path.Last.Filter(key => key != node.Key), Some(node.Key).Filter(key => key != node.FullPath)).Somes().Map(key => (Key: key, Node: node)))
-            .ToLookup(static entry => entry.Key, static entry => entry.Node));
-        return new(nodes, byPath, byKey,
-            Parents: new(() => toHashMap(order.Choose(static entry => entry.Parent.Map(parent => (entry.Node.FullPath, parent))).DistinctBy(static pair => pair.FullPath))),
-            Titles: new(() => toHashMap(nodes.Choose(node => node.Properties.LabelledBy.Bind(key => byPath.Value.Find(key) || Optional(byKey.Value[key].TrySingle()))
-                .Map(label => (Label: label.FullPath, Node: node))).GroupBy(static held => held.Label, static held => held.Node)
-                .Select(static group => (group.Key, toSeq(group).Strict())))));
-    });
 }
 
 public sealed record AccessibilityPeers<TPeer, TControl>(AccessibilityTree Tree) where TPeer : class where TControl : class {
-    public AccessibilityPeers() : this(AccessibilityTree.Empty) { }
-
     public HashMap<Key, TPeer> Peers { get; private init; }
     public HashMap<Key, TControl> Controls { get; private init; }
+
+    public AccessibilityPeers() : this(AccessibilityTree.Empty) { }
 
     public Option<TControl> Control(AccessibilityNode node) => node.NativeControl.Bind(Controls.Find);
 

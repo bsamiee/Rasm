@@ -20,19 +20,18 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
     internal const string Complete = ".published";
 
     private static readonly FrozenSet<string> s_hidden = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, Meta, Manifest, Lock, FileStage.Temporary.To());
+
     private static readonly FrozenDictionary<string, (CodecKind Kind, int Order)> s_formats
         = CodecKind.Items.Index().ToFrozenDictionary(static row => $"{FileExtension.Mark}{row.Item.Key}",
             static row => (Kind: row.Item, Order: row.Index), StringComparer.OrdinalIgnoreCase);
 
     public Option<NodaTime.Duration> Polling { get; init; }
-
     public int WatchCapacity { get; init; } = WatchSubscription.DefaultCapacity;
-
     public Schedule LockRetry { get; init; } = Schedule.exponential(TimeSpan.FromMilliseconds(5)) | Schedule.maxDelay(TimeSpan.FromMilliseconds(50));
-
     public Schedule StageRetry { get; init; } = Schedule.spaced(TimeSpan.FromMilliseconds(250)) | Schedule.recurs(40);
 
     internal Option<NodaTime.Duration> Looks => Polling || Some(NodaTime.Duration.FromSeconds(2)).Filter(_ => NativeFiles.Shared(Root));
+    internal string Staging => Path.Join(Root.To(), FileStage.Temporary.To());
 
     public IO<Instant> Clock
         => NativeFiles.Answered(Root, NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(Root))).Bind(_ => FileStage.Reserved(Root)
@@ -46,7 +45,6 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
             .Map(StoreInterpreter (_) => new FolderInterpreter(now, this, AtomHashMap<FilePath, StageLock>(), None));
 
     internal static bool Concealed(string relative) => toSeq(relative.Split('/')).Exists(static segment => Hidden(segment));
-
     internal static bool Hidden(ReadOnlySpan<char> name) => s_hidden.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(name));
 
     internal static Option<(string Key, CodecKind Kind, int Order)> Document(string name)
@@ -60,10 +58,7 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
            select parts;
 
     internal Fin<FilePath> ResolvedFile(string key) => Parts(key).Bind(Root.File);
-
     internal Fin<FolderPath> ResolvedFolder(string key) => Parts(key).Bind(Root.Subfolder);
-
-    internal string Staging => Path.Join(Root.To(), FileStage.Temporary.To());
 
     internal Fin<T> Staged<T>(string key) where T : DomainType<T, string>
         => Parts(key).Bind(parts => T.From(Path.Join([Staging, .. parts.Map(static part => part.To())])));

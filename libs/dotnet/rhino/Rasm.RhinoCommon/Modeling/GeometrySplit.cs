@@ -21,9 +21,9 @@ public sealed record SplitShapes<T>(params Seq<T> Values) : Shapes<T>(Values) wh
     public Option<Curve> OnSurface { get; init; }
     public Option<Curve> Cut { get; init; }
 
-    internal SplitShapes<T> BothSides() => this with { Values = Values + CutAway, CutAway = [] };
-
     public override Seq<GeometryBase> Geometry => [.. Values, .. CutAway, .. Edges, .. OnSurface.ToSeq(), .. Cut.ToSeq()];
+
+    internal SplitShapes<T> BothSides() => this with { Values = Values + CutAway, CutAway = [] };
 }
 
 public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<GeometryBase>> {
@@ -48,7 +48,6 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
     }
 
     public sealed record AtStations(Spacing Spacing) : GeometrySplit;
-
     public sealed record Beziers : GeometrySplit { public Option<double> CubicAccuracy { get; init; } }
 
     public sealed record At(SurfaceDirection Direction, double Parameter) : GeometrySplit;
@@ -56,7 +55,9 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
     public sealed record Refit(Curve Cutter) : GeometrySplit {
         public Vector3d Projection { get; init; }
         public Seq<double> Knots { get; init; }
+
         [Range(0, int.MaxValue)] public int AddedKnots { get; init; }
+
         public bool PerSpan { get; init; }
         public RefitTrimSectionMode Sections { get; init; } = RefitTrimSectionMode.NoSections;
         public int CrossSpans { get; init; }
@@ -76,7 +77,6 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
     public sealed record AtEdges(Seq<int> Edges) : GeometrySplit;
 
     public sealed record BySelf : GeometrySplit { public MeshCutting Cutting { get; init; } = new(); }
-
     public sealed record Partitioned(int Vertices, int Faces) : GeometrySplit;
 
     public sealed record Batched(int Maximum) : GeometrySplit {
@@ -85,22 +85,23 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
     }
 
     public sealed record ExtractNonManifoldEdges : GeometrySplit { public bool HangingOnly { get; init; } }
-
     public sealed record ExtractFaces(Seq<int> Indices) : GeometrySplit;
-
-    public static GeometrySplit Segments { get; } = new Segmented();
-    public static GeometrySplit Regions { get; } = new Enclosed();
-    public static GeometrySplit Disjoint { get; } = new Separated();
-    public static GeometrySplit ExtractDuplicateFaces { get; } = new Duplicates();
-    public static GeometrySplit NonManifoldEdges { get; } = new Along(nameof(NonManifoldEdges), static (mesh, options) =>
-        mesh.SplitNon2Manifolds(options.TextLog, options.CancellationToken, options.ProgressReporter));
-    public static GeometrySplit UnweldedEdges { get; } = new Along(nameof(UnweldedEdges), static (mesh, _) => mesh.ExplodeAtUnweldedEdges());
 
     private sealed record Segmented : GeometrySplit { public override string ToString() => nameof(Segments); }
     private sealed record Enclosed : GeometrySplit { public override string ToString() => nameof(Regions); }
     private sealed record Separated : GeometrySplit { public override string ToString() => nameof(Disjoint); }
     private sealed record Duplicates : GeometrySplit { public override string ToString() => nameof(ExtractDuplicateFaces); }
     private sealed record Along(string Name, Func<Mesh, MeshSplitOptions, Mesh[]?> Parts) : GeometrySplit { public override string ToString() => Name; }
+
+    public static GeometrySplit Segments { get; } = new Segmented();
+    public static GeometrySplit Regions { get; } = new Enclosed();
+    public static GeometrySplit Disjoint { get; } = new Separated();
+    public static GeometrySplit ExtractDuplicateFaces { get; } = new Duplicates();
+
+    public static GeometrySplit NonManifoldEdges { get; } = new Along(nameof(NonManifoldEdges), static (mesh, options) =>
+        mesh.SplitNon2Manifolds(options.TextLog, options.CancellationToken, options.ProgressReporter));
+
+    public static GeometrySplit UnweldedEdges { get; } = new Along(nameof(UnweldedEdges), static (mesh, _) => mesh.ExplodeAtUnweldedEdges());
 
     // --- [RUNS]
 
@@ -127,8 +128,6 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
             _ => Unsupported<SplitShapes<T>>(subject),
         };
 
-        // --- [CURVES]
-
         IO<SplitShapes<Curve>> OnCurve(Curve curve)
             => (this switch {
                 AtStations { Spacing: var spacing } => IO.lift(() => spacing.On(conditions.Tolerances, curve)).Bind(stations => Calls.Many(() => curve.Split(stations))),
@@ -146,8 +145,6 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
                         .Bracket(),
                 _ => Unsupported<Seq<Curve>>(curve),
             }).Map(static pieces => new SplitShapes<Curve>(pieces));
-
-        // --- [SURFACES]
 
         IO<SplitShapes<Surface>> OnSurface(Surface surface)
             => this switch {
@@ -208,8 +205,6 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
                 Cut = cut,
                 Findings = result.Deviation.Map(static Finding (deviation) => new Finding.Deviation(deviation)).ToSeq(),
             }).BracketFail();
-
-    // --- [POINT CLOUDS]
 
     private static IO<SplitShapes<PointCloud>> OnCloud(PointCloud cloud, Plane plane)
         => Operations.Abandonable(Seq(cloud), held => IO.lift(Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane)).Bind(_ =>

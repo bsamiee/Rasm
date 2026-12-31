@@ -24,18 +24,14 @@ public closed record CloudSection {
 
     public sealed record Fitted(double Slab, double Spacing) : CloudSection {
         public bool Open { get; init; }
-
         public bool Spline { get; init; } = true;
-
         public bool Polyline { get; init; }
-
         public Option<double> Fit { get; init; }
     }
 }
 
 public sealed record SectionProfile(int Subject, string Name, Seq<Curve> Curves, Seq<Point3d> Points) {
     public Seq<Brep> Caps { get; init; }
-
     public Seq<Hatch> Hatches { get; init; }
 
     internal Seq<GeometryBase> Geometry => [.. Curves, .. Caps, .. Hatches];
@@ -44,8 +40,6 @@ public sealed record SectionProfile(int Subject, string Name, Seq<Curve> Curves,
 public sealed record SectionCut(Station Station, Seq<SectionProfile> Profiles, Seq<(SectionView View, HiddenLineShapes Lines)> Background) {
     public Transform ToDrawing(Option<Point3d> anchor = default)
         => Transform.PlaneToPlane(Station.Frame with { Origin = Station.Frame.ClosestPoint(anchor.IfNone(Station.Frame.Origin)) }, Plane.WorldXY);
-
-    // --- [PAPER]
 
     public IO<DrawingMarks> Marks(
         Conditions conditions, StyleMetrics style, LengthUnit units, Func<SectionProfile, Option<SectionMaterial>> material,
@@ -94,16 +88,14 @@ public sealed record SectionShapes : Shapes {
 
     public Seq<SectionCut> Cuts { get; }
 
+    internal SectionShapes(Section drawing, Seq<PlacedSubject> placed, Seq<SectionCut> cuts)
+        => (_drawing, _placed, Cuts) = (drawing, placed.Map(static row => row.Content).Strict(), cuts);
+
     public override Seq<GeometryBase> Geometry => Cuts.Bind(static cut =>
         cut.Profiles.Bind(static profile => profile.Geometry) + cut.Background.Bind(static row => row.Lines.Geometry)).Strict();
 
     protected override IEnumerable<IDisposable> Owned => Cuts.AsEnumerable().SelectMany(static cut =>
         cut.Profiles.Bind(static profile => profile.Geometry).AsEnumerable().Concat<IDisposable>(cut.Background.Map(static row => row.Lines).AsEnumerable()));
-
-    internal SectionShapes(Section drawing, Seq<PlacedSubject> placed, Seq<SectionCut> cuts)
-        => (_drawing, _placed, Cuts) = (drawing, placed.Map(static row => row.Content).Strict(), cuts);
-
-    // --- [REVISIONS]
 
     public IO<SectionShapes> Updated(Conditions conditions, Seq<DrawingSubject> subjects)
         => _placed.IsEmpty
@@ -136,23 +128,14 @@ public sealed record SectionShapes : Shapes {
 
 public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>, SectionShapes> {
     public bool Join { get; init; } = true;
-
     public CloudSection Clouds { get; init; } = CloudSection.Points;
-
     public bool ClipCuts { get; init; } = true;
-
     public bool Caps { get; init; }
-
     public Seq<SectionView> Background { get; init; }
-
     public Option<double> Depth { get; init; }
-
     public bool HiddenCurves { get; init; }
-
     public bool TangentEdges { get; init; }
-
     public bool TangentSeams { get; init; }
-
     public bool Threaded { get; init; } = true;
 
     public IO<SectionShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects)
@@ -284,7 +267,6 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
 
 public sealed record SectionSliceShapes(Seq<(Station Station, double Thickness, Seq<(Guid ObjectId, GeometryBase Piece, ObjectAttributes Attributes)> Pieces)> Slices) : Shapes {
     public override Seq<GeometryBase> Geometry => Slices.Bind(static slice => slice.Pieces.Map(static row => row.Piece)).Strict();
-
     protected override IEnumerable<IDisposable> Owned => base.Owned.Concat(Slices.Bind(static slice => slice.Pieces).Map(static row => row.Attributes));
 }
 

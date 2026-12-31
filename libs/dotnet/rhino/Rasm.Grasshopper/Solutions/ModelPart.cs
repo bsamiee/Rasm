@@ -15,12 +15,10 @@ namespace Rasm.Grasshopper.Solutions;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PartMaterial(string Name, MaterialAppearance Appearance);
-
 internal readonly record struct MaterialUse(string Material, Option<int> Channel = default, Option<UnitsNet.Length> Width = default);
 
 public sealed record PartBlock(DefinitionMetadata Metadata, Seq<ModelPart> Members) {
     internal bool Follows => Members.Exists(static member => member.Follows);
-
     internal bool Inherits => Members.Exists(static member => member.Material.IsNone && !member.Follows && member.Shape is not BlockPlacement { Block.Inherits: false });
 
     public ModelPart At(Transform motion) => new(new BlockPlacement(this, motion));
@@ -45,7 +43,6 @@ public sealed record PartBlock(DefinitionMetadata Metadata, Seq<ModelPart> Membe
 }
 
 public sealed record BlockPlacement(PartBlock Block, Transform Motion);
-
 public readonly union PartShape(GeometryBase, BlockPlacement);
 
 public sealed record ModelPart(PartShape Shape) {
@@ -57,10 +54,7 @@ public sealed record ModelPart(PartShape Shape) {
     public Seq<Step<ObjectAttributes>> Attributes { get; init; }
 
     internal Seq<PartMaterial> Materials => (Material.ToSeq() + Faces.Map(static face => face.Material)).Strict();
-
     internal bool Follows => Material.IsNone && (!Faces.IsEmpty || Sheet.IsSome || Shape is BlockPlacement { Block.Follows: true });
-
-    // --- [LAYOUT]
 
     internal Option<(Option<string> Body, MaterialPlacement At)> Sheet
         => Placement.Filter(static at => at.Shape is not TextureMappingType.None).Map(at => (Materials.Head.Map(static material => material.Name), at));

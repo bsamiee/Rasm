@@ -30,11 +30,8 @@ namespace Rasm.RhinoCommon.Materials;
 
 public sealed record WallSetting(params Seq<Placed<LayoutZone>> Zones) {
     public Option<PlacedObject> Wall { get; init; }
-
     public Option<WallStone> Stone { get; init; }
-
     public Option<uint> Set { get; init; }
-
     public Seq<ComponentIndex> Sides { get; init; }
 }
 
@@ -61,16 +58,13 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     private sealed record Ready(LaidSheet Laid, Dressing Worn, FormedSurface Surface, FinishMaps Maps, Seq<PixelExtent> Stages) {
         internal bool Moved => Worn.Surface.Sheet != Surface.Sheet;
-
         internal Option<IO<Unit>> Standing => Worn.Held.Bind(held => held.Standing(Worn.Surface, Maps, Stages[^1]).Map(bake => held.Kept(bake)));
 
         internal IO<MaterialBake> Baked(PixelExtent extent, float gamma) => MaterialBake.Of(Maps, Worn.Finish, extent, gamma);
     }
 
     public Func<PlacedObject, MaterialFinish, IO<WallSetting>> Settings { get; init; } = static (_, _) => IO.pure(new WallSetting());
-
     public Option<UnitsNet.Length> Texel { get; init; }
-
     public int Side { get; init; } = 1 << 12;
 
     private IO<Seq<Subject>> Measured(RhinoDoc doc, Seq<ReachedSurface> surfaces, Seq<MeasuredObject> earlier = default)

@@ -39,8 +39,6 @@ public sealed record DrawState {
             | (ColorLocked ? rhino_frame_push_flags.disables_color_write : rhino_frame_push_flags.none)
             | (Attributes.IsEmpty ? rhino_frame_push_flags.none : rhino_frame_push_flags.saves_attributes);
 
-    // --- [DRAWING]
-
     public Func<DisplayPipeline, Fin<Unit>> Around(Func<DisplayPipeline, Fin<Unit>> draw)
         => (Seq(
             Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || !StandsFor.IsEmpty || Flags is not rhino_frame_push_flags.none, Pushed(PushFrame, PopFrame)),
@@ -55,8 +53,6 @@ public sealed record DrawState {
             DepthMode.Map(mode => Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode)),
             ZBiasMode.Map(mode => Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode)),
             Scope)).Somes().FoldBack(draw, static (body, push) => pipeline => Try.lift(() => push(pipeline, body)).Run());
-
-    // --- [SCOPES]
 
     private static Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>> Pushed<T>(
         Func<DisplayPipeline, Fin<T>> push, Func<DisplayPipeline, T, Fin<Unit>> pop)

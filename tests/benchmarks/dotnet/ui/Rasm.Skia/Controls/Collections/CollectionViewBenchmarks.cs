@@ -62,15 +62,6 @@ public class CollectionViewBenchmarks : IDisposable {
 
     private (Mount Next, Dispatch Dispatch) Shown() => DigestValidator.Required(_start).Show(Library(), NodaTime.Duration.Zero).ThrowIfFail();
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Redrawn), _expected, MountedPanel.LayoutDigest(Shown()));
-        } finally {
-            Dispose();
-        }
-    }
-
     // --- [CONTENT]
 
     private Seq<PaneContent> Library() {
@@ -85,15 +76,24 @@ public class CollectionViewBenchmarks : IDisposable {
         return [new PaneContent(MountedPanel.Pane, new Place.Panel(), Tier.Panel, gallery) { Width = Sizing.Fill, Height = Sizing.Fill }];
     }
 
-    private static uint IndexOf(Key key) => ((Key.Ordinal)key).Index;
-
     private Item<Key> Faced(Key key)
         => new(_names[(int)IndexOf(key)]) {
             Note = string.Create(CultureInfo.InvariantCulture, $"{IndexOf(key) + 1u} of {Materials}"),
             Actions = [Row.Run<Key>("Apply", static _ => unitIO), Row.Run<Key>("Compare", static _ => unitIO), Row.Run<Key>("Select Its Uses", static _ => unitIO)],
         };
 
+    private static uint IndexOf(Key key) => ((Key.Ordinal)key).Index;
+
     // --- [CLEANUP]
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            DigestValidator.RequireEqual(nameof(Redrawn), _expected, MountedPanel.LayoutDigest(Shown()));
+        } finally {
+            Dispose();
+        }
+    }
 
     public void Dispose() {
         Dispose(disposing: true);

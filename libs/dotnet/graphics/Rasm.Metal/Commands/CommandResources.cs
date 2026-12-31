@@ -60,9 +60,7 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
     // --- [SCRATCH]
 
     internal Fin<IMTLTexture> Texture(PixelExtent extent, int channels, TargetKind kind) => textures.Leased(extent, channels, kind).Map(Rented);
-
     internal Fin<IMTLTexture> Texture(MTLTextureDescriptor descriptor) => textures.Leased(descriptor).Map(Rented);
-
     internal Fin<IMTLBuffer> Buffer(nuint length) => textures.Leased(length).Map(lease => Hold(lease).Buffer);
 
     private IMTLTexture Rented(TextureLease lease) => Own(Hold(lease));

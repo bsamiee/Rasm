@@ -27,8 +27,6 @@ public interface IEffect {
 }
 
 public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
-    public static abstract TSelf Default { get; }
-
     private static readonly Lazy<Seq<EffectLook<TSelf>>> s_looks = new(static () => {
         Seq<(string Name, object? Value)> stated = toSeq(typeof(TSelf).GetProperties(BindingFlags.Public | BindingFlags.Static))
             .Map(static property => (property.Name, property.GetValue(null))).Strict();
@@ -40,6 +38,8 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
                 _ => None,
             })).Strict();
     });
+
+    public static abstract TSelf Default { get; }
 
     public static virtual Seq<EffectLook<TSelf>> Looks => s_looks.Value;
 
@@ -67,13 +67,14 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
 public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect<T> {
     public Option<string> Caption { get; init; }
-    public string Name => Caption.IfNone(Key);
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public bool Logarithmic { get; init; }
     public Coverage Where { get; init; } = Coverage.Whole;
     public Varying<float> Mix { get; init; } = 1f;
     public Seq<Motion> Motions { get; init; }
+
+    public string Name => Caption.IfNone(Key);
 
     public static implicit operator EffectLook<T>(Preset<T> preset) => new(preset.Key, preset.Value) { Caption = preset.Title };
 }
@@ -156,13 +157,14 @@ public sealed partial class EffectFamily {
     public static readonly EffectFamily Video = new(nameof(Video));
     public static readonly EffectFamily Patterns = new(nameof(Patterns));
 
-    private EffectFamily(string caption) : this(JsonNamingPolicy.KebabCaseLower.ConvertName(caption), caption) { }
-
     public string Caption { get; }
+
+    private EffectFamily(string caption) : this(JsonNamingPolicy.KebabCaseLower.ConvertName(caption), caption) { }
 }
 
 public abstract record EffectKind(string Key, EffectStage Stage, EffectFamily Family) {
     private const string Discriminator = "$type";
+
     private static readonly Property<Effect> s_mix = Property.Of(static (Effect held) => held.Mix.Value);
 
     public bool Fine { get; init; }
@@ -180,18 +182,14 @@ public abstract record EffectKind(string Key, EffectStage Stage, EffectFamily Fa
     public abstract Seq<(string Key, string Name, Effect Effect)> Looks { get; }
 
     public string Name => StateShape.Worded(Preset.IfNone(() => StateType.Name));
-
     public Seq<string> SearchTerms => Seq(Name, Family.Caption) + Synonyms;
 
-    public sealed override string ToString() => Name;
-
     public abstract Effect First { get; }
-
     internal uint Stream => HashSeed.Named(Key);
-
     private protected Guid FirstId => new(XxHash128.Hash(Encoding.UTF8.GetBytes(Key)), bigEndian: true);
-
     public Option<Property<Effect>> Strength => Main || Some(s_mix).Filter(_ => Mixes);
+
+    public sealed override string ToString() => Name;
 
     public virtual Seq<Effect> Around(Effect effect, int count) => Main.IfNone(s_mix).Across(effect, count);
 
@@ -243,13 +241,43 @@ public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily F
 }
 
 public abstract record Effect(Guid Id) {
+    private static readonly Seq<Property<Effect>> s_settings = [
+        Property.Of(static (Effect state) => state.On),
+        Property.Of(static (Effect state) => state.Mix.Value),
+        Property.Of(static (Effect state) => state.Mix.Follows),
+        Property.Of(static (Effect state) => state.Mix.Least),
+        Property.Of(static (Effect state) => state.Exposure),
+        Property.Of(static (Effect state) => state.Blend),
+        Property.Of(static (Effect state) => state.Logarithmic),
+        Property.Of(static (Effect state) => state.Where),
+        Property.Of(static (Effect state) => state.Motions),
+    ];
+
     public bool On { get; init; } = true;
+
     [Unit(RatioUnit.DecimalFraction)] public Varying<float> Mix { get; init; } = 1f;
+
     [Range(-10d, 10d)] public float Exposure { get; init; }
+
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public bool Logarithmic { get; init; }
     public Coverage Where { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
+
+    public bool Plain => Blend == BlendingMode.Normal && !Spatial && Motions.IsEmpty;
+    private protected bool Spatial => !Where.Layers.IsEmpty || Mix.Follows.IsSome;
+    public bool Runs => On && Mix.Value is not 0f;
+    internal float Mixed => Kind.Mixes ? Mix.Value : 1f;
+    internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f) && Mix.Least is >= 0f, ImagingReason.Unsupported, Kind.Key).Map(_ => this);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Seq<Property<Effect>> Settings => s_settings + StateSettings;
+
+    private protected abstract Seq<Property<Effect>> StateSettings { get; }
+    private protected abstract Property<Effect> WholeState { get; }
+    public abstract EffectKind Kind { get; }
+    internal UInt128 Named => EffectChainJson.Named(this);
+    public abstract EffectNeeds Needs { get; }
 
     private protected abstract Effect Over(Effect held);
 
@@ -263,38 +291,7 @@ public abstract record Effect(Guid Id) {
             Where = held.Where.Layers.IsEmpty ? Where : held.Where,
         };
 
-    public bool Plain => Blend == BlendingMode.Normal && !Spatial && Motions.IsEmpty;
-    private protected bool Spatial => !Where.Layers.IsEmpty || Mix.Follows.IsSome;
-    public bool Runs => On && Mix.Value is not 0f;
-    internal float Mixed => Kind.Mixes ? Mix.Value : 1f;
-    internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f) && Mix.Least is >= 0f, ImagingReason.Unsupported, Kind.Key).Map(_ => this);
-
-    private static readonly Seq<Property<Effect>> s_settings = [
-        Property.Of(static (Effect state) => state.On),
-        Property.Of(static (Effect state) => state.Mix.Value),
-        Property.Of(static (Effect state) => state.Mix.Follows),
-        Property.Of(static (Effect state) => state.Mix.Least),
-        Property.Of(static (Effect state) => state.Exposure),
-        Property.Of(static (Effect state) => state.Blend),
-        Property.Of(static (Effect state) => state.Logarithmic),
-        Property.Of(static (Effect state) => state.Where),
-        Property.Of(static (Effect state) => state.Motions),
-    ];
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public Seq<Property<Effect>> Settings => s_settings + StateSettings;
-
-    private protected abstract Seq<Property<Effect>> StateSettings { get; }
-
-    private protected abstract Property<Effect> WholeState { get; }
-
     internal Seq<Property<Effect>> Compared(Effect other) => Kind == other.Kind ? s_settings.Add(WholeState) : s_settings;
-
-    public abstract EffectKind Kind { get; }
-
-    internal UInt128 Named => EffectChainJson.Named(this);
-
-    public abstract EffectNeeds Needs { get; }
 
     internal abstract Seq<SceneSight> Sights(EffectContext context);
 
@@ -340,8 +337,6 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
 
     private protected override Property<Effect> WholeState => s_whole.Value;
 
-    private protected override Effect Over(Effect held) => held is Effect<T> same ? this with { State = State.Over(same.State) } : this;
-
     public override EffectNeeds Needs
         => Runs
             ? State.Cons(toSeq(Motions.Bind(static motion => motion.Curve is MotionCurve.Keys { Points: var keys } ? keys.Map(static key => key.Time) : []).Distinct())
@@ -349,6 +344,8 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                 .Fold(Where.Needs + Mix.Needs, static (needs, state) => state.Idle ? needs : needs + state.Needs)
                 + Motions.Fold(EffectNeeds.None, static (needs, motion) => needs + motion.Clock.Needs)
             : EffectNeeds.None;
+
+    private protected override Effect Over(Effect held) => held is Effect<T> same ? this with { State = State.Over(same.State) } : this;
 
     internal override Seq<SceneSight> Sights(EffectContext context)
         => Runs ? Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As().Map(state => state.Idle ? [] : state.Sights(context)).IfFail(Seq<SceneSight>()) : [];

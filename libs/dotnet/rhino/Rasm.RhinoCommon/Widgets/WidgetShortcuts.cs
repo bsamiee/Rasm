@@ -30,10 +30,10 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
     internal sealed record Match(IO<Unit> Run, Option<Func<Stroke, IO<Option<Match>>>> Next);
 
     private sealed record Route(WidgetShortcuts Mount, Guid Viewport, Option<Key> Focus, bool Hovered, Func<Stroke, IO<Option<Match>>> Offer) {
+        internal IO<bool> Admitted => Owns(Viewport) ? Mount.Admitted(Viewport).OnMainThread : IO.pure(value: false);
+
         internal bool Owns(Guid viewport) => Viewport == viewport && s_routing.Value.Contains(Mount)
             && ReferenceEquals(Focus.ValueUnsafe(), Mount.Focused(viewport).ValueUnsafe()) && (Focus.IsSome || !Hovered || Mount.Hovered(viewport));
-
-        internal IO<bool> Admitted => Owns(Viewport) ? Mount.Admitted(Viewport).OnMainThread : IO.pure(value: false);
 
         internal IO<Option<(Route Route, Match Match)>> At(Stroke stroke)
             => from admitted in Admitted

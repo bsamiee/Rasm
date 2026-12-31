@@ -29,6 +29,7 @@ internal static class Plates {
 
     private static readonly PixelExtent s_proxy480 = PixelExtent.Validated(854, 480).ThrowIfFail();
     private static readonly PixelExtent s_delivery4K = PixelExtent.Validated(PixelExtent.Reference.Width * 2, PixelExtent.Reference.Height * 2).ThrowIfFail();
+
     private static readonly Lazy<ImmutableArray<Func<Guid, float, Effect>>> s_scene = new(static () => [
         Graded<SceneExposure>(static (state, delta) => state with { Stops = delta }),
         Graded<GradingPrimary>(static (_, delta) => new GradingPrimary.Linear {
@@ -41,6 +42,7 @@ internal static class Plates {
         Graded<GlareScene>(static (state, delta) => state with { Causes = [new GlareCause { Kind = new GlareHalo { Share = new Vector3(0.08f + delta) } }] }),
         Graded<Sharpen>(static (state, delta) => state with { Sharpness = 0.4f + delta }),
     ]);
+
     private static readonly Lazy<ImmutableArray<Effect>> s_output = new(static () => [Kind<ImageFormation>().First, Kind<OutputDither>().First]);
 
     internal static PixelExtent Extent(PictureSize size)
@@ -107,17 +109,17 @@ internal static class Plates {
         }).Strict()).ThrowIfFail();
     }
 
-    private static EffectKind<T> Kind<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().First();
-
-    private static Func<Guid, float, Effect> Graded<T>(Func<T, float, T> tune) where T : class, IEffect<T> {
-        Effect<T> template = Kind<T>().First;
-        return (id, gain) => template with { Id = id, State = tune(template.State, gain) };
-    }
-
     internal static ulong Digest(string label, ReadOnlySpan<Vector4> pixels) {
         DigestValidator.Require($"{label} pixel count", !pixels.IsEmpty);
         DigestValidator.Require($"{label} finite channels", !MemoryMarshal.Cast<Vector4, float>(pixels).ContainsAnyExceptInRange(float.MinValue, float.MaxValue));
         DigestValidator.Require($"{label} pixel variation", pixels.Length is 1 || pixels.ContainsAnyExcept(pixels[0]));
         return DigestValidator.HashSpan(pixels);
+    }
+
+    private static EffectKind<T> Kind<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().First();
+
+    private static Func<Guid, float, Effect> Graded<T>(Func<T, float, T> tune) where T : class, IEffect<T> {
+        Effect<T> template = Kind<T>().First;
+        return (id, gain) => template with { Id = id, State = tune(template.State, gain) };
     }
 }

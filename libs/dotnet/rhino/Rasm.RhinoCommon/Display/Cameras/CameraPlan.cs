@@ -27,21 +27,24 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
     private sealed record Placement(Key Key, CameraView Camera, Vector2 Position, Vector2 Direction, Seq<Vector2> Field, GradientShape Fade);
 
     private const float Directed = 1f / 8f;
-
     public const double Border = 1d / (1d - 2d * Directed);
 
     private static readonly StyleRole s_field = new();
     private static readonly StyleRole s_camera = new();
     private static readonly StyleRole s_mark = new();
     private static readonly StyleRole s_trace = new();
+
     private static readonly Marker s_ring = Symbol(3.5f, static (grid, center) => {
         float hole = center - 2f * grid.Stem;
         return string.Create(CultureInfo.InvariantCulture,
             $"M{center + center} {center}A{center} {center} 0 1 1 0 {center}A{center} {center} 0 1 1 {center + center} {center}ZM{center + hole} {center}A{hole} {hole} 0 1 0 {center - hole} {center}A{hole} {hole} 0 1 0 {center + hole} {center}Z");
     });
+
     private static readonly Marker s_diamond = Symbol(5f, static (grid, center) =>
         string.Create(CultureInfo.InvariantCulture, $"M{center} 0L{grid.Size} {center}L{center} {grid.Size}L0 {center}Z"));
+
     private static readonly Seq<PathEffect> s_dash = [PathEffect.Dash.Validated([3f, 3f]).ThrowIfFail() with { Fits = true }];
+
     private static readonly ColorValue s_gray = new ColorValue.Relative(new ColorValue.Ink(Ink.Strong), ColourSpace.Oklab) {
         Scale = Vector256.Create(1d, 0d, 0d, 1d),
     };
@@ -56,25 +59,17 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
     public (float Inset, float Tick, float Scale) LegendSize { get; init; } = (10f, 3f, 0.18f);
 
     public Seq<(Seq<Point3d> Points, bool Aim)> Traces { get; init; }
-
     public Seq<(Key Key, Point3d At)> Marks { get; init; }
-
     public Option<Bound<Seq<Point3d>>> Stations { get; init; }
-
     public bool Fields { get; init; }
 
     public bool Interactive { get; init; } = true;
-
     public HashSet<Key> Chosen { get; init; }
-
     public Option<Key> Hovered { get; init; }
-
     public Func<Key, Seq<Key>, (Behavior Behavior, AccessibilityProperties Accessibility)> Described { get; init; } = static (_, _) => (Behavior.None, AccessibilityProperties.Empty);
 
     public Option<string> North { get; init; }
-
     public Option<DocumentUnits> Units { get; init; }
-
     public Option<View> Corner { get; init; }
 
     // --- [PROJECTION]
@@ -95,7 +90,6 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
            select new CameraView(basis with { Origin = origin }, local.Center, new CameraLens.Parallel(window.ShorterHalf), window, pixels, units);
 
     private static Vector2 At(Transform drawn, Point3d point) => At(new Point2d(drawn * point));
-
     private static Vector2 At(Point2d point) => new((float)point.X, (float)point.Y);
 
     private Placement Placed(Transform drawn, Key key, CameraView camera) {
@@ -207,8 +201,6 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
         }
     }
 
-    // --- [LEGEND]
-
     private Seq<Positioned> Legend() {
         (float inset, float tick, float scale) = LegendSize;
         float baseline = Extent.Height - inset;
@@ -230,8 +222,6 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
 
         static Text Note(string text) => new(text) { Role = TypeRole.Note };
     }
-
-    // --- [STATIONS]
 
     private Bound<Seq<Vector2>> OnPlan(Bound<Seq<Point3d>> stations, Transform drawn) {
         return stations.Focused(

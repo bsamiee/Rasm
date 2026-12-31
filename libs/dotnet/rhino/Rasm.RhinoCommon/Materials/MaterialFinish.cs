@@ -1,5 +1,5 @@
-using Rasm.Imaging.Color;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Materials;
@@ -28,7 +28,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     private const int FinestSide = 1 << 13;
 
     internal (Option<MaterialDesign> Previous, Option<string> Shaders, Option<string> Origin) Reading { get; init; }
-
     public double Scale { get; init; } = 1d;
     public Option<UnitsNet.Length> Placed { get; init; }
     public double Across { get; init; }
@@ -40,13 +39,9 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public int Texels { get; init; } = 2_048;
 
     internal float Depth => Displacement ? (float)Scale : 0f;
-
     public UnitsNet.Length Width => Placed.IfNone(() => Design.Width * Scale);
-
     public UnitsNet.Length Formed => Placed.Map(width => width / Scale).IfNone(Design.Width);
-
     public bool IsMapped => MappingChannel > 0;
-
     public override Option<UnitsNet.Length> Repeat => Some(Width);
 
     public override string Title => Design.Steps.Head
@@ -212,7 +207,6 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             .Bind(made => IO.lift(() => bake.Written(made, doc, this)).Map(_ => made)).OnMainThread)).Strict();
 
     public IO<RenderMaterial> Physical(RhinoDoc doc, Option<string> name = default) => MaterialBake.Of(this, Some(doc)).Bind(bake => bake.Physical(doc, this, name));
-
     public IO<Unit> Displace(RhinoDoc doc, Seq<Guid> objects) => MaterialBake.Of(this, Some(doc)).Bind(bake => bake.Displace(doc, this, objects));
 
     // --- [RHINO_MATERIALS]

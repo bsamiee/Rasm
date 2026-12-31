@@ -58,7 +58,6 @@ public sealed class DocumentEvaluation {
         => (_host, _inner, _inputs, _outputs) = (host, inner, inputs, outputs);
 
     public Seq<string> Inputs => toSeq(_inputs.Keys).Strict();
-
     public Seq<string> Outputs => _outputs.Map(static output => output.Name).Strict();
 
     public IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Map<string, ITree> values, RhinoDoc? model = null)
@@ -157,11 +156,15 @@ public static class DocumentSolutions {
 
     extension(Solution solution) {
         public RhinoDoc? Model => s_context.GetValueOrDefault(solution.Token).Model;
-
         public AnimationFrame? Frame => s_context.GetValueOrDefault(solution.Token).Frame;
     }
 
+    // --- [DOCUMENTS]
+
     extension(Document document) {
+
+        // --- [SOLVING]
+
         public IO<SolutionReport> Solve(SolutionMode mode = SolutionMode.Regular)
             => Solve(document, mode, model: null, frame: null);
 
@@ -191,6 +194,8 @@ public static class DocumentSolutions {
                     select result)
                 .Bracket();
         }
+
+        // --- [ANIMATION]
 
         public IO<AnimationReport> Capture(Animation animation, IProgress<AnimationProgressEventArgs>? progress = null,
             bool resume = false)
@@ -244,6 +249,8 @@ public static class DocumentSolutions {
                 ? document.Exclusively(OpenEvaluation(document, authored, SolutionMode.Regular, use, model, keys))
                 : Snapshot(document).Bind(graph => OpenEvaluation(graph, authored, SolutionMode.Headless, use, model, keys)).Bracket());
 
+        // --- [PREVIEW]
+
         public IO<Option<BoundingBox>> PreviewBounds(RhinoDoc model, Guid viewport, bool selectedOnly = false)
             => IO.lift(() => Fault.Unless(ViewportPreview.Visible(document, model), RhinoReason.Unavailable, viewport)).OnMainThread
                 >> ViewportPreview.BoundsOf(document, model, viewport, selectedOnly).Map(Conversions.Present);
@@ -265,6 +272,8 @@ public static class DocumentSolutions {
                from view in Viewports.Resolve(model, target)
                from drawn in ViewportPreview.Drawn(clock, document, accepted.Id, model, view, timeout.ToTimeSpan())
                select view;
+
+        // --- [EVENTS]
 
         public HostEvent<SolutionId> Started()
             => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStarted += handler, handler => document.Solution.SolutionStarted -= handler)

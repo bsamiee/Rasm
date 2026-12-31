@@ -17,9 +17,11 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 internal closed record ReadoutRun {
     internal sealed record Text(string Content) : ReadoutRun;
     internal sealed record Value(Scalar Of, ReadoutFormat Format) : ReadoutRun;
+
     internal sealed record Field(Bound Of, ReadoutFormat Format) : ReadoutRun {
         internal Option<char> Accelerator { get; init; }
     }
+
     internal sealed record Displacement : ReadoutRun;
 
     internal Scalar When { get; init; } = 1d;
@@ -34,11 +36,13 @@ public sealed record Readout {
     private static readonly ReadoutFormat s_length = Scale.Length.Notation;
     private static readonly ReadoutFormat s_angle = new Notation.Angle();
 
+    public static Readout Displacement { get; } = new(new ReadoutRun.Displacement());
+
+    internal Seq<ReadoutRun> Runs { get; }
+
     public Readout() { }
 
     internal Readout(params Seq<ReadoutRun> runs) => Runs = runs;
-
-    internal Seq<ReadoutRun> Runs { get; }
 
     public Seq<Bound> Fields => toSeq(Runs.OfType<ReadoutRun.Field>().Select(static run => run.Of));
 
@@ -50,8 +54,6 @@ public sealed record Readout {
 
     public static Readout Field(Bound of, ReadoutFormat? format = null, char? accelerator = null)
         => new(new ReadoutRun.Field(of, format ?? of.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => row.Format).IfNone(ReadoutFormat.Plain)) { Accelerator = Optional(accelerator) });
-
-    public static Readout Displacement { get; } = new(new ReadoutRun.Displacement());
 
     public static Readout Length(Scalar value, Option<int> places = default)
         => Of(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Spatial { Places = digits })).IfNone(s_length));
@@ -67,8 +69,6 @@ public sealed record Readout {
 
     // --- [APPEARANCE]
 
-    private Readout Each(Func<ReadoutRun, ReadoutRun> change) => new(Runs.Map(change).Strict());
-
     public Readout Shown(Scalar when) => Each(run => run with { When = run.When * when });
 
     public Readout Sized(Scalar points) => Each(run => run with { Size = points });
@@ -83,6 +83,8 @@ public sealed record Readout {
 
     public Readout Numbers(Func<Readout, Readout> change) => new(Runs.Bind(run => run is ReadoutRun.Text ? Seq(run) : change(new Readout(run)).Runs).Strict());
 
+    private Readout Each(Func<ReadoutRun, ReadoutRun> change) => new(Runs.Map(change).Strict());
+
     // --- [LAYOUT]
 
     public TextLayout Measure(SolvedTheme theme, WidgetStyle style, Option<float> lineWidth = default, QuantityFormat? format = null) {
@@ -90,6 +92,8 @@ public sealed record Readout {
         (Seq<(ReadoutRun Run, TextRun Written)> runs, TextStyle textStyle) = Lettered(Some(theme), style, ScalarScope.Still, quantities);
         return theme.Host.Fonts.Layout(runs.Map(static row => row.Written), textStyle, quantities.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
     }
+
+    public string Written(QuantityFormat format) => string.Concat(WrittenRuns(format, ScalarScope.Still).Map(static row => row.Text));
 
     internal Func<LabelPlace, Option<PlacedReadout>> Placer(FontCatalog fonts, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format,
         Point2d anchor, Option<float> lineWidth = default, float radians = 0f, bool focused = false) {
@@ -143,8 +147,6 @@ public sealed record Readout {
 
         Option<float> Points(Option<Scalar> value) => value.Map(points => (float)points.Value(scope)).Filter(static points => points is > 0f and < float.PositiveInfinity);
     }
-
-    public string Written(QuantityFormat format) => string.Concat(WrittenRuns(format, ScalarScope.Still).Map(static row => row.Text));
 
     private Seq<(ReadoutRun Run, string Text)> WrittenRuns(QuantityFormat format, ScalarScope scope)
         => Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => ((run, run.Language.Map(language => format with { Culture = language }).IfNone(format)) switch {
@@ -287,8 +289,6 @@ public ref struct ReadoutText {
 
     public void AppendLiteral(string text) => _sentence += text;
 
-    private void Append(Seq<ReadoutRun> value) => (_sentence, _values) = (string.Create(CultureInfo.InvariantCulture, $"{_sentence}{{{_values.Count}}}"), _values.Add(value));
-
     [OverloadResolutionPriority(1)]
     public void AppendFormatted(Bound value)
         => Append(BoundComponents.For(value)
@@ -296,10 +296,10 @@ public ref struct ReadoutText {
             .IfFail(_ => value.Text.Map<ReadoutRun>(static text => new ReadoutRun.Text(text)).ToSeq()));
 
     public void AppendFormatted(string text) => AppendFormatted((Readout)text);
-
     public void AppendFormatted(Readout value) => Append(value.Runs);
-
     public void AppendFormatted(Scalar value) => Append([new ReadoutRun.Value(value, FormatOf(value).IfNone(ReadoutFormat.Plain))]);
+
+    private void Append(Seq<ReadoutRun> value) => (_sentence, _values) = (string.Create(CultureInfo.InvariantCulture, $"{_sentence}{{{_values.Count}}}"), _values.Add(value));
 
     private static Option<ReadoutFormat> FormatOf(Scalar scalar)
         => scalar switch {
@@ -316,10 +316,9 @@ public closed record ReadoutFormat {
     internal sealed record Named(Seq<string> Labels) : ReadoutFormat;
 
     internal static ReadoutFormat Plain { get; } = Scale.Free.Notation;
+    public static ReadoutFormat Clock { get; } = Of((NodaTime.NodaConstants.MinutesPerHour, ":", None), (NodaTime.NodaConstants.SecondsPerMinute, ":", None));
 
     public static implicit operator ReadoutFormat(Notation notation) => new Measured(notation);
-
-    public static ReadoutFormat Clock { get; } = Of((NodaTime.NodaConstants.MinutesPerHour, ":", None), (NodaTime.NodaConstants.SecondsPerMinute, ":", None));
 
     public static ReadoutFormat Of(Seq<string> names) => new Named(names);
 

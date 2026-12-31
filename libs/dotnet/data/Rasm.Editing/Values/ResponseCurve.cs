@@ -7,7 +7,6 @@ namespace Rasm.Editing.Values;
 
 public interface IInterpolated<TSelf> where TSelf : IInterpolated<TSelf> {
     public Option<TSelf> Toward(TSelf to, float progress);
-
     public float Distance(TSelf to);
 }
 
@@ -94,9 +93,6 @@ public sealed partial class ResponseBlend {
 public sealed partial class ResponseCurve {
     public static ResponseCurve Identity { get; } = new([UnitPoint.Start, UnitPoint.BottomTrailing], ResponseBlend.Smooth);
 
-    public static ResponseCurve Sampled(int count, Func<Fraction, Fraction> level, bool periodic = false)
-        => new(Fraction.Partition(int.Max(2, count), periodic).Map(at => new UnitPoint(at, level(at))).Strict(), ResponseBlend.Smooth);
-
     public Seq<UnitPoint> Knots { get; }
     public ResponseBlend Blend { get; }
 
@@ -104,10 +100,7 @@ public sealed partial class ResponseCurve {
     public Response<double> Response => field ??= new(Knots.Map(static knot => new Knot<double>((float)knot.X, (float)knot.Y))) { Blend = Blend };
 
     public Fraction At(Fraction input) => Level((float)input);
-
     internal Fraction Level(double input) => Fraction.Clamped((float)Response.At(input).IfNone(input));
-
-    // --- [CHANGES]
 
     public Fin<ResponseCurve> Reversed()
         => Validated(Blend == ResponseBlend.Step
@@ -115,7 +108,6 @@ public sealed partial class ResponseCurve {
             : Knots.Rev().Map(static knot => knot with { X = knot.X.Complement }), Blend);
 
     public Fin<ResponseCurve> With(Seq<UnitPoint> knots) => Validated(knots, Blend);
-
     public Fin<ResponseCurve> With(ResponseBlend blend) => Validated(Knots, blend);
 
     [MethodShape]
@@ -126,6 +118,9 @@ public sealed partial class ResponseCurve {
 
     public static Fin<ResponseCurve> Of(Response<double> response)
         => Validated(response.Knots.Map(static knot => new UnitPoint(Fraction.Clamped((float)knot.At), Fraction.Clamped((float)knot.Value))), response.Blend);
+
+    public static ResponseCurve Sampled(int count, Func<Fraction, Fraction> level, bool periodic = false)
+        => new(Fraction.Partition(int.Max(2, count), periodic).Map(at => new UnitPoint(at, level(at))).Strict(), ResponseBlend.Smooth);
 
     static partial void ValidateFactoryArguments(ref Fault<EditingReason>? validationError, ref Seq<UnitPoint> knots, ref ResponseBlend blend)
         => (validationError, knots) = knots.Strict() switch {

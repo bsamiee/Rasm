@@ -17,15 +17,15 @@ public readonly partial struct Corners {
 
     internal Corners(Vector4 radii) : this(radii.X, radii.Y, radii.Z, radii.W) { }
 
+    public Vector4 Clockwise => new(TopLeft, TopRight, BottomRight, BottomLeft);
+    public Option<float> Uniform => Clockwise == new Vector4(TopLeft) ? Some(TopLeft) : None;
+    public float Largest => float.Max(float.Max(TopLeft, TopRight), float.Max(BottomRight, BottomLeft));
+
     [MethodShape]
     public static Fin<Corners> Validated(float topLeft, float topRight, float bottomRight, float bottomLeft)
         => TryCreate(topLeft, topRight, bottomRight, bottomLeft, out Corners made, out Fault<SkiaReason>? fault) ? made : fault;
 
     public static Fin<Corners> Round(float radius) => Validated(radius, radius, radius, radius);
-
-    public Vector4 Clockwise => new(TopLeft, TopRight, BottomRight, BottomLeft);
-    public Option<float> Uniform => Clockwise == new Vector4(TopLeft) ? Some(TopLeft) : None;
-    public float Largest => float.Max(float.Max(TopLeft, TopRight), float.Max(BottomRight, BottomLeft));
 
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float topLeft, ref float topRight, ref float bottomRight, ref float bottomLeft) {
         Vector4 radii = new(topLeft, topRight, bottomRight, bottomLeft);

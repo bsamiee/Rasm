@@ -18,17 +18,13 @@ public abstract record Bound(Key Key, string Name) {
     internal Option<QuantityFormat> DisplayFormat { get; init; }
     internal double CoordinateScale { get; init; } = 1d;
 
-    public QuantityFormat Formatted(QuantityFormat fallback) => DisplayFormat.IfNone(fallback).Rescaled(CoordinateScale);
-
     public abstract bool Changed { get; }
-
     public abstract bool IsConfigured { get; }
-
     public abstract Option<string> Text { get; }
-
     public abstract IO<Unit> Reset { get; }
-
     public abstract Seq<Command<Unit>> Commands { get; }
+
+    public QuantityFormat Formatted(QuantityFormat fallback) => DisplayFormat.IfNone(fallback).Rescaled(CoordinateScale);
 
     public static Bound<T> ReadOnly<T>(Key key, string name, T value) where T : notnull
         => Reading(key, name, Some(value));
@@ -42,9 +38,7 @@ public abstract record Bound(Key Key, string Name) {
         };
 
     public abstract IO<Unit> Stepped(int steps, StepSize size);
-
     public abstract Bound Rescaled(double factor);
-
     public abstract TResult Read<TResult>(IShapeReader<TResult> reader);
 }
 
@@ -60,9 +54,10 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public Seq<(string Name, T Value)> Presets { get; init; }
     public Seq<Command<Unit>> Actions { get; init; }
     internal Seq<Option<T>> Observed { get; init; }
+    public Option<IO<Unit>> Restored { get; init; }
+
     public Seq<T> Samples => Observed.Choose(static value => value);
     public Option<T> Reference => Samples.Head;
-    public Option<IO<Unit>> Restored { get; init; }
 
     public Option<(double Low, double High)> Range
         => Samples.Choose(Domain<T>.Number).Filter(double.IsFinite)
@@ -73,11 +68,8 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
                 };
 
     public override bool Changed => Default.Exists(rest => Some(rest) != Value);
-
     public override bool IsConfigured => Changed || Value.Exists(static value => value is IOptional { IsSome: true });
-
     public override Option<string> Text => Value.Map(value => Domain.Written(Format, value));
-
     public override IO<Unit> Reset => Restored.IfNone(() => Default.Map(rest => Write(EditPhase.Commit, rest)).IfNone(unitIO));
 
     public override Seq<Command<Unit>> Commands {
@@ -141,9 +133,7 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     }
 
     public Bound<T> Above(Bound<T> low) => Scaled(scale => low.Value.Bind(Domain<T>.Number).Map(end => scale.Above(end)).IfNone(scale));
-
     public Bound<T> Below(Bound<T> high) => Scaled(scale => high.Value.Bind(Domain<T>.Number).Map(end => scale.Below(end)).IfNone(scale));
-
     public Bound<T> Within(double low, double high) => Scaled(scale => scale.Within(low, high));
 
     private Bound<T> Scaled(Func<Scale, Scale> change)

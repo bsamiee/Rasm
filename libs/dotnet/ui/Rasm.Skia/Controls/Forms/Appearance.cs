@@ -24,8 +24,10 @@ public sealed partial class ControlKind {
     private static readonly Func<StateShape, bool> s_flag = static shape => shape is StateShape.Maybe || (shape is StateShape.Value && Holds<bool>(shape));
     private static readonly Func<StateShape, bool> s_series = static shape => Measured(shape) || (shape is StateShape.Sequence { Element: var element } && Measured(element));
     private static readonly Func<StateShape, bool> s_point = static shape => Numbers(shape, 2, 3) || Holds<UnitPoint>(shape);
+
     private static readonly Func<StateShape, bool> s_offered = static shape => shape is StateShape.Choice or StateShape.Cases or StateShape.Value or StateShape.Record
         or StateShape.Maybe or StateShape.Sequence { Element: StateShape.Choice };
+
     private static readonly Func<StateShape, bool> s_color = Holds<Unicolour>;
     private static readonly Func<StateShape, bool> s_text = Holds<string>;
 
@@ -33,8 +35,10 @@ public sealed partial class ControlKind {
     public static readonly ControlKind Check = new(s_flag);
     public static readonly ControlKind Momentary = new(s_flag);
     public static readonly ControlKind Button = new(s_flag);
+
     public static readonly ControlKind Bar = new(static shape => CalendarField(shape) || s_series(shape) || Numbers(shape, 2, int.MaxValue)
         || s_color(shape) || Holds<ColorRamp>(shape) || Holds<ResponseCurve>(shape));
+
     public static readonly ControlKind Scrub = new(static shape => CalendarField(shape) || Measured(shape));
     public static readonly ControlKind Stepper = new(Measured);
     public static readonly ControlKind Dial = new(Measured);
@@ -53,8 +57,10 @@ public sealed partial class ControlKind {
     public static readonly ControlKind Secret = new(s_text);
     public static readonly ControlKind Code = new(s_text);
     public static readonly ControlKind Tokens = new(static shape => shape is StateShape.Sequence { Element: var element } && (element is StateShape.Choice || s_text(element)));
+
     public static readonly ControlKind Path = new(static shape =>
         (shape is StateShape.Value { Notation.IsNone: true } && !Holds<bool>(shape)) || shape.Type.IsAssignableTo(typeof(FileSystemInfo)));
+
     public static readonly ControlKind Stat = new(Measured);
     public static readonly ControlKind Spark = new(s_series);
     public static readonly ControlKind Summary = new(static shape => shape is StateShape.Record);
@@ -85,15 +91,15 @@ internal sealed record DrawnAppearance : RowAppearance {
     public Seq<Func<FieldRow, FieldRow>> Rows { get; init; }
     public Seq<StateProjection<Delegate>> Lists { get; init; }
 
-    internal static DrawnAppearance Of(Option<RowAppearance> stated)
-        => stated.Bind(static held => held is DrawnAppearance own ? Some(own) : None).IfNone(static () => new DrawnAppearance());
-
     public override DrawnAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope)
         => this with {
             Samples = Samples.Map(held => (held.Count, held.Picture.Under(scope))),
             Face = Face.Map(held => held.Under(scope)),
             Lists = Lists.Map(held => held.Under(scope)).Strict(),
         };
+
+    internal static DrawnAppearance Of(Option<RowAppearance> stated)
+        => stated.Bind(static held => held is DrawnAppearance own ? Some(own) : None).IfNone(static () => new DrawnAppearance());
 }
 
 internal abstract record StateProjection<TResult> where TResult : notnull {

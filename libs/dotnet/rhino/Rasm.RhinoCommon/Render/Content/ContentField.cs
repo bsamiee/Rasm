@@ -111,13 +111,11 @@ public static class Parameters {
 
     extension(RhinoObject owner) {
         public IO<Option<T>> ReadParameter<T>(Guid provider, string name) where T : notnull => Decoded<T>(name, () => owner.GetCustomRenderMeshParameter(provider, name));
-
         public IO<Unit> WriteParameter(Guid provider, string name, object value) => IO.lift(() => owner.SetCustomRenderMeshParameter(provider, name, value));
     }
 
     extension(PostEffectData effect) {
         public IO<Option<T>> ReadParameter<T>(string name) where T : notnull => Decoded<T>(name, () => effect.GetParameter(name));
-
         public IO<Unit> WriteParameter(string name, object value) => Calls.Accepted(() => effect.SetParameter(name, value));
     }
 

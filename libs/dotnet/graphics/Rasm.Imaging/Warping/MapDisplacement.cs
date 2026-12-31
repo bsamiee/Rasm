@@ -26,10 +26,11 @@ public sealed partial class MapReading {
 
 public sealed record MapDisplacement(
     MapReading Reading) : IEffect<MapDisplacement> {
+    public static MapDisplacement Default { get; } = new(MapReading.Gradient) { Field = CoverageSource.Clouds.Default, Amount = new(0.035f) };
+
     public Option<string> Source { get; init; }
     public Option<Clip> Clip { get; init; }
     public NodaTime.Duration Span { get; init; } = NodaTime.Duration.FromMilliseconds(500);
-
     public Coverage Field { get; init; } = Coverage.Whole;
     public Vector2 Amount { get; init; }
     public Angle Rotation { get; init; } = Angle.Zero;
@@ -37,10 +38,7 @@ public sealed record MapDisplacement(
     public Option<ShortSideLength> TileSize { get; init; }
     public Sampler Sampler { get; init; } = Sampler.Default;
 
-    public static MapDisplacement Default { get; } = new(MapReading.Gradient) { Field = CoverageSource.Clouds.Default, Amount = new(0.035f) };
-
     public bool Idle => Reading.Map(gradient: Unmoved, luma: Unmoved, offsets: Unmoved, coordinates: false, motion: Unmoved, delay: Span <= NodaTime.Duration.Zero);
-
     private bool Unmoved => Amount == Vector2.Zero;
 
     public EffectNeeds Needs

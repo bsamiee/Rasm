@@ -24,7 +24,10 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
     private readonly HashMap<Key, T> _items = Keyed.Index(Rows);
     private readonly HashMap<T, Key> _keys = Keyed.Index(Rows.Map(static row => (row.Item, row.Key)));
 
-    internal static Seq<T> Offered(Bound<T> value) => value.Domain is Domain<T>.Offered { Items: var items } ? items : Stated;
+    internal Option<Key> Hover { get; init; }
+    internal Option<Func<Option<T>, IO<Unit>>> Hovered { get; init; }
+
+    internal Seq<Key> Keys => Rows.Map(static row => row.Key).Strict();
 
     internal static Seq<T> Stated
         => StateShape.Of<T>() switch {
@@ -33,8 +36,7 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
             StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
         };
 
-    internal Option<Key> Hover { get; init; }
-    internal Option<Func<Option<T>, IO<Unit>>> Hovered { get; init; }
+    internal static Seq<T> Offered(Bound<T> value) => value.Domain is Domain<T>.Offered { Items: var items } ? items : Stated;
 
     internal static Choices<T> Of(Bound owner, Seq<T> offered, Func<T, Item<T>> face, CultureInfo culture, Option<Func<T, Key>> identity = default) {
         Option<Func<T, Key>> identify = identity || Item.Identifier<T>();
@@ -48,10 +50,7 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
 
     // --- [LOOKUP]
 
-    internal Seq<Key> Keys => Rows.Map(static row => row.Key).Strict();
-
     internal Option<T> Find(Key key) => _items.Find(key);
-
     internal Option<Key> KeyOf(T item) => Identity.Map(id => id(item).Under(Owner.Key)).Filter(_items.ContainsKey) || _keys.Find(item);
 
     internal Option<T> Named(string typed)
@@ -177,7 +176,6 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             };
 
         CollectionView<T> Changing(Arrangement arrangement, Search find) => choices.Arranged(arrangement, find) with { Chosen = selection, ToggleOnPress = multiple };
-
         View Collapsed() => new Fitted(Linear(PhysicalAxis.Horizontal), Menu()) { Along = PhysicalAxis.Horizontal };
 
         View Menu() {
@@ -202,8 +200,6 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                 : Changing(new Arrangement.List(), find)) with { Query = query };
         }
     }
-
-    // --- [TOKENS]
 
     private View Tokens(Bound<Seq<T>> value, BuildContext context) {
         CultureInfo culture = value.Formatted(context.Format).Culture;

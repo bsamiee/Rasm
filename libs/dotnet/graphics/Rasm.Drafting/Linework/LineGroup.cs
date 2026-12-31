@@ -8,8 +8,6 @@ namespace Rasm.Drafting.Linework;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LineWidth : IComparable<LineWidth> {
-    private LineWidth(UnitsNet.Length width) => Width = width;
-
     public static readonly LineWidth Width013 = new(UnitsNet.Length.FromMillimeters(0.13m));
     public static readonly LineWidth Width018 = new(UnitsNet.Length.FromMillimeters(0.18m));
     public static readonly LineWidth Width025 = new(UnitsNet.Length.FromMillimeters(0.25m));
@@ -25,9 +23,9 @@ public sealed record LineWidth : IComparable<LineWidth> {
 
     public UnitsNet.Length Width { get; }
 
-    public UnitsNet.Length MinimumGap => Spacing(Width);
+    private LineWidth(UnitsNet.Length width) => Width = width;
 
-    internal static UnitsNet.Length Spacing(UnitsNet.Length width) => UnitMath.Max(width * 2, Width070.Width);
+    public UnitsNet.Length MinimumGap => Spacing(Width);
 
     [MethodShape]
     public static Fin<LineWidth> Validated(UnitsNet.Length width)
@@ -36,12 +34,13 @@ public sealed record LineWidth : IComparable<LineWidth> {
     public Option<LineWidth> Shift(int steps)
         => Series.IndexOf(this) is >= 0 and var at && (long)at + steps is >= 0 and var next && next < Series.Length ? Series[(int)next] : None;
 
-    internal static QuantityValue Ratio(UnitsNet.Length left, UnitsNet.Length right) => UnitMath.Max(left, right) / UnitMath.Min(left, right);
-
     public static Option<LineWidth> Nearest(UnitsNet.Length width)
         => SheetBounds.Positive(width)
             ? Optional(Series.MinBy(line => Ratio(line.Width, width)))
             : None;
+
+    internal static UnitsNet.Length Spacing(UnitsNet.Length width) => UnitMath.Max(width * 2, Width070.Width);
+    internal static QuantityValue Ratio(UnitsNet.Length left, UnitsNet.Length right) => UnitMath.Max(left, right) / UnitMath.Min(left, right);
 
     public int CompareTo(LineWidth? other) => other is null ? 1 : Width.CompareTo(other.Width);
 
@@ -62,9 +61,6 @@ public sealed partial class LineWeight {
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LineRole {
-
-    // --- [OBJECTS]
-
     public static readonly LineRole Outline = new(LineType.Continuous, LineWeight.Wide, Construction("01.2.3"));
     public static readonly LineRole Hidden = new(LineType.Dashed, LineWeight.Narrow, Construction("02.1.3"));
     public static readonly LineRole Cut = new(LineType.Continuous, LineWeight.ExtraWide, Construction("01.3.1"));
@@ -75,8 +71,6 @@ public sealed partial class LineRole {
     public static readonly LineRole Phantom = new(LineType.LongDashedDoubleDotted, LineWeight.Narrow, Construction("05.1.1"));
     public static readonly LineRole Excluded = new(LineType.Dotted, LineWeight.Narrow, Construction("07.1.1"));
     public static readonly LineRole Reinforcement = new(LineType.Continuous, LineWeight.ExtraWide, Construction("01.3.2"));
-
-    // --- [SYMBOLS]
 
     public static readonly LineRole MaterialBoundary = new(LineType.Continuous, LineWeight.Narrow, Construction("01.1.1"));
     public static readonly LineRole Hatching = new(LineType.Continuous, LineWeight.Fine, Construction("01.1.2"));
@@ -97,8 +91,22 @@ public sealed partial class LineRole {
 }
 
 public sealed record LineGroup {
-    private LineGroup(LineWidth fine, LineWidth narrow, LineWidth medium, LineWidth wide, LineWidth extraWide, HashMap<LineRole, LineWeight> weights = default)
-        => (Fine, Narrow, Medium, Wide, ExtraWide, Weights) = (fine, narrow, medium, wide, extraWide, weights);
+    public static readonly LineGroup Group025 = Iso(LineWidth.Width025);
+    public static readonly LineGroup Group035 = Iso(LineWidth.Width035);
+    public static readonly LineGroup Group050 = Iso(LineWidth.Width050);
+    public static readonly LineGroup Group070 = Iso(LineWidth.Width070);
+    public static readonly LineGroup Group100 = Iso(LineWidth.Width100);
+
+    public static Seq<LineGroup> Iso128 { get; } = [Group025, Group035, Group050, Group070, Group100];
+
+    private static readonly LineWidth s_thin = LineWidth.Validated(UnitsNet.Length.FromMillimeters(0.3m)).ThrowIfFail();
+    private static readonly LineWidth s_thick = LineWidth.Validated(UnitsNet.Length.FromMillimeters(0.6m)).ThrowIfFail();
+
+    public static readonly LineGroup Asme = new(s_thin, s_thin, s_thin, s_thick, s_thick) { Source = Publication.AsmeY14Part2.At("2.1") };
+
+    public static readonly LineGroup Ncs = new(
+        LineWidth.Width018, LineWidth.Width025, LineWidth.Width035, LineWidth.Width050, LineWidth.Width070,
+        HashMap((LineRole.Outline, LineWeight.Medium), (LineRole.Cut, LineWeight.Wide))) { Source = Publication.Ncs.At("UDS 4.2, Lines") };
 
     public LineWidth Fine { get; }
     public LineWidth Narrow { get; }
@@ -108,31 +116,8 @@ public sealed record LineGroup {
     public HashMap<LineRole, LineWeight> Weights { get; }
     public Option<Clause> Source { get; private init; }
 
-    // --- [ISO_128]
-
-    public static readonly LineGroup Group025 = Iso(LineWidth.Width025);
-    public static readonly LineGroup Group035 = Iso(LineWidth.Width035);
-    public static readonly LineGroup Group050 = Iso(LineWidth.Width050);
-    public static readonly LineGroup Group070 = Iso(LineWidth.Width070);
-    public static readonly LineGroup Group100 = Iso(LineWidth.Width100);
-
-    public static Seq<LineGroup> Iso128 { get; } = [Group025, Group035, Group050, Group070, Group100];
-
-    private static LineGroup Iso(LineWidth wide) {
-        int at = LineWidth.Series.IndexOf(wide);
-        LineWidth narrow = LineWidth.Series[at - 2];
-        return new(narrow, narrow, LineWidth.Series[at - 1], wide, LineWidth.Series[at + 2]) { Source = Publication.Iso128Part23.At("Table 2") };
-    }
-
-    // --- [UNITED_STATES]
-
-    private static readonly LineWidth s_thin = LineWidth.Validated(UnitsNet.Length.FromMillimeters(0.3m)).ThrowIfFail();
-    private static readonly LineWidth s_thick = LineWidth.Validated(UnitsNet.Length.FromMillimeters(0.6m)).ThrowIfFail();
-
-    public static readonly LineGroup Asme = new(s_thin, s_thin, s_thin, s_thick, s_thick) { Source = Publication.AsmeY14Part2.At("2.1") };
-    public static readonly LineGroup Ncs = new(
-        LineWidth.Width018, LineWidth.Width025, LineWidth.Width035, LineWidth.Width050, LineWidth.Width070,
-        HashMap((LineRole.Outline, LineWeight.Medium), (LineRole.Cut, LineWeight.Wide))) { Source = Publication.Ncs.At("UDS 4.2, Lines") };
+    private LineGroup(LineWidth fine, LineWidth narrow, LineWidth medium, LineWidth wide, LineWidth extraWide, HashMap<LineRole, LineWeight> weights = default)
+        => (Fine, Narrow, Medium, Wide, ExtraWide, Weights) = (fine, narrow, medium, wide, extraWide, weights);
 
     [MethodShape]
     public static Fin<LineGroup> Validated(
@@ -140,10 +125,7 @@ public sealed record LineGroup {
         => Fault.Unless(fine <= narrow && narrow <= medium && medium <= wide && wide <= extraWide, DraftingReason.Order, (fine, narrow, medium, wide, extraWide))
             .Map(_ => new LineGroup(fine, narrow, medium, wide, extraWide, weights));
 
-    // --- [STROKES]
-
     public LineWidth Width(LineWeight weight) => weight.Map(fine: Fine, narrow: Narrow, medium: Medium, wide: Wide, extraWide: ExtraWide);
-
     public StrokeStyle Stroke(LineRole role) => new(role.Type, Width(Weights.Find(role).IfNone(role.Weight)));
 
     public Seq<StrokeStyle> StandardStrokes()
@@ -156,8 +138,6 @@ public sealed record LineGroup {
         (first * 4, LineWeight.Fine, farthest.IfNone(Ratio.FromPercent(50))),
     ];
 
-    // --- [HATCHING]
-
     public HatchFill.Lined Hatching(UnitsNet.Length span = default, Option<Angle> angle = default) {
         LineWidth pen = Stroke(LineRole.Hatching).Width;
         UnitsNet.Length spacing = pen.Width * 10;
@@ -169,4 +149,10 @@ public sealed record LineGroup {
 
     public static Option<LineGroup> Nearest(UnitsNet.Length wide)
         => SheetBounds.Positive(wide) ? Optional(Iso128.MinBy(group => LineWidth.Ratio(group.Wide.Width, wide))) : None;
+
+    private static LineGroup Iso(LineWidth wide) {
+        int at = LineWidth.Series.IndexOf(wide);
+        LineWidth narrow = LineWidth.Series[at - 2];
+        return new(narrow, narrow, LineWidth.Series[at - 1], wide, LineWidth.Series[at + 2]) { Source = Publication.Iso128Part23.At("Table 2") };
+    }
 }

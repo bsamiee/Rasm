@@ -37,10 +37,17 @@ public static class Picker {
                 Some: window => Calls.Answered<EventArgs, Picked<T>>(picked => window.PushPickButton((_, args) => picked(args)), _ => pick(doc)),
                 None: () => pick(doc))), static picked => picked.Name);
 
-    // --- [TABLES]
-
     public static Field<TState, Picked<ComponentRef<T>>> Table<TState, T>(Expression<Func<TState, Picked<ComponentRef<T>>>> member) where TState : notnull where T : ModelComponent
         => Of(member, Chosen, static picked => picked.Name);
+
+    public static Field<TState, Unicolour> NamedColor<TState>(Expression<Func<TState, Unicolour>> member) where TState : notnull
+        => Of(member, static (value, doc) => StockDialog.Color(value.Name, Some(doc), value.Value, alpha: true, palette: NamedColorList.Default,
+                preview: value.Value.IsSome ? color => value.Write(EditPhase.Preview, color) : null)
+            .Ensuring(outcome => outcome.IsFail ? value.Value.Traverse(original => value.Write(EditPhase.Cancel, original)).As().Map(static _ => unit) : unitIO), static color => color.Hex);
+
+    public static Field<TState, T> Form<TState, T>(Expression<Func<TState, T>> member, Func<RowScope, StateSource<T>, IO<Mounted>> mount, Func<T, string>? named = null) where TState : notnull where T : notnull
+        => Of(member, (value, doc) => IO.lift(() => value.Value.ToFin(Fault.Of(RhinoReason.Missing, value.Name)))
+            .Bind(held => StockDialog.Form(value.Name, held, mount, Some(doc))), named);
 
     private static IO<Picked<ComponentRef<T>>> Chosen<T>(Bound<Picked<ComponentRef<T>>> value, RhinoDoc doc) where T : ModelComponent
         => ManifestTable.GetModelComponentTypeFromGenericType<T>() switch {
@@ -76,17 +83,4 @@ public static class Picker {
 
     private static Picked<ComponentRef<T>> Named<T>(ModelComponent row, string name) where T : ModelComponent
         => new(row.Index < 0 ? new ComponentRef<T>(row.Index) : new ComponentRef<T>(row.Id), name);
-
-    // --- [COLORS]
-
-    public static Field<TState, Unicolour> NamedColor<TState>(Expression<Func<TState, Unicolour>> member) where TState : notnull
-        => Of(member, static (value, doc) => StockDialog.Color(value.Name, Some(doc), value.Value, alpha: true, palette: NamedColorList.Default,
-                preview: value.Value.IsSome ? color => value.Write(EditPhase.Preview, color) : null)
-            .Ensuring(outcome => outcome.IsFail ? value.Value.Traverse(original => value.Write(EditPhase.Cancel, original)).As().Map(static _ => unit) : unitIO), static color => color.Hex);
-
-    // --- [FORMS]
-
-    public static Field<TState, T> Form<TState, T>(Expression<Func<TState, T>> member, Func<RowScope, StateSource<T>, IO<Mounted>> mount, Func<T, string>? named = null) where TState : notnull where T : notnull
-        => Of(member, (value, doc) => IO.lift(() => value.Value.ToFin(Fault.Of(RhinoReason.Missing, value.Name)))
-            .Bind(held => StockDialog.Form(value.Name, held, mount, Some(doc))), named);
 }

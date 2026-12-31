@@ -33,8 +33,6 @@ public static class GlyphFonts {
             Some: name => Optional(NSFont.FromFontName(name, size)).ToFin(Fault.Of(MetalReason.Missing, name)),
             None: () => Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).ToFin(Fault.Of(MetalReason.Missing, nameof(NSFont.MonospacedSystemFont))));
 
-    // --- [SHEETS]
-
     internal static IO<Unit> Drawn(CommandScope scope, Tiling.Glyphs field, MPSImage destination)
         => IO.lift(() => Sheet(field)).Bind(sheet => scope.Drawn(Picture.Of(sheet), destination));
 

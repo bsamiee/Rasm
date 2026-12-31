@@ -66,11 +66,6 @@ internal static class Routing {
                 InputEvent.Closed => mount,
             };
 
-        private Mount SettleMarked()
-            => mount.Keys.Entering.Filter(static session => session.IsComposing)
-                .Bind(_ => mount.Keys.Focused.Bind(focus => mount.Edited(mount.Laid.Map, focus, new Gesture.EditText(new TextEditCommand.Settle(Commit: true)))))
-                .IfNone(mount);
-
         internal Mount EndInput(bool unfocused) {
             Mount settled = mount.SettleMarked();
             Mount ended = (settled with { Keys = settled.Keys with { Focus = unfocused ? None : settled.Keys.Focus, Entering = None, Pending = None, Recording = None } })
@@ -94,27 +89,12 @@ internal static class Routing {
                 false => mount.Arranging(mount.Laid.Applied(next)).Handled,
             };
 
-        private Mount Scrolled(PaneTree tree, Reconciliation next)
-            => (mount with {
-                Pointers = mount.Pointers.Stopped(path => tree.Scrollers.Find(path).Exists(scroller => tree.Offsets.Find(scroller.Stored) != next.Tree.Offsets.Find(scroller.Stored))),
-            }).Changed(next);
-
         internal Mount Replied(Reply reply, Option<Seq<Key>> busy = default) {
             Option<TextSession> entering = reply.ClearedEntering ? None : reply.Track.Bind(static held => held.Entering) || mount.Keys.Entering;
             Mount answered = mount with { Keys = mount.Keys with { Entering = entering } };
             Mount owned = answered.Pointers.Tracking.Exists(tracking => !tracking.Current(entering)) ? answered.Routed(answered.Pointers.Uncaptured) : answered;
             return owned.Ran(busy, reply.Effects).Handled;
         }
-
-        internal Option<Mount> Performed(HitMap map, InteractionOwner owner, Seq<Key> over, Gesture gesture)
-            => (owner.Interaction, gesture) switch {
-                (Interaction.Browse browse, Gesture.Perform { Action.Activates: true }) => mount.Browsing(owner, browse),
-                (Interaction, Gesture) => from tree in owner.Path.Head.Bind(map.Presented)
-                                          from reply in mount.Keys.Editing(owner).Performed(gesture with { Convention = mount.Theme.Host.Modifiers }, new HitTarget(tree, owner, over))
-                                          let activated = gesture is Gesture.Perform { Action.Activates: true } ? Some(owner.Path) : None
-                                          let held = mount.Replied(reply, activated).Copied(gesture, reply)
-                                          select activated.IsSome ? held.Picked(map, owner.Path) : held,
-            };
 
         internal Option<Mount> Browsing(InteractionOwner owner, Interaction.Browse browse)
             => owner.Path.Head.Map(pane => mount.Requested(new HostRequest.Browse(pane, browse.Rules, browse.Current, owner.Bounds) { Field = new Key.Path(owner.Path) }).Handled);
@@ -124,13 +104,6 @@ internal static class Routing {
                 from owner in mount.Laid.Map.InteractionAt(at)
                 from browse in Optional(owner.Interaction as Interaction.Browse)
                 select mount.WithEffects([browse.Chosen(path)]).Handled).IfNone(mount);
-
-        private Mount Copied(Gesture gesture, Reply reply)
-            => gesture switch {
-                Gesture.Perform { Action: var act } when act == InputAction.Copy || act == InputAction.Cut => reply.Track.Bind(static track => track.Lifted)
-                    .Map(lifted => mount.Lifting(lifted.Transfer.Map(static HostRequest (transfer) => new HostRequest.Copy(transfer)))).IfNone(mount),
-                Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Text or Gesture.EditText => mount,
-            };
 
         internal Option<Mount> Chained(HitMap map, Seq<(InteractionOwner Owner, Seq<Key> Hit)> chain,
             Option<Seq<Key>> over, InputAction act, Option<SKPoint> at, Func<InteractionOwner, Seq<Key>, Option<Mount>> ask) {
@@ -154,11 +127,6 @@ internal static class Routing {
                 None: () => chain.Choose(link => ask(link.Owner, link.Hit)).Head);
         }
 
-        private Mount Dropped(Key pane, InputEvent.Drop drop) {
-            (Pointers pointers, Dispatch turn) = mount.Pointers.Dropped(mount.Laid.Map, pane, drop);
-            return mount with { Pointers = pointers, Dispatch = mount.Dispatch.Combine(turn) };
-        }
-
         internal Mount Coasted(NodaTime.Duration now)
             => toSeq(mount.Pointers.Coasts.AsIterable()).Fold(mount, (held, coast) => (
                     from tree in coast.Key.Head.Bind(held.Laid.Trees.Find)
@@ -177,6 +145,23 @@ internal static class Routing {
                         },
                     })
                 .IfNone(() => held with { Pointers = held.Pointers with { Coasts = held.Pointers.Coasts.Remove(coast.Key) } }));
+
+        private Mount SettleMarked()
+            => mount.Keys.Entering.Filter(static session => session.IsComposing)
+                .Bind(_ => mount.Keys.Focused.Bind(focus => mount.Edited(mount.Laid.Map, focus, new Gesture.EditText(new TextEditCommand.Settle(Commit: true)))))
+                .IfNone(mount);
+
+        private Mount Copied(Gesture gesture, Reply reply)
+            => gesture switch {
+                Gesture.Perform { Action: var act } when act == InputAction.Copy || act == InputAction.Cut => reply.Track.Bind(static track => track.Lifted)
+                    .Map(lifted => mount.Lifting(lifted.Transfer.Map(static HostRequest (transfer) => new HostRequest.Copy(transfer)))).IfNone(mount),
+                Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Text or Gesture.EditText => mount,
+            };
+
+        private Mount Dropped(Key pane, InputEvent.Drop drop) {
+            (Pointers pointers, Dispatch turn) = mount.Pointers.Dropped(mount.Laid.Map, pane, drop);
+            return mount with { Pointers = pointers, Dispatch = mount.Dispatch.Combine(turn) };
+        }
 
         // --- [ACTIONS]
 
@@ -197,6 +182,40 @@ internal static class Routing {
                         ? (next with { Keys = next.Keys with { Focus = None } })
                             .Closed(mount.Laid.Openings.Layers(map).Filter(view => view.Opening.Trigger is Trigger.Typed && mount.Keys.Focused.Exists(view.Holds)))
                         : next);
+        }
+
+        internal Option<Mount> Performed(HitMap map, InteractionOwner owner, Seq<Key> over, Gesture gesture)
+            => (owner.Interaction, gesture) switch {
+                (Interaction.Browse browse, Gesture.Perform { Action.Activates: true }) => mount.Browsing(owner, browse),
+                (Interaction, Gesture) => from tree in owner.Path.Head.Bind(map.Presented)
+                                          from reply in mount.Keys.Editing(owner).Performed(gesture with { Convention = mount.Theme.Host.Modifiers }, new HitTarget(tree, owner, over))
+                                          let activated = gesture is Gesture.Perform { Action.Activates: true } ? Some(owner.Path) : None
+                                          let held = mount.Replied(reply, activated).Copied(gesture, reply)
+                                          select activated.IsSome ? held.Picked(map, owner.Path) : held,
+            };
+
+        internal Option<Mount> Addressed(HitMap map, Gesture.Perform gesture, Seq<Key> target)
+            => gesture.Action.SwitchPartially(
+                    (Mount: mount, Map: map, Target: target),
+                    @default: static (held, act) => act.Toward.Bind(toward => held.Mount.Offset(held.Map, held.Target, scroller => scroller.Navigated(toward))),
+                    scrollToVisible: static held => held.Map.Tree(held.Target).Map(tree => held.Mount.Scrolled(tree, tree.Reveal(held.Target))),
+                    increment: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value + scroller.Step)),
+                    decrement: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value - scroller.Step)),
+                    paste: static held => held.Mount.Refocused(Some(held.Target)).Pasting(held.Target))
+                || mount.Walked(map, target, gesture.Action)
+                || (map.Owner(target).Exists(static owner => owner.Interaction is Interaction.Enter), gesture.Action.Activates) switch {
+                    (true, true) => mount.Refocused(Some(target)).Directed(map, gesture, target,
+                        gesture.Action == InputAction.Press && map.Triggers.Exists(view => target.StartsWith(view.Anchor) && view.Acts.Exists(gesture.Action.Equals))
+                            ? [] : map.Owners(target).Take(1)),
+                    _ => mount.Directed(map, gesture, target, map.Owners(target).Take(1)),
+                };
+
+        internal Mount Refocused(Option<Seq<Key>> node, Option<Seq<Key>> reveal = default) {
+            Mount focused = mount with { Keys = mount.Keys.Refocused(node.Map(static path => new Focus(path) { Traversed = true })) };
+            return (from path in reveal || node
+                    from tree in mount.Laid.Map.Tree(path)
+                    where !mount.Laid.Map.Inert(tree.Pane)
+                    select focused.Changed(tree.Reveal(path))).IfNone(focused);
         }
 
         private Option<Mount> Interrupted(InputAction act)
@@ -263,22 +282,6 @@ internal static class Routing {
                 let item = list.Path.Add(key)
                 select (Path: inside.IsEmpty && key != element ? item.Add(element) : item + inside.Skip(new Key.Path([key]).Segments.Count), Item: item)).Head;
 
-        internal Option<Mount> Addressed(HitMap map, Gesture.Perform gesture, Seq<Key> target)
-            => gesture.Action.SwitchPartially(
-                    (Mount: mount, Map: map, Target: target),
-                    @default: static (held, act) => act.Toward.Bind(toward => held.Mount.Offset(held.Map, held.Target, scroller => scroller.Navigated(toward))),
-                    scrollToVisible: static held => held.Map.Tree(held.Target).Map(tree => held.Mount.Scrolled(tree, tree.Reveal(held.Target))),
-                    increment: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value + scroller.Step)),
-                    decrement: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value - scroller.Step)),
-                    paste: static held => held.Mount.Refocused(Some(held.Target)).Pasting(held.Target))
-                || mount.Walked(map, target, gesture.Action)
-                || (map.Owner(target).Exists(static owner => owner.Interaction is Interaction.Enter), gesture.Action.Activates) switch {
-                    (true, true) => mount.Refocused(Some(target)).Directed(map, gesture, target,
-                        gesture.Action == InputAction.Press && map.Triggers.Exists(view => target.StartsWith(view.Anchor) && view.Acts.Exists(gesture.Action.Equals))
-                            ? [] : map.Owners(target).Take(1)),
-                    _ => mount.Directed(map, gesture, target, map.Owners(target).Take(1)),
-                };
-
         private Option<Mount> Bubbled(HitMap map, Gesture.Perform gesture)
             => mount.Keys.Focused.Bind(focus => mount.Walked(map, focus, gesture.Action)
                 || mount.Directed(map, gesture, focus, map.Owners(focus)))
@@ -332,7 +335,6 @@ internal static class Routing {
                select mount.Traversed(target);
 
         private Option<Mount> Traversing(Option<Seq<Key>> from, int sign) => mount.Laid.Order.Traversed(mount.Stage, from, sign).Map(node => mount.Traversed(node));
-
         private Mount Traversed(Seq<Key> node) => mount.Refocused(Some(node)).Handled;
 
         private Option<Mount> Walked(HitMap map, Seq<Key> focus, InputAction act)
@@ -356,13 +358,10 @@ internal static class Routing {
                        mount.Laid.Theme.Host.Format.Listed(read.Map(static held => held.Spoken)), LiveRegion.Polite)),
                }).Handled;
 
-        internal Mount Refocused(Option<Seq<Key>> node, Option<Seq<Key>> reveal = default) {
-            Mount focused = mount with { Keys = mount.Keys.Refocused(node.Map(static path => new Focus(path) { Traversed = true })) };
-            return (from path in reveal || node
-                    from tree in mount.Laid.Map.Tree(path)
-                    where !mount.Laid.Map.Inert(tree.Pane)
-                    select focused.Changed(tree.Reveal(path))).IfNone(focused);
-        }
+        private Mount Scrolled(PaneTree tree, Reconciliation next)
+            => (mount with {
+                Pointers = mount.Pointers.Stopped(path => tree.Scrollers.Find(path).Exists(scroller => tree.Offsets.Find(scroller.Stored) != next.Tree.Offsets.Find(scroller.Stored))),
+            }).Changed(next);
 
         // --- [OPENINGS]
 

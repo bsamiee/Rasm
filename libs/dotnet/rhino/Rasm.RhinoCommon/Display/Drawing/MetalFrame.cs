@@ -13,6 +13,7 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 public readonly record struct FrameScreenPort(int Left, int Right, int Bottom, int Top, int Near, int Far) {
     public Rectangle Bounds => Rectangle.FromLTRB(int.Min(Left, Right), int.Min(Top, Bottom), int.Max(Left, Right), int.Max(Top, Bottom));
+    public static Transform RhinoToMetalClip => Transform.Identity with { M22 = -0.5d, M23 = 0.5d };
 
     public Point2d ToScreen(Point2d clip) => new(
         double.Lerp(Left, Right, (clip.X + 1d) * 0.5d),
@@ -21,8 +22,6 @@ public readonly record struct FrameScreenPort(int Left, int Right, int Bottom, i
     public Point2d ToMetalClip(Point2d screen) => new(
         (screen.X - Left) * 2d / ((double)Right - Left) - 1d,
         (screen.Y - Bottom) * 2d / ((double)Top - Bottom) - 1d);
-
-    public static Transform RhinoToMetalClip => Transform.Identity with { M22 = -0.5d, M23 = 0.5d };
 
     internal static Option<FrameScreenPort> Read(rhino_frame_screen_port port)
         => Conversions.Present(port.left != port.right && port.top != port.bottom,
@@ -34,6 +33,10 @@ public sealed class MetalFrameInfo {
     private readonly rhino_frame _frame;
     private readonly rhino_frame_pass _pass;
 
+    public Seq<Point4d> ClippingPlanes { get; }
+
+    internal MetalFrameInfo(rhino_frame frame, rhino_frame_pass pass, Seq<Point4d> planes) => (_frame, _pass, ClippingPlanes) = (frame, pass, planes);
+
     public Guid Viewport => _pass.viewport;
     public Option<FrameScreenPort> ScreenPort => FrameScreenPort.Read(_pass.screen_port);
     public Rectangle ViewportPort => _pass.viewport_port;
@@ -41,7 +44,6 @@ public sealed class MetalFrameInfo {
     public Size FramebufferSize => new(_pass.framebuffer_width, _pass.framebuffer_height);
     public double DpiScale => _pass.dpi_scale;
     public Option<Transform> WorldToClip => Conversions.Present(_pass.world_to_clip.IsValid, _pass.world_to_clip);
-    public Seq<Point4d> ClippingPlanes { get; }
     public Size Pixels => new(_pass.frame_width, _pass.frame_height);
     public uint Channel => _pass.channel;
     public int RenderPass => _pass.render_pass;
@@ -75,8 +77,6 @@ public sealed class MetalFrameInfo {
                       .Map(_ => new Vector4((float)(clipped.X / scale), (float)(clipped.Y / scale), (float)(clipped.Z / scale), (float)(clipped.W / scale)));
               })
               select (ReadOnlyMemory<Vector4>)planes.ToArray();
-
-    internal MetalFrameInfo(rhino_frame frame, rhino_frame_pass pass, Seq<Point4d> planes) => (_frame, _pass, ClippingPlanes) = (frame, pass, planes);
 }
 
 [SupportedOSPlatform("macos")]

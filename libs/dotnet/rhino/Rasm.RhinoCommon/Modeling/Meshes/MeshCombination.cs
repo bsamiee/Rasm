@@ -17,11 +17,11 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
         public bool Join { get; init; }
     }
 
-    public static MeshCombination Cleaned { get; } = new Plain();
+    public sealed record Unwrapped(MeshUnwrapMethod Method) : MeshCombination { public Option<Plane> Symmetry { get; init; } }
 
     private sealed record Plain : MeshCombination { public override string ToString() => nameof(Cleaned); }
 
-    public sealed record Unwrapped(MeshUnwrapMethod Method) : MeshCombination { public Option<Plane> Symmetry { get; init; } }
+    public static MeshCombination Cleaned { get; } = new Plain();
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Mesh> meshes) => Operations.Abandonable(meshes, held => Combined(conditions, held));
 

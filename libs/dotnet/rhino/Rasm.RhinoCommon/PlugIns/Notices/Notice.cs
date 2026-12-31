@@ -19,6 +19,7 @@ namespace Rasm.RhinoCommon.PlugIns.Notices;
 
 public static class Notice {
     private static readonly Preference<IO<Unit>> s_messages = Display(IO.lift(StatusBar.ClearMessagePane));
+
     private static readonly Preference<Option<string>> s_badges = Preference.Of(IO.lift(static () => Optional(Application.Instance.BadgeLabel)),
         static value => IO.lift(() => { Application.Instance.BadgeLabel = value.ValueUnsafe(); }));
 
@@ -27,11 +28,8 @@ public static class Notice {
     // --- [STATUS_BAR]
 
     public static IO<Unit> Status(string text) => s_messages.Held(IO.lift(() => StatusBar.SetMessagePane(LocalText.Of(text).Local))).OnMainThread;
-
     public static IO<Unit> Distance(RhinoDoc doc, UnitsNet.Length distance) => IO.lift(() => StatusBar.SetDistancePane(Quantities.As(distance, doc.ModelUnits))).OnMainThread;
-
     public static IO<Unit> Position(Point3d point) => IO.lift(() => StatusBar.SetPointPane(point)).OnMainThread;
-
     public static IO<Unit> Number(double value) => IO.lift(() => StatusBar.SetNumberPane(value)).OnMainThread;
 
     internal static Preference<IO<Unit>> Display(IO<Unit> clear) {

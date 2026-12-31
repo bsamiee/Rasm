@@ -24,12 +24,14 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Atmospheres {
-    private static readonly Matrix4x4 s_upright = new(1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f);
-
-    // --- [PICTURES]
-
     private sealed record CloudLayer(FieldChain Chain, int Cells, bool Geographic, int First);
     private sealed record Weather(SkyView Sky, Seq<CloudLayer> Layers);
+
+    private static readonly Matrix4x4 s_upright = new(1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f);
+
+    internal static Quaternion SkyTurn => Quaternion.CreateFromRotationMatrix(s_upright);
+
+    // --- [PICTURES]
 
     internal static Fin<Work> Encode(SkyView sky, PixelExtent extent)
         => Followed(sky).Map(view => Work.Draw((View: view, Extent: extent), extent, static (scope, held, destination) =>
@@ -44,8 +46,6 @@ internal static class Atmospheres {
 
     private static PlannedOperation Curtains(SkyView sky, Aurora aurora, effect_aurora_role role)
         => PlannedOperation.Of(nameof(Planners.effect_aurora_plan), pins => Curtained(aurora, sky, pins), role, [(effect_aurora_role.current, sky.Electrons), (effect_aurora_role.energy, sky.Energy)]);
-
-    internal static Quaternion SkyTurn => Quaternion.CreateFromRotationMatrix(s_upright);
 
     internal static Fin<KernelRun> Radiance(SkyView sky, TextureLease map)
         => Followed(sky).Map(view => Stated(view, 0d, effect_sky_role.radiance, sky.Settings.Aurora.Map(aurora =>
@@ -92,7 +92,6 @@ internal static class Atmospheres {
         => number is > 0u and <= InternalMetalTypes.effect_cloud_most_textures ? sky.CloudGrids.At((int)number - 1) : None;
 
     internal static Fin<Work> Encode(FogLayer fog, PixelExtent extent) => Painted(fog).Map(painted => Work.Operation(painted, extent, static (held, _, _) => Veiled(held)));
-
     internal static Fin<PlannedOperation> Stated(FogLayer fog) => Painted(fog).Map(Veiled);
 
     internal static Work Encode(TableSlice slice, PixelExtent extent)
@@ -189,11 +188,8 @@ internal static class Atmospheres {
     private static shading_random_seed Seeded(SkyView sky, int seed) => new HashSeed(seed, 0u, sky.Stream).Parameters();
 
     internal static Vector3 Upright(Vector3 direction) => Vector3.TransformNormal(direction, s_upright);
-
     internal static shading_light Upright(EffectLamp lamp) => lamp.Placed(s_upright).Parameters();
-
     internal static shading_light_mask Upright(LampMask mask) => mask.Placed(s_upright).Parameters();
-
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
 
     internal static shading_camera_view Whole(Camera camera, Option<(PixelExtent Extent, System.Drawing.Point Origin)> window)
@@ -207,7 +203,6 @@ internal static class Atmospheres {
         }).IfNone(new shading_light_environment { turn = Quaternion.Identity });
 
     internal static Vector3 Level(Vector3 direction) => Vector3.TransformNormal(direction, Matrix4x4.Transpose(s_upright));
-
     internal static Matrix4x4 Level(Matrix4x4 taken) => Matrix4x4.Transpose(s_upright) * taken;
 
     private static KernelRows Cataloged(Seq<SkyStar> stars)
@@ -255,7 +250,7 @@ internal static class Starfields {
             Followed(field, extent), DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]), extent,
             static (effect_star_field drawn, nint _, effect_canvas canvas) => new effect_star_field_scene { field = drawn, canvas = canvas });
 
-    // --- [RECORD]
+    // --- [RECORDS]
 
     private static KernelRun Opened(StarInstrument telescope) {
         PixelExtent tile = PixelExtent.Validated(telescope.Resolution, telescope.Resolution).ThrowIfFail();

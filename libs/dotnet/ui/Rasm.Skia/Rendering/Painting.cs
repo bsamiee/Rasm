@@ -42,9 +42,7 @@ public sealed record Painting {
                     || node.View is View.Image { Rules.Scale.IsSome: true } || (node.View is View.Mark && node.Style.Cascaded.Scale.IsSome))));
 
     internal Configuration Gamut => Root.Cascade.Theme.Theme.ColorScheme.Gamut;
-
     internal bool Blends => Roots.Exists(static root => root.HasTrait(NodeTrait.Blended));
-
     internal Seq<LayoutNode> Roots => (Root.Cons(Leaving.Map(static left => left.Last)) + Overlays.Values.ToSeq().Map(static held => held.Overlay)).Strict();
 
     public Option<Seq<SKRect>> Placed(params Seq<Key> nodes) {
@@ -65,6 +63,8 @@ internal sealed record PaintContext(SKMatrix Device) {
     internal HashMap<StyleState, float> Tones { get; init; }
     internal Option<PlotFrame> Plot { get; init; }
 
+    internal SKMatrix Grid => Device is { Persp0: 0f, Persp1: 0f, Persp2: 1f } ? Device with { TransX = Subpixel(Device.TransX), TransY = Subpixel(Device.TransY) } : Device;
+
     // --- [PLACEMENT]
 
     internal SKPoint Snapped(SKPoint shift)
@@ -73,8 +73,6 @@ internal sealed record PaintContext(SKMatrix Device) {
                 => new SKPoint(MathF.Round(shift.X * x, MidpointRounding.ToEven) / x, MathF.Round(shift.Y * y, MidpointRounding.ToEven) / y),
             _ => shift,
         };
-
-    internal SKMatrix Grid => Device is { Persp0: 0f, Persp1: 0f, Persp2: 1f } ? Device with { TransX = Subpixel(Device.TransX), TransY = Subpixel(Device.TransY) } : Device;
 
     internal PaintContext Translated(SKPoint at)
         => this with { Device = Device.PreConcat(SKMatrix.CreateTranslation(at.X, at.Y)), Plot = Plot.Map(plot => plot.Translated(new SKPoint(-at.X, -at.Y))) };
@@ -130,19 +128,12 @@ internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Pain
         + Painting.Overlays.Keys.ToSeq() + Painting.InFlight.ToSeq() + Painting.Backed.Keys.ToSeq());
 
     internal SKMatrix DeviceOf(SKCanvas canvas) => RecordingDevice.Fold(canvas.TotalMatrix, static (local, device) => device.PreConcat(local));
-
     internal NodaTime.Duration Time(LayoutNode layout) => layout.Style.Motion == MotionLevel.Full ? Painting.Now : NodaTime.Duration.Zero;
-
     internal Option<(ArtKey Key, LoadedArtwork Media)> Art(LayoutNode layout, Icon.Art icon) => Assets.Scene.Art.Find((layout, icon)).Bind(key => Assets.Art.Find(key).Map(media => (key, media)));
-
     internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art icon) => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Fonts, entry.Key, entry.Media, Time(layout)));
-
     internal Option<SKPoint> PointerAt(LayoutNode layout) => Painting.Pointer.Filter(held => held.Path == layout.Path).Map(static held => held.At);
-
     internal Option<TextSession> Entering(Seq<Key> path) => Painting.Entering.Filter(session => session.Field is Key.Path { Segments: var target } && Matched(target, path) == Some(target.Count));
-
     internal bool Changes(Seq<Key> path) => Changing.Contains(path) || Painting.Entering.Exists(session => session.Field is Key.Path { Segments: var target } && Matched(target, path).IsSome);
-
     internal Option<Outline> Outlined(LayoutNode layout, SKRect frame, float offset) => Outline.Keyed(Cache, Resources, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
 
     private static HashSet<Seq<Key>> Enclosing(Seq<Seq<Key>> paths) => toHashSet(paths.Bind(static path => path.Inits));

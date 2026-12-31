@@ -11,6 +11,29 @@ internal readonly record struct CpuCounts(double Instructions, double Cycles, do
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class DarwinKernel {
+    private sealed class ThreadQosOverride() : SafeHandle(nint.Zero, ownsHandle: true) {
+        public override bool IsInvalid => handle == nint.Zero;
+
+        protected override bool ReleaseHandle() => PthreadOverrideQosClassEnd(handle) is 0;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private readonly struct ThreadUsage {
+        [FieldOffset(0)] public readonly ulong Instructions;
+        [FieldOffset(8)] public readonly ulong Cycles;
+        [FieldOffset(32)] public readonly ulong Energy;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 464)]
+    private readonly struct ProcessUsage {
+        [FieldOffset(72)] public readonly ulong Footprint;
+        [FieldOffset(248)] public readonly ulong Instructions;
+        [FieldOffset(256)] public readonly ulong Cycles;
+        [FieldOffset(280)] public readonly ulong IntervalPeakFootprint;
+        [FieldOffset(328)] public readonly ulong PerformanceCycles;
+        [FieldOffset(336)] public readonly ulong Energy;
+    }
+
     private const string LibSystem = "/usr/lib/libSystem.B.dylib";
     private const int RusageInfoV6 = 6;
     private const uint TimeEnergyCpiPerPerformanceLevel = 6;
@@ -21,6 +44,14 @@ internal static partial class DarwinKernel {
         _ = Require(SysctlByName("hw.nperflevels", out int levels, ref size, 0, 0));
         return levels;
     });
+
+    private static ProcessUsage Usage() {
+        _ = Require(ProcPidRusage(Environment.ProcessId, RusageInfoV6, out ProcessUsage usage));
+        return usage;
+    }
+
+    private static Unit Require(int status, [CallerArgumentExpression(nameof(status))] string call = "")
+        => status is 0 ? unit : throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{call} failed. {Marshal.GetLastPInvokeErrorMessage()}");
 
     // --- [COUNTERS]
 
@@ -49,38 +80,7 @@ internal static partial class DarwinKernel {
 
     internal static IDisposable RaiseThreadPriority() => PthreadOverrideQosClassStart(PthreadSelf(), UserInteractive, 0);
 
-    private sealed class ThreadQosOverride() : SafeHandle(nint.Zero, ownsHandle: true) {
-        public override bool IsInvalid => handle == nint.Zero;
-
-        protected override bool ReleaseHandle() => PthreadOverrideQosClassEnd(handle) is 0;
-    }
-
     // --- [NATIVES]
-
-    private static ProcessUsage Usage() {
-        _ = Require(ProcPidRusage(Environment.ProcessId, RusageInfoV6, out ProcessUsage usage));
-        return usage;
-    }
-
-    private static Unit Require(int status, [CallerArgumentExpression(nameof(status))] string call = "")
-        => status is 0 ? unit : throw new Win32Exception(Marshal.GetLastPInvokeError(), $"{call} failed. {Marshal.GetLastPInvokeErrorMessage()}");
-
-    [StructLayout(LayoutKind.Explicit, Size = 40)]
-    private readonly struct ThreadUsage {
-        [FieldOffset(0)] public readonly ulong Instructions;
-        [FieldOffset(8)] public readonly ulong Cycles;
-        [FieldOffset(32)] public readonly ulong Energy;
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 464)]
-    private readonly struct ProcessUsage {
-        [FieldOffset(72)] public readonly ulong Footprint;
-        [FieldOffset(248)] public readonly ulong Instructions;
-        [FieldOffset(256)] public readonly ulong Cycles;
-        [FieldOffset(280)] public readonly ulong IntervalPeakFootprint;
-        [FieldOffset(328)] public readonly ulong PerformanceCycles;
-        [FieldOffset(336)] public readonly ulong Energy;
-    }
 
     [LibraryImport(LibSystem, EntryPoint = "proc_pid_rusage", SetLastError = true)]
     private static partial int ProcPidRusage(int pid, int flavor, out ProcessUsage buffer);

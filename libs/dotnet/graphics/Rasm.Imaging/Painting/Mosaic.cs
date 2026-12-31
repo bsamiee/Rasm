@@ -36,11 +36,8 @@ public closed record Tiling : PictureGenerator {
         public Option<Picture> Detail { get; init; }
         public Option<Picture> Glasses { get; init; }
         public Option<Picture> Borders { get; init; }
-
         public Option<(Picture Regions, uint Greatest, PixelExtent Extent, Option<Picture> Distances)> Drawing { get; init; }
-
         public Option<(Picture Places, PixelExtent Extent)> Points { get; init; }
-
         public Seq<int> Omitted { get; init; }
         public MosaicPlane Plane { get; init; }
         public Option<LaidWhole<Laid>> Whole { get; init; }
@@ -67,9 +64,7 @@ public closed record Tiling : PictureGenerator {
         private Glyphs(Seq<string> elements, Seq<string> fonts, double cell, int columns, PixelExtent extent) => (Elements, Fonts, Cell, Columns, Extent) = (elements, fonts, cell, columns, extent);
 
         public int Side => Extent.Width / Columns;
-
         public int Weights => int.Max(1, Fonts.Count);
-
         public int Count => Elements.Count * Weights;
 
         public Seq<string> Text(PixelFrame letters)
@@ -105,8 +100,6 @@ public closed record Tiling : PictureGenerator {
             => char.GetUnicodeCategory(character, 0) is UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
     }
 
-    // --- [TABLES]
-
     internal static Fin<Option<(Picture Entries, PixelExtent Extent)>> Table(Seq<Vector4> entries, Vector4 fill) {
         Seq<Vector4> values = entries.Strict();
         int rows = 1 + (values.Count - 1) / ShadingTypes.shading_grid_longest_side;
@@ -126,29 +119,19 @@ public sealed record MosaicGlass(
 
 public sealed partial record Mosaic : IEffect<Mosaic> {
     public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
-
     public Seq<MosaicGlass> Glasses { get; init; }
-
     public Seq<MosaicGlass> Borders { get; init; }
-
     public Seq<Vector2> Points { get; init; }
-
     public Option<FormGuides> Form { get; init; }
-
     public Option<PlaneRole> DetailPlane { get; init; }
-
     public Option<PlaneRole> DrawingPlane { get; init; }
-
     public Seq<int> Omitted { get; init; }
 
+    public EffectNeeds Needs => (Clock.Reseeding with { Guides = DetailPlane.ToSeq() + Regions.ToSeq() }) + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
     private Option<PlaneRole> Regions => DrawingPlane.Filter(_ => Arrangement is MosaicArrangement.Drawing);
 
-    public EffectNeeds Needs => (Clock.Reseeding with { Guides = DetailPlane.ToSeq() + Regions.ToSeq() }) + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
-
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
-
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(laid => Some<EffectResult>(context.Generated(laid)));
-
     public Fin<Picture> Read(Picture input, EffectContext context, MosaicPlane plane) => Drawn(input, context).Map(laid => context.Generated(laid with { Plane = plane }));
 
     private Fin<Tiling.Laid> Drawn(Picture input, EffectContext context)
@@ -189,6 +172,15 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
 }
 
 public sealed partial record GlyphPage : IEffect<GlyphPage> {
+    public string Characters { get; init; } = " .:-=+*#%@";
+    public Option<string> Words { get; init; }
+    public Option<string> Font { get; init; }
+    public Seq<string> Weights { get; init; }
+    public Option<PlaneRole> DetailPlane { get; init; }
+    public Option<FormGuides> Form { get; init; }
+    public bool FontSpacing { get; init; }
+    public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(0.25d)) };
+
     public static Seq<EffectLook<GlyphPage>> Looks => [
         .. Presets.Map<EffectLook<GlyphPage>>(static preset => preset),
         new("Binary", Default with { Characters = " 01" }),
@@ -198,26 +190,9 @@ public sealed partial record GlyphPage : IEffect<GlyphPage> {
         new("Mixed", Default with { Characters = " .:-=+*#%@01xX" }),
     ];
 
-    public string Characters { get; init; } = " .:-=+*#%@";
-
-    public Option<string> Words { get; init; }
-
-    public Option<string> Font { get; init; }
-
-    public Seq<string> Weights { get; init; }
-
-    public Option<PlaneRole> DetailPlane { get; init; }
-
-    public Option<FormGuides> Form { get; init; }
-
-    public bool FontSpacing { get; init; }
-
-    public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(0.25d)) };
-
     public EffectNeeds Needs => (Jitter is 0f && Coloring is not GlyphColoring.PerCell ? EffectNeeds.None : Clock.Reseeding) + new EffectNeeds { Guides = DetailPlane.ToSeq() } + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
-
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(page => Some<EffectResult>(context.Generated(page)));
 
     public Fin<(Picture Plane, Tiling.Glyphs Sheet)> Read(Picture input, EffectContext context, PagePlane plane)

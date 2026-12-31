@@ -82,16 +82,6 @@ public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
 
     // --- [REGISTRATION]
 
-    public static IO<Unit> Declared(Seq<ModeRule> rules)
-        => (from assignable in Assigned(rules)
-            from touched in Touched.PerTurn().Within(pending => Drained(rules, pending))
-            from arrived in DocumentEvents.Each(doc => Drained(rules, [(doc.RuntimeSerialNumber, Option<Guid>.None)]))
-            select unit).Scoped();
-
-    private static IO<Unit> Assigned(Seq<ModeRule> rules)
-        => rules.Map(static rule => rule.Mode).Distinct().IterM(static mode => DisplayModes.With(mode, static description =>
-            IO.lift(Fault.Unless(description.AllowObjectAssignment, RhinoReason.Unsupported, description.EnglishName))));
-
     private static HostEvent<(uint Document, Option<Guid> Object)> Touched
         => (DocumentEvents.ObjectAdded + DocumentEvents.ObjectUndeleted)
                 .Choose(static args => Optional(args.TheObject).Bind(found => Conversions.Serial(found.Document)
@@ -103,6 +93,16 @@ public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
                     .Map(doc => (Document: doc.RuntimeSerialNumber, Object: Some(args.RhinoObject.Id))))
             + DocumentEvents.LayersChanged
                 .Choose(static args => Conversions.Serial(args.Document).Map(static serial => (Document: serial, Object: Option<Guid>.None)));
+
+    public static IO<Unit> Declared(Seq<ModeRule> rules)
+        => (from assignable in Assigned(rules)
+            from touched in Touched.PerTurn().Within(pending => Drained(rules, pending))
+            from arrived in DocumentEvents.Each(doc => Drained(rules, [(doc.RuntimeSerialNumber, Option<Guid>.None)]))
+            select unit).Scoped();
+
+    private static IO<Unit> Assigned(Seq<ModeRule> rules)
+        => rules.Map(static rule => rule.Mode).Distinct().IterM(static mode => DisplayModes.With(mode, static description =>
+            IO.lift(Fault.Unless(description.AllowObjectAssignment, RhinoReason.Unsupported, description.EnglishName))));
 
     private static IO<Unit> Drained(Seq<ModeRule> rules, Seq<(uint Document, Option<Guid> Object)> pending)
         => toSeq(pending.GroupBy(static key => key.Document, static key => key.Object))
@@ -185,6 +185,13 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
 
     // --- [PLANS]
 
+    internal IO<Seq<DisplayModeInfo>> Ensured
+        => from catalog in DisplayModes.Catalog
+           from held in catalog.MapM(mode => Recorded(Stored(mode.Id, standalone: true)).Map(rows => rows.Map(_ => mode)))
+           let modes = held.Somes().Strict()
+           from changed in DisplayModes.Commit(modes.Map(mode => Appearance(mode.Id, standalone: true).Reopen()))
+           select modes;
+
     private SettingsNode Entries(bool standalone) => standalone ? Records.Child(nameof(DisplayModes.Ensure)) : Records;
 
     private Preference<Option<Seq<ModeRow>>> Stored(Guid id, bool standalone = false)
@@ -217,13 +224,6 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
            from changed in plan.Commit()
            from saved in DisplayModes.Published(changed.ToSeq())
            select plan.Id;
-
-    internal IO<Seq<DisplayModeInfo>> Ensured
-        => from catalog in DisplayModes.Catalog
-           from held in catalog.MapM(mode => Recorded(Stored(mode.Id, standalone: true)).Map(rows => rows.Map(_ => mode)))
-           let modes = held.Somes().Strict()
-           from changed in DisplayModes.Commit(modes.Map(mode => Appearance(mode.Id, standalone: true).Reopen()))
-           select modes;
 
     internal IO<Unit> Remove(Guid id) {
         Preference<Option<Seq<ModeRow>>> entry = Stored(id, standalone: true);

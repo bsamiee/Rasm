@@ -14,31 +14,23 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 public interface IAppearanceContent {
     public IO<MaterialAppearance> Appearance { get; }
-
     public Option<int> MappingChannel { get; }
 
     public Option<Guid> Follows => None;
 
     public bool States(string field) => true;
-
     public IO<Unit> Prepare();
-
     public IO<RenderMaterial> Physical(RhinoDoc doc, RenderTexture.TextureGeneration textures);
-
     public Seq<IO<Material>> Simulated(RhinoDoc doc, MaterialAppearance stated);
 }
 
 public abstract record MaterialAppearance {
     public abstract string Title { get; }
-
     public abstract Option<UnitsNet.Length> Repeat { get; }
 
     public abstract IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default);
-
     public abstract IO<Unit> Write(RenderMaterial material);
-
     public abstract MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width);
-
     public virtual Option<(TextureProjection Projection, MaterialAppearance Appearance)> OnDisplacedMesh() => None;
 
     public virtual Seq<IO<Material>> Simulated(RhinoDoc doc)
@@ -55,7 +47,6 @@ public abstract record MaterialAppearance {
 
 public sealed record StoredMaterial(RenderMaterial Content) : MaterialAppearance {
     public override string Title => Content.Name;
-
     public override Option<UnitsNet.Length> Repeat => None;
 
     public override IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
@@ -65,17 +56,14 @@ public sealed record StoredMaterial(RenderMaterial Content) : MaterialAppearance
                 .Bind(copy => IO.lift(() => Conversions.Cast<RenderMaterial>(copy, Content.Id)));
 
     public override IO<Unit> Write(RenderMaterial material) => Contents.Replace(material, Content).Map(static _ => unit);
-
     public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width) => this;
 
     public bool Equals([NotNullWhen(true)] StoredMaterial? other) => other is not null && other.Content.Id == Content.Id;
-
     public override int GetHashCode() => Content.Id.GetHashCode();
 }
 
 public sealed record PhysicalMaterial : MaterialAppearance {
     private sealed record Snapshot(Guid Id, uint? Document, LengthUnit Units, ContentSource.Xml Content, PhysicalMaterial Surface);
-
     private sealed record Parameter(TextureType Role, string Name, Func<PhysicalMaterial, object> Read, Func<PhysicalMaterial, object, PhysicalMaterial> Write);
 
     internal const string Multiplier = "emission-multiplier";
@@ -132,11 +120,19 @@ public sealed record PhysicalMaterial : MaterialAppearance {
     public bool UseBaseColorAlpha { get; init; }
     public Color4f Emission { get; init; }
     public double EmissionMultiplier { get; init; }
+
     public Seq<MaterialTexture> Textures {
         get;
         init => field = toSeq(value.AsEnumerable().GroupBy(static texture => texture.Role).Select(static group => group.Last())).Strict();
     }
+
     private Option<Snapshot> Source { get; init; }
+
+    public PhysicalMaterial() : this(s_default.Value) { }
+
+    [MapperConstructor]
+    internal PhysicalMaterial(UnitsNet.Angle anisotropicRotation, UnitsNet.Length subsurfaceScatteringRadius)
+        => (AnisotropicRotation, SubsurfaceScatteringRadius) = (anisotropicRotation, subsurfaceScatteringRadius);
 
     public override string Title => Textures.Choose(static map => map.File).Head
         .Map(static file => Path.GetFileNameWithoutExtension(file.To())).IfNone("Physically Based");
@@ -156,12 +152,6 @@ public sealed record PhysicalMaterial : MaterialAppearance {
         double amplitude = (ior - 1d) / (ior + 1d);
         return amplitude * amplitude / Reflectance;
     }
-
-    public PhysicalMaterial() : this(s_default.Value) { }
-
-    [MapperConstructor]
-    internal PhysicalMaterial(UnitsNet.Angle anisotropicRotation, UnitsNet.Length subsurfaceScatteringRadius)
-        => (AnisotropicRotation, SubsurfaceScatteringRadius) = (anisotropicRotation, subsurfaceScatteringRadius);
 
     // --- [SLOTS]
 
@@ -208,7 +198,7 @@ public sealed record PhysicalMaterial : MaterialAppearance {
         }, (held, row) => row.Write(held, row.Read(imported)));
     }
 
-    // --- [NATIVE MATERIALS]
+    // --- [NATIVE_MATERIALS]
 
     public static new IO<PhysicalMaterial> Read(RenderMaterial material)
         => ReadSurface(material).Map(surface => surface with {

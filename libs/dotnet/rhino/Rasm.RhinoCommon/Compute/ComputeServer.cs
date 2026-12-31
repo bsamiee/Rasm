@@ -37,13 +37,9 @@ internal sealed record Reply(Uri Server, string Path, HttpStatusCode Status, boo
 }
 
 file sealed record VersionReply(Version Rhino, Version Compute, [property: JsonPropertyName("git_sha")] string? Commit = null);
-
 file sealed record LanguageReply(string Name, bool Started = false);
-
 file sealed record LanguagesReply(bool Enabled, string Runtime = "", string? DisabledReason = null, string? RuntimeError = null, LanguageReply[]? Languages = null);
-
 file sealed record PoolReply(int[]? Shutdown = null, int[]? Spawned = null, int? Active = null);
-
 file sealed record PurgeReply(long Purged);
 
 [SmartEnum<string>]
@@ -56,21 +52,15 @@ public sealed partial class ChildPoolAction {
 
 public sealed record ComputeRequirements {
     public Option<Version> RhinoMinimum { get; init; }
-
     public Option<Version> RhinoMaximum { get; init; }
-
     public Option<Version> ComputeMinimum { get; init; }
-
     public Seq<ScriptLanguage> Languages { get; init; }
-
     public Seq<string> RhinoPlugIns { get; init; }
-
     public Seq<string> GrasshopperPlugIns { get; init; }
 }
 
 public sealed class ComputeServer(Uri endpoint) {
     private sealed record Answer(JsonElement Json, Option<string> Timing);
-
     private sealed record Post(int Index, Request Asked, byte[] Json, int Rhino, Option<string> Label);
 
     private const string Gzip = "gzip";
@@ -87,13 +77,9 @@ public sealed class ComputeServer(Uri endpoint) {
     private readonly Atom<bool> _acceptsGzip = Atom(value: false);
 
     public Uri Endpoint { get; } = endpoint.AbsoluteUri.EndsWith('/') ? endpoint : new Uri($"{endpoint.AbsoluteUri}/");
-
     public Option<string> ApiKey { get; init; }
-
     public HttpClient Client { get; init; } = s_client;
-
     public Option<int> CompressAbove { get; init; }
-
     public Option<int> Requests { get; init; }
 
     // --- [RUNNING]
@@ -194,16 +180,13 @@ public sealed class ComputeServer(Uri endpoint) {
             reply.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? false : reply.Accepted ? Fin.Succ(value: true) : reply.Refusal));
 
     public IO<int> ActiveChildren => Get<int>("activechildren");
-
     public IO<NodaTime.Duration> IdleSpan => Get<double>("idlespan").Map(static seconds => NodaTime.Duration.FromSeconds(seconds));
 
     public IO<(Version Rhino, Version Compute, Option<string> Commit)> Version
         => Get<VersionReply>("version").Map(static held => (held.Rhino, held.Compute, Conversions.Present(held.Commit)));
 
     public IO<NodaTime.Instant> Time => Get<DateTimeOffset>("servertime").Map(static time => NodaTime.Instant.FromDateTimeOffset(time));
-
     public IO<Map<string, string>> RhinoPlugIns => PlugIns("plugins/rhino/installed");
-
     public IO<Map<string, string>> GrasshopperPlugIns => PlugIns("plugins/gh/installed");
 
     public IO<HashMap<ScriptLanguage, bool>> Scripting

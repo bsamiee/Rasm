@@ -1,10 +1,10 @@
+using Rasm.RhinoCommon.Documents.Annotation;
+using Rhino.DocObjects;
+using Xunit;
 #if !WINDOWS
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Tables;
 #endif
-using Rasm.RhinoCommon.Documents.Annotation;
-using Rhino.DocObjects;
-using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Documents.Annotation;
 
@@ -24,7 +24,6 @@ public sealed class AnnotationsTests {
     }
 
 #if !WINDOWS
-
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]

@@ -36,9 +36,7 @@ public enum ClickHouseMutationMode {
 
 public closed record ClickHouseMutationOutcome(string QueryId) {
     public sealed record LightweightDeleted(string QueryId) : ClickHouseMutationOutcome(QueryId);
-
     public sealed record Submitted(string QueryId) : ClickHouseMutationOutcome(QueryId);
-
     public sealed record Completed(string QueryId, ClickHouseMutationMode Mode) : ClickHouseMutationOutcome(QueryId);
 }
 
@@ -63,73 +61,15 @@ public sealed record ClickHouseAddress(ClickHouseSource Source, Option<StoreSche
     public const string ExperimentalTcpDiagnosticId = "DATACHTCP01";
 
     private HashMap<Type, Func<EntityDescriptor, Fin<TableLayout>>> Layouts { get; init; }
-
     internal Option<ILoggerFactory> Loggers { get; init; }
-
     public int KeyBatchSize { get; init; } = 1_000;
-
     public int InsertBatchSize { get; init; } = 10_000;
 
     TelemetryPlan IHostedStoreAddress.Telemetry => new(TraceSources: [ClickHouseDiagnosticsOptions.ActivitySourceName]);
 
+    // --- [CONNECTION]
+
     StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
-
-    public ClickHouseAddress WithTable<T>(TableStorage<T> storage) where T : class => this with { Layouts = Layouts.AddOrUpdate(typeof(T), storage.Layout) };
-
-    public static Operation<Seq<SchemaStep>> ReconcileWithWritesPaused(Func<IO<Seq<SchemaStep>>, IO<Seq<SchemaStep>>> withWritesPaused)
-        => Operation.For<ClickHouseInterpreter, Seq<SchemaStep>>(Replay.Once, (engine, scope) =>
-            engine.Reconcile(SchemaMode.ApplyAllowRebuild, scope, Some(withWritesPaused)));
-
-    public static Operation<Unit> Optimize<T>(OptimizeMode mode) where T : class
-        => Operation.For<ClickHouseInterpreter, Unit>(Replay.Idempotent, (engine, scope) => engine.Optimize<T>(mode, scope));
-
-    public static Operation<TResult> Export<TResult>(string query, Func<Stream, CancellationToken, ValueTask<TResult>> consume, QueryOptions? options = null,
-        string? format = null)
-        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.Export(query, Optional(format), consume, options, scope));
-
-    public static Operation<Unit> Import<T>(string format, IO<Stream> source, Seq<ColumnRef<T>> columns = default, QueryOptions? options = null, bool compress = true) where T : class
-        => Operation.For<ClickHouseInterpreter, Unit>(Replay.Once, (engine, scope) => engine.Import(format, source, columns, options, compress, scope));
-
-    public static Operation<Seq<T>> Select<T>(ClickHouseReadMode mode, RowQuery<T>? query = null, Func<EntityDescriptor, Seq<ColumnDescriptor>>? uniqueKey = null)
-        where T : class
-        => Operation.For<ClickHouseInterpreter, Seq<T>>(Replay.Idempotent, (engine, _) => engine.SelectMode(mode, query ?? new RowQuery<T>(), uniqueKey));
-
-    public static Operation<long> Count<T>(ClickHouseReadMode mode, Option<Filter<T>> where = default) where T : class
-        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, _) => engine.CountMode(mode, where));
-
-    public static Operation<bool> Exists<T>(ClickHouseReadMode mode, Option<Filter<T>> where = default) where T : class
-        => Operation.For<ClickHouseInterpreter, bool>(Replay.Idempotent, (engine, _) => engine.ExistsMode(mode, where));
-
-    public static Operation<Seq<TResult>> Query<TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TResult>> build)
-        => Operation.For<ClickHouseInterpreter, Seq<TResult>>(Replay.Idempotent, (engine, _) => engine.QueryWithTables(build));
-
-    public static Operation<TResult> Stream<TRow, TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TRow>> build,
-        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume)
-        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, _) => engine.StreamWithTables(build, consume));
-
-    public static Operation<TResult> QuerySql<TResult>(string sql, Func<DbDataReader, CancellationToken, ValueTask<TResult>> consume,
-        ClickHouseParameterCollection? parameters = null, QueryOptions? options = null)
-        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.QuerySql(sql, parameters, options, consume, scope));
-
-    public static Operation<long> AppendVersioned<T>(Seq<T> rows, bool tombstones = false) where T : class
-        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendVersioned(rows, scope, tombstones));
-
-    public static Operation<ClickHouseMutationOutcome> LightweightDelete<T>(Filter<T> where, Option<string> queryId = default) where T : class
-        => Operation.For<ClickHouseInterpreter, ClickHouseMutationOutcome>(Replay.Idempotent, (engine, scope) => engine.LightweightDelete(where, queryId, scope));
-
-    public static Operation<ClickHouseMutationOutcome> MutateUpdate<T>(Filter<T> where, Seq<FieldUpdate<T>> updates,
-        ClickHouseMutationMode mode = ClickHouseMutationMode.WaitReplicas, Option<string> queryId = default) where T : class
-        => Mutate(where, Some(updates), mode, queryId);
-
-    public static Operation<ClickHouseMutationOutcome> MutateDelete<T>(Filter<T> where,
-        ClickHouseMutationMode mode = ClickHouseMutationMode.WaitReplicas, Option<string> queryId = default) where T : class
-        => Mutate(where, None, mode, queryId);
-
-    private static Operation<ClickHouseMutationOutcome> Mutate<T>(Filter<T> where, Option<Seq<FieldUpdate<T>>> updates, ClickHouseMutationMode mode,
-        Option<string> queryId) where T : class
-        => Operation.For<ClickHouseInterpreter, ClickHouseMutationOutcome>(
-            mode is ClickHouseMutationMode.SubmitAsync ? Replay.Once : Replay.Idempotent,
-            (engine, scope) => engine.Mutate(where, updates, mode, queryId, scope));
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) {
         static IO<object?> ProbeReadOnly(ClickHouseDataSource source)
@@ -173,6 +113,69 @@ public sealed record ClickHouseAddress(ClickHouseSource Source, Option<StoreSche
                    .Transferring(database => IO.lift<StoreInterpreter>(() => new ClickHouseInterpreter(now, database, None)))
                select interpreter;
     }
+
+    // --- [TABLES]
+
+    public ClickHouseAddress WithTable<T>(TableStorage<T> storage) where T : class => this with { Layouts = Layouts.AddOrUpdate(typeof(T), storage.Layout) };
+
+    public static Operation<Seq<SchemaStep>> ReconcileWithWritesPaused(Func<IO<Seq<SchemaStep>>, IO<Seq<SchemaStep>>> withWritesPaused)
+        => Operation.For<ClickHouseInterpreter, Seq<SchemaStep>>(Replay.Once, (engine, scope) =>
+            engine.Reconcile(SchemaMode.ApplyAllowRebuild, scope, Some(withWritesPaused)));
+
+    public static Operation<Unit> Optimize<T>(OptimizeMode mode) where T : class
+        => Operation.For<ClickHouseInterpreter, Unit>(Replay.Idempotent, (engine, scope) => engine.Optimize<T>(mode, scope));
+
+    public static Operation<TResult> Export<TResult>(string query, Func<Stream, CancellationToken, ValueTask<TResult>> consume, QueryOptions? options = null,
+        string? format = null)
+        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.Export(query, Optional(format), consume, options, scope));
+
+    public static Operation<Unit> Import<T>(string format, IO<Stream> source, Seq<ColumnRef<T>> columns = default, QueryOptions? options = null, bool compress = true) where T : class
+        => Operation.For<ClickHouseInterpreter, Unit>(Replay.Once, (engine, scope) => engine.Import(format, source, columns, options, compress, scope));
+
+    // --- [QUERIES]
+
+    public static Operation<Seq<T>> Select<T>(ClickHouseReadMode mode, RowQuery<T>? query = null, Func<EntityDescriptor, Seq<ColumnDescriptor>>? uniqueKey = null)
+        where T : class
+        => Operation.For<ClickHouseInterpreter, Seq<T>>(Replay.Idempotent, (engine, _) => engine.SelectMode(mode, query ?? new RowQuery<T>(), uniqueKey));
+
+    public static Operation<long> Count<T>(ClickHouseReadMode mode, Option<Filter<T>> where = default) where T : class
+        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, _) => engine.CountMode(mode, where));
+
+    public static Operation<bool> Exists<T>(ClickHouseReadMode mode, Option<Filter<T>> where = default) where T : class
+        => Operation.For<ClickHouseInterpreter, bool>(Replay.Idempotent, (engine, _) => engine.ExistsMode(mode, where));
+
+    public static Operation<Seq<TResult>> Query<TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TResult>> build)
+        => Operation.For<ClickHouseInterpreter, Seq<TResult>>(Replay.Idempotent, (engine, _) => engine.QueryWithTables(build));
+
+    public static Operation<TResult> Stream<TRow, TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TRow>> build,
+        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume)
+        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, _) => engine.StreamWithTables(build, consume));
+
+    public static Operation<TResult> QuerySql<TResult>(string sql, Func<DbDataReader, CancellationToken, ValueTask<TResult>> consume,
+        ClickHouseParameterCollection? parameters = null, QueryOptions? options = null)
+        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.QuerySql(sql, parameters, options, consume, scope));
+
+    // --- [WRITES]
+
+    public static Operation<long> AppendVersioned<T>(Seq<T> rows, bool tombstones = false) where T : class
+        => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, scope) => engine.AppendVersioned(rows, scope, tombstones));
+
+    public static Operation<ClickHouseMutationOutcome> LightweightDelete<T>(Filter<T> where, Option<string> queryId = default) where T : class
+        => Operation.For<ClickHouseInterpreter, ClickHouseMutationOutcome>(Replay.Idempotent, (engine, scope) => engine.LightweightDelete(where, queryId, scope));
+
+    public static Operation<ClickHouseMutationOutcome> MutateUpdate<T>(Filter<T> where, Seq<FieldUpdate<T>> updates,
+        ClickHouseMutationMode mode = ClickHouseMutationMode.WaitReplicas, Option<string> queryId = default) where T : class
+        => Mutate(where, Some(updates), mode, queryId);
+
+    public static Operation<ClickHouseMutationOutcome> MutateDelete<T>(Filter<T> where,
+        ClickHouseMutationMode mode = ClickHouseMutationMode.WaitReplicas, Option<string> queryId = default) where T : class
+        => Mutate(where, None, mode, queryId);
+
+    private static Operation<ClickHouseMutationOutcome> Mutate<T>(Filter<T> where, Option<Seq<FieldUpdate<T>>> updates, ClickHouseMutationMode mode,
+        Option<string> queryId) where T : class
+        => Operation.For<ClickHouseInterpreter, ClickHouseMutationOutcome>(
+            mode is ClickHouseMutationMode.SubmitAsync ? Replay.Once : Replay.Idempotent,
+            (engine, scope) => engine.Mutate(where, updates, mode, queryId, scope));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

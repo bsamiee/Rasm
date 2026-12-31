@@ -15,6 +15,7 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
 
     private static readonly PaintTarget s_probe = new(SKRect.Create(1f, 1f), static _ => new SKColorF(), static _ => 0f, static _ => None);
     private static readonly SKPoint s_away = new(float.PositiveInfinity, float.PositiveInfinity);
+
     private static readonly Seq<EffectUniform> s_platform = [
         new("size", static target => target.Frame.Size),
         new("time", static target => target.Clock, new() { Timed = true }),
@@ -39,25 +40,6 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
                 .. uniforms.AsIterable().Map(static pair => new EffectUniform(pair.Key, _ => pair.Value(), new() { Timed = true })),
             ], children, nativeChildren).Checked()
             : Fault.Of(SkiaReason.Refused, errors);
-
-    private Fin<RuntimeEffect<T>> Checked() {
-        Seq<string> values = uniforms.Map(static uniform => uniform.Name);
-        Seq<string> children = paints.Keys.ToSeq() + native.Keys.ToSeq();
-        return (Bindings(program.Uniforms, values), Bindings(program.Children, children)).Apply(static (_, _) => unit).As()
-            .Bind(_ => Try.lift(() => Bound(None, SKMatrix.Identity).Exists(static sample => sample.Using(static _ => true))).Run()
-                .MapFail(error => Fault.Of(SkiaReason.Refused, values + children, inner: error))
-                .Bind(bound => Fault.Unless(bound, SkiaReason.Refused, children)))
-            .Map(_ => this)
-            .MapFail(refused => program.Using(_ => refused));
-    }
-
-    private static Fin<Unit> Bindings(IReadOnlyList<string> expected, Seq<string> supplied) {
-        Seq<string> absent = toSeq(expected.Except(supplied, StringComparer.Ordinal).Concat(supplied.Except(expected, StringComparer.Ordinal))).Strict();
-        Seq<string> repeated = toSeq(supplied.CountBy(static name => name, StringComparer.Ordinal)
-            .Where(static count => count.Value > 1).Select(static count => count.Key)).Strict();
-        return (Fault.Unless(absent.IsEmpty, SkiaReason.Missing, absent), Fault.Unless(repeated.IsEmpty, SkiaReason.Refused, repeated))
-            .Apply(static (_, _) => unit).As();
-    }
 
     internal Option<T> Bound(Option<PaintTarget> target, SKMatrix local) {
         if (!native.Values.All(static child => child.Value is { Handle: not 0 }) || !local.TryInvert(out SKMatrix inverse))
@@ -87,5 +69,24 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
                     children[name] = placed;
                     return true;
                 });
+    }
+
+    private Fin<RuntimeEffect<T>> Checked() {
+        Seq<string> values = uniforms.Map(static uniform => uniform.Name);
+        Seq<string> children = paints.Keys.ToSeq() + native.Keys.ToSeq();
+        return (Bindings(program.Uniforms, values), Bindings(program.Children, children)).Apply(static (_, _) => unit).As()
+            .Bind(_ => Try.lift(() => Bound(None, SKMatrix.Identity).Exists(static sample => sample.Using(static _ => true))).Run()
+                .MapFail(error => Fault.Of(SkiaReason.Refused, values + children, inner: error))
+                .Bind(bound => Fault.Unless(bound, SkiaReason.Refused, children)))
+            .Map(_ => this)
+            .MapFail(refused => program.Using(_ => refused));
+    }
+
+    private static Fin<Unit> Bindings(IReadOnlyList<string> expected, Seq<string> supplied) {
+        Seq<string> absent = toSeq(expected.Except(supplied, StringComparer.Ordinal).Concat(supplied.Except(expected, StringComparer.Ordinal))).Strict();
+        Seq<string> repeated = toSeq(supplied.CountBy(static name => name, StringComparer.Ordinal)
+            .Where(static count => count.Value > 1).Select(static count => count.Key)).Strict();
+        return (Fault.Unless(absent.IsEmpty, SkiaReason.Missing, absent), Fault.Unless(repeated.IsEmpty, SkiaReason.Refused, repeated))
+            .Apply(static (_, _) => unit).As();
     }
 }

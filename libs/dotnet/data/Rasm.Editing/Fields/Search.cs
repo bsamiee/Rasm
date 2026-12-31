@@ -13,9 +13,7 @@ public sealed record Search(Seq<string> Terms) {
         => new(toSeq(text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Filter(static term => term.AsSpan().ContainsAnyExcept('*')).Strict());
 
     public bool Matches(string text, CultureInfo culture) => Terms.ForAll(term => Located(term, text, culture).IsSome);
-
     public bool Matches(Seq<string> texts, CultureInfo culture) => Unanswered(texts, culture).Terms.IsEmpty;
-
     public bool Matches<T>(Item<T> item, CultureInfo culture) where T : notnull => Matches(item.Index.Texts, culture);
 
     public Search Unanswered(Seq<string> texts, CultureInfo culture)
@@ -45,8 +43,6 @@ public sealed record SearchMatch(Fraction Score) {
 
 public sealed record SearchFact(string Text) {
     public Option<string> Place { get; init; }
-
     public Option<Fraction> Share { get; init; }
-
     public Option<Unicolour> Color { get; init; }
 }

@@ -13,8 +13,8 @@ namespace Rasm.Imaging.Benchmarks.Effects;
 [BenchmarkCategory("Effects")]
 public class CodedVideoBenchmarks {
     private const double Rate = 24d;
-
     private static readonly EffectContext s_print = new(PixelExtent.Reference, Gamut.StandardRgb, DisplayDevice.Srgb);
+
     private readonly EffectFiles _files = EffectFiles.Create();
     private readonly EffectChain _chain = EffectCatalog.Standard.Chain(CodedVideo.Datamosh).ThrowIfFail();
     private readonly Picture _input = new Picture.Frame();
@@ -27,14 +27,6 @@ public class CodedVideoBenchmarks {
 
     [Benchmark]
     public EffectGraph Seek() => Graph(Frame);
-
-    [GlobalCleanup]
-    public void Verify() {
-        CodedFrame shown = Coded(Seek());
-        CodedFrame later = Coded(Graph(Frame + 3));
-        DigestValidator.Require(nameof(Seek), shown.Number == Frame && later.Earlier(Frame).ThrowIfFail().Key == shown.Key && later.Key != shown.Key
-            && later.Earlier(Frame - 1).ThrowIfFail().Key == shown.Earlier(Frame - 1).ThrowIfFail().Key);
-    }
 
     private EffectGraph Graph(int frame)
         => _chain.Graph(_input, s_print with {
@@ -52,5 +44,13 @@ public class CodedVideoBenchmarks {
                 Picture.Frame or Picture.Guide or Picture.Image or Picture.Generated or Picture.Pattern or Picture.Composited or Picture.Kernel
                     => throw new InvalidOperationException($"{picture.GetType().Name} leads to no coded frame."),
             };
+    }
+
+    [GlobalCleanup]
+    public void Verify() {
+        CodedFrame shown = Coded(Seek());
+        CodedFrame later = Coded(Graph(Frame + 3));
+        DigestValidator.Require(nameof(Seek), shown.Number == Frame && later.Earlier(Frame).ThrowIfFail().Key == shown.Key && later.Key != shown.Key
+            && later.Earlier(Frame - 1).ThrowIfFail().Key == shown.Earlier(Frame - 1).ThrowIfFail().Key);
     }
 }

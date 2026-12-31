@@ -24,21 +24,21 @@ public closed record EffectEdit {
 
 [JsonConverter(typeof(StandardChainJson))]
 public sealed record EffectChain {
-    internal EffectChain(Seq<Effect> effects, Seq<StoredEffect> unread) {
-        Effects = toSeq(effects.OrderBy(static effect => effect.Kind.Stage)).Strict();
-        Unread = toSeq(unread.OrderBy(static stored => stored.At)).Strict();
-        Needs = Effects.Fold(EffectNeeds.None, static (needs, effect) => needs + effect.Needs);
-    }
-
     public static EffectChain Empty { get; } = new([], []);
 
     public Seq<Effect> Effects { get; }
     public Seq<StoredEffect> Unread { get; }
     public EffectNeeds Needs { get; }
 
-    public Seq<SceneSight> Sights(EffectContext context) => Effects.Bind(effect => effect.Sights(context)).Distinct().Strict();
+    internal EffectChain(Seq<Effect> effects, Seq<StoredEffect> unread) {
+        Effects = toSeq(effects.OrderBy(static effect => effect.Kind.Stage)).Strict();
+        Unread = toSeq(unread.OrderBy(static stored => stored.At)).Strict();
+        Needs = Effects.Fold(EffectNeeds.None, static (needs, effect) => needs + effect.Needs);
+    }
 
     public Fin<Unit> Readable => Unread.Find(static stored => stored.Runs).Match<Fin<Unit>>(Some: static stored => stored.Reason, None: static () => unit);
+
+    // --- [READINGS]
 
     [MethodShape]
     public static Fin<EffectChain> Validated(Seq<Effect> effects, Seq<StoredEffect> unread = default)
@@ -48,6 +48,8 @@ public sealed record EffectChain {
            from unique in toSeq(ids.CountBy(static id => id)).Find(static count => count.Value > 1)
                .Traverse(static repeated => Fin.Fail<Unit>(Fault.Of(ImagingReason.Repeated, repeated.Key))).As()
            select new EffectChain(supported, unread);
+
+    public Seq<SceneSight> Sights(EffectContext context) => Effects.Bind(effect => effect.Sights(context)).Distinct().Strict();
 
     public Option<Effect> Find(Guid effect) => Effects.Find(held => held.Id == effect);
 
@@ -63,6 +65,57 @@ public sealed record EffectChain {
         FrozenSet<PlaneRole> held = guides.ToFrozenSet();
         return new(Effects.Map(effect => effect.Needs.Guides.ForAll(held.Contains) ? effect : effect with { On = false }), Unread);
     }
+
+    public IO<EffectGraph> Graph(Picture input, EffectContext context, EffectFiles files)
+        => (from readable in IO.lift(Readable)
+            from assets in files.Read(Needs with {
+                Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),
+                Luts = Needs.Luts.Filter(path => !context.Luts.ContainsKey(path)),
+                Clips = Needs.Clips.Filter(path => !context.Clips.ContainsKey(path)),
+            })
+            select context with {
+                Images = context.Images.Union(assets.Images),
+                Luts = context.Luts.Union(assets.Luts),
+                Clips = context.Clips.Union(assets.Clips),
+                SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))),
+                Shot = Some(context.Shot.IfNone(() => new Shot(Clip.PicturesPerSecond, static _ => UInt128.Zero, (_, _) => (input, context)) { Unstated = true })),
+            })
+            .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
+
+    public IO<EffectChain> Settled(IRenderer renderer, Func<EffectChain, IO<PixelReader>> drawn)
+        => Effects.FoldM(this, (chain, effect) => effect.Measuring().Match(
+            Some: measuring => from picture in drawn(new EffectChain(chain.Effects.TakeWhile(held => held.Id != effect.Id).Strict(), []))
+                               from stated in measuring(picture, renderer)
+                               from settled in IO.lift(chain.Applied(new EffectEdit.Replace(stated)))
+                               select settled,
+            None: () => IO.pure(chain)));
+
+    public Differences<EffectChain> Differences(EffectChain to) {
+        Seq<Effect> left = Effects.Filter(effect => to.Find(effect.Id).IsNone).Strict();
+        Seq<Effect> arrived = to.Effects.Filter(effect => Find(effect.Id).IsNone).Strict();
+        Seq<EffectPair> pairs = to.Effects.Choose(after => (Find(after.Id) || left.Filter(effect => effect.Kind == after.Kind)
+                .At(arrived.TakeWhile(effect => effect.Id != after.Id).Filter(effect => effect.Kind == after.Kind).Count))
+            .Map(before => new EffectPair(this, to, before, after))).Strict();
+        Seq<EffectPair> ordered = Effects.Choose(effect => pairs.Find(pair => pair.Before.Id == effect.Id)).Strict();
+        return new([
+            .. ordered.Map(static pair => pair.Before.Id) == pairs.Map(static pair => pair.Before.Id) ? [] : Seq<Difference<EffectChain>>(new EffectOrder(ordered, pairs)),
+            .. to.Effects.Bind(after => pairs.Find(pair => pair.After.Id == after.Id).Match(
+                Some: static pair => pair.Differences(), None: () => Seq(Placed(to, after, adds: true)))),
+            .. Effects.Filter(before => !pairs.Exists(pair => pair.Before.Id == before.Id)).Map(before => Placed(this, before, adds: false)),
+        ]);
+
+        Difference<EffectChain> Placed(EffectChain source, Effect effect, bool adds) {
+            int at = source.Effects.TakeWhile(held => held.Id != effect.Id).Count;
+            return new EffectPresence(effect, adds, chain => source.Effects.Take(at).Rev().Choose(prior => Position(chain, prior)).Head.Map(static index => index + 1)
+                || source.Effects.Skip(at + 1).Choose(next => Position(chain, next)).Head);
+        }
+
+        Option<int> Position(EffectChain chain, Effect neighbor)
+            => (pairs.Find(pair => pair.Before.Id == neighbor.Id || pair.After.Id == neighbor.Id).Bind(pair => pair.In(chain)) || chain.Find(neighbor.Id))
+                .Bind(held => chain.Effects.Map(static (effect, index) => (effect.Id, Index: index)).Find(row => row.Id == held.Id)).Map(static row => row.Index);
+    }
+
+    // --- [EDITS]
 
     public Fin<EffectChain> Applied(params Seq<EffectEdit> edits)
         => Apply(edits).Map(static stack => new EffectChain(toSeq(stack.Effects), stack.Unread));
@@ -178,57 +231,6 @@ public sealed record EffectChain {
                 (true, true) or (false, false) => row.Held,
             })
             .Strict();
-
-    public IO<EffectGraph> Graph(Picture input, EffectContext context, EffectFiles files)
-        => (from readable in IO.lift(Readable)
-            from assets in files.Read(Needs with {
-                Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),
-                Luts = Needs.Luts.Filter(path => !context.Luts.ContainsKey(path)),
-                Clips = Needs.Clips.Filter(path => !context.Clips.ContainsKey(path)),
-            })
-            select context with {
-                Images = context.Images.Union(assets.Images),
-                Luts = context.Luts.Union(assets.Luts),
-                Clips = context.Clips.Union(assets.Clips),
-                SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))),
-                Shot = Some(context.Shot.IfNone(() => new Shot(Clip.PicturesPerSecond, static _ => UInt128.Zero, (_, _) => (input, context)) { Unstated = true })),
-            })
-            .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
-
-    public IO<EffectChain> Settled(IRenderer renderer, Func<EffectChain, IO<PixelReader>> drawn)
-        => Effects.FoldM(this, (chain, effect) => effect.Measuring().Match(
-            Some: measuring => from picture in drawn(new EffectChain(chain.Effects.TakeWhile(held => held.Id != effect.Id).Strict(), []))
-                               from stated in measuring(picture, renderer)
-                               from settled in IO.lift(chain.Applied(new EffectEdit.Replace(stated)))
-                               select settled,
-            None: () => IO.pure(chain)));
-
-    // --- [DIFFERENCES]
-
-    public Differences<EffectChain> Differences(EffectChain to) {
-        Seq<Effect> left = Effects.Filter(effect => to.Find(effect.Id).IsNone).Strict();
-        Seq<Effect> arrived = to.Effects.Filter(effect => Find(effect.Id).IsNone).Strict();
-        Seq<EffectPair> pairs = to.Effects.Choose(after => (Find(after.Id) || left.Filter(effect => effect.Kind == after.Kind)
-                .At(arrived.TakeWhile(effect => effect.Id != after.Id).Filter(effect => effect.Kind == after.Kind).Count))
-            .Map(before => new EffectPair(this, to, before, after))).Strict();
-        Seq<EffectPair> ordered = Effects.Choose(effect => pairs.Find(pair => pair.Before.Id == effect.Id)).Strict();
-        return new([
-            .. ordered.Map(static pair => pair.Before.Id) == pairs.Map(static pair => pair.Before.Id) ? [] : Seq<Difference<EffectChain>>(new EffectOrder(ordered, pairs)),
-            .. to.Effects.Bind(after => pairs.Find(pair => pair.After.Id == after.Id).Match(
-                Some: static pair => pair.Differences(), None: () => Seq(Placed(to, after, adds: true)))),
-            .. Effects.Filter(before => !pairs.Exists(pair => pair.Before.Id == before.Id)).Map(before => Placed(this, before, adds: false)),
-        ]);
-
-        Difference<EffectChain> Placed(EffectChain source, Effect effect, bool adds) {
-            int at = source.Effects.TakeWhile(held => held.Id != effect.Id).Count;
-            return new EffectPresence(effect, adds, chain => source.Effects.Take(at).Rev().Choose(prior => Position(chain, prior)).Head.Map(static index => index + 1)
-                || source.Effects.Skip(at + 1).Choose(next => Position(chain, next)).Head);
-        }
-
-        Option<int> Position(EffectChain chain, Effect neighbor)
-            => (pairs.Find(pair => pair.Before.Id == neighbor.Id || pair.After.Id == neighbor.Id).Bind(pair => pair.In(chain)) || chain.Find(neighbor.Id))
-                .Bind(held => chain.Effects.Map(static (effect, index) => (effect.Id, Index: index)).Find(row => row.Id == held.Id)).Map(static row => row.Index);
-    }
 }
 
 file sealed record EffectPair(EffectChain From, EffectChain To, Effect Before, Effect After) {

@@ -23,6 +23,7 @@ public sealed class InterfaceSessionTests {
     private static readonly Size s_client = new(640, 480);
 
     private readonly StateSource<Inspector> _source = StateSource.Held(new Inspector(Expanded: true, 3d));
+
     private readonly Tool<Inspector> _tool = new("Edit", new Group<Inspector>(
         new Field<Inspector, bool>(Property.Of(static (Inspector state) => state.Expanded))));
 

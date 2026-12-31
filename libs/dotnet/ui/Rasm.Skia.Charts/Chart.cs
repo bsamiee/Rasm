@@ -34,6 +34,7 @@ public sealed partial class Stacking {
     public static readonly Stacking Overlap = new(static (series, _) => series);
     public static readonly Stacking Stacked = new(static (series, _) => Summed(series, normalized: false));
     public static readonly Stacking Normalized = new(static (series, _) => Summed(series, normalized: true));
+
     public static readonly Stacking Grouped = new(static (series, across) => {
         Seq<Option<Figure.Bars>> bars = series.Map(static held => held.Plotted.Bind(static figure => figure is Figure.Bars drawn ? Some(drawn) : None)).Strict();
         float widest = bars.Somes().Map(static held => (float)held.Width).Max(0f);
@@ -150,20 +151,8 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     public new Fin<PlotPlane> Fitted => Fit.Map(static fit => fit.Plane);
 
-    public Fin<Seq<(Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color)>> Plots(QuantityFormat format, SKSize room)
-        => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room).Plots);
-
     internal Selection Visible => Shown.Bind(static shown => shown.Value)
         .IfNone(() => new Selection.Many(Series.Filter(static held => held.Visible).Map(static held => held.Key).Distinct().Strict()));
-
-    internal bool Shows(Series series, Selection visible)
-        => visible.Holds(series.Key) && !Hidden.Contains(series.Key) && (series.Plotted.IsNone || Isolates(series.Key)) && Colors(series.Value);
-
-    internal bool Isolates(params Seq<Key> keys) => Isolated.IsEmpty || keys.Exists(Isolated.Contains);
-
-    internal bool Colors(Option<double> value) => Color.ForAll(color => value.ForAll(color.Shows));
-
-    internal string Caption(QuantityFormat format) => Title.IfNone(() => format.Listed(Series.Map(static held => held.Name)));
 
     private Fin<(PlotPlane Plane, Seq<Series> Series)> Fit {
         get {
@@ -191,6 +180,12 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         }
     }
 
+    internal bool Shows(Series series, Selection visible)
+        => visible.Holds(series.Key) && !Hidden.Contains(series.Key) && (series.Plotted.IsNone || Isolates(series.Key)) && Colors(series.Value);
+
+    internal bool Isolates(params Seq<Key> keys) => Isolated.IsEmpty || keys.Exists(Isolated.Contains);
+    internal bool Colors(Option<double> value) => Color.ForAll(color => value.ForAll(color.Shows));
+
     // --- [DRAWING]
 
     public override View Build(BuildContext context)
@@ -199,8 +194,12 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
                 Series.Exists(static held => held.Placement.IsSome) ? new SKSize(context.Width, context.Height) : SKSize.Empty).Build(context),
             Fail: Refused);
 
-    internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = ElementStyle.None with { States = [StyleState.Refused] } };
+    public Fin<Seq<(Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color)>> Plots(QuantityFormat format, SKSize room)
+        => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room).Plots);
 
     public Fin<Seq<(Series Series, string Summary, Option<Figure.Box> Distribution, Seq<(DataPoint Datum, Option<Key> Key, string Formatted)> Rows)>> Table(QuantityFormat format, Option<SKSize> room = default)
         => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room.IfNone(static () => new SKSize(1024f, 1024f))).Table);
+
+    internal string Caption(QuantityFormat format) => Title.IfNone(() => format.Listed(Series.Map(static held => held.Name)));
+    internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = ElementStyle.None with { States = [StyleState.Refused] } };
 }

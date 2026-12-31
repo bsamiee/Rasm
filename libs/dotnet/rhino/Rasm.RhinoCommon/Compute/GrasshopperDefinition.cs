@@ -61,7 +61,6 @@ public sealed record DefinitionInput(
 
 public sealed record SolveContext(UnitSystem Units, Tolerances Tolerances) {
     public bool CacheSolve { get; init; }
-
     public int RecursionLevel { get; init; }
 }
 
@@ -69,21 +68,15 @@ public sealed record GrasshopperDefinition {
     private readonly SolveWire _source;
     private readonly Option<string> _cacheKey;
 
-    private GrasshopperDefinition(SolveWire source, Option<string> cacheKey) => (_source, _cacheKey) = (source, cacheKey);
-
     public Option<string> Description { get; private init; }
-
     public Option<string> Icon { get; private init; }
-
     public Seq<DefinitionInput> Inputs { get; private init; }
-
     public Seq<(string Name, string ParamType)> Outputs { get; private init; }
-
     public bool TakesArchives { get; private init; }
-
     public Seq<string> Warnings { get; private init; }
-
     public Seq<string> Errors { get; private init; }
+
+    private GrasshopperDefinition(SolveWire source, Option<string> cacheKey) => (_source, _cacheKey) = (source, cacheKey);
 
     // --- [READING]
 

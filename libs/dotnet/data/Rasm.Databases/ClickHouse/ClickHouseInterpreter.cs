@@ -22,11 +22,6 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     protected override StoreCapabilities Capabilities => StoreCapabilities.Batch | StoreCapabilities.Rows | StoreCapabilities.StreamRows
         | (database.Writable ? StoreCapabilities.MutateRows | StoreCapabilities.StreamInserts : StoreCapabilities.None);
 
-    public override async ValueTask DisposeAsync() {
-        await batch.Match(Some: static _ => ValueTask.CompletedTask, None: database.DisposeAsync).ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
-
     private static Execution<TResult> Run<TResult>(Type subject, IO<TResult> body, Func<TResult, object>? receipt = null)
         => Execution.Direct(body.MapFail(error => Faulted(subject, error)), receipt);
 
@@ -37,6 +32,22 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
 
     private Execution<long> RunMutation(Type subject, Func<DataConnection, IO<long>> body)
         => Run(subject, database.Rows(mode: Some(ClickHouseMutationMode.WaitReplicas)).Using(body), count => (subject, count));
+
+    private static IO<long> Counted<TRow>(IQueryable<TRow> held, IO<long> mutation) where TRow : class
+        => from count in IO.liftAsync(env => held.LongCountAsync(env.Token))
+           from applied in when(count > 0, mutation.Map(static _ => unit)).As()
+           select count;
+
+    private Fin<Unit> Unbatched<TRow>(object change, Option<Scope> scope)
+        => Fault.Unless(batch.IsNone && scope.IsNone, StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Change: change, Scope: scope));
+
+    private Fin<Unit> Writable<TRow>(object change)
+        => Fault.Unless(database.Writable, StorageReason.AccessDenied, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Change: change));
+
+    private Fin<ReplacementLayout> ReplacingLayout<TRow>(object operation) where TRow : class
+        => database.Layouts.Find(typeof(TRow))
+            .Bind(static layout => layout.Replacement)
+            .ToFin(Fault.Of(StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Operation: operation)));
 
     // --- [SCOPES]
 
@@ -53,17 +64,6 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                 .MapFail(static error => Faulted(typeof(ClickHouseAddress), error)),
             Scope.ReadTransaction or Scope.WriteTransaction => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Scope: scope))),
         };
-
-    private Fin<Unit> Unbatched<TRow>(object change, Option<Scope> scope)
-        => Fault.Unless(batch.IsNone && scope.IsNone, StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Change: change, Scope: scope));
-
-    private Fin<Unit> Writable<TRow>(object change)
-        => Fault.Unless(database.Writable, StorageReason.AccessDenied, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Change: change));
-
-    private Fin<ReplacementLayout> ReplacingLayout<TRow>(object operation) where TRow : class
-        => database.Layouts.Find(typeof(TRow))
-            .Bind(static layout => layout.Replacement)
-            .ToFin(Fault.Of(StorageReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Operation: operation)));
 
     // --- [TABLES]
 
@@ -129,6 +129,8 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
             .As();
     }
 
+    // --- [QUERIES]
+
     protected override Fin<Execution<Seq<TRow>>> SelectRows<TRow>(RowQuery<TRow> query, Option<Scope> scope)
         => SelectMode(ClickHouseReadMode.Physical, query);
 
@@ -144,20 +146,6 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     protected override Fin<Execution<TResult>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
         Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume, Option<Scope> scope)
         => Run(typeof(TRow), SqlTables.Query(build, consume));
-
-    protected override Fin<Execution<long>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope)
-        => (Writable<TRow>(nameof(CopyRows)), Unbatched<TRow>(nameof(CopyRows), scope), database.CopyStream(rows))
-            .Apply((_, _, copy) => Run(typeof(TRow), copy, count => (Row: typeof(TRow), Count: count)))
-            .As();
-
-    // --- [QUERIES]
-
-    private Fin<Execution<TResult>> Read<TRow, TResult>(ClickHouseReadMode mode,
-        Func<Func<DataConnection, IQueryable<TRow>>?, Seq<ColumnDescriptor>, Fin<Func<DataConnection, IO<TResult>>>> plan) where TRow : class
-        => (mode switch {
-            ClickHouseReadMode.Physical => plan(null, []),
-            ClickHouseReadMode.Logical => ReplacingLayout<TRow>(mode).Bind(layout => plan(static db => db.GetTable<TRow>().AsClickHouse().FinalHint(), layout.SortKey)),
-        }).Map(body => Run(typeof(TRow), body));
 
     internal Fin<Execution<Seq<TRow>>> SelectMode<TRow>(ClickHouseReadMode mode, RowQuery<TRow> query, Func<EntityDescriptor, Seq<ColumnDescriptor>>? uniqueKey = null)
         where TRow : class
@@ -183,7 +171,19 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                 .Using(reader => IO.liftVAsync(env => consume(reader, env.Token)))))
             .As();
 
+    private Fin<Execution<TResult>> Read<TRow, TResult>(ClickHouseReadMode mode,
+        Func<Func<DataConnection, IQueryable<TRow>>?, Seq<ColumnDescriptor>, Fin<Func<DataConnection, IO<TResult>>>> plan) where TRow : class
+        => (mode switch {
+            ClickHouseReadMode.Physical => plan(null, []),
+            ClickHouseReadMode.Logical => ReplacingLayout<TRow>(mode).Bind(layout => plan(static db => db.GetTable<TRow>().AsClickHouse().FinalHint(), layout.SortKey)),
+        }).Map(body => Run(typeof(TRow), body));
+
     // --- [WRITES]
+
+    protected override Fin<Execution<long>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope)
+        => (Writable<TRow>(nameof(CopyRows)), Unbatched<TRow>(nameof(CopyRows), scope), database.CopyStream(rows))
+            .Apply((_, _, copy) => Run(typeof(TRow), copy, count => (Row: typeof(TRow), Count: count)))
+            .As();
 
     protected override Fin<Execution<long>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
         => Writable<TRow>(mode).Bind(_ => mode switch {
@@ -313,11 +313,6 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                 .MapFail(error => new StorageFailure(WriteDisposition.Unknown, (Row: typeof(TRow), QueryId: id), Faulted(typeof(TRow), error)))
                 .Uninterrupted.RunAsync(env))), static receipt => receipt);
 
-    private static IO<long> Counted<TRow>(IQueryable<TRow> held, IO<long> mutation) where TRow : class
-        => from count in IO.liftAsync(env => held.LongCountAsync(env.Token))
-           from applied in when(count > 0, mutation.Map(static _ => unit)).As()
-           select count;
-
     // --- [FAULTS]
 
     internal static Error Faulted(object subject, Error error)
@@ -357,4 +352,11 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
             ClickHouseErrorCode.NotImplemented or ClickHouseErrorCode.UnsupportedMethod => StorageReason.Unsupported,
             _ => StorageReason.Invalid,
         };
+
+    // --- [CLEANUP]
+
+    public override async ValueTask DisposeAsync() {
+        await batch.Match(Some: static _ => ValueTask.CompletedTask, None: database.DisposeAsync).ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 }

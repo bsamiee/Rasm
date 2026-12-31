@@ -137,7 +137,6 @@ public static class Annotations {
     // --- [LAYERS]
 
     public static IO<Option<Guid>> DimensionLayer(RhinoDoc doc) => Layered(doc, None);
-
     public static IO<Unit> DimensionLayer(RhinoDoc doc, Option<Guid> layer) => Layered(doc, Conversions.Unset(layer)).Map(static _ => unit);
 
     private static unsafe IO<Option<Guid>> Layered(RhinoDoc doc, Option<Guid> next)
@@ -172,8 +171,6 @@ public static class Annotations {
             })
             from valid in IO.lift(Fault.Unless(xform.IsValid && !xform.IsZero, RhinoReason.Declined, annotation.AnnotationType))
             select xform).Bracket().OnMainThread;
-
-    // --- [OUTLINES]
 
     public static IO<Seq<Seq<T>>> Outlines<T>(
         RhinoDoc doc, TextEntity text, Func<TextEntity, DimensionStyle, System.Collections.Generic.List<T[]>?> create, Option<Transform> placement = default,

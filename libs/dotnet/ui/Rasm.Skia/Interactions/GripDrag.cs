@@ -15,21 +15,16 @@ namespace Rasm.Skia.Interactions;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal abstract record GripDrag {
-    internal static Option<(PhysicalAxis Along, Axis Axis)> Single(PlotPlane plane) => plane.Dimensions is [var only] ? Some(only) : None;
-
     internal abstract bool CanAssign { get; }
 
     internal abstract bool CanPerform(InputAction act);
-
     internal abstract Option<CursorShape> Cursor(SKPoint at);
-
     internal abstract Option<Reply> Began(Gesture gesture);
-
     internal abstract Option<Reply> Performed(Gesture gesture);
-
     internal abstract Option<Reply> Assigned(double number);
-
     internal abstract Reply Refused(double number, AccessibilityRange range);
+
+    internal static Option<(PhysicalAxis Along, Axis Axis)> Single(PlotPlane plane) => plane.Dimensions is [var only] ? Some(only) : None;
 }
 
 internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarget Aim, PlotFrame Frame) : GripDrag where T : notnull {
@@ -44,23 +39,16 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
     }
 
     private Option<(PhysicalAxis Along, Axis Axis)> Track => Single(Frame.Plane);
-
     private DragStyle Stated => Aim.Owner.Layout.Inner.Sheet.Of<DragStyle>();
-
     private bool Walks => Drag.Walks && Drag.Choosing.IsSome;
-
     private int Rising => Track.Map(static axis => MathF.Sign(axis.Axis.Domain.Span)).IfNone(1);
-
     private PhysicalAxis Leading => Track.Map(static axis => axis.Along).IfNone(PhysicalAxis.Horizontal);
-
     private CursorShape Moves => Frame.Plane is PlotPlane.Track track ? CursorShape.Resizing(track.Along) : CursorShape.Move;
-
     private CursorShape Places => Drag.Ground.IfNone(Moves);
 
     // --- [GRIPS]
 
     private Seq<Key> Layer => Aim.Owner.Layout.Path.Add(Slots.Grips);
-
     private Option<Key> Hit => Aim.Hit.StartsWith(Layer) ? Aim.Hit.At(Layer.Count) : None;
 
     private Option<Grip> Aimed {
@@ -78,11 +66,10 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
             var chosen => chosen,
         };
 
-    private RoleStyle Style(Key key) => Aim.Tree.Index.Find(Layer.Add(key)).Map(static node => node.Style).IfNone(() => Aim.Owner.Layout.Styled(StyleRole.Handle));
-
-    private float Extent(Key key) => Style(key)[LengthProperty.Extent];
-
     private float Spacing => Aim.Owner.Layout.Styled(StyleRole.Grid)[LengthProperty.Spacing];
+
+    private RoleStyle Style(Key key) => Aim.Tree.Index.Find(Layer.Add(key)).Map(static node => node.Style).IfNone(() => Aim.Owner.Layout.Styled(StyleRole.Handle));
+    private float Extent(Key key) => Style(key)[LengthProperty.Extent];
 
     // --- [ANSWERS]
 
@@ -198,9 +185,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         => Tracked(cursor) with { Step = (start, _, gesture) => gesture is Gesture.Press press ? Some(step(start, press)) : None };
 
     private Option<Reply> Replied(Func<DragState, Option<DragState>> next) => Tracked(CursorShape.Default).Stepped(next);
-
     private DragState Moved(DragState start, Seq<Grip> targets, KeyModifiers modifiers) => Edited(start, Drag.Grips.Moved(start.Value, targets, modifiers));
-
     private static DragState Edited(DragState start, GripEdit<T> edit) => start with { Value = edit.Value, Selection = start.Selection.Renamed(edit.Renames) };
 
     // --- [PRESSES]
@@ -228,7 +213,6 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
                select Dragging(Places, placed.Value, placed.Key, press);
 
         Option<Tracking<DragState>> Restored() => Drag.Value.Default.Map(rest => Tracked(Places, (start, _) => start with { Value = rest }));
-
         Option<Tracking<DragState>> Enclosed() => Drag.Encloses.Map(Enclosing);
     }
 

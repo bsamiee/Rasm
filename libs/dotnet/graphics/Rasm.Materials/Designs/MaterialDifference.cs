@@ -13,7 +13,6 @@ namespace Rasm.Materials.Designs;
 
 public abstract record MaterialDifference : Difference<MaterialDesign> {
     public string Here { get; }
-
     public string There { get; }
 
     private protected MaterialDifference(Key key, Seq<string> names, string here, string there) : base(key, names) => (Here, There, Turn) = (here, there, 1d);
@@ -100,8 +99,6 @@ internal sealed record EntryDifference : MaterialDifference {
     private string Entry(int at) => string.Create(CultureInfo.InvariantCulture, $"{_list}[{at}]");
 }
 
-// --- [LENDING]
-
 internal sealed record Loan(MaterialDesign Design, string Place) {
     internal Option<string> Json => Design.Json(Place);
 
@@ -151,6 +148,19 @@ internal static class MaterialComparison {
     private sealed record Standing(string Key, string Place) {
         internal string List => Place[..(Place.EndsWith(']') ? Place.LastIndexOf('[') : Place.LastIndexOf('.'))];
         internal bool Named => !Place.EndsWith(']');
+    }
+
+    private sealed record Valued(MaterialDesign From, MaterialDesign To, Field<MaterialDesign> Other, Func<string, string, (string Here, string There, Loan Loan, bool Discrete)> Places)
+        : FieldReader<MaterialDesign, Option<MaterialDifference>> {
+        public override Option<MaterialDifference> Read<T>(Field<MaterialDesign, T> field)
+            => from other in Optional(Other as Field<MaterialDesign, T>)
+               from own in field.Member.Read(From)
+               from value in other.Member.Read(To)
+               where !EqDefault<T>.Equals(own, value)
+               let places = Places(MaterialPath.PathOf(field.Property.Key), MaterialPath.PathOf(other.Property.Key))
+               select (MaterialDifference)new ControlDifference<T>((From, field, own), (To, other, value), places.Here, places.There, places.Loan, places.Discrete);
+
+        public override Option<MaterialDifference> Read<T>(Items<MaterialDesign, T> items) => None;
     }
 
     internal static Fin<Seq<Difference<MaterialDesign>>> Between(MaterialDesign from, MaterialDesign to, Seq<string> states) {
@@ -306,17 +316,4 @@ internal static class MaterialComparison {
     }
 
     private static Seq<string> Entries(MaterialStep step, string list) => step.Names(list).Map(static (name, index) => name.Map(static called => $".{called}").IfNone(() => MaterialRows.Entry(None, index))).Strict();
-
-    private sealed record Valued(MaterialDesign From, MaterialDesign To, Field<MaterialDesign> Other, Func<string, string, (string Here, string There, Loan Loan, bool Discrete)> Places)
-        : FieldReader<MaterialDesign, Option<MaterialDifference>> {
-        public override Option<MaterialDifference> Read<T>(Field<MaterialDesign, T> field)
-            => from other in Optional(Other as Field<MaterialDesign, T>)
-               from own in field.Member.Read(From)
-               from value in other.Member.Read(To)
-               where !EqDefault<T>.Equals(own, value)
-               let places = Places(MaterialPath.PathOf(field.Property.Key), MaterialPath.PathOf(other.Property.Key))
-               select (MaterialDifference)new ControlDifference<T>((From, field, own), (To, other, value), places.Here, places.There, places.Loan, places.Discrete);
-
-        public override Option<MaterialDifference> Read<T>(Items<MaterialDesign, T> items) => None;
-    }
 }

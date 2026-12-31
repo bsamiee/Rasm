@@ -58,7 +58,6 @@ internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T>
         }) { KeepsEnd = Collection.Follows, Behavior = Collection.Transfers(Rows) }.Grown();
 
         bool IsOpen(Key key) => selection.IsSome ? Collection.Selected.Contains(key) : Collection.Opened(key);
-
         float Extent(OutlineRow<CollectionItem<T>> row, bool last) => IsOpen(row.Key) || last ? float.Max(footprint, pitch) : pitch;
 
         View Sheet(OutlineRow<CollectionItem<T>> row, bool last) {

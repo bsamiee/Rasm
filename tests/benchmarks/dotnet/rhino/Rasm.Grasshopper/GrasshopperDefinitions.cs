@@ -3,7 +3,7 @@ using Rasm.Grasshopper.Benchmarks.Components;
 
 namespace Rasm.Grasshopper.Benchmarks;
 
-// --- [DEFINITIONS] ---------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class GrasshopperDefinitions {
     internal static Seq<Hosted> Hosted => [

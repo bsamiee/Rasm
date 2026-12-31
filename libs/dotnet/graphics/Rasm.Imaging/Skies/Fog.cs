@@ -26,25 +26,36 @@ public closed record Fog : IEffect<Fog> {
     public sealed record Depth(
         [property: Range(0d, double.PositiveInfinity)][property: Usual(0d, 1d)] float Variation = 0f, int Seed = 0) : Fog {
         [Range(0d, 20d)][Usual(0d, 3d)] public Varying<float> Density { get; init; } = 1f;
+
         public UnitsNet.Length Start { get; init; }
+
         [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
         public UnitsNet.Length Visibility { get; init; } = UnitsNet.Length.FromMeters(300);
+
         [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
         public Option<UnitsNet.Length> ScaleHeight { get; init; }
+
         public Vector3 Sun { get; init; } = Vector3.UnitZ;
+
         [Range(0d, double.PositiveInfinity)] public float SunGlow { get; init; }
+
         [Range(-0.99d, 0.99d)] public float Forward { get; init; } = 0.76f;
-        internal double AttenuationLength => Visibility.Meters.ToDouble() / double.Log(20d);
+
         public Option<UnitsNet.Length> Cutoff { get; init; }
         public NoiseSource Noise { get; init; } = NoiseSource.Default with { ScaleZ = NoiseSource.Default.ScaleX, Octaves = new Octaves { Detail = 4f, Roughness = 0.2f } };
+
         [Range(1e-3d, double.PositiveInfinity)]
         [Usual(1d, 200d)]
         public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(30);
+
         [Range(1, 64)]
         [Usual(6d, 16d)]
         public int Samples { get; init; } = 12;
+
         public ColorRamp Colors { get; init; } = Ramps.Solid(new Veil().Color);
         public EffectClock Clock { get; init; } = EffectClock.Default;
+
+        internal double AttenuationLength => Visibility.Meters.ToDouble() / double.Log(20d);
 
         public Fin<Depth> HalfGone(UnitsNet.Length distance)
             => from valid in Fault.Unless(distance > Start && Visibility > UnitsNet.Length.Zero && Cutoff.ForAll(end => distance <= end), ImagingReason.Range, distance)
@@ -55,9 +66,11 @@ public closed record Fog : IEffect<Fog> {
     }
 
     public static Fog Default { get; } = new Depth { Start = UnitsNet.Length.FromMeters(4), Visibility = UnitsNet.Length.FromMeters(85), Amount = 0.7f };
+
     public static EffectLook<Fog> GroundFog { get; } = new(nameof(GroundFog), new Veil { Amount = 0.48f }) {
         Where = new Coverage(new CoverageLayer(CoverageSource.Elevation.Default) { Inverted = true }, CoverageSource.Clouds.Default),
     };
+
     public static Fog Haze { get; } = new Veil {
         Color = new(ColourSpace.RgbLinear, Metering.MiddleGray),
         Amount = 0.35f,
@@ -65,6 +78,7 @@ public closed record Fog : IEffect<Fog> {
     };
 
     [Range(0d, 1d)] public float Amount { get; init; } = 1f;
+
     public Option<ShortSideLength> Diffusion { get; init; }
 
     private bool Clear => Amount is 0f || this is Depth { Density.Value: 0f };

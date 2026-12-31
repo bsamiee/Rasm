@@ -21,10 +21,7 @@ public closed record RenderChannel {
         .Filter(static channel => channel is not RenderWindow.StandardChannels.None).Map(static channel => new Standard(channel)).Strict();
 
     internal Seq<Guid> ComponentIds => this is Custom ? [Id] : Components.Map(RenderWindow.ChannelId);
-
     internal Seq<Guid> Ids => Components.Count > 1 ? Id.Cons(ComponentIds) : ComponentIds;
-
-    internal bool CoveredBy(HashSet<Guid> ids) => ids.Contains(Id) || (ComponentIds is { IsEmpty: false } parts && parts.ForAll(ids.Contains));
 
     public Guid Id
         => this switch {
@@ -57,6 +54,8 @@ public closed record RenderChannel {
             Standard standard => standard.Components.Count * sizeof(float),
             Custom { PixelSize: var size } => size,
         };
+
+    internal bool CoveredBy(HashSet<Guid> ids) => ids.Contains(Id) || (ComponentIds is { IsEmpty: false } parts && parts.ForAll(ids.Contains));
 
     // --- [SAMPLES]
 
@@ -181,9 +180,7 @@ public closed record RenderChannel {
     }
 
     private static unsafe rhino_channel_source Borrowed(RenderWindow.Channel channel) => new() { kind = rhino_channel_source_kind.channel, source = (void*)channel.ConstPointer() };
-
     private static unsafe rhino_status Received(rhino_channel_source source, rhino_pixels* pixels) => NativeMethods.rhino_channel_read(&source, pixels);
-
     private static unsafe rhino_status Sent(rhino_channel_source source, rhino_pixels* pixels) => NativeMethods.rhino_channel_write(&source, pixels);
 
     private static nuint Pitch<T>(ReadOnlySpan2D<T> data) where T : unmanaged
@@ -216,6 +213,19 @@ public sealed record ChannelRequest(Option<Seq<Guid>> Listed = default) {
 
     private HashSet<Guid> Coverage => toHashSet(Requested + Standards.Bind(static standard => standard.ComponentIds));
 
+    private Seq<Step<RenderChannels>> Steps
+        => Listed.Match(
+            Some: static ids => {
+                HashSet<Guid> wanted = toHashSet(ids);
+                return Seq(Mode(RenderChannels.Modes.Custom), Step.Of<RenderChannels>(held => {
+                    held.CustomList = [.. ids];
+                    return Matches(held);
+                }) with { Holds = Matches });
+
+                bool Matches(RenderChannels held) => toHashSet(held.CustomList) == wanted;
+            },
+            None: static () => Seq(Mode(RenderChannels.Modes.Automatic)));
+
     public bool Fills(RenderChannel channel) => channel.CoveredBy(Coverage);
 
     public static IO<ChannelRequest> Read(RenderSettingsSource source)
@@ -244,25 +254,11 @@ public sealed record ChannelRequest(Option<Seq<Guid>> Listed = default) {
             RenderChannels.Modes.Automatic => None,
         });
 
-    private Seq<Step<RenderChannels>> Steps
-        => Listed.Match(
-            Some: static ids => {
-                HashSet<Guid> wanted = toHashSet(ids);
-                return Seq(Mode(RenderChannels.Modes.Custom), Step.Of<RenderChannels>(held => {
-                    held.CustomList = [.. ids];
-                    return Matches(held);
-                }) with { Holds = Matches });
-
-                bool Matches(RenderChannels held) => toHashSet(held.CustomList) == wanted;
-            },
-            None: static () => Seq(Mode(RenderChannels.Modes.Automatic)));
-
     private static Step<RenderChannels> Mode(RenderChannels.Modes mode) => Step.Set(static (RenderChannels held) => held.Mode, mode);
 }
 
 public sealed record FrameChannels(Seq<Guid> Requested, HashSet<Guid> Available, Option<Guid> Shown) {
     public static FrameChannels Of(Seq<Guid> channels, Option<Guid> shown = default) => new(channels, toHashSet(channels), shown);
-
     public bool Holds(RenderChannel channel) => Available.Contains(channel.Id);
 }
 
@@ -281,7 +277,6 @@ public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort
                 None: static () => IO.pure(Seq<RenderOwnerId>())));
 
     public static HashMap<Guid, ushort> Unique(Seq<RenderOwnerId> rows) => toHashMap(rows.Filter(static row => row.Owners.Count is 1).Map(static row => (row.Owners[0], row.Id)));
-
     public static ushort Channeled(RhinoDoc doc, Guid owner) => Optional(doc.RenderMaterials.Find(owner)).Map(Channeled).IfNone(() => Channeled(owner));
 
     private static Seq<(ushort Id, Guid Owner)> Numbered(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
@@ -295,6 +290,5 @@ public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort
         };
 
     private static ushort Channeled(RenderMaterial material) => (ushort)(material.RenderHashExclude(CrcRenderHashFlags.ExcludeLinearWorkflow, "") & short.MaxValue);
-
     private static ushort Channeled(Guid found) => (ushort)(RhinoMath.CRC32(0u, found.ToByteArray()) & short.MaxValue);
 }

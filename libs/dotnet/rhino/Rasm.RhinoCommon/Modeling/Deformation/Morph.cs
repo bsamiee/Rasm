@@ -22,25 +22,17 @@ public enum PieceFit { Stretched, Sized, Rigid }
 public closed record Morph {
     public sealed record Bend(Line Axis, Point3d Through) : Morph {
         public Option<double> Angle { get; init; }
-
         public bool Straight { get; init; }
-
         public bool Symmetric { get; init; }
-
         public bool Attenuated { get; init; } = true;
     }
 
     public sealed record Flow(Curve Base, Curve Target) : Morph {
         public bool ReverseBase { get; init; }
-
         public bool ReverseTarget { get; init; }
-
         public bool Stretching { get; init; } = true;
-
         public Option<Surface> Onto { get; init; }
-
         public Option<Interval> Radii { get; init; }
-
         public Option<(Vector3d Base, Vector3d Target)> Stairlike { get; init; }
     }
 
@@ -52,13 +44,11 @@ public closed record Morph {
 
     public sealed record Splop(Plane Plane, Surface Surface, Point2d At) : Morph {
         public Option<double> Scale { get; init; }
-
         public Option<double> Angle { get; init; }
     }
 
     public sealed record Sporph(Surface Base, Surface Target) : Morph {
         public Option<(Point2d Base, Point2d Target)> At { get; init; }
-
         public Option<Vector3d> Normal { get; init; }
     }
 
@@ -68,27 +58,20 @@ public closed record Morph {
 
     public sealed record Taper(Line Axis, double Start, double End) : Morph {
         public bool Flat { get; init; }
-
         public bool Infinite { get; init; }
     }
 
     public sealed record Cage(CageShape Shape) : Morph {
         public Seq<CageLocalizer> Localizers { get; init; }
-
         public Seq<Interval> Within { get; init; }
-
-        public bool HasOpaqueLocalizers => !Opaque.IsEmpty;
-
         internal Seq<byte> Opaque { get; init; }
 
+        public bool HasOpaqueLocalizers => !Opaque.IsEmpty;
         internal bool Whole => Localizers.IsEmpty && Opaque.IsEmpty && Within.IsEmpty;
-
         internal Option<CageLattice> Everywhere => Shape is CageLattice lattice && Whole ? Some(lattice) : None;
 
         public Cage WithoutLocalizers() => this with { Localizers = [], Opaque = [] };
-
         public IO<MorphControl> Control(Conditions conditions) => MorphControls.Create(this, Settings(conditions));
-
         public static IO<(Cage Cage, double Tolerance, bool QuickPreview)> Read(GeometryBase control) => MorphControls.Read(control);
     }
 
@@ -97,17 +80,36 @@ public closed record Morph {
     }
 
     public sealed record Function(Func<Point3d, Point3d> Map) : Morph;
-
     public sealed record Host(SpaceMorph Value) : Morph;
-
     public sealed record Sequence(Seq<Morph> Parts) : Morph;
+
+    internal sealed class PointMap(Func<Point3d, Fin<Point3d>> map) {
+        private Error? _failure;
+
+        internal Option<Point3d> At(Point3d point)
+            => _failure is null
+                ? Try.lift(() => map(point)).Run().Match(
+                    Succ: static moved => Some(moved),
+                    Fail: error => {
+                        _failure = error;
+                        return Option<Point3d>.None;
+                    })
+                : None;
+
+        internal Fin<T> Answered<T>(Fin<T> outcome) => Interlocked.Exchange(ref _failure, value: null) is { } failure ? failure : outcome;
+
+        internal static unsafe rhino_morph_definition Lowered(GCHandle<PointMap> held)
+            => new() { kind = rhino_morph_kind.function, source = new() { function = new() { context = (void*)GCHandle<PointMap>.ToIntPtr(held), place = &Placed } } };
+
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+        private static Point3d Placed(void* context, Point3d point) => GCHandle<PointMap>.FromIntPtr((nint)context).Target.At(point).IfNone(Point3d.Unset);
+    }
 
     internal sealed record NativeMorph(NativeResource Handle, Seq<PointMap> Functions) {
         internal Fin<T> Answered<T>(Fin<T> outcome) => Functions.Rev().Fold(outcome, static (held, function) => function.Answered(held));
     }
 
     internal readonly union Part(MorphControl, Func<Point3d, Fin<Point3d>>, rhino_morph_definition);
-
     internal readonly union Built(NativeMorph, MorphControl, Func<Point3d, Fin<Point3d>>);
 
     private static readonly Func<Type, Option<FieldInfo>> s_address = memoUnsafe(static (Type type) => Conversions.Required(
@@ -217,7 +219,6 @@ public closed record Morph {
         };
 
     private static Part PointsMap(Func<Point3d, Point3d> map) => new Func<Point3d, Fin<Point3d>>(point => map(point));
-
     private static IO<Part> Stated(bool native, rhino_morph_definition definition) => native ? IO.pure<Part>(definition) : IO.fail<Part>(Native.Unavailable);
 
     private IO<Part> Hosted<TMorph>(bool native, Func<TMorph> create, Func<TMorph, bool> valid) where TMorph : SpaceMorph, IDisposable
@@ -252,31 +253,20 @@ public closed record Morph {
     private unsafe Fin<NativeResource> Joined(Seq<rhino_morph_definition> definitions)
         => Native.Pinned(definitions, parts => Native.Value<nint>(this, morph => NativeMethods.rhino_morph_create(parts, (nuint)definitions.Count, (rhino_morph**)morph)))
             .Map(static address => new NativeResource(address, static held => NativeMethods.rhino_morph_destroy((rhino_morph*)held)));
-
-    internal sealed class PointMap(Func<Point3d, Fin<Point3d>> map) {
-        private Error? _failure;
-
-        internal Option<Point3d> At(Point3d point)
-            => _failure is null
-                ? Try.lift(() => map(point)).Run().Match(
-                    Succ: static moved => Some(moved),
-                    Fail: error => {
-                        _failure = error;
-                        return Option<Point3d>.None;
-                    })
-                : None;
-
-        internal Fin<T> Answered<T>(Fin<T> outcome) => Interlocked.Exchange(ref _failure, value: null) is { } failure ? failure : outcome;
-
-        internal static unsafe rhino_morph_definition Lowered(GCHandle<PointMap> held)
-            => new() { kind = rhino_morph_kind.function, source = new() { function = new() { context = (void*)GCHandle<PointMap>.ToIntPtr(held), place = &Placed } } };
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        private static Point3d Placed(void* context, Point3d point) => GCHandle<PointMap>.FromIntPtr((nint)context).Target.At(point).IfNone(Point3d.Unset);
-    }
 }
 
 public sealed class PreparedMorph {
+    private sealed class PointMorph : SpaceMorph {
+        private readonly Morph.PointMap _map;
+
+        internal PointMorph(Morph.PointMap map, rhino_morph_settings settings)
+            => (_map, Tolerance, PreserveStructure, QuickPreview) = (map, settings.tolerance, settings.preserve_structure, settings.quick_preview);
+
+        internal Fin<Unit> Applied(GeometryBase piece) => _map.Answered(Fault.Unless(Morph(piece), RhinoReason.Declined, piece.ObjectType));
+
+        public override Point3d MorphPoint(Point3d point) => _map.At(point).IfNone(point);
+    }
+
     private static readonly Seq<Vector3d> s_axes = [Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis];
     private static readonly int s_probes = 1 + 2 * s_axes.Count;
 
@@ -333,7 +323,6 @@ public sealed class PreparedMorph {
             .Bind(moved => IO.lift(() => Calls.Each(at, (point, index) => Tangent(point, moved.Skip(s_probes * index).Take(s_probes).Strict(), index))));
 
     private Seq<Point3d> Probed(Point3d at) => [at, .. s_axes.Bind(axis => Seq(at + Reach(at) * axis, at - Reach(at) * axis))];
-
     private double Reach(Point3d at) => double.Max(_settings.tolerance, RhinoMath.SqrtEpsilon * double.Max(1d, at.MaximumCoordinate));
 
     private Fin<Transform> Tangent(Point3d at, Seq<Point3d> moved, int index) {
@@ -425,17 +414,6 @@ public sealed class PreparedMorph {
             Func<Point3d, Fin<Point3d>> map => new PointMorph(new Morph.PointMap(map), settings).Applied(piece),
             null => Fault.Of(RhinoReason.Unavailable, _source),
         });
-    }
-
-    private sealed class PointMorph : SpaceMorph {
-        private readonly Morph.PointMap _map;
-
-        internal PointMorph(Morph.PointMap map, rhino_morph_settings settings)
-            => (_map, Tolerance, PreserveStructure, QuickPreview) = (map, settings.tolerance, settings.preserve_structure, settings.quick_preview);
-
-        internal Fin<Unit> Applied(GeometryBase piece) => _map.Answered(Fault.Unless(Morph(piece), RhinoReason.Declined, piece.ObjectType));
-
-        public override Point3d MorphPoint(Point3d point) => _map.At(point).IfNone(point);
     }
 }
 

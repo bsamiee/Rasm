@@ -12,11 +12,6 @@ namespace Rasm.Imaging.Tests.Analysis;
 public sealed class LightFitTests {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(240, 160).ThrowIfFail();
 
-    private static PixelFrame Photograph(Func<Vector2, Vector3> light)
-        => new(default, s_extent, s_extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
-            PixelSamples.Fill(s_extent.Width, s_extent.Height, at => new Vector4(
-                light(new((2f * at.X + 1f) / s_extent.Width - 1f, 1f - (2f * at.Y + 1f) / s_extent.Height)) * ((at.X + at.Y) % 2 is 0 ? 1.4f : 0.6f), 1f)));
-
     [Theory]
     [InlineData(4000f)]
     [InlineData(float.PositiveInfinity)]
@@ -34,4 +29,9 @@ public sealed class LightFitTests {
         Assert.InRange(found.Sky.Level, 0.18f, 0.22f);
         Assert.InRange(float.Exp2(lamp.Stops) * float.Pi / (4f * sharpness), 7f, float.IsFinite(sun) ? 9f : float.MaxValue);
     }
+
+    private static PixelFrame Photograph(Func<Vector2, Vector3> light)
+        => new(default, s_extent, s_extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
+            PixelSamples.Fill(s_extent.Width, s_extent.Height, at => new Vector4(
+                light(new((2f * at.X + 1f) / s_extent.Width - 1f, 1f - (2f * at.Y + 1f) / s_extent.Height)) * ((at.X + at.Y) % 2 is 0 ? 1.4f : 0.6f), 1f)));
 }

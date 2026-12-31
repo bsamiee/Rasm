@@ -7,11 +7,8 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 public sealed record EdgeCurves : IOperation<GeometryBase, Shapes<Curve>> {
     public Option<EdgeAdjacency> Valence { get; init; }
-
     public Option<ComponentIndex> Around { get; init; }
-
     public Option<CurveCombination.Joined> Join { get; init; }
-
     public bool ClampEnds { get; init; } = true;
 
     public IO<Shapes<Curve>> Run(Conditions conditions, GeometryBase geometry)

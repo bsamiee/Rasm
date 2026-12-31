@@ -17,6 +17,7 @@ public sealed partial class AgXLook {
     public static readonly AgXLook Punchy = new("punchy", [
         .. (ToneZones.Neutral(GradingStyle.Log) with { Shadows = new() { Red = 0.2f, Green = 0.2f, Blue = 0.2f, Master = 0.35f, Start = 0.4f, Width = 0.3f } }).Graded(GradingStyle.Log).ToSeq(),
         new ColorTransform.Cdl(Vector3.One, Vector3.Zero, new Vector3(1.0912f), 1f)]);
+
     public static readonly AgXLook Greyscale = new("greyscale", [LutSpace.Filmic.Back, ViewTransform.AgXGreyscale, LutSpace.Filmic.Into]);
     public static readonly AgXLook VeryHighContrast = new("very-high-contrast", Contrasted(1.57f, 0.9f));
     public static readonly AgXLook HighContrast = new("high-contrast", Contrasted(1.4f, 0.95f));
@@ -63,18 +64,18 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Rec2100PqSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Pq.Standard), Gamut.StandardRgb);
     public static DisplayDevice Rec2100HlgHdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.High));
     public static DisplayDevice Rec2100HlgSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.Standard), Gamut.StandardRgb);
-    public static DisplayDevice Default => Srgb;
-
-    private readonly Option<Luminance> _black;
-
-    public Luminance Black { get => _black.IfNone(() => Luminance.FromNits(Encoding.Transfer.Range.MinLuminance)); init => _black = value; }
-
-    public float Headroom => (float)(Peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance);
 
     public static Seq<(string Name, DisplayDevice Value)> NamedValues { get; } = [
         ("sRGB", Srgb), ("Display P3", DisplayP3), ("Rec. 1886", Rec1886), ("Rec. 2020", Rec2020),
         ("Rec. 2100 PQ", Rec2100PqHdr), ("Rec. 2100 PQ, SDR", Rec2100PqSdr), ("Rec. 2100 HLG", Rec2100HlgHdr), ("Rec. 2100 HLG, SDR", Rec2100HlgSdr),
     ];
+
+    private readonly Option<Luminance> _black;
+
+    public Luminance Black { get => _black.IfNone(() => Luminance.FromNits(Encoding.Transfer.Range.MinLuminance)); init => _black = value; }
+
+    public static DisplayDevice Default => Srgb;
+    public float Headroom => (float)(Peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance);
 
     static Option<string> INamedValues<DisplayDevice>.Described(DisplayDevice value)
         => NamedValues.Exists(named => named.Value == value) ? None : Some(value.Encoding.Gamut.Configuration.Rgb.Name);
@@ -91,6 +92,12 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
 }
 
 public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
+    internal static ColorTransform AgXGreyscale { get; } =
+        new ColorTransform.Affine(Gamut.Columns(static rgb => new Vector3(Vector3.Dot(new(0.2589235355689848f, 0.6104985346066525f, 0.13057792982436284f), rgb))));
+
+    public static ViewTransform PbrNeutral { get; } = Of(ColorEncoding.LinearSrgb, new ColorTransform.FixedFunction(FixedFunctionStyle.PbrNeutral));
+    public static ViewTransform AcesFitted { get; } = Of(ColorEncoding.LinearSrgb, new ColorTransform.FixedFunction(FixedFunctionStyle.AcesFitted));
+
     // --- [FORMATION]
 
     public ColorTransform Formed(ColorEncoding source, ColorEncoding target) => ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
@@ -116,9 +123,6 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     }
 
     // --- [TABLES]
-
-    internal static ColorTransform AgXGreyscale { get; } =
-        new ColorTransform.Affine(Gamut.Columns(static rgb => new Vector3(Vector3.Dot(new(0.2589235355689848f, 0.6104985346066525f, 0.13057792982436284f), rgb))));
 
     internal static Fin<LutSpace> AgXLog() => ViewTables.Lattice("luminance_compensation_bt2020.cube").Map(LutSpace.AgX);
 
@@ -150,10 +154,6 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
            select new ViewTransform(shaper.Encoding, [shaper.Into, table], Some(shaper.Encoding));
 
     // --- [CURVES]
-
-    public static ViewTransform PbrNeutral { get; } = Of(ColorEncoding.LinearSrgb, new ColorTransform.FixedFunction(FixedFunctionStyle.PbrNeutral));
-
-    public static ViewTransform AcesFitted { get; } = Of(ColorEncoding.LinearSrgb, new ColorTransform.FixedFunction(FixedFunctionStyle.AcesFitted));
 
     internal static Fin<ViewTransform> Aces(DisplayDevice device)
         => Fault.Unless(device.Peak.Nits.ToDouble() is >= 100d and <= 10_000d, ImagingReason.Range, device.Peak).Map(_ => new ViewTransform(

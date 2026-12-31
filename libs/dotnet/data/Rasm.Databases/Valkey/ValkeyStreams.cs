@@ -66,19 +66,6 @@ public static class ValkeyStreams {
                 .As()
                 .Bind(_ => engine.Stream(channel, (connection, _) => Read(connection, channel, after, limit))));
 
-    private static IO<StreamCursor> Appended(ValkeyConnection connection, IO<Instant> now, string channel, string key,
-        ChangeKind kind, Option<string> data, Option<long> maxLength, bool approximate)
-        => from at in now
-           from id in IO.liftVAsync(env => {
-               ReadOnlySpan<NameValueEntry> fields = [
-                   new("key", key), new("kind", (int)kind), new("at", at.ToUnixTimeTicks()),
-                   .. data.Map(static payload => new NameValueEntry("data", payload)).ToSeq(),
-               ];
-               StreamAddOptions options = new() { MaxLength = maxLength.ToNullable(), Approximate = approximate };
-               return connection.Database.Streams.AddAsync(Keyspace.StreamKey(channel), fields, in options, cancellationToken: env.Token);
-           }).MapFail(ValkeyConnection.Faulted)
-           select new StreamCursor(id.ToString(), Some(connection.ConnectionEpoch));
-
     private static IO<StreamNoticeBatch> Read(ValkeyConnection connection, string channel, Option<StreamCursor> after, int limit) {
         return IO.lift(() => connection.ConnectionEpoch).Bind(Read);
 
@@ -113,6 +100,19 @@ public static class ValkeyStreams {
             }
         }
     }
+
+    private static IO<StreamCursor> Appended(ValkeyConnection connection, IO<Instant> now, string channel, string key,
+        ChangeKind kind, Option<string> data, Option<long> maxLength, bool approximate)
+        => from at in now
+           from id in IO.liftVAsync(env => {
+               ReadOnlySpan<NameValueEntry> fields = [
+                   new("key", key), new("kind", (int)kind), new("at", at.ToUnixTimeTicks()),
+                   .. data.Map(static payload => new NameValueEntry("data", payload)).ToSeq(),
+               ];
+               StreamAddOptions options = new() { MaxLength = maxLength.ToNullable(), Approximate = approximate };
+               return connection.Database.Streams.AddAsync(Keyspace.StreamKey(channel), fields, in options, cancellationToken: env.Token);
+           }).MapFail(ValkeyConnection.Faulted)
+           select new StreamCursor(id.ToString(), Some(connection.ConnectionEpoch));
 
     private static bool IsOrigin(string id) => StreamCursor.Position(id).Exists(static position => position is (0UL, 0UL));
 

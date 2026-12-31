@@ -44,27 +44,13 @@ public sealed record ArchName(string Title, double Rise = 0d) {
     private const CompareOptions Loose = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols;
 
     private static readonly CompareInfo s_letters = CultureInfo.GetCultureInfo("fa").CompareInfo;
-
     private static readonly Lazy<Seq<(ArchName Name, ArchShape Shape)>> s_all = new(static () => toSeq(ArchType.Items).Bind(Shaped).Strict());
 
     public Option<string> Persian { get; init; }
-
     public Seq<string> Spellings { get; init; }
-
     public Option<ArchSource> Source { get; init; }
 
     public static Seq<(ArchName Name, ArchShape Shape)> All => s_all.Value;
-
-    private static Seq<(ArchName Name, ArchShape Shape)> Shaped(ArchType type) {
-        ArchShape own = ArchShape.First(type);
-        Seq<ArchName> names = type.Names;
-        return (names.Exists(name => name.Rise == own.Rise)
-            ? names.Map(name => name.Rise == own.Rise ? name with { Spellings = name.Spellings.Add(type.Title) } : name)
-            : new ArchName(type.Title, own.Rise).Cons(names))
-            .Map(name => (name, own.Taking(type, name.Rise)));
-    }
-
-    // --- [SEARCH]
 
     public static Seq<(ArchName Name, ArchShape Shape)> Search(string text) {
         Seq<string> words = toSeq(text.Split(default(char[]), StringSplitOptions.RemoveEmptyEntries)).Filter(static word => word.Any(char.IsLetterOrDigit)).Strict();
@@ -79,4 +65,13 @@ public sealed record ArchName(string Title, double Rise = 0d) {
             .Filter(spelling => words.ForAll(word => s_letters.IndexOf(spelling, word, Loose) >= 0))
             .Map(spelling => s_letters.Compare(spelling, text, Loose) is 0 ? 0 : s_letters.IsPrefix(spelling, text, Loose) ? 1 : 2)
             .Min<Seq, int>();
+
+    private static Seq<(ArchName Name, ArchShape Shape)> Shaped(ArchType type) {
+        ArchShape own = ArchShape.First(type);
+        Seq<ArchName> names = type.Names;
+        return (names.Exists(name => name.Rise == own.Rise)
+            ? names.Map(name => name.Rise == own.Rise ? name with { Spellings = name.Spellings.Add(type.Title) } : name)
+            : new ArchName(type.Title, own.Rise).Cons(names))
+            .Map(name => (name, own.Taking(type, name.Rise)));
+    }
 }

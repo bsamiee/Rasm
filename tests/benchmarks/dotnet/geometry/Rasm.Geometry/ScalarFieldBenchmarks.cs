@@ -17,6 +17,7 @@ public enum PrimitiveSpacing {
 public class ScalarFieldBenchmarks {
     private const int SamplesPerAxis = 16;
     private const int Samples = SamplesPerAxis * SamplesPerAxis * SamplesPerAxis;
+
     private ScalarField? _field;
     private Seq<ScalarField> _shapes = [];
     private ImmutableArray<Vector3D<double>> _lattice = [];

@@ -23,6 +23,7 @@ public sealed record Diff(CodeView Original, CodeView Modified) : View.Component
     public int MinimumMoveLength { get; init; } = 20;
     public Option<Func<string, string>> Normal { get; init; }
     public Func<string, Seq<int>> Breaks { get; init; } = TextBoundaries.Words;
+
     public bool Unified { get; init; }
     public Option<int> Context { get; init; } = 3;
     public Option<Bound<HashSet<Key>>> Open { get; init; }
@@ -59,9 +60,7 @@ public sealed record Diff(CodeView Original, CodeView Modified) : View.Component
             hits, new Text(reader.Say("Changes", ("count", compared.Starts.Count))) { Role = TypeRole.Note }.Cons(reader.Steps("Changes.Previous", "Changes.Next", Change)));
 
         static int RowOf(Key key) => key is Key.Position { Index: var row } ? (int)row : 0;
-
         static View Named(View line) => line with { Accessibility = line.Accessibility with { Role = AccessibilityRole.Group } };
-
         static View Beside(View first, View second) => new Flex(PhysicalAxis.Horizontal, first.Grown(), Divider(PhysicalAxis.Horizontal), second.Grown()) { Gap = Gap.Row }.Grown();
 
         View Column(Func<int, View> element)
@@ -113,6 +112,7 @@ internal sealed class Comparison {
     private readonly (HashMap<int, int> ToModified, HashMap<int, int> ToOriginal) _partners;
     private readonly (HashMap<int, int> ToModified, HashMap<int, int> ToOriginal) _moves;
     private readonly Func<string, Seq<int>> _breaks;
+
     private readonly AtomHashMap<(int Original, int Modified), Seq<(System.Range Original, System.Range Modified)>> _refined
         = AtomHashMap<(int Original, int Modified), Seq<(System.Range Original, System.Range Modified)>>();
 
@@ -227,13 +227,11 @@ internal sealed class Comparison {
         });
 
     private static string[] Parts(string text, Seq<int> stops) => [.. stops.Zip(stops.Tail, (start, end) => text[start..end])];
-
     private static System.Range Placed(System.Range parts, Seq<int> stops) => stops[parts.Start.Value]..stops[parts.End.Value];
 
     // --- [RANGES]
 
     private static int Length(System.Range range) => range.End.Value - range.Start.Value;
-
     private static Seq<int> Spanned(System.Range range) => toSeq(Range(range.Start.Value, Length(range)));
 
     private static Seq<(Option<int> Original, Option<int> Modified)> Paired(System.Range original, System.Range modified)

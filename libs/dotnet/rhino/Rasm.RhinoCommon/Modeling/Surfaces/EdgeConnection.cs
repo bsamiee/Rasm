@@ -37,6 +37,7 @@ public closed record EdgeConnection : IOperation<(BoundaryCurve First, BoundaryC
 
     public sealed record Merge : EdgeConnection {
         [Range(0d, 1d)] public double Roundness { get; init; } = 1d;
+
         public bool Smooth { get; init; } = true;
         public Option<(Point2d First, Point2d Second)> Picks { get; init; }
     }

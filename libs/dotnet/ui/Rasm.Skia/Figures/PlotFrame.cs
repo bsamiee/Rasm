@@ -19,7 +19,6 @@ public sealed record PlotFrame {
     internal PlotFrame(PlotPlane plane, SKMatrix matrix) => (Plane, Matrix) = (plane, matrix);
 
     public bool Rectilinear => Plane.Separable && Matrix is { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f };
-
     public SKRect Box => Matrix.MapRect(SKRect.Create(1f, 1f));
 
     internal bool Resolves => Plane.Dimensions.ForAll(held => held.Axis.Resolves(Pixels(held.Along)));
@@ -41,7 +40,6 @@ public sealed record PlotFrame {
     // --- [PROJECTION]
 
     public SKPoint Point(Vector2 value) => Map(value, wrap: true);
-
     public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
 
     public SKPoint[] Placed(Seq<Vector2> values) {
@@ -59,19 +57,6 @@ public sealed record PlotFrame {
         SKPoint[] placed = MemoryMarshal.Cast<Vector2, SKPoint>(fractions.AsSpan()).ToArray();
         Mapped(MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan()));
         return placed;
-    }
-
-    private SKPoint Map(Vector2 value, bool wrap) {
-        Span<Vector2> point = [value];
-        if (wrap) Plane.Wrapped(point);
-        Mapped(point);
-        return point[0];
-    }
-
-    private void Mapped(Span<Vector2> fractions) {
-        Plane.Projected(fractions);
-        Span<SKPoint> points = MemoryMarshal.Cast<Vector2, SKPoint>(fractions);
-        Matrix.MapPoints(points, points);
     }
 
     internal SKPoint[] Edge(Vector2[] fractions, bool closed, Pen pen)
@@ -115,12 +100,23 @@ public sealed record PlotFrame {
         }
     }
 
+    private SKPoint Map(Vector2 value, bool wrap) {
+        Span<Vector2> point = [value];
+        if (wrap) Plane.Wrapped(point);
+        Mapped(point);
+        return point[0];
+    }
+
+    private void Mapped(Span<Vector2> fractions) {
+        Plane.Projected(fractions);
+        Span<SKPoint> points = MemoryMarshal.Cast<Vector2, SKPoint>(fractions);
+        Matrix.MapPoints(points, points);
+    }
+
     // --- [UNPROJECTION]
 
     public Option<Vector2> At(SKPoint local) => Valued(local).Map(Plane.Constrained);
-
     public Option<Vector2> Valued(SKPoint local) => _inverse.Map(inverse => Plane.Value(inverse.MapPoint(local)));
-
     public Option<Seq<Vector2>> Valued(SKPoint[] local) => _inverse.Map(held => Unplaced(held, local));
 
     public Option<Figure.Path> Valued(Figure.Path local)
@@ -129,21 +125,6 @@ public sealed record PlotFrame {
             Holes = local.Holes.Map(hole => Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(hole.AsSpan()))).Strict(),
             Straight = true,
         });
-
-    private Seq<Vector2> Unplaced(SKMatrix inverse, ReadOnlySpan<SKPoint> local) {
-        Vector2[] square = new Vector2[local.Length];
-        inverse.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(square.AsSpan()), local);
-        Plane.Unprojected(square);
-        return toSeq(square);
-    }
-
-    internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
-        => Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));
-
-    internal Option<Vector2> Delta(SKPoint origin, SKPoint target)
-        => from start in Valued(origin)
-           from end in Valued(target)
-           select Plane.Dimensions.Fold(Vector2.Zero, (travel, held) => held.Along.With(travel, held.Axis.Delta(held.Along.Of(start), held.Along.Of(end))));
 
     public Fin<Seq<Figure>> Dimensioned(Vector2 start, Vector2 end, float offset, Vector2 tick, float extension, Seq<Span> text) {
         (Vector2 origin, Vector2 target) = (Point(start), Point(end));
@@ -157,6 +138,21 @@ public sealed record PlotFrame {
                    .Filter(static values => values.ForAll(Figure.Placeable)).ToFin(Fault.Of(SkiaReason.Unfit, (start, end)))
                let lines = toSeq(points.Chunk(2)).Map(static pair => new Figure.Path(toSeq(pair))).Strict()
                select (Seq<Figure>)[.. lines, new Figure.Label(lines[0], text)];
+    }
+
+    internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
+        => Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));
+
+    internal Option<Vector2> Delta(SKPoint origin, SKPoint target)
+        => from start in Valued(origin)
+           from end in Valued(target)
+           select Plane.Dimensions.Fold(Vector2.Zero, (travel, held) => held.Along.With(travel, held.Axis.Delta(held.Along.Of(start), held.Along.Of(end))));
+
+    private Seq<Vector2> Unplaced(SKMatrix inverse, ReadOnlySpan<SKPoint> local) {
+        Vector2[] square = new Vector2[local.Length];
+        inverse.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(square.AsSpan()), local);
+        Plane.Unprojected(square);
+        return toSeq(square);
     }
 
     // --- [BOUNDS]
@@ -173,15 +169,12 @@ public sealed record PlotFrame {
     // --- [STEPS]
 
     internal int Sign(PhysicalAxis along) => along.Map(horizontal: MathF.Sign(Matrix.ScaleX), vertical: MathF.Sign(Matrix.ScaleY));
-
     internal int Sign(Bearing toward) => toward.Sign * Sign(toward.Along);
 
     internal Vector2 Stepped(Vector2 held, PhysicalAxis along, int steps, float least)
         => Free(along).Map(free => free.Along.With(held, free.Axis.Snapped(free.Along.Of(held), steps, least / Pixels(free.Along)))).IfNone(held);
 
     internal Vector2 Ended(Vector2 held, PhysicalAxis along, int sign) => Free(along).Map(free => free.Along.With(held, sign > 0 ? free.Axis.Domain.To : free.Axis.Domain.From)).IfNone(held);
-
-    private Option<(PhysicalAxis Along, Axis Axis)> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
 
     internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) {
         SKPoint position = Point(raw);
@@ -190,12 +183,14 @@ public sealed record PlotFrame {
             .Where(detent => double.IsFinite(detent.Distance) && detent.Distance <= reach)
             .DefaultIfEmpty().MinBy(static detent => detent.Distance).Index;
     }
+
+    private Option<(PhysicalAxis Along, Axis Axis)> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
 }
 
 internal sealed record Pen(float Stroke, float Spacing) {
-    private readonly Option<SKMatrix> _inverse = Some(SKMatrix.Identity);
-
     public static Pen Hit { get; } = new(0f, 0f);
+
+    private readonly Option<SKMatrix> _inverse = Some(SKMatrix.Identity);
 
     public float Icon { get; init; }
     public SKMatrix Device { get; init { field = value.Canonical; _inverse = field.Inverse; } } = SKMatrix.Identity;

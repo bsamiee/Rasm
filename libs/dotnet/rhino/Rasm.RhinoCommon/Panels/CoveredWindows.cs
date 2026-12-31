@@ -34,6 +34,9 @@ internal sealed partial class CoveredWindows : IDisposable {
         _hook = SetWinEventHook(LocationChanged, LocationChanged, 0, _moved, (uint)Environment.ProcessId, 0, 0);
     }
 
+    internal Seq<(CoveredView Covered, nint Root, SKRect Frame)> Regions => _views.Choose(static view => Placed(view.View).Map(area => (view, GetAncestor(view.View, Root),
+        view.Part.Map(part => SKRect.Create(area.Location + part.Location, part.Size)).IfNone(area)))).Strict();
+
     [LibraryImport("user32")]
     private static partial nint GetAncestor(nint window, uint relation);
 
@@ -60,28 +63,22 @@ internal sealed partial class CoveredWindows : IDisposable {
 
     // --- [PLACEMENT]
 
-    internal Seq<(CoveredView Covered, nint Root, SKRect Frame)> Regions => _views.Choose(static view => Placed(view.View).Map(area => (view, GetAncestor(view.View, Root),
-        view.Part.Map(part => SKRect.Create(area.Location + part.Location, part.Size)).IfNone(area)))).Strict();
-
-    private static Option<SKRect> Placed(nint window) {
-        if (GetClientRect(window, out Edges area) is 0) return None;
-        _ = MapWindowPoints(window, 0, ref area, 2);
-        RectangleF logical = RhinoAppearance.Logical(System.Drawing.Rectangle.FromLTRB(area.Left, area.Top, area.Right, area.Bottom));
-        return SKRect.Create(logical.X, logical.Y, logical.Width, logical.Height);
-    }
-
     internal static float Scale(nint window) => GetDpiForWindow(window) / LogicalDpi;
-
     internal static bool Holds(nint root, nint window) => GetAncestor(window, Root) == root;
-
     internal static bool IsForeground(nint window) => GetForegroundWindow() == window;
-
     internal static void Activate(nint window) => _ = SetActiveWindow(window);
 
     internal static void Own(FloatingForm form, nint owner) {
         if (form.ControlObject is not System.Windows.Window window) return;
         System.Windows.Interop.WindowInteropHelper native = new(window);
         if (native.Owner != owner) native.Owner = owner;
+    }
+
+    private static Option<SKRect> Placed(nint window) {
+        if (GetClientRect(window, out Edges area) is 0) return None;
+        _ = MapWindowPoints(window, 0, ref area, 2);
+        RectangleF logical = RhinoAppearance.Logical(System.Drawing.Rectangle.FromLTRB(area.Left, area.Top, area.Right, area.Bottom));
+        return SKRect.Create(logical.X, logical.Y, logical.Width, logical.Height);
     }
 
     // --- [CLEANUP]

@@ -27,55 +27,32 @@ public static class Conversions {
     // --- [SENTINELS]
 
     public static Guid Unset(Option<Guid> id) => id.IfNone(Guid.Empty);
-
     public static int Unset(Option<int> index) => index.IfNone(-1);
-
     public static uint Unset(Option<uint> serial) => serial.IfNone(0u);
-
     public static string Unset(Option<string> text) => text.IfNone("");
-
     public static double Unset(Option<double> scalar) => scalar.IfNone(RhinoMath.UnsetValue);
-
     public static Interval Unset(Option<Interval> domain) => domain.IfNone(Interval.Unset);
-
     public static Point3d Unset(Option<Point3d> point) => point.IfNone(Point3d.Unset);
-
     public static Vector3d Unset(Option<Vector3d> vector) => vector.IfNone(Vector3d.Unset);
-
     public static ComponentIndex Unset(Option<ComponentIndex> index) => index.IfNone(ComponentIndex.Unset);
-
     public static Color Unset(Option<Color> color) => color.IfNone(Color.Empty);
-
     public static Transform Unset(Option<Transform> transform) => transform.IfNone(Transform.Unset);
 
     public static Option<T> Present<T>(bool present, T value) => present ? Some(value) : None;
-
     public static Option<Guid> Present(Guid id) => Present(id != Guid.Empty, id);
-
     public static Option<int> Present(int index) => Present(index >= 0, index);
-
     public static Option<uint> Present(uint serial) => Present(serial is not 0u, serial);
-
     public static Option<string> Present(string? text) => Optional(text).Filter(static value => value.Length > 0);
-
     public static Option<double> Present(double scalar) => Present(RhinoMath.IsValidDouble(scalar), scalar);
-
     public static Option<Point3d> Present(Point3d point) => Present(point.IsValid, point);
-
     public static Option<Vector3d> Present(Vector3d vector) => Present(vector.IsValid, vector);
-
     public static Option<Plane> Present(Plane plane) => Present(plane.IsValid, plane);
-
     public static Option<Line> Present(Line line) => Present(line.IsValid, line);
-
     public static Option<BoundingBox> Present(BoundingBox box) => Present(box.IsValid, box);
-
     public static Option<ComponentIndex> Present(ComponentIndex index) => Present(!index.IsUnset(), index);
-
     public static Option<Color> Present(Color color) => Present(color.A is not 0, color);
 
     public static Option<uint> Serial(RhinoDoc? document) => Optional(document).Bind(static value => Present(value.RuntimeSerialNumber));
-
     internal static Option<RhinoDoc> Document(uint serial) => Present(serial).Bind(static id => Optional(RhinoDoc.FromRuntimeSerialNumber(id)));
 
     // --- [SEQUENCES]
@@ -92,7 +69,6 @@ public static class Conversions {
     // --- [TIME]
 
     public static Option<NodaTime.LocalDateTime> Present(DateTime value) => Present(value != DateTime.MinValue, value).Map(NodaTime.LocalDateTime.FromDateTime);
-
     public static Option<NodaTime.LocalDateTime> Present(DateTime? value) => Optional(value).Bind(Present);
 
     public static Fin<int> Whole(NodaTime.Duration span, NodaTime.Duration step)
@@ -104,7 +80,6 @@ public static class Conversions {
     // --- [BOUNDS]
 
     public static Fin<Unit> Within(int index, int itemCount) => Fault.Unless(index >= 0 && index < itemCount, RhinoReason.OutOfRange, itemCount, index);
-
     public static Fin<double> Within(Interval domain, double parameter) => domain.IncludesParameter(parameter) ? parameter : Fault.Of(RhinoReason.OutOfRange, (domain, parameter));
 
     // --- [GEOMETRY]

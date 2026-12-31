@@ -31,7 +31,6 @@ namespace Rasm.RhinoCommon.Imaging;
 
 public static class SkyLighting {
     private sealed record Moment(Sky Sky, Color Sun);
-
     private sealed record Shine(PixelFrame Around, Seq<EffectLamp.Distant> Lamps, float Exposed);
 
     private const int Fine = 2_048;

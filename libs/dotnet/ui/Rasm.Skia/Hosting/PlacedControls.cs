@@ -15,7 +15,6 @@ public sealed class PlacedControls<TControl>(
     private HashMap<Key, (TControl Control, (SKRect Frame, SKRect Clip) At)> _placed;
 
     public HashMap<Key, TControl> Controls => _placed.Map(static held => held.Control);
-
     public IO<Unit> Released => IO.lift(() => Removed([]).RunEvery()).Flatten();
 
     public IO<Unit> Show(PresentedPane pane, SKPoint origin = default)

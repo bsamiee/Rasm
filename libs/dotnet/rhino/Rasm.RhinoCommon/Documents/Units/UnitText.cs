@@ -13,8 +13,8 @@ namespace Rasm.RhinoCommon.Documents.Units;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class UnitText {
-
-    // --- [LENGTHS]
+    [GeneratedRegex("(?<=[0-9])\\s+(?<over>[0-9]+)/(?<under>[0-9]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex MixedNumber { get; }
 
     public static IO<UnitsNet.Length> ParseLength(string text, LengthUnit unit, Option<StringParserSettings> settings = default)
         => IO.lift(() => from read in Parsed(text, unit, settings)
@@ -26,6 +26,37 @@ public static partial class UnitText {
         => IO.lift(() => from read in Parsed(text, LengthUnit.None, settings)
                          from bare in Fault.Unless(read.Unit.IsNone, RhinoReason.Unreadable, text)
                          select read.Value);
+
+    public static IO<DrawingScale> ParseScale(string text, LengthUnit unit, Option<StringParserSettings> settings = default)
+        => IO.lift(() => text.Split(':', '=') is [var left, var right]
+            ? from paper in Parsed(left, unit, settings)
+              from model in Parsed(right, unit, settings)
+              from positive in Fault.Unless(paper.Value > 0d && model.Value > 0d, RhinoReason.Unreadable, text)
+              from comparable in Fault.Unless(paper.Unit.IsSome == model.Unit.IsSome || !LengthUnit.IsNone(in unit), RhinoReason.Unreadable, text)
+              from drawn in Measured(paper, unit)
+              from built in Measured(model, unit)
+              from scale in DrawingScale.Between(drawn, built)
+              select scale
+            : Fault.Of(RhinoReason.Unreadable, text));
+
+    public static IO<Angle> ParseAngle(string text, Option<StringParserSettings> settings = default)
+        => IO.lift(() => {
+            StringParserSettings parsing = settings.IfNone(static () => StringParserSettings.DefaultParseSettings);
+            StringParserSettings? results = null;
+            AngleUnitSystem written = AngleUnitSystem.None;
+            int count = StringParser.ParseAngleExpession(Plain(text), 0, -1, parsing, AngleUnitSystem.Radians, out double radians, ref results, ref written);
+            return from whole in Fault.Unless(count > 0 && count == text.Length && RhinoMath.IsValidDouble(radians), RhinoReason.Unreadable, text)
+                   from exact in Quantities.TryExact(radians)
+                   from system in Conversions.Known(written is AngleUnitSystem.None ? parsing.DefaultAngleUnitSystem : written)
+                   select Angle.FromRadians(exact).ToUnit(system switch {
+                       AngleUnitSystem.Turns => Revolution,
+                       AngleUnitSystem.Degrees => Degree,
+                       AngleUnitSystem.Minutes => Arcminute,
+                       AngleUnitSystem.Seconds => Arcsecond,
+                       AngleUnitSystem.Gradians => Gradian,
+                       AngleUnitSystem.None or AngleUnitSystem.Radians or AngleUnitSystem.Unset => Radian,
+                   });
+        });
 
     private static Fin<UnitsNet.Length> Measured((double Value, Option<LengthUnit> Unit) read, LengthUnit unit)
         => Quantities.TryExact(read.Value).Map(exact => Quantities.From(exact, read.Unit.IfNone(unit)));
@@ -60,42 +91,4 @@ public static partial class UnitText {
             (_, >= 0 and var digit) => (char)('0' + digit),
             _ => mark,
         }));
-
-    [GeneratedRegex("(?<=[0-9])\\s+(?<over>[0-9]+)/(?<under>[0-9]+)", RegexOptions.CultureInvariant)]
-    private static partial Regex MixedNumber { get; }
-
-    // --- [SCALES]
-
-    public static IO<DrawingScale> ParseScale(string text, LengthUnit unit, Option<StringParserSettings> settings = default)
-        => IO.lift(() => text.Split(':', '=') is [var left, var right]
-            ? from paper in Parsed(left, unit, settings)
-              from model in Parsed(right, unit, settings)
-              from positive in Fault.Unless(paper.Value > 0d && model.Value > 0d, RhinoReason.Unreadable, text)
-              from comparable in Fault.Unless(paper.Unit.IsSome == model.Unit.IsSome || !LengthUnit.IsNone(in unit), RhinoReason.Unreadable, text)
-              from drawn in Measured(paper, unit)
-              from built in Measured(model, unit)
-              from scale in DrawingScale.Between(drawn, built)
-              select scale
-            : Fault.Of(RhinoReason.Unreadable, text));
-
-    // --- [ANGLES]
-
-    public static IO<Angle> ParseAngle(string text, Option<StringParserSettings> settings = default)
-        => IO.lift(() => {
-            StringParserSettings parsing = settings.IfNone(static () => StringParserSettings.DefaultParseSettings);
-            StringParserSettings? results = null;
-            AngleUnitSystem written = AngleUnitSystem.None;
-            int count = StringParser.ParseAngleExpession(Plain(text), 0, -1, parsing, AngleUnitSystem.Radians, out double radians, ref results, ref written);
-            return from whole in Fault.Unless(count > 0 && count == text.Length && RhinoMath.IsValidDouble(radians), RhinoReason.Unreadable, text)
-                   from exact in Quantities.TryExact(radians)
-                   from system in Conversions.Known(written is AngleUnitSystem.None ? parsing.DefaultAngleUnitSystem : written)
-                   select Angle.FromRadians(exact).ToUnit(system switch {
-                       AngleUnitSystem.Turns => Revolution,
-                       AngleUnitSystem.Degrees => Degree,
-                       AngleUnitSystem.Minutes => Arcminute,
-                       AngleUnitSystem.Seconds => Arcsecond,
-                       AngleUnitSystem.Gradians => Gradian,
-                       AngleUnitSystem.None or AngleUnitSystem.Radians or AngleUnitSystem.Unset => Radian,
-                   });
-        });
 }

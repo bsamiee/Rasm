@@ -38,10 +38,10 @@ internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<by
 }
 
 internal sealed record FieldControl {
-    private FieldControl(FieldPart.Following part) => Part = part;
-
     internal FieldPart.Following Part { get; }
     internal FieldReach Reach { get; init; }
+
+    private FieldControl(FieldPart.Following part) => Part = part;
 
     internal static FieldControl Of<TRecord, TNumber>(FieldMember<TRecord, TNumber> member, Field field, int start = 0) where TRecord : unmanaged where TNumber : unmanaged {
         Type number = typeof(TNumber);
@@ -51,14 +51,11 @@ internal sealed record FieldControl {
 
 internal sealed record FieldGraph(params Seq<Field> Results) {
     internal Seq<FieldControl> Controls { get; init; }
-
     internal (nint Types, int Count) Added { get; init; }
 
     internal Vector2 Extent { get; init; }
     internal float Time { get; init; }
     internal float Shutter { get; init; }
-
-    // --- [LOWERING]
 
     internal Fin<FieldChain> Lowered(ReadOnlyMemory<byte> record = default) {
         Seq<Field> results = Results.Map(static field => field.Shown).Strict();

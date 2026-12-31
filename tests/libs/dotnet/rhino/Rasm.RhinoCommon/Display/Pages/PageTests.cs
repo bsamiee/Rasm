@@ -30,6 +30,17 @@ public sealed class PageTests(Fixtures fixtures) {
 
     private static DetailViewObject Detail(RhinoDoc doc, Guid id) => Assert.IsType<DetailViewObject>(doc.Objects.FindId(id));
 
+    private static PagePrint Halved(PrintPaper paper)
+        => PagePrint.Validated(paper, density: 254d, DrawingScale.FromTerms(1, 2).ThrowIfFail(), (UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(100))).ThrowIfFail();
+
+    private static IO<Seq<(int Start, int Width)>> Inked(RhinoDoc doc, RhinoPageView page, PagePrint print, bool down)
+        => Captures.Each(doc, new PageCapture(ViewportTarget.Of(page), print), (bitmap, _) =>
+            IO.lift(() => toSeq(Range(0, down ? bitmap.Height : bitmap.Width)).Fold(Seq<(int Start, int Width)>(), (runs, at) => {
+                Color pixel = down ? bitmap.GetPixel(bitmap.Width / 2, at) : bitmap.GetPixel(at, bitmap.Height / 2);
+                return pixel.A <= 127 || pixel.GetBrightness() >= 0.5f ? runs
+                    : runs is [.., var last] && last.Start + last.Width == at ? runs.Init.Add((last.Start, last.Width + 1)) : runs.Add((at, 1));
+            }).Strict())).Map(static rows => Assert.Single(rows));
+
     // --- [LAYOUTS]
 
     [Fact]
@@ -159,17 +170,6 @@ public sealed class PageTests(Fixtures fixtures) {
     }
 
     // --- [PRINTS]
-
-    private static PagePrint Halved(PrintPaper paper)
-        => PagePrint.Validated(paper, density: 254d, DrawingScale.FromTerms(1, 2).ThrowIfFail(), (UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(100))).ThrowIfFail();
-
-    private static IO<Seq<(int Start, int Width)>> Inked(RhinoDoc doc, RhinoPageView page, PagePrint print, bool down)
-        => Captures.Each(doc, new PageCapture(ViewportTarget.Of(page), print), (bitmap, _) =>
-            IO.lift(() => toSeq(Range(0, down ? bitmap.Height : bitmap.Width)).Fold(Seq<(int Start, int Width)>(), (runs, at) => {
-                Color pixel = down ? bitmap.GetPixel(bitmap.Width / 2, at) : bitmap.GetPixel(at, bitmap.Height / 2);
-                return pixel.A <= 127 || pixel.GetBrightness() >= 0.5f ? runs
-                    : runs is [.., var last] && last.Start + last.Width == at ? runs.Init.Add((last.Start, last.Width + 1)) : runs.Add((at, 1));
-            }).Strict())).Map(static rows => Assert.Single(rows));
 
     [Fact]
     public async Task AHalfSizePrintMeasuresHalfThePageAndDrawsItsLinesHalfAsWide() {

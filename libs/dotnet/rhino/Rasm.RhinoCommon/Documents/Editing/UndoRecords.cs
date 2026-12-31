@@ -37,11 +37,8 @@ public readonly union UndoTarget(int, UndoRecordEntry, Recording.Own);
 
 public closed record UndoPurge {
     public sealed record Records(bool PurgeDeletedObjects = false) : UndoPurge;
-
     public sealed record Through(UndoRecordEntry Newest, bool PurgeDeletedObjects = false) : UndoPurge;
-
     public sealed record Redo : UndoPurge;
-
     public sealed record Memory(uint Kept, nuint Budget) : UndoPurge;
 }
 
@@ -62,6 +59,25 @@ public static class UndoRecords {
         private readonly Ref<Standing> _standing = Ref(new Standing([], None, []));
         private IO<Unit> _last = unitIO;
 
+        internal Seq<string> Replaying {
+            get {
+                Standing state = _standing.Value;
+                return (state.Running.ToSeq() + state.Waiting.Map(static row => row.Event)).Map(static held => held.Description).Strict();
+            }
+        }
+
+        private IO<Unit> Next
+            => Changed(static state => state with { Running = state.Waiting.Head.Map(static row => row.Event), Waiting = state.Waiting.Tail })
+                .Bind(prior => prior.Waiting.Head.Traverse(row => Run(row.Event, row.Replay)
+                    .Ensuring(Changed(static state => state with { Running = None }).Bind(_ => Release))).As().Map(unit));
+
+        internal IO<Unit> Release
+            => when(IO.lift(() => !_standing.Value.Held.IsEmpty),
+                IO.lift(() => toHashSet(doc.GetUndoRecords().Concat(doc.GetRedoRecords()).Select(static entry => entry.SerialNumber)).TryAdd(doc.CurrentUndoRecordSerialNumber))
+                    .Bind(records => Drop(held => !held.Record.Value.Exists(records.Contains)))).As().OnMainThread;
+
+        private IO<Unit> Ended => Changed(static state => state with { Waiting = [] }).Bind(_ => Replays(doc) ? unitIO : _last).Ensuring(Drop(static _ => true));
+
         internal static IO<ReplayJournal> Of(RhinoDoc doc, Option<HostSession> owner) {
             object key = (typeof(ReplayJournal), owner);
             return IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ReplayJournal>(key))).Bind(found => found.Match(Some: IO.pure, None: Opened));
@@ -78,24 +94,10 @@ public static class UndoRecords {
             }
         }
 
-        // --- [REPLAYS]
-
-        internal Seq<string> Replaying {
-            get {
-                Standing state = _standing.Value;
-                return (state.Running.ToSeq() + state.Waiting.Map(static row => row.Event)).Map(static held => held.Description).Strict();
-            }
-        }
-
         internal IO<Unit> Enqueue(CustomEvent held, IO<Unit> replay)
             => Changed(state => state with {
                 Waiting = state.Waiting.Last.Exists(last => last.Event == held) ? state.Waiting.Init.Strict() : state.Waiting.Add((held, replay)),
             }).Bind(_ => Session.With(held.Owner, MainLoop.Post(IO.lift(() => { _last = Session.StartJoined(Next, _last, held.Description); }))));
-
-        private IO<Unit> Next
-            => Changed(static state => state with { Running = state.Waiting.Head.Map(static row => row.Event), Waiting = state.Waiting.Tail })
-                .Bind(prior => prior.Waiting.Head.Traverse(row => Run(row.Event, row.Replay)
-                    .Ensuring(Changed(static state => state with { Running = None }).Bind(_ => Release))).As().Map(unit));
 
         private IO<Unit> Run(CustomEvent held, IO<Unit> replay) {
             IO<Unit> marked = replay.Holding(s_replaying, doc.RuntimeSerialNumber).Bracket().Scoped(Some(scope));
@@ -106,16 +108,7 @@ public static class UndoRecords {
         private IO<Standing> Changed(Func<Standing, Standing> change)
             => _standing.Exchange(change).Bind(prior => s_changed.SwapIO(_ => doc.RuntimeSerialNumber).Map(_ => prior));
 
-        // --- [PAYLOADS]
-
         internal IO<Unit> Hold(CustomEvent held) => _standing.Exchange(state => state with { Held = state.Held.Add(held) }).Bind(_ => Release);
-
-        internal IO<Unit> Release
-            => when(IO.lift(() => !_standing.Value.Held.IsEmpty),
-                IO.lift(() => toHashSet(doc.GetUndoRecords().Concat(doc.GetRedoRecords()).Select(static entry => entry.SerialNumber)).TryAdd(doc.CurrentUndoRecordSerialNumber))
-                    .Bind(records => Drop(held => !held.Record.Value.Exists(records.Contains)))).As().OnMainThread;
-
-        private IO<Unit> Ended => Changed(static state => state with { Waiting = [] }).Bind(_ => Replays(doc) ? unitIO : _last).Ensuring(Drop(static _ => true));
 
         private IO<Unit> Drop(Func<CustomEvent, bool> ended)
             => IO.lift(() => {
@@ -131,9 +124,15 @@ public static class UndoRecords {
     private static readonly AsyncLocal<Atom<Seq<Error>>?> s_refusals = new();
     private static readonly Atom<uint> s_changed = Atom(0u);
 
-    // --- [READS]
-
     public static ReadModel<UndoState> History { get; } = new(HostEvent.Of(s_changed), Read) { AllDocuments = DocumentEvents.UndoRedone.Signal() };
+
+    private static Seq<ReplayJournal> Journals(RhinoDoc doc) => toSeq(doc.RuntimeData.Values).Choose(static held => Optional(held as ReplayJournal)).Strict();
+
+    private static IO<Unit> Settled(RhinoDoc doc)
+        => IO.lift(() => Journals(doc)).Bind(static journals => Calls.Each(journals.Map(static journal => journal.Release)))
+            .Bind(_ => s_changed.SwapIO(_ => doc.RuntimeSerialNumber)).Map(unit);
+
+    // --- [READS]
 
     public static unsafe IO<UndoState> Read(RhinoDoc doc)
         => IO.lift(() => (doc.IsLive && Native.Available
@@ -157,8 +156,6 @@ public static class UndoRecords {
             .OnMainThread;
 
     internal static bool Replays(RhinoDoc doc) => s_replaying.Value == doc.RuntimeSerialNumber;
-
-    private static Seq<ReplayJournal> Journals(RhinoDoc doc) => toSeq(doc.RuntimeData.Values).Choose(static held => Optional(held as ReplayJournal)).Strict();
 
     // --- [STEPS]
 
@@ -224,10 +221,6 @@ public static class UndoRecords {
 
         int Count() => doc.GetUndoRecords().Length + doc.GetRedoRecords().Length;
     }
-
-    private static IO<Unit> Settled(RhinoDoc doc)
-        => IO.lift(() => Journals(doc)).Bind(static journals => Calls.Each(journals.Map(static journal => journal.Release)))
-            .Bind(_ => s_changed.SwapIO(_ => doc.RuntimeSerialNumber)).Map(unit);
 
     // --- [REGISTRATION]
 

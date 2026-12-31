@@ -40,7 +40,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
         internal HashSet<Key> Locked { get; init; }
 
         internal Held Cleared(HashSet<Key> fields) => this with { Refused = Refused.RemoveRange(fields) };
-
         internal Held WithLocks(HashSet<Key> locked) => Locked == locked ? this : this with { Locked = locked };
 
         internal Held Rejected(HashSet<Key> fields, Error error)
@@ -66,11 +65,9 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     private Store(StateSource<T> source, QuantityFormat format, SourceState held) => (_source, _format, _held) = (source, format, new Held(held));
 
-    private IO<Held> Current => IO.lift(() => Volatile.Read(ref _held));
-
     public IO<Snapshot<T>> Now => Current.Bind(held => held.Closed ? IO.pure(Shown(held)) : _source.Locked.Map(locked => Shown(held with { Locked = locked })));
-
     public Source<Snapshot<T>> Changed => _changes.Source;
+    private IO<Held> Current => IO.lift(() => Volatile.Read(ref _held));
 
     public IO<Unit> Refresh() => IO.lift(() => _edits.IsEntered).Bind(entered => entered ? unitIO
         : _edits.Run(Current.Bind(held => held.Closed ? unitIO
@@ -97,6 +94,31 @@ public sealed class Store<T> : IDisposable where T : notnull {
     private static IO<SourceState> Read(StateSource<T> source)
         => source.Targets.Map(targets => new SourceState(
             targets.Map(static target => target.Value).Strict(), source.Positional ? None : Some(toHashSet(targets.Map(static target => target.Key)))));
+
+    private static bool Intersects(HashSet<Key> fields, HashSet<Key> other)
+        => fields.Exists(field => other.Exists(key => field.Within(key) || key.Within(field)));
+
+    private static Fin<Unit> Unlocked(HashSet<Key> fields, HashSet<Key> locked, object subject)
+        => Fault.Unless(!Intersects(fields, locked), EditingReason.ReadOnly, subject);
+
+    private static Fin<Seq<T>> Moved(Seq<T> targets, Func<T, Fin<T>> apply) => targets.TraverseM(apply).As().Map(static rows => rows.Strict());
+
+    private static Fin<Option<(Property<T> Property, Edit<T> Edit)>> Combined(Seq<(Property<T> Property, Edit<T> Edit)> edits)
+        => edits switch {
+            [] => Option<(Property<T>, Edit<T>)>.None,
+            [var only] => Some(only),
+            [.., var last] =>
+                from shared in Fault.Unless(edits.ForAll(row => row.Edit.Phase == last.Edit.Phase && row.Edit.Selection == last.Edit.Selection), EditingReason.Order,
+                    last.Property.Key)
+                select Some((last.Property, new Edit<T>(last.Edit.Phase,
+                    value => edits.FoldM(value, static (held, row) => row.Edit.Change(held)).As()) {
+                    Border = edits.Exists(static row => row.Edit.Border.IsSome)
+                        ? Some<Func<T, Fin<T>>>(value => edits.FoldM(value, static (held, row) => row.Edit.Border.IfNone(row.Edit.Change)(held)).As())
+                        : None,
+                    Selection = last.Edit.Selection,
+                    Fields = edits.Fold(LanguageExt.HashSet<Key>.Empty, static (fields, row) => fields.Union(row.Edit.Fields).TryAdd(row.Property.Key)),
+                })),
+        };
 
     // --- [LIFETIME]
 
@@ -130,10 +152,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
                 : closing || held.Draft.IsSome ? Posted(closing ? Closed(held) : held with { Draft = None }) : unitIO);
         return closing ? drain.Ensuring(IO.lift(_changes.Complete)) : drain;
     }
-
-    public IO<Unit> Close() => IO.lift(() => _edits.IsEntered).Bind(entered => entered ? IO.lift(Dispose) : Closing);
-
-    public void Dispose() => _ = Closing.RunSafeAsync().AsTask();
 
     // --- [EDITS]
 
@@ -237,14 +255,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
             from locked in _source.Locked | @catch(static _ => true, _ => IO.pure(settled.Locked))
             select settled.Updated(refreshed, written: true).WithLocks(locked);
 
-    private static bool Intersects(HashSet<Key> fields, HashSet<Key> other)
-        => fields.Exists(field => other.Exists(key => field.Within(key) || key.Within(field)));
-
-    private static Fin<Unit> Unlocked(HashSet<Key> fields, HashSet<Key> locked, object subject)
-        => Fault.Unless(!Intersects(fields, locked), EditingReason.ReadOnly, subject);
-
-    private static Fin<Seq<T>> Moved(Seq<T> targets, Func<T, Fin<T>> apply) => targets.TraverseM(apply).As().Map(static rows => rows.Strict());
-
     // --- [PREPARATION]
 
     public IO<(T Candidate, IO<Unit> Publish)> Prepare(Seq<StagedEdit> edits)
@@ -298,20 +308,8 @@ public sealed class Store<T> : IDisposable where T : notnull {
                select (candidate, Published(original, candidate));
     }
 
-    private static Fin<Option<(Property<T> Property, Edit<T> Edit)>> Combined(Seq<(Property<T> Property, Edit<T> Edit)> edits)
-        => edits switch {
-            [] => Option<(Property<T>, Edit<T>)>.None,
-            [var only] => Some(only),
-            [.., var last] =>
-                from shared in Fault.Unless(edits.ForAll(row => row.Edit.Phase == last.Edit.Phase && row.Edit.Selection == last.Edit.Selection), EditingReason.Order,
-                    last.Property.Key)
-                select Some((last.Property, new Edit<T>(last.Edit.Phase,
-                    value => edits.FoldM(value, static (held, row) => row.Edit.Change(held)).As()) {
-                    Border = edits.Exists(static row => row.Edit.Border.IsSome)
-                        ? Some<Func<T, Fin<T>>>(value => edits.FoldM(value, static (held, row) => row.Edit.Border.IfNone(row.Edit.Change)(held)).As())
-                        : None,
-                    Selection = last.Edit.Selection,
-                    Fields = edits.Fold(LanguageExt.HashSet<Key>.Empty, static (fields, row) => fields.Union(row.Edit.Fields).TryAdd(row.Property.Key)),
-                })),
-        };
+    // --- [CLEANUP]
+
+    public IO<Unit> Close() => IO.lift(() => _edits.IsEntered).Bind(entered => entered ? IO.lift(Dispose) : Closing);
+    public void Dispose() => _ = Closing.RunSafeAsync().AsTask();
 }

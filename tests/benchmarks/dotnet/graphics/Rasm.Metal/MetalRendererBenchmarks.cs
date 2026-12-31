@@ -33,19 +33,19 @@ public class MetalRendererBenchmarks : FramePassBenchmarks {
             .IfNone(static () => throw new InvalidOperationException("Tone zones transform missing.")),
         ViewTransform.AcesFitted.Formed(ColorEncoding.Linear(Gamut.Acescg), DisplayDevice.DisplayP3.Encoding),
     ];
+
     private static readonly Picture s_fusedPrefix = s_lookPrefix.Fold(
         new Picture.Frame(), static (Picture input, ColorTransform step) => new Picture.Transformed(input, step));
+
     private static readonly Picture s_retainedPrefix = s_lookPrefix.Fold(
         new Picture.Frame(), static (Picture input, ColorTransform step) => new Picture.Retained(new Picture.Transformed(input, step)));
+
     private static readonly Picture s_fusedLook = new Picture.Transformed(s_fusedPrefix, Exposure(0.25f));
     private static readonly Picture s_retainedLook = new Picture.Retained(new Picture.Transformed(s_retainedPrefix, Exposure(0.25f)));
     private static readonly Reading<Unit> s_liveReadings = LiveReadings(s_fusedLook);
 
     [ParamsAllValues]
     public LookExecution Execution { get; init; }
-
-    private protected override FramePixels Source(int seed)
-        => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed, static pixel => pixel with { W = float.ScaleB(1f, float.ILogB(pixel.W)) });
 
     private protected override Pass PassAt(int slot) {
         Picture Tail(Picture prefix) => new Picture.Transformed(prefix, Exposure(0.15f + slot * 0.3f));
@@ -56,6 +56,9 @@ public class MetalRendererBenchmarks : FramePassBenchmarks {
             LookExecution.InteractiveTailEdit => new(Tail(s_retainedPrefix), 2, Tail(s_fusedPrefix)) { ReusesSource = true },
         };
     }
+
+    private protected override FramePixels Source(int seed)
+        => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed, static pixel => pixel with { W = float.ScaleB(1f, float.ILogB(pixel.W)) });
 
     [Benchmark]
     public Unit Encode() => SubmitNextFrame();

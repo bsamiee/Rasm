@@ -1,6 +1,6 @@
-using Rasm.Drafting.Naming;
 using System.Globalization;
 using CsCheck;
+using Rasm.Drafting.Naming;
 using Rasm.Testing;
 using Xunit;
 

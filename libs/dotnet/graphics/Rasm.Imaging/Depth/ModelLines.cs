@@ -23,16 +23,13 @@ public enum ModelLineKinds {
 
 public sealed record ModelPen(ModelLineKinds Kinds) {
     public Option<VectorStroke> Visible { get; init; }
-
     public Option<VectorStroke> Hidden { get; init; }
-
     public Option<VectorStroke> Within { get; init; }
 }
 
 public closed record ModelLevel {
     public sealed record Height(ScenePlane Plane) : ModelLevel {
         public Option<UnitsNet.Length> Interval { get; init; }
-
         public Option<uint> Material { get; init; }
     }
 
@@ -52,13 +49,9 @@ public sealed record ModelLines(params Seq<ModelPen> Pens) {
         new ModelPen(ModelLineKinds.Material | ModelLineKinds.Crease | ModelLineKinds.Mark) { Visible = Some(Stroke(0.18m)) });
 
     public Seq<ModelLevel> Levels { get; init; }
-
     public Angle Crease { get; init; } = Angle.FromDegrees(30d);
-
     public float Bias { get; init; } = 0.002f;
-
     public float Spacing { get; init; } = 1f;
-
     public int Steadied { get; init; } = 2;
 
     private static VectorStroke Stroke(decimal millimeters) => new(Css.Black, UnitsNet.Length.FromMillimeters(millimeters)) { Unit = VectorUnit.Pixels };

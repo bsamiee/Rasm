@@ -89,7 +89,7 @@ public static class Step {
 
     private static readonly Option<Func<int, bool>> s_nonNegative = Some<Func<int, bool>>(static index => index >= 0);
 
-    // --- [CONSTRUCTION]
+    // --- [STEPS]
 
     public static Step<T> Of<T>(Func<T, bool> call, [CallerArgumentExpression(nameof(call))] string expression = "") where T : class
         => Write<T>(target => Calls.Accepted(() => call(target), expression), expression);

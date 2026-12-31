@@ -74,39 +74,28 @@ public closed record SchemaSpec<T>(string Name) where T : class {
         Seq<ColumnRef<T>> Include = default) : SchemaSpec<T>(Name);
 
     public sealed record Statistics(string Name, Seq<ColumnRef<T>> Columns) : SchemaSpec<T>(Name);
-
     public sealed record Traffic(Workload Workload) : SchemaSpec<T>(nameof(Traffic));
-
     public sealed record Notices(NoticeChannel<T> Channel, Seq<ColumnRef<T>> Of = default) : SchemaSpec<T>(nameof(Notices));
-
     public sealed record Partitioned(ColumnRef<T> Column, PeriodUnits Period, int Ahead, int Keep) : SchemaSpec<T>(nameof(Partitioned));
-
     public sealed record TemporalUnique(string Name, Seq<ColumnRef<T>> Keys, ColumnRef<T> Period) : SchemaSpec<T>(Name);
-
     public sealed record Bm25(string Name, Seq<(ColumnRef<T> Column, double Weight)> Columns, string Config) : SchemaSpec<T>(Name);
 
     public sealed record Vector(string Name, ColumnRef<T> Column, int Dimensions, VectorMetric Metric = VectorMetric.Cosine, Option<VectorIndexKind> Kind = default,
         Option<VectorQuantization> Quantization = default) : SchemaSpec<T>(Name);
 
     public sealed record Check(string Name, Filter<T> Condition) : SchemaSpec<T>(Name);
-
     public sealed record Default(string Name, ColumnRef<T> Column, string Expression) : SchemaSpec<T>(Name);
-
     public sealed record Computed(string Name, ColumnRef<T> Column, string Expression) : SchemaSpec<T>(Name);
-
     public sealed record Stored(string Name, ColumnRef<T> Column, string Expression) : SchemaSpec<T>(Name);
 
     public sealed record ForeignKey : SchemaSpec<T> {
+        public Type Target { get; }
+        public Seq<(ColumnRef<T> From, string To)> Columns { get; }
+        public DeleteAction OnDelete { get; }
+        public Option<(ColumnRef<T> From, string To)> Period { get; }
+
         internal ForeignKey(string name, Type target, Seq<(ColumnRef<T> From, string To)> columns, DeleteAction onDelete, Option<(ColumnRef<T> From, string To)> period)
             : base(name) => (Target, Columns, OnDelete, Period) = (target, columns, onDelete, period);
-
-        public Type Target { get; }
-
-        public Seq<(ColumnRef<T> From, string To)> Columns { get; }
-
-        public DeleteAction OnDelete { get; }
-
-        public Option<(ColumnRef<T> From, string To)> Period { get; }
     }
 
     internal Option<ColumnRef<T>> Generated
@@ -119,22 +108,16 @@ public closed record SchemaSpec<T>(string Name) where T : class {
 
 public closed record Retirement<T> where T : class {
     public sealed record RenamedTable(string From) : Retirement<T>;
-
     public sealed record RenamedColumn(string From, ColumnRef<T> To) : Retirement<T>;
-
     public sealed record DroppedColumn(string Column) : Retirement<T>;
-
     public sealed record RetypedColumn(ColumnRef<T> Column) : Retirement<T>;
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SchemaStep(string ObjectName) {
     public sealed record Create(string ObjectName, string Sql) : SchemaStep(ObjectName);
-
     public sealed record Alter(string ObjectName, string Sql) : SchemaStep(ObjectName);
-
     public sealed record Rebuild(string ObjectName, Seq<string> Sql) : SchemaStep(ObjectName);
-
     public sealed record Hazard(string ObjectName, string Reason) : SchemaStep(ObjectName);
 }
 
@@ -154,11 +137,8 @@ public sealed record Maintenance(Option<NodaTime.Duration> FinishedWork = defaul
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MaintenanceStep(string Subject) {
     public sealed record Created(string Subject) : MaintenanceStep(Subject);
-
     public sealed record Removed(string Subject, long Count) : MaintenanceStep(Subject);
-
     public sealed record Rebuilt(string Subject) : MaintenanceStep(Subject);
-
     public sealed record Finding(string Subject, string Reason, Option<string> Remedy = default) : MaintenanceStep(Subject);
 }
 
@@ -188,7 +168,6 @@ public sealed class StoreSchema {
         internal abstract Seq<PropertyInfo> Columns { get; }
 
         internal abstract TResult Accept<TResult>(EntityReader<TResult> reader);
-
         internal abstract FluentMappingBuilder Mapped(FluentMappingBuilder fluent);
     }
 
@@ -215,8 +194,12 @@ public sealed class StoreSchema {
     private static readonly MethodInfo s_valued = StoreCodec.Family(Valued<int>);
     private static readonly MethodInfo s_referenced = StoreCodec.Family(Referenced<string>);
 
+    public static StoreSchema Empty { get; } = new([], []);
+
     private readonly Seq<Entry> _entries;
     private readonly Lazy<MappingSchema> _mapping;
+
+    public Seq<string> RetiredTables { get; }
 
     private StoreSchema(Seq<Entry> entries, Seq<string> retiredTables) {
         _entries = entries;
@@ -237,19 +220,15 @@ public sealed class StoreSchema {
         });
     }
 
-    public static StoreSchema Empty { get; } = new([], []);
-
     public MappingSchema Mapping => _mapping.Value;
 
-    public Seq<string> RetiredTables { get; }
+    // --- [MODEL]
 
     public StoreSchema Entity<T>(Action<EntityMappingBuilder<T>> map, Seq<SchemaSpec<T>> specs = default, Seq<Retirement<T>> retirements = default) where T : class
         => new(_entries.Add(new Entry<T>(map, specs, retirements)), RetiredTables);
 
     public StoreSchema RetireTable(string name) => new(_entries, RetiredTables.Add(name));
-
     public Seq<TResult> Entities<TResult>(EntityReader<TResult> reader) => _entries.Map(entry => entry.Accept(reader));
-
     public Option<Seq<SchemaSpec<T>>> Specs<T>() where T : class => _entries.Choose(static entry => entry is Entry<T> held ? Some(held.Specs) : None).Head;
 
     public static Operation<Seq<SchemaStep>> Reconcile(SchemaMode mode)
@@ -265,8 +244,9 @@ public sealed class StoreSchema {
             StorageReason.SchemaBlocked,
             steps).Map(_ => steps);
 
-    internal static Type Underlying(Type column) => Unnullable(Optioned(column).IfNone(column));
+    // --- [MAPPING]
 
+    internal static Type Underlying(Type column) => Unnullable(Optioned(column).IfNone(column));
     private static Type Unnullable(Type type) => Nullable.GetUnderlyingType(type) ?? type;
 
     private static Option<Type> Optioned(Type column)
@@ -376,13 +356,9 @@ public static class StoreMapping {
     }
 
     internal static Expression IsNull(MemberExpression access) => Expression.Call(s_isNull.MakeGenericMethod(access.Type), access);
-
     internal static Expression IsNotNull(MemberExpression access) => Expression.Call(s_isNotNull.MakeGenericMethod(access.Type), access);
-
     internal static Expression Equal(Expression left, Expression right) => Expression.Call(s_equal.MakeGenericMethod(left.Type, right.Type), left, right);
-
     internal static Expression GreaterThan(Expression left, Expression right) => Expression.Call(s_greaterThan.MakeGenericMethod(left.Type, right.Type), left, right);
-
     internal static Expression LessThan(Expression left, Expression right) => Expression.Call(s_lessThan.MakeGenericMethod(left.Type, right.Type), left, right);
 
     internal static Expression Read(MemberExpression access, ColumnDescriptor column, Type target)

@@ -15,13 +15,10 @@ namespace Rasm.Storage.Files;
 [TypeShape(Marshaler = typeof(NullableKeyMarshaler<OutputVersion, int, Fault<StorageReason>>))]
 public sealed partial class OutputVersion : DomainType<OutputVersion, int>, IMinMaxValue<OutputVersion> {
     public static OutputVersion MinValue { get; } = new(1);
-
     public static OutputVersion MaxValue { get; } = new(int.MaxValue);
 
     public Fin<OutputVersion> Next() => this == MaxValue ? Fault.Of(StorageReason.Invalid, (Type: typeof(OutputVersion), Value: _value)) : From(_value + 1);
-
     public static Fin<OutputVersion> From(int value) => TryCreate(value, out OutputVersion? version, out Fault<StorageReason>? fault) ? version : fault;
-
     public int To() => _value;
 
     static partial void ValidateFactoryArguments(ref Fault<StorageReason>? validationError, ref int value)
@@ -33,11 +30,9 @@ public sealed partial class OutputVersion : DomainType<OutputVersion, int>, IMin
 [TypeShape(Marshaler = typeof(NullableKeyMarshaler<SequenceNumber, int, Fault<StorageReason>>))]
 public sealed partial class SequenceNumber : DomainType<SequenceNumber, int>, IMinMaxValue<SequenceNumber> {
     public static SequenceNumber MinValue { get; } = new(0);
-
     public static SequenceNumber MaxValue { get; } = new(int.MaxValue);
 
     public static Fin<SequenceNumber> From(int value) => TryCreate(value, out SequenceNumber? number, out Fault<StorageReason>? fault) ? number : fault;
-
     public int To() => _value;
 
     static partial void ValidateFactoryArguments(ref Fault<StorageReason>? validationError, ref int value)
@@ -46,9 +41,7 @@ public sealed partial class SequenceNumber : DomainType<SequenceNumber, int>, IM
 
 public closed record OutputVersioning {
     public sealed record Unversioned : OutputVersioning;
-
     public sealed record Pinned(OutputVersion Version) : OutputVersioning;
-
     public sealed record Next : OutputVersioning;
 }
 
@@ -61,12 +54,12 @@ public sealed partial class OutputConvention {
 
     public static OutputConvention Default { get; } = new('_', "v", 3, 4);
 
+    [GeneratedRegex(@"\A[^.](?<mark>.*?)(?<version>0+)\.(?<number>0+)\z", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
+    private static partial Regex Written { get; }
+
     public char Separator { get; }
-
     public string VersionMark { get; }
-
     public int VersionDigits { get; }
-
     public int SequenceDigits { get; }
 
     public static Fin<OutputConvention> From(char separator, string versionMark, int versionDigits, int sequenceDigits)
@@ -83,9 +76,6 @@ public sealed partial class OutputConvention {
     }
 
     public string ToValue() => $"{Separator}{VersionMark}{Padded(0, VersionDigits)}{FileExtension.Mark}{Padded(0, SequenceDigits)}";
-
-    [GeneratedRegex(@"\A[^.](?<mark>.*?)(?<version>0+)\.(?<number>0+)\z", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
-    private static partial Regex Written { get; }
 
     static partial void ValidateFactoryArguments(ref Fault<StorageReason>? validationError, ref char separator, ref string versionMark, ref int versionDigits, ref int sequenceDigits)
         => validationError = Fault.Rejection(

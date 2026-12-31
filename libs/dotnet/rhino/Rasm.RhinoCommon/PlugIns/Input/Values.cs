@@ -25,9 +25,7 @@ public sealed record FileRequest(FileRules Rules) : Request<FilePath> {
 
 public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<T> where T : notnull {
     public Option<T> Default { get; init; }
-
     public bool Literal { get; init; }
-
     public Option<GetFileNameMode> FileMode { get; init; }
 
     public override IO<TOut> Ask<TOut>(RhinoDoc doc, Prompt<TOut> prompt, Func<T, IO<TOut>> answered)

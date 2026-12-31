@@ -13,10 +13,27 @@ public sealed record Bounds {
     public Vector3D<double> Size => Max - Min;
 
     public double SurfaceArea => Area(Size);
+    public double Volume => Size is { IsFinite: true } size ? size.X * size.Y * size.Z : double.PositiveInfinity;
 
     internal static double Area(Vector3D<double> size) => size.IsFinite ? 2d * (size.X * size.Y + size.Y * size.Z + size.Z * size.X) : double.PositiveInfinity;
 
-    public double Volume => Size is { IsFinite: true } size ? size.X * size.Y * size.Z : double.PositiveInfinity;
+    [MethodShape]
+    public static Fin<Bounds> Validated(Vector3D<double> min, Vector3D<double> max)
+        => (Fault.Unless(min.IsFinite && max.IsFinite, GeometryReason.OutOfRange, (min, max)),
+            Fault.Unless(min.X <= max.X && min.Y <= max.Y && min.Z <= max.Z, GeometryReason.Order, (min, max)))
+            .Apply((_, _) => new Bounds(min, max)).As();
+
+    internal static Bounds Of(Vector3D<double> min, Vector3D<double> max) => new(min, max);
+
+    public static Fin<Bounds> Enclosing(Seq<Vector3D<double>> points)
+        => (Fault.Unless(!points.IsEmpty, GeometryReason.Count, points.Count),
+            Fault.Unless(points.ForAll(static point => point.IsFinite), GeometryReason.OutOfRange, points))
+            .Apply((_, _) => FiniteExtent(points)).As();
+
+    internal static Bounds FiniteExtent(Seq<Vector3D<double>> points) {
+        (Vector3D<double> min, Vector3D<double> max) = points.Tail.Fold((Min: points[0], Max: points[0]), static (box, point) => (box.Min.Lower(point), box.Max.Upper(point)));
+        return new(min, max);
+    }
 
     public bool Contains(Vector3D<double> point)
         => point.X >= Min.X && point.X <= Max.X && point.Y >= Min.Y && point.Y <= Max.Y && point.Z >= Min.Z && point.Z <= Max.Z;
@@ -64,22 +81,4 @@ public sealed record Bounds {
             .Fold((Low: map.Translation, High: map.Translation), static (swept, axis) => (swept.Low + axis.Start.Lower(axis.End), swept.High + axis.Start.Upper(axis.End)));
         return Validated(low, high);
     }
-
-    public static Fin<Bounds> Enclosing(Seq<Vector3D<double>> points)
-        => (Fault.Unless(!points.IsEmpty, GeometryReason.Count, points.Count),
-            Fault.Unless(points.ForAll(static point => point.IsFinite), GeometryReason.OutOfRange, points))
-            .Apply((_, _) => FiniteExtent(points)).As();
-
-    internal static Bounds FiniteExtent(Seq<Vector3D<double>> points) {
-        (Vector3D<double> min, Vector3D<double> max) = points.Tail.Fold((Min: points[0], Max: points[0]), static (box, point) => (box.Min.Lower(point), box.Max.Upper(point)));
-        return new(min, max);
-    }
-
-    internal static Bounds Of(Vector3D<double> min, Vector3D<double> max) => new(min, max);
-
-    [MethodShape]
-    public static Fin<Bounds> Validated(Vector3D<double> min, Vector3D<double> max)
-        => (Fault.Unless(min.IsFinite && max.IsFinite, GeometryReason.OutOfRange, (min, max)),
-            Fault.Unless(min.X <= max.X && min.Y <= max.Y && min.Z <= max.Z, GeometryReason.Order, (min, max)))
-            .Apply((_, _) => new Bounds(min, max)).As();
 }

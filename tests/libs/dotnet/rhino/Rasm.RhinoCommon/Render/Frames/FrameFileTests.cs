@@ -17,6 +17,7 @@ namespace Rasm.RhinoCommon.Tests.Render.Frames;
 public sealed class FrameFileTests(Fixtures fixtures) {
     private const RenderWindow.StandardChannels Depth = RenderWindow.StandardChannels.DistanceFromCamera;
     private const RenderWindow.StandardChannels Lines = RenderWindow.StandardChannels.WireframeCurvesRGBA;
+
     private static readonly Size s_size = new(5, 4);
     private static readonly Rectangle s_region = new(1, 1, 3, 2);
 

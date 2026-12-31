@@ -12,6 +12,7 @@ namespace Rasm.Storage.Files;
 
 internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
     private static readonly FileExtension s_work = FileExtension.Create(".work");
+
     private static readonly StoreCodec<WorkRow> s_codec = StoreCodec.Json<WorkRow>(
         new JsonSerializerOptions(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip });
 
@@ -94,7 +95,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
             from written in released.Traverse(row => Written(folder, row)).As()
             select released.IsSome);
 
-    // --- [READS]
+    // --- [INSPECTION]
 
     internal Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter filter)
         => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,

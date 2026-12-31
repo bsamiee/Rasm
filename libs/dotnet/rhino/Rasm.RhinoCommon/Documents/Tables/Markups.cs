@@ -12,22 +12,18 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class Markups : Table<Markup> {
-    private Markups() { }
-
     public static Markups Table { get; } = new();
+
+    private Markups() { }
 
     // --- [ROWS]
 
-    protected override RhinoDocCommonTable<Markup> Host(RhinoDoc doc) => doc.Markups;
-
-    protected override Markup Copy(Markup live) => new(live);
-
-    protected override string FreeName(RhinoDoc doc) => doc.Markups.GetUnusedMarkupName();
-
-    protected override int Insert(RhinoDoc doc, Markup row) => doc.Markups.Add(row);
-
     protected override Option<Func<RhinoDoc, Markup, int>> Reference => Some<Func<RhinoDoc, Markup, int>>(static (doc, row) => doc.Markups.AddReferenceMarkup(row));
 
+    protected override RhinoDocCommonTable<Markup> Host(RhinoDoc doc) => doc.Markups;
+    protected override Markup Copy(Markup live) => new(live);
+    protected override string FreeName(RhinoDoc doc) => doc.Markups.GetUnusedMarkupName();
+    protected override int Insert(RhinoDoc doc, Markup row) => doc.Markups.Add(row);
     protected override bool Write(RhinoDoc doc, Markup row, int index) => doc.Markups.Modify(row, index, quiet: true);
 
     // --- [SESSION]

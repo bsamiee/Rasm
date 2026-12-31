@@ -25,14 +25,17 @@ internal sealed class SourceText {
     private readonly int[] _ends;
 
     internal string Content { get; }
-    internal int Count => _starts.Length;
-    internal string this[int part] => Content[_starts[part].._ends[part]];
-    internal string Scripts => field ??= string.Concat(Content.EnumerateRunes().Where(static rune => !rune.IsAscii)
-        .DistinctBy(static rune => UnicodeBlocks.GetBlock(rune)).Select(static rune => rune.ToString()).Prepend("0"));
-    internal Interaction.Choose Lines => field ??= new(toSeq(Range(0, Count)).Map(CodeView.LineKey).Strict());
 
     private SourceText(string content, Seq<(int Start, int End)> parts)
         => (Content, _starts, _ends) = (content, [.. parts.Map(static part => part.Start)], [.. parts.Map(static part => part.End)]);
+
+    internal int Count => _starts.Length;
+    internal Interaction.Choose Lines => field ??= new(toSeq(Range(0, Count)).Map(CodeView.LineKey).Strict());
+
+    internal string Scripts => field ??= string.Concat(Content.EnumerateRunes().Where(static rune => !rune.IsAscii)
+        .DistinctBy(static rune => UnicodeBlocks.GetBlock(rune)).Select(static rune => rune.ToString()).Prepend("0"));
+
+    internal string this[int part] => Content[_starts[part].._ends[part]];
 
     internal static SourceText Of(string file)
         => new(file, toSeq(LanguageExt.List.unfold(0, start => start > file.Length ? Option<((int Start, int End), int)>.None
@@ -49,7 +52,6 @@ internal sealed class SourceText {
     // --- [PLACES]
 
     internal int Length(int part) => _ends[part] - _starts[part];
-
     internal int PartAt(int offset) => int.Clamp(_starts.UpperBound(offset) - 1, 0, int.Max(0, Count - 1));
 
     internal System.Range Bounded(System.Range parts) {
@@ -119,9 +121,7 @@ internal sealed class Reader {
             ? Some((Closes(row) ? unitIO : Turn(row).IfNone(unitIO)) >> leaves(row)) : Turn(row)));
 
         Key Named(int row) => stated.IsSome ? keyOf(row) : keyOf(row).Under(_owner);
-
         bool Closes(int row) => turned.Contains(Named(row)) != starts;
-
         bool Holds(int row, int end) => seen.Exists(at => at > row && at < end);
 
         Option<IO<Unit>> Turn(int row) => stated.Match(

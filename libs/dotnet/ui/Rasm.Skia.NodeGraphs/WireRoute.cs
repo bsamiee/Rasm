@@ -29,11 +29,9 @@ public sealed class WireRoute {
     private readonly LineString _line;
 
     public Seq<Vector2> Points { get; }
-
     public bool IsCubic { get; }
     public float HitWidth { get; }
     public SKRect Bounds { get; }
-
     public Vector2 Middle { get; }
 
     internal WireRoute(Seq<Vector2> points, bool isCubic, float hitWidth) {
@@ -45,6 +43,9 @@ public sealed class WireRoute {
     }
 
     public Seq<Vector2> Polyline(Option<int> samplesPerSpan = default) => samplesPerSpan.IsSome ? Sampled(samplesPerSpan) : _walked;
+
+    public float DistanceTo(Vector2 point)
+        => Figure.Placeable(point) ? (float)DistanceComputer.PointToSegmentString(new Coordinate(point.X, point.Y), _line.Coordinates) : float.PositiveInfinity;
 
     private Seq<Vector2> Sampled(Option<int> samplesPerSpan) {
         return !IsCubic ? Points : [
@@ -66,9 +67,6 @@ public sealed class WireRoute {
             return int.CreateSaturating(double.Ceiling(double.Sqrt(acceleration / (8d * tolerance))));
         }
     }
-
-    public float DistanceTo(Vector2 point)
-        => Figure.Placeable(point) ? (float)DistanceComputer.PointToSegmentString(new Coordinate(point.X, point.Y), _line.Coordinates) : float.PositiveInfinity;
 }
 
 internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect Bounds)> obstacles, GraphLayout layout) {
@@ -81,14 +79,18 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
         }
 
         internal (Key Wire, Fin<WireRoute> Route) Drawn(Seq<Vector2> points, bool cubic) => (Wire.Identity, new WireRoute(points, cubic, HitWidth));
-
         internal (Key Wire, Fin<WireRoute> Route) Refused(GraphReason reason) => (Wire.Identity, Fault.Of(reason, End.Port.Title));
     }
 
     private readonly Lock _gate = new();
-    internal HashMap<PortKey, PlacedPort> Ports { get; } = toHashMap(ports.Map(static port => (port.Key, port)));
     private readonly SpatialIndex<Key> _obstacles = SpatialIndex.Of(obstacles.Map(static box => (box.Bounds, box.Owner)));
     private readonly Dictionary<(bool Avoids, float Clearance, float Width), (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends)> _routers = [];
+
+    internal HashMap<PortKey, PlacedPort> Ports { get; } = toHashMap(ports.Map(static port => (port.Key, port)));
+
+    private static Vector2 Normalized(Vector2 candidate, Vector2 fallback)
+        => Vector2.Normalize(candidate.LengthSquared() is > 0f and < float.PositiveInfinity ? candidate
+            : fallback.LengthSquared() is > 0f and < float.PositiveInfinity ? fallback : Vector2.UnitX);
 
     // --- [ROUTES]
 
@@ -134,10 +136,6 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
             }).Flatten(),
         ], cubic: true));
     }
-
-    private static Vector2 Normalized(Vector2 candidate, Vector2 fallback)
-        => Vector2.Normalize(candidate.LengthSquared() is > 0f and < float.PositiveInfinity ? candidate
-            : fallback.LengthSquared() is > 0f and < float.PositiveInfinity ? fallback : Vector2.UnitX);
 
     // --- [RIGHT_ANGLES]
 

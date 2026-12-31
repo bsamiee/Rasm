@@ -24,6 +24,7 @@ public closed record ColorRamp {
     }
 
     private const ColourSpace TableSpace = ColourSpace.Rgb;
+
     private static readonly ConditionalWeakTable<Colourmap, Lazy<Seq<RampStop>>> s_sampled = [];
 
     public Seq<RampStop> Stops {
@@ -33,7 +34,6 @@ public closed record ColorRamp {
 
     public Option<Unicolour> Under { get; init; }
     public Option<Unicolour> Over { get; init; }
-
     public Option<ResponseCurve> Opacity { get; init; }
 
     private ColorRamp(Seq<RampStop> stops) => Stops = stops;
@@ -50,7 +50,27 @@ public closed record ColorRamp {
             + Seq(new RampStop(mapped.Map.Map(to), Fraction.MaxValue))).Strict();
     }
 
-    // --- [EDITING]
+    private static Option<T> Between<T>(Easing easing, double at, (Fraction At, T Color) low, (Fraction At, T Color) high, Func<Fraction, T> mix)
+        => easing.At(Fraction.Clamped((float)Fraction.Progress(at, low.At, high.At)))
+            .Filter(static sample => double.IsFinite(sample.Progress))
+            .Map(sample => (float)sample.Progress switch {
+                <= 0f => low.Color,
+                >= 1f => high.Color,
+                var amount => mix(new Fraction(amount)),
+            });
+
+    private static Unicolour Matched(Unicolour low, Unicolour high)
+        => low.Configuration == high.Configuration ? high : high.ConvertToConfiguration(low.Configuration);
+
+    private static bool PerceptualFit(Unicolour low, Unicolour high, Unicolour actual, double amount, ColourSpace target, bool premultiplyAlpha) {
+        double expectedAlpha = double.Lerp(low.Alpha.Clipped.A, high.Alpha.Clipped.A, amount);
+        double actualAlpha = actual.Alpha.Clipped.A;
+        double visible = double.Max(expectedAlpha, actualAlpha);
+        return double.Abs(expectedAlpha - actualAlpha) <= 0.01d
+            && (visible <= 0d || visible * low.Mix(high, target, amount, premultiplyAlpha: premultiplyAlpha).Difference(actual, DeltaE.Ok) <= 0.02d);
+    }
+
+    // --- [EDITS]
 
     public ColorRamp WithStops(Seq<RampStop> stops)
         => this is Mapped ? new Smooth(stops) { Space = TableSpace, Under = Under, Over = Over, Opacity = Opacity } : this with { Stops = stops };
@@ -106,30 +126,11 @@ public closed record ColorRamp {
         }
     }
 
-    private static Option<T> Between<T>(Easing easing, double at, (Fraction At, T Color) low, (Fraction At, T Color) high, Func<Fraction, T> mix)
-        => easing.At(Fraction.Clamped((float)Fraction.Progress(at, low.At, high.At)))
-            .Filter(static sample => double.IsFinite(sample.Progress))
-            .Map(sample => (float)sample.Progress switch {
-                <= 0f => low.Color,
-                >= 1f => high.Color,
-                var amount => mix(new Fraction(amount)),
-            });
-
-    private static Unicolour Matched(Unicolour low, Unicolour high)
-        => low.Configuration == high.Configuration ? high : high.ConvertToConfiguration(low.Configuration);
-
     // --- [DENSITY]
 
     public Option<Seq<(Fraction At, Unicolour Color)>> Dense(ColourSpace target = TableSpace, int maximumDepth = Fraction.SubdivisionDepth)
         => Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false),
             linear: (_, space) => space == target, maximumDepth: maximumDepth);
-
-    public Option<Smooth> Flattened(int maximumDepth = Fraction.SubdivisionDepth)
-        => this is Smooth { Space: TableSpace, Opacity.IsNone: true } smooth
-            && smooth.Easing.X1.Equals(smooth.Easing.Y1) && smooth.Easing.X2.Equals(smooth.Easing.Y2)
-                ? Some(smooth)
-                : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true), maximumDepth: maximumDepth)
-                    .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
 
     public Option<Seq<(Fraction At, TColor Color)>> Dense<TColor>(Func<Unicolour, TColor> encode, Func<TColor, TColor, TColor, double, bool> fits,
         Func<TColor, TColor, Func<Unicolour, TColor>>? between = null, Func<Unicolour, ColourSpace, bool>? linear = null, int maximumDepth = Fraction.SubdivisionDepth) {
@@ -191,13 +192,12 @@ public closed record ColorRamp {
         }
     }
 
-    private static bool PerceptualFit(Unicolour low, Unicolour high, Unicolour actual, double amount, ColourSpace target, bool premultiplyAlpha) {
-        double expectedAlpha = double.Lerp(low.Alpha.Clipped.A, high.Alpha.Clipped.A, amount);
-        double actualAlpha = actual.Alpha.Clipped.A;
-        double visible = double.Max(expectedAlpha, actualAlpha);
-        return double.Abs(expectedAlpha - actualAlpha) <= 0.01d
-            && (visible <= 0d || visible * low.Mix(high, target, amount, premultiplyAlpha: premultiplyAlpha).Difference(actual, DeltaE.Ok) <= 0.02d);
-    }
+    public Option<Smooth> Flattened(int maximumDepth = Fraction.SubdivisionDepth)
+        => this is Smooth { Space: TableSpace, Opacity.IsNone: true } smooth
+            && smooth.Easing.X1.Equals(smooth.Easing.Y1) && smooth.Easing.X2.Equals(smooth.Easing.Y2)
+                ? Some(smooth)
+                : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true), maximumDepth: maximumDepth)
+                    .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
 }
 
 public sealed record RampStop(Unicolour Color, Fraction At);

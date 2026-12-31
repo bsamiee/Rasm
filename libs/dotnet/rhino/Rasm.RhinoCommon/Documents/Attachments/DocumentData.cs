@@ -10,18 +10,17 @@ namespace Rasm.RhinoCommon.Documents.Attachments;
 
 public abstract record DocumentData {
     public abstract string Name { get; }
-
     public Func<FileReadOptions, bool> Reads { get; init; } = ReadsDocument;
-
     public Func<FileWriteOptions, bool> Writes { get; init; } = WritesDocument;
 
     private static bool ReadsDocument(FileReadOptions options) => options.OpenMode || options.NewMode;
-
     private static bool WritesDocument(FileWriteOptions options) => !options.WriteSelectedObjectsOnly;
 
     internal abstract IO<Option<Func<Fin<ArchivableDictionary>>>> Pending(RhinoDoc doc, FileWriteOptions options);
-
     internal abstract Fin<Option<IO<Unit>>> Restored(RhinoDoc doc, ArchivableDictionary stored);
+
+    protected static Atom<HashMap<string, ArchivableDictionary>> Kept(RhinoDoc doc, Guid plugIn)
+        => doc.RuntimeData.GetValue((typeof(DocumentData), plugIn), static _ => Atom(HashMap<string, ArchivableDictionary>()));
 
     // --- [WRITES]
 
@@ -66,9 +65,6 @@ public abstract record DocumentData {
                 from kept in Kept(doc, plugIn).SwapIO(held => restore.IsSome ? held.Remove(name) : held.AddOrUpdate(name, stored))
                 select unit).As()
             .MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error));
-
-    protected static Atom<HashMap<string, ArchivableDictionary>> Kept(RhinoDoc doc, Guid plugIn)
-        => doc.RuntimeData.GetValue((typeof(DocumentData), plugIn), static _ => Atom(HashMap<string, ArchivableDictionary>()));
 }
 
 public sealed record DocumentData<T>(

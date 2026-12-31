@@ -23,6 +23,7 @@ namespace Rasm.Metal.Pipelines;
 
 [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.SnakeCase)]
 public static partial class ShaderTypes {
+    internal static shading_camera_depth Metered { get; } = new() { scale = 1f, empty = float.PositiveInfinity };
 
     // --- [CODES]
 
@@ -77,9 +78,7 @@ public static partial class ShaderTypes {
     // --- [RECORDS]
 
     public static imaging_iris Parameters(this Iris iris) => iris.Parameters(iris.Circumradius);
-
     public static imaging_lens_pupil Parameters(this LensPupil pupil) => pupil.Parameters(pupil.Iris.Circumradius);
-
     public static imaging_lens_glass Parameters(this LensGlass glass) => glass.Parameters(new HashSeed(glass.Seed, 0u, 0u).Parameters());
 
     public static imaging_diffraction Parameters(this Diffraction star, PixelExtent frame, Gamut working) {
@@ -120,9 +119,6 @@ public static partial class ShaderTypes {
         };
 
     public static shading_camera_pose Parameters(this Camera camera) => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters() };
-
-    internal static shading_camera_depth Metered { get; } = new() { scale = 1f, empty = float.PositiveInfinity };
-
     public static shading_camera_view Metric(this Camera camera) => new() { camera = camera.Parameters(), depth = Metered };
 
     private static shading_camera_lens Windowed(shading_camera_lens parameters, ViewWindow window, Option<LensDistortion> distortion)
@@ -131,6 +127,11 @@ public static partial class ShaderTypes {
             size = window.Size,
             distortion = distortion.Map(static lens => ShadingTypes.shading_camera_folding(lens.Parameters())).IfNone(new shading_camera_distortion()),
         };
+
+    internal static shading_color_gamut Parameters(this Gamut gamut)
+        => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = gamut.FromXyz.Packed() };
+
+    internal static shading_kernel_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
 
     // --- [MAPPINGS]
 
@@ -164,15 +165,10 @@ public static partial class ShaderTypes {
     }
 
     internal static partial imaging_primary Parameters(this ColorTransform.Primary source, Vector3 luminance);
-
     internal static partial imaging_tone_curve_segmented Parameters(this ToneCurveShape.Segmented source, imaging_tone_curve tone_curve);
-
     internal static partial imaging_haze Parameters(this HazeRemoval source, Vector3 air);
-
     internal static partial imaging_tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
-
     internal static partial imaging_adaptive_sharpen Parameters(this AdaptiveSharpen source, imaging_light_weights light);
-
     internal static partial imaging_defect_search Parameters(this DefectSearch source, imaging_light_weights light);
 
     [MapProperty(nameof(FringeRemoval.HueWidth), nameof(imaging_fringe_removal.width))]
@@ -242,11 +238,4 @@ public static partial class ShaderTypes {
             edge = source.EdgeNoise.At(0d, seed), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
             roughness = source.Roughness.Share, inverted = source.Inverted.Flag,
         };
-
-    // --- [FILM]
-
-    internal static shading_color_gamut Parameters(this Gamut gamut)
-        => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = gamut.FromXyz.Packed() };
-
-    internal static shading_kernel_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
 }

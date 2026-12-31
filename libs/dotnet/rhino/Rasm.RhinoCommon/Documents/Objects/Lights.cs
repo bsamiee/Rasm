@@ -40,15 +40,10 @@ public sealed partial class ColorFilter {
 
 public closed record LightShape {
     public sealed record PointLight(Point3d Location, double Radius, LightSpace Space = LightSpace.World) : LightShape;
-
     public sealed record SpotLight(Point3d Location, Vector3d Direction, Angle Angle, double HotSpot, double Radius, LightSpace Space = LightSpace.World) : LightShape;
-
     public sealed record DirectionalLight(Point3d Location, Vector3d Direction, LightSpace Space = LightSpace.World) : LightShape;
-
     public sealed record LinearLight(Point3d Location, Vector3d Length, Vector3d Width) : LightShape;
-
     public sealed record RectangularLight(Point3d Location, Vector3d Length, Vector3d Width, Vector3d Direction) : LightShape;
-
     public sealed record AmbientLight : LightShape;
 
     public Option<Point3d> Center => this switch {
@@ -200,9 +195,7 @@ public readonly union LightPower(Power, LuminousFlux, LuminousIntensity) {
 public sealed record LightSpec(
     Option<string> Name, bool Enabled, LightShape Shape, LightColor Color, double Intensity, Option<LightPower> Power, double ShadowIntensity, Vector3d AttenuationVector) {
     public Option<Color> Ambient { get; init; }
-
     public Option<Color> Specular { get; init; }
-
     public Option<double> SpotExponent { get; init; }
 
     public static Fin<Option<LightSpec>> Of(Light light)
@@ -246,6 +239,11 @@ public sealed record LightState(Guid Id, LightSpec Spec, bool Solo, string Descr
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Lights {
+    private static Fin<string> SlotKey(KeyName owner) => Session.Product.Map(product => $"{product:N}.{owner}");
+
+    private static Seq<(string Slot, LightObject Light)> Slotted(RhinoDoc doc, string key)
+        => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
+            .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (Slot: slot, Light: row))).Strict();
 
     // --- [EMISSION]
 
@@ -316,12 +314,6 @@ public static class Lights {
         => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true)).Bind(index => Optional(doc.Lights.FindIndex(index)));
 
     public static IO<Seq<(string Slot, LightObject Light)>> Slotted(RhinoDoc doc, KeyName owner) => IO.lift(() => SlotKey(owner).Map(key => Slotted(doc, key))).OnMainThread;
-
-    private static Seq<(string Slot, LightObject Light)> Slotted(RhinoDoc doc, string key)
-        => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
-            .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (Slot: slot, Light: row))).Strict();
-
-    private static Fin<string> SlotKey(KeyName owner) => Session.Product.Map(product => $"{product:N}.{owner}");
 
     // --- [WRITES]
 

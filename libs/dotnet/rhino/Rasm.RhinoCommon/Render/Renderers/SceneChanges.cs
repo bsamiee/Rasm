@@ -11,9 +11,9 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 
 public sealed record SceneChanges {
     public static SceneChanges None { get; } = new();
+
     public Option<CameraView> View { get; init; }
     public Option<LinearWorkflow> Workflow { get; init; }
-
     public HashMap<uint, Transform> Transforms { get; init; }
 
     public HashMap<Guid, Light> DynamicLights { get; init; }
@@ -29,7 +29,6 @@ public sealed record SceneChanges {
     public Option<SceneGround> Ground { get; init; }
     public HashMap<Guid, Option<SceneClip>> ClippingPlanes { get; init; }
     public Option<DisplayPipelineAttributes> Display { get; init; }
-
     internal Option<uint> Frame { get; init; }
 
     public bool IsEmpty => this == None;
@@ -74,7 +73,6 @@ public sealed record SceneMesh(Mesh Mesh, Seq<TexturePlacement> Mappings, Transf
 
 public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Transform, Guid ObjectId, int Layer) {
     public Option<Guid> ParentId { get; init; }
-
     public (Seq<Guid> Path, Guid Member) Whole { get; init; }
     public Option<ObjectAttributes> Attributes { get; init; }
     public Seq<Rhino.Render.ChangeQueue.MeshInstance.AncestryRecord> Ancestry { get; init; }
@@ -155,14 +153,14 @@ internal sealed record InstancePose(Guid Mesh, uint Material, MeshLandmarks Land
 
 internal sealed record SceneMotion(
     HashMap<Guid, MeshLandmarks> Meshes, HashMap<uint, InstancePose> Poses, HashMap<uint, Option<InstancePose>> Changed, HashSet<uint> Settling) {
-    internal static SceneMotion Of(SceneChanges world)
-        => new SceneMotion([], [], [], []).After(world) with { Changed = [] };
-
     internal HashMap<uint, InstanceMotion> Motions
         => toHashMap((toSeq(Changed.Keys) + toSeq(Settling)).Distinct().Choose(id => Poses.Find(id).Map(now => (id, new InstanceMotion(now.Transform,
             Changed.Find(id).Match(Some: then => then.Bind(pose => pose.Carrying(now)), None: () => Some(now.Transform)))))));
 
     internal SceneMotion Drawn => this with { Changed = [], Settling = toHashSet(Changed.Keys) };
+
+    internal static SceneMotion Of(SceneChanges world)
+        => new SceneMotion([], [], [], []).After(world) with { Changed = [] };
 
     internal SceneMotion After(SceneChanges changes) {
         HashMap<Guid, MeshLandmarks> meshes = changes.Meshes.AsIterable().Fold(Meshes, static (held, row) =>

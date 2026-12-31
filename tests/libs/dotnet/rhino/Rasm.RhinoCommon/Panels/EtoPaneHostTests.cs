@@ -1,6 +1,3 @@
-#if WINDOWS
-using System.Runtime.InteropServices;
-#endif
 using System.Threading.Channels;
 using Eto;
 using Eto.Drawing;
@@ -19,14 +16,17 @@ using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using Xunit;
+#if WINDOWS
+using System.Runtime.InteropServices;
+#endif
 
 namespace Rasm.RhinoCommon.Tests.Panels;
 
-// --- [TESTS] ---------------------------------------------------------------------------
-
 #if WINDOWS
-internal static partial class MouseCapture {
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+internal static partial class MouseCapture {
     [LibraryImport("user32")]
     private static partial nint SetCapture(nint window);
 
@@ -48,19 +48,25 @@ internal static partial class MouseCapture {
         }
     }
 }
+
 #endif
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class EtoPaneHostTests {
     private sealed record Frame(uint Index, int Revision = 0);
-
     private sealed record Sequence(Seq<Frame> Frames);
 
     private static readonly Size s_client = new(720, 480);
-
     private static readonly Property<Sequence, Seq<Frame>> s_frames = Property.Of(static (Sequence value) => value.Frames);
-
     private static readonly Tool<Sequence> s_details = new("Details", new Group<Sequence>(new Items<Sequence, Frame>(s_frames)));
+
+    private static Interface<Sequence> Film(Func<Frame, SKSizeI, IO<SKImage>> render)
+        => new(new Tool<Sequence>("Pictures", new Group<Sequence>(new Items<Sequence, Frame>(s_frames) {
+            Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
+            Face = (_, frame) => new Item<Frame>(nameof(Frame)).Styled(picture: Some<ItemPicture>(new ItemPicture.Live(frame, size => render(frame, size)))),
+        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new StyleLength(48f)) })))), s_details) { Collapsed = None };
 
     // --- [PAINTING]
 
@@ -175,12 +181,6 @@ public sealed class EtoPaneHostTests {
             pending.TrySetCanceled(token);
         }
     }
-
-    private static Interface<Sequence> Film(Func<Frame, SKSizeI, IO<SKImage>> render)
-        => new(new Tool<Sequence>("Pictures", new Group<Sequence>(new Items<Sequence, Frame>(s_frames) {
-            Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
-            Face = (_, frame) => new Item<Frame>(nameof(Frame)).Styled(picture: Some<ItemPicture>(new ItemPicture.Live(frame, size => render(frame, size)))),
-        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new StyleLength(48f)) })))), s_details) { Collapsed = None };
 
     // --- [CAPTURE_AND_WINDOWS]
 

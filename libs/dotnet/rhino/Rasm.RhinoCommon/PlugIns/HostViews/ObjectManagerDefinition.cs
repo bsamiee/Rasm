@@ -25,14 +25,14 @@ public sealed record NodeKey(Guid Type, string Id) {
 public sealed record NodeDrop(ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets Target, Guid Id, uint Document);
 
 public sealed record NodeParameter {
-    private NodeParameter(Guid id, CommandPresentation presentation, IO<object> read, Option<Func<object, IO<Unit>>> write)
-        => (Id, Presentation, Name, Read, Write) = (id, presentation, presentation.Name, read, write);
-
     public Guid Id { get; }
     public CommandPresentation Presentation { get; init; }
     public string Name { get; init; }
     internal IO<object> Read { get; }
     internal Option<Func<object, IO<Unit>>> Write { get; }
+
+    private NodeParameter(Guid id, CommandPresentation presentation, IO<object> read, Option<Func<object, IO<Unit>>> write)
+        => (Id, Presentation, Name, Read, Write) = (id, presentation, presentation.Name, read, write);
 
     public static NodeParameter Of<T>(Guid id, CommandPresentation presentation, IO<T> read, Func<T, IO<Unit>>? write = null) where T : notnull
         => new(id, presentation, read.Map<object>(static value => value),
@@ -77,6 +77,10 @@ file sealed class Registrations<TKey, T> where TKey : notnull where T : class, I
 
     internal bool Closed => Volatile.Read(ref _items) is null;
 
+    internal IO<Unit> Close => IO.lift(() => {
+        lock (_gate) return Interlocked.Exchange(ref _items, value: null);
+    }).Bind(static items => items is null ? unitIO : Calls.Each(toSeq(items.Values).Map(static item => IO.lift(item.Dispose))).Map(unit));
+
     internal bool Contains(TKey key) {
         lock (_gate) return _items?.ContainsKey(key) is true;
     }
@@ -86,10 +90,6 @@ file sealed class Registrations<TKey, T> where TKey : notnull where T : class, I
             Some: held => { update(held); return held; },
             None: () => items[key] = make()));
     }
-
-    internal IO<Unit> Close => IO.lift(() => {
-        lock (_gate) return Interlocked.Exchange(ref _items, value: null);
-    }).Bind(static items => items is null ? unitIO : Calls.Each(toSeq(items.Values).Map(static item => IO.lift(item.Dispose))).Map(unit));
 }
 
 file sealed class HostedExtension(ObjectManagerDefinition definition, Guid plugIn) : ObjectManagerExtension {
@@ -98,11 +98,8 @@ file sealed class HostedExtension(ObjectManagerDefinition definition, Guid plugI
     // --- [IDENTITY]
 
     public override Guid PlugInId => plugIn;
-
     public override Guid Id => Uuid.NewNameBased(plugIn, definition.Presentation.Name);
-
     public override string EnglishName => definition.Presentation.Caption;
-
     public override string LocalizedName => definition.Presentation.Text;
 
     // --- [NODES]
@@ -145,13 +142,9 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
     // --- [IDENTITY]
 
     public override Guid TypeId => Definition.Key.Type;
-
     public override string Id => Definition.Key.Id;
-
     public override string EnglishName => Definition.Presentation.Caption;
-
     public override string LocalizedName => Definition.Presentation.Text;
-
     public override string? ToolTip => Definition.Presentation.Help.ValueUnsafe();
 
     public override bool IsEqual(ObjectManagerNode node) => NodeKey.Of(node) == Definition.Key;
@@ -159,15 +152,12 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
     // --- [TREE]
 
     public override ObjectManagerNode? Parent => _held.Value.Owner.ValueUnsafe();
-
     public override ObjectManagerNode[] Children => _commands.Closed ? [] : extension.Listed(Some(Definition.Key), Some(this));
-
     public override bool IsSelected => !_commands.Closed && Session.Run(Definition.Selected).IfFail(alternative: false);
 
     // --- [IMAGES]
 
     public override Bitmap? Image(Size sz, ObjectManagerImageUsage usage) => Session.Run(Definition.Presentation.Raster(sz)).ToOption().Flatten().ValueUnsafe();
-
     public override Bitmap? Preview(Size sz) => Session.Run(Definition.Preview.Traverse(preview => preview(sz)).As()).ToOption().Flatten().ValueUnsafe();
 
     // --- [PARAMETERS]
@@ -185,7 +175,6 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
             Session.Run(IO.lift(() => value is Variant variant ? variant.AsObject() : value).Bind(write)).IsSucc);
 
     public override ObjectManagerNode BeginChange() => this;
-
     public override bool EndChange() => true;
 
     private Option<NodeParameter> Named(string name) => Definition.Parameters.Find(parameter => string.Equals(parameter.Name, name, StringComparison.Ordinal));
@@ -212,7 +201,6 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
         => IsDragable && Session.Run(IO.lift(() => archive.WriteString(Id)).Map(_ => !archive.WriteErrorOccured)).IfFail(alternative: false);
 
     public override bool SupportsDropTarget(ObjectManagerNodeDropTarget dt) => !_commands.Closed && Dropped(dt).IsSome;
-
     public override bool Drop(ObjectManagerNodeDropTarget dt) => !_commands.Closed && Dropped(dt).Exists(static drop => Session.Run(drop).IsSucc);
 
     private Option<IO<Unit>> Dropped(ObjectManagerNodeDropTarget target) => Definition.Drop.Bind(drop => drop(new NodeDrop(target.Target, target.Id, target.Document)));
@@ -237,12 +225,10 @@ file sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO
     private readonly Atom<(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry, int Order)> _held = Atom((entry, order));
 
     private MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry => _held.Value.Entry;
+    private Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>> Line => Entry.Item.Filter(_ => Entry.Children.IsEmpty);
+    private Option<CommandPresentation> Presentation => Entry.Item.Map(static item => item.Presentation);
 
     internal void Update(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, int position) => ignore(_held.Swap(_ => (next, position)));
-
-    private Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>> Line => Entry.Item.Filter(_ => Entry.Children.IsEmpty);
-
-    private Option<CommandPresentation> Presentation => Entry.Item.Map(static item => item.Presentation);
 
     private static bool Holds(Option<Condition<Option<RhinoDoc>>> rule)
         => Session.Run(CommandMenu.ActiveDocument.Bind(doc => Condition.Applies(rule, doc))).IfFail(alternative: false);
@@ -250,11 +236,8 @@ file sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO
     // --- [IDENTITY]
 
     public override Guid Id => Entry.Id;
-
     public override string? EnglishName => Presentation.Map(static held => held.Caption).ValueUnsafe();
-
     public override string? LocalizedName => Presentation.Map(static held => held.Text).ValueUnsafe();
-
     public override int MenuOrder => _held.Value.Order;
 
     public override Bitmap? Image(Size sz, ObjectManagerImageUsage usage) => Session.Run(Presentation.Traverse(held => held.Raster(sz)).As()).ToOption().Flatten().Flatten().ValueUnsafe();
@@ -262,19 +245,12 @@ file sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO
     // --- [BEHAVIOR]
 
     public override bool IsSeparator => Entry.Item.IsNone;
-
     public override bool IsDefault => Line.Exists(item => node.Definition.Default == Some(item));
-
     public override bool IsCheckbox => !Entry.Exclusive && Line.Exists(static item => item.Marked.IsSome);
-
     public override bool IsRadioButton => Entry.Exclusive && Line.Exists(static item => item.Marked.IsSome);
-
     public override bool SupportsMultipleSelection => !IsSeparator && node.Definition.SupportsMultipleSelection;
-
     public override ObjectManagerNodeCommand[] SubCommands => node.Commanded(Entry.Children, keys);
-
     public override bool State => Line.Exists(static item => item.Marked.IsSome && Holds(item.Marked));
-
     public override bool IsEnabled => Entry.Item.Exists(static item => Holds(item.Enabled));
 
     public override bool Execute()
@@ -286,13 +262,9 @@ file sealed class HostedParameter(NodeParameter parameter) : ObjectManagerNodeQu
     internal NodeParameter Definition { get; set; } = parameter;
 
     public override Guid Id => Definition.Id;
-
     public override string DisplayName => Definition.Presentation.Text;
-
     public override string ParameterName => Definition.Name;
-
     public override bool Editable => Definition.Write.IsSome;
-
     public override Variant.Types ParameterType => Session.Run(Definition.Read.Bind(static value => use(() => new Variant(value)).Map(static held => held.Type).Bracket())).IfFail(Variant.Types.Null);
 
     public override Bitmap? Image(Size s, ObjectManagerImageUsage usage) => Session.Run(Definition.Presentation.Raster(s)).ToOption().Flatten().ValueUnsafe();

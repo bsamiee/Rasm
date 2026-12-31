@@ -49,6 +49,7 @@ public sealed record PanelArrangement(Place Place) {
         [PanelPart.Heading, PanelPart.Actions],
         [PanelPart.Content],
     ];
+
     public Arrangement Switcher { get; init; } = new Arrangement.Tabs();
     public Option<Side> SwitcherSide { get; init; }
     public Option<Sizing> Column { get; init; }

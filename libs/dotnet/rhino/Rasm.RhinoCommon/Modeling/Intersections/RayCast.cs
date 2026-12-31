@@ -20,9 +20,7 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
     public int Reflections { get; init; } = 1;
 
     public bool HonorTrims { get; init; } = true;
-
     public bool Threaded { get; init; } = true;
-
     public Func<int, Seq<int>, Option<int>> SelectFace { get; init; } = static (_, faces) => faces.Head;
 
     private Fin<Seq<Ray3d>> Validated => Calls.Each(toSeq(Rays), static (ray, index) =>

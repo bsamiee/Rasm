@@ -13,7 +13,6 @@ namespace Rasm.RhinoCommon.Documents.States;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SnapshotObject(RhinoObject Object, Transform Transform);
-
 internal sealed record SnapshotFrames<TSubject>(Func<TSubject, double, IO<Unit>> Show, Option<BoundingBox> Extent);
 
 internal sealed record SnapshotStorage<TSubject>(
@@ -25,11 +24,8 @@ internal sealed record SnapshotStorage<TSubject>(
 public sealed record SnapshotRecord<TSubject, TState>(DictionaryCodec<TState> Codec, Func<TSubject, IO<TState>> Read, Func<TSubject, TState, IO<Unit>> Write)
     where TState : notnull {
     public Option<Func<TState, TState, double, TState>> Between { get; init; }
-
     public Option<Func<TSubject, TState, TState, BoundingBox>> Bounds { get; init; }
-
     public Option<IEqualityComparer<TState>> Comparer { get; init; }
-
     public uint TypeCode { get; init; } = File3dmTypeCodes.TCODE_ANONYMOUS_CHUNK;
 
     internal SnapshotStorage<TSubject> Storage(Option<Func<TSubject, Transform>> moved) {
@@ -76,52 +72,52 @@ public sealed record SnapshotDefinition(Guid Client, string Name, Func<string> C
     private static readonly Atom<Set<Guid>> s_registered = Atom(Set<Guid>());
 
     internal Option<SnapshotStorage<RhinoDoc>> Document { get; private init; }
-
     internal Option<(Func<RhinoObject, bool> Supports, SnapshotStorage<SnapshotObject> Storage)> Objects { get; private init; }
 
     public Option<Func<RhinoDoc, IO<Unit>>> Restored { get; init; }
-
-    public SnapshotDefinition OfDocument<TState>(SnapshotRecord<RhinoDoc, TState> record) where TState : notnull => this with { Document = Some(record.Storage(None)) };
-
-    public SnapshotDefinition OfObjects<TState>(Func<RhinoObject, bool> supports, SnapshotRecord<SnapshotObject, TState> record) where TState : notnull
-        => this with { Objects = Some((supports, record.Storage(Some<Func<SnapshotObject, Transform>>(static subject => subject.Transform)))) };
 
     public IO<Unit> Register
         => when(IO.lift(() => !s_registered.Value.Contains(Client)),
             IO.lift(static () => Session.Product).Bind(product => Scopes.Transfer(
                     () => new DefinedSnapshotClient(this, product), static client => Calls.Accepted(() => SnapShotsClient.RegisterSnapShotClient(client))))
                 >> s_registered.SwapIO(held => held.TryAdd(Client)).Map(unit)).As().OnMainThread;
+
+    public SnapshotDefinition OfDocument<TState>(SnapshotRecord<RhinoDoc, TState> record) where TState : notnull => this with { Document = Some(record.Storage(None)) };
+
+    public SnapshotDefinition OfObjects<TState>(Func<RhinoObject, bool> supports, SnapshotRecord<SnapshotObject, TState> record) where TState : notnull
+        => this with { Objects = Some((supports, record.Storage(Some<Func<SnapshotObject, Transform>>(static subject => subject.Transform)))) };
 }
 
 file sealed class DefinedSnapshotClient(SnapshotDefinition definition, Guid plugIn) : SnapShotsClient {
     private sealed class Animation {
         internal Option<SnapshotFrames<RhinoDoc>> Document { get; private set; }
-
         internal HashMap<Guid, SnapshotFrames<SnapshotObject>> Objects { get; private set; }
 
         internal Unit Prepare(Option<SnapshotFrames<RhinoDoc>> frames) => ignore(Document = frames);
-
         internal Unit Prepare(Guid id, SnapshotFrames<SnapshotObject> frames) => ignore(Objects = Objects.AddOrUpdate(id, frames));
     }
+
+    private Animation Running(RhinoDoc doc) => doc.RuntimeData.GetValue(this, static _ => new Animation());
+
+    private static bool Held<TSubject>(
+        Option<SnapshotStorage<TSubject>> storage, BinaryArchiveReader current, SimpleArrayBinaryArchiveReader saved, TextLog? log, [CallerMemberName] string member = "")
+        => Session.Run(storage.Map(held => held.Holds(current, saved, log)).IfNone(IO.pure(value: true)), member).IfFail(alternative: false);
+
+    private static bool Ran<THeld, T>(Option<THeld> held, Func<THeld, IO<T>> effect, [CallerMemberName] string member = "")
+        => Session.Run(held.Traverse(effect).As().Map(static ran => ran.IsSome), member).IfFail(alternative: false);
 
     // --- [IDENTITY]
 
     public override Guid PlugInId() => plugIn;
-
     public override Guid ClientId() => definition.Client;
-
     public override string Category() => definition.Category();
-
     public override string Name() => definition.Name;
 
     // --- [DOCUMENTS]
 
     public override bool SupportsDocument() => definition.Document.IsSome;
-
     public override bool SaveDocument(RhinoDoc doc, BinaryArchiveWriter archive) => Ran(definition.Document, storage => storage.Save(doc, archive));
-
     public override bool RestoreDocument(RhinoDoc doc, BinaryArchiveReader archive) => Ran(definition.Document, storage => storage.Restore(doc, archive));
-
     public override void SnapshotRestored(RhinoDoc doc) => ignore(Ran(definition.Restored, restored => IO.lift(() => restored(doc)).Flatten()));
 
     public override bool IsCurrentModelStateInAnySnapshot(RhinoDoc doc, BinaryArchiveReader archive, SimpleArrayBinaryArchiveReader archive_array, TextLog? text_log = null)
@@ -153,7 +149,6 @@ file sealed class DefinedSnapshotClient(SnapshotDefinition definition, Guid plug
     // --- [ANIMATION]
 
     public override bool SupportsAnimation() => definition.Document.Exists(static storage => storage.Animate.IsSome) || definition.Objects.Exists(static objects => objects.Storage.Animate.IsSome);
-
     public override void AnimationStart(RhinoDoc doc, int iFrames) => ignore(doc.RuntimeData.Remove(this));
 
     public override bool PrepareForDocumentAnimation(RhinoDoc doc, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop)
@@ -184,13 +179,4 @@ file sealed class DefinedSnapshotClient(SnapshotDefinition definition, Guid plug
         ignore(doc.RuntimeData.Remove(this));
         return true;
     }
-
-    private Animation Running(RhinoDoc doc) => doc.RuntimeData.GetValue(this, static _ => new Animation());
-
-    private static bool Held<TSubject>(
-        Option<SnapshotStorage<TSubject>> storage, BinaryArchiveReader current, SimpleArrayBinaryArchiveReader saved, TextLog? log, [CallerMemberName] string member = "")
-        => Session.Run(storage.Map(held => held.Holds(current, saved, log)).IfNone(IO.pure(value: true)), member).IfFail(alternative: false);
-
-    private static bool Ran<THeld, T>(Option<THeld> held, Func<THeld, IO<T>> effect, [CallerMemberName] string member = "")
-        => Session.Run(held.Traverse(effect).As().Map(static ran => ran.IsSome), member).IfFail(alternative: false);
 }

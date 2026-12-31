@@ -19,6 +19,32 @@ public sealed record ExternalReference(Option<ReferenceOwner> Owner, Option<stri
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class References {
+    private sealed record Search(Option<FilePath> Host, Option<Func<string, string?>> Find) {
+        internal Option<ExternalReference> Locate(Option<ReferenceOwner> owner, string? fullPath, string? relativePath = null) {
+            Option<string> full = Conversions.Present(fullPath);
+            Option<string> relative = Conversions.Present(relativePath);
+            return Conversions.Present((full || relative).IsSome, new ExternalReference(owner, full, relative, Resolve(full, relative, Host, Find)));
+        }
+
+        internal Seq<ExternalReference> Components(IEnumerable<InstanceDefinitionGeometry> definitions, IEnumerable<Material> materials, IEnumerable<BitmapEntry> bitmaps)
+            => Conversions.Rows(definitions).Filter(static row => row is { IsDeleted: false, IsLinkedType: true, IsReference: false })
+                    .Choose(row => Locate(Some<ReferenceOwner>(ComponentIdentity.Of(row)), row.SourceArchive, row.SourceArchiveRelativePath))
+                + Conversions.Rows(materials).Filter(static row => !row.IsDeleted).Bind(Textures)
+                + Conversions.Rows(bitmaps).Filter(static row => !row.IsDeleted).Choose(row => Locate(Some<ReferenceOwner>(ComponentIdentity.Of(row)), row.FileName));
+
+        private Seq<ExternalReference> Textures(Material material) {
+            Texture[] textures = material.GetTextures();
+            try {
+                return Conversions.Rows(textures).Choose(texture => {
+                    using FileReference reference = texture.FileReference;
+                    return Locate(Some<ReferenceOwner>(ComponentIdentity.Of(material)), reference.FullPath is { Length: > 0 } full ? full : texture.FileName, reference.RelativePath)
+                        .Map(found => found with { Slot = Some(texture.TextureType) });
+                }).Strict();
+            } finally {
+                System.Array.ForEach(textures, static texture => texture?.Dispose());
+            }
+        }
+    }
 
     // --- [RESOLUTION]
 
@@ -68,33 +94,6 @@ public static class References {
                 + Conversions.Rows(model.EmbeddedFiles).Choose(file => search.Locate(Some<ReferenceOwner>(ComponentIdentity.Of(file)), file.Filename))
                 + Conversions.Rows(model.RenderTextures).Choose(texture => search.Locate(Some<ReferenceOwner>(ComponentIdentity.Of(texture)), texture.Filename))).Strict();
         });
-
-    private sealed record Search(Option<FilePath> Host, Option<Func<string, string?>> Find) {
-        internal Option<ExternalReference> Locate(Option<ReferenceOwner> owner, string? fullPath, string? relativePath = null) {
-            Option<string> full = Conversions.Present(fullPath);
-            Option<string> relative = Conversions.Present(relativePath);
-            return Conversions.Present((full || relative).IsSome, new ExternalReference(owner, full, relative, Resolve(full, relative, Host, Find)));
-        }
-
-        internal Seq<ExternalReference> Components(IEnumerable<InstanceDefinitionGeometry> definitions, IEnumerable<Material> materials, IEnumerable<BitmapEntry> bitmaps)
-            => Conversions.Rows(definitions).Filter(static row => row is { IsDeleted: false, IsLinkedType: true, IsReference: false })
-                    .Choose(row => Locate(Some<ReferenceOwner>(ComponentIdentity.Of(row)), row.SourceArchive, row.SourceArchiveRelativePath))
-                + Conversions.Rows(materials).Filter(static row => !row.IsDeleted).Bind(Textures)
-                + Conversions.Rows(bitmaps).Filter(static row => !row.IsDeleted).Choose(row => Locate(Some<ReferenceOwner>(ComponentIdentity.Of(row)), row.FileName));
-
-        private Seq<ExternalReference> Textures(Material material) {
-            Texture[] textures = material.GetTextures();
-            try {
-                return Conversions.Rows(textures).Choose(texture => {
-                    using FileReference reference = texture.FileReference;
-                    return Locate(Some<ReferenceOwner>(ComponentIdentity.Of(material)), reference.FullPath is { Length: > 0 } full ? full : texture.FileName, reference.RelativePath)
-                        .Map(found => found with { Slot = Some(texture.TextureType) });
-                }).Strict();
-            } finally {
-                System.Array.ForEach(textures, static texture => texture?.Dispose());
-            }
-        }
-    }
 }
 
 public static class Worksessions {

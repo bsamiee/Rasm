@@ -175,13 +175,12 @@ public static class FrameImaging {
     }
 
     private static Fin<Option<Transfer.Gamma>> Signal(Option<float> gamma) => gamma.Traverse(static exponent => Transfer.Gamma.Of(exponent)).As();
-
 }
 
 public static class SceneImaging {
-    // --- [LIGHTS]
-
     private static readonly HashMap<string, LightRigRole> s_roles = toHashMap(toSeq(Enum.GetValues<LightRigRole>()).Map(static role => (role.ToString(), role)));
+
+    // --- [LIGHTS]
 
     extension(LightingSetup setup) {
         public Fin<Seq<RigLight>> Lights => Fault.Unless(setup.Cards.IsEmpty, RhinoReason.Unsupported, nameof(LightingSetup.Cards)).Bind(_ => Standing(setup.Plain));

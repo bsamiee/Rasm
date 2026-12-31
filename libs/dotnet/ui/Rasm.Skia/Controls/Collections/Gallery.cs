@@ -19,7 +19,6 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         internal bool Captioned { get; init; } = true;
 
         internal SKSize Covered(TrackSpan span) => new(Extent(Width, span.Columns), span.Rows is 1 ? HeightOf(span.Columns) : Extent(HeightOf(1), span.Rows));
-
         internal float Extent(float size, int count) => count * size + (count - 1) * Gap;
     }
 
@@ -29,6 +28,8 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
 
     private sealed record Contents(CollectionRows<T> Rows, Arrangement.Gallery Layout, SolvedTheme Theme, float Width,
         Factor Aspect, Option<Func<T, TrackSpan>> Span, Option<Func<T, Factor>> Proportion, bool Searched) {
+        private float Spacing => Theme.Points(Layout.Spacing.IfNone(Gap.Group));
+
         internal Bands Banded() {
             Columns columns = Layout.Fit.Filter(_ => !Rows.Rows.IsEmpty).Map(fit => {
                 int items = Rows.Rows.Count;
@@ -56,8 +57,6 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
             return new(columns, Rows.Sections.Map(section => (section,
                 Proportion.Map(proportion => Justified(section.Rows, proportion, columns, Width)).IfNone(() => Gridded(section.Rows, columns)))).Strict());
         }
-
-        private float Spacing => Theme.Points(Layout.Spacing.IfNone(Gap.Group));
 
         private Columns Filled() {
             float gap = Spacing;
@@ -103,6 +102,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         internal Columns Columns { get; } = columns;
         internal Seq<(CollectionSection<T> Section, Seq<Band> Bands)> Sections { get; } = sections;
         internal HashMap<Key, Band> ByKey { get; } = Keyed.Index(sections.Bind(static section => section.Bands).Map(static band => (band.Key, band)));
+
         internal HashMap<Key, Key> Entries
             => field = field.IsEmpty ? Keyed.Index(Sections.Bind(static section => section.Bands).Bind(static band => band.Cells.Map(placed => (placed.Cell.Item.Key, band.Key)))) : field;
     }

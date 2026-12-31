@@ -13,14 +13,14 @@ namespace Rasm.Sqlite.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SchemaTests(Fixtures fixtures) {
-    private sealed record Invoice(int Id, string Reference, decimal Amount);
-    private sealed record Charge(int Id, int InvoiceId);
-    private sealed record Summary(int Id, decimal Amount);
-    private sealed record Legacy(int Id, long Amount);
     private sealed record Balance(int Id, Option<decimal> Price, ulong? Serial);
-    private sealed record Payment(int Id, string Memo, decimal Amount);
+    private sealed record Charge(int Id, int InvoiceId);
     private sealed record Due(int Id, LocalDate Day);
     private sealed record Grant(int Id, Permission Mask, Option<Permission> Inherited);
+    private sealed record Invoice(int Id, string Reference, decimal Amount);
+    private sealed record Legacy(int Id, long Amount);
+    private sealed record Payment(int Id, string Memo, decimal Amount);
+    private sealed record Summary(int Id, decimal Amount);
 
     private enum Permission : ulong {
         High = 1UL << 63,
@@ -28,8 +28,11 @@ public sealed class SchemaTests(Fixtures fixtures) {
     }
 
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
+
     private static readonly StoreSchema s_invoices = StoreSchema.Empty.Entity<Invoice>(static map => map
         .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
+
+    // --- [BACKUPS]
 
     [Fact]
     public async Task BackupIncludesCommittedWalPagesAndRemainsIndependentAfterTruncation() {
@@ -86,6 +89,8 @@ public sealed class SchemaTests(Fixtures fixtures) {
         Seq<Invoice> rows = await reopened.Run(Tables.Select(new RowQuery<Invoice>(Order: [RowSort.Asc(static (Invoice row) => row.Id)]))).RunAsync(token);
         Assert.Equal(Seq(new Invoice(1, "first", 5m), new Invoice(2, "second", 7m)), rows);
     }
+
+    // --- [REBUILDS]
 
     [Fact]
     public async Task RebuildingAnAutoincrementTableNeverReissuesTheIdentifierOfADeletedRow() {
@@ -225,6 +230,8 @@ public sealed class SchemaTests(Fixtures fixtures) {
         Assert.Equal("21.5", Assert.IsType<string>(await invoiceChanges.ExecuteScalarAsync(token)));
     }
 
+    // --- [SCALARS]
+
     [Fact]
     public async Task TextBackedMoneyCannotBeComparedLexicographicallyInEitherRowsOrConstraints() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -291,6 +298,8 @@ public sealed class SchemaTests(Fixtures fixtures) {
         Due found = Assert.Single(await store.Run(Tables.Select(new RowQuery<Due>(Where: Filter.Of((Due row) => row.Day == julian)))).RunAsync(token));
         Assert.Equal(new LocalDate(1970, 1, 1), found.Day);
     }
+
+    // --- [FILTERS]
 
     [Fact]
     public async Task NegatingAnEmptySuffixRejectsEvenNonemptyText() {

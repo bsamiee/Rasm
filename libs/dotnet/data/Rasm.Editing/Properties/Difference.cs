@@ -15,13 +15,10 @@ public abstract record Difference<TState>(Key Key, Seq<string> Place) where TSta
     public double Turn { get; init; } = 0.5d;
 
     public abstract (Option<string> From, Option<string> To) Values(QuantityFormat format);
-
     public abstract Option<double> Share(TState state);
-
     protected internal abstract Func<TState, Fin<TState>> Moved(TState state, double by);
 
     public Fin<TState> Over(TState state, double share = 1d) => new Differences<TState>([this]).Over(state, share);
-
     public Fin<TState> Without(TState state, double share = 1d) => new Differences<TState>([this]).Without(state, share);
 
     public string Said(QuantityFormat format) {
@@ -38,10 +35,7 @@ public abstract record Difference<TState>(Key Key, Seq<string> Place) where TSta
 public sealed record Differences<TState>(Seq<Difference<TState>> Rows) where TState : notnull {
     public Option<Func<TState, Func<TState, Fin<TState>>, Fin<TState>>> Together { get; init; }
 
-    // --- [CARRYING]
-
     public Fin<TState> Over(TState state, double share = 1d) => Moved(state, 0d, share);
-
     public Fin<TState> Without(TState state, double share = 1d) => Moved(state, share, 0d);
 
     public Fin<TState> Moved(TState state, double from, double to) {
@@ -74,8 +68,6 @@ public sealed record Differences<TState>(Seq<Difference<TState>> Rows) where TSt
             var shares => double.Clamp(Enumerable.Average(shares), 0d, 1d),
         };
     }
-
-    // --- [SELECTION]
 
     public Differences<TState> Except(Differences<TState> other)
         => this with { Rows = Rows.Filter(row => !other.Rows.Exists(held => row.Key.Within(held.Key) || held.Key.Within(row.Key))).Strict() };
@@ -116,7 +108,6 @@ internal sealed record ValueDifference<TState, T> : Difference<TState> where TSt
             None: static () => static held => held);
 
     private bool Refused(TState state, T value) => _property.Domain(state).Nearest(value).Refusal.IsSome;
-
     private Travel<T> Within(TState state) => _travel with { Scale = _property.Measure(state) };
 }
 
@@ -125,9 +116,6 @@ internal sealed record Travel<T>(T From, T To, Option<Scale> Scale, Seq<Differen
         StateShape.Implemented(typeof(T), typeof(IInterpolated<>)).Find(static held => held[0] == typeof(T))
             .Bind(static held => Optional(typeof(Travel<T>).GetMethod(nameof(Interpolated), BindingFlags.NonPublic | BindingFlags.Static)?.MakeGenericMethod(held).Invoke(obj: null, parameters: null)))
             .Bind(static made => made is ValueTuple<Func<T, T, float, Option<T>>, Func<T, T, float>> pair ? Some(pair) : None);
-
-    private static (Func<TValue, TValue, float, Option<TValue>> Toward, Func<TValue, TValue, float> Distance) Interpolated<TValue>() where TValue : IInterpolated<TValue>
-        => (static (from, to, progress) => from.Toward(to, progress), static (from, to) => from.Distance(to));
 
     internal Option<T> Moved(T value, double by) {
         bool alike = !Items.IsEmpty && Property.Of<T, T>([]).Differences(From, value).ForAll(static row => row.Divides);
@@ -179,6 +167,9 @@ internal sealed record Travel<T>(T From, T To, Option<Scale> Scale, Seq<Differen
                 => curve is ScaleCurve.Periodic { Period: var period } ? origin + double.Ieee754Remainder(number - origin, period) : curve.Warped(number);
         }
     }
+
+    private static (Func<TValue, TValue, float, Option<TValue>> Toward, Func<TValue, TValue, float> Distance) Interpolated<TValue>() where TValue : IInterpolated<TValue>
+        => (static (from, to, progress) => from.Toward(to, progress), static (from, to) => from.Distance(to));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

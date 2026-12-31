@@ -11,20 +11,13 @@ namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [WAVES]
-
 public sealed record WaveScene(
     Speed Speed) {
     public Frequency Damping { get; init; }
-
     public UnitsNet.Length Shore { get; init; }
-
     public Seq<SimulationBody> Bodies { get; init; }
-
     public Option<KernelResource> Forcing { get; init; }
-
     public Option<KernelResource> Speeds { get; init; }
-
     public Option<KernelResource> Raised { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
@@ -34,8 +27,6 @@ public sealed record WaveScene(
             forcing = SimulationLibrary.Pointer(sheet.Textures[0]), speeds = SimulationLibrary.Pointer(sheet.Textures[1]), raised = SimulationLibrary.Pointer(sheet.Textures[2]),
         })));
 }
-
-// --- [SHALLOWS]
 
 public sealed record ShallowWater(UnitsNet.Length Depth) {
     [Range(0, 1)] public float Friction { get; init; } = 0.025f;
@@ -51,16 +42,12 @@ public sealed record ShallowWater(UnitsNet.Length Depth) {
     public Vector2 Wind { get; init; }
 
     [Range(0, 32)] public uint Cycles { get; init; } = 2;
+
     public Seq<SimulationBody> Bodies { get; init; }
-
     public Option<KernelResource> Bed { get; init; }
-
     public Option<KernelResource> Raised { get; init; }
-
     public Option<KernelResource> Inflow { get; init; }
-
     public Option<KernelResource> Pressure { get; init; }
-
     public Option<KernelResource> Sea { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
@@ -75,61 +62,37 @@ public sealed record ShallowWater(UnitsNet.Length Depth) {
         })));
 }
 
-// --- [FOAM]
-
 public sealed record OceanFoam {
     public UnitsNet.Length Size { get; init; } = UnitsNet.Length.FromMeters(120);
-
     public Vector2 Center { get; init; }
 
     [Range(1, 8)] public uint Rings { get; init; } = 4u;
 
     public Vector2 Breaking { get; init; } = new(0.35f, 0.9f);
-
     public Vector2 Drift { get; init; } = new(0.15f, 0.05f);
-
     public NodaTime.Duration HalfLife { get; init; } = NodaTime.Duration.FromSeconds(4);
-
     public Vector2 Fall { get; init; } = new(0.3f, 0.6f);
-
     public Vector2 Curl { get; init; }
-
     public Vector2 Impact { get; init; }
-
     public Vector2 Curvature { get; init; }
-
     public Vector2 Speed { get; init; }
-
     public float Rate { get; init; } = 6f;
-
     public float Spreading { get; init; } = 0.004f;
-
     public float Streaking { get; init; } = 0.35f;
-
     public float Spray { get; init; } = 20f;
-
     public float Bubbles { get; init; } = 80f;
-
     public float Bubble { get; init; } = 0.002f;
-
     public uint Capacity { get; init; } = 8192u;
 
     internal simulation_foam Record
         => new() { window = new effect_water_window { center = Center, size = (float)Size.Meters, rings = Rings }, breaking = Breaking, drift = Drift, half_life = (float)HalfLife.TotalSeconds, fall = Fall, curl = Curl, impact = Impact, curvature = Curvature, speed = Speed, rate = Rate, spreading = Spreading, streaking = Streaking, spray = Spray, bubbles = Bubbles, bubble = Bubble, capacity = Capacity };
-
 }
-
-// --- [GROWTH]
 
 public sealed record ReactionScene(Reaction Pattern) {
     public Seq<SimulationBody> Bodies { get; init; }
-
     public Option<KernelResource> Raised { get; init; }
-
     public Option<KernelResource> Rates { get; init; }
-
     public Option<KernelResource> Pace { get; init; }
-
     public Option<KernelResource> Grain { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
@@ -141,9 +104,7 @@ public sealed record ReactionScene(Reaction Pattern) {
 
 public sealed record CrystalScene(Crystal Pattern) {
     public Seq<SimulationBody> Bodies { get; init; }
-
     public Option<KernelResource> Raised { get; init; }
-
     public Option<KernelResource> Vapor { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
@@ -152,8 +113,6 @@ public sealed record CrystalScene(Crystal Pattern) {
             raised = SimulationLibrary.Pointer(sheet.Textures[0]), vapor = SimulationLibrary.Pointer(sheet.Textures[1]),
         })));
 }
-
-// --- [BINDING]
 
 internal sealed record BoundSheet(simulation_body[] Bodies, BoundFields Fields, Seq<Option<IMTLTexture>> Textures, uint Passing) {
     internal static IO<BoundSheet> Of(MetalRenderer renderer, int list, Seq<SimulationBody> bodies, params Seq<Option<KernelResource>> covering)

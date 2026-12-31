@@ -74,15 +74,6 @@ public class ParagraphBenchmarks : IDisposable {
 
     private TextLayout Flowed(float width) => DigestValidator.Required(_layout).At(width);
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Flow), _expected, LayoutDigest(Flowed(ColumnWidth)));
-        } finally {
-            Dispose();
-        }
-    }
-
     private static ulong LayoutDigest(TextLayout set)
         => DigestValidator.HashSpan([
             set.Truncated ? 1 : 0,
@@ -96,6 +87,15 @@ public class ParagraphBenchmarks : IDisposable {
                 BitConverter.SingleToInt32Bits(held.Run.Width),
                 held.Run.Glyphs.Length)),
         ]);
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            DigestValidator.RequireEqual(nameof(Flow), _expected, LayoutDigest(Flowed(ColumnWidth)));
+        } finally {
+            Dispose();
+        }
+    }
 
     public void Dispose() {
         Dispose(disposing: true);

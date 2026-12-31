@@ -15,20 +15,27 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)][property: Usual(0.5d, 2d)] float Zoom = 1f) : WarpEffect, IEffect<AffineTransform> {
+    public static AffineTransform Default { get; } = new() { Rotation = Angle.FromDegrees(3), Stretch = new Vector2(1.08f) };
+    public static AffineTransform CameraShake { get; } = new() { Shake = new Shake { Amplitude = new Vector2(0.001f), Rotation = Angle.FromDegrees(0.05) } };
+
     [Usual(-0.5d, 0.5d)] public Vector2 Offset { get; init; } = Vector2.Zero;
+
     public Angle Rotation { get; init; } = Angle.Zero;
+
     [Range(0f, float.MaxValue, MinimumIsExclusive = true)][Usual(0.5d, 2d)] public Vector2 Stretch { get; init; } = Vector2.One;
+
     [Range(-double.Pi / 2d, double.Pi / 2d, MinimumIsExclusive = true, MaximumIsExclusive = true)] public Angle SkewX { get; init; } = Angle.Zero;
+
     [Range(-double.Pi / 2d, double.Pi / 2d, MinimumIsExclusive = true, MaximumIsExclusive = true)] public Angle SkewY { get; init; } = Angle.Zero;
+
     public UnitPoint Pivot { get; init; } = UnitPoint.Center;
+
     [Usual(-0.5d, 0.5d)] public Vector2 Travel { get; init; } = Vector2.Zero;
+
     public Angle Turn { get; init; } = Angle.Zero;
     public Shake Shake { get; init; } = Shake.Default;
     public Shutter Shutter { get; init; } = Shutter.Instant;
     public Sampler Sampler { get; init; } = Sampler.Default;
-
-    public static AffineTransform Default { get; } = new() { Rotation = Angle.FromDegrees(3), Stretch = new Vector2(1.08f) };
-    public static AffineTransform CameraShake { get; } = new() { Shake = new Shake { Amplitude = new Vector2(0.001f), Rotation = Angle.FromDegrees(0.05) } };
 
     public EffectNeeds Needs => Shake is { Still: true } or { Rate: 0f, Sway: 0f } ? EffectNeeds.None : Shake.Clock.Needs;
 
@@ -63,17 +70,25 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 public sealed record Shake(
     [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f,
     [property: Range(0f, 1000f)][property: Usual(0d, 20d)] float Rate = 5f, int Seed = 0) {
-    [Range(0f, 1000f)][Usual(0d, 2d)] public float Sway { get; init; } = 0.8f;
-    [Range(0f, 1f)] public float Tremor { get; init; } = 0.25f;
-    [Range(0f, 1f)] public float Coupling { get; init; } = 0.5f;
-    [Usual(0d, 0.05d)] public Vector2 Amplitude { get; init; } = Vector2.Zero;
-    public Angle Rotation { get; init; } = Angle.Zero;
-    [Range(1, 8)] public int Layers { get; init; } = 3;
-    [Range(1f, 8f)][Usual(1.5d, 4d)] public float Lacunarity { get; init; } = 2f;
-    [Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
-    public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
-
     public static Shake Default { get; } = new();
+
+    [Range(0f, 1000f)][Usual(0d, 2d)] public float Sway { get; init; } = 0.8f;
+
+    [Range(0f, 1f)] public float Tremor { get; init; } = 0.25f;
+
+    [Range(0f, 1f)] public float Coupling { get; init; } = 0.5f;
+
+    [Usual(0d, 0.05d)] public Vector2 Amplitude { get; init; } = Vector2.Zero;
+
+    public Angle Rotation { get; init; } = Angle.Zero;
+
+    [Range(1, 8)] public int Layers { get; init; } = 3;
+
+    [Range(1f, 8f)][Usual(1.5d, 4d)] public float Lacunarity { get; init; } = 2f;
+
+    [Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
+
+    public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
 
     public bool Still => (Amplitude, Rotation, Zoom) == (Default.Amplitude, Default.Rotation, Default.Zoom);
 
@@ -87,12 +102,12 @@ public sealed record Shake(
 public sealed record CornerPin : WarpEffect, IEffect<CornerPin> {
     private static readonly Seq<Vector2> s_frame = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
 
+    public static CornerPin Default { get; } = new() { Taken = [new(0.055f, 0f), new(0.945f, 0f), Vector2.One, Vector2.UnitY] };
+
     public Seq<Vector2> Taken { get; init; } = s_frame;
     public Seq<Vector2> Shown { get; init; } = s_frame;
     public WarpSides Sides { get; init; }
     public Sampler Sampler { get; init; } = Sampler.Default;
-
-    public static CornerPin Default { get; } = new() { Taken = [new(0.055f, 0f), new(0.945f, 0f), Vector2.One, Vector2.UnitY] };
 
     public bool Idle => Taken == Shown;
 

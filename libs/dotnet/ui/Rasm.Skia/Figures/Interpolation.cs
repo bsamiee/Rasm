@@ -13,9 +13,11 @@ namespace Rasm.Skia.Figures;
 public sealed partial class Interpolation {
     public static readonly Interpolation Linear = new();
     public static readonly Interpolation Monotone = new() { Spline = Some(CubicSpline.InterpolatePchipSorted) };
+
     public static readonly Interpolation Makima = new() {
         Spline = Some<Func<double[], double[], CubicSpline>>(static (x, y) => x.Length >= 5 ? CubicSpline.InterpolateMakimaSorted(x, y) : CubicSpline.InterpolatePchipSorted(x, y)),
     };
+
     public static readonly Interpolation Natural = new() { Spline = Some(CubicSpline.InterpolateNaturalSorted) };
     public static readonly Interpolation BumpX = new() { Bump = Some(PhysicalAxis.Horizontal) };
     public static readonly Interpolation BumpY = new() { Bump = Some(PhysicalAxis.Vertical) };

@@ -19,17 +19,11 @@ namespace Rasm.Grasshopper.Canvases;
 
 public closed record ObjectPlacement {
     public sealed record Align(Orientation Axis, float Edge, Option<float> Coordinate = default) : ObjectPlacement;
-
     public sealed record Distribute(Orientation Axis) : ObjectPlacement;
-
     public sealed record Stack(Orientation Axis, Option<int> Gap = default) : ObjectPlacement;
-
     public sealed record Level : ObjectPlacement;
-
     public sealed record Tidy : ObjectPlacement;
-
     public sealed record Layered(int Seed = 0) : ObjectPlacement;
-
     public sealed record Within(RectangleF Bounds) : ObjectPlacement;
 
     public sealed record SnapTo(SnapSpace Snaps, double Reach = double.MaxValue) : ObjectPlacement {
@@ -38,89 +32,6 @@ public closed record ObjectPlacement {
             return double.Hypot(x - pivot.X, y - pivot.Y) <= Reach ? new PointF((float)x, (float)y) : pivot;
         }
     }
-
-    private static Seq<float> Sides { get; } = [0f, 0.5f, 1f];
-
-    internal static Seq<ObjectPlacement> Usual { get; } = LayoutAxes.All.Bind(static axis => Sides.Map(ObjectPlacement (edge) => new Align(axis, edge)))
-        + LayoutAxes.All.Bind(static axis => Seq<ObjectPlacement>(new Distribute(axis), new Stack(axis)))
-        + Seq<ObjectPlacement>(new Level(), new Tidy(), new Layered());
-
-    public Nomen Nomen
-        => this switch {
-            Align { Axis: var axis, Edge: var edge } => axis.Alignment(edge, "Align"),
-            Distribute { Axis: var axis } => new Nomen($"Distribute {axis}", $"Distribute the selected objects {axis.Adverb}."),
-            Stack { Axis: var axis } => new Nomen($"Stack {axis}", $"Stack the selected objects {axis.Adverb}."),
-            Level => new Nomen("Level Wires", "Move the selected objects so their wires run straight."),
-            Tidy => new Nomen("Tidy", "Space, align and level the selected objects by the snapping rules."),
-            Layered => new Nomen("Layer", "Lay the selected objects out in data-flow layers."),
-            Within => new Nomen("Frame", "Keep the selected objects inside a frame."),
-            SnapTo => new Nomen("Snap", "Snap the selected objects to a snap space."),
-        };
-
-    // --- [ARRANGEMENT]
-
-    public static Seq<(IDocumentObject Object, PointF Pivot)> Arranged(Document document, Seq<IDocumentObject> objects, Seq<ObjectPlacement> placements, SnappingSettings settings) {
-        Seq<Seq<IDocumentObject>> rows = toSeq(Movable(document, objects).Filter(static row => row.Attributes.Snappable)
-            .GroupBy(static row => Docked(row).IfNone(row.InstanceId))).Map(static block => toSeq(block).Strict()).Strict();
-        Seq<(PointF Pivot, RectangleF Bounds)> boxes = rows
-            .Map(static block => (block[0].Attributes.Pivot, block.Tail.Fold(block[0].Attributes.AggregateBounds,
-                static (box, row) => RectangleF.Union(box, row.Attributes.AggregateBounds)))).Strict();
-        Seq<PointF> pivots = (placements, boxes.Count) switch {
-            ([], _) or (_, 0) => [],
-            ([SnapTo grid], _) => boxes.Map(box => grid.Snapped(box.Pivot)),
-            ([Align align], _) => Aligned(align, boxes),
-            ([Distribute], <= 2) or ([Stack], 1) => boxes.Map(static box => box.Pivot),
-            ([Distribute even], _) => Spaced(even.Axis, None, boxes),
-            ([Stack stack], _) => Spaced(stack.Axis, stack.Gap.IfNone(stack.Axis.Gap(settings)), boxes),
-            ([Within frame], _) => boxes.Map(box => InFrame(frame.Bounds, box.Pivot, box.Bounds)),
-            _ => new Arrangement(document, rows, boxes, settings).Solve(placements),
-        };
-        return rows.Zip(pivots.Zip(boxes), static (block, move) => (Block: block, Pivot: move.First, Initial: move.Second.Pivot))
-            .Filter(static move => move.Pivot != move.Initial)
-            .Bind(static move => move.Block.Map((row, at) => (Object: row, Pivot: at is 0 ? move.Pivot : row.Attributes.Pivot + (move.Pivot - move.Initial)))).Strict();
-    }
-
-    internal static Seq<IDocumentObject> Movable(Document document, Seq<IDocumentObject> items) {
-        Func<IDocumentObject, Seq<IDocumentObject>> contents = memoUnsafe((IDocumentObject item) => item switch {
-            IPin pin => Optional(Pins.FindObject(pin, document)).Filter(target => Pins.BothAgree(pin, target)).ToSeq(),
-            GroupObject group => toSeq(group.Content).Strict(),
-            _ => Seq<IDocumentObject>(),
-        });
-        Seq<IDocumentObject> leaves = (items + Reachability.From(items, members => members.Bind(contents))).Filter(item => contents(item).IsEmpty).Strict();
-        HashSet<Guid> chosen = toHashSet(leaves.Map(static item => item.InstanceId));
-        HashSet<Guid> blocks = toHashSet(leaves.Choose(Docked));
-        return toSeq(document.Objects.Forwards).Filter(item => chosen.Contains(item.InstanceId) || Docked(item).Exists(blocks.Contains)).Strict();
-    }
-
-    private static Option<Guid> Docked(IDocumentObject item) => Conversions.Present(item.CustomValues.Get("Attr.Platoon", Guid.Empty));
-
-    private static float Alignment(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
-        Seq<float> edges = boxes.Map(box => align.Axis.Edge(box.Bounds, align.Edge)).Strict();
-        return float.Lerp(Enumerable.Min(edges), Enumerable.Max(edges), align.Edge);
-    }
-
-    private static Seq<PointF> Aligned(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
-        float coordinate = align.Coordinate.IfNone(() => Alignment(align, boxes));
-        return boxes.Map(box => align.Axis.Landed(box.Pivot, box.Bounds, align.Edge, coordinate));
-    }
-
-    private static Seq<PointF> Spaced(Orientation axis, Option<int> gap, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
-        Seq<(int Index, PointF Pivot, RectangleF Bounds)> ordered = toSeq(boxes.Map(static (box, index) => (Index: index, box.Pivot, box.Bounds))
-            .OrderBy(box => axis.Edge(box.Bounds, 0f))).Strict();
-        double start = axis.Edge(ordered[0].Bounds, 0f);
-        double spacing = gap.Match(static exact => exact,
-            () => (axis.Edge(ordered[^1].Bounds, 1f) - start - ordered.Sum(row => (double)axis.Span(row.Bounds))) / (ordered.Count - 1));
-        return toSeq(ordered.Zip(ordered.Scan(start, (edge, row) => edge + axis.Span(row.Bounds) + spacing))
-            .OrderBy(static row => row.First.Index)
-            .Select(row => axis.Landed(row.First.Pivot, row.First.Bounds, 0f, row.Second)));
-    }
-
-    private static PointF InFrame(RectangleF frame, PointF pivot, RectangleF bounds) {
-        static float Fit(float low, float high) => low <= high ? float.Clamp(0f, low, high) : float.Lerp(low, high, 0.5f);
-        return pivot + new PointF(Fit(frame.Left - bounds.Left, frame.Right - bounds.Right), Fit(frame.Top - bounds.Top, frame.Bottom - bounds.Bottom));
-    }
-
-    // --- [CONSTRAINTS]
 
     private sealed class Arrangement(Document document, Seq<Seq<IDocumentObject>> rows, Seq<(PointF Pivot, RectangleF Bounds)> boxes, SnappingSettings settings) {
         private readonly Lazy<HashMap<Guid, int>> _places = new(() => toHashMap(rows.Map(static (block, at) => block.Map(row => (row.InstanceId, at))).Flatten()));
@@ -290,6 +201,85 @@ public closed record ObjectPlacement {
             return pivots.Map((pivot, at) => components.Contains(pivot) ? (float)pivot.Value : Coordinate(at)).Strict();
         }
     }
+
+    private static Seq<float> Sides { get; } = [0f, 0.5f, 1f];
+
+    internal static Seq<ObjectPlacement> Usual { get; } = LayoutAxes.All.Bind(static axis => Sides.Map(ObjectPlacement (edge) => new Align(axis, edge)))
+        + LayoutAxes.All.Bind(static axis => Seq<ObjectPlacement>(new Distribute(axis), new Stack(axis)))
+        + Seq<ObjectPlacement>(new Level(), new Tidy(), new Layered());
+
+    public Nomen Nomen
+        => this switch {
+            Align { Axis: var axis, Edge: var edge } => axis.Alignment(edge, "Align"),
+            Distribute { Axis: var axis } => new Nomen($"Distribute {axis}", $"Distribute the selected objects {axis.Adverb}."),
+            Stack { Axis: var axis } => new Nomen($"Stack {axis}", $"Stack the selected objects {axis.Adverb}."),
+            Level => new Nomen("Level Wires", "Move the selected objects so their wires run straight."),
+            Tidy => new Nomen("Tidy", "Space, align and level the selected objects by the snapping rules."),
+            Layered => new Nomen("Layer", "Lay the selected objects out in data-flow layers."),
+            Within => new Nomen("Frame", "Keep the selected objects inside a frame."),
+            SnapTo => new Nomen("Snap", "Snap the selected objects to a snap space."),
+        };
+
+    public static Seq<(IDocumentObject Object, PointF Pivot)> Arranged(Document document, Seq<IDocumentObject> objects, Seq<ObjectPlacement> placements, SnappingSettings settings) {
+        Seq<Seq<IDocumentObject>> rows = toSeq(Movable(document, objects).Filter(static row => row.Attributes.Snappable)
+            .GroupBy(static row => Docked(row).IfNone(row.InstanceId))).Map(static block => toSeq(block).Strict()).Strict();
+        Seq<(PointF Pivot, RectangleF Bounds)> boxes = rows
+            .Map(static block => (block[0].Attributes.Pivot, block.Tail.Fold(block[0].Attributes.AggregateBounds,
+                static (box, row) => RectangleF.Union(box, row.Attributes.AggregateBounds)))).Strict();
+        Seq<PointF> pivots = (placements, boxes.Count) switch {
+            ([], _) or (_, 0) => [],
+            ([SnapTo grid], _) => boxes.Map(box => grid.Snapped(box.Pivot)),
+            ([Align align], _) => Aligned(align, boxes),
+            ([Distribute], <= 2) or ([Stack], 1) => boxes.Map(static box => box.Pivot),
+            ([Distribute even], _) => Spaced(even.Axis, None, boxes),
+            ([Stack stack], _) => Spaced(stack.Axis, stack.Gap.IfNone(stack.Axis.Gap(settings)), boxes),
+            ([Within frame], _) => boxes.Map(box => InFrame(frame.Bounds, box.Pivot, box.Bounds)),
+            _ => new Arrangement(document, rows, boxes, settings).Solve(placements),
+        };
+        return rows.Zip(pivots.Zip(boxes), static (block, move) => (Block: block, Pivot: move.First, Initial: move.Second.Pivot))
+            .Filter(static move => move.Pivot != move.Initial)
+            .Bind(static move => move.Block.Map((row, at) => (Object: row, Pivot: at is 0 ? move.Pivot : row.Attributes.Pivot + (move.Pivot - move.Initial)))).Strict();
+    }
+
+    internal static Seq<IDocumentObject> Movable(Document document, Seq<IDocumentObject> items) {
+        Func<IDocumentObject, Seq<IDocumentObject>> contents = memoUnsafe((IDocumentObject item) => item switch {
+            IPin pin => Optional(Pins.FindObject(pin, document)).Filter(target => Pins.BothAgree(pin, target)).ToSeq(),
+            GroupObject group => toSeq(group.Content).Strict(),
+            _ => Seq<IDocumentObject>(),
+        });
+        Seq<IDocumentObject> leaves = (items + Reachability.From(items, members => members.Bind(contents))).Filter(item => contents(item).IsEmpty).Strict();
+        HashSet<Guid> chosen = toHashSet(leaves.Map(static item => item.InstanceId));
+        HashSet<Guid> blocks = toHashSet(leaves.Choose(Docked));
+        return toSeq(document.Objects.Forwards).Filter(item => chosen.Contains(item.InstanceId) || Docked(item).Exists(blocks.Contains)).Strict();
+    }
+
+    private static Option<Guid> Docked(IDocumentObject item) => Conversions.Present(item.CustomValues.Get("Attr.Platoon", Guid.Empty));
+
+    private static float Alignment(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
+        Seq<float> edges = boxes.Map(box => align.Axis.Edge(box.Bounds, align.Edge)).Strict();
+        return float.Lerp(Enumerable.Min(edges), Enumerable.Max(edges), align.Edge);
+    }
+
+    private static Seq<PointF> Aligned(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
+        float coordinate = align.Coordinate.IfNone(() => Alignment(align, boxes));
+        return boxes.Map(box => align.Axis.Landed(box.Pivot, box.Bounds, align.Edge, coordinate));
+    }
+
+    private static Seq<PointF> Spaced(Orientation axis, Option<int> gap, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
+        Seq<(int Index, PointF Pivot, RectangleF Bounds)> ordered = toSeq(boxes.Map(static (box, index) => (Index: index, box.Pivot, box.Bounds))
+            .OrderBy(box => axis.Edge(box.Bounds, 0f))).Strict();
+        double start = axis.Edge(ordered[0].Bounds, 0f);
+        double spacing = gap.Match(static exact => exact,
+            () => (axis.Edge(ordered[^1].Bounds, 1f) - start - ordered.Sum(row => (double)axis.Span(row.Bounds))) / (ordered.Count - 1));
+        return toSeq(ordered.Zip(ordered.Scan(start, (edge, row) => edge + axis.Span(row.Bounds) + spacing))
+            .OrderBy(static row => row.First.Index)
+            .Select(row => axis.Landed(row.First.Pivot, row.First.Bounds, 0f, row.Second)));
+    }
+
+    private static PointF InFrame(RectangleF frame, PointF pivot, RectangleF bounds) {
+        static float Fit(float low, float high) => low <= high ? float.Clamp(0f, low, high) : float.Lerp(low, high, 0.5f);
+        return pivot + new PointF(Fit(frame.Left - bounds.Left, frame.Right - bounds.Right), Fit(frame.Top - bounds.Top, frame.Bottom - bounds.Bottom));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -299,8 +289,8 @@ internal static class LayoutAxes {
 
     extension(Orientation axis) {
         public Orientation Across => axis is Orientation.Horizontal ? Orientation.Vertical : Orientation.Horizontal;
-
         public string Adverb => axis is Orientation.Horizontal ? "horizontally" : "vertically";
+        public SnappingRule Spacing => axis is Orientation.Horizontal ? SnappingRule.SpaceHorizontalGaps : SnappingRule.SpaceVerticalGaps;
 
         public float Coordinate(PointF point) => axis is Orientation.Horizontal ? point.X : point.Y;
 
@@ -308,11 +298,8 @@ internal static class LayoutAxes {
             => axis is Orientation.Horizontal ? new(coordinate, point.Y) : new(point.X, coordinate);
 
         public float Extent(SizeF size) => axis is Orientation.Horizontal ? size.Width : size.Height;
-
         public SizeF Offset(float distance) => axis is Orientation.Horizontal ? new(distance, 0f) : new(0f, distance);
-
         public SizeF Along(SizeF offset) => axis.Offset(axis.Extent(offset));
-
         public float Span(RectangleF box) => axis.Extent(box.Size);
 
         public float Edge(RectangleF box, float fraction)
@@ -328,8 +315,6 @@ internal static class LayoutAxes {
 
         public (bool Low, bool High) Sides(ResizingFrame frame)
             => axis is Orientation.Horizontal ? (frame.ResizeLeftEdge, frame.ResizeRightEdge) : (frame.ResizeTopEdge, frame.ResizeBottomEdge);
-
-        public SnappingRule Spacing => axis is Orientation.Horizontal ? SnappingRule.SpaceHorizontalGaps : SnappingRule.SpaceVerticalGaps;
 
         public Option<SnappingRule> Aligning(float edge)
             => (axis, edge) switch {

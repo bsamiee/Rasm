@@ -22,10 +22,10 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
             : In(doc).Bind(static registry => registry.ValueIO),
         static (doc, histories) => In(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit));
 
+    internal ValueHistory Swapped => new(Undone, Done);
+
     internal static IO<Atom<HashMap<Guid, ValueHistory>>> In(RhinoDoc doc)
         => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
-
-    internal ValueHistory Swapped => new(Undone, Done);
 
     public ValueHistory Committed(ValueDiff diff, Instant at, int capacity, NodaTime.Duration window) {
         return diff.Changes.IsEmpty ? this : new ValueHistory(Done.Head.Filter(Continues)
@@ -45,7 +45,6 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
     }
 
     public ValueHistory Undo(long serial) => Done.Head.Filter(entry => entry.Serial == serial).Match(Some: entry => new ValueHistory(Done.Tail, entry.Cons(Undone)), None: () => this);
-
     public ValueHistory Redo(long serial) => Swapped.Undo(serial).Swapped;
 
     public ValueHistory Followed(ValueDiff taken)
@@ -60,6 +59,8 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
 }
 
 public sealed record HistoryBinding(Guid Id, string Caption, ValueBinding Values, IO<Instant> Now) {
+    private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, AsyncSemaphore> s_gates = [];
+
     public Option<RhinoDoc> Document { get; init; }
     public Option<Redraw> Redraw { get; init; }
     public Atom<HashMap<Guid, ValueHistory>> Registry { get; init; } = Atom(HashMap<Guid, ValueHistory>());
@@ -67,8 +68,9 @@ public sealed record HistoryBinding(Guid Id, string Caption, ValueBinding Values
     public NodaTime.Duration Window { get; init; } = NodaTime.Duration.FromSeconds(5);
 
     private IO<Atom<HashMap<Guid, ValueHistory>>> Histories => Document.Match(Some: static doc => ValueHistory.In(doc).OnMainThread, None: () => IO.pure(Registry));
+    public IO<ValueHistory> History => Histories.Bind(Read);
 
-    private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, AsyncSemaphore> s_gates = [];
+    private IO<ValueHistory> Read(Atom<HashMap<Guid, ValueHistory>> histories) => histories.ValueIO.Map(held => held.Find(Id).IfNone(ValueHistory.Initial));
 
     private IO<T> Serialized<T>(Func<ValueHistory, IO<T>> step)
         => (from histories in Histories
@@ -76,37 +78,6 @@ public sealed record HistoryBinding(Guid Id, string Caption, ValueBinding Values
             from history in Read(histories)
             from result in step(history)
             select result).Bracket();
-
-    // --- [READS]
-
-    public IO<ValueHistory> History => Histories.Bind(Read);
-
-    private IO<ValueHistory> Read(Atom<HashMap<Guid, ValueHistory>> histories) => histories.ValueIO.Map(held => held.Find(Id).IfNone(ValueHistory.Initial));
-
-    // --- [WRITES]
-
-    public IO<ValueDiff> Commit(ValueSet incoming, HashSet<EntryKey> locks) => Serialized(history => Commit(history, incoming, locks));
-
-    private IO<ValueDiff> Commit(ValueHistory history, ValueSet incoming, HashSet<EntryKey> locks) => Now.Bind(at => Write(history, incoming, locks, diff => history.Committed(diff, at, Capacity, Window)));
-
-    public IO<ValueDiff> Commit(ValueDiff diff)
-        => Serialized(prior =>
-            from bindings in Values.Targets
-            let targets = bindings.ToLookup(static binding => binding.Owner, static binding => binding.Target, StringComparer.Ordinal)
-            from rows in IO.lift(toSeq(diff.Changes.AsIterable()).Traverse(entry =>
-                (entry.Key.Target.ToNullable(), toSeq(targets[entry.Key.Owner]).Strict()) switch {
-                    (Guid target, var ids) when ids.Exists(id => id == target) => Fin.Succ(entry),
-                    (null, [var only]) => (Key: entry.Key with { Target = only }, entry.Value),
-                    (null, [_, _, ..]) => Fault.Of(RhinoReason.Mismatched, entry.Key),
-                    _ => Fault.Of(RhinoReason.Missing, entry.Key),
-                }).As())
-            from unique in IO.lift(Conversions.Unique(rows, static row => row.Key))
-            let addressed = new ValueDiff(toHashMap(unique))
-            from at in Now
-            from moved in Record(prior, prior.Committed(addressed, at, Capacity, Window), addressed)
-            select addressed);
-
-    public IO<Unit> Clear => Serialized(prior => Move(prior, ValueHistory.Initial));
 
     private IO<ValueDiff> Write(ValueHistory prior, ValueSet target, HashSet<EntryKey> locks, Func<ValueDiff, ValueHistory> advance) {
         IO<ValueDiff> edit =
@@ -127,6 +98,30 @@ public sealed record HistoryBinding(Guid Id, string Caption, ValueBinding Values
                : held)
            from moved in IO.lift(Fault.Unless(result.Find(Id).IfNone(ValueHistory.Initial) == next, RhinoReason.Mismatched, Id))
            select unit;
+
+    // --- [WRITES]
+
+    public IO<ValueDiff> Commit(ValueSet incoming, HashSet<EntryKey> locks) => Serialized(history => Commit(history, incoming, locks));
+    private IO<ValueDiff> Commit(ValueHistory history, ValueSet incoming, HashSet<EntryKey> locks) => Now.Bind(at => Write(history, incoming, locks, diff => history.Committed(diff, at, Capacity, Window)));
+
+    public IO<ValueDiff> Commit(ValueDiff diff)
+        => Serialized(prior =>
+            from bindings in Values.Targets
+            let targets = bindings.ToLookup(static binding => binding.Owner, static binding => binding.Target, StringComparer.Ordinal)
+            from rows in IO.lift(toSeq(diff.Changes.AsIterable()).Traverse(entry =>
+                (entry.Key.Target.ToNullable(), toSeq(targets[entry.Key.Owner]).Strict()) switch {
+                    (Guid target, var ids) when ids.Exists(id => id == target) => Fin.Succ(entry),
+                    (null, [var only]) => (Key: entry.Key with { Target = only }, entry.Value),
+                    (null, [_, _, ..]) => Fault.Of(RhinoReason.Mismatched, entry.Key),
+                    _ => Fault.Of(RhinoReason.Missing, entry.Key),
+                }).As())
+            from unique in IO.lift(Conversions.Unique(rows, static row => row.Key))
+            let addressed = new ValueDiff(toHashMap(unique))
+            from at in Now
+            from moved in Record(prior, prior.Committed(addressed, at, Capacity, Window), addressed)
+            select addressed);
+
+    public IO<Unit> Clear => Serialized(prior => Move(prior, ValueHistory.Initial));
 
     // --- [STEPS]
 

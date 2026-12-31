@@ -43,24 +43,19 @@ public sealed record LayerViewportOverride(
 }
 
 public sealed class Layers : CurrentTable<Layer> {
-    private Layers() { }
-
     public static Layers Table { get; } = new();
+
+    private Layers() { }
 
     // --- [ROWS]
 
     public override IEqualityComparer<string> Names => StringComparer.OrdinalIgnoreCase;
 
     protected override RhinoDocCommonTable<Layer> Host(RhinoDoc doc) => doc.Layers;
-
     protected internal override Seq<Layer> Live(RhinoDoc doc) => toSeq(doc.Layers.GetSorted()).Map(index => doc.Layers[index]).Filter(static row => !row.IsDeleted).Strict();
-
     protected override string Key(Layer row) => row.FullPath;
-
     protected override (Option<string> Above, string Name) Place(string key) => (Conversions.Present(Layer.GetParentName(key)), Layer.GetLeafName(key));
-
     protected override Option<Guid> Parent(Layer row) => Conversions.Present(row.ParentLayerId);
-
     protected override Seq<Step<Layer>> At(Guid parent, string name) => base.At(parent, name).Add(Step.Set(static (Layer row) => row.ParentLayerId, parent));
 
     protected override IO<Option<Layer>> Located(RhinoDoc doc, ComponentRef<Layer> address, bool deleted)
@@ -96,7 +91,6 @@ public sealed class Layers : CurrentTable<Layer> {
     }
 
     protected override int CurrentIndex(RhinoDoc doc) => doc.Layers.CurrentLayerIndex;
-
     protected override bool Activate(RhinoDoc doc, int index) => doc.Layers.SetCurrentLayerIndex(index, quiet: true);
 
     protected override IO<Unit> Opened(RhinoDoc doc, Layer row)
@@ -107,7 +101,14 @@ public sealed class Layers : CurrentTable<Layer> {
 
     // --- [WRITES]
 
-    protected override Layer Fresh() => Layer.GetDefaultLayerProperties();
+    protected override Option<Func<RhinoDoc, Layer, int>> Reference => Some<Func<RhinoDoc, Layer, int>>(static (doc, row) => doc.Layers.AddReferenceLayer(row));
+    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.Layers.Undelete(index));
+    protected override Option<Func<RhinoDoc, Layer, bool>> Purge => Some<Func<RhinoDoc, Layer, bool>>(static (doc, row) => doc.Layers.Purge(row.Index, quiet: true));
+
+    protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort => Some<Func<RhinoDoc, Seq<int>, Fin<Unit>>>(static (doc, indices) => {
+        doc.Layers.Sort(indices);
+        return unit;
+    });
 
     protected override Layer Copy(Layer live) {
         Layer staged = new();
@@ -115,22 +116,10 @@ public sealed class Layers : CurrentTable<Layer> {
         return staged;
     }
 
+    protected override Layer Fresh() => Layer.GetDefaultLayerProperties();
     protected override string FreeName(RhinoDoc doc) => doc.Layers.GetUnusedLayerName();
-
     protected override int Insert(RhinoDoc doc, Layer row) => doc.Layers.Add(row);
-
-    protected override Option<Func<RhinoDoc, Layer, int>> Reference => Some<Func<RhinoDoc, Layer, int>>(static (doc, row) => doc.Layers.AddReferenceLayer(row));
-
     protected override bool Write(RhinoDoc doc, Layer row, int index) => doc.Layers.Modify(row, index, quiet: true);
-
-    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.Layers.Undelete(index));
-
-    protected override Option<Func<RhinoDoc, Layer, bool>> Purge => Some<Func<RhinoDoc, Layer, bool>>(static (doc, row) => doc.Layers.Purge(row.Index, quiet: true));
-
-    protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort => Some<Func<RhinoDoc, Seq<int>, Fin<Unit>>>(static (doc, indices) => {
-        doc.Layers.Sort(indices);
-        return unit;
-    });
 
     // --- [CONTENT]
 

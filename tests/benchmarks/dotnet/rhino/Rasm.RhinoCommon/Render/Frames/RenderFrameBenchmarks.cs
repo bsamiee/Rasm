@@ -26,6 +26,7 @@ public enum FrameRegion {
 public class RenderFrameBenchmarks {
     private const RenderWindow.StandardChannels Channel = RenderWindow.StandardChannels.RGBA;
     private const int SamplesPerPixel = 4;
+
     private RhinoBenchHost.Scope? _scope;
     private IO<Memory2D<float>>? _read;
     private IO<Unit>? _verify;
@@ -49,9 +50,6 @@ public class RenderFrameBenchmarks {
 
     [Benchmark]
     public Memory2D<float> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
     private IO<(IO<Memory2D<float>> Read, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view)
         => from camera in CameraView.Read(document, ViewportTarget.Of(view))
@@ -94,4 +92,7 @@ public class RenderFrameBenchmarks {
         => image.TryGetMemory(out ReadOnlyMemory<float> samples)
             ? samples
             : throw new InvalidDataException("The render channel is not contiguous.");
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

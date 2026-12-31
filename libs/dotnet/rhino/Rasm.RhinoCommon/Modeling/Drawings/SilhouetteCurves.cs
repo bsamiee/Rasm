@@ -19,6 +19,7 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
     public sealed record Seen(SilhouetteEye Eye, SilhouetteType Kinds) : SilhouetteCurves {
         public Seq<Plane> Clips { get; init; }
     }
+
     public sealed record Draft(Vector3d Pull, double Angle) : SilhouetteCurves;
     public sealed record Outline(OutlineProjection Onto) : SilhouetteCurves;
 

@@ -67,6 +67,7 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
 
     private static readonly ParagraphStyle s_plain = new();
     private static readonly float[] s_widthPercents = [50f, 62.5f, 75f, 87.5f, 100f, 112.5f, 125f, 150f, 200f];
+
     private static readonly HashMap<Tag, Func<ResolvedStyle, SKFontVariationAxis, float>> s_derived = [
         (Tag.Parse("wght"), static (style, _) => (float)style.Weight),
         (Tag.Parse("wdth"), static (style, _) => s_widthPercents[int.Clamp((int)style.Width - 1, 0, s_widthPercents.Length - 1)]),
@@ -78,25 +79,28 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
     private readonly Seq<SKTypeface> _embedded = embedded.Strict();
     private readonly ReaderWriterLockSlim _lifetime = new(LockRecursionPolicy.SupportsRecursion);
     private readonly Lock _cloneGate = new();
+
     private readonly ICache<(string? Family, SKFontStyleWeight Weight, SKFontStyleWidth Width, SKFontStyleSlant Slant), Option<SKTypeface>> _mapped =
         new ConcurrentLruBuilder<(string?, SKFontStyleWeight, SKFontStyleWidth, SKFontStyleSlant), Option<SKTypeface>>()
             .WithCapacity(familyCapacity).WithAtomicGetOrAdd().Build();
+
     private readonly ConditionalWeakTable<SKTypeface, Instanced> _instances = [];
+
     private readonly WeakValueDictionary<(Instanced Origin, Seq<SKFontVariationPositionCoordinate> Position, int Palette, HashMap<ushort, SKColor> Colors), SKTypeface> _clones =
         [];
+
     private readonly WeakValueDictionary<(Seq<TextRun> Runs, TextStyle TextStyle, CultureInfo Culture, ParagraphStyle Style), Paragraph> _paragraphs = [];
     private readonly ThreadLocal<ShapeBuffer> _buffers = new(static () => new ShapeBuffer(), trackAllValues: true);
+
     private readonly ICache<(string Family, SKFontStyleWeight Weight, SKFontStyleWidth Width, SKFontStyleSlant Slant, string Tag, int Point), Option<SKTypeface>> _fallbacks =
         new ConcurrentLruBuilder<(string, SKFontStyleWeight, SKFontStyleWidth, SKFontStyleSlant, string, int), Option<SKTypeface>>()
             .WithCapacity(fallbackCapacity).WithAtomicGetOrAdd().Build();
+
     private readonly ConcurrentDictionary<string, Lazy<Language>> _languages = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     public SKFontManager Manager => manager ?? SKFontManager.Default;
-
     internal HarfBuzzSharp.Buffer Buffer => _buffers.Value!;
-
-    // --- [LAYOUT]
 
     public TextLayout Layout(Seq<TextRun> runs, TextStyle textStyle, CultureInfo culture, ParagraphStyle? style = null, float width = float.PositiveInfinity) {
         using Scope scope = Borrow();
@@ -139,10 +143,7 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
         });
 
     internal Font HarfBuzzFont(SKTypeface typeface) => Held(typeface).Font.Value;
-
     internal bool HasColorBitmaps(SKTypeface typeface) => Held(typeface).HasColorBitmaps.Value;
-
-    private Instanced Held(SKTypeface typeface) => _instances.GetOrAdd(typeface, static face => new Instanced(face, None));
 
     internal SKTypeface Instance(SKTypeface based, ResolvedStyle style) {
         Instanced origin = Held(based);
@@ -173,6 +174,8 @@ public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManage
                     }).IfNone(based);
         }
     }
+
+    private Instanced Held(SKTypeface typeface) => _instances.GetOrAdd(typeface, static face => new Instanced(face, None));
 
     // --- [LIFECYCLE]
 

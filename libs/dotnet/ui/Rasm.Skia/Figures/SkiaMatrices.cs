@@ -9,7 +9,6 @@ namespace Rasm.Skia.Figures;
 internal static class SkiaMatrices {
     extension(SKMatrix matrix) {
         internal bool Finite => TensorPrimitives.IsFiniteAll(MemoryMarshal.Cast<SKMatrix, float>(new ReadOnlySpan<SKMatrix>(in matrix)));
-
         internal Option<SKMatrix> Inverse => matrix.TryInvert(out SKMatrix inverted) ? Some(inverted) : None;
 
         internal SKMatrix Normalized

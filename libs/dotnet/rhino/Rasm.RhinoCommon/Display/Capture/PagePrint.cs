@@ -17,17 +17,14 @@ namespace Rasm.RhinoCommon.Display.Capture;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PrintPaper {
-    public PrintPaper(UnitsNet.Length width, UnitsNet.Length height)
-        => (Width, Height, Printable) = (width, height, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, width, height));
-
     public UnitsNet.Length Width { get; }
     public UnitsNet.Length Height { get; }
-
     public Option<string> Form { get; init; }
-
     public SheetBounds Printable { get; init; }
-
     public (double Across, double Up) Stretch { get; init; } = (1d, 1d);
+
+    public PrintPaper(UnitsNet.Length width, UnitsNet.Length height)
+        => (Width, Height, Printable) = (width, height, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, width, height));
 
     public static PrintPaper Of(Sheet sheet) => new(sheet.Extent.Width, sheet.Extent.Height);
 }
@@ -46,15 +43,13 @@ public sealed record PrintPreflight(
 public sealed record PagePrint {
     internal const double PointsPerInch = 72d;
 
-    private PagePrint(PrintPaper paper, double density, Size media) => (Paper, Density, Media) = (paper, density, media);
-
     public PrintPaper Paper { get; }
     public double Density { get; }
     public Size Media { get; }
-
     public Option<DrawingScale> Scale { get; init; }
-
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Page { get; internal init; }
+
+    private PagePrint(PrintPaper paper, double density, Size media) => (Paper, Density, Media) = (paper, density, media);
 
     public static Fin<PagePrint> Validated(
         PrintPaper paper, double density, Option<DrawingScale> scale = default, Option<(UnitsNet.Length Width, UnitsNet.Length Height)> page = default)
@@ -115,7 +110,6 @@ public sealed record PagePrint {
     }
 
     internal float Across(UnitsNet.Length length, double perInch) => (float)(Reduced.ToPaper(length).Inches.ToDouble() * perInch / Paper.Stretch.Across);
-
     internal float Up(UnitsNet.Length length, double perInch) => (float)(Reduced.ToPaper(length).Inches.ToDouble() * perInch / Paper.Stretch.Up);
 
     // --- [LAYOUTS]

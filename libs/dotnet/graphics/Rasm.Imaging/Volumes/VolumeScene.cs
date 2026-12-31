@@ -11,18 +11,16 @@ namespace Rasm.Imaging.Volumes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MATTER]
-
 public sealed record VolumeGrid(KernelVolume Cells, field_picture Reading) {
-    public static VolumeGrid Of(KernelVolume cells, Vector3 corner = default, Vector3 size = default)
-        => new(cells, new field_picture {
-            picture = new field_picture_slot { form = field_picture_form.volume }, sampling = field_sampling.linear, place = new field_placement { basis = field_basis.site, origin = corner }, extent = size,
-        });
-
     public Quaternion Attitude
         => Quaternion.CreateFromAxisAngle(Vector3.UnitZ, Reading.place.turn.X) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, Reading.place.turn.Y) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, Reading.place.turn.Z);
 
     public Vector3 Up => Reading.extent == Vector3.Zero ? Vector3.UnitY : Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(Attitude));
+
+    public static VolumeGrid Of(KernelVolume cells, Vector3 corner = default, Vector3 size = default)
+        => new(cells, new field_picture {
+            picture = new field_picture_slot { form = field_picture_form.volume }, sampling = field_sampling.linear, place = new field_placement { basis = field_basis.site, origin = corner }, extent = size,
+        });
 
     public VolumeGrid Spread(float gain = 1f)
         => this with { Reading = Reading with { extent = default, scale = gain * (Reading is { scale: 0f, offset: 0f } ? 1f : Reading.scale), offset = gain * Reading.offset } };
@@ -30,9 +28,7 @@ public sealed record VolumeGrid(KernelVolume Cells, field_picture Reading) {
 
 public sealed partial record Volume {
     public Vector3 Floor { get; init; }
-
     public Quaternion Turn { get; init; } = Quaternion.Identity;
-
     public Vector3 Wind { get; init; }
 
     [Range(0d, double.PositiveInfinity)]
@@ -44,18 +40,18 @@ public sealed partial record Volume {
     public float Turnover { get; init; }
 
     public Option<int> Density { get; init; }
-
     public Option<int> Temperature { get; init; }
-
     public Option<int> Burning { get; init; }
-
     public Option<int> Color { get; init; }
-
     public Option<int> Origin { get; init; }
-
     public Option<int> Alternate { get; init; }
-
     public NodaTime.Duration Renewal { get; init; }
+
+    public Matrix4x4 Inside
+        => Matrix4x4.CreateTranslation(-Floor) * Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(Turn)) * new Matrix4x4(1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f);
+
+    internal Seq<int> Grids => Seq(Density, Temperature, Burning, Color, Origin, Alternate).Somes();
+    internal bool Moves => !Grids.IsEmpty || Form is VolumeForm.Sprites || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 
     public Volume Solved(int density, Option<int> temperature = default, Option<int> burning = default, Option<int> color = default, Option<int> origin = default, Option<int> alternate = default)
         => this with {
@@ -72,25 +68,14 @@ public sealed partial record Volume {
             SizeZ = UnitsNet.Length.Zero,
         };
 
-    public Matrix4x4 Inside
-        => Matrix4x4.CreateTranslation(-Floor) * Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(Turn)) * new Matrix4x4(1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f);
-
     public Vector3 Inward(Vector3 way) => Vector3.TransformNormal(way, Inside);
-
-    internal Seq<int> Grids => Seq(Density, Temperature, Burning, Color, Origin, Alternate).Somes();
-
-    internal bool Moves => !Grids.IsEmpty || Form is VolumeForm.Sprites || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }
-
-// --- [MASKS]
 
 public sealed record VolumeMask(LampMask Mask) : IDomains<VolumeMask> {
     public static Seq<DomainRule<VolumeMask>> Domains { get; } = [DomainRule.Of(static (VolumeMask state) => state.Picture, static _ => EffectFiles.Picture)];
 
     public Option<string> Picture { get; init; }
 }
-
-// --- [SCENE]
 
 public sealed record VolumeScene : IEffect<VolumeScene> {
     private static readonly VolumeView s_daylit = VolumeView.Standard with { Sky = new DomeLight { Above = new Vector3(0.25f, 0.3f, 0.38f), Below = new Vector3(0.08f) } };
@@ -107,13 +92,9 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public static VolumeScene GasJet { get; } = Burning(Volume.GasJet with { Rise = 0.5f, Turnover = 0.5f }, 150d);
 
     public Seq<Volume> Volumes { get; init; }
-
     public Seq<EffectLamp> Lamps { get; init; }
-
     public Seq<VolumeMask> Masks { get; init; }
-
     public bool Shadows { get; init; } = true;
-
     public VolumeView View { get; init; } = s_daylit;
 
     [Range(1e-9d, double.PositiveInfinity)]
@@ -123,7 +104,6 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => (Volumes.Exists(static volume => volume.Moves) ? Clock.Needs : EffectNeeds.None) with { OptionalGuides = [PlaneRole.Depth], Images = Masks.Choose(static mask => mask.Picture) };
-
     private Seq<SceneSight> ShadowsFrom => Shadows ? Lamps.Take(8).Map(Sight) : [];
 
     public Seq<SceneSight> Sights(EffectContext context) => ShadowsFrom.Distinct().Strict();
@@ -151,8 +131,6 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public Seq<(int Lamp, Camera Camera, Picture Depth)> Shaded(HashMap<SceneSight, (Camera Camera, Picture Depth)> sights)
         => ShadowsFrom.Map((sight, index) => sights.Find(sight).Map(seen => (Lamp: index, seen.Camera, seen.Depth))).Somes().Strict();
 
-    private static SceneSight Sight(EffectLamp lamp) => new(lamp.Middle) { Clear = true };
-
     public Fin<Unit> Given(int volumes)
         => Volumes.Bind(static volume => volume.Grids).Find(number => number < 1 || number > volumes).Match<Fin<Unit>>(Some: static number => Fault.Of(ImagingReason.Missing, (nameof(Volume), number)), None: static () => unit);
 
@@ -161,6 +139,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
             Scene = Some(input.Converted(context.Encoding, ColorEncoding.LinearSrgb)), Depth = depth, Grids = context.Supply.Volumes, Masks = masks, Shades = Shaded(context.Sights),
         });
 
+    private static SceneSight Sight(EffectLamp lamp) => new(lamp.Middle) { Clear = true };
     private static VolumeScene Burning(Volume flame, double white) => new() { Volumes = [flame], White = UnitsNet.Luminance.FromCandelasPerSquareMeter(white) };
 
     private static VolumeScene Bank(Volume matter)

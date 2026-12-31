@@ -13,26 +13,20 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
-    private DimensionStyles() { }
-
     public static DimensionStyles Table { get; } = new();
+
+    private DimensionStyles() { }
 
     // --- [ROWS]
 
-    protected override RhinoDocCommonTable<DimensionStyle> Host(RhinoDoc doc) => doc.DimStyles;
-
-    protected override DimensionStyle Copy(DimensionStyle live) => live.Duplicate();
-
-    protected override string FreeName(RhinoDoc doc) => doc.DimStyles.GetUnusedStyleName();
-
-    protected override int Insert(RhinoDoc doc, DimensionStyle row) => doc.DimStyles.Add(row, reference: false);
-
     protected override Option<Func<RhinoDoc, DimensionStyle, int>> Reference => Some<Func<RhinoDoc, DimensionStyle, int>>(static (doc, row) => doc.DimStyles.Add(row, reference: true));
 
+    protected override RhinoDocCommonTable<DimensionStyle> Host(RhinoDoc doc) => doc.DimStyles;
+    protected override DimensionStyle Copy(DimensionStyle live) => live.Duplicate();
+    protected override string FreeName(RhinoDoc doc) => doc.DimStyles.GetUnusedStyleName();
+    protected override int Insert(RhinoDoc doc, DimensionStyle row) => doc.DimStyles.Add(row, reference: false);
     protected override bool Write(RhinoDoc doc, DimensionStyle row, int index) => doc.DimStyles.Modify(row, index, quiet: true);
-
     protected override int CurrentIndex(RhinoDoc doc) => doc.DimStyles.CurrentIndex;
-
     protected override bool Activate(RhinoDoc doc, int index) => doc.DimStyles.SetCurrent(index, quiet: true);
 
     // --- [CONTENT]
@@ -50,15 +44,15 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     // --- [EFFECTIVE]
 
+    public static IO<DimensionStyle> Effective(RhinoDoc doc, AnnotationBase annotation, Option<DimensionStyle> parent)
+        => parent.Match(Some: static style => IO.pure(style), None: () => Parent(doc, annotation))
+            .Bind(held => use(IO.lift(() => Conversions.Required(annotation.GetDimensionStyle(held))))).OnMainThread;
+
     internal static IO<DimensionStyle> Parent(RhinoDoc doc, AnnotationBase annotation)
         => IO.lift(() => {
             Guid id = annotation.DimensionStyleId;
             return Conversions.Required(doc.DimStyles.Find(id, ignoreDeleted: false), subject: id);
         }).OnMainThread;
-
-    public static IO<DimensionStyle> Effective(RhinoDoc doc, AnnotationBase annotation, Option<DimensionStyle> parent)
-        => parent.Match(Some: static style => IO.pure(style), None: () => Parent(doc, annotation))
-            .Bind(held => use(IO.lift(() => Conversions.Required(annotation.GetDimensionStyle(held))))).OnMainThread;
 
     // --- [AUTHORING]
 

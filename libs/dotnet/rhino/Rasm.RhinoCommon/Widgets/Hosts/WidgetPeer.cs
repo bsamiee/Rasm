@@ -100,6 +100,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private readonly Atom<(Option<Definition> Shown, Option<Definition> Pending, rhino_handle Handle, bool Sending)> _mount = Atom(
         (Option<Definition>.None, Option<Definition>.None, default(rhino_handle), false));
+
     private readonly Atom<Option<StyleEnvironment>> _environment = Atom(Option<StyleEnvironment>.None);
 
     private readonly Ref<HashMap<ulong, Capture>> _captures = Ref(HashMap<ulong, Capture>());
@@ -119,10 +120,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     private bool _closing;
 
     private IO<Definition> Current => IO.lift(() => _mount.Value.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))));
-
     private IO<DisplayList> Shown => Current.Map(static held => held.List);
-
-    private rhino_handle LiveHandle() => Volatile.Read(ref _closing) ? default : _mount.Value.Handle;
 
     private EditSamples Edits {
         get {
@@ -143,6 +141,8 @@ internal sealed unsafe class WidgetPeer<TState>(
             Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => NativeMethods.rhino_display_list_drag(session, _mount.Value.Handle, doc.RuntimeSerialNumber))
                 | @catch(static error => error.Only(RhinoReason.Declined), static _ => unitIO),
         };
+
+    private rhino_handle LiveHandle() => Volatile.Read(ref _closing) ? default : _mount.Value.Handle;
 
     private WidgetPresentation Presentation(object request) => new(viewport => PresentedIn(viewport, request),
         IO.lift(() => _captures.Value.Values.Where(held => ReferenceEquals(held.Request, request)).Select(static held => held.Hold).ToArray()).Bind(active => active.MapM(Interrupted))

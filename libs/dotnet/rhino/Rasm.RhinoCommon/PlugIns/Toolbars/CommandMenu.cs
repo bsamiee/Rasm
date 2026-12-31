@@ -39,9 +39,7 @@ public sealed record MenuEntry<TAction>(Guid Menu, Guid Id, Option<CommandItem<T
 
 public sealed record CommandMenu<TAction>(
     Seq<Seq<CommandItem<TAction>>> Groups, Func<Option<RhinoDoc>, TAction, IO<Unit>> Dispatch) where TAction : notnull {
-
     private sealed record Binding(Seq<Condition<Option<RhinoDoc>>> Conditions, Func<Option<RhinoDoc>, bool, IO<Unit>> Refresh);
-
     private sealed record Rendered(MenuItem Item, Seq<Binding> Bindings);
 
     public Option<uint> Document { get; init; }
@@ -205,8 +203,6 @@ internal sealed record MenuRows<TState>(StateSource<TState> Source, TState State
             Display<TState> => None,
         };
 
-    // --- [COMMANDS]
-
     public override CommandItem<IO<Unit>> Read(Command<TState>.Change change) => new(Presented(change), Source.Write(new Commit<TState>(Named(change), change.Apply)));
 
     public override CommandItem<IO<Unit>> Read(Command<TState>.Run effect)
@@ -218,7 +214,6 @@ internal sealed record MenuRows<TState>(StateSource<TState> Source, TState State
         };
 
     private static string Named(Row<TState> row) => row.Name.IfNone(typeof(TState).Name);
-
     private static CommandPresentation Presented(Row<TState> row) => new(Named(row)) { Help = row.Help };
 
     private Condition<Option<RhinoDoc>> Holds(Func<TState, bool> rule)
@@ -293,9 +288,9 @@ public static class MenuEntry {
 public static class CommandMenu {
     private static readonly ConditionalWeakTable<Control, Preference<Option<ContextMenu>>> s_attachments = [];
 
-    internal static bool Available(RhinoDoc doc) => !doc.IsClosing && !doc.IsHeadless;
-
     internal static IO<Option<RhinoDoc>> ActiveDocument { get; } = IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(Available)).OnMainThread;
+
+    internal static bool Available(RhinoDoc doc) => !doc.IsClosing && !doc.IsHeadless;
 
     internal static Preference<Option<ContextMenu>> Attached(Control owner)
         => s_attachments.GetValue(owner, static control => Preference.Of(

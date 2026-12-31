@@ -8,9 +8,6 @@ namespace Rasm.Imaging.Color;
 
 [SupportedOSPlatform("macos26.0")]
 internal static class AppleColorSpaces {
-    private static IO<CGColorSpace> Named(NSString name)
-        => use(IO.lift(() => CGColorSpace.CreateWithName(name)).Bind(space => IO.lift(Optional(space).ToFin(Fault.Of(ImagingReason.Unsupported, name)))));
-
     internal static IO<CGColorSpace> Of(ColorEncoding encoding)
         => (encoding.Gamut, encoding.Transfer) switch {
             (var gamut, Transfer.Linear) when gamut == Gamut.StandardRgb => Named(CGColorSpaceNames.ExtendedLinearSrgb),
@@ -29,4 +26,7 @@ internal static class AppleColorSpaces {
             }))),
             (_, Transfer.Pq or Transfer.Hlg or Transfer.Log) => IO.fail<CGColorSpace>(Fault.Of(ImagingReason.Unsupported, encoding)),
         };
+
+    private static IO<CGColorSpace> Named(NSString name)
+        => use(IO.lift(() => CGColorSpace.CreateWithName(name)).Bind(space => IO.lift(Optional(space).ToFin(Fault.Of(ImagingReason.Unsupported, name)))));
 }

@@ -13,7 +13,6 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 public readonly union CurveShape(
     Line, Polyline, Circle, Arc, Ellipse, Rectangle3d, ArcChain, ParametricCurve, CurveShape.EllipticArc, CurveShape.Parabola, CurveShape.Hyperbola) {
     public sealed record EllipticArc(Ellipse Ellipse, Interval Angles);
-
     public sealed record Parabola(Point3d Focus, Point3d Start, Point3d End);
 
     public sealed record Hyperbola(Point3d Focus1, Point3d Focus2, Point3d Start, Point3d End) {
@@ -152,6 +151,5 @@ public readonly union CurveShape(
     }
 
     private static IO<Curve> Moved(Transform place, Func<Curve?> make, [CallerArgumentExpression(nameof(make))] string expression = "") => Placed(place, Calls.Of(make, expression));
-
     private static IO<Curve> Placed(Transform place, IO<Curve> made) => Scopes.Transfer(made, curve => Calls.Accepted(() => curve.Transform(place)).Map(_ => curve));
 }

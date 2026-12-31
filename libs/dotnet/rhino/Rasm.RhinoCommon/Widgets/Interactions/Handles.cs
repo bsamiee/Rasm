@@ -8,8 +8,8 @@ using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.RhinoCommon.Widgets.Gumballs;
+using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Input;
 using Rhino;
 using Rhino.Display;
@@ -37,9 +37,9 @@ public sealed record PropertyHandle<TState, T>(Property<TState, T> Member, Func<
     : PropertyHandle<TState> where TState : notnull where T : notnull {
     private static readonly WidgetStyle s_explained = new() { InactiveOpacity = 1d, InactiveWidth = 1d };
 
-    public override Property<TState> Value => Member;
-
     private Func<TState, Widget> Samples { get; init; } = static _ => Widget.Empty;
+
+    public override Property<TState> Value => Member;
 
     public PropertyHandle<TState, T> Ahead(int samples, Func<TState, Widget> show)
         => Sampled(samples, show, state => (Member.Across(state, samples),
@@ -98,7 +98,6 @@ public sealed record Handle(WidgetPart Grip) {
     public Readout Follows { get; init; } = new();
     public Seq<WidgetPart> Beside { get; init; }
     public Option<ScalarPoint> Middle { get; init; }
-
     internal Widget Attached { get; init; } = Widget.Empty;
     internal Option<Func<Scalar, ScalarPoint>> Baseline { get; private init; }
 
@@ -287,7 +286,6 @@ public static class Handles {
     private static readonly Primitive s_origin = new Primitive.Path(ScalarPoint.Origin);
 
     internal static WidgetStyle Engaged { get; } = new() { Reveal = WidgetReveal.Engaged };
-
     internal static WidgetStyle Held { get; } = new() { Reveal = WidgetReveal.Held };
 
     // --- [COMMANDS]

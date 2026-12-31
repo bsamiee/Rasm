@@ -18,8 +18,6 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
 
     private bool Docked { get; } = frames.Exists(static frame => frame.Plane == PanePlane.Docked);
 
-    private bool Spans => Stops.Value.Exists(static stop => stop.Docked) && Stops.Value.Exists(static stop => !stop.Docked);
-
     private Lazy<Seq<(SKPoint Origin, bool Docked, Seq<AccessibilityNode> Nodes)>> Stops => field ??= new(() =>
         (from frame in frames
          from tree in spoken.Find(frame.Pane).ToSeq()
@@ -35,6 +33,8 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
     private Lazy<HashMap<Seq<Key>, (int Stop, int Member)>> Positions => field ??= new(() =>
         toHashMap(Stops.Value.Map(static (stop, index) => stop.Nodes.Map((node, member) => (node.Path, (index, member)))).Flatten()
             .DistinctBy(static item => item.Path)));
+
+    private bool Spans => Stops.Value.Exists(static stop => stop.Docked) && Stops.Value.Exists(static stop => !stop.Docked);
 
     internal Option<Seq<Key>> Entered(OpenedView view)
         => Stops.Value.Choose(stop => Entry(stop.Nodes.Filter(node => view.Holds(node.Path)), 1)).Head.Map(static node => node.Path);

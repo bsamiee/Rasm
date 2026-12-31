@@ -21,6 +21,7 @@ internal static class WarpMaps {
     private const int StrokesInChain = 64;
 
     private static readonly BoundRecord s_moment = new(default, []);
+
     private static readonly Seq<PlaneRole> s_mixed = [
         PlaneRole.Roughness, PlaneRole.Alpha, PlaneRole.Mask, PlaneRole.Reactive, PlaneRole.Exposure, PlaneRole.DenoiseStrength, PlaneRole.GainMap,
     ];
@@ -103,8 +104,6 @@ internal static class WarpMaps {
         => maps.Count <= InternalMetalTypes.imaging_warp_most_maps ? maps
             : Within(new WarpMap.Places(new Picture.Filtered(input, new TracedWarp(new Warp(maps.Take(InternalMetalTypes.imaging_warp_most_maps)) { Sampler = sampler })))
                 .Cons(maps.Skip(InternalMetalTypes.imaging_warp_most_maps)), sampler, input);
-
-    // --- [MAPS]
 
     private static Fin<BoundRecord> Step(WarpMap map, Picture input, Option<PixelExtent> canvas) {
         return Stated().Bind(record => record.Following(

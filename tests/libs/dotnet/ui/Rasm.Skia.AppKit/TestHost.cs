@@ -13,11 +13,8 @@ public sealed class TestHost : IAsyncLifetime {
         internal Window(CGRect frame) : base(frame, NSWindowStyle.Borderless, NSBackingStore.Buffered, deferCreation: false) => ReleaseWhenClosed(value: false);
 
         internal NSView Content => Assert.IsType<NSView>(ContentView, exactMatch: false);
-
         internal NSView Overlay => Assert.IsType<NSView>(Merged.Superview, exactMatch: false);
-
         internal NSView[] Panes => Assert.IsType<NSView>(Merged.ContentView, exactMatch: false).Subviews;
-
         private NSGlassEffectContainerView Merged => Assert.Single(Content.Subviews.SelectMany(static child => child.Subviews).OfType<NSGlassEffectContainerView>());
 
         internal CoveredView Covered(uint key) => new(new Key.Ordinal(key), Content.Handle);
@@ -33,7 +30,7 @@ public sealed class TestHost : IAsyncLifetime {
         NSApplication.SharedApplication.ActivationPolicy = NSApplicationActivationPolicy.Prohibited;
     }));
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
     internal static Task RunAsync(Action work) => AppKitPaneHost.Main.RunAsync(() => ValueTask.FromResult(fun(work)())).AsTask();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

@@ -26,6 +26,15 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
 
     public bool Join { get; init; } = true;
 
+    internal Fin<Vector3d> Axis {
+        get {
+            Vector3d axis = Up;
+            return from upright in Fault.Unless(axis.Unitize(), RhinoReason.Invalid, Up)
+                   from valid in Fault.Unless(Crease is >= 0d and < double.Pi, RhinoReason.OutOfRange, Crease)
+                   select axis;
+        }
+    }
+
     public IO<EdgeLines> Run(Conditions conditions, GeometryBase subject)
         => IO.lift(() => Axis).Bind(up => Operations.Detached(Seq(subject), held => held[0] switch {
             Mesh mesh => MeshFacets.Of(conditions.Tolerances, mesh).Bind(facets => Drawn(conditions, Placed(conditions.Tolerances, up, facets.Normals.Length, facets.Edges).Edges,
@@ -50,15 +59,6 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
     }
 
     // --- [PLACES]
-
-    internal Fin<Vector3d> Axis {
-        get {
-            Vector3d axis = Up;
-            return from upright in Fault.Unless(axis.Unitize(), RhinoReason.Invalid, Up)
-                   from valid in Fault.Unless(Crease is >= 0d and < double.Pi, RhinoReason.OutOfRange, Crease)
-                   select axis;
-        }
-    }
 
     internal static bool IsPlumb(Vector3d direction, Vector3d up) => double.Abs(direction * up) > Vector3d.CrossProduct(direction, up).Length;
 

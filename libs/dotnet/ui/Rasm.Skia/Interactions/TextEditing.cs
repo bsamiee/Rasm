@@ -38,6 +38,8 @@ internal sealed record TextPress(Gesture.Press Press, Seq<TextGeometry> Texts, T
 }
 
 internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, LayoutNode.Text Text, TextSelection Flow, int At, Seq<TextGeometry> Slices) {
+    private Tracking<TextSelection> Spanning => new(Flow, [Tracking<TextSelection>.Observe(identity, Select.Selection.Write)], CursorShape.Text);
+
     internal static Option<FlowSelection> Of(Interaction.Select chosen, HitTarget aim)
         => aim.Owner.Layout.TextNode.Map(text => {
             string content = text.Written.Content;
@@ -47,8 +49,6 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
                     select new FlowSelection(chosen, aim, text, flow, at, chosen.Start.IsNone ? own : chosen.Slices(aim.Tree, flow.Text)))
                     .IfNone(() => new FlowSelection(chosen, aim, text, new TextSelection(content, 0, 0), 0, own));
         });
-
-    private Tracking<TextSelection> Spanning => new(Flow, [Tracking<TextSelection>.Observe(identity, Select.Selection.Write)], CursorShape.Text);
 
     // --- [ANSWERS]
 

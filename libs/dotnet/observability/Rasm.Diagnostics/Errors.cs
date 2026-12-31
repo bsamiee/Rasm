@@ -23,7 +23,6 @@ public sealed record Fault<TReason>(object? Subject, Option<TReason> Reason, Opt
     IFault
     where TReason : IFaultReason {
     Type IFault.ReasonType => Reason.Match(static reason => reason.GetType(), typeof(TReason));
-
     Option<IFaultReason> IFault.Reason => Reason.Map<IFaultReason>(static reason => reason);
 
     public override string Message
@@ -34,26 +33,24 @@ public sealed record Fault<TReason>(object? Subject, Option<TReason> Reason, Opt
                 Reason.Map(static reason => reason.Message),
                 Index.Map(static index => string.Create(CultureInfo.InvariantCulture, $"at index {index}"))).Somes());
 
-    private static string Written(object? value) => value switch {
-        "" => "\"\"",
-        ITuple parts => $"({string.Join(", ", Enumerable.Range(0, parts.Length).Select(at => Written(parts[at])))})",
-        _ => string.Create(CultureInfo.InvariantCulture, $"{value}"),
-    };
-
     public override string ToString() => Message;
 
     public bool HasReason(TReason reason) => Reason.Exists(held => EqualityComparer<TReason>.Default.Equals(held, reason));
-
     public Option<TSubject> SubjectAs<TSubject>() => Subject is TSubject typed ? Some(typed) : None;
 
     public Fault<TReason> At(int index) => this with { Index = index };
-
     public Fault<TReason> WithInner(Option<Error> inner) => new(Subject, Reason, Index, inner);
 
     public Fault<TMapped> MapReason<TMapped>(Func<TReason, TMapped> map) where TMapped : IFaultReason
         => new(Subject, Reason.Map(map), Index, Inner);
 
     public static Fault<TReason> Create(string message) => new(message, None);
+
+    private static string Written(object? value) => value switch {
+        "" => "\"\"",
+        ITuple parts => $"({string.Join(", ", Enumerable.Range(0, parts.Length).Select(at => Written(parts[at])))})",
+        _ => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+    };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

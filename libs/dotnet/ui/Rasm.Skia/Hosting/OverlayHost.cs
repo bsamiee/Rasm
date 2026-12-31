@@ -15,18 +15,13 @@ namespace Rasm.Skia.Hosting;
 
 public interface IPaneView {
     public PresentedPane Pane { get; }
-
     public Option<PaneRenderer> Renderer { get; }
+    public IO<Unit> Closed { get; }
 
     public void Show(PresentedPane pane);
-
     public IO<Unit> Fill(Seq<AccessibilityNotice> notices);
-
     public void Invalidate();
-
     public void Underlaid();
-
-    public IO<Unit> Closed { get; }
 }
 
 public abstract class OverlayHost(HostThread thread) : IPaneHost {
@@ -38,30 +33,31 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
     private int _changing;
 
     public Option<Action<Error>> Faulted { get; init; }
-
     public FontCatalog Fonts { get; } = new();
-
     public Presentation Shown { get; private set; } = Presentation.Empty;
 
     protected HashMap<Key, IPaneView> Panes { get; private set; }
-
     protected HashMap<int, (Option<Key> Pane, KeyEquivalent Name)> HeldKeys { get; private set; }
-
     protected bool Disposed { get; private set; }
 
+    public IO<Stage> Stage => IO.lift(() => thread.Run(Measured));
+    public abstract IO<HostAppearance> Appearance { get; }
+
+    protected abstract float Scale { get; }
+    protected abstract Seq<IO<Unit>> Ended { get; }
+
     protected Unit Observed(Fin<Unit> result, [CallerMemberName] string operation = "") => HostFaults.Observed(result, operation, Faulted);
+
+    private IO<Unit> Acting(Func<Fin<Unit>> work) => IO.lift(() => thread.Run(Fin<Unit> () => Disposed ? unit : work()));
 
     // --- [SIGNALS]
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => thread.Run(() => ignore(_answer = answer)));
-
     public IO<T> Invoke<T>(IO<T> work) => IO.liftVAsync(environment => thread.RunAsync(() => work.RunAsync(environment)));
 
     protected bool Sent(HostSignal signal) => !Disposed && HostFaults.Observed(_answer(signal).RunSafe(), nameof(Sent), Faulted).IfFail(alternative: false);
 
     // --- [CHANGES]
-
-    private IO<Unit> Acting(Func<Fin<Unit>> work) => IO.lift(() => thread.Run(Fin<Unit> () => Disposed ? unit : work()));
 
     protected virtual T Changing<T>(Func<T> change) {
         _changing++;
@@ -85,14 +81,7 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     // --- [STAGE]
 
-    public IO<Stage> Stage => IO.lift(() => thread.Run(Measured));
-
-    public abstract IO<HostAppearance> Appearance { get; }
-
-    protected abstract float Scale { get; }
-
     protected abstract Stage Measured();
-
     protected abstract Unit Restaged();
 
     protected Unit Staged() {
@@ -113,10 +102,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
             return uncovered.Iter(static (_, held) => held.Dispose());
         }));
 
-    protected abstract Fin<Unit> Covered(Seq<CoveredView> views);
-
-    protected abstract Option<SKPoint> Origin(Key region);
-
     public IO<Unit> Beneath(Key view, Underlay underlay)
         => IO.lift(() => thread.Run(() => {
             if (Disposed) return fun(underlay.Dispose)();
@@ -127,8 +112,10 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
             return prior.Bind(static held => held.Tones) == underlay.Tones ? unit : Restaged();
         }));
 
-    protected bool Pictured(PresentedPane pane) => pane.Region.Bind(_underlays.Find).Exists(static held => held.Pictured);
+    protected abstract Fin<Unit> Covered(Seq<CoveredView> views);
+    protected abstract Option<SKPoint> Origin(Key region);
 
+    protected bool Pictured(PresentedPane pane) => pane.Region.Bind(_underlays.Find).Exists(static held => held.Pictured);
     protected Option<ToneField> Tones(Key region) => _underlays.Find(region).Bind(held => Origin(region).Bind(held.TonesFrom));
 
     protected Option<(SKImage Picture, SKRect Frame)> Behind(PresentedPane pane, PaintDevice device)
@@ -157,8 +144,11 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
                 + Seq(when(prior.Cursor != next.Cursor, IO.lift(Pointed)).As(), IO.lift(Paced))).RunEvery();
         }).Flatten().RunSafe()));
 
-    private static (Option<Key> Owner, bool Visible, Option<Key> Field) Typing(Presentation shown)
-        => (shown.KeyboardOwner, shown.KeyboardOwner.Bind(shown.Find).Exists(static pane => pane.Visible), shown.Entering.Map(static session => session.Field));
+    protected abstract IO<IPaneView> Opened(PresentedPane pane);
+    protected virtual void Stacked() { }
+    protected abstract void Focused(bool asked);
+    protected abstract void Pointed();
+    protected abstract void Paced();
 
     private IO<Unit> Updated(PresentedPane pane)
         => from _ in IO.lift(() => Fault.Unless(pane.Plane != PanePlane.Framed, SkiaReason.Refused, pane.Key))
@@ -186,15 +176,8 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
         }), error => ignore(HostFaults.Recorded(nameof(Prefetch), error, Faulted)), _prefetching.Token));
     }
 
-    protected abstract IO<IPaneView> Opened(PresentedPane pane);
-
-    protected virtual void Stacked() { }
-
-    protected abstract void Focused(bool asked);
-
-    protected abstract void Pointed();
-
-    protected abstract void Paced();
+    private static (Option<Key> Owner, bool Visible, Option<Key> Field) Typing(Presentation shown)
+        => (shown.KeyboardOwner, shown.KeyboardOwner.Bind(shown.Find).Exists(static pane => pane.Visible), shown.Entering.Map(static session => session.Field));
 
     // --- [REQUESTS]
 
@@ -205,8 +188,6 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
     // --- [KEYS]
 
     protected Option<Key> Holder(int code) => HeldKeys.Find(code).Bind(static held => held.Pane).Filter(Known);
-
-    private bool Known(Key pane) => Panes.ContainsKey(pane) || Shown.KeyboardOwner == Some(pane);
 
     protected bool Struck(Option<int> code, Option<Key> pane, (KeyEquivalent Key, KeyModifiers Modifiers) stroke, bool repeated) {
         bool taken = Sent(new InputEvent.Pressed(stroke.Key) { Modifiers = stroke.Modifiers, Repeated = repeated, Pane = pane });
@@ -221,9 +202,9 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
         return !released.IsEmpty;
     }
 
-    // --- [CLEANUP]
+    private bool Known(Key pane) => Panes.ContainsKey(pane) || Shown.KeyboardOwner == Some(pane);
 
-    protected abstract Seq<IO<Unit>> Ended { get; }
+    // --- [CLEANUP]
 
     public void Dispose() {
         Dispose(disposing: true);

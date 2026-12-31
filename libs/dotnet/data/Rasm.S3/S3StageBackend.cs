@@ -25,10 +25,10 @@ internal sealed class StageLease : IDisposable {
     private readonly Atom<(Revision Revision, Instant Expires)> _held;
     private int _busy;
 
+    internal string Key { get; }
+
     internal StageLease(Bucket owner, string key, Revision revision, Instant expires)
         => (_owner, Key, _held, _lifetime) = (owner, key, Atom((Revision: revision, Expires: expires)), _stop.Token);
-
-    internal string Key { get; }
 
     internal IO<bool> IsActive => _lifetime.IsCancellationRequested ? IO.pure(value: false) : _owner.Now.Map(at => at < _held.Value.Expires);
 
@@ -115,7 +115,6 @@ internal sealed class StageLease : IDisposable {
 
 internal sealed class S3StageBackend(Bucket owner) : StageBackend {
     private sealed record Claim(Precondition When, Option<string> SourceVersion = default);
-
     private sealed record StageDecision(Option<StagedSet> Committed, Seq<Claim> Claims = default, Option<Precondition> Pointer = default);
 
     private const string PreparedSuffix = ".prepared.json";
@@ -125,9 +124,42 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
     private const string LeaseSuffix = ".lease";
 
     private static readonly StoreCodec<StageDecision> s_decision = StoreCodec.Json<StageDecision>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
+
     private readonly ConcurrentDictionary<string, StageLease> _leases = new(StringComparer.Ordinal);
 
     protected override StringComparer EntryComparer => StringComparer.Ordinal;
+
+    // --- [MARKERS]
+
+    internal static bool Public(string storageKey) {
+        ReadOnlySpan<char> key = storageKey.AsSpan();
+        ReadOnlySpan<char> name = key[(key.LastIndexOf('/') + 1)..];
+        return !name.EndsWith(CompletionSuffix, StringComparison.Ordinal) || !Guid.TryParseExact(name[..^CompletionSuffix.Length], "N", out _);
+    }
+
+    private static string Folder(string prefix, Guid stageId) => $"{prefix.TrimEnd('/')}/{stageId:N}";
+
+    private static bool IsMarker(string folder, string key)
+        => key.StartsWith(folder, StringComparison.Ordinal) && key.AsSpan(folder.Length) is PreparedSuffix or SealedSuffix or DecisionSuffix;
+
+    private static bool Reserved(string folder, string key)
+        => string.Equals(folder, key, StringComparison.Ordinal) || key.StartsWith(folder + '/', StringComparison.Ordinal) || IsMarker(folder, key)
+            || string.Equals(folder + LeaseSuffix, key, StringComparison.Ordinal) || string.Equals(folder + CompletionSuffix, key, StringComparison.Ordinal);
+
+    private IO<Option<T>> ReadJson<T>(string key, StoreCodec<T> codec)
+        => new BlobRead().Use(owner.Read(key, new BlobRead()).Map(static found => found.Map(static opened => (opened.Metadata.Blob, opened.Content))),
+            (_, stream) => codec.Read(stream));
+
+    private IO<Revision> PutJson<T>(string key, T value, StoreCodec<T> codec, Option<Precondition> when, Option<string> provenance = default)
+        => IO.lift(() => codec.Encode(value)).Map(static bytes => UploadBody.Of(bytes.Bytes))
+            .Bind(body => new S3Upload(owner, key, body, new BlobHeaders(ContentType: MediaTypeNames.Application.Json),
+                HashMap<DigestKind, ContentDigest>(), when, provenance).Sent());
+
+    private IO<StagedSet> Written<T>(StagedSet set, string suffix, T value, StoreCodec<T> codec)
+        => PutJson(Folder(set.StagePrefix, set.StageId) + suffix, value, codec, WriteConditions.Absent).Map(_ => set)
+            | @catch(static error => !StorageFailure.CanReplay(error) || StorageReason.Taken.IsCauseOf(error) || StorageReason.Conflict.IsCauseOf(error),
+                error => Read(set.StageId, set.StagePrefix)
+                .Bind(found => IO.lift(found.ToFin(error))));
 
     // --- [LEASES]
 
@@ -254,27 +286,6 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
 
     // --- [PUBLICATION]
 
-    private IO<StageDecision> Planned(StagedSet manifest) {
-        return from claims in manifest.Entries.Zip(manifest.Receipts).MapM(owner.Concurrency, ClaimEntry)
-               from pointer in manifest.Pointer.Traverse(held => Claimed(held.Key, held.Condition)).As()
-               select new StageDecision(Some(manifest), claims, pointer);
-
-        IO<Claim> ClaimEntry((StageEntry Entry, FileReceipt Receipt) row)
-            => from staged in Source(row.Entry, row.Receipt)
-               from claim in Claimed(row.Entry.DestinationKey, manifest.State.Condition)
-               select new Claim(claim, staged.Version);
-    }
-
-    private IO<Precondition> Claimed(string key, Option<Precondition> when)
-        => owner.Tested(key, when).Map(found => found.Match<Precondition>(
-            Some: static revision => new Precondition.Matching(revision),
-            None: static () => new Precondition.Absent()));
-
-    private IO<ObjectMetadata> Source(StageEntry entry, FileReceipt receipt, Option<string> version = default)
-        => owner.Head(entry.StagedKey, version).Bind(found => IO.lift(found.Filter(held => held.Blob.ByteCount == receipt.ByteCount
-            && Some(held.Blob.Revision) == receipt.Revision && receipt.Headers.ForAll(headers => headers == held.Blob.Headers))
-            .ToFin(Fault.Of(StorageReason.Corrupt, entry.StagedKey))));
-
     protected override IO<(Seq<FileReceipt> Receipts, Option<Revision> PointerRevision)> Publish(StagedSet committed)
         => from recorded in ReadJson(Folder(committed.StagePrefix, committed.StageId) + DecisionSuffix, s_decision)
            from accepted in IO.lift(recorded.Filter(held => held.Claims.Count == committed.Entries.Count).ToFin(Fault.Of(StorageReason.Corrupt, committed.StageId)))
@@ -321,6 +332,27 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
         => owner.Head(key).Map(found => found.Filter(held => held.Provenance == Some(provenance) && (matches is null || matches(held)))
             .Map(static held => held.Blob.Revision));
 
+    private IO<StageDecision> Planned(StagedSet manifest) {
+        return from claims in manifest.Entries.Zip(manifest.Receipts).MapM(owner.Concurrency, ClaimEntry)
+               from pointer in manifest.Pointer.Traverse(held => Claimed(held.Key, held.Condition)).As()
+               select new StageDecision(Some(manifest), claims, pointer);
+
+        IO<Claim> ClaimEntry((StageEntry Entry, FileReceipt Receipt) row)
+            => from staged in Source(row.Entry, row.Receipt)
+               from claim in Claimed(row.Entry.DestinationKey, manifest.State.Condition)
+               select new Claim(claim, staged.Version);
+    }
+
+    private IO<Precondition> Claimed(string key, Option<Precondition> when)
+        => owner.Tested(key, when).Map(found => found.Match<Precondition>(
+            Some: static revision => new Precondition.Matching(revision),
+            None: static () => new Precondition.Absent()));
+
+    private IO<ObjectMetadata> Source(StageEntry entry, FileReceipt receipt, Option<string> version = default)
+        => owner.Head(entry.StagedKey, version).Bind(found => IO.lift(found.Filter(held => held.Blob.ByteCount == receipt.ByteCount
+            && Some(held.Blob.Revision) == receipt.Revision && receipt.Headers.ForAll(headers => headers == held.Blob.Headers))
+            .ToFin(Fault.Of(StorageReason.Corrupt, entry.StagedKey))));
+
     // --- [CLEANUP]
 
     protected override IO<Unit> Cleanup(Guid stageId, string prefix) {
@@ -355,36 +387,4 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
             => name.IndexOfAny('/', '.') is > 0 and var separator && Guid.TryParseExact(name[..separator], "N", out Guid id)
                 && (name[separator] == '/' || name[separator..] is PreparedSuffix or SealedSuffix or DecisionSuffix) ? Some(id) : None;
     }
-
-    // --- [MARKERS]
-
-    private static string Folder(string prefix, Guid stageId) => $"{prefix.TrimEnd('/')}/{stageId:N}";
-
-    internal static bool Public(string storageKey) {
-        ReadOnlySpan<char> key = storageKey.AsSpan();
-        ReadOnlySpan<char> name = key[(key.LastIndexOf('/') + 1)..];
-        return !name.EndsWith(CompletionSuffix, StringComparison.Ordinal) || !Guid.TryParseExact(name[..^CompletionSuffix.Length], "N", out _);
-    }
-
-    private static bool IsMarker(string folder, string key)
-        => key.StartsWith(folder, StringComparison.Ordinal) && key.AsSpan(folder.Length) is PreparedSuffix or SealedSuffix or DecisionSuffix;
-
-    private static bool Reserved(string folder, string key)
-        => string.Equals(folder, key, StringComparison.Ordinal) || key.StartsWith(folder + '/', StringComparison.Ordinal) || IsMarker(folder, key)
-            || string.Equals(folder + LeaseSuffix, key, StringComparison.Ordinal) || string.Equals(folder + CompletionSuffix, key, StringComparison.Ordinal);
-
-    private IO<Option<T>> ReadJson<T>(string key, StoreCodec<T> codec)
-        => new BlobRead().Use(owner.Read(key, new BlobRead()).Map(static found => found.Map(static opened => (opened.Metadata.Blob, opened.Content))),
-            (_, stream) => codec.Read(stream));
-
-    private IO<Revision> PutJson<T>(string key, T value, StoreCodec<T> codec, Option<Precondition> when, Option<string> provenance = default)
-        => IO.lift(() => codec.Encode(value)).Map(static bytes => UploadBody.Of(bytes.Bytes))
-            .Bind(body => new S3Upload(owner, key, body, new BlobHeaders(ContentType: MediaTypeNames.Application.Json),
-                HashMap<DigestKind, ContentDigest>(), when, provenance).Sent());
-
-    private IO<StagedSet> Written<T>(StagedSet set, string suffix, T value, StoreCodec<T> codec)
-        => PutJson(Folder(set.StagePrefix, set.StageId) + suffix, value, codec, WriteConditions.Absent).Map(_ => set)
-            | @catch(static error => !StorageFailure.CanReplay(error) || StorageReason.Taken.IsCauseOf(error) || StorageReason.Conflict.IsCauseOf(error),
-                error => Read(set.StageId, set.StagePrefix)
-                .Bind(found => IO.lift(found.ToFin(error))));
 }

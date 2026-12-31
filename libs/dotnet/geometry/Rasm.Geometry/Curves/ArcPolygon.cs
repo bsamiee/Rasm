@@ -12,9 +12,6 @@ public readonly record struct ArcVertex(
 }
 
 public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes = default) {
-    private const double Roundoff = 1e-9;
-    private const double Smooth = 1e-7;
-
     private sealed record Side(CircularArc Arc, bool IsCut = false) {
         public ArcVertex Vertex => new(Arc.Start, Arc.Bulge) { IsCut = IsCut };
 
@@ -39,9 +36,15 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
         }
     }
 
-    public Seq<ArcVertex> Shell { get; } = Wound(Shell, 1d);
+    private const double Roundoff = 1e-9;
+    private const double Smooth = 1e-7;
 
+    public Seq<ArcVertex> Shell { get; } = Wound(Shell, 1d);
     public Seq<Seq<ArcVertex>> Holes { get; } = Holes.Map(static hole => Wound(hole, -1d)).Strict();
+
+    public Seq<Seq<CircularArc>> Rings => Edges.Map(static ring => ring.Map(static side => side.Arc).Strict()).Strict();
+    public double Area => Edges.Sum(static ring => Measured(ring));
+    public Bounds Bounds => Sided(Shell).Map(static side => side.Arc.Bounds).Reduce(static (box, next) => box.Union(next));
 
     private Seq<Seq<Side>> Edges => Shell.Cons(Holes).Map(static ring => Sided(ring)).Strict();
 
@@ -49,15 +52,12 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
         => ring.Zip(ring.Tail + ring.Take(1), static (from, to) => new Side(CircularArc.Between(from.Position, to.Position, from.Bulge), from.IsCut)).Strict();
 
     private static Seq<ArcVertex> Vertices(Seq<Side> ring) => ring.Map(static side => side.Vertex).Strict();
-
     private static Seq<Side> Turned(Seq<Side> ring) => ring.Rev().Map(static side => side with { Arc = side.Arc.Reversed() }).Strict();
 
     private static Seq<ArcVertex> Wound(Seq<ArcVertex> ring, double sense) {
         Seq<Side> sides = Sided(ring);
         return Measured(sides) * sense < 0d ? Vertices(Turned(sides)) : ring.Strict();
     }
-
-    // --- [CREATION]
 
     public static ArcPolygon Rectangle(double left, double bottom, double right, double top)
         => new([new(new(left, bottom)), new(new(right, bottom)), new(new(right, top)), new(new(left, top))]);
@@ -77,8 +77,6 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
     // --- [MEASURES]
 
-    public Seq<Seq<CircularArc>> Rings => Edges.Map(static ring => ring.Map(static side => side.Arc).Strict()).Strict();
-
     public static double Length(Seq<ArcVertex> path) => Sided(path).Init.Sum(static side => side.Arc.Length);
 
     public static Seq<Complex> Flattened(Seq<ArcVertex> path, double tolerance)
@@ -87,14 +85,9 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     public Seq<Seq<Complex>> Flattened(double tolerance)
         => Edges.Map(ring => ring.Bind(side => side.Arc.Flattened(tolerance, includeEnd: false)).Add(ring[0].Arc.Start).Strict()).Strict();
 
-    public double Area => Edges.Sum(static ring => Measured(ring));
-
-    public Bounds Bounds => Sided(Shell).Map(static side => side.Arc.Bounds).Reduce(static (box, next) => box.Union(next));
-
     public bool Contains(Complex point) => Held(Edges, point);
 
     private static double Measured(Seq<Side> ring) => ring.Sum(static side => side.Arc.AreaFromOrigin);
-
     private static bool Held(Seq<Seq<Side>> rings, Complex point) => rings.Fold(initialState: false, (inside, ring) => ring.Fold(inside, (held, side) => held != side.Crosses(point)));
 
     // --- [PLACEMENT]
@@ -125,9 +118,7 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     // --- [COMBINATIONS]
 
     public Seq<ArcPolygon> Union(ArcPolygon other, double tolerance) => Combined(other, within: false, enclosed: false, tolerance);
-
     public Seq<ArcPolygon> Intersection(ArcPolygon other, double tolerance) => Combined(other, within: true, enclosed: true, tolerance);
-
     public Seq<ArcPolygon> Difference(ArcPolygon other, double tolerance) => Combined(other, within: false, enclosed: true, tolerance);
 
     private Seq<ArcPolygon> Combined(ArcPolygon other, bool within, bool enclosed, double tolerance) {

@@ -16,31 +16,15 @@ namespace Rasm.Skia.Controls.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record CommandButton<TState>(Row<TState> Row, Snapshot<TState> State, Option<GroupPresentation> Grouping = default) where TState : notnull {
-    private (Option<(Command<TState> Command, CommandState<TState> State)> Lead, Seq<Row<TState>> Members) Resolved { get; } = Resolve(Row, State, Grouping);
-
     internal LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
     internal Option<View> Face { get; init; }
     internal Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
     internal bool LivePreview { get; init; } = true;
 
+    private (Option<(Command<TState> Command, CommandState<TState> State)> Lead, Seq<Row<TState>> Members) Resolved { get; } = Resolve(Row, State, Grouping);
+
     internal Option<IO<Unit>> Preview => Resolved.Lead.Bind(static lead => lead.State.PreviewAction);
-
     private Option<string> Badge => from key in Row.Key from target in State.Targets.Head from mark in Badges(target, key) select mark;
-
-    private static (Option<(Command<TState>, CommandState<TState>)>, Seq<Row<TState>>) Resolve(Row<TState> row, Snapshot<TState> state, Option<GroupPresentation> grouping) {
-        return row switch {
-            Command<TState> command => (Some((command, CommandState.Resolve(command, state))), []),
-            Group<TState> group => Grouped(group, CommandEntry<TState>.Shown(group.Children, state, group.Key, group.Name).Map(static entry => entry.Row).Strict()),
-            Field<TState> or Display<TState> => (None, []),
-        };
-
-        (Option<(Command<TState>, CommandState<TState>)>, Seq<Row<TState>>) Grouped(Group<TState> owner, Seq<Row<TState>> members)
-            => (from command in toSeq(members.OfType<Command<TState>>()).Head
-                where grouping.Map(held => held.Map(inline: owner.Name.IsNone, separated: false, dropdown: false, split: true)).IfNone(!owner.Folded)
-                let resolved = CommandState.Resolve(command, state)
-                where resolved is CommandState<TState>.Executable
-                select (command, resolved), members);
-    }
 
     internal View Drawn() {
         View control = Row switch {
@@ -100,8 +84,6 @@ internal sealed record CommandButton<TState>(Row<TState> Row, Snapshot<TState> S
 
     private Menu<TState> Menu(Seq<Row<TState>> rows) => new(rows, State) { Badges = Badges, LivePreview = LivePreview };
 
-    // --- [FACES]
-
     private View Faced(Row<TState> row, Option<string> badge, Option<View> disclosure = default) {
         View face = Shown(row).IfNone(() => CommandAppearance.Faced(CommandAppearance.Caption(row, static name => new View.Text(name) {
             Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half,
@@ -117,6 +99,21 @@ internal sealed record CommandButton<TState>(Row<TState> Row, Snapshot<TState> S
         return (from hidden in name
                 from tip in CommandAppearance.HelpTip(help)
                 select (View)new View.Flex(PhysicalAxis.Vertical, new View.Text(hidden) { Role = TypeRole.Label }, tip) { Gap = Gap.Row }) || CommandAppearance.HelpTip(help || name);
+    }
+
+    private static (Option<(Command<TState>, CommandState<TState>)>, Seq<Row<TState>>) Resolve(Row<TState> row, Snapshot<TState> state, Option<GroupPresentation> grouping) {
+        return row switch {
+            Command<TState> command => (Some((command, CommandState.Resolve(command, state))), []),
+            Group<TState> group => Grouped(group, CommandEntry<TState>.Shown(group.Children, state, group.Key, group.Name).Map(static entry => entry.Row).Strict()),
+            Field<TState> or Display<TState> => (None, []),
+        };
+
+        (Option<(Command<TState>, CommandState<TState>)>, Seq<Row<TState>>) Grouped(Group<TState> owner, Seq<Row<TState>> members)
+            => (from command in toSeq(members.OfType<Command<TState>>()).Head
+                where grouping.Map(held => held.Map(inline: owner.Name.IsNone, separated: false, dropdown: false, split: true)).IfNone(!owner.Folded)
+                let resolved = CommandState.Resolve(command, state)
+                where resolved is CommandState<TState>.Executable
+                select (command, resolved), members);
     }
 }
 
@@ -184,7 +181,6 @@ internal static class CommandAppearance {
         => HashSet<StyleState>().Union(open ? [StyleState.Chosen] : []).Union(enabled ? [] : [StyleState.Disabled]);
 
     internal static View Badge(string text) => new View.Text(text) { Style = StyleRole.Badge, VerticalAlignment = Fraction.Half };
-
     internal static View Overlay(string text) => new View.Flex(PhysicalAxis.Horizontal, Badge(text)) { Align = UnitPoint.TopTrailing }.Grown();
 
     internal static View Chevron(UnitPoint toward, HashSet<StyleState> states = default) {

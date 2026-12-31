@@ -83,12 +83,6 @@ public class CurveBenchmarks {
         return traced.Path.PointCount;
     }
 
-    [GlobalCleanup]
-    public void Verify() {
-        using Outline traced = Outline.Of(DigestValidator.Required(_trace));
-        DigestValidator.RequireEqual(nameof(Trace), _expected, DigestValidator.HashSpan(traced.Path.Points));
-    }
-
     private static int Contours(SKPath path) {
         using SKPath.RawIterator iterator = path.CreateRawIterator();
         SKPoint[] points = new SKPoint[4];
@@ -96,5 +90,11 @@ public class CurveBenchmarks {
             .Select(_ => iterator.Next(points))
             .TakeWhile(static verb => verb is not SKPathVerb.Done)
             .Count(static verb => verb is SKPathVerb.Move);
+    }
+
+    [GlobalCleanup]
+    public void Verify() {
+        using Outline traced = Outline.Of(DigestValidator.Required(_trace));
+        DigestValidator.RequireEqual(nameof(Trace), _expected, DigestValidator.HashSpan(traced.Path.Points));
     }
 }

@@ -31,26 +31,17 @@ public sealed partial class GraphLayoutKind {
 
 public sealed record GraphLayout {
     public GraphLayoutKind Kind { get; init; } = GraphLayoutKind.Layered;
-
     public Vector2 Cell { get; init => field = new(Stated(value.X).IfNone(1f), Stated(value.Y).IfNone(1f)); } = new(160f, 24f);
-
     public PhysicalAxis Flow { get; init; } = PhysicalAxis.Horizontal;
-
     public Option<LayoutDirection> Direction { get; init; }
-
     public Option<float> LayerGap { get; init; }
-
     public Option<float> NodeGap { get; init; }
-
     public Option<Sugiyama.LayoutOptions> Layering { get; init; }
-
     public bool RemoveOverlaps { get; init; } = true;
+
     public RouteMode Routing { get; init; } = RouteMode.Cubic;
-
     public Option<Interpolation> Curve { get; init; }
-
     public Option<float> Clearance { get; init; }
-
     public Option<float> HitWidth { get; init; }
 
     internal LayoutDirection Heading => Direction.IfNone(() => Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom));
@@ -58,20 +49,20 @@ public sealed record GraphLayout {
     internal bool Reverses
         => (Heading, Flow == PhysicalAxis.Horizontal) is (LayoutDirection.RightToLeft, true) or (LayoutDirection.BottomToTop, false);
 
+    public PlacedGraph Solve(Graph graph, Option<PlotPlane> plane = default, CancellationToken token = default) => new(graph, this, Facing(plane), token);
+
     internal (float Clearance, float HitWidth) WireSize(Option<Wire> wire = default) {
         float extent = float.Min(Cell.X, Cell.Y);
         return ((wire.Bind(static held => held.Clearance).Bind(Stated) || Clearance.Bind(Stated)).IfNone(extent * 0.35f),
             (wire.Bind(static held => held.HitWidth).Bind(Stated) || HitWidth.Bind(Stated)).IfNone(extent * 0.25f));
     }
 
-    private static Option<float> Stated(float value) => value is > 0f and < float.PositiveInfinity ? Some(value) : None;
-
-    public PlacedGraph Solve(Graph graph, Option<PlotPlane> plane = default, CancellationToken token = default) => new(graph, this, Facing(plane), token);
-
     internal static Vector2 Facing(Option<PlotPlane> plane)
         => plane.Map(static held => new Vector2(
             held.Dimension(PhysicalAxis.Horizontal).Exists(static axis => axis.Domain.Span < 0f) ? -1f : 1f,
             held.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f) ? -1f : 1f)).IfNone(Vector2.One);
+
+    private static Option<float> Stated(float value) => value is > 0f and < float.PositiveInfinity ? Some(value) : None;
 }
 
 public sealed class GraphLayoutSession : IDisposable {
@@ -139,11 +130,25 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
 
     private PhysicalAxis Axis { get; } = layout.Heading is LayoutDirection.LeftToRight or LayoutDirection.RightToLeft ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
     private Option<Sugiyama.LayoutOptions> Layering { get; } = layout.Kind == GraphLayoutKind.Layered || layout.Kind == GraphLayoutKind.Compound ? layout.Layering : None;
+
     private float LayerGap => (layout.LayerGap || Layering.Map(static options => (float)options.LayerSpacing))
         .Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(Axis.Of(layout.Cell));
+
     private float NodeGap => (layout.NodeGap || Layering.Map(static options => (float)options.NodeSpacing))
         .Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(Axis.Cross.Of(layout.Cell));
+
     private Vector2 Gap => Axis.With(new Vector2(NodeGap), LayerGap);
+
+    internal static void Run(AlgorithmBase algorithm, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        CancelToken cancel = new();
+        using CancellationTokenRegistration registration = token.Register(() => cancel.Canceled = true);
+        algorithm.Run(cancel);
+    }
+
+    private Vector2 SizeOf(Key key) => sizes.Find(key).IfNone(layout.Cell);
+    private SKRect BoxOf(HashMap<Key, Vector2> corners, Key key) => SKRect.Create(corners.Find(key).IfNone(Vector2.Zero), new SKSize(SizeOf(key)));
+    private SKRect Extent(HashMap<Key, Vector2> corners) => GraphBounds.Enclosing(toSeq(corners.Keys).Map(key => BoxOf(corners, key))).IfNone(SKRect.Empty);
 
     // --- [POSITIONS]
 
@@ -346,18 +351,5 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
             Vector2 offset = new Vector2((float)piece.Rectangle.Left, (float)piece.Rectangle.Bottom) - piece.Data.Corner;
             return placed.TryAddRange(piece.Data.Nodes.Map(at => at + offset).AsIterable());
         });
-    }
-
-    private Vector2 SizeOf(Key key) => sizes.Find(key).IfNone(layout.Cell);
-
-    private SKRect BoxOf(HashMap<Key, Vector2> corners, Key key) => SKRect.Create(corners.Find(key).IfNone(Vector2.Zero), new SKSize(SizeOf(key)));
-
-    private SKRect Extent(HashMap<Key, Vector2> corners) => GraphBounds.Enclosing(toSeq(corners.Keys).Map(key => BoxOf(corners, key))).IfNone(SKRect.Empty);
-
-    internal static void Run(AlgorithmBase algorithm, CancellationToken token) {
-        token.ThrowIfCancellationRequested();
-        CancelToken cancel = new();
-        using CancellationTokenRegistration registration = token.Register(() => cancel.Canceled = true);
-        algorithm.Run(cancel);
     }
 }

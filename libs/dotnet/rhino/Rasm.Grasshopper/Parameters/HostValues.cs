@@ -71,15 +71,10 @@ internal static class HostValues {
             .Map(static RhinoCommon.Modeling.Deformation.Morph (morph) => new RhinoCommon.Modeling.Deformation.Morph.Host(morph))))
         .Map(static codec => (codec.Item, codec)));
 
+    // --- [CODECS]
+
     internal static Option<PortCodec> For(Side side, Type value) => s_codecs.Find(value).Filter(codec => side is Side.Input || codec.CanWrite);
-
     internal static Option<PortCodec> Paired(Type value) => s_codecs.Find(value).Filter(static codec => codec.CanInitialize && codec.CanWrite);
-
-    internal static Unicolour ToUnicolour(Colour colour) => Oklab(colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab));
-
-    internal static Colour ToColour(Unicolour colour) => Colour.FromOklab(colour.Oklab.L, colour.Oklab.A, colour.Oklab.B, (float)colour.Alpha.A);
-
-    private static Unicolour Oklab(Colour oklab) => new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
 
     private static PortCodec<TPrimitive> Recognized<TPrimitive>(Func<Surface, double, Option<TPrimitive>> read, Func<TPrimitive, Surface?> write) where TPrimitive : notnull
         => new PortCodec<Surface> { Pins = [AbsoluteTolerancePin.Id] }.Map(
@@ -102,6 +97,14 @@ internal static class HostValues {
         => LengthUnit.Scale(in source, in destination) is > 0d and < double.PositiveInfinity and var scale
             ? UnitsNet.QuantityValue.Pow(Quantities.Exact(scale), power)
             : Fault.Of(RhinoReason.OutOfRange, (source, destination));
+
+    // --- [COLOUR]
+
+    internal static Unicolour ToUnicolour(Colour colour) => Oklab(colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab));
+    internal static Colour ToColour(Unicolour colour) => Colour.FromOklab(colour.Oklab.L, colour.Oklab.A, colour.Oklab.B, (float)colour.Alpha.A);
+    private static Unicolour Oklab(Colour oklab) => new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
+
+    // --- [REGIONS]
 
     private static Fin<PlanarFigure> ReadSubject(Grasshopper2.Types.Shapes.Region region) {
         (Seq<Error> failures, Seq<PlanarRegion> regions) = toSeq(Enumerable.Range(0, region.OuterCount))
@@ -139,10 +142,11 @@ internal static class HostValues {
             ? held
             : Fault.Of(RhinoReason.Mismatched, (Expected: (outerCount, innerCount), Actual: (region?.OuterCount, region?.InnerCount)));
 
+    // --- [CONVERSIONS]
+
     private static Fin<Transform> Matrix(Transform value)
         => value is { IsValid: true, IsAffine: true } ? value : Fault.Of(RhinoReason.Invalid, value);
 
     private static Fin<Field> Capable(Field field, FieldType required) => Fault.Unless(field.Type.HasFlag(required), RhinoReason.Mismatched, (field.Type, required)).Map(_ => field);
-
     private static Fin<SpaceMorph> Morphed(Deform deform) => Optional(deform.CreateMorph()).ToFin(Fault.Of(RhinoReason.Missing, deform));
 }

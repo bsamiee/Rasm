@@ -16,11 +16,8 @@ namespace Rasm.RhinoCommon.PlugIns.HostViews;
 
 public closed record DockPlacement {
     public sealed record Last : DockPlacement;
-
     public sealed record Beside(Guid Panel) : DockPlacement;
-
     public sealed record Into(Guid DockBar) : DockPlacement;
-
     public sealed record Floating : DockPlacement;
 }
 
@@ -32,24 +29,9 @@ public sealed record HostPanel(Guid Id) {
 
     internal bool IsApplication => Kind is PanelType.System && !HostUtils.RunningOnOSX;
 
-    // --- [READS]
-
-    public static IO<Seq<HostPanel>> Open => IO.lift(static () => toSeq(Rhino.UI.Panels.GetOpenPanelIds()).Map(static id => new HostPanel(id)).Strict()).OnMainThread;
-
-    public IO<Option<T>> Instance<T>(Option<uint> serial = default) where T : class
-        => IO.lift(() => Rhino.UI.Panels.GetPanel(Id, IsApplication ? 0u : serial.IfNone(static () => RhinoDoc.ActiveDoc?.RuntimeSerialNumber ?? 0u)) is T panel
-            ? Some(panel) : None).OnMainThread;
-
-    public IO<Seq<T>> Instances<T>(uint serial) where T : class => IO.lift(() => toSeq(Rhino.UI.Panels.GetPanels(Id, serial).OfType<T>()).Strict()).OnMainThread;
-
     private Seq<Guid> Bars() => Conversions.Rows(Rhino.UI.Panels.PanelDockBars(Id)).Filter(Available).Distinct().Strict();
 
     private static bool Available(Guid bar) => bar != Guid.Empty && (HostUtils.RunningOnOSX || Rhino.UI.Panels.DockBarIdInUse(bar));
-
-    public IO<Seq<Guid>> DockBars => IO.lift(Bars).OnMainThread;
-
-    public IO<bool> Visible(Option<RhinoDoc> doc = default, bool isSelectedTab = true)
-        => IO.lift(() => doc.Match(Some: open => Visibility(open, isSelectedTab), None: () => Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab))).OnMainThread;
 
     private unsafe Fin<bool> Visibility(RhinoDoc doc, bool isSelectedTab)
         => IsApplication
@@ -57,6 +39,20 @@ public sealed record HostPanel(Guid Id) {
             : Native.Available && !doc.IsHeadless
                 ? Native.Value<bool>(Id, visible => NativeMethods.rhino_panel_visible(doc.RuntimeSerialNumber, Id, isSelectedTab, visible))
                 : RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab);
+
+    // --- [READS]
+
+    public static IO<Seq<HostPanel>> Open => IO.lift(static () => toSeq(Rhino.UI.Panels.GetOpenPanelIds()).Map(static id => new HostPanel(id)).Strict()).OnMainThread;
+    public IO<Seq<Guid>> DockBars => IO.lift(Bars).OnMainThread;
+
+    public IO<Option<T>> Instance<T>(Option<uint> serial = default) where T : class
+        => IO.lift(() => Rhino.UI.Panels.GetPanel(Id, IsApplication ? 0u : serial.IfNone(static () => RhinoDoc.ActiveDoc?.RuntimeSerialNumber ?? 0u)) is T panel
+            ? Some(panel) : None).OnMainThread;
+
+    public IO<Seq<T>> Instances<T>(uint serial) where T : class => IO.lift(() => toSeq(Rhino.UI.Panels.GetPanels(Id, serial).OfType<T>()).Strict()).OnMainThread;
+
+    public IO<bool> Visible(Option<RhinoDoc> doc = default, bool isSelectedTab = true)
+        => IO.lift(() => doc.Match(Some: open => Visibility(open, isSelectedTab), None: () => Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab))).OnMainThread;
 
     public IO<Option<UnitPoint>> Side(RhinoDoc doc)
         => Instances<Control>(doc.RuntimeSerialNumber).Bind(controls => controls.Find(static control => control is { Loaded: true, Visible: true }).Match(
@@ -170,7 +166,6 @@ internal abstract class PanelControl : HostFrame, IPanel, IHelp {
     public string HelpUrl => _view.HelpTopic;
 
     public void PanelShown(uint documentSerialNumber, ShowPanelReason reason) => Presented(documentSerialNumber, reason);
-
     public void PanelHidden(uint documentSerialNumber, ShowPanelReason reason) => Presented(documentSerialNumber, reason);
 
     private void Presented(uint serial, ShowPanelReason reason)

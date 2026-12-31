@@ -22,7 +22,6 @@ public enum WriteMode {
 }
 
 public sealed record RowSort<T>(ColumnRef<T> Column, ListSortDirection Order, Sql.NullsPosition Nulls = Sql.NullsPosition.Last) where T : class;
-
 public sealed record RowCursor<T>(Seq<(ColumnRef<T> Column, Option<FilterValue> Value)> Values) where T : class;
 
 public sealed record RowQuery<T>(Option<Filter<T>> Where = default, Seq<RowSort<T>> Order = default, Option<RowCursor<T>> After = default,
@@ -56,7 +55,6 @@ public static class RowSort {
 
 public static class FieldUpdate {
     public static FieldUpdate<T> Set<T, TValue>(Expression<Func<T, TValue>> member, TValue value) where T : class => new(ColumnRef.Of(member), FilterValue.Optioned(value));
-
     public static FieldUpdate<T> Clear<T, TValue>(Expression<Func<T, TValue>> member) where T : class => new(ColumnRef.Of(member), None);
 }
 

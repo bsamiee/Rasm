@@ -67,8 +67,6 @@ internal sealed class ModelScene {
 
     private const uint Mean = 16u;
 
-    private static SceneSurroundings Dark => SceneSurroundings.Backdrop.Even(Vector3.Zero);
-
     private readonly EngineStart _start;
     private readonly MetalMaterials _library;
     private readonly LanguageExt.Ref<Option<Owned<(int Count, SceneRenderer Scenes)>>> _renderer = Ref(Option<Owned<(int Count, SceneRenderer Scenes)>>.None);
@@ -93,6 +91,8 @@ internal sealed class ModelScene {
         _model = Atom(new Model(gamma, new MaterialScene { Light = new SceneLighting(Dark), Origin = Some(Metric(_origin)) }));
     }
 
+    private static SceneSurroundings Dark => SceneSurroundings.Backdrop.Even(Vector3.Zero);
+
     internal static IO<RenderWork> Open(EngineStart start, SceneSampling sampling)
         => from library in MetalMaterials.Default
            from able in IO.lift(() => Fault.Unless(library.Scenes.Supported, RhinoReason.Unsupported, nameof(MetalMaterials.Device)))
@@ -104,9 +104,7 @@ internal sealed class ModelScene {
            select new RenderWork(model.Drawn);
 
     private (double X, double Y, double Z) Metric(Point3d at) => (at.X * _meters, at.Y * _meters, at.Z * _meters);
-
     private Vector3 Near(Point3d at) => new((float)((at.X - _origin.X) * _meters), (float)((at.Y - _origin.Y) * _meters), (float)((at.Z - _origin.Z) * _meters));
-
     private Option<Shape> Held(Guid mesh) => _shapes.Value.Find(mesh).Map(static owned => owned.Value);
 
     private static IO<T> Else<T>(IO<T> work, Func<T> otherwise, string subject)

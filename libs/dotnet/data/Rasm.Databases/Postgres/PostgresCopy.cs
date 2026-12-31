@@ -26,6 +26,26 @@ public enum CopyFormat {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PostgresCopy {
+    private static IO<NpgsqlConnection> Opened(DataConnection db)
+        => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static connection => (NpgsqlConnection)connection);
+
+    private static Fin<(EntityDescriptor Entity, Seq<ColumnDescriptor> Columns)> BinaryColumns<T>(MappingSchema mapping, Seq<ColumnRef<T>> columns, bool forImport)
+        where T : class {
+        EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(T));
+        return (columns.IsEmpty
+                ? toSeq(entity.Columns).Filter(column => !forImport || !column.SkipOnInsert).Strict()
+                : columns.Traverse(column => entity.Described(column.MemberName)).As())
+            .Bind(selected => Fault.Unless(
+                    !selected.IsEmpty
+                        && (!forImport || !selected.Exists(static column => column.SkipOnInsert))
+                        && selected.Map(static column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal).Count == selected.Count,
+                    StorageReason.Invalid,
+                    (Row: typeof(T), Columns: columns, ForImport: forImport))
+                .Map(_ => (Entity: entity, Columns: selected)));
+    }
+
+    // --- [IMPORTS]
+
     public static Operation<ulong> ImportBinary<T>(Func<NpgsqlBinaryImporter, CancellationToken, ValueTask> produce, Seq<ColumnRef<T>> columns = default) where T : class
         => ImportBinary((importer, _) => IO.liftVAsync(env => produce(importer, env.Token).ToUnit()), columns);
 
@@ -69,60 +89,6 @@ public static class PostgresCopy {
                         .Using(Copy)), Some(IsolationLevel.ReadCommitted), scope);
             }));
 
-    public static Operation<TResult> ExportBinary<T, TResult>(Func<NpgsqlBinaryExporter, CancellationToken, ValueTask<TResult>> consume,
-        Seq<ColumnRef<T>> columns = default) where T : class
-        => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: false)
-            .Bind(selected => postgres.Session(SqlAccess.Read, db => Opened(db).Bind(connection =>
-                IO.liftAsync(env => connection.BeginBinaryExportAsync(
-                        $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) TO STDOUT (FORMAT BINARY)", env.Token))
-                    .Using(exporter => IO.liftVAsync(env => consume(exporter, env.Token)),
-                        static (exporter, outcome) => when(outcome.IsFail, IO.liftAsync(() => exporter.CancelAsync().ToUnit())).As()
-                            .Ensuring(IO.liftVAsync(() => exporter.DisposeAsync().ToUnit())))), scope: scope)));
-
-    private static IO<NpgsqlConnection> Opened(DataConnection db)
-        => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static connection => (NpgsqlConnection)connection);
-
-    public static Operation<TResult> ExportQuery<T, TResult>(Func<IDataContext, IQueryable<T>> query, Func<NpgsqlDataReader, CancellationToken, ValueTask<TResult>> consume)
-        => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => postgres.Session(SqlAccess.Read, db => IO
-            .lift(() => query(db).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false }))
-            .Bind(compiled => IO.liftAsync(env => db.ExecuteReaderAsync(
-                    compiled.Sql,
-                    CommandType.Text,
-                    CommandBehavior.SequentialAccess,
-                    env.Token,
-                    [.. compiled.Parameters]))
-                .Using(reader => IO.lift(Optional(reader.Reader as NpgsqlDataReader).ToFin(Fault.Of(StorageReason.Invalid, typeof(T))))
-                    .Bind(open => IO.liftVAsync(env => consume(open, env.Token))))),
-            scope: scope));
-
-    public static Operation<long> CopyJson<T>(Stream destination, Option<Filter<T>> where = default) where T : class
-        => Operation.For<PostgresInterpreter, long>(Replay.Once, (postgres, scope) => where
-            .Traverse(filter => filter.Predicate(postgres.Sources.Mapping)).As()
-            .Bind(predicate => postgres.Session(SqlAccess.Read, db => predicate.Match(
-                Some: filter => IO.lift(() => db.GetTable<T>().Where(filter).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false }))
-                    .Bind(query => StreamJsonExport(db, query, destination, array: false, countRows: true)),
-                None: () => Exported(db, static rows => rows.GetTable<T>().AsQueryable(), CopyFormat.JsonLines, destination, static chunk => chunk.Span.Count((byte)'\n'))),
-                scope: scope)));
-
-    public static Operation<long> Copy<T>(Func<IDataContext, IQueryable<T>> query, Stream destination, CopyFormat format)
-        => Operation.For<PostgresInterpreter, long>(Replay.Once, (postgres, scope) => Fault.Unless(Enum.IsDefined(format), StorageReason.Invalid, format)
-            .Bind(_ => postgres.Session(SqlAccess.Read, db => Exported(db, query, format, destination, static chunk => chunk.Length), scope: scope)));
-
-    private static Fin<(EntityDescriptor Entity, Seq<ColumnDescriptor> Columns)> BinaryColumns<T>(MappingSchema mapping, Seq<ColumnRef<T>> columns, bool forImport)
-        where T : class {
-        EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(T));
-        return (columns.IsEmpty
-                ? toSeq(entity.Columns).Filter(column => !forImport || !column.SkipOnInsert).Strict()
-                : columns.Traverse(column => entity.Described(column.MemberName)).As())
-            .Bind(selected => Fault.Unless(
-                    !selected.IsEmpty
-                        && (!forImport || !selected.Exists(static column => column.SkipOnInsert))
-                        && selected.Map(static column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal).Count == selected.Count,
-                    StorageReason.Invalid,
-                    (Row: typeof(T), Columns: columns, ForImport: forImport))
-                .Map(_ => (Entity: entity, Columns: selected)));
-    }
-
     private static Task WriteBinaryCellAsync<T>(NpgsqlBinaryImporter importer, ColumnDescriptor column, Option<string> typeName, bool textual, T row, CancellationToken token) where T : class
         => column.GetProviderValue(row) switch {
             null or DBNull => importer.WriteNullAsync(token),
@@ -151,6 +117,44 @@ public static class PostgresCopy {
             Some: name => importer.WriteAsync(normalized, name, token),
             None: () => importer.WriteAsync(normalized, token));
     }
+
+    // --- [EXPORTS]
+
+    public static Operation<TResult> ExportBinary<T, TResult>(Func<NpgsqlBinaryExporter, CancellationToken, ValueTask<TResult>> consume,
+        Seq<ColumnRef<T>> columns = default) where T : class
+        => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: false)
+            .Bind(selected => postgres.Session(SqlAccess.Read, db => Opened(db).Bind(connection =>
+                IO.liftAsync(env => connection.BeginBinaryExportAsync(
+                        $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) TO STDOUT (FORMAT BINARY)", env.Token))
+                    .Using(exporter => IO.liftVAsync(env => consume(exporter, env.Token)),
+                        static (exporter, outcome) => when(outcome.IsFail, IO.liftAsync(() => exporter.CancelAsync().ToUnit())).As()
+                            .Ensuring(IO.liftVAsync(() => exporter.DisposeAsync().ToUnit())))), scope: scope)));
+
+    public static Operation<TResult> ExportQuery<T, TResult>(Func<IDataContext, IQueryable<T>> query, Func<NpgsqlDataReader, CancellationToken, ValueTask<TResult>> consume)
+        => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => postgres.Session(SqlAccess.Read, db => IO
+            .lift(() => query(db).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false }))
+            .Bind(compiled => IO.liftAsync(env => db.ExecuteReaderAsync(
+                    compiled.Sql,
+                    CommandType.Text,
+                    CommandBehavior.SequentialAccess,
+                    env.Token,
+                    [.. compiled.Parameters]))
+                .Using(reader => IO.lift(Optional(reader.Reader as NpgsqlDataReader).ToFin(Fault.Of(StorageReason.Invalid, typeof(T))))
+                    .Bind(open => IO.liftVAsync(env => consume(open, env.Token))))),
+            scope: scope));
+
+    public static Operation<long> CopyJson<T>(Stream destination, Option<Filter<T>> where = default) where T : class
+        => Operation.For<PostgresInterpreter, long>(Replay.Once, (postgres, scope) => where
+            .Traverse(filter => filter.Predicate(postgres.Sources.Mapping)).As()
+            .Bind(predicate => postgres.Session(SqlAccess.Read, db => predicate.Match(
+                Some: filter => IO.lift(() => db.GetTable<T>().Where(filter).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false }))
+                    .Bind(query => StreamJsonExport(db, query, destination, array: false, countRows: true)),
+                None: () => Exported(db, static rows => rows.GetTable<T>().AsQueryable(), CopyFormat.JsonLines, destination, static chunk => chunk.Span.Count((byte)'\n'))),
+                scope: scope)));
+
+    public static Operation<long> Copy<T>(Func<IDataContext, IQueryable<T>> query, Stream destination, CopyFormat format)
+        => Operation.For<PostgresInterpreter, long>(Replay.Once, (postgres, scope) => Fault.Unless(Enum.IsDefined(format), StorageReason.Invalid, format)
+            .Bind(_ => postgres.Session(SqlAccess.Read, db => Exported(db, query, format, destination, static chunk => chunk.Length), scope: scope)));
 
     private static IO<long> Exported<T>(DataConnection db, Func<IDataContext, IQueryable<T>> build, CopyFormat format, Stream destination,
         Func<ReadOnlyMemory<byte>, int> measure)

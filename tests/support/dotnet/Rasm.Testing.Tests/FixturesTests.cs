@@ -9,12 +9,6 @@ namespace Rasm.Testing.Tests;
 public sealed class FixturesTests(Fixtures fixtures) {
     private static IXunitTest Current => Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);
 
-    private static async ValueTask<Fixtures> StartedAsync() {
-        Fixtures own = new();
-        await own.OnTestStartingAsync(Current);
-        return own;
-    }
-
     [Fact]
     public async Task TheRunnerSettlesAFixtureWithTheResultOfItsTest()
         => _ = await fixtures.TakeAsync(IO.pure(new Fixture<Unit>(unit, static result => IO.lift(() => Assert.Equal(TestResult.Passed, result)))));
@@ -54,5 +48,11 @@ public sealed class FixturesTests(Fixtures fixtures) {
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => taking.WaitAsync(runner));
         Assert.Equal(Some(value: false), settlementCancelled.Value);
+    }
+
+    private static async ValueTask<Fixtures> StartedAsync() {
+        Fixtures own = new();
+        await own.OnTestStartingAsync(Current);
+        return own;
     }
 }

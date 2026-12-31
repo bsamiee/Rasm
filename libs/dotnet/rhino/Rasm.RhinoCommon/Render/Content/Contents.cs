@@ -35,8 +35,10 @@ public closed record ContentSource {
     public sealed record Image(FilePath File) : ContentSource;
     public sealed record Raster(System.Drawing.Bitmap Pixels) : ContentSource;
     public sealed record Environment(SimulatedEnvironment Simulation) : ContentSource;
+
     public sealed record Panorama(
         FilePath File, SimulatedEnvironment.BackgroundProjections Projection = SimulatedEnvironment.BackgroundProjections.Spherical) : ContentSource;
+
     public sealed record Sky(bool DocumentSun, double Intensity) : ContentSource;
 }
 
@@ -71,7 +73,6 @@ public static class Contents {
             => new(typeof(T), kind, rows, (doc, content) => content is T typed && add(doc, typed), (doc, content) => content is T typed && remove(doc, typed));
 
         public bool Holds(RenderContent content) => Type.IsInstanceOfType(content);
-
         public bool Serves(Type wanted) => Type.IsAssignableFrom(wanted) || wanted.IsAssignableFrom(Type);
     }
 
@@ -87,9 +88,7 @@ public static class Contents {
     private static readonly ConditionalWeakTable<RenderContent, RenderContent> s_pending = [];
 
     internal static bool Covers(RenderContentKind kinds, RenderContent content) => s_tables.Exists(table => kinds.HasFlag(table.Kind) && table.Holds(content));
-
     private static Fin<ContentTable> Table(RenderContent content) => s_tables.Find(table => table.Holds(content)).ToFin(Fault.Of(RhinoReason.Mismatched, (content.Id, content.GetType())));
-
     private static Seq<RenderContent> Listed(RhinoDoc doc, Func<ContentTable, bool> tables) => s_tables.Filter(tables).Bind(table => Conversions.Rows(table.Rows(doc)));
 
     public static Seq<T> Listed<T>(RhinoDoc doc) where T : RenderContent

@@ -30,11 +30,14 @@ public closed record DisplayMapping {
 
     private static readonly PixelContent s_signal = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb));
     private static readonly PixelExtent s_sampleGrid = PixelExtent.Validated(96, 96).ThrowIfFail();
+
     private static readonly FrozenDictionary<PlaneRole, DisplayMapping> s_planes = new (DisplayMapping Mapping, PlaneRole[] Roles)[] {
         (new Distance(), [PlaneRole.Depth, PlaneRole.SpecularHitDistance]), (new Distance(Reciprocal: true), [PlaneRole.InverseDepth]),
         (new Normal(), [PlaneRole.Normal]), (new Coordinates(), [PlaneRole.Position]), (new Identifiers(), [PlaneRole.ObjectId, PlaneRole.MaterialId]),
         (new Color(None) { Unstated = ColorEncoding.LinearSrgb }, [PlaneRole.Albedo, PlaneRole.DiffuseAlbedo, PlaneRole.SpecularAlbedo]),
     }.SelectMany(static row => row.Roles.Select(role => (Role: role, row.Mapping))).ToFrozenDictionary(static row => row.Role, static row => row.Mapping);
+
+    // --- [SELECTION]
 
     public static DisplayMapping For(PixelFrame frame) => frame.Content switch {
         PixelContent.Colors { Stated: var encoding } => ColorProof(encoding),
@@ -60,6 +63,8 @@ public closed record DisplayMapping {
     private static Color ColorProof(Option<ColorEncoding> stated, Option<ColorEncoding> unstated = default)
         => new((stated || unstated).Filter(static source => source.Transfer is Transfer.Linear or Transfer.Pq or Transfer.Hlg or Transfer.Log)
             .Map(static _ => ViewTransform.PbrNeutral)) { Unstated = unstated };
+
+    // --- [PREVIEW]
 
     public IO<Picture> Preview(PixelFrame frame, PixelExtent bound, Option<PixelExtent> sampleGrid = default, Option<Fraction> trim = default) {
         PixelExtent extent = frame.Extent.Fitted(bound);

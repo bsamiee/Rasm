@@ -20,11 +20,8 @@ namespace Rasm.RhinoCommon.Display.Pages;
 
 public closed record TitleSource {
     public sealed record DocumentText(string Stored) : TitleSource;
-
     public sealed record LayoutText(string Stored) : TitleSource;
-
     public sealed record PageName : TitleSource;
-
     public sealed record SheetFact(Func<Sheet, string> Read) : TitleSource;
 
     public static HashMap<TitleField, TitleSource> Iso7200 { get; } = HashMap<TitleField, TitleSource>(
@@ -68,6 +65,16 @@ public closed record TitleSource {
 }
 
 public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, TitleSource> Sources) {
+    private static IO<Unit> Stored(RhinoDoc doc, RhinoPageView page, Seq<(TitleSource Source, Option<string> Text)> entries)
+        => from keys in IO.lift(entries.Choose(static entry => entry.Source is TitleSource.DocumentText text
+                   ? Some((text.Stored, entry.Text)) : None)
+               .Traverse(static row => KeyName.Validated(row.Stored).Map(name => (Key: (string)name, row.Text))).As())
+           let document = toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(keys)
+           let layout = toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(entries.Choose(static entry =>
+               entry.Source is TitleSource.LayoutText text ? Some((text.Stored, entry.Text)) : None))
+           from written in unless(document.IsEmpty, UserText.Write(doc, document)).As()
+           from placed in unless(layout.IsEmpty, UserText.Write(page.MainViewport, layout)).As()
+           select unit;
 
     // --- [ORDER]
 
@@ -133,15 +140,4 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
         => from attributes in block.AttributeFields
            let keyed = toHashMap<EqStringOrdinalIgnoreCase, string, TitleField>(toSeq(Sources.AsIterable()).Choose(static entry => entry.Value.Key.Map(key => (key, entry.Key))))
            select attributes.Map(attribute => (Attribute: attribute, Field: keyed.Find(attribute.Key))).Strict();
-
-    private static IO<Unit> Stored(RhinoDoc doc, RhinoPageView page, Seq<(TitleSource Source, Option<string> Text)> entries)
-        => from keys in IO.lift(entries.Choose(static entry => entry.Source is TitleSource.DocumentText text
-                   ? Some((text.Stored, entry.Text)) : None)
-               .Traverse(static row => KeyName.Validated(row.Stored).Map(name => (Key: (string)name, row.Text))).As())
-           let document = toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(keys)
-           let layout = toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(entries.Choose(static entry =>
-               entry.Source is TitleSource.LayoutText text ? Some((text.Stored, entry.Text)) : None))
-           from written in unless(document.IsEmpty, UserText.Write(doc, document)).As()
-           from placed in unless(layout.IsEmpty, UserText.Write(page.MainViewport, layout)).As()
-           select unit;
 }

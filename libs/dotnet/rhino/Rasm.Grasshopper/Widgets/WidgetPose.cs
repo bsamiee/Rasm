@@ -18,6 +18,7 @@ internal readonly record struct KnobAt(string Port, string Link, string Branch, 
 
 internal sealed record Knob(KnobAt At, string Caption, double Value, Option<Scale> Scale) {
     internal double Basis { get; init; } = Value;
+
     internal Func<QuantityFormat, double, Option<string>> Format { get; init; } =
         (format, value) => Scale.Map(scale => format.Write(scale.Notation, value));
 
@@ -169,7 +170,7 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
                 select toHashMap(unique)).ThrowIfFail();
     }
 
-    // --- [DISPLAY]
+    // --- [PRESENTATION]
 
     public void Display(Context context, RectangleF bounds, Color background) {
         Font font = StandardFonts.Mono();

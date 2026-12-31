@@ -33,6 +33,16 @@ internal sealed class SessionPanes<TState>(
     private Option<Inputs> _inputs;
     private HashMap<Key, Built> _built;
 
+    private Bound<T> Bounded<T>(Key key, Option<T> value, Func<SessionLayout, T, SessionLayout> written) where T : notnull
+        => new(key, key.Identifier, value, edit => (edit.Phase == EditPhase.Commit) switch {
+            true => IO.lift(() => edit.From(value)).Bind(next => relaid(layout => written(layout, next))),
+            false => unitIO,
+        }) {
+            Settable = true,
+        };
+
+    // --- [PANES]
+
     internal static Seq<Pane<TState>> Visible(Interface<TState> declared, SessionState state, SessionView view, Snapshot<TState> snapshot)
         => declared.Panes.Filter(pane => (!state.Hidden || pane.WhileHidden) && snapshot.Targets.Head.Exists(head => pane.Shown(head, view))
             && declared.Shows(pane, snapshot, state.Layout.Tool)).Strict();
@@ -100,35 +110,6 @@ internal sealed class SessionPanes<TState>(
                 return built;
             });
         }
-    }
-
-    internal (object Asked, PaneContent Pane, IO<Unit> Dismissed, Option<(Key Pane, Key Node)> Returns) Questioned<TAnswer>(
-        Question<TAnswer> question,
-        Snapshot<TAnswer> snapshot,
-        TaskCompletionSource<Option<TAnswer>> answered,
-        Mount mount) where TAnswer : notnull {
-        CultureInfo culture = mount.Theme.Host.Format.Culture;
-        Question<TAnswer> localized = question.In(messages, culture);
-        IO<Unit> dismissed = IO.lift(() => ignore(answered.TrySetResult(None)));
-        Row<TAnswer> cancel = Row.Run<TAnswer>(localized.Cancel.IfNone(() => messages.Write(culture, "Cancel")), _ => dismissed);
-        Row<TAnswer> accept = Row.Run<TAnswer>(localized.Accept.IfNone(() => messages.Write(culture, "OK")),
-            state => snapshot.Refused.Keys.ToSeq().Head.Match(
-                Some: refused => show(shown => shown with { Focused = Some(refused) }),
-                None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state)))))) with { Emphasis = localized.Emphasis };
-        return (answered, new PaneContent(Slots.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
-            [
-                new View.Text(localized.Title) { Role = TypeRole.Title },
-                .. localized.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
-                    new Form<TAnswer>(snapshot, localized.Groups)).Grown()),
-                new View.Flex(PhysicalAxis.Horizontal, cancel.Button(snapshot), accept.Button(snapshot)) {
-                    Align = UnitPoint.TopTrailing, Wraps = true,
-                }.Stretched(PhysicalAxis.Horizontal),
-            ]) {
-            Style = new(Tier.Modal.Role),
-            Accessibility = new() { Label = localized.Title },
-        }) {
-            Entrance = Some<Entrance>(new Entrance.Fade()),
-        }, dismissed, mount.Returns);
     }
 
     private Seq<PaneContent> Tools(Interface<TState> declared, Snapshot<TState> snapshot, Mount mount, SessionLayout layout, Option<UnitPoint> dockEdge,
@@ -235,13 +216,36 @@ internal sealed class SessionPanes<TState>(
         static string Named(Fraction at, string low, string high) => at == Fraction.MinValue ? low : at == Fraction.MaxValue ? high : "center";
     }
 
-    private Bound<T> Bounded<T>(Key key, Option<T> value, Func<SessionLayout, T, SessionLayout> written) where T : notnull
-        => new(key, key.Identifier, value, edit => (edit.Phase == EditPhase.Commit) switch {
-            true => IO.lift(() => edit.From(value)).Bind(next => relaid(layout => written(layout, next))),
-            false => unitIO,
+    // --- [OVERLAYS]
+
+    internal (object Asked, PaneContent Pane, IO<Unit> Dismissed, Option<(Key Pane, Key Node)> Returns) Questioned<TAnswer>(
+        Question<TAnswer> question,
+        Snapshot<TAnswer> snapshot,
+        TaskCompletionSource<Option<TAnswer>> answered,
+        Mount mount) where TAnswer : notnull {
+        CultureInfo culture = mount.Theme.Host.Format.Culture;
+        Question<TAnswer> localized = question.In(messages, culture);
+        IO<Unit> dismissed = IO.lift(() => ignore(answered.TrySetResult(None)));
+        Row<TAnswer> cancel = Row.Run<TAnswer>(localized.Cancel.IfNone(() => messages.Write(culture, "Cancel")), _ => dismissed);
+        Row<TAnswer> accept = Row.Run<TAnswer>(localized.Accept.IfNone(() => messages.Write(culture, "OK")),
+            state => snapshot.Refused.Keys.ToSeq().Head.Match(
+                Some: refused => show(shown => shown with { Focused = Some(refused) }),
+                None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state)))))) with { Emphasis = localized.Emphasis };
+        return (answered, new PaneContent(Slots.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
+            [
+                new View.Text(localized.Title) { Role = TypeRole.Title },
+                .. localized.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
+                    new Form<TAnswer>(snapshot, localized.Groups)).Grown()),
+                new View.Flex(PhysicalAxis.Horizontal, cancel.Button(snapshot), accept.Button(snapshot)) {
+                    Align = UnitPoint.TopTrailing, Wraps = true,
+                }.Stretched(PhysicalAxis.Horizontal),
+            ]) {
+            Style = new(Tier.Modal.Role),
+            Accessibility = new() { Label = localized.Title },
         }) {
-            Settable = true,
-        };
+            Entrance = Some<Entrance>(new Entrance.Fade()),
+        }, dismissed, mount.Returns);
+    }
 
     private Option<View> Recording(SessionLayout layout, Seq<Row<TState>> rows, Key key)
         => from row in rows.Bind(static row => row.Preorder()).Find(row => row is Command<TState> && row.Key == key)

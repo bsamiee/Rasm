@@ -25,10 +25,82 @@ public static class WallFunctions {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ComputeServerTests {
+    private sealed record Received(string Route, string Body, bool Compressed, Option<string> Key, Option<string> Metadata) {
+        public JsonElement Json => JsonElement.Parse(Body);
+    }
+
+    private sealed class Server(Func<Received, (HttpStatusCode Status, string Body)> answer) : IDisposable {
+        private readonly Replies _replies = new(answer);
+        private ComputeServer? _client;
+
+        public int? CompressAbove { get; init; }
+        public string? ApiKey { get; init; }
+
+        public ComputeServer Client => _client ??= new ComputeServer(s_endpoint) {
+            ApiKey = Optional(ApiKey),
+            Client = new HttpClient(_replies, disposeHandler: false),
+            CompressAbove = Optional(CompressAbove),
+        };
+
+        public Seq<Received> Received => _replies.Received;
+
+        public void Dispose() {
+            _client?.Client.Dispose();
+            _replies.Dispose();
+        }
+    }
+
+    private sealed class Replies(Func<Received, (HttpStatusCode Status, string Body)> answer) : HttpMessageHandler {
+        private readonly ConcurrentQueue<Received> _received = new();
+
+        public Seq<Received> Received => toSeq(_received).Strict();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            bool compressed = request.Content is { Headers.ContentEncoding.Count: > 0 };
+            await using Stream sent = request.Content is { } content ? await content.ReadAsStreamAsync(cancellationToken) : Stream.Null;
+            await using GZipStream? decoded = compressed ? new GZipStream(sent, CompressionMode.Decompress, leaveOpen: true) : null;
+            using StreamReader text = new(decoded ?? sent, leaveOpen: true);
+            Received received = new(
+                Assert.IsType<Uri>(request.RequestUri).PathAndQuery, await text.ReadToEndAsync(cancellationToken), compressed, Header("RhinoComputeKey"), Header("Rhino-Compute-Metadata"));
+            _received.Enqueue(received);
+            (HttpStatusCode status, string body) = answer(received);
+            return new HttpResponseMessage(status) {
+                Content = new StringContent(body),
+                Headers = { { "Accept-Encoding", "gzip" }, { "Server-Timing", "decode;dur=12, solve;dur=48.5, noise, negative;dur=-3" } },
+            };
+
+            Option<string> Header(string name) => request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? Some(string.Concat(values)) : None;
+        }
+    }
+
+    private sealed class HangingServer : HttpMessageHandler {
+        private readonly Channel<CancellationToken> _requests = Channel.CreateUnbounded<CancellationToken>();
+
+        public ChannelReader<CancellationToken> Requests => _requests.Reader;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            await _requests.Writer.WriteAsync(cancellationToken, CancellationToken.None);
+            await Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
     private const string Volume = "/Rhino/Geometry/VolumeMassProperties/Compute-Brep?return.VolumeMassProperties=Volume";
 
     private static readonly Uri s_endpoint = new("http://127.0.0.1:6500");
     private static readonly SolveContext s_context = new(UnitSystem.Meters, Tolerances.Validated(0.01d, 0.01d, double.DegreesToRadians(1.5d)).ThrowIfFail());
+
+    private static (HttpStatusCode Status, string Body) Ports
+        => (HttpStatusCode.OK, """
+            {
+              "CacheKey": "md5_KEY",
+              "Inputs": [{ "Name": "width", "Nickname": null, "ParamType": "Number", "Description": "", "AtLeast": 1, "AtMost": 1, "TreeAccess": false, "Default": null, "Minimum": 0, "Maximum": 10 }],
+              "Outputs": [{ "Name": "pts", "Nickname": "P", "ParamType": "Point" }],
+              "supporteddataformats": [0, 1]
+            }
+            """);
+
+    private static RhinoArchive Stored(int volume) => RhinoArchive.From(70, 2382394509u, BitConverter.GetBytes(volume)).ThrowIfFail();
 
     // --- [CALLS]
 
@@ -303,80 +375,5 @@ public sealed class ComputeServerTests {
         _ = (await Expect.RunSafeAsync(ComputeEndpoints.Register(typeof(WallFunctions), "/custom/walls"))).ThrowIfFail();
 
         Assert.Equal([("custom/walls", typeof(WallFunctions))], (await Expect.RunSafeAsync(ComputeEndpoints.Registered)).ThrowIfFail());
-    }
-
-    // --- [FIXTURES]
-
-    private static (HttpStatusCode Status, string Body) Ports
-        => (HttpStatusCode.OK, """
-            {
-              "CacheKey": "md5_KEY",
-              "Inputs": [{ "Name": "width", "Nickname": null, "ParamType": "Number", "Description": "", "AtLeast": 1, "AtMost": 1, "TreeAccess": false, "Default": null, "Minimum": 0, "Maximum": 10 }],
-              "Outputs": [{ "Name": "pts", "Nickname": "P", "ParamType": "Point" }],
-              "supporteddataformats": [0, 1]
-            }
-            """);
-
-    private static RhinoArchive Stored(int volume) => RhinoArchive.From(70, 2382394509u, BitConverter.GetBytes(volume)).ThrowIfFail();
-
-    private sealed record Received(string Route, string Body, bool Compressed, Option<string> Key, Option<string> Metadata) {
-        public JsonElement Json => JsonElement.Parse(Body);
-    }
-
-    private sealed class Server(Func<Received, (HttpStatusCode Status, string Body)> answer) : IDisposable {
-        private readonly Replies _replies = new(answer);
-        private ComputeServer? _client;
-
-        public int? CompressAbove { get; init; }
-
-        public string? ApiKey { get; init; }
-
-        public ComputeServer Client => _client ??= new ComputeServer(s_endpoint) {
-            ApiKey = Optional(ApiKey),
-            Client = new HttpClient(_replies, disposeHandler: false),
-            CompressAbove = Optional(CompressAbove),
-        };
-
-        public Seq<Received> Received => _replies.Received;
-
-        public void Dispose() {
-            _client?.Client.Dispose();
-            _replies.Dispose();
-        }
-    }
-
-    private sealed class Replies(Func<Received, (HttpStatusCode Status, string Body)> answer) : HttpMessageHandler {
-        private readonly ConcurrentQueue<Received> _received = new();
-
-        public Seq<Received> Received => toSeq(_received).Strict();
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
-            bool compressed = request.Content is { Headers.ContentEncoding.Count: > 0 };
-            await using Stream sent = request.Content is { } content ? await content.ReadAsStreamAsync(cancellationToken) : Stream.Null;
-            await using GZipStream? decoded = compressed ? new GZipStream(sent, CompressionMode.Decompress, leaveOpen: true) : null;
-            using StreamReader text = new(decoded ?? sent, leaveOpen: true);
-            Received received = new(
-                Assert.IsType<Uri>(request.RequestUri).PathAndQuery, await text.ReadToEndAsync(cancellationToken), compressed, Header("RhinoComputeKey"), Header("Rhino-Compute-Metadata"));
-            _received.Enqueue(received);
-            (HttpStatusCode status, string body) = answer(received);
-            return new HttpResponseMessage(status) {
-                Content = new StringContent(body),
-                Headers = { { "Accept-Encoding", "gzip" }, { "Server-Timing", "decode;dur=12, solve;dur=48.5, noise, negative;dur=-3" } },
-            };
-
-            Option<string> Header(string name) => request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? Some(string.Concat(values)) : None;
-        }
-    }
-
-    private sealed class HangingServer : HttpMessageHandler {
-        private readonly Channel<CancellationToken> _requests = Channel.CreateUnbounded<CancellationToken>();
-
-        public ChannelReader<CancellationToken> Requests => _requests.Reader;
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
-            await _requests.Writer.WriteAsync(cancellationToken, CancellationToken.None);
-            await Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, cancellationToken);
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
     }
 }

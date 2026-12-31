@@ -52,8 +52,7 @@ public sealed record MaterialMaps {
     }
 
     public Option<UnitsNet.Length> Pitch => Placement.Pitched(Extent);
-
-    // --- [CREATION]
+    private Fin<MaterialMaps> Valid => Values.Texel.Validated().Map(_ => this);
 
     public static Fin<MaterialMaps> Of(MaterialValues values, Seq<PropertyPlane> planes = default) {
         Seq<PropertyPlane> held = planes.Strict();
@@ -84,8 +83,6 @@ public sealed record MaterialMaps {
     }
 
     private static MaterialMaps Even(MaterialValues values, PixelExtent extent, Rectangle window, MapPlacement placement) => new(extent, window, values, [], placement);
-
-    private Fin<MaterialMaps> Valid => Values.Texel.Validated().Map(_ => this);
 
     private MaterialMaps Holding(MaterialValues values, Seq<PropertyPlane> planes) {
         (Seq<PropertyPlane> even, Seq<PropertyPlane> varying) = toSeq(planes.GroupBy(static plane => Widest(plane.Channel).Property))

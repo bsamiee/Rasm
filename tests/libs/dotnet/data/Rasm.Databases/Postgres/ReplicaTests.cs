@@ -20,6 +20,7 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
     private sealed record Balance(int Id, long Amount);
 
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUtc(2026, 1, 1, 0, 0));
+
     private static readonly StoreSchema s_schema = StoreSchema.Empty.Entity<Balance>(static map => map
         .HasAttribute(new TableAttribute("balances") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
 

@@ -13,9 +13,6 @@ namespace Rasm.Imaging.Tests.Cameras;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CameraTests {
-
-    // --- [DISTORTION]
-
     [Fact]
     public void ACoefficientOutsideTheRangeOfAShaderIsRefused() {
         _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, double.MaxValue, 0d, 0d), ImagingReason.Range);
@@ -41,11 +38,6 @@ public sealed class CameraTests {
     public void ALinearOrRepeatedRootFoldsThePictureAndALensWithoutAPositiveOneDoesNot(double k1, double k2, double k3, double expected)
         => Assert.Equal((float)expected, Fold(k1, k2, k3), 2e-3f);
 
-    private static float Fold(double k1, double k2, double k3)
-        => ShadingTypes.shading_camera_folding(new shading_camera_distortion { k1 = (float)k1, k2 = (float)k2, k3 = (float)k3 }).fold;
-
-    // --- [FOCUS]
-
     [Theory]
     [InlineData(40d, 2.8d)]
     [InlineData(50d, 2.8d)]
@@ -60,18 +52,8 @@ public sealed class CameraTests {
         Assert.Equal(2d, Focused(None, 2.8d).ThrowIfFail());
     }
 
-    private static Fin<double> Focused(Option<UnitsNet.Length> distance, double aperture)
-        => from extent in PixelExtent.Validated(320, 180)
-           from window in ViewWindow.Centered(1f, extent)
-           let camera = new Camera(Matrix4x4.Identity, new LensProjection.Rectilinear(extent, window), None)
-           from focus in new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50d), Distance = UnitsNet.Length.FromMeters(2d), FNumber = (float)aperture }.Focusing
-           from blur in Imaging.Cameras.Bokeh.Depth(new Picture.Frame(), new DefocusFilter(LensPupil.Round, 0d), camera, new VaryingNumber(8f), distance, Some(new Imaging.Cameras.Lens { Focus = focus }))
-           select (double)Assert.Single(Assert.Single(blur.ToSeq()).Lens.ToSeq()).Focus.Distance.Meters;
-
     [Fact]
     public void AFullTurnHasNoFiniteStereographicFrame() => Expect.FailedReason(LensProjection.Stereographic.Validated(PixelExtent.Reference, Angle.FromRadians(double.Tau)), ImagingReason.Range);
-
-    // --- [IRIS]
 
     [Theory]
     [InlineData(0.5d, 2d)]
@@ -79,4 +61,15 @@ public sealed class CameraTests {
     [InlineData(2d, 1d)]
     public void ASqueezedRoundIrisReachesAsFarAsItsLongerAxis(double squeeze, double reach)
         => Assert.Equal(reach, new Iris { Blades = 6, Roundness = 1f, Squeeze = (float)squeeze }.Reach, 1e-6d);
+
+    private static float Fold(double k1, double k2, double k3)
+        => ShadingTypes.shading_camera_folding(new shading_camera_distortion { k1 = (float)k1, k2 = (float)k2, k3 = (float)k3 }).fold;
+
+    private static Fin<double> Focused(Option<UnitsNet.Length> distance, double aperture)
+        => from extent in PixelExtent.Validated(320, 180)
+           from window in ViewWindow.Centered(1f, extent)
+           let camera = new Camera(Matrix4x4.Identity, new LensProjection.Rectilinear(extent, window), None)
+           from focus in new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50d), Distance = UnitsNet.Length.FromMeters(2d), FNumber = (float)aperture }.Focusing
+           from blur in Imaging.Cameras.Bokeh.Depth(new Picture.Frame(), new DefocusFilter(LensPupil.Round, 0d), camera, new VaryingNumber(8f), distance, Some(new Imaging.Cameras.Lens { Focus = focus }))
+           select (double)Assert.Single(Assert.Single(blur.ToSeq()).Lens.ToSeq()).Focus.Distance.Meters;
 }

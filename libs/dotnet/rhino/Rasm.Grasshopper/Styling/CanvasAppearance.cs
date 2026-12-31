@@ -25,6 +25,16 @@ namespace Rasm.Grasshopper.Styling;
 public sealed record ShadeState(bool Selected = false, bool Hidden = false, bool Disabled = false, bool Focused = false, bool Hovered = false, bool Tentative = false) {
     public static ShadeState Normal { get; } = new();
 
+    private (ShadeKind Normal, ShadeKind Selected) Kinds => (Tentative, Disabled, Hidden) switch {
+        (true, _, _) => (ShadeKind.Tentative, ShadeKind.Tentative),
+        (false, true, _) => (ShadeKind.Disabled, ShadeKind.DisabledSelected),
+        (false, false, true) => (ShadeKind.Hidden, ShadeKind.HiddenSelected),
+        (false, false, false) => (ShadeKind.Normal, ShadeKind.NormalSelected),
+    };
+
+    internal ShadeKind SelectedKind => Kinds.Selected;
+    public ShadeKind Kind => Selected ? SelectedKind : Kinds.Normal;
+
     public static ShadeState Of(IDocumentObject owner, Canvas? canvas = null, bool hovered = false) {
         IDocumentObject founding = owner.FoundingObject;
         bool focused = owner.Attributes is IResponsive { Responder.HasFocus: true }
@@ -37,16 +47,6 @@ public sealed record ShadeState(bool Selected = false, bool Hidden = false, bool
             Focused: focused,
             Hovered: hovered);
     }
-
-    private (ShadeKind Normal, ShadeKind Selected) Kinds => (Tentative, Disabled, Hidden) switch {
-        (true, _, _) => (ShadeKind.Tentative, ShadeKind.Tentative),
-        (false, true, _) => (ShadeKind.Disabled, ShadeKind.DisabledSelected),
-        (false, false, true) => (ShadeKind.Hidden, ShadeKind.HiddenSelected),
-        (false, false, false) => (ShadeKind.Normal, ShadeKind.NormalSelected),
-    };
-
-    internal ShadeKind SelectedKind => Kinds.Selected;
-    public ShadeKind Kind => Selected ? SelectedKind : Kinds.Normal;
 
     public IconContext Drawn(IconContext icon)
         => Kind is ShadeKind.Disabled or ShadeKind.DisabledSelected ? icon.Treated(static drawing => drawing.WithDisabledFilter()) : icon;
@@ -66,6 +66,7 @@ public static class CanvasAppearance {
 
     private static readonly ConditionalWeakTable<Canvas, Watched> s_watched = [];
     private static readonly ConditionalWeakTable<CanvasSkin, ToneField.Uniform> s_paper = [];
+
     private static readonly Lazy<Seq<SKTypeface>> s_fonts = new(static () => {
         _ = StandardFonts.Mono();
         using Font script = StandardFonts.Script();

@@ -1,4 +1,3 @@
-
 namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -8,8 +7,6 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
 
     private FrozenDictionary<uint, (uint From, uint To, Seq<uint> Faces)> Incidence { get; init; }
         = FrozenDictionary<uint, (uint, uint, Seq<uint>)>.Empty;
-
-    // --- [CHAINS]
 
     public static IO<Seq<SubDChain>> Of(SubD subd, Seq<uint> edges)
         => Calls.OnGeometry([subd], IO.lift(() => Sorted(subd, edges).Map(chains => chains.Map(links => Of(subd, links)).Strict())));
@@ -42,6 +39,19 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
         }
     }
 
+    public IO<SubDChain> Rebound(SubD owner) => Calls.OnGeometry([owner], IO.lift(() => On(owner).Map(links => Of(owner, links))));
+
+    public IO<NurbsCurve> Curve(bool forLoft = false)
+        => IO.lift(Conversions.Required(Owner)).Bind(owner => Calls.OnGeometry([owner], (
+            from evaluated in Scopes.Acquired(EditStage.Geometry<SubD>().Copy(owner))
+            from settled in IO.lift(() => evaluated.UpdateSurfaceMeshCache(lazyUpdate: true))
+            from links in IO.lift(() => On(evaluated))
+            from chain in use(() => new SubDEdgeChain(evaluated, links[0]))
+            from oriented in when(links[0].ComponentDirection, IO.lift(chain.Reverse)).As()
+            from connected in IO.lift(() => links.Tail.FoldM(unit, (_, link) => Fault.Unless(chain.AddEdge(link) is 1, RhinoReason.Declined, link.Id)).As())
+            from curve in forLoft ? Calls.Of(chain.ToLoftCurve) : Calls.Of(chain.ToNurbsCurve)
+            select curve).Bracket()));
+
     internal static Fin<SubDEdge> Resolved(SubD subd, uint id, Option<int> index = default)
         => Optional(subd.Edges.Find(id)).ToFin(Fault.Of(RhinoReason.OutOfRange, (ComponentIndexType.SubdEdge, id), index));
 
@@ -55,8 +65,6 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
 
     private static (uint From, uint To, Seq<uint> Faces) Adjacent(SubDEdge edge)
         => (edge.VertexFrom.Id, edge.VertexTo.Id, toSeq(Enumerable.Range(0, edge.FaceCount).Select(index => edge.FaceAt(index).Id).Order()).Strict());
-
-    public IO<SubDChain> Rebound(SubD owner) => Calls.OnGeometry([owner], IO.lift(() => On(owner).Map(links => Of(owner, links))));
 
     internal static bool Looped(Seq<SubDEdge> links) => links.Count > 2 && links[0].RelativeVertexFrom.Id == links[^1].RelativeVertexTo.Id;
 
@@ -77,17 +85,4 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
            from joined in Fault.Unless(links.Zip(links.Tail).ForAll(static pair => pair.First.RelativeVertexTo.Id == pair.Second.RelativeVertexFrom.Id)
                && Closed == Looped(links), RhinoReason.Invalid, this)
            select links;
-
-    // --- [LIMIT_CURVES]
-
-    public IO<NurbsCurve> Curve(bool forLoft = false)
-        => IO.lift(Conversions.Required(Owner)).Bind(owner => Calls.OnGeometry([owner], (
-            from evaluated in Scopes.Acquired(EditStage.Geometry<SubD>().Copy(owner))
-            from settled in IO.lift(() => evaluated.UpdateSurfaceMeshCache(lazyUpdate: true))
-            from links in IO.lift(() => On(evaluated))
-            from chain in use(() => new SubDEdgeChain(evaluated, links[0]))
-            from oriented in when(links[0].ComponentDirection, IO.lift(chain.Reverse)).As()
-            from connected in IO.lift(() => links.Tail.FoldM(unit, (_, link) => Fault.Unless(chain.AddEdge(link) is 1, RhinoReason.Declined, link.Id)).As())
-            from curve in forLoft ? Calls.Of(chain.ToLoftCurve) : Calls.Of(chain.ToNurbsCurve)
-            select curve).Bracket()));
 }

@@ -22,6 +22,8 @@ public sealed class ContentDigestTests {
         }
     }
 
+    // --- [STREAMS]
+
     [Fact]
     public Task AShortReadHashesOnlyTheRequestedPrefixAndLeavesTheFollowingRecordUnread()
         => Gen.Byte.Array[1, 4096].Select(Gen.Byte.Array[1, 32], Gen.Int[1, 64]).SampleAsync(static async (payload, tail, split) => {
@@ -97,6 +99,8 @@ public sealed class ContentDigestTests {
 
         Assert.Equal(releases, lease.Releases);
     }
+
+    // --- [KEYS]
 
     [Fact]
     public void AContentIdPreservesTheNetworkByteOrderOfTheHash()

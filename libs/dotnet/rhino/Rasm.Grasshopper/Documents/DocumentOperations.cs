@@ -62,7 +62,7 @@ public static class DocumentOperations {
 
         public IO<Unit> ClearHistory() => document.Exclusively(IO.lift(document.Undo.Clear).OnMainThread);
 
-        // --- [VALUES]
+        // --- [STORED_VALUES]
 
         public IO<Storage.Documents.Envelope<T, StoredValue>> Read<T>(StoredValueKey<T> key) where T : notnull
             => IO.lift(() => key.Read(Text(document.CustomValues, key))).OnMainThread;
@@ -178,7 +178,7 @@ public static class DocumentOperations {
                     : Fault.Of(RhinoReason.Unreadable, (file, name), inner: error))).OnMainThread;
     }
 
-    // --- [VALUES]
+    // --- [STORAGE]
 
     private static IO<T> Held<T>(RhinoDoc rhino, DocumentData<T> data) where T : notnull, IEquatable<T>
         => use(static () => new FileWriteOptions()).Bind(options => data.Held(rhino, options)).Bracket().OnMainThread;

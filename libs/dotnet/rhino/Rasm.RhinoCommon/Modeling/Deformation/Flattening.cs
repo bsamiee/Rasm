@@ -11,9 +11,7 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 
 public sealed record FlatShapes(params Seq<GeometryBase> Values) : Shapes<GeometryBase>(Values) {
     public Seq<(GeometryBase Mark, Option<int> Source)> Marks { get; init; }
-
     public Seq<(int Group, Seq<int> Sheets, Seq<int> Marks)> FaceGroups { get; init; }
-
     public Option<(Mesh Flat, Mesh Source)> Meshes { get; init; }
 
     public Seq<Option<double>> Strain
@@ -42,6 +40,11 @@ public closed record Flattening : IOperation<(GeometryBase Source, Seq<GeometryB
             Squished { Settings: var settings } => Squishes(settings, subject.Source, subject.Marks),
             Plain => Restores(subject.Source, subject.Marks),
         });
+
+    private static Fin<Unit> Marked(Seq<GeometryBase> marks, Func<GeometryBase, bool> accepts)
+        => Calls.Each(marks, (mark, index) => Fault.Unless(accepts(mark), RhinoReason.Mismatched, mark.ObjectType, index)).Map(static _ => unit);
+
+    // --- [UNROLLING]
 
     private static IO<FlatShapes> Unrolls(Tolerances tolerances, GeometryBase source, Seq<GeometryBase> marks, Option<double> explode)
         => (from token in cancelToken
@@ -143,6 +146,11 @@ public closed record Flattening : IOperation<(GeometryBase Source, Seq<GeometryB
             from joined in Calls.Many(() => Brep.JoinBreps(faces, tolerances.Absolute, tolerances.Angle))
             select joined).Bracket();
 
+    private static Seq<(T Mark, int Index)> Indexed<T>(Seq<GeometryBase> marks) where T : GeometryBase
+        => marks.Map(static (mark, index) => mark is T held ? Some((Mark: held, Index: index)) : None).Somes().Strict();
+
+    // --- [SQUISHING]
+
     private static IO<FlatShapes> Squishes(SquishParameters parameters, GeometryBase source, Seq<GeometryBase> marks)
         => (from flattens in IO.lift(() => Fault.Unless(source is Mesh or Surface or Brep { Faces.Count: 1 }, RhinoReason.Mismatched, source.ObjectType))
             from accepted in IO.lift(() => Marked(marks, static mark => mark is Curve or Point or PointCloud or TextDot))
@@ -183,12 +191,6 @@ public closed record Flattening : IOperation<(GeometryBase Source, Seq<GeometryB
            from accepted in IO.lift(() => Marked(marks, static mark => mark is Curve or Point or TextDot))
            from restored in Calls.Many(() => Squisher.SquishBack2dMarks(source, marks), minimum: 0)
            select new FlatShapes { Marks = Kept(restored) };
-
-    private static Fin<Unit> Marked(Seq<GeometryBase> marks, Func<GeometryBase, bool> accepts)
-        => Calls.Each(marks, (mark, index) => Fault.Unless(accepts(mark), RhinoReason.Mismatched, mark.ObjectType, index)).Map(static _ => unit);
-
-    private static Seq<(T Mark, int Index)> Indexed<T>(Seq<GeometryBase> marks) where T : GeometryBase
-        => marks.Map(static (mark, index) => mark is T held ? Some((Mark: held, Index: index)) : None).Somes().Strict();
 
     private static Seq<(GeometryBase Mark, Option<int> Source)> Kept(Seq<GeometryBase> marks) => marks.Map(static (mark, index) => (Mark: mark, Source: Some(index))).Strict();
 }

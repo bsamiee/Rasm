@@ -40,17 +40,11 @@ public sealed partial class ViewportLook {
 
 public sealed record ViewportDrawing {
     public Option<ObjectTarget> Objects { get; init; }
-
     public Option<uint> LevelOfDetail { get; init; }
-
     public Option<int> Samples { get; init; }
-
     public Option<Transform> ModelTransform { get; init; }
-
     public Option<(int Mark, Transform Transform)> MarkedObject { get; init; }
-
     public Option<double> FrameRate { get; init; }
-
     public Option<bool> Downgrades { get; init; }
 
     public IO<T> During<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)

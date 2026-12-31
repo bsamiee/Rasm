@@ -8,6 +8,9 @@ namespace Rasm.Masonry.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SettingOutTests {
+
+    // --- [MARKS]
+
     [Fact]
     public void TheStringBetweenThePinsReachesEveryPointOfTheEllipseWithoutChangingLength()
         => Gen.Int[5, 150].Select(Gen.Int[0, 180]).Sample(static (percent, degrees) => {
@@ -88,6 +91,8 @@ public sealed class SettingOutTests {
             Assert.All(trace.Through, static point => Assert.True(Complex.IsFinite(point)));
         });
     }
+
+    // --- [CENTERS]
 
     [Theory]
     [InlineData(0.3d)]

@@ -16,6 +16,8 @@ namespace Rasm.S3.Tests;
 public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     private static readonly IO<Instant> s_now = IO.lift(TimeProvider.System.GetCurrentInstant);
 
+    // --- [STAGES]
+
     [Fact]
     public async Task RecoveryKeepsAnAlreadyPublishedDestinationAndFinishesTheMissingCopiesInManifestOrder() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -108,6 +110,8 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         _ = await other.Run(batch.Discard()).RunAsync(token);
         Assert.Empty((await server.Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token)).S3Objects ?? []);
     }
+
+    // --- [CONTENT_ADDRESSING]
 
     [Theory]
     [InlineData(0, false)]

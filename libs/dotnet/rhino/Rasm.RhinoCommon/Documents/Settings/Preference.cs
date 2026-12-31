@@ -46,6 +46,11 @@ public sealed class Preference<T> where T : notnull {
     private readonly Ref<Seq<Layer>> _layers = Ref(Seq<Layer>());
     private readonly Option<IO<Unit>> _reset;
 
+    public IO<T> Read { get; }
+    public IO<Seq<(Key Setting, Error Reason)>> Refused { get; }
+    internal Func<T, IO<Unit>> Store { get; }
+    public HostEvent<Unit> Signal { get; }
+
     internal Preference(IO<T> read, Func<T, IO<Unit>> write, HostEvent<Unit> signal, Option<T> fallback = default, Option<IO<Unit>> reset = default,
         Option<Func<T, T, bool>> same = default, Option<IO<Seq<(Key Setting, Error Reason)>>> refused = default) {
         (Read, Store, Signal, _same) = (read, write, signal, same.IfNone(static () => Conversions.Same));
@@ -53,15 +58,7 @@ public sealed class Preference<T> where T : notnull {
         _reset = reset || fallback.Map(write);
     }
 
-    public IO<T> Read { get; }
-
-    public IO<Seq<(Key Setting, Error Reason)>> Refused { get; }
-
-    internal Func<T, IO<Unit>> Store { get; }
-
     public IO<Unit> Reset => _reset.IfNone(static () => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, typeof(Preference<T>))));
-
-    public HostEvent<Unit> Signal { get; }
 
     public StateSource<T> State
         => StateSource.Of(Read, Signal.Feed,
@@ -71,17 +68,13 @@ public sealed class Preference<T> where T : notnull {
         => new(Read.Map(to), value => Write(from(value)), Signal, reset: _reset, refused: Some(Refused));
 
     public IO<Unit> Changed(Func<T, IO<Unit>> react) => Signal.Within(_ => Read.Bind(react));
-
     public IO<Unit> Write(T value) => Swap(value).Map(unit);
-
     public IO<IO<Unit>> Swap(T value) => Read.Bind(prior => Swap(prior, value));
 
     internal IO<IO<Unit>> Swap(T prior, T value)
         => _same(prior, value)
             ? IO.pure(unitIO)
             : Preference.Exchange(Store(value), Read.Bind(current => _same(current, prior) ? unitIO : Store(prior)));
-
-    // --- [HOLDS]
 
     public IO<Unit> Held(T value) => Held(Atom(value));
 
@@ -114,25 +107,41 @@ public sealed class Preference<T> where T : notnull {
 }
 
 public sealed record PreferenceMember<TState> {
-    internal PreferenceMember(Key key, Func<TState, IO<TState>> recall, Func<TState, IO<IO<Unit>>> keep, HostEvent<Unit> changed) => (Key, Recall, Keep, Changed) = (key, recall, keep, changed);
-
     public Key Key { get; }
     internal Func<TState, IO<TState>> Recall { get; }
     internal Func<TState, IO<IO<Unit>>> Keep { get; }
     internal HostEvent<Unit> Changed { get; }
+
+    internal PreferenceMember(Key key, Func<TState, IO<TState>> recall, Func<TState, IO<IO<Unit>>> keep, HostEvent<Unit> changed) => (Key, Recall, Keep, Changed) = (key, recall, keep, changed);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Preference {
+    private static class CurrentValues<T> where T : notnull {
+        internal static readonly ConditionalWeakTable<HostSession, AtomHashMap<string, Lazy<Preference<T>>>> s_entries = [];
+    }
+
+    private sealed record Opener<TState>(PreferenceSource Source, Property<TState> Property, TState Fallback) : IShapeReader<Option<PreferenceMember<TState>>> where TState : notnull {
+        public Option<PreferenceMember<TState>> Read<T>() where T : notnull
+            => from typed in Conversions.Cast<Property<TState, T>>(Property).ToOption()
+               where typed.Settable
+               from rest in typed.Read(Fallback)
+               let stored = Of(Source, typed.Key, rest)
+               select new PreferenceMember<TState>(
+                   typed.Key,
+                   state => stored.Read.Bind(value => IO.lift(typed.Written(state, value))),
+                   state => typed.Read(state).Match(
+                       Some: value => (stored.Read.Map(Some) | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<T>.None)))
+                           .Bind(prior => prior.Match(Some: held => stored.Swap(held, value), None: () => Exchange(stored.Store(value), unitIO))),
+                       None: static () => IO.pure(unitIO)),
+                   stored.Signal);
+    }
+
     private const string Version = "$version";
     private const string Contents = "$value";
 
     // --- [SOURCES]
-
-    private static class CurrentValues<T> where T : notnull {
-        internal static readonly ConditionalWeakTable<HostSession, AtomHashMap<string, Lazy<Preference<T>>>> s_entries = [];
-    }
 
     public static Preference<T> Current<T>(
         T fallback, Option<Key> key = default, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
@@ -274,21 +283,5 @@ public static class Preference {
                 text.Signal,
                 refused: Some(read.Map(static held => held.Map(static found => found.Refused).IfNone([]))));
         }
-    }
-
-    private sealed record Opener<TState>(PreferenceSource Source, Property<TState> Property, TState Fallback) : IShapeReader<Option<PreferenceMember<TState>>> where TState : notnull {
-        public Option<PreferenceMember<TState>> Read<T>() where T : notnull
-            => from typed in Conversions.Cast<Property<TState, T>>(Property).ToOption()
-               where typed.Settable
-               from rest in typed.Read(Fallback)
-               let stored = Of(Source, typed.Key, rest)
-               select new PreferenceMember<TState>(
-                   typed.Key,
-                   state => stored.Read.Bind(value => IO.lift(typed.Written(state, value))),
-                   state => typed.Read(state).Match(
-                       Some: value => (stored.Read.Map(Some) | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<T>.None)))
-                           .Bind(prior => prior.Match(Some: held => stored.Swap(held, value), None: () => Exchange(stored.Store(value), unitIO))),
-                       None: static () => IO.pure(unitIO)),
-                   stored.Signal);
     }
 }

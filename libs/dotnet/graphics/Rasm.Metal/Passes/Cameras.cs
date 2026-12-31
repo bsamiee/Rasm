@@ -113,7 +113,6 @@ internal static class Sensors {
 internal static class PictureWindows {
     extension(Option<(PixelExtent Extent, Point Origin)> window) {
         internal shading_kernel_origin Corner => window.Map(static held => new shading_kernel_origin { x = (uint)held.Origin.X, y = (uint)held.Origin.Y }).IfNone(default(shading_kernel_origin));
-
         internal shading_kernel_origin Size => window.Map(static held => new shading_kernel_origin { x = (uint)held.Extent.Width, y = (uint)held.Extent.Height }).IfNone(default(shading_kernel_origin));
 
         internal shading_camera_view Whole(shading_camera_view seen)

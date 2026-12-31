@@ -37,6 +37,8 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
 
     private static ClickHouseAddress Address(string connection, MergeEngine<Sample> engine) => new ClickHouseAddress(connection, s_samples).WithTable(new TableStorage<Sample>(engine, [s_id]));
 
+    // --- [SCHEMA]
+
     [Fact]
     public async Task ChangingEnginesRequiresConsentAndExchangesTheTableWithoutTruncatingFractionalSeconds() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -83,6 +85,8 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         Assert.Equal(8L, rows.GetInt64(0));
         Assert.False(await rows.ReadAsync(token));
     }
+
+    // --- [REPLACEMENTS]
 
     public static TheoryData<WriteMode> Replacements => [WriteMode.Update, WriteMode.Upsert, WriteMode.Merge];
 
@@ -143,6 +147,8 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         await using DbCommand remaining = raw.CreateCommand("SELECT Value FROM samples FINAL WHERE Id = 1");
         Assert.Equal(7L, await remaining.ExecuteScalarAsync(token));
     }
+
+    // --- [MUTATIONS]
 
     [Fact]
     public async Task UpdatingDuplicateKeysKeepsTheLastInputOnlyForRowsThatExist() {
@@ -205,6 +211,8 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         Assert.Equal((3, 13L), (rows.GetInt32(0), rows.GetInt64(1)));
         Assert.False(await rows.ReadAsync(token));
     }
+
+    // --- [BATCHES]
 
     [Fact]
     public async Task ARejectedBatchFlushLeavesOnlyTheTablesBeforeTheFailureInRequestOrder() {

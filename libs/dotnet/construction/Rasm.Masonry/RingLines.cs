@@ -14,7 +14,6 @@ internal sealed record RingDistance(double Crown, double Foot) {
     public static RingDistance Soffit { get; } = new(0d, 0d);
 
     public double At(double along) => double.Lerp(Crown, Foot, double.Abs(1d - along));
-
     public RingDistance Raised(double by) => new(Crown + by, Foot + by);
 }
 
@@ -22,6 +21,70 @@ internal sealed record RingBed(double Along, Complex At, Complex Outward, bool L
 
 internal sealed class RingLines {
     private sealed record Edge(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks, double Left = 1d, double Right = 1d);
+
+    private sealed class Half {
+        private readonly ProfileLine _line;
+        private readonly bool _left;
+        private readonly double _foot;
+        private readonly double _rise;
+        private readonly double _length;
+        private readonly Option<(double Limit, double Tilt, double Run)> _level;
+
+        public double Length { get; }
+
+        public Half(ProfileLine line, bool left, double level) {
+            (_line, _left) = (line, left);
+            _foot = At(0d).Imaginary;
+            _rise = At(1d).Imaginary - _foot;
+            _length = left ? line.Length : line.TotalLength - line.Length;
+            _level = level > 0d && SpringsLevel ? Some(Leveled(level)) : None;
+            Length = Packed(1d);
+        }
+
+        public bool SpringsLevel => _rise > ArchProfile.Tolerance && _line.Normal(0d, _left).Imaginary <= ArchProfile.Tolerance;
+        public bool LeveledBed => _level.IsSome;
+
+        public (double Share, double Station) Course(double passed) {
+            double limit = Brent.FindRoot(along => Lying(along) - passed, 0d, 1d, ArchProfile.Tolerance);
+            return (Height(limit) / _rise, limit);
+
+            double Lying(double along) {
+                double height = Height(along);
+                return height / (height + (_length - Measured(along)) * Trig.Sinc(Square(along) / double.Pi));
+            }
+        }
+
+        public double Lag(double share)
+            => _level.Map(level => share <= level.Limit ? Square(share) : level.Tilt * (_length - Measured(share)) / level.Run).IfNone(0d);
+
+        public double Passed(double share) => _level.IsNone && _line.Slope is 0d ? share : Packed(share) / Length;
+
+        public double Laid(RingDistance distance, double share)
+            => Packed(share) + (distance.Foot + distance.At(share)) / 2d * (Square(share) - Lag(share) - Square(0d) + Lag(0d));
+
+        private (double Limit, double Tilt, double Run) Leveled(double level) {
+            double limit = Brent.FindRoot(along => Height(along) - level * _rise, 0d, 1d, ArchProfile.Tolerance);
+            return (limit, Square(limit), _length - Measured(limit));
+        }
+
+        private double Packed(double share) => _level.Match(
+            Some: level => {
+                double remaining = _length - Measured(share);
+                return share <= level.Limit ? Height(share)
+                    : Height(level.Limit) + level.Run * Trig.Sinc(level.Tilt / double.Pi)
+                        - remaining * Trig.Sinc(remaining / level.Run * level.Tilt / double.Pi);
+            },
+            None: () => Measured(share));
+
+        private double Square(double share) {
+            Complex normal = _line.Normal(share, _left);
+            return double.Atan2(normal.Imaginary, _left ? -normal.Real : normal.Real);
+        }
+
+        private Complex At(double share) => _line.Side(share, _left).Point;
+        private double Height(double share) => At(share).Imaginary - _foot;
+        private double Measured(double share) => share is 1d ? _length : _line.Measured(share, _left);
+    }
 
     private readonly ArchProfile _profile;
     private readonly Option<Complex> _aim;
@@ -41,6 +104,9 @@ internal sealed class RingLines {
         _edges = new ConcurrentLruBuilder<RingDistance, Edge>().WithCapacity(3 * ring.Orders.Sum(static order => order.Headers) + 3).WithAtomicGetOrAdd().Build();
     }
 
+    public double Length => _sides.Left.Length + _sides.Right.Length;
+    public double Shortest => double.Min(_sides.Left.Length, _sides.Right.Length);
+
     private Func<double, double> Foiled(ArcChain arcs, int stones) {
         ICache<double, double> cache = new ConcurrentLruBuilder<double, double>().WithCapacity(int.Max(3, 4 * stones + arcs.Arcs.Count)).WithAtomicGetOrAdd().Build();
         return station => station is 0d or 1d or 2d ? station : cache.GetOrAdd(station, along => {
@@ -55,71 +121,9 @@ internal sealed class RingLines {
         });
     }
 
-    // --- [BEDS]
-
-    private sealed class Half {
-        private readonly ProfileLine _line;
-        private readonly bool _left;
-        private readonly double _foot;
-        private readonly double _rise;
-        private readonly double _length;
-        private readonly Option<(double Limit, double Tilt, double Run)> _level;
-
-        public Half(ProfileLine line, bool left, double level) {
-            (_line, _left) = (line, left);
-            _foot = At(0d).Imaginary;
-            _rise = At(1d).Imaginary - _foot;
-            _length = left ? line.Length : line.TotalLength - line.Length;
-            _level = level > 0d && SpringsLevel ? Some(Leveled(level)) : None;
-            Length = Packed(1d);
-        }
-
-        public double Length { get; }
-        public bool SpringsLevel => _rise > ArchProfile.Tolerance && _line.Normal(0d, _left).Imaginary <= ArchProfile.Tolerance;
-        public bool LeveledBed => _level.IsSome;
-        private Complex At(double share) => _line.Side(share, _left).Point;
-        private double Height(double share) => At(share).Imaginary - _foot;
-        private double Measured(double share) => share is 1d ? _length : _line.Measured(share, _left);
-
-        public (double Share, double Station) Course(double passed) {
-            double limit = Brent.FindRoot(along => Lying(along) - passed, 0d, 1d, ArchProfile.Tolerance);
-            return (Height(limit) / _rise, limit);
-
-            double Lying(double along) {
-                double height = Height(along);
-                return height / (height + (_length - Measured(along)) * Trig.Sinc(Square(along) / double.Pi));
-            }
-        }
-
-        private (double Limit, double Tilt, double Run) Leveled(double level) {
-            double limit = Brent.FindRoot(along => Height(along) - level * _rise, 0d, 1d, ArchProfile.Tolerance);
-            return (limit, Square(limit), _length - Measured(limit));
-        }
-
-        private double Square(double share) {
-            Complex normal = _line.Normal(share, _left);
-            return double.Atan2(normal.Imaginary, _left ? -normal.Real : normal.Real);
-        }
-
-        public double Lag(double share)
-            => _level.Map(level => share <= level.Limit ? Square(share) : level.Tilt * (_length - Measured(share)) / level.Run).IfNone(0d);
-
-        private double Packed(double share) => _level.Match(
-            Some: level => {
-                double remaining = _length - Measured(share);
-                return share <= level.Limit ? Height(share)
-                    : Height(level.Limit) + level.Run * Trig.Sinc(level.Tilt / double.Pi)
-                        - remaining * Trig.Sinc(remaining / level.Run * level.Tilt / double.Pi);
-            },
-            None: () => Measured(share));
-
-        public double Passed(double share) => _level.IsNone && _line.Slope is 0d ? share : Packed(share) / Length;
-
-        public double Laid(RingDistance distance, double share)
-            => Packed(share) + (distance.Foot + distance.At(share)) / 2d * (Square(share) - Lag(share) - Square(0d) + Lag(0d));
-    }
-
     private Half Side(bool left) => left ? _sides.Left : _sides.Right;
+
+    // --- [BEDS]
 
     public RingBed Bed(double along) {
         bool left = along < 1d;
@@ -134,9 +138,6 @@ internal sealed class RingLines {
                 .Filter(static level => level.Share < 1d - ArchProfile.Tolerance).Strict();
 
     // --- [THICKNESS]
-
-    public double Length => _sides.Left.Length + _sides.Right.Length;
-    public double Shortest => double.Min(_sides.Left.Length, _sides.Right.Length);
 
     public double Reached(double passed)
         => passed is <= 0d or 1d or >= 2d || (_profile.Bedding.Slope is 0d && !Side(passed < 1d).LeveledBed) ? passed

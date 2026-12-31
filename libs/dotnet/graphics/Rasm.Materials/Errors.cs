@@ -25,7 +25,6 @@ public sealed partial class MaterialReason : IFaultReason {
     public string Message { get; }
 
     internal static IO<T> Found<T>(string path, IO<T> read) => read.MapFail(error => IsAbsent(error) ? Fault.Of(Missing, path, inner: error) : error);
-
     internal static bool IsAbsent(Error error) => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>();
 }
 
@@ -35,8 +34,9 @@ public sealed record MaterialRefusal(string Place) {
     public Option<uint> Row { get; init; }
     public Option<double> Value { get; init; }
 
-    internal static Option<DateTimeOffset> Approval(double seconds)
-        => seconds is 0d ? None : Try.lift(() => DateTimeOffset.UnixEpoch.AddSeconds(seconds)).Run().ToOption();
+    public override string ToString()
+        => (Approved.Map(date => string.Create(CultureInfo.InvariantCulture, $"{Place} (approved on {date:D} UTC)"))
+            || Limits.Map(held => string.Create(CultureInfo.InvariantCulture, $"{Place} ({held.Least} to {held.Most})"))).IfNone(Place);
 
     internal static unsafe Error Of(material_diagnostic error, MaterialReason fallback, object subject) {
         string place = MaterialLibrary.Text(error.place);
@@ -63,7 +63,6 @@ public sealed record MaterialRefusal(string Place) {
             : Fault.Of(reason, at, inner: Error.New(message));
     }
 
-    public override string ToString()
-        => (Approved.Map(date => string.Create(CultureInfo.InvariantCulture, $"{Place} (approved on {date:D} UTC)"))
-            || Limits.Map(held => string.Create(CultureInfo.InvariantCulture, $"{Place} ({held.Least} to {held.Most})"))).IfNone(Place);
+    internal static Option<DateTimeOffset> Approval(double seconds)
+        => seconds is 0d ? None : Try.lift(() => DateTimeOffset.UnixEpoch.AddSeconds(seconds)).Run().ToOption();
 }

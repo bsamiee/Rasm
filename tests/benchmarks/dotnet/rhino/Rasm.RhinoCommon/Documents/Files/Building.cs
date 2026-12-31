@@ -9,27 +9,6 @@ namespace Rasm.RhinoCommon.Benchmarks.Documents.Files;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed class Building(File3dm archive, Seq<int> layers, Seq<int> materials, Seq<int> blocks, Seq<int> groups) {
-    internal Seq<Guid> Place(int count, int start) {
-        Random random = new(start);
-        return toSeq(Enumerable.Range(start, count)).Map(index => {
-            int layer = index % layers.Count;
-            using ObjectAttributes attributes = new() {
-                LayerIndex = layers[layer],
-                MaterialSource = ObjectMaterialSource.MaterialFromObject,
-                MaterialIndex = materials[layer % materials.Count],
-            };
-            attributes.AddToGroup(groups[index % groups.Count]);
-            Point3d at = new(Drawn(), Drawn(), layer / materials.Count * 3.6d);
-            Guid id = index % 4 is 0
-                ? archive.Objects.AddInstanceObject(blocks[index % blocks.Count], Transform.Translation(at.X, at.Y, at.Z), attributes)
-                : archive.Objects.AddPoint(at, attributes);
-            DigestValidator.Require(nameof(Place), id != Guid.Empty);
-            return id;
-        }).Strict();
-
-        double Drawn() => double.Lerp(-60d, 60d, random.NextDouble());
-    }
-
     internal static Building Populate(File3dm archive, int objects, int storeys = 8, int groupSize = 32) {
         Seq<string> systems = ["Walls", "Slabs", "Doors", "Windows", "Furniture"];
         systems.Iter(system => {
@@ -55,5 +34,26 @@ internal sealed class Building(File3dm archive, Seq<int> layers, Seq<int> materi
         Building building = new(archive, layers, materials, blocks, toSeq(Range(0, groups)).Map(_ => archive.AllGroups.AddGroup()).Strict());
         _ = building.Place(objects, start: 0);
         return building;
+    }
+
+    internal Seq<Guid> Place(int count, int start) {
+        Random random = new(start);
+        return toSeq(Enumerable.Range(start, count)).Map(index => {
+            int layer = index % layers.Count;
+            using ObjectAttributes attributes = new() {
+                LayerIndex = layers[layer],
+                MaterialSource = ObjectMaterialSource.MaterialFromObject,
+                MaterialIndex = materials[layer % materials.Count],
+            };
+            attributes.AddToGroup(groups[index % groups.Count]);
+            Point3d at = new(Drawn(), Drawn(), layer / materials.Count * 3.6d);
+            Guid id = index % 4 is 0
+                ? archive.Objects.AddInstanceObject(blocks[index % blocks.Count], Transform.Translation(at.X, at.Y, at.Z), attributes)
+                : archive.Objects.AddPoint(at, attributes);
+            DigestValidator.Require(nameof(Place), id != Guid.Empty);
+            return id;
+        }).Strict();
+
+        double Drawn() => double.Lerp(-60d, 60d, random.NextDouble());
     }
 }

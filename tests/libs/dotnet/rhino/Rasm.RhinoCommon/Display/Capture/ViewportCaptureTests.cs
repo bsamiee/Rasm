@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -22,18 +21,6 @@ namespace Rasm.RhinoCommon.Tests.Display.Capture;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class ViewportCaptureTests(Fixtures fixtures) {
-    private static IO<(RhinoView View, ViewportTarget Target, CameraView Camera)> Staged(RhinoDoc doc, Size size)
-        => from view in SteppedScene.Shown(doc, size)
-           let target = ViewportTarget.Of(view)
-           from camera in CameraView.Read(doc, target)
-           from sized in IO.lift(camera.Sized(size))
-           select (view, target, sized);
-
-    private static System.Drawing.Point Pixel(CameraView camera, Point3d point) {
-        Point2d at = camera.Project(point).ThrowIfFail().Normalized;
-        return new System.Drawing.Point((int)(at.X * camera.Pixels.Width), (int)(at.Y * camera.Pixels.Height));
-    }
-
     [Fact]
     public async Task LightPassesOneAndIsTheSameWhateverGammaTheViewIsShownWith() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -58,6 +45,11 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
                     },
                 },
             };
+    }
+
+    private static System.Drawing.Point Pixel(CameraView camera, Point3d point) {
+        Point2d at = camera.Project(point).ThrowIfFail().Normalized;
+        return new System.Drawing.Point((int)(at.X * camera.Pixels.Width), (int)(at.Y * camera.Pixels.Height));
     }
 
     [Fact]
@@ -86,5 +78,12 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         static double Variation(Vector4[,] light)
             => (from y in Enumerable.Range(0, light.GetLength(0)) from x in Enumerable.Range(1, light.GetLength(1) - 1) select (double)float.Abs(light[y, x].Y - light[y, x - 1].Y)).Sum();
     }
+
+    private static IO<(RhinoView View, ViewportTarget Target, CameraView Camera)> Staged(RhinoDoc doc, Size size)
+        => from view in SteppedScene.Shown(doc, size)
+           let target = ViewportTarget.Of(view)
+           from camera in CameraView.Read(doc, target)
+           from sized in IO.lift(camera.Sized(size))
+           select (view, target, sized);
 }
 #endif

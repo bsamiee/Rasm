@@ -28,6 +28,17 @@ internal sealed record Tracking<TState> where TState : notnull {
         Cursor = cursor;
     }
 
+    private Track Track
+        => new(gesture => Step(Start, Last, gesture).Map(state => Continued(state, gesture is Gesture.Press { Dragged.IsSome: true }))
+                .IfNone(() => new Reply([], Some(Track))),
+            gesture => Ended(Released(Step(Start, Last, gesture).IfNone(Last))),
+            () => Held.Filter(static held => held.Opened).Choose(held => held.Emit(EditPhase.Cancel, Start, Start))) {
+            Cursor = Dragging && Cursor == CursorShape.Grab ? CursorShape.Grabbing : Cursor,
+            Detent = Detent(Last),
+            Preview = Preview(Last),
+            Lifted = Dragging ? Lifted(Last) : None,
+        };
+
     internal static Func<EditPhase, TState, TState, Option<IO<Unit>>> Observe<T>(Func<TState, T> project, Func<EditPhase, T, IO<Unit>> write, bool settles = false)
         where T : notnull
         => (phase, from, to) => {
@@ -53,17 +64,6 @@ internal sealed record Tracking<TState> where TState : notnull {
         return new(moved.Choose(static held => held.Effect),
             Some((this with { Last = state, Dragging = dragging, Held = moved.Map(static held => (held.Emit, held.Opened)).Strict() }).Track));
     }
-
-    private Track Track
-        => new(gesture => Step(Start, Last, gesture).Map(state => Continued(state, gesture is Gesture.Press { Dragged.IsSome: true }))
-                .IfNone(() => new Reply([], Some(Track))),
-            gesture => Ended(Released(Step(Start, Last, gesture).IfNone(Last))),
-            () => Held.Filter(static held => held.Opened).Choose(held => held.Emit(EditPhase.Cancel, Start, Start))) {
-            Cursor = Dragging && Cursor == CursorShape.Grab ? CursorShape.Grabbing : Cursor,
-            Detent = Detent(Last),
-            Preview = Preview(Last),
-            Lifted = Dragging ? Lifted(Last) : None,
-        };
 
     private Seq<IO<Unit>> Ended(TState state)
         => Held.Choose(held => held.Emit(EditPhase.Commit, Start, state)

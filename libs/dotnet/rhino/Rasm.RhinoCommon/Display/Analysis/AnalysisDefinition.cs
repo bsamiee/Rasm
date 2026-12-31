@@ -37,8 +37,6 @@ public sealed record AnalysisSamples(params Seq<(ComponentIndexType Component, R
             _ => Fault.Of(RhinoReason.Unsupported, component),
         };
 
-    // --- [VERTICES]
-
     internal Fin<double[]> On(Mesh mesh, int part)
         => Calls.Each(Layers, (layer, index) => Rows(layer.Component, mesh, part).Bind(rows => Fault.Unless(
                 layer.Values.Length == rows || (layer.Component is ComponentIndexType.BrepFace && layer.Values.Length > rows),
@@ -90,7 +88,6 @@ public sealed record AnalysisSamples(params Seq<(ComponentIndexType Component, R
     }
 
     private ReadOnlySpan<double> Layer(ComponentIndexType component) => Layers.Find(layer => layer.Component == component).Map(static layer => layer.Values).IfNone(ReadOnlyMemory<double>.Empty).Span;
-
     private static double At(ReadOnlySpan<double> layer, int index) => index >= 0 && index < layer.Length ? layer[index] : double.NaN;
 
     private static double First(params ReadOnlySpan<double> candidates) {
@@ -109,8 +106,6 @@ public abstract record MeshMeasure(ColorScale Colors) {
             ? IO.pure(System.Array.Empty<double>())
             : Sample(row.Mesh, row.Part).Bind(samples => IO.lift(() => samples.On(row.Mesh, row.Part))));
 
-    // --- [SHAPES]
-
     public IO<AnalysisField> Of(GeometryBase shape, Option<MeshingParameters> meshing = default)
         => Calls.OnGeometry([shape], MeshRequest.Tessellate(shape, MeshType.Analysis, meshing).Bind(Field));
 
@@ -128,14 +123,13 @@ public abstract record MeshMeasure(ColorScale Colors) {
 public sealed class AnalysisField {
     private readonly Seq<(Mesh Mesh, double[] Values)> _parts;
 
+    public ColorScale Colors { get; }
+    public Option<Interval> Domain { get; }
+
     internal AnalysisField(Seq<(Mesh Mesh, double[] Values)> parts, ColorScale colors) {
         (_parts, Colors) = (parts, colors);
         Domain = parts.Fold(Option<Interval>.None, static (held, part) => ColorScale.Spanned(held, part.Values));
     }
-
-    public ColorScale Colors { get; }
-
-    public Option<Interval> Domain { get; }
 
     public Seq<(Mesh Mesh, ReadOnlyMemory<double> Values)> Parts => _parts.Map(static part => (part.Mesh, (ReadOnlyMemory<double>)part.Values)).Strict();
 
@@ -147,7 +141,6 @@ public sealed class AnalysisField {
 
 public closed record AnalysisDefinition(LocalizeStringPair Name) {
     public sealed record FalseColor(LocalizeStringPair Name, Func<RhinoObject, Option<MeshMeasure>> Measure) : AnalysisDefinition(Name);
-
     public sealed record Texture(LocalizeStringPair Name, Func<RhinoObject, Option<MeasuredTexture>> Measure) : AnalysisDefinition(Name);
 
     public sealed record Wireframe(LocalizeStringPair Name) : AnalysisDefinition(Name) {
@@ -163,7 +156,6 @@ public closed record AnalysisDefinition(LocalizeStringPair Name) {
 
 public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSelf : DefinedAnalysisMode<TSelf>, IDefined<AnalysisDefinition> {
     private sealed record Painted(MeshMeasure Measure, Seq<double[]> Samples, MappingTag Tag);
-
     private sealed record Pictured(MeasuredTexture Measured, string Name);
 
     private readonly AnalysisDefinition _definition = TSelf.Definition;
@@ -194,6 +186,11 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
                 Some: accept => accept(obj),
                 None: () => obj is SubDObject || base.ObjectSupportsAnalysisMode(obj)))
             .Run().IfFail(static error => Session.Failed(error, nameof(ObjectSupportsAnalysisMode)).Return(anything: false));
+
+    private static (uint Document, Guid Object) KeyOf(RhinoObject obj) => (Conversions.Unset(Conversions.Serial(obj.Document)), obj.Id);
+
+    private static void Contain(Action call, [CallerMemberName] string operation = "")
+        => _ = Try.lift(call).Run().IfFail(error => Session.Failed(error, operation));
 
     // --- [APPEARANCE]
 
@@ -279,8 +276,6 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     // --- [RELEASE]
 
-    private static (uint Document, Guid Object) KeyOf(RhinoObject obj) => (Conversions.Unset(Conversions.Serial(obj.Document)), obj.Id);
-
     private void Forget(Func<(uint Document, Guid Object), bool> leaves)
         => Contain(() => (toSeq(_painted.Keys) + toSeq(_pictured.Keys)).Filter(leaves).Distinct().Strict().Iter(key => Discard(key)));
 
@@ -289,7 +284,4 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
         _ = _pictured.Remove(key);
         return _painted.Remove(key);
     }
-
-    private static void Contain(Action call, [CallerMemberName] string operation = "")
-        => _ = Try.lift(call).Run().IfFail(error => Session.Failed(error, operation));
 }

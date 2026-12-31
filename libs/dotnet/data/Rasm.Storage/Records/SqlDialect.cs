@@ -19,19 +19,16 @@ namespace Rasm.Storage.Records;
 
 public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFault) {
     public string TablePrefix { get; init; } = "";
-
     public Option<string> DatabaseSchema { get; init; }
-
     public bool EmitNotices { get; init; }
-
     public Func<DataConnection, string, Option<string>, IO<Unit>>? AdmitLease { get; init; }
 
     private bool Postgres => Provider is PostgreSQLDataProvider;
-
     public string RowIdColumn => Postgres ? "ctid" : "rowid";
 
-    internal static string Parameter(ISqlBuilder names, string name) => names.ConvertInline(name, ConvertType.NameToQueryParameter);
+    // --- [FRAGMENTS]
 
+    internal static string Parameter(ISqlBuilder names, string name) => names.ConvertInline(name, ConvertType.NameToQueryParameter);
     internal static string Quote(ISqlBuilder names, string column) => names.ConvertInline(column, ConvertType.NameToQueryField);
 
     internal IQueryable<T> Unlocked<T>(IQueryable<T> rows) where T : class
@@ -59,13 +56,7 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
             ? $"/* {operation} */ UPDATE {table} AS _t SET {assignments} FROM (VALUES {values}) AS _v({columns}) WHERE {join}"
             : $"/* {operation} */ WITH _v({columns}) AS (VALUES {values}) UPDATE {table} AS _t SET {assignments} FROM _v WHERE {join}";
 
-    internal IO<Unit> AcquireLeaseAdmission(DataConnection db, string queue, Option<string> partition)
-        => (AdmitLease, Provider, db.Transaction) switch {
-            ( { } admit, _, _) => admit(db, queue, partition),
-            (_, PostgreSQLDataProvider, { }) => AdmitPostgresLease(this, db, queue, partition),
-            (_, SQLiteDataProvider, { }) => unitIO,
-            _ => IO.fail<Unit>(Fault.Of(StorageReason.Unsupported, (Provider: Provider.GetType(), Queue: queue, Partition: partition))),
-        };
+    // --- [FILTERS]
 
     public Fin<string> ToSql<T>(MappingSchema mapping, DataOptions options, Filter<T> filter) where T : class
         => Fault.Unless(Provider is PostgreSQLDataProvider or SQLiteDataProvider, StorageReason.Unsupported, (Provider: Provider.GetType(), Row: typeof(T)))
@@ -145,13 +136,22 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
         };
 
     private string Boolean(bool value) => Postgres ? value ? "true" : "false" : value ? "1" : "0";
-
     private string Binary(string hex) => Postgres ? $"E'\\\\x{hex}'::bytea" : $"X'{hex}'";
 
     private Fin<string> Text(ColumnDescriptor column, string value)
         => Fault.Unless(!value.Contains('\0', StringComparison.Ordinal), StorageReason.Invalid, (Column: column.MemberName, Value: value))
             .Map(_ => value.Replace("'", "''", StringComparison.Ordinal))
             .Map(text => Postgres && text.Contains('\\', StringComparison.Ordinal) ? $"E'{text.Replace("\\", "\\\\", StringComparison.Ordinal)}'" : $"'{text}'");
+
+    // --- [LOCKS]
+
+    internal IO<Unit> AcquireLeaseAdmission(DataConnection db, string queue, Option<string> partition)
+        => (AdmitLease, Provider, db.Transaction) switch {
+            ( { } admit, _, _) => admit(db, queue, partition),
+            (_, PostgreSQLDataProvider, { }) => AdmitPostgresLease(this, db, queue, partition),
+            (_, SQLiteDataProvider, { }) => unitIO,
+            _ => IO.fail<Unit>(Fault.Of(StorageReason.Unsupported, (Provider: Provider.GetType(), Queue: queue, Partition: partition))),
+        };
 
     private static IO<Unit> AdmitPostgresLease(SqlDialect dialect, DataConnection db, string queue, Option<string> partition) {
         ISqlBuilder names = db.DataProvider.CreateSqlBuilder(db.MappingSchema, db.Options);

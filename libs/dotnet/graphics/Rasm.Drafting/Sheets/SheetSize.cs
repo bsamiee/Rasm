@@ -7,20 +7,6 @@ namespace Rasm.Drafting.Sheets;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SheetSize {
-    private SheetSize(string name, UnitsNet.Length width, UnitsNet.Length height, Option<Clause> source = default)
-        => (Name, Sides, Source) = (name, width <= height ? (width, height) : (height, width), source);
-
-    public string Name { get; }
-    public (UnitsNet.Length Short, UnitsNet.Length Long) Sides { get; private init; }
-    public Option<Clause> Source { get; }
-    public Option<(UnitsNet.Length Width, UnitsNet.Length Least, UnitsNet.Length Greatest)> Roll { get; private init; }
-
-    public bool IsMetric => Sides.Short.Unit is not (LengthUnit.Inch or LengthUnit.Foot);
-    public QuantityValue AspectRatio => Sides.Long / Sides.Short;
-    public UnitsNet.Area Area => Sides.Short * Sides.Long;
-
-    // --- [ISO_A]
-
     public static readonly SheetSize A0 = new(nameof(A0), UnitsNet.Length.FromMillimeters(841), UnitsNet.Length.FromMillimeters(1189), Publication.Iso5457.At("Table 1"));
     public static readonly SheetSize A1 = A0.Halved(nameof(A1));
     public static readonly SheetSize A2 = A1.Halved(nameof(A2));
@@ -28,10 +14,6 @@ public sealed record SheetSize {
     public static readonly SheetSize A4 = A3.Halved(nameof(A4));
 
     public static Seq<SheetSize> Iso { get; } = [A0, A1, A2, A3, A4];
-
-    private SheetSize Halved(string name) => new(name, UnitsNet.Length.FromMillimeters(QuantityValue.Round(Sides.Long.Millimeters / 2, MidpointRounding.ToZero)), Sides.Short, Source);
-
-    // --- [ANSI]
 
     private static readonly Clause s_ansi = Publication.AsmeY14Part1.At("Table 4-1");
     public static readonly SheetSize AnsiA = Inches("ANSI A", 8.5m, 11, s_ansi);
@@ -43,14 +25,10 @@ public sealed record SheetSize {
 
     public static Seq<SheetSize> Ansi { get; } = [AnsiA, AnsiB, AnsiC, AnsiD, AnsiE, AnsiF];
 
-    // --- [ANSI_ROLLS]
-
     public static readonly SheetSize AnsiG = Rolled("ANSI G", 11, 22.5m, 90);
     public static readonly SheetSize AnsiH = Rolled("ANSI H", 28, 44, 143);
     public static readonly SheetSize AnsiJ = Rolled("ANSI J", 34, 55, 176);
     public static readonly SheetSize AnsiK = Rolled("ANSI K", 40, 55, 176);
-
-    // --- [ARCHITECTURAL]
 
     private static readonly Clause s_arch = Publication.Ncs.At("UDS 2.2");
     public static readonly SheetSize ArchA = Inches("ARCH A", 9, 12, s_arch);
@@ -64,14 +42,17 @@ public sealed record SheetSize {
 
     public static Seq<SheetSize> Published { get; } = Iso + Ansi + Architectural;
 
-    private static SheetSize Inches(string name, decimal width, decimal height, Clause source)
-        => new(name, UnitsNet.Length.FromInches(width), UnitsNet.Length.FromInches(height), source);
+    public string Name { get; }
+    public (UnitsNet.Length Short, UnitsNet.Length Long) Sides { get; private init; }
+    public Option<Clause> Source { get; }
+    public Option<(UnitsNet.Length Width, UnitsNet.Length Least, UnitsNet.Length Greatest)> Roll { get; private init; }
 
-    private static SheetSize Rolled(string name, decimal width, decimal least, decimal greatest) => Inches(name, width, least, Publication.AsmeY14Part1.At("Table 4-2")) with {
-        Roll = (UnitsNet.Length.FromInches(width), UnitsNet.Length.FromInches(least), UnitsNet.Length.FromInches(greatest)),
-    };
+    private SheetSize(string name, UnitsNet.Length width, UnitsNet.Length height, Option<Clause> source = default)
+        => (Name, Sides, Source) = (name, width <= height ? (width, height) : (height, width), source);
 
-    // --- [OFFICE]
+    public bool IsMetric => Sides.Short.Unit is not (LengthUnit.Inch or LengthUnit.Foot);
+    public QuantityValue AspectRatio => Sides.Long / Sides.Short;
+    public UnitsNet.Area Area => Sides.Short * Sides.Long;
 
     [MethodShape]
     public static Fin<SheetSize> Validated(string name, UnitsNet.Length width, UnitsNet.Length height, Option<DraftingConvention> convention = default) {
@@ -100,6 +81,15 @@ public sealed record SheetSize {
             .Map(_ => new SheetSize($"{Name}.{wide.Name[1..]}", Sides.Short, wide.Sides.Long, Source));
 
     public override string ToString() => Name;
+
+    private SheetSize Halved(string name) => new(name, UnitsNet.Length.FromMillimeters(QuantityValue.Round(Sides.Long.Millimeters / 2, MidpointRounding.ToZero)), Sides.Short, Source);
+
+    private static SheetSize Inches(string name, decimal width, decimal height, Clause source)
+        => new(name, UnitsNet.Length.FromInches(width), UnitsNet.Length.FromInches(height), source);
+
+    private static SheetSize Rolled(string name, decimal width, decimal least, decimal greatest) => Inches(name, width, least, Publication.AsmeY14Part1.At("Table 4-2")) with {
+        Roll = (UnitsNet.Length.FromInches(width), UnitsNet.Length.FromInches(least), UnitsNet.Length.FromInches(greatest)),
+    };
 }
 
 [SmartEnum]

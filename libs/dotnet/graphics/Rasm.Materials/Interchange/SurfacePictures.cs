@@ -39,23 +39,28 @@ internal sealed record PackedPicture(string Suffix, MaterialMaps Maps, Seq<Mater
 internal enum LaneFit { Unit, Peak, Span }
 
 internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sources, Func<material_exchange, Vector4> Pack) {
-    internal static SurfacePicture Relief(string suffix) => new(suffix, [MaterialProperty.CoatHeight, MaterialProperty.Height], static point => new Vector4(0f, point.height, 0f, 1f)) { Second = LaneFit.Span, Wide = true };
-
     internal static Seq<MaterialProperty> Coated { get; } = [MaterialProperty.Coat, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening];
+
     internal static Seq<MaterialProperty> Clear { get; } = [
         MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Scattering, MaterialProperty.TransmissionScatterAnisotropy, MaterialProperty.Thickness,
         MaterialProperty.GeometryThinWalled,
     ];
+
     internal static Seq<MaterialProperty> Glow { get; } = [MaterialProperty.Fluorescence, MaterialProperty.FluorescenceBand];
     internal static Seq<MaterialProperty> Returned { get; } = [MaterialProperty.Haze, MaterialProperty.HazeWithin, .. Glow];
+
     internal static Seq<MaterialProperty> Substrate { get; } = [
         MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.ConductorWeight, MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy,
         .. Clear, .. Returned, .. Coated,
     ];
+
     internal static Seq<MaterialProperty> Highlight { get; } = [
         MaterialProperty.SpecularRoughness, MaterialProperty.SlopeVariance, MaterialProperty.Anisotropy, MaterialProperty.SlopeCovariance, MaterialProperty.Haze,
         MaterialProperty.HazeRoughness, MaterialProperty.HazeAnisotropy, MaterialProperty.HazeWithin, MaterialProperty.Coat, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance,
     ];
+
+    internal static SurfacePicture Normal { get; } = new("normal", [MaterialProperty.Slope], static point => Facing(point.slope)) { Whole = Vector4.One };
+    internal static SurfacePicture Light { get; } = new("emissive", [MaterialProperty.Emission, MaterialProperty.Coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
 
     internal bool Color { get; init; }
     internal bool Wide { get; init; }
@@ -63,9 +68,7 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
     internal LaneFit Colors { get; init; }
     internal LaneFit Second { get; init; }
 
-    internal static SurfacePicture Normal { get; } = new("normal", [MaterialProperty.Slope], static point => Facing(point.slope)) { Whole = Vector4.One };
-
-    internal static SurfacePicture Light { get; } = new("emissive", [MaterialProperty.Emission, MaterialProperty.Coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
+    internal static SurfacePicture Relief(string suffix) => new(suffix, [MaterialProperty.CoatHeight, MaterialProperty.Height], static point => new Vector4(0f, point.height, 0f, 1f)) { Second = LaneFit.Span, Wide = true };
 
     internal static SurfacePicture Coat(float index)
         => new("clearcoat", [.. Coated, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance], point => new Vector4(shading_surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0f, 1f));
@@ -81,7 +84,6 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
     private static readonly MaterialMaps s_single = MaterialMaps.Of(MaterialValues.Empty).ThrowIfFail();
 
     internal Vector4 Scale { get; } = Fitted(Picture, Range);
-
     internal Vector4 Bias { get; } = new(0f, Picture.Second is LaneFit.Span ? Range.Least.Y : 0f, 0f, 0f);
 
     private static Vector4 Fitted(SurfacePicture picture, LaneRange range) {
@@ -95,11 +97,8 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
     }
 
     internal Vector4 Value => Range.Most;
-
     internal Vector3 Color => Picture.Colors is LaneFit.Peak ? Value.AsVector3() : Vector3.Clamp(Value.AsVector3(), Vector3.Zero, Vector3.One);
-
     internal bool ColorVaries => Range.Least.AsVector3() != Range.Most.AsVector3();
-
     internal bool IsMap => Range.Least != Range.Most;
 
     internal PackedPicture Packed {

@@ -22,6 +22,10 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
     private int _disposed;
     private volatile bool _scriptCache = true;
 
+    internal ConnectionMultiplexer Multiplexer { get; }
+    internal IDatabase Database { get; }
+    internal ValkeyPubSubMode PubSub { get; }
+
     private ValkeyConnection(
         ConnectionMultiplexer multiplexer,
         ConfigurationOptions parsedOptions,
@@ -38,14 +42,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         Multiplexer.ConnectionRestored += OnConnectionRestored;
     }
 
-    internal ConnectionMultiplexer Multiplexer { get; }
-
-    internal IDatabase Database { get; }
-
     internal ConfigurationOptions ConnectionOptions => _parsedOptions.Clone();
-
-    internal ValkeyPubSubMode PubSub { get; }
-
     internal long ConnectionEpoch => Volatile.Read(ref _connectionEpoch);
 
     // --- [LIFECYCLE]
@@ -66,14 +63,6 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             .Bind(options => IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(options))
                 .Transferring(connection => IO.lift(() => new ValkeyConnection(
                     connection, options, tracing.Map(stated => stated.AddConnection(connection)), keyPrefix, pubSub))));
-
-    public ValueTask DisposeAsync()
-        => Interlocked.Exchange(ref _disposed, 1) is 0
-            ? new(IO.lift(() => {
-                Multiplexer.ConnectionRestored -= OnConnectionRestored;
-                _ = _traced.Iter(static held => held.Dispose());
-            }).Ensuring(IO.liftVAsync(() => Multiplexer.DisposeAsync().ToUnit())).RunAsync(CancellationToken.None).AsTask())
-            : ValueTask.CompletedTask;
 
     private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs args) => Interlocked.Increment(ref _connectionEpoch);
 
@@ -97,6 +86,15 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             ValkeyEvictionCheck.AllowUnknown => VerifyEviction(expectEvicting, allowUnknown: true, check, mode),
         };
 
+    internal IO<Unit> RequireStreams()
+        => IO.lift(() => {
+            Seq<IServer> primaries = ConnectedPrimaries(Multiplexer);
+            return Fault.Unless(
+                !primaries.IsEmpty && primaries.ForAll(static server => server.Features.Streams),
+                StorageReason.Unsupported,
+                (Engine: typeof(ValkeyInterpreter), Feature: "Streams"));
+        });
+
     private IO<Unit> VerifyEviction(bool expectEvicting, bool allowUnknown, ValkeyEvictionCheck check, ValkeyMode mode)
         => ProbeEvictionPolicies().Bind(results => {
             Seq<(string Policy, bool Evicts)> known = results.Somes().Strict();
@@ -106,15 +104,6 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                 !mismatched && (allowUnknown || !missing),
                 StorageReason.Invalid,
                 (Mode: mode, Check: check, Observed: known, UnknownPrimaries: results.Count - known.Count)));
-        });
-
-    internal IO<Unit> RequireStreams()
-        => IO.lift(() => {
-            Seq<IServer> primaries = ConnectedPrimaries(Multiplexer);
-            return Fault.Unless(
-                !primaries.IsEmpty && primaries.ForAll(static server => server.Features.Streams),
-                StorageReason.Unsupported,
-                (Engine: typeof(ValkeyInterpreter), Feature: "Streams"));
         });
 
     private IO<Seq<Option<(string Policy, bool Evicts)>>> ProbeEvictionPolicies() {
@@ -299,4 +288,14 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             (not (RedisCommandException or ArgumentException), RedisErrorKind.None) => Optional(thrown.InnerException).Bind(Classified),
             _ => StorageReason.Invalid,
         };
+
+    // --- [CLEANUP]
+
+    public ValueTask DisposeAsync()
+        => Interlocked.Exchange(ref _disposed, 1) is 0
+            ? new(IO.lift(() => {
+                Multiplexer.ConnectionRestored -= OnConnectionRestored;
+                _ = _traced.Iter(static held => held.Dispose());
+            }).Ensuring(IO.liftVAsync(() => Multiplexer.DisposeAsync().ToUnit())).RunAsync(CancellationToken.None).AsTask())
+            : ValueTask.CompletedTask;
 }

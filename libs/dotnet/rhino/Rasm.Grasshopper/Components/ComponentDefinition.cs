@@ -12,29 +12,22 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefinition(Id) {
+    private static readonly ConditionalWeakTable<ComponentDefinition, Lazy<Fin<PortSet>>> s_layouts = [];
+
     private readonly PortSet? _declared;
 
     public Func<PortSet, PortSet> Ports { get; init; } = static ports => ports;
     public ThreadingState Threading { get; init; } = ThreadingState.MultiThreaded;
     public NameIconMode IconMode { get; init; }
     public MetaMixing Mixing { get; init; } = MixingBehaviour.Default;
-
     public bool KeepsIterations { get; init; }
-
     public SolvePhases Phases { get; init; } = new();
     public Option<Action<SolutionData, DisplayBag, CancellationToken>> Display { get; init; }
     public Seq<ViewportWidget> Widgets { get; init; }
     public Func<Bake, Option<Bake>> Bakes { get; init; } = static bake => Some(bake);
-
     private Option<Side> Expansion { get; init; }
 
-    private static readonly ConditionalWeakTable<ComponentDefinition, Lazy<Fin<PortSet>>> s_layouts = [];
-
     public ComponentDefinition(Guid id, PortSet declaration) : this(id, declaration.Solve) => _declared = declaration;
-
-    public static ComponentDefinition Construct<T>(Guid id) where T : notnull => new(id, static (T value) => Garden.Pear(value)) { Expansion = Side.Input };
-
-    public static ComponentDefinition Deconstruct<T>(Guid id) where T : notnull => new(id, static (Pear<T> value) => value.Item) { Expansion = Side.Output };
 
     public Fin<PortSet> Layout
         => s_layouts.GetValue(this, static definition => new(() =>
@@ -44,13 +37,16 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
                 .Bind(ports => Try.lift(() => ports.Handled(definition.Widgets)).Run())
                 .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
 
-    internal bool Keeps(PortSet ports) => KeepsIterations || ports.Refines;
-
     internal override (int Inputs, int Outputs) Sides
         => Layout.Map(static ports => (
                 ports.Parameters.Sum(static port => port.Placement is Placement.Repeated repeat ? repeat.Minimum : 1),
                 ports.Outputs.Count))
             .ThrowIfFail();
+
+    public static ComponentDefinition Construct<T>(Guid id) where T : notnull => new(id, static (T value) => Garden.Pear(value)) { Expansion = Side.Input };
+    public static ComponentDefinition Deconstruct<T>(Guid id) where T : notnull => new(id, static (Pear<T> value) => value.Item) { Expansion = Side.Output };
+
+    internal bool Keeps(PortSet ports) => KeepsIterations || ports.Refines;
 
     internal override Fin<ObjectFactory> Host<TMarker>()
         => Layout.Bind(Fin<ObjectFactory> (ports) => ports switch {

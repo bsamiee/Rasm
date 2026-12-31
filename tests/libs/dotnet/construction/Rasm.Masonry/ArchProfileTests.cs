@@ -9,6 +9,9 @@ namespace Rasm.Masonry.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ArchProfileTests {
+
+    // --- [RISES]
+
     public static TheoryData<string, double> Proportions
         => new() {
             { nameof(ArchType.Semicircular), 0.5 },
@@ -132,6 +135,8 @@ public sealed class ArchProfileTests {
         Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
     }
 
+    // --- [CURVES]
+
     [Fact]
     public void ParabolicHalfLengthAndArcStationsMatchTheClosedFormIntegral()
         => Gen.Int[5, 500].Sample(static percent => {
@@ -153,6 +158,8 @@ public sealed class ArchProfileTests {
         Assert.Equal(double.Pi / 4d, profile.Line.Length, 1e-12);
         Assert.Equal(0d, Complex.Abs(profile.Line.At(0.5) - new Complex(-double.Sqrt(0.5) / 2d, double.Sqrt(0.5) / 2d)), 1e-12);
     }
+
+    // --- [ARCS]
 
     [Fact]
     public void RoundedFoilsTouchOneEnclosingCircleAndEvenCountsPutACuspAtTheCrown()

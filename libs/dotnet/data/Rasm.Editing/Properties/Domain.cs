@@ -43,7 +43,6 @@ public interface INamedValues<TSelf> : IDomains<TSelf> where TSelf : notnull, IN
 
 public closed record Domain<T> where T : notnull {
     public sealed record Any : Domain<T>;
-
     public sealed record Measured(Scale Scale) : Domain<T>;
 
     public sealed record Offered(Seq<T> Items) : Domain<T> {
@@ -51,7 +50,6 @@ public closed record Domain<T> where T : notnull {
     }
 
     public sealed record Text(TextRules Rules) : Domain<T>;
-
     public sealed record File(FileRules Rules) : Domain<T>;
 
     private sealed record Keying : IShapeReader<Option<Crossing<T>>> {
@@ -139,10 +137,15 @@ public closed record Domain<T> where T : notnull {
 
     public Seq<Driver> Drivers { get; init; }
 
+    public Option<Scale> Measure => this is Measured { Scale: var scale } ? Some(scale) : None;
+    public Scale EffectiveScale => Measure.IfNone(static () => new Scale(s_quantity));
+
+    private static Fin<T> Guarded(double given, Func<Fin<T>> made) => Try.lift(made).Run().MapFail(_ => Fault.Of(EditingReason.Range, given));
+    private static Fin<T> Typed(object made) => made is T held ? held : Fault.Of(EditingReason.Unfit, made);
+
     // --- [NUMBERS]
 
     internal static Option<double> Number(T value) => Crossed.Map(number => number.Read(value));
-
     internal static Option<Fin<T>> Numbered(Option<T> current, double number) => Crossed.Map(crossing => crossing.Written(current, number));
 
     internal static Option<Fin<T>> Literal(Notation notation, CultureInfo culture, string text)
@@ -151,14 +154,7 @@ public closed record Domain<T> where T : notnull {
     internal static Option<string> WrittenLiteral(Notation notation, CultureInfo culture, T value)
         => notation is Notation.Number number ? Crossed.Bind(crossing => crossing.Literal.Map(literal => literal.Format(number, culture, value))) : None;
 
-    private static Fin<T> Guarded(double given, Func<Fin<T>> made) => Try.lift(made).Run().MapFail(_ => Fault.Of(EditingReason.Range, given));
-
-    private static Fin<T> Typed(object made) => made is T held ? held : Fault.Of(EditingReason.Unfit, made);
-
     // --- [VALUES]
-
-    public Option<Scale> Measure => this is Measured { Scale: var scale } ? Some(scale) : None;
-    public Scale EffectiveScale => Measure.IfNone(static () => new Scale(s_quantity));
 
     internal static string Displayed(T value, Notation notation, QuantityFormat format, Seq<double> numbers)
         => numbers.Head.Filter(number => numbers.Count is 1
@@ -189,11 +185,11 @@ public closed record Domain<T> where T : notnull {
         return refusal.Match<Fin<T>>(Some: static error => error, None: () => at);
     }
 
-    internal Fin<T> Clamped(T value) => Admitted(Nearest(value).At);
-
     public Fin<T> Admitted(T value, QuantityFormat format, Func<string, string>? said = null)
         => Admitted(value).MapFail(refusal => refusal.IsType<Fault<EditingReason>>() ? Refused(refusal, format)
             : Error.New(refusal.Code, (said ?? (static sentence => sentence))(refusal.Message) + Measure.Bind(scale => scale.Extent(format)).Map(static extent => $". {extent}").IfNone(""), refusal));
+
+    internal Fin<T> Clamped(T value) => Admitted(Nearest(value).At);
 
     internal Error Refused(Error refusal, QuantityFormat format)
         => refusal.Reasons<EditingReason>().Head.Map(reason =>
@@ -312,12 +308,8 @@ file sealed record Within<TOuter>(TOuter Outer, Option<Scale> Measure) : IShapeR
 
 public static class Domain {
     public static Option<double> Number<T>(T value) where T : notnull => Domain<T>.Number(value);
-
     public static Option<Fin<T>> Numbered<T>(Option<T> current, double number) where T : notnull => Domain<T>.Numbered(current, number);
-
     public static Option<Numbers<T>> Numbers<T>() where T : notnull => Properties.Numbers<T>.Derived;
-
-    // --- [STATES]
 
     public static Fin<TState> Admitted<TState>(TState state) where TState : notnull
         => Refusals(state) switch {

@@ -131,6 +131,10 @@ public static class EditingViews {
                 }.Describing(measured.Value),
             } : measured.Reading;
 
+        internal Seq<(Fraction Share, StyleRole Role)> Marked
+            => (measured.Scale.Detents.Map(static mark => (mark.At, Role: StyleRole.Grid)) + measured.Neutral.Map(static at => (At: at, Role: StyleRole.Needle)).ToSeq())
+                .Filter(mark => measured.Shows(mark.At)).Map(mark => (Share: measured.Scale.Share(mark.At), mark.Role)).Distinct().Strict();
+
         public Interaction.Drag<T> Drag(Func<double, Vector2> project, Func<Vector2, StepSize, double> place, params Seq<int> indices) {
             return new(measured.Value, Grips.Of<T>(Placed, (value, grip, modifiers) => Grips.Index(grip.Key).Bind(index => measured.Adjusted(value, index, (_, _) => place(grip.At, modifiers.StepSize)))) with {
                 Adjusted = Some((T value, Key key, Adjustment change) => Grips.Index(key).Bind(index => change switch {
@@ -149,10 +153,6 @@ public static class EditingViews {
                     .Choose(index => numbers.At(index).Map(number => new Grip(Grips.Keyed(index), project(number)))).Strict();
             }
         }
-
-        internal Seq<(Fraction Share, StyleRole Role)> Marked
-            => (measured.Scale.Detents.Map(static mark => (mark.At, Role: StyleRole.Grid)) + measured.Neutral.Map(static at => (At: at, Role: StyleRole.Needle)).ToSeq())
-                .Filter(mark => measured.Shows(mark.At)).Map(mark => (Share: measured.Scale.Share(mark.At), mark.Role)).Distinct().Strict();
 
         private Option<AccessibilityProperties> Spoken(int index)
             => from numbers in measured.Values

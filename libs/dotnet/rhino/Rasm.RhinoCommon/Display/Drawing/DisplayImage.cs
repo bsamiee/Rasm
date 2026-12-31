@@ -40,10 +40,17 @@ public closed record DisplayImage {
                 .Map(bytes => new Pixels(bytes, Size) { Format = DisplayPixelFormat.Rgba8 })
                 .ToFin(Fault.Of(RhinoReason.Declined, (typeof(Svg), Size)))));
     }
+
     public sealed record Pixels(ReadOnlyMemory<byte> Data, System.Drawing.Size Size) : DisplayImage {
         public DisplayPixelFormat Format { get; init; } = DisplayPixelFormat.Bgra8;
         public bool BottomUp { get; init; }
         public Option<int> RowBytes { get; init; }
+
+        public Fin<int> Stride
+            => Format.Stride(Size, RowBytes.Match(
+                Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Bytes), (nuint)Data.Length);
+
+        internal Fin<System.Drawing.Bitmap> Painted => Stride.Bind(stride => new PixelView(Size, stride, Format, Data.Span, BottomUp).ToBitmap());
 
         public static Fin<Pixels> Of(SKImage image) => Try.lift(Fin<Pixels> () => {
             DisplayPixelFormat format = toSeq(DisplayPixelFormat.Items).Find(held => held.Layout == image.ColorType).IfNone(DisplayPixelFormat.Rgba8);
@@ -70,12 +77,6 @@ public closed record DisplayImage {
                 return new Pixels(System.Runtime.InteropServices.MemoryMarshal.AsBytes(colors.AsSpan()).ToArray(), new System.Drawing.Size(bitmap.Width, bitmap.Height));
             });
         }).Run();
-
-        public Fin<int> Stride
-            => Format.Stride(Size, RowBytes.Match(
-                Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Bytes), (nuint)Data.Length);
-
-        internal Fin<System.Drawing.Bitmap> Painted => Stride.Bind(stride => new PixelView(Size, stride, Format, Data.Span, BottomUp).ToBitmap());
 
         public Fin<DisplayBitmap> Bitmap()
             => Painted.Bind(bitmap => Try.lift(() => {
@@ -112,8 +113,6 @@ public closed record DisplayImage {
         }
     }
 
-    // --- [DRAWING]
-
     internal IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Loaded
         => this switch {
             Svg svg => Sized(static (_, area) => area.Size, size => (svg with { Size = size }).Raster.Bind(static pixels => Scopes.Acquired(IO.lift(() => pixels.Bitmap()))), Laid),
@@ -122,21 +121,6 @@ public closed record DisplayImage {
                 .Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(image => (pipeline, area) => Laid(pipeline, image, area)),
             Pixels => Added.Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area)),
         };
-
-    private static IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Sized<TSize, T>(
-        Func<DisplayPipeline, System.Drawing.Rectangle, TSize> size, Func<TSize, IO<T>> made, Func<DisplayPipeline, T, System.Drawing.Rectangle, Fin<Unit>> draw) where TSize : IEquatable<TSize>
-        => from scope in IO.env
-           from held in IO.lift(static () => Ref(Option<Owned<(TSize Size, T Value)>>.None))
-           select fun((DisplayPipeline pipeline, System.Drawing.Rectangle area) => {
-               TSize wanted = size(pipeline, area);
-               return held.Value.Map(static drawn => drawn.Value).Filter(drawn => drawn.Size.Equals(wanted)).Match(
-                   Some: IO.pure,
-                   None: () => Scopes.Replace(held, made(wanted).Map(value => (Size: wanted, Value: value))))
-                   .Scoped(Some(scope)).RunSafe().Bind(drawn => draw(pipeline, drawn.Value, area));
-           });
-
-    private static Fin<Unit> Laid(DisplayPipeline pipeline, DisplayBitmap image, System.Drawing.Rectangle area)
-        => Try.lift(() => pipeline.DrawBitmap(image, area.X, area.Y, area.Width, area.Height)).Run();
 
     internal unsafe IO<rhino_handle> Added
         => this switch {
@@ -169,6 +153,21 @@ public closed record DisplayImage {
                 .Bind(texture => Native.Acquire(path, (session, handle) => Outlined(session, path, texture.Map(static owned => owned.Value), handle))
                     .Ensuring(texture.Traverse(static owned => owned.Release).As())),
         };
+
+    private static IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Sized<TSize, T>(
+        Func<DisplayPipeline, System.Drawing.Rectangle, TSize> size, Func<TSize, IO<T>> made, Func<DisplayPipeline, T, System.Drawing.Rectangle, Fin<Unit>> draw) where TSize : IEquatable<TSize>
+        => from scope in IO.env
+           from held in IO.lift(static () => Ref(Option<Owned<(TSize Size, T Value)>>.None))
+           select fun((DisplayPipeline pipeline, System.Drawing.Rectangle area) => {
+               TSize wanted = size(pipeline, area);
+               return held.Value.Map(static drawn => drawn.Value).Filter(drawn => drawn.Size.Equals(wanted)).Match(
+                   Some: IO.pure,
+                   None: () => Scopes.Replace(held, made(wanted).Map(value => (Size: wanted, Value: value))))
+                   .Scoped(Some(scope)).RunSafe().Bind(drawn => draw(pipeline, drawn.Value, area));
+           });
+
+    private static Fin<Unit> Laid(DisplayPipeline pipeline, DisplayBitmap image, System.Drawing.Rectangle area)
+        => Try.lift(() => pipeline.DrawBitmap(image, area.X, area.Y, area.Width, area.Height)).Run();
 
     private static unsafe Fin<Unit> Draw(DisplayPipeline pipeline, rhino_handle drawing, System.Drawing.Rectangle destination)
         => Native.Call<Unit>((typeof(DisplayImage), destination), (session, _) => {

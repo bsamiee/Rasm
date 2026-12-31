@@ -21,6 +21,7 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class DisplayList {
     private readonly DisplayRows _rows = new();
+    private readonly DisplayIdentity _identity;
     private readonly DisplayPrograms _programs;
     private readonly DisplayStyles _styles;
     private readonly DisplayPrimitives _primitives;
@@ -30,7 +31,7 @@ internal sealed unsafe class DisplayList {
     private rhino_display_list _header;
     private rhino_transition _transition;
 
-    private readonly DisplayIdentity _identity;
+    internal HashMap<Key, Point3d> Targets { get; private set; }
 
     internal DisplayList(DisplayIdentity identity) {
         _identity = identity;
@@ -42,18 +43,14 @@ internal sealed unsafe class DisplayList {
     }
 
     internal Seq<(uint First, BoundComponents Codec)> Bounds => _programs.Bounds;
-
     internal ReadOnlyMemory<double> Values => _programs.Values;
-
-    internal HashMap<Key, Point3d> Targets { get; private set; }
+    internal bool AcceptsInput => (_header.presence & (rhino_presence_flags.hidden | rhino_presence_flags.disabled)) is rhino_presence_flags.none;
 
     internal Option<WidgetPart> Part(uint part) => part < _laid.Count ? Some(_laid[(int)part].Part) : None;
 
     internal Option<(Mesh Mesh, GrasshopperDisplayMaterial Material)> Pattern(uint primitive) => _primitives.Pattern(primitive);
 
     internal Option<CameraPicture> Picture(uint primitive) => _primitives.Picture(primitive);
-
-    internal bool AcceptsInput => (_header.presence & (rhino_presence_flags.hidden | rhino_presence_flags.disabled)) is rhino_presence_flags.none;
 
     internal Option<Key> Field(uint part, uint component)
         => from occurrence in Part(part)

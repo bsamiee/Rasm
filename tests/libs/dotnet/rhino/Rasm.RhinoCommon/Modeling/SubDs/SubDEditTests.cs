@@ -1,11 +1,11 @@
-#if !WINDOWS
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
-#endif
 using CsCheck;
 using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.SubDs;
 using Xunit;
+#if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+#endif
 
 namespace Rasm.RhinoCommon.Tests.Modeling.SubDs;
 

@@ -28,6 +28,8 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
         (KeyModifiers.Option, NSEventModifierMask.AlternateKeyMask), (KeyModifiers.Control, NSEventModifierMask.ControlKeyMask),
     ];
 
+    internal static rhino_scalar Whole { get; } = new() { constant = 1d };
+
     private readonly Pool<rhino_component> _components = rows.Pool<rhino_component>(rhino_display_pool.components);
     private readonly Pool<rhino_detent> _detents = rows.Pool<rhino_detent>(rhino_display_pool.detents);
     private readonly Pool<double> _values = rows.Pool<double>(rhino_display_pool.values);
@@ -36,16 +38,18 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
 
     private readonly OrderedDictionary<Key, (uint First, BoundComponents Codec)> _bounds = rows.Ordered<Key, (uint, BoundComponents)>();
     private readonly Dictionary<Located<Scalar>, rhino_range> _programs = rows.Cache<Located<Scalar>, rhino_range>();
+
     private readonly Dictionary<object, List<(DisplayIdentity.Site Site, uint Index)>> _indices
         = rows.Cache<object, List<(DisplayIdentity.Site, uint)>>(ReferenceEqualityComparer.Instance);
+
     private HashMap<(Key Pane, Key Control), SKRect> _controls;
+
     internal Location LocationOf { get; private set; }
-
-    internal static rhino_scalar Whole { get; } = new() { constant = 1d };
-
     internal Seq<(uint First, BoundComponents Codec)> Bounds { get; private set; }
 
     internal ReadOnlyMemory<double> Values => _values.Held;
+
+    // --- [BINDINGS]
 
     internal bool SameBindings(DisplayPrograms other) => _bounds.Keys.SequenceEqual(other._bounds.Keys);
 
@@ -106,6 +110,8 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
                 _bounds[bound.Key] = (added.first, codec);
                 return added;
             }));
+
+    // --- [EMISSION]
 
     internal rhino_scalar Lowered(Scalar scalar)
         => scalar is Scalar.Constant { Amount: var constant } ? new() { constant = constant }

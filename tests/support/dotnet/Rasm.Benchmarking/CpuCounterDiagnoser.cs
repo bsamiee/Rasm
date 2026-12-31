@@ -14,6 +14,35 @@ public static class CpuCounterDiagnoser {
 
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class CpuCounterHandler : IterationHandler<ImmutableArray<(string Metric, double? Value)>> {
+    private sealed class PackageEnergy {
+        private readonly ImmutableArray<(string Zone, double Range)> _zones;
+        private ImmutableArray<double> _last;
+        private double _microjoules;
+
+        internal PackageEnergy() {
+            try {
+                _zones = [.. Directory.GetDirectories("/sys/class/powercap", "*:*")
+                    .OrderDescending(StringComparer.Ordinal)
+                    .Select(static zone => (Zone: zone, Name: File.ReadAllText(Path.Join(zone, "name"))))
+                    .Where(static zone => zone.Name.StartsWith("package-", StringComparison.Ordinal))
+                    .DistinctBy(static zone => zone.Name, StringComparer.Ordinal)
+                    .Select(static zone => (zone.Zone, Counter(zone.Zone, "max_energy_range_uj")))];
+                _last = [.. _zones.Select(static zone => Counter(zone.Zone, "energy_uj"))];
+            } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                _zones = [];
+            }
+        }
+
+        internal double? Nanojoules() {
+            ImmutableArray<double> read = [.. _zones.Select(static zone => Counter(zone.Zone, "energy_uj"))];
+            _microjoules += _zones.Index().Sum(zone => read[zone.Index] - _last[zone.Index] + (read[zone.Index] < _last[zone.Index] ? zone.Item.Range : 0d));
+            _last = read;
+            return _zones.IsEmpty ? null : 1e3d * _microjoules;
+        }
+
+        private static double Counter(string zone, string name) => ulong.Parse(File.ReadAllText(Path.Join(zone, name)), CultureInfo.InvariantCulture);
+    }
+
     private const string Cycles = "cycles";
     private const string PerformanceCycles = "performance_cycles";
     private const double PerformanceFloor = 0.98d;
@@ -56,34 +85,5 @@ public sealed class CpuCounterHandler : IterationHandler<ImmutableArray<(string 
                 var share => new CaseReading { Series = series.Remove(PerformanceCycles), Host = ImmutableSortedDictionary<string, double>.Empty.Add("p_core_ratio", share) },
             }
             : new CaseReading { Series = series });
-    }
-
-    private sealed class PackageEnergy {
-        private readonly ImmutableArray<(string Zone, double Range)> _zones;
-        private ImmutableArray<double> _last;
-        private double _microjoules;
-
-        internal PackageEnergy() {
-            try {
-                _zones = [.. Directory.GetDirectories("/sys/class/powercap", "*:*")
-                    .OrderDescending(StringComparer.Ordinal)
-                    .Select(static zone => (Zone: zone, Name: File.ReadAllText(Path.Join(zone, "name"))))
-                    .Where(static zone => zone.Name.StartsWith("package-", StringComparison.Ordinal))
-                    .DistinctBy(static zone => zone.Name, StringComparer.Ordinal)
-                    .Select(static zone => (zone.Zone, Counter(zone.Zone, "max_energy_range_uj")))];
-                _last = [.. _zones.Select(static zone => Counter(zone.Zone, "energy_uj"))];
-            } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
-                _zones = [];
-            }
-        }
-
-        internal double? Nanojoules() {
-            ImmutableArray<double> read = [.. _zones.Select(static zone => Counter(zone.Zone, "energy_uj"))];
-            _microjoules += _zones.Index().Sum(zone => read[zone.Index] - _last[zone.Index] + (read[zone.Index] < _last[zone.Index] ? zone.Item.Range : 0d));
-            _last = read;
-            return _zones.IsEmpty ? null : 1e3d * _microjoules;
-        }
-
-        private static double Counter(string zone, string name) => ulong.Parse(File.ReadAllText(Path.Join(zone, name)), CultureInfo.InvariantCulture);
     }
 }

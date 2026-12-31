@@ -27,27 +27,19 @@ public sealed record ViewFrame(Guid Viewport, Plane ConstructionPlane) {
 public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame> View) {
     private const HeldKey Pressed = HeldKey.Shift | HeldKey.Control | HeldKey.LeftButton | HeldKey.RightButton | HeldKey.MiddleButton;
 
-    public Point3d Resolved => RawPoint.IfNone(Point);
-
     internal Option<Point3d> RawPoint { get; init; }
     public Option<Point3d> Base { get; init; }
-
     public Option<ObjRef> On { get; init; }
-
     public Option<FaceHit> Face { get; init; }
     public Option<PointSnap> Snap { get; init; }
-
     public Option<Plane> Frame { get; init; }
-
     public Option<System.Drawing.Point> WindowPoint { get; init; }
     public HeldKey Keys { get; init; }
-
     public Option<double> Typed { get; init; }
-
     public bool GotDefault { get; init; }
 
+    public Point3d Resolved => RawPoint.IfNone(Point);
     public Option<UnitsNet.Length> FromBase => Base.Map(start => Quantities.From(Point.DistanceTo(start), Unit));
-
     public Option<Vector3d> Direction => Base.Map(start => Point - start);
 
     // --- [MOUSE_MOVEMENT]
@@ -125,10 +117,10 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
 
     internal static Option<Point3d> Started(GetPoint getter) => Conversions.Present(getter.TryGetBasePoint(out Point3d start), start);
 
-    private static Option<double> NumberTyped(GetPoint getter) => getter.NumberPreview(out double number) ? Some(number) : None;
-
     internal static Option<System.Drawing.Point> Client(System.Drawing.Point window)
         => Conversions.Present(window.X != RhinoMath.UnsetIntIndex && window.Y != RhinoMath.UnsetIntIndex, window);
+
+    private static Option<double> NumberTyped(GetPoint getter) => getter.NumberPreview(out double number) ? Some(number) : None;
 
     // --- [FACES]
 
@@ -154,13 +146,9 @@ public sealed record PointRequest : Request<PointPick> {
     public Option<Point3d> Base { get; init; }
     public Option<double> Distance { get; init; }
     public Option<Point3d> Default { get; init; }
-
     public bool OnMouseUp { get; init; }
-
     public Seq<Point3d> SnapPoints { get; init; }
-
     public Seq<Point3d> ConstructionPoints { get; init; }
-
     public bool RedrawsWholeFrame { get; init; }
     public Option<System.Drawing.Color> DrawColor { get; init; }
 

@@ -36,22 +36,21 @@ internal sealed class CacheTiers(
 
     private readonly FrozenDictionary<(string Region, Type ValueType), RegisteredCodec> _registered =
         address.Codecs.ToFrozenDictionary(static codec => (codec.Region, codec.ValueType));
+
     private readonly FrozenDictionary<string, ImmutableArray<string>> _regionCodecIds =
         address.Codecs.AsEnumerable().GroupBy(static codec => codec.Region, StringComparer.Ordinal)
             .ToFrozenDictionary(static group => group.Key, static group => group.Select(static codec => codec.Identity).ToImmutableArray(), StringComparer.Ordinal);
+
     private int _disposed;
 
     internal FusionCache Cache { get; } = cache;
-
     internal HybridCache Hybrid { get; } = new FusionHybridCache(cache);
-
     internal Option<ValkeyConnection> Valkey { get; } = valkey;
-
     internal Option<CacheEntryPolicy> DefaultPolicy { get; } = address.DefaultPolicy;
-
     internal FusionCacheEntryOptions FreshLookupOptions { get; } = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(allowStale: false);
-
     internal FusionCacheEntryOptions StaleLookupOptions { get; } = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(allowStale: true);
+
+    // --- [LIFECYCLE]
 
     internal static IO<CacheTiers> Open(TieredCacheAddress address, Option<ValkeyConnection> valkey = default)
         => IO.lift(address.Validated().Bind(valid => Fault.Unless(
@@ -150,11 +149,6 @@ internal sealed class CacheTiers(
         }
     }
 
-    public ValueTask DisposeAsync()
-        => Interlocked.Exchange(ref _disposed, 1) is 0
-            ? new(close.RunAsync(CancellationToken.None).AsTask())
-            : ValueTask.CompletedTask;
-
     // --- [CODECS]
 
     internal Option<RegisteredCodec<TValue>> FindCodec<TValue>(string region)
@@ -237,6 +231,13 @@ internal sealed class CacheTiers(
     }
 
     internal static TimeSpan Clamped(NodaTime.Duration span) => span >= s_maxSpan ? TimeSpan.MaxValue : span.ToTimeSpan();
+
+    // --- [CLEANUP]
+
+    public ValueTask DisposeAsync()
+        => Interlocked.Exchange(ref _disposed, 1) is 0
+            ? new(close.RunAsync(CancellationToken.None).AsTask())
+            : ValueTask.CompletedTask;
 }
 
 internal sealed class CacheLocker(ValkeyConnection connection) : IFusionCacheDistributedLocker {
@@ -273,12 +274,6 @@ internal sealed partial class FusionCacheSerializer(
     bool binaryTags) : IFusionCacheSerializer {
     private static readonly MessagePackSerializer s_serializer = new() { SerializeDefaultValues = SerializeDefaultValuesPolicy.Required };
 
-    private ITypeShape<T>? Shape<T>()
-        => typeof(T) == typeof(FusionCacheDistributedEntry<EncodedBytes>)
-            || (binaryTags && typeof(T) == typeof(FusionCacheDistributedEntry<long>))
-            ? GeneratedTypeShapeProvider.GetTypeShape<T>()
-            : null;
-
     public byte[] Serialize<T>(T? obj)
         => Shape<T>() is { } shape ? s_serializer.Serialize(in obj, shape, CancellationToken.None) : fallback.Serialize(obj);
 
@@ -290,4 +285,10 @@ internal sealed partial class FusionCacheSerializer(
 
     public ValueTask<T?> DeserializeAsync<T>(byte[] data, CancellationToken token = default)
         => Shape<T>() is { } shape ? new(s_serializer.Deserialize(data, shape, token)) : fallback.DeserializeAsync<T>(data, token);
+
+    private ITypeShape<T>? Shape<T>()
+        => typeof(T) == typeof(FusionCacheDistributedEntry<EncodedBytes>)
+            || (binaryTags && typeof(T) == typeof(FusionCacheDistributedEntry<long>))
+            ? GeneratedTypeShapeProvider.GetTypeShape<T>()
+            : null;
 }

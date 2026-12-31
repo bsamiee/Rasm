@@ -59,11 +59,9 @@ public sealed record WorkOutcome(
     NodaTime.Duration Delay = default,
     Option<string> Detail = default) {
     public static WorkOutcome Complete { get; } = new(WorkStatus.Completed);
-
     public static WorkOutcome Cancel { get; } = new(WorkStatus.Cancelled);
 
     public static WorkOutcome Retry(NodaTime.Duration delay = default, Option<string> detail = default) => new(WorkStatus.Ready, delay, detail);
-
     public static WorkOutcome DeadLetter(string detail) => new(WorkStatus.DeadLettered, Detail: detail);
 }
 
@@ -94,35 +92,22 @@ public sealed record Lease<TData, TCheckpoint>(string Queue, Guid Id, string Par
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ReleaseAction {
     public sealed record Cancel : ReleaseAction;
-
     public sealed record Requeue(Option<NodaTime.Duration> Delay) : ReleaseAction;
-
     public sealed record Reclaim(Option<NodaTime.Duration> StaleAfter) : ReleaseAction;
-
     public sealed record Prioritize(int Priority) : ReleaseAction;
 }
 
 public sealed record WorkerOptions(NodaTime.Duration LeaseDuration, NodaTime.Duration HeartbeatInterval, TimeProvider Clock) {
     public NodaTime.Duration InitialBackoff { get; init; } = NodaTime.Duration.FromMilliseconds(250);
-
     public NodaTime.Duration MaxBackoff { get; init; } = NodaTime.Duration.FromSeconds(5);
-
     public NodaTime.Duration BusyRetryDelay { get; init; } = NodaTime.Duration.FromMilliseconds(50);
-
     public NodaTime.Duration MaxBusyRetryDelay { get; init; } = NodaTime.Duration.FromSeconds(1);
-
     public int MaxBusyRetries { get; init; } = 8;
-
     public Option<int> MaxActive { get; init; }
-
     public bool StopWhenIdle { get; init; }
-
     public Option<int> MaxLeases { get; init; }
-
     public Func<Error, WorkOutcome> OnFailure { get; init; } = static error => WorkOutcome.Retry(detail: Some(error.Message));
-
     public Func<WorkOutcome> OnShutdown { get; init; } = static () => WorkOutcome.Retry(detail: Some("worker stopping"));
-
     public Option<Func<CancellationToken, ValueTask>> WaitForSignal { get; init; }
 
     internal Fin<Unit> Validated()
@@ -150,19 +135,16 @@ public sealed class LeaseScope<TData, TCheckpoint> {
     private readonly Atom<(Instant ExpiresAt, long Renewed)> _held;
     private readonly Atom<Option<(LeaseOutcome Outcome, Option<Error> Cause)>> _loss = Atom(Option<(LeaseOutcome Outcome, Option<Error> Cause)>.None);
 
+    public Lease<TData, TCheckpoint> Lease { get; }
+    public CancellationToken Token { get; }
+
     internal LeaseScope(Store store, Lease<TData, TCheckpoint> lease, WorkerOptions options, CancellationTokenSource work)
         => (_store, Lease, _options, _work, Token, _held) = (store, lease, options, work, work.Token, Atom((lease.ExpiresAt, Renewed: options.Clock.GetTimestamp())));
 
-    public Lease<TData, TCheckpoint> Lease { get; }
-
-    public CancellationToken Token { get; }
-
     public Instant ExpiresAt => _held.Value.ExpiresAt;
-
     internal Option<(LeaseOutcome Outcome, Option<Error> Cause)> Loss => _loss.Value;
 
     public IO<LeaseTransition> Renew() => Applied(Lease.Renew(_options.LeaseDuration), identity);
-
     public IO<LeaseTransition> Checkpoint(TCheckpoint state, bool renew = true) => Applied(Lease.Checkpoint(state, Extension(renew)), identity);
 
     public IO<TResult> Checkpoint<TResult>(Func<Store, IO<(TCheckpoint State, TResult Result)>> work, bool renew = true)

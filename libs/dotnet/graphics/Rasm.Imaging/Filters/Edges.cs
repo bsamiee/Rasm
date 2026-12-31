@@ -43,21 +43,13 @@ public sealed record ContourLine(
     VaryingNumber Width,
     params Seq<(ContourMarks Marks, Picture Guide)> Sources) {
     public Option<UnitsNet.Length> World { get; init; }
-
     public Seq<VaryingNumber> Shares { get; init; }
-
     public Option<(Field Field, float Maximum)> Taper { get; init; }
-
     public Option<(NoiseSource Noise, HashSeed Seed, float Share)> Unevenness { get; init; }
-
     public VaryingNumber Alignment { get; init; } = new(0f);
-
     public VaryingNumber Wobble { get; init; } = new(0f);
-
     public VaryingNumber Breaks { get; init; } = new(0f);
-
     public float Spacing { get; init; }
-
     public uint Seed { get; init; }
 }
 
@@ -83,12 +75,9 @@ public sealed partial class EdgeOperator {
     public static readonly EdgeOperator Laplacian3 = new("laplacian-3", KnownEdgeDetectorKernels.Laplacian3x3);
     public static readonly EdgeOperator Laplacian5 = new("laplacian-5", KnownEdgeDetectorKernels.Laplacian5x5);
     public static readonly EdgeOperator LaplacianOfGaussian = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(LaplacianOfGaussian)), KnownEdgeDetectorKernels.LaplacianOfGaussian);
+
     public static readonly EdgeOperator Emboss = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Emboss)),
         Sobel.Kernels.Tail.Map(static slope => slope with { Weights = slope.Weights.SetItem(slope.Weights.Length / 2, 1f) }).Strict(), strongest: true);
-
-    public Seq<ImageFilter.Correlation> Kernels { get; }
-    public bool Strongest { get; }
-    public float Gain { get; }
 
     private static readonly ColorTransform s_hueMagnitude = ColorTransform.Of([
         new ColorTransform.Exponent(ExponentStyle.Basic, new Vector3(2f)),
@@ -96,8 +85,11 @@ public sealed partial class EdgeOperator {
         new ColorTransform.Exponent(ExponentStyle.Basic, new Vector3(2f), Inverted: true),
     ]);
 
-    private EdgeOperator(string key, EdgeDetectorKernel kernel) : this(key, [kernel.KernelXY], strongest: false) { }
+    public Seq<ImageFilter.Correlation> Kernels { get; }
+    public bool Strongest { get; }
+    public float Gain { get; }
 
+    private EdgeOperator(string key, EdgeDetectorKernel kernel) : this(key, [kernel.KernelXY], strongest: false) { }
     private EdgeOperator(string key, EdgeDetector2DKernel kernel) : this(key, [kernel.KernelX, kernel.KernelY], strongest: false) { }
 
     private EdgeOperator(string key, EdgeDetectorCompassKernel kernel)
@@ -135,6 +127,7 @@ public sealed record BrightnessKey : IEffect<BrightnessKey> {
     public static BrightnessKey Edges { get; } = new() { Span = Some(ShortSideLength.Create(PixelExtent.Reference.Share(1d))), Threshold = Fraction.Clamped(0.1f) };
 
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)][Usual(0.1d, 0.9d)] public Fraction Threshold { get; init; } = Fraction.Half;
+
     public Fraction Softness { get; init; } = Fraction.Clamped(0.05f);
     public Option<ShortSideLength> Span { get; init; }
     public bool Inverted { get; init; }
@@ -157,25 +150,28 @@ public sealed record BrightnessKey : IEffect<BrightnessKey> {
 }
 
 public sealed record EdgeMatte(ThresholdMatte Matte, float Reach = 1f) : ImageFilter;
-
 public sealed record ThresholdMatte(Vector4 Foreground, Vector4 Background, float Threshold, float Softness, Gamut Working) : PositionalOperation;
 
 public sealed record EdgeSource(EdgeChannel Channel, Gamut Working) : PositionalOperation;
 
 public sealed record EdgeDetect : IEffect<EdgeDetect> {
+    public static EdgeDetect Default { get; } = new();
+
     public EdgeOperator Operator { get; init; } = EdgeOperator.Canny;
     public EdgeChannel Source { get; init; } = EdgeChannel.Luma;
     public Option<EdgeLines> Lines { get; init; } = new EdgeLines { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d) };
     public Option<ShortSideLength> Softening { get; init; }
+
     [Range(0d, 1d)]
     public float LowThreshold { get; init; } = new CannyEdges().Low;
+
     [Range(0d, 1d)]
     public float HighThreshold { get; init; } = new CannyEdges().High;
+
     [Range(0, CannyEdges.MostHysteresisPasses)]
     public Option<int> HysteresisPasses { get; init; }
-    public bool Perceptual { get; init; }
 
-    public static EdgeDetect Default { get; } = new();
+    public bool Perceptual { get; init; }
 
     public EffectNeeds Needs
         => Lines.Bind(static lines => lines.Width).Filter(static width => (float)width.Value > 0f).Map(static width => width.Needs).IfNone(EffectNeeds.None);
@@ -214,7 +210,6 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
             None: () => Some<EffectResult>(input.Recolored(Detected(input, context))));
 
     private Picture Detected(Picture input, EffectContext context) => Operator.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas), Tracing(context));
-
     private CannyEdges Tracing(EffectContext context) => new(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Canvas)), HysteresisPasses, Perceptual);
 }
 
@@ -223,6 +218,7 @@ public sealed record InkLines : IEffect<InkLines> {
     public static InkLines Brush { get; } = new() { Width = ShortSideLength.Create(PixelExtent.Reference.Share(4d)), Fill = 0.15f };
 
     [Range(0d, double.PositiveInfinity)][Usual(0.0005d, 0.004d)] public ShortSideLength Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
+
     public ShortSideLength Smoothing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
     public float Threshold { get; init; } = 0.025f;
     public Fraction Softness { get; init; } = Fraction.Clamped(0.02f);
@@ -232,6 +228,7 @@ public sealed record InkLines : IEffect<InkLines> {
     public Unicolour Paper { get; init; } = new(ColourSpace.Rgb, 1d);
 
     public bool Idle => (float)Width is 0f;
+
     public Option<EffectReach> Reach(EffectContext context) => context.Reach(Lines(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
@@ -250,11 +247,15 @@ public sealed record CoherentLines(float Width, float Threshold, float Softness,
 public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 0.1f) {
     public Unicolour Line { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
     public Option<Unicolour> Fill { get; init; }
+
     [Range(0d, 1d)]
     public float ToneStrength { get; init; }
+
     public Option<ShortSideLength> ToneSoftening { get; init; }
+
     [Range(0d, 1d)]
     public float WidthByStrength { get; init; }
+
     public Option<Varying<ShortSideLength>> Width { get; init; } = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
 
     internal Option<Picture> Toned(Picture input, EffectContext context, Option<Vector4> fill, Vector4 ink, Option<ShortSideLength> softening)

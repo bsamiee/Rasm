@@ -52,7 +52,6 @@ public sealed record WindowLayout(string Name) {
            select unit;
 
     private bool IsNamed(string name) => StringComparer.OrdinalIgnoreCase.Equals(Name, name);
-
     private bool Shadowed(Seq<WindowLayout> layouts) => layouts.Exists(layout => layout.BuiltIn && layout.IsNamed(Name));
 
     private Fin<WindowLayout> Resolve(Seq<WindowLayout> layouts)
@@ -100,7 +99,6 @@ public static class OpenToolbars {
 
     extension(ToolbarFile file) {
         public Seq<ToolbarGroup> Containers => Conversions.Rows(toSeq(Range(0, file.GroupCount)).Map(file.GetGroup));
-
         public Seq<Toolbar> Toolbars => Conversions.Rows(toSeq(Range(0, file.ToolbarCount)).Map(file.GetToolbar));
 
         public Preference<bool> Visible(ToolbarGroup container, Option<RhinoDoc> doc = default)
@@ -136,7 +134,6 @@ public static class OpenToolbars {
 internal static class ToolbarCallbacks {
     private sealed record Listed(Guid Id, string English, string Local) {
         public bool Names(string name) => StringComparer.OrdinalIgnoreCase.Equals(English, name) || StringComparer.OrdinalIgnoreCase.Equals(Local, name);
-
         public bool Ends(string name) => Seq(English, Local).Exists(text => StringComparer.OrdinalIgnoreCase.Equals(text[(text.LastIndexOf('.') + 1)..], name));
     }
 
@@ -172,7 +169,6 @@ internal static class ToolbarCallbacks {
                     : None);
 
     internal static IO<Unit> ImportLayout(RhinoDoc doc, FilePath file) => Answered(s_importLayout, doc, args => args.Set("filename", file.To()), file);
-
     internal static IO<Unit> RestoreLayout(RhinoDoc doc, string name) => Answered(s_restoreLayout, doc, args => args.Set("name", name), name);
 
     internal static IO<Unit> RestoreLayoutById(RhinoDoc doc, Guid id)

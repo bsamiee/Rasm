@@ -85,5 +85,6 @@ internal static class ObjectDeclaration<TMarker> where TMarker : IDefined<Object
     internal static ObjectDefinition Definition { get; } = TMarker.Definition;
 
     private static readonly Lazy<Fin<ObjectFactory>> s_factory = new(static () => Try.lift(static () => Definition.Host<TMarker>()).Run());
+
     internal static Fin<ObjectFactory> Factory() => s_factory.Value;
 }

@@ -53,11 +53,8 @@ public sealed partial class RelationKind {
 }
 
 public sealed record ComponentRelation(ComponentIdentity Source, ComponentIdentity Target, RelationKind Kind) : IEdge<ComponentIdentity>;
-
 public sealed record DanglingLink(Guid Source, RelationKind Kind, Either<int, Guid> Reference);
-
 public sealed record DuplicateIndex(ModelComponentType Type, int Index, Guid Kept, Guid Duplicate);
-
 public sealed record ArchiveDiff(FrozenSet<ComponentIdentity> Added, FrozenSet<ComponentIdentity> Removed, FrozenSet<ComponentRelation> Linked, FrozenSet<ComponentRelation> Unlinked);
 
 public sealed class ArchiveGraph(IBidirectionalGraph<ComponentIdentity, ComponentRelation> components, Seq<DanglingLink> dangling, HashMap<Guid, string> sources) {
@@ -66,11 +63,8 @@ public sealed class ArchiveGraph(IBidirectionalGraph<ComponentIdentity, Componen
     private FrozenSet<ComponentIdentity> Supplied { get; init; } = [];
 
     public IBidirectionalGraph<ComponentIdentity, ComponentRelation> Components { get; } = components.ToArrayBidirectionalGraph();
-
     public Seq<DanglingLink> Dangling { get; } = dangling.Strict();
-
     public HashMap<Guid, string> Sources { get; } = sources;
-
     public Seq<DuplicateIndex> Duplicates { get; private init; }
 
     // --- [MEASURES]

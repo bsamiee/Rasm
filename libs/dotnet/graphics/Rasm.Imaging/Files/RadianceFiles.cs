@@ -13,23 +13,7 @@ namespace Rasm.Imaging.Files;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class RadianceFiles {
-    private const string Format = "FORMAT";
-    private const string Rgbe = "32-bit_rle_rgbe";
-    private const string Xyze = "32-bit_rle_xyze";
-    private const string Software = "SOFTWARE";
-    private const string Captured = "CAPDATE";
-    private const string Universal = "GMT";
-    private const string Exposure = "EXPOSURE";
-    private const string Correction = "COLORCORR";
-    private const string Primaries = "PRIMARIES";
-    private const int LongestLiteral = 128;
-    private static readonly SearchValues<char> s_breaks = SearchValues.Create("\0\r\n");
-
-    internal static bool Detected(ReadOnlySpan<byte> header) => header.StartsWith("#?"u8);
-
     private sealed record Header(Seq<(string Key, string Value)> Variables, (char Name, bool Ascends, int Count) Lines, (char Name, bool Ascends, int Count) Samples) {
-        public Option<string> Find(string key) => Variables.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value);
-
         public FileMetadata Metadata {
             get {
                 Option<TimeSpan> offset =
@@ -55,50 +39,8 @@ internal static class RadianceFiles {
                     _ => None,
                 }).ToFin(Fault.Of(ImagingReason.Malformed, row))).As()
                 .Map(static gains => Vector3.One / gains.Fold(Vector3.One, static (total, gain) => total * gain));
-    }
 
-    private static bool Reserved(string key) => key is Format or Software or Captured or Universal or Exposure or Correction or Primaries;
-
-    // --- [READING]
-
-    internal static IO<OpenedImage> Image(ImageBytes bytes, string path)
-        => from stream in use(() => PictureFile.Reader(bytes))
-           from header in IO.lift(() => Opened(stream, path))
-           let lines = new Scanlines(stream, header)
-           select OpenedImage.Of(header.Metadata, reading => IO.lift(Pixels(lines, header, path, reading)));
-
-    private static Fin<PixelReader> Pixels(Scanlines lines, Header header, string path, ImageReading reading)
-        => from stated in header.Content
-           from gain in header.Gain
-           from space in header.Find(Format).IfNone(Rgbe) switch {
-               Rgbe => Fin.Succ(Matrix4x4.Identity),
-               Xyze => stated.Encoding.Map(static encoding => encoding.Gamut.FromXyz).IfNone(Matrix4x4.Identity),
-               var other => Fault.Of(ImagingReason.Unsupported, (path, other)),
-           }
-           from extent in header.Lines.Name is 'X'
-               ? PixelExtent.Validated(header.Lines.Count, header.Samples.Count) : PixelExtent.Validated(header.Samples.Count, header.Lines.Count)
-           let light = space * Matrix4x4.CreateScale(gain)
-           let content = reading.Values ? new PixelContent.Values() : stated
-           select PixelReader.Decoded(extent, content, path, reading.Partial, (region, canvas, token) => lines.Fill(region, light, canvas, token).AsEnumerable());
-
-    private static Fin<Header> Opened(Stream stream, string path) {
-        Seq<string> lines = toSeq(Enumerable.InfiniteSequence(0, 1).Select(_ => Line()).TakeWhile(static line => line.Length > 0)).Strict();
-        string resolution = Line();
-        return from first in Axis(resolution, 0)
-               from second in Axis(resolution, 1)
-               from crossed in Fault.Unless(first.Name != second.Name, ImagingReason.Malformed, resolution)
-               let variables = lines.Filter(static line => line[0] is not '#')
-                   .Choose(static line => line.Split('=', 2) is [{ Length: > 0 } key, var value] ? Some((Key: key.Trim(), Value: value.Trim())) : None).Strict()
-               select new Header(variables, first, second);
-
-        string Line() => Encoding.UTF8.GetString([.. Enumerable.InfiniteSequence(0, 1).Select(_ => stream.ReadByte())
-            .TakeWhile(static next => next is not ('\n' or -1)).Select(static next => (byte)next)]).TrimEnd('\r');
-
-        Fin<(char Name, bool Ascends, int Count)> Axis(string text, int at)
-            => text.Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: 4 } parts && parts[2 * at] is [('+' or '-') and var sign, ('X' or 'Y') and var name]
-                && int.TryParse(parts[2 * at + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int count) && count > 0
-                    ? (name, (sign is '+') == (name is 'X'), count)
-                    : Fault.Of(ImagingReason.Malformed, (path, text));
+        public Option<string> Find(string key) => Variables.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value);
     }
 
     private sealed class Scanlines(Stream stream, Header header) {
@@ -147,6 +89,65 @@ internal static class RadianceFiles {
                 return true;
             }
         }
+    }
+
+    private const string Format = "FORMAT";
+    private const string Rgbe = "32-bit_rle_rgbe";
+    private const string Xyze = "32-bit_rle_xyze";
+    private const string Software = "SOFTWARE";
+    private const string Captured = "CAPDATE";
+    private const string Universal = "GMT";
+    private const string Exposure = "EXPOSURE";
+    private const string Correction = "COLORCORR";
+    private const string Primaries = "PRIMARIES";
+    private const int LongestLiteral = 128;
+
+    private static readonly SearchValues<char> s_breaks = SearchValues.Create("\0\r\n");
+
+    internal static bool Detected(ReadOnlySpan<byte> header) => header.StartsWith("#?"u8);
+
+    private static bool Reserved(string key) => key is Format or Software or Captured or Universal or Exposure or Correction or Primaries;
+
+    // --- [READING]
+
+    internal static IO<OpenedImage> Image(ImageBytes bytes, string path)
+        => from stream in use(() => PictureFile.Reader(bytes))
+           from header in IO.lift(() => Opened(stream, path))
+           let lines = new Scanlines(stream, header)
+           select OpenedImage.Of(header.Metadata, reading => IO.lift(Pixels(lines, header, path, reading)));
+
+    private static Fin<PixelReader> Pixels(Scanlines lines, Header header, string path, ImageReading reading)
+        => from stated in header.Content
+           from gain in header.Gain
+           from space in header.Find(Format).IfNone(Rgbe) switch {
+               Rgbe => Fin.Succ(Matrix4x4.Identity),
+               Xyze => stated.Encoding.Map(static encoding => encoding.Gamut.FromXyz).IfNone(Matrix4x4.Identity),
+               var other => Fault.Of(ImagingReason.Unsupported, (path, other)),
+           }
+           from extent in header.Lines.Name is 'X'
+               ? PixelExtent.Validated(header.Lines.Count, header.Samples.Count) : PixelExtent.Validated(header.Samples.Count, header.Lines.Count)
+           let light = space * Matrix4x4.CreateScale(gain)
+           let content = reading.Values ? new PixelContent.Values() : stated
+           select PixelReader.Decoded(extent, content, path, reading.Partial, (region, canvas, token) => lines.Fill(region, light, canvas, token).AsEnumerable());
+
+    private static Fin<Header> Opened(Stream stream, string path) {
+        Seq<string> lines = toSeq(Enumerable.InfiniteSequence(0, 1).Select(_ => Line()).TakeWhile(static line => line.Length > 0)).Strict();
+        string resolution = Line();
+        return from first in Axis(resolution, 0)
+               from second in Axis(resolution, 1)
+               from crossed in Fault.Unless(first.Name != second.Name, ImagingReason.Malformed, resolution)
+               let variables = lines.Filter(static line => line[0] is not '#')
+                   .Choose(static line => line.Split('=', 2) is [{ Length: > 0 } key, var value] ? Some((Key: key.Trim(), Value: value.Trim())) : None).Strict()
+               select new Header(variables, first, second);
+
+        string Line() => Encoding.UTF8.GetString([.. Enumerable.InfiniteSequence(0, 1).Select(_ => stream.ReadByte())
+            .TakeWhile(static next => next is not ('\n' or -1)).Select(static next => (byte)next)]).TrimEnd('\r');
+
+        Fin<(char Name, bool Ascends, int Count)> Axis(string text, int at)
+            => text.Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: 4 } parts && parts[2 * at] is [('+' or '-') and var sign, ('X' or 'Y') and var name]
+                && int.TryParse(parts[2 * at + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int count) && count > 0
+                    ? (name, (sign is '+') == (name is 'X'), count)
+                    : Fault.Of(ImagingReason.Malformed, (path, text));
     }
 
     private static bool Scanline(Stream stream, Span<byte> planes, int width) {

@@ -10,17 +10,17 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record WireframeEdges {
-    private WireframeEdges(rhino_geometry_display display, double angle = 0d) => (Display, Angle) = (display, angle);
-
     public static WireframeEdges None { get; } = new(rhino_geometry_display.@default);
     public static WireframeEdges All { get; } = new(rhino_geometry_display.edges);
     public static WireframeEdges Boundary { get; } = new(rhino_geometry_display.boundary);
 
-    public static WireframeEdges Features(double angle)
-        => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle).Map(_ => new WireframeEdges(rhino_geometry_display.features, angle)).ThrowIfFail();
-
     internal rhino_geometry_display Display { get; }
     internal double Angle { get; }
+
+    private WireframeEdges(rhino_geometry_display display, double angle = 0d) => (Display, Angle) = (display, angle);
+
+    public static WireframeEdges Features(double angle)
+        => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle).Map(_ => new WireframeEdges(rhino_geometry_display.features, angle)).ThrowIfFail();
 }
 
 public sealed record WireframePreview {
@@ -49,6 +49,8 @@ public sealed record WireframePreview {
     public Option<WidgetMaterial> Material { get; init; }
     public Option<GrasshopperDisplayMaterial> Pattern { get; init; }
     public Option<WidgetStyle> SilhouetteStyle { get; init; }
+
+    // --- [PREVIEW]
 
     public Widget Of(params Seq<GeometryBase> geometry)
         => Of(new WidgetPart(geometry.Map<Primitive>(static shape => new Primitive.Geometry(shape)).Strict()));
@@ -137,6 +139,8 @@ public sealed record WireframePreview {
                     }),
         };
     }
+
+    // --- [EDGES]
 
     internal static T WithEdges<T>(Primitive.Geometry shape, RhinoViewport viewport, Transform model, Tolerances tolerances, Func<Line[], T> lines, Func<Seq<Curve>, T> curves) {
         return shape.Value.Disposed ? curves([]) : (shape.Display, shape.Value) switch {

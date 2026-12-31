@@ -32,11 +32,11 @@ public sealed record JobPlan(RenderJob Job, Option<FileOutput> Output, Func<JobF
 public abstract record RenderProgram {
     private const int Format = 1;
 
-    private protected RenderProgram(string name, int version) => (Name, Version, Oldest) = (name, version, version);
-
     public string Name { get; }
     public int Version { get; }
     public int Oldest { get; init; }
+
+    private protected RenderProgram(string name, int version) => (Name, Version, Oldest) = (name, version, version);
 
     internal Seq<string> Partitions => toSeq(Enumerable.Range(Oldest, Version - Oldest + 1)).Map(version => Partition(Name, version)).Strict();
 

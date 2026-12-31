@@ -30,24 +30,17 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
     };
 
     public Option<ViewportTarget> Source { get; init; }
-
     public Option<CameraView> Camera { get; init; }
-
     public Func<ViewInfo, IO<Unit>> Stage { get; init; } = static _ => unitIO;
-
     public ViewportSet Targets { get; init; } = ViewportTarget.Active;
-
     public bool MatchAspect { get; init; }
 
     public HostSetting Projection { get; init; }
-
     public HostSetting ConstructionPlane { get; init; }
-
     public HostSetting ClippingPlanes { get; init; }
-
     public HostSetting DisplayMode { get; init; }
 
-    // --- [STATE]
+    // --- [LIFECYCLE]
 
     protected override IO<Unit> SaveCore(RhinoDoc doc)
         => Source.Match(
@@ -75,11 +68,8 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
             select unit).Bracket().OnMainThread;
 
     protected override IO<Unit> RenameCore(RhinoDoc doc, string from, string to) => Calls.Accepted(() => doc.NamedViews.Rename(from, to));
-
     protected override IO<Unit> DeleteCore(RhinoDoc doc) => Written(doc, Name, _ => Put(doc, Name, None));
-
     protected override IO<Unit> ArchiveCore(RhinoDoc doc, File3dm archive) => Read(doc, view => IO.lift(() => archive.AllNamedViews.Add(view)));
-
     protected override IO<DocumentHold> Hold(RhinoDoc doc) => Held(doc, Targets);
 
     public IO<Unit> TransformBy(RhinoDoc doc, Transform xform)
@@ -129,7 +119,6 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
             .Bind(indices => indices.MapM(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket())).OnMainThread;
 
     private static Option<Guid> Identified(ViewInfo view) => Conversions.Present(view.NamedViewId) || Conversions.Present(view.Viewport.Id);
-
     private static NamedViewState Of(ViewInfo view) => new(view.Name) { Id = Identified(view) };
 
     private static Option<NamedViewState> Matched(RhinoDoc doc, RhinoViewport viewport, CameraView camera, Space space, Tolerances tolerances) {
@@ -182,6 +171,9 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
     private static IO<Unit> Added(RhinoDoc doc, ViewInfo view) => IO.lift(() => Conversions.Required(Conversions.Present(doc.NamedViews.Add(view)))).Map(unit);
 
     // --- [VIEWPORTS]
+
+    private static (bool Projection, bool Plane, bool Clipping, bool Mode) Settings
+        => (ViewSettings.DefinedViewSetProjection, ViewSettings.DefinedViewSetCPlane, ViewSettings.DefinedViewSetClippingPlanes, ViewSettings.DefinedViewSetDisplayMode);
 
     public static IO<Unit> Shown(RhinoDoc doc, string name, RhinoViewport free)
         => (from index in Find(doc, name)
@@ -246,9 +238,6 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
             return Fault.Unless(viewport.PushViewInfo(view, includeTraceImage: true), RhinoReason.Declined, view.Name);
         });
     }
-
-    private static (bool Projection, bool Plane, bool Clipping, bool Mode) Settings
-        => (ViewSettings.DefinedViewSetProjection, ViewSettings.DefinedViewSetCPlane, ViewSettings.DefinedViewSetClippingPlanes, ViewSettings.DefinedViewSetDisplayMode);
 
     private static Fin<Unit> WithSettings((bool Projection, bool Plane, bool Clipping, bool Mode) settings, Func<Fin<Unit>> restore) {
         (bool Projection, bool Plane, bool Clipping, bool Mode) prior = Settings;

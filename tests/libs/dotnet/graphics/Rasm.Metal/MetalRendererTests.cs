@@ -326,8 +326,6 @@ public sealed class RendererOwnershipTests(TestHost host) {
         Assert.Equal(new Vector4(1f, 2f, 3f, 1f), Assert.Single(TextureSamples.Read(staying)));
     }
 
-    // --- [CONTENT]
-
     [Theory(Timeout = 15000)]
     [InlineData(false, 0.875f, 0.25f, 0.625f)]
     [InlineData(true, 0.625f, 0.375f, 0.375f)]

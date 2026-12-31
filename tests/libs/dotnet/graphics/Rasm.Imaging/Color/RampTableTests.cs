@@ -35,12 +35,6 @@ public sealed class RampTableTests {
         _ = Expect.FailedReason(RampTable.Of(Ramp(), Gamut.StandardRgb, count: 1), ImagingReason.Range);
     }
 
-    private static ColorRamp.Smooth Ramp()
-        => new([
-            new RampStop(new Unicolour(ColourSpace.RgbLinear, 0.2d, 0.4d, 0.8d), Fraction.Clamped(0.25f)),
-            new RampStop(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d), Fraction.Clamped(0.75f)),
-        ]) { Space = ColourSpace.RgbLinear };
-
     [Fact]
     public void AnIntegralSamplesCellCentersEvenWhenThereIsOnlyOneCell() {
         ColorRamp ramp = new ColorRamp.Smooth([
@@ -66,4 +60,10 @@ public sealed class RampTableTests {
             new Unicolour(wide, ColourSpace.RgbLinear, light.X, light.Y, light.Z).Chromaticity, 1e-4d,
             static (expected, actual) => double.Hypot(expected.X - actual.X, expected.Y - actual.Y));
     }
+
+    private static ColorRamp.Smooth Ramp()
+        => new([
+            new RampStop(new Unicolour(ColourSpace.RgbLinear, 0.2d, 0.4d, 0.8d), Fraction.Clamped(0.25f)),
+            new RampStop(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d), Fraction.Clamped(0.75f)),
+        ]) { Space = ColourSpace.RgbLinear };
 }

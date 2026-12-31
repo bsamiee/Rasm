@@ -47,9 +47,7 @@ internal sealed class CommandScope {
     private List<MPSImage> _images = [];
 
     internal MetalRenderer Renderer { get; }
-
     internal CommandStream Stream { get; }
-
     internal Option<(UInt128 Digest, GraphicsStream Stream)> Coding { get; init; }
 
     internal CommandScope(
@@ -250,7 +248,6 @@ internal sealed class CommandScope {
     }
 
     private Unit Ended(bool completed) => Optional(Interlocked.Exchange(ref _temporal, value: null)).Iter(frame => frame.Ended(completed));
-
     internal Unit Drained() => _publishing.IsSome ? unit : ReleaseImages();
 
     internal Error Abandon(Error error) {
@@ -557,7 +554,6 @@ internal sealed class CommandScope {
             work.Role.Match<object>(Some: static role => role, None: static () => nameof(Picture.Frame))))).Map(static found => found.Texture);
 
     private Option<IMTLTexture> Known(TextureKey key) => Stream.Resources.Found(key).Map(texture => Dated(texture, key.Digest, key.Content));
-
     private IMTLTexture Filled(TextureKey key, TextureLease texture) => Dated(Stream.Resources.Filled(key, texture), key.Digest, key.Content);
 
     private IO<IMTLTexture> Uploaded(Node node, PixelSource source) {

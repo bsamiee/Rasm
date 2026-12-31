@@ -25,20 +25,23 @@ public sealed class EtoPaneHost : OverlayHost {
     private sealed record Seat(Option<Key> Pane, Drawable Surface, PixelLayout Layout, RasterSurface Backing, Option<FloatingForm> Form) : IDisposable {
         internal required EtoTextInput Text { get; init; }
 
-        public void Dispose() => Released.Run();
-
         internal IO<Unit> Released
             => (Seq(IO.lift(Text.Dispose))
                 + Form.ToSeq().Bind(static form => Seq(IO.lift(form.Close), IO.lift(() => ignore(form.Content = null))))
                 + Seq(IO.lift(() => ignore(Surface.Content = null)), IO.lift(Layout.Dispose), IO.lift(Surface.Dispose))
                 + Form.ToSeq().Map(static form => IO.lift(form.Dispose))
                 + Seq(IO.lift(Backing.Dispose))).RunEvery();
+
+        public void Dispose() => Released.Run();
     }
 
     private sealed class PaneView : IPaneView {
         private readonly EtoPaneHost _host;
         private readonly PlacedControls<NativeSlot> _controls;
         private Option<ResourceLease> _lease;
+
+        internal Seat Seat { get; }
+        public PresentedPane Pane { get; private set; }
 
         internal PaneView(EtoPaneHost host, Seat seat, PresentedPane pane) {
             (_host, Seat, Pane) = (host, seat, pane);
@@ -51,14 +54,8 @@ public sealed class EtoPaneHost : OverlayHost {
             }), Detached)), (slot, at) => IO.lift(() => Slotted(slot, at)), Detached);
         }
 
-        internal Seat Seat { get; }
-
-        public PresentedPane Pane { get; private set; }
-
         public Option<PaneRenderer> Renderer => _host._renderer;
-
         internal SKPoint Local => Seat.Form.IsSome ? SKPoint.Empty : Pane.Frame.Location + _host._placed.Shift;
-
         internal bool HoldsKeyboard => _controls.Controls.Values.Any(static slot => slot.Control.HasFocus || (EtoAppearance.Wpf(slot.Clip) && KeyboardWithin(slot.Clip)));
 
         // --- [PRESENTING]
@@ -81,12 +78,6 @@ public sealed class EtoPaneHost : OverlayHost {
         }
 
         public void Invalidate() => Redraw([SKRect.Create(Pane.Frame.Size)]);
-
-        private void Redraw(Seq<SKRect> areas) {
-            SKPoint local = Local;
-            areas.Iter(area => Seat.Surface.Invalidate(Rectangle.Ceiling(new RectangleF(area.Left + local.X, area.Top + local.Y, area.Width, area.Height)), invalidateChildren: false));
-        }
-
         public void Underlaid() => Invalidate();
 
         internal Fin<ResourceLease> Draw(SKCanvas canvas, PaneRenderer renderer, PaintDevice device) {
@@ -96,6 +87,11 @@ public sealed class EtoPaneHost : OverlayHost {
             canvas.ClipRect(floated ? SKRect.Create(Pane.Frame.Size) : Pane.LocalClip);
             PaneBackdrop backdrop = new() { Behind = _host.Behind(Pane, device) };
             return renderer.Render(canvas, Pane.Painting, backdrop, opacity: floated ? 1f : Pane.Opacity).RunSafe();
+        }
+
+        private void Redraw(Seq<SKRect> areas) {
+            SKPoint local = Local;
+            areas.Iter(area => Seat.Surface.Invalidate(Rectangle.Ceiling(new RectangleF(area.Left + local.X, area.Top + local.Y, area.Width, area.Height)), invalidateChildren: false));
         }
 
         // --- [CONTROLS]
@@ -148,6 +144,11 @@ public sealed class EtoPaneHost : OverlayHost {
                     None: () => IO.lift(Invalidate))).RunEvery();
     }
 
+    internal static HostThread Main { get; } = new(static () => Application.Instance is not { IsUIThread: false }, static work => {
+        if (Application.Instance is { } app) app.AsyncInvoke(work);
+        else work();
+    });
+
     private readonly TimeProvider _clock;
     private readonly SKSurfaceProperties _properties = new(SKPixelGeometry.Unknown);
     private readonly PaintDevice.Raster _raster = new();
@@ -155,6 +156,7 @@ public sealed class EtoPaneHost : OverlayHost {
     private readonly Seat _docked;
     private readonly EventHandler _rendered;
     private readonly IDisposable _appearing;
+
     private CoveredWindows? _covered;
     private Option<Window> _window;
     private Option<(Seat Seat, DataTransfer Transfer)> _dropping;
@@ -166,14 +168,7 @@ public sealed class EtoPaneHost : OverlayHost {
     private bool _rendering;
     private bool _awaitingTick;
 
-    internal static HostThread Main { get; } = new(static () => Application.Instance is not { IsUIThread: false }, static work => {
-        if (Application.Instance is { } app) app.AsyncInvoke(work);
-        else work();
-    });
-
     public Func<Key, Option<AccessibilityNode>, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
-
-    public Drawable Docked => _docked.Surface;
 
     public EtoPaneHost(TimeProvider clock) : base(Main) {
         _clock = clock;
@@ -193,13 +188,12 @@ public sealed class EtoPaneHost : OverlayHost {
         })).Run();
     }
 
+    public Drawable Docked => _docked.Surface;
     private Seq<PaneView> Views => toSeq(Panes.Values).Map(static held => (PaneView)held);
+    private Seq<Seat> Seats => Views.Map(static held => held.Seat).Filter(static seat => seat.Form.IsSome).Add(_docked);
+    private bool FloatHasFocus => Seats.Exists(static seat => seat.Form.Exists(static form => form.HasFocus));
 
     private Option<PaneView> Viewed(Key pane) => Panes.Find(pane).Map(static held => (PaneView)held);
-
-    private Seq<Seat> Seats => Views.Map(static held => held.Seat).Filter(static seat => seat.Form.IsSome).Add(_docked);
-
-    private bool FloatHasFocus => Seats.Exists(static seat => seat.Form.Exists(static form => form.HasFocus));
 
     // --- [STAGE]
 
@@ -228,7 +222,6 @@ public sealed class EtoPaneHost : OverlayHost {
         => regions.Filter(held => root == Some(held.Root)).Map(static held => held.Frame) is { IsEmpty: false } frames ? frames.Tail.Fold(frames[0], SKRect.Union) : SKRect.Empty;
 
     private SKPoint Screened => Docked.Loaded && Docked.PointToScreen(PointF.Empty) is var at ? new SKPoint(at.X, at.Y) : SKPoint.Empty;
-
     private SKPoint Corner => Regions is { IsEmpty: false } regions ? Bounds(regions, Rooted(None)).Location : Screened;
 
     private static SKPoint Cornered((CoveredView Covered, nint Root, SKRect Frame) region)

@@ -39,6 +39,9 @@ internal sealed class VirtualExtentIndex {
         _starts = [.. toSeq(perLine is 1 ? extents : _grouped).Scan(0d, (start, extent) => start + extent + gap)];
     }
 
+    internal int LineCount => _starts.Length - 1;
+    internal float Total => LineCount is 0 ? 0f : (float)(_starts[^2] + Extent(LineCount - 1));
+
     internal static VirtualExtentIndex Of(View.List list, int perLine, float cross, float extent, float gap, Option<VirtualExtentIndex> prior) {
         float fallback = Usable(extent) ? extent : 1f;
         float space = float.IsFinite(gap) ? float.Max(gap, 0f) : 0f;
@@ -72,25 +75,11 @@ internal sealed class VirtualExtentIndex {
         }
     }
 
-    private static bool Usable(float extent) => extent is > 0f and < float.PositiveInfinity;
-
-    private static Option<float> Exact(View.List list, Key key) => list.ExactExtent.Map(read => read(key)).Filter(static value => value is >= 0f and < float.PositiveInfinity);
-
-    private Option<int> Position(Key key) => _positions.TryGetValue(key, out int index) ? Some(index) : None;
-
-    private float Extent(int line) => PerLine is 1 ? _items[line].Extent : _grouped[line];
-
-    internal int LineCount => _starts.Length - 1;
-
-    internal float Total => LineCount is 0 ? 0f : (float)(_starts[^2] + Extent(LineCount - 1));
-
     internal (float Start, float Extent) LineSpan(int line)
         => line >= 0 && line < LineCount ? ((float)_starts[line], Extent(line)) : (0f, 0f);
 
     internal Option<(int Track, float Start, float Extent)> SlotOf(Key key)
         => Position(key).Map(index => int.DivRem(index, PerLine)).Map(slot => (slot.Remainder, (float)_starts[slot.Quotient], Extent(slot.Quotient)));
-
-    private int LineAt(float offset) => LineCount <= 1 || offset <= 0f ? 0 : int.Clamp(_starts.AsSpan().UpperBound(offset) - 1, 0, LineCount - 1);
 
     internal (int First, int Last) VisibleLines(float low, float high) {
         int first = LineAt(low);
@@ -108,4 +97,10 @@ internal sealed class VirtualExtentIndex {
                 || before.Skip(first).Find(_positions.ContainsKey) || before.Take(first).Rev().Find(_positions.ContainsKey))
                 .Map(key => _starts[_positions[key] / PerLine] - prior._starts[prior._positions[key] / prior.PerLine]).IfNone(0d));
     }
+
+    private static bool Usable(float extent) => extent is > 0f and < float.PositiveInfinity;
+    private static Option<float> Exact(View.List list, Key key) => list.ExactExtent.Map(read => read(key)).Filter(static value => value is >= 0f and < float.PositiveInfinity);
+    private Option<int> Position(Key key) => _positions.TryGetValue(key, out int index) ? Some(index) : None;
+    private float Extent(int line) => PerLine is 1 ? _items[line].Extent : _grouped[line];
+    private int LineAt(float offset) => LineCount <= 1 || offset <= 0f ? 0 : int.Clamp(_starts.AsSpan().UpperBound(offset) - 1, 0, LineCount - 1);
 }

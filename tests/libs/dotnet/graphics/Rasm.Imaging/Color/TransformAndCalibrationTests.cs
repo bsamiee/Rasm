@@ -29,6 +29,8 @@ public sealed class TransformAndCalibrationTests {
         1f, 1f, 1f, 0f,
         0f, 0f, 0f, 1f);
 
+    private static ChartSamples Mixed(Matrix4x4 mix) => ChartSamples.Validated(s_measured.Chart, s_measured.Gamut, s_measured.Patches.Map(patch => Vector3.Transform(patch, mix))).ThrowIfFail();
+
     // --- [TRANSFORMS]
 
     [Fact]
@@ -134,6 +136,4 @@ public sealed class TransformAndCalibrationTests {
     [MemberData(nameof(Unsolvable), DisableDiscoveryEnumeration = true)]
     public void AChartFitRefusesPatchesWithoutAVolumeAGainPastAFloatAndAnotherChart(ChartSamples source, ChartSamples target, ImagingReason reason)
         => Expect.FailedReason(source.Fitted(target), reason);
-
-    private static ChartSamples Mixed(Matrix4x4 mix) => ChartSamples.Validated(s_measured.Chart, s_measured.Gamut, s_measured.Patches.Map(patch => Vector3.Transform(patch, mix))).ThrowIfFail();
 }

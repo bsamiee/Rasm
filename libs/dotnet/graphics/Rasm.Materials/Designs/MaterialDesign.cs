@@ -25,16 +25,15 @@ public sealed record MaterialImage(string Place, string Path, bool Color) {
     private static readonly ConditionalWeakTable<PixelFrame, StrongBox<UInt128>> s_written = [];
 
     public Option<PixelFrame> Picture { get; init; }
-
     public int Page { get; init; }
     public Option<string> Layer { get; init; }
-
-    public IO<PixelFrame> Open() => Picture.Map(static held => IO.pure(held)).IfNone(() => PictureFile.Read(new ImageLocation(Path) { Page = Page }, Layer, values: !Color));
 
     internal IO<UInt128> Digest => Picture.Match(
         Some: held => IO.lift(() => s_written.TryGetValue(held, out StrongBox<UInt128>? known) ? Some(known.Value) : None).Bind(known => known.Match(Some: IO.pure, None: () => Written(held))),
         None: () => MaterialReason.Found(Path, use(IO.lift(() =>
             new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous))).Bind(static stream => Read(stream)).Bracket()));
+
+    public IO<PixelFrame> Open() => Picture.Map(static held => IO.pure(held)).IfNone(() => PictureFile.Read(new ImageLocation(Path) { Page = Page }, Layer, values: !Color));
 
     private IO<UInt128> Written(PixelFrame picture)
         => (from stream in use(static () => new MemoryStream())
@@ -69,8 +68,6 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         internal Seq<MaterialStep> Steps { get; }
         internal Seq<MaterialImage> Images { get; }
         internal Seq<(string Name, Option<DateTimeOffset> Approved)> States { get; }
-        internal string Text => _text.Value.Text;
-        internal int Hash => _text.Value.Hash;
 
         internal Held(MaterialLibrary library, nint design) {
             Library = library;
@@ -98,9 +95,10 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
                 .Map(static state => (MaterialLibrary.Text(state.name), MaterialRefusal.Approval(state.approved))).Strict();
         }
 
-        internal T Retained<T>(Func<T> use) => _resource.Retained(_ => use());
+        internal string Text => _text.Value.Text;
+        internal int Hash => _text.Value.Hash;
 
-        public void Dispose() => _resource.Dispose();
+        internal T Retained<T>(Func<T> use) => _resource.Retained(_ => use());
 
         internal Option<MaterialStep> Step(string key) => Optional(_index.Value.GetValueOrDefault(key));
 
@@ -118,6 +116,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             string name = MaterialLibrary.Text(node.stage);
             return Library.Listing.Record(name).IfNone(() => new MaterialRecord(name, name, checked((int)node.size)));
         }
+
+        public void Dispose() => _resource.Dispose();
     }
 
     private readonly string _text;
@@ -126,22 +126,18 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     private HashMap<string, PixelFrame> Pictures { get; init; }
     private Option<(MaterialDesign Whole, string State)> Shown { get; init; }
     private Option<MaterialEdit> Collected { get; init; }
-
-    public Fin<MaterialLibrary> Library => Bound.Map(static held => held.Library);
-
     public Option<string> Origin { get; private init; }
 
+    private MaterialDesign(string text, Fin<Held> bound) => (_text, Bound) = (text, bound);
+
+    public Fin<MaterialLibrary> Library => Bound.Map(static held => held.Library);
     public uint Seed => Bound.Map(static held => held.Seed).IfFail(0u);
-
     public Seq<MaterialStep> Steps => Bound.Map(static held => held.Steps).IfFail([]);
-
     public Seq<MaterialStep> Fields => Bound.Map(static held => held.Fields).IfFail([]);
 
     public UnitsNet.Length Width
         => (Steps.Filter(static step => step.Stage.Role == Some(MaterialRole.Substance)).Last || Steps.Last).Map(static step => step.Stage.Width).Filter(static width => width > 0f)
             .Map(static width => UnitsNet.Length.FromMeters(width)).IfNone(UnitsNet.Length.FromMeters(1d));
-
-    private MaterialDesign(string text, Fin<Held> bound) => (_text, Bound) = (text, bound);
 
     // --- [OPENING]
 
@@ -154,10 +150,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     }
 
     public static Fin<MaterialDesign> Of(string name, MaterialPreset preset, MaterialLibrary? library = null) => Of(MaterialEdit.Add(name, preset), library);
-
     public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, record), library);
-
-    public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read(/*lang=json,strict*/ """{ "formed": [] }""", library).Bind(design => design.Edit(stages));
+    public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read("""{ "formed": [] }""", library).Bind(design => design.Edit(stages));
 
     internal static Fin<MaterialDesign> Read(string text, MaterialLibrary? library) => Optional(library).Match(Some: held => held.Design(text), None: () => From(text));
 
@@ -175,32 +169,6 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         }, subject).Bind(made => Try.lift(() => new MaterialDesign("", new Held(library, made)) { Origin = origin, Pictures = pictures }).Run());
 
     // --- [FILES]
-
-    public static IO<MaterialDesign> Open(string path, MaterialLibrary? library = null)
-        => from file in IO.lift(() => Path.GetFullPath(path))
-           from text in IO.liftAsync(environment => File.ReadAllTextAsync(file, environment.Token))
-           from design in IO.lift(() => Read(text, library))
-           select design.At(Path.GetDirectoryName(file) ?? file);
-
-    public IO<MaterialDesign> Save(string path)
-        => from file in IO.lift(FilePath.From(Path.GetFullPath(path)))
-           let folder = file.Folder.To()
-           let whole = Whole()
-           from drawn in toSeq(whole.Pictures.AsIterable()).Filter(row => whole.Images.Exists(image => string.Equals(image.Path, row.Key, StringComparison.Ordinal)))
-               .IterM(row => ((PixelReader)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.s_savedDepth))
-           from moved in IO.lift(() => whole.Relocated(folder))
-           from saved in FilePublication.Write(file, stream => IO.liftVAsync(environment => stream.WriteAsync(Encoding.UTF8.GetBytes(moved.To()), environment.Token).ToUnit()), durability: Durability.Atomic)
-           select moved with { Pictures = HashMap<string, PixelFrame>() };
-
-    public MaterialDesign At(string directory) => this with { Origin = Some(Path.GetFullPath(directory)), Shown = Shown.Map(shown => (shown.Whole.At(directory), shown.State)) };
-
-    public Fin<MaterialDesign> Relocated(string directory, Func<string, string>? resolve = null) => Placed(Some(Path.GetFullPath(directory)), resolve ?? identity);
-
-    private Fin<MaterialDesign> Placed(Option<string> origin, Func<string, string> resolve)
-        => Shown.Match(
-            Some: shown => shown.Whole.Placed(origin, resolve).Bind(whole => whole.In(shown.State)),
-            None: () => (this with { Origin = origin }).Edit([.. Images.Filter(static image => image.Picture.IsNone && image.Path.Length > 0).DistinctBy(static image => image.Place, StringComparer.Ordinal)
-                .Select(image => MaterialEdit.Set(image.Place, origin.Match(Some: folder => Path.GetRelativePath(folder, resolve(image.Path)), None: () => resolve(image.Path))))]));
 
     public Seq<MaterialImage> Images
         => Bound.Map(held => held.Images.Map(image => Pictures.Find(image.Path).Match(
@@ -220,12 +188,41 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         }
     }
 
+    public static IO<MaterialDesign> Open(string path, MaterialLibrary? library = null)
+        => from file in IO.lift(() => Path.GetFullPath(path))
+           from text in IO.liftAsync(environment => File.ReadAllTextAsync(file, environment.Token))
+           from design in IO.lift(() => Read(text, library))
+           select design.At(Path.GetDirectoryName(file) ?? file);
+
+    public IO<MaterialDesign> Save(string path)
+        => from file in IO.lift(FilePath.From(Path.GetFullPath(path)))
+           let folder = file.Folder.To()
+           let whole = Whole()
+           from drawn in toSeq(whole.Pictures.AsIterable()).Filter(row => whole.Images.Exists(image => string.Equals(image.Path, row.Key, StringComparison.Ordinal)))
+               .IterM(row => ((PixelReader)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.s_savedDepth))
+           from moved in IO.lift(() => whole.Relocated(folder))
+           from saved in FilePublication.Write(file, stream => IO.liftVAsync(environment => stream.WriteAsync(Encoding.UTF8.GetBytes(moved.To()), environment.Token).ToUnit()), durability: Durability.Atomic)
+           select moved with { Pictures = HashMap<string, PixelFrame>() };
+
+    public MaterialDesign At(string directory) => this with { Origin = Some(Path.GetFullPath(directory)), Shown = Shown.Map(shown => (shown.Whole.At(directory), shown.State)) };
+    public Fin<MaterialDesign> Relocated(string directory, Func<string, string>? resolve = null) => Placed(Some(Path.GetFullPath(directory)), resolve ?? identity);
+
+    private Fin<MaterialDesign> Placed(Option<string> origin, Func<string, string> resolve)
+        => Shown.Match(
+            Some: shown => shown.Whole.Placed(origin, resolve).Bind(whole => whole.In(shown.State)),
+            None: () => (this with { Origin = origin }).Edit([.. Images.Filter(static image => image.Picture.IsNone && image.Path.Length > 0).DistinctBy(static image => image.Place, StringComparer.Ordinal)
+                .Select(image => MaterialEdit.Set(image.Place, origin.Match(Some: folder => Path.GetRelativePath(folder, resolve(image.Path)), None: () => resolve(image.Path))))]));
+
     // --- [READING]
 
+    public Seq<MaterialLink> Links => MaterialLinks.Of(this);
+    internal MaterialListing Listing => Library.Map(static library => library.Listing).IfFail(MaterialListing.Current);
+
+    public Seq<string> Names
+        => toSeq((Steps + Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
+
     public Option<MaterialStep> Step(string key) => Bound.ToOption().Bind(held => held.Step(key));
-
     public MaterialControl<TStage> Control<TStage>(string step) where TStage : unmanaged => new(Listing, step, "", Step(step).Match(Some: static held => held.Entry("").Bind(static entry => entry.Name), None: () => Some(step)));
-
     public MaterialControl<TControl> Control<TStage, TControl>(string step, MaterialMember<TStage, TControl> member) where TStage : unmanaged where TControl : unmanaged => Control<TStage>(step).Control(member);
 
     public Seq<MaterialControl<TPart>> Controls<TPart>() where TPart : unmanaged
@@ -241,27 +238,29 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         => Bound.ToOption().Bind(held => held.Stated(Located(place).Map(static at => MaterialPath.Joined(at.Step.Place, at.Step.Numbered(at.Path))).IfNone(place)));
 
     internal Option<string> Json(string place) => Stated(place).Map(static node => node.ToJsonString());
-
     internal Option<string> Word(string place) => Stated(place).Bind(static node => node is JsonValue value && value.TryGetValue(out string? word) ? Optional(word) : None);
 
     public string Unused(string wanted) => Unused(wanted, name => Step(name).IsSome);
-
     public static string Unused(string wanted, Func<string, bool> taken) => wanted.Replace('.', ' ').Replace('[', ' ').Replace(']', ' ').Trim().Unused(taken);
-
-    public Seq<MaterialLink> Links => MaterialLinks.Of(this);
 
     public Seq<MaterialInput> Inputs(string step) => Step(step).ToSeq().Bind(MaterialLinks.Inputs);
 
-    public Seq<string> Names
-        => toSeq((Steps + Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
-
     internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => MaterialLibrary.Text(Optional(row?.ToJsonString()))).Strict();
-
-    internal MaterialListing Listing => Library.Map(static library => library.Listing).IfFail(MaterialListing.Current);
 
     public Option<(MaterialStep Step, string Path)> Located(string place)
         => toSeq((Steps + Fields).Bind(static step => Seq((Step: step, At: step.Place), (Step: step, At: step.Key))).Filter(held => MaterialPath.Within(place, held.At))
             .OrderByDescending(static held => held.At.Length)).Head.Map(held => (held.Step, MaterialPath.Inside(place, held.At)));
+
+    public unsafe Fin<string> WeavingFile(string place)
+        => Bound.Bind(held => {
+            using PinnedMemory pins = new();
+            sbyte* at = pins.Text(place);
+            return held.Retained(() => held.Library.Called((_, error) => {
+                sbyte* text = null;
+                scheduling_status status = held.Library.Table->design_weave_read(held.Native, at, &text, error);
+                return (status, text is null ? "" : MaterialLibrary.Text(text));
+            }, place));
+        });
 
     // --- [EDITING]
 
@@ -300,22 +299,10 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         });
 
     public Fin<MaterialDesign> Lifted(Seq<string> steps) => MaterialLinks.Lifted(this with { Shown = None }, steps);
-
     public Fin<MaterialDesign> With(MaterialDesign part, Option<string> before = default) => MaterialLinks.With(this, part, before);
 
     public Fin<MaterialDesign> Linked(Seq<(string From, string To, string Input)> links, Seq<(string Name, MaterialDesign Part)> added = default, Seq<string> removed = default)
         => MaterialLinks.Linked(this, links, added, removed);
-
-    public unsafe Fin<string> WeavingFile(string place)
-        => Bound.Bind(held => {
-            using PinnedMemory pins = new();
-            sbyte* at = pins.Text(place);
-            return held.Retained(() => held.Library.Called((_, error) => {
-                sbyte* text = null;
-                scheduling_status status = held.Library.Table->design_weave_read(held.Native, at, &text, error);
-                return (status, text is null ? "" : MaterialLibrary.Text(text));
-            }, place));
-        });
 
     internal Fin<MaterialDesign> Under(MaterialLibrary library) => Under(library, Origin);
 
@@ -333,7 +320,6 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     // --- [STATES]
 
     public Seq<(string Name, Option<DateTimeOffset> Approved)> States => Bound.Map(static held => held.States).IfFail([]);
-
     public Option<string> State => Shown.Map(static shown => shown.State);
 
     public Fin<MaterialDesign> In(string state)

@@ -59,6 +59,15 @@ public class KeptIterationsBenchmarks {
             Cancellation);
     }
 
+    [Benchmark]
+    public SolutionReport EditOne() {
+        EditCase fixture = DigestValidator.Required(_case);
+        Edit edit = ReferenceEquals(_last?.Edit, fixture.Primary) ? fixture.Alternate : fixture.Primary;
+        SolutionReport report = DigestValidator.Required(_scope).Run(edit.Solve);
+        _last = (edit, report);
+        return report;
+    }
+
     private EditCase Configured(Document document) {
         Random random = new(733);
         ImmutableArray<(double Span, double Load)> panels = [.. Enumerable.Range(0, Panels).Select(_ =>
@@ -84,22 +93,6 @@ public class KeptIterationsBenchmarks {
         return new(component, WithPanels(panels), WithPanels(panels.SetItem(edited, panels[edited] with { Load = panels[edited].Load * 1.5d })));
     }
 
-    [Benchmark]
-    public SolutionReport EditOne() {
-        EditCase fixture = DigestValidator.Required(_case);
-        Edit edit = ReferenceEquals(_last?.Edit, fixture.Primary) ? fixture.Alternate : fixture.Primary;
-        SolutionReport report = DigestValidator.Required(_scope).Run(edit.Solve);
-        _last = (edit, report);
-        return report;
-    }
-
-    [GlobalCleanup]
-    public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope,
-            from last in IO.lift(() => _last ?? throw new InvalidOperationException("Grasshopper produced no measured solution."))
-            from verified in Validated(DigestValidator.Required(_case).Component, last.Edit, last.Report)
-            select unit);
-
     private static IO<Unit> Validated(ModularComponent component, Edit edit, SolutionReport report)
         => IO.lift(environment => report.Valid().Bind(solution => {
             DigestValidator.Require("Component output belongs to the reported solution", DigestValidator.Required(component.State.Data).Id == solution.Id);
@@ -110,4 +103,11 @@ public class KeptIterationsBenchmarks {
                 return unit;
             });
         })).OnMainThread;
+
+    [GlobalCleanup]
+    public void Verify()
+        => RhinoBenchHost.CloseSession(ref _scope,
+            from last in IO.lift(() => _last ?? throw new InvalidOperationException("Grasshopper produced no measured solution."))
+            from verified in Validated(DigestValidator.Required(_case).Component, last.Edit, last.Report)
+            select unit);
 }

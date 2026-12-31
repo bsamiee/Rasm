@@ -75,8 +75,6 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
                 BoxSizing = list.BoxSizing,
             }).IfNone(list);
 
-    // --- [ROWS]
-
     private View.Flex Element(OutlineRow<CollectionItem<T>> row, CultureInfo culture, bool separated = false) {
         ItemViews<T> item = new(Collection, Rows, row, culture);
         bool hierarchical = Collection.Hierarchical;

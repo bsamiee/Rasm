@@ -1,11 +1,9 @@
-
 namespace Rasm.Editing.Values;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Share(double Weight, double Part) {
     public bool Held { get; init; }
-
     internal double Remembered { get; init; }
 
     internal double Proportion => Weight > 0d ? Weight : Remembered;
@@ -16,11 +14,10 @@ public sealed record Shares : IInterpolated<Shares> {
 
     public Seq<Share> Rows { get; }
 
-    public Seq<double> Weights => Rows.Map(static row => row.Weight);
-
-    public Seq<double> Edges => Rows.Scan(0d, static (sum, row) => double.Min(1d, sum + row.Part)).Strict();
-
     private Shares(Seq<Share> rows, double total) => (Rows, _total) = (rows.Strict(), total);
+
+    public Seq<double> Weights => Rows.Map(static row => row.Weight);
+    public Seq<double> Edges => Rows.Scan(0d, static (sum, row) => double.Min(1d, sum + row.Part)).Strict();
 
     [MethodShape]
     public static Fin<Shares> Of(Seq<double> weights)
@@ -31,6 +28,21 @@ public sealed record Shares : IInterpolated<Shares> {
            select total > 0d
                ? new Shares(weights.Map(weight => new Share(weight, weight / total)), total)
                : new Shares(weights.Map(_ => new Share(1d, 1d / weights.Count)), weights.Count);
+
+    private Shares Filled(Seq<Share> rows, Func<int, bool> stated) {
+        Seq<Share> giving = rows.Choose((at, row) => stated(at) ? None : Some(row)).Strict();
+        double left = Left(rows.Map((row, at) => stated(at) ? row.Weight : 0d));
+        (double weights, double proportions) = (giving.Sum(static row => row.Weight), giving.Sum(static row => row.Proportion));
+        return new(rows.Map((row, at) => stated(at) ? row : Given(row)), _total);
+
+        Share Given(Share row) {
+            double weight = left * (weights > 0d ? row.Weight / weights : proportions > 0d ? row.Proportion / proportions : 1d / giving.Count);
+            return Weighed(row, weight) with { Remembered = weight > 0d ? 0d : row.Proportion };
+        }
+    }
+
+    private Share Weighed(Share row, double weight) => row with { Weight = weight, Part = weight / _total, Remembered = 0d };
+    private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * 1e-12d ? left : 0d;
 
     // --- [EDITS]
 
@@ -78,22 +90,6 @@ public sealed record Shares : IInterpolated<Shares> {
         double weight = yields ? double.Min(share * _total, free) : free;
         return Filled(rows.Map((row, at) => at == index ? Weighed(row, weight) : row).Strict(), at => at == index || keeps(rows[at]));
     }
-
-    private Shares Filled(Seq<Share> rows, Func<int, bool> stated) {
-        Seq<Share> giving = rows.Choose((at, row) => stated(at) ? None : Some(row)).Strict();
-        double left = Left(rows.Map((row, at) => stated(at) ? row.Weight : 0d));
-        (double weights, double proportions) = (giving.Sum(static row => row.Weight), giving.Sum(static row => row.Proportion));
-        return new(rows.Map((row, at) => stated(at) ? row : Given(row)), _total);
-
-        Share Given(Share row) {
-            double weight = left * (weights > 0d ? row.Weight / weights : proportions > 0d ? row.Proportion / proportions : 1d / giving.Count);
-            return Weighed(row, weight) with { Remembered = weight > 0d ? 0d : row.Proportion };
-        }
-    }
-
-    private Share Weighed(Share row, double weight) => row with { Weight = weight, Part = weight / _total, Remembered = 0d };
-
-    private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * 1e-12d ? left : 0d;
 
     private Fin<Share> Row(int index)
         => Fault.Unless(index >= 0 && index < Rows.Count, EditingReason.Missing, index).Map(_ => Rows[index]);

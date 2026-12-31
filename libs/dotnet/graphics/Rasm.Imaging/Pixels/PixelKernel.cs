@@ -11,8 +11,6 @@ namespace Rasm.Imaging.Pixels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [RESOURCES]
-
 public interface IGpuResource {
     public Option<UInt128> Version { get; }
 }
@@ -26,9 +24,6 @@ public closed class KernelResource {
 }
 
 public closed class KernelRows(int count, int stride) : KernelResource {
-    public int Count { get; } = count;
-    public int Stride { get; } = stride;
-
     public sealed class Stated : KernelRows {
         public BoundRecord Record { get; }
 
@@ -51,6 +46,9 @@ public closed class KernelRows(int count, int stride) : KernelResource {
         public UInt128 Key { get; } = key;
         public IO<IGpuResource> Opened { get; } = opened;
     }
+
+    public int Count { get; } = count;
+    public int Stride { get; } = stride;
 
     public static KernelRows Of<T>(params ReadOnlySpan<T> rows) where T : unmanaged => new Stated(new(MemoryMarshal.AsBytes(rows).ToArray(), []), Unsafe.SizeOf<T>());
 
@@ -81,13 +79,10 @@ public closed class KernelVolume : KernelResource {
     }
 }
 
-// --- [KERNELS]
-
 public readonly record struct KernelHandle {
     internal ulong Place { get; init; }
 
     public static implicit operator shading_texture_table(KernelHandle bound) => new() { handle = bound.Place };
-
     public static implicit operator shading_texture_volume(KernelHandle bound) => new() { handle = bound.Place };
 }
 
@@ -106,8 +101,6 @@ public sealed record BoundRecord(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, Ke
     }
 
     private static int HeaderSize => Unsafe.SizeOf<parameter_step>();
-
-    private static int Aligned(int size) => checked((size + HeaderSize - 1) / HeaderSize * HeaderSize);
 
     public static BoundRecord Of<T>(T record) where T : unmanaged => new(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray(), []);
 
@@ -159,6 +152,8 @@ public sealed record BoundRecord(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, Ke
         return bytes;
     }
 
+    private static int Aligned(int size) => checked((size + HeaderSize - 1) / HeaderSize * HeaderSize);
+
     private static Seq<(Seq<FieldInfo> Path, int Shift)> Within(Type type)
         => type switch {
             _ when type == typeof(shading_texture_table) || type == typeof(shading_texture_volume) => [([], 0)], { IsPrimitive: true } or { IsEnum: true } => [],
@@ -184,26 +179,19 @@ public sealed record PixelKernel(Assembly Library, string Entry) {
     public Seq<KernelResource> Reads { get; init; } = [];
     public Seq<(int Index, uint Value)> Constants { get; init; } = [];
 
-    // --- [RECORDS]
-
     public static PixelKernel Of<T>(T record) where T : unmanaged => new(typeof(T).Assembly, Named(typeof(T))) { Record = BoundRecord.Of(record) };
 
     public static PixelKernel Of<T>(Func<Func<KernelResource, KernelHandle>, T> record) where T : unmanaged
         => new(typeof(T).Assembly, Named(typeof(T))) { Record = BoundRecord.Of(record) };
 
     public PixelKernel Followed(params Seq<PixelKernel> steps) => this with { Record = Record.Followed(steps.Map(static step => step.Record)) };
-
     public PixelKernel Joined<T>(params ReadOnlySpan<T> rows) where T : unmanaged => this with { Record = Record.Joined(rows) };
-
-    // --- [NAMES]
 
     public static string Named(Type record)
         => s_names.GetValue(record, static type => JsonNamingPolicy.SnakeCaseLower.ConvertName(type.Name) switch {
             var name when name.EndsWith(Suffix, StringComparison.Ordinal) => name[(name.StartsWith(Prefix, StringComparison.Ordinal) ? Prefix.Length : 0)..^Suffix.Length],
             var name => name,
         });
-
-    // --- [PICTURES]
 
     public Picture Drawn(PixelExtent extent, params Seq<KernelResource> reads) => new KernelRun(this with { Reads = reads }, new KernelOutput.Picture(extent)).Picture();
 }
@@ -218,9 +206,7 @@ public sealed record KernelGrid {
     private KernelGrid(int width, int height, int depth, bool grouped, bool tiled = false) => (Width, Height, Depth, Grouped, Tiled) = (width, height, depth, grouped, tiled);
 
     public static KernelGrid Threads(int width, int height = 1, int depth = 1) => new(width, height, depth, grouped: false);
-
     public static KernelGrid Groups(int width, int height = 1, int depth = 1) => new(width, height, depth, grouped: true);
-
     public static KernelGrid Tiles(int width, int height) => new(width, height, 1, grouped: true, tiled: true);
 }
 
@@ -244,17 +230,11 @@ public sealed record KernelPlan(
     PixelExtent Size,
     Func<(nint Address, IDisposable Owner)> Record) {
     public Option<string> ShaderResource { get; init; }
-
     public Seq<(uint Role, KernelResource Resource)> Reads { get; init; } = [];
-
     public Seq<uint> Mipmapped { get; init; } = [];
-
     public Seq<KernelResource> Reached { get; init; } = [];
-
     public Seq<uint> Writes { get; init; } = [];
-
     public Option<UInt128> Version { get; init; }
-
     public Option<object> Kept { get; init; }
 }
 
@@ -263,18 +243,14 @@ public readonly union KernelWork(PixelKernel, KernelPlan);
 public sealed class KernelRun(KernelWork work, params Seq<KernelOutput> outputs) {
     public KernelWork Work { get; } = work;
     public Seq<KernelOutput> Outputs { get; } = outputs.Strict();
-
-    public Seq<KernelResource> Reads => Work switch { PixelKernel kernel => kernel.Reads, KernelPlan plan => plan.Reads.Map(static read => read.Resource) + plan.Reached };
-
-    public object Function => Work switch { PixelKernel kernel => (kernel.Library, kernel.Entry), KernelPlan plan => (plan.Library, plan.ShaderResource, plan.Planner) };
-
     public Option<KernelGrid> Grid { get; init; }
     public int GroupBytes { get; init; }
 
+    public Seq<KernelResource> Reads => Work switch { PixelKernel kernel => kernel.Reads, KernelPlan plan => plan.Reads.Map(static read => read.Resource) + plan.Reached };
+    public object Function => Work switch { PixelKernel kernel => (kernel.Library, kernel.Entry), KernelPlan plan => (plan.Library, plan.ShaderResource, plan.Planner) };
+
     public Picture Picture(int output = 0) => new Picture.Kernel(this, output);
-
     public Picture Values(int output = 0, bool whole = false) => new Picture.Kernel(this, output) { Stated = new PixelContent.Values { Whole = whole } };
-
     public KernelVolume Volume(int output = 0) => new KernelVolume.Written(this, output);
 
     public KernelRows Rows(int output = 0) {

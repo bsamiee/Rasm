@@ -20,7 +20,7 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Imaging.Files;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class SvgFile {
     private sealed class Assets : ISvgAssetLoader {
@@ -69,6 +69,9 @@ public static partial class SvgFile {
         [SKBlendMode.Plus] = BlendingMode.Add,
     }.ToFrozenDictionary();
 
+    [GeneratedRegex("_x(?<code>[0-9A-Fa-f]{2,5})_", RegexOptions.CultureInvariant)]
+    private static partial Regex Escaped { get; }
+
     // --- [READING]
 
     public static IO<VectorDrawing> Read(string path, Option<SvgParameters> parameters = default)
@@ -97,9 +100,6 @@ public static partial class SvgFile {
             toSeq(held.CustomAttributes).Find(static row => row.Key.EndsWith(":label", StringComparison.Ordinal)).Map(static row => row.Value)
                 || Optional(held.ID).Map(static id => Escaped.Replace(id, static match => char.ConvertFromUtf32(int.Parse(match.Groups["code"].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture))).Replace('_', ' ')))
             .Map(static name => name.Trim()).Filter(static name => name.Length > 0) || Optional(element?.Parent).Bind(Named);
-
-    [GeneratedRegex("_x(?<code>[0-9A-Fa-f]{2,5})_", RegexOptions.CultureInvariant)]
-    private static partial Regex Escaped { get; }
 
     // --- [LAYERS]
 

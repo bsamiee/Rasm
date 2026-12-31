@@ -39,10 +39,60 @@ namespace Rasm.Imaging.Files;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class RasterFiles {
+    private sealed record Coder(FormatInfo Format, Func<PictureFile.Raster, bool, WriterOptions> Options, Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> Tag) {
+        public bool Whole { get; init; }
+    }
+
+    private sealed record Source(ImageBytes Bytes, string Path, EgamiContext Context, RasterMetadata Metadata, RasterInfo Info, Option<AlphaConvention> Declared, ReaderOptions Basis);
+
+    private readonly struct Expanding(Vector4 gain, Vector4 offset) : IKernel<Vector4, Vector4> {
+        public static Expanding Of(int bits) => new(new Vector4(new Vector3((float.ScaleB(1f, bits) - 1f) / (219f * float.ScaleB(1f, bits - 8))), 1f), new Vector4(new Vector3(-16f / 219f), 0f));
+
+        public Vector4 Invoke(Vector4 source) => source * gain + offset;
+    }
+
+    private sealed class Rows(Func<RasterDecoder> open) : IDisposable {
+        private readonly Lock _gate = new();
+        private RasterDecoder _decoder = open();
+        private int _next;
+
+        internal PixelLayoutInfo Layout => _decoder.Info.Layout;
+
+        internal ImmutableArray<PixelDamage> Read(Rectangle region, Memory2D<Vector4> canvas, CancellationToken token) {
+            lock (_gate) {
+                if (region.Top < _next) {
+                    _decoder.Dispose();
+                    (_decoder, _next) = (open(), 0);
+                }
+
+                int noted = _decoder.Metadata.Warnings.Count;
+                _next += _decoder.SkipRows(region.Top - _next);
+                while (_next < region.Bottom) {
+                    token.ThrowIfCancellationRequested();
+                    using Raster<RgbaF32> band = Raster.Create<RgbaF32>(_decoder.Info.Width, int.Min(RowsAtOnce, region.Bottom - _next), s_context);
+                    int read = _decoder.ReadRows(band);
+                    for (int row = 0; row < band.Height; row++) {
+                        Span<Vector4> line = canvas.Span.GetRowSpan(_next - region.Top + row);
+                        if (row < read) MemoryMarshal.Cast<RgbaF32, Vector4>(band.Row(row)).Slice(region.Left, region.Width).CopyTo(line);
+                        else line.Clear();
+                    }
+
+                    _next += band.Height;
+                }
+
+                return [.. Noted(_decoder.Metadata, noted, region)];
+            }
+        }
+
+        public void Dispose() => _decoder.Dispose();
+    }
+
     private const int RowsAtOnce = 64;
+
     private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly ExifKey s_offsetTime = new((ushort)ExifTag.OffsetTime, ExifIfd.Exif);
     private static readonly ExifKey s_focalLength = new((ushort)ExifTag.FocalLengthIn35mmFilm, ExifIfd.Exif);
+
     private static readonly EgamiContext s_context = EgamiContext.Default.WithHeic().WithDpx().WithCineon() with {
         Limits = SafetyLimits.Default with {
             MaxWidth = int.MaxValue,
@@ -52,17 +102,15 @@ internal static class RasterFiles {
             MaxMetadataBytes = int.MaxValue,
         },
     };
+
     private static readonly EgamiContext s_cameras = s_context.WithRaw();
     private static readonly DpxReaderOptions s_basis = new() { Linearize = true };
+
     private static readonly Lazy<SixLabors.ImageSharp.Configuration> s_unlimited = new(static () => {
         SixLabors.ImageSharp.Configuration configuration = SixLabors.ImageSharp.Configuration.Default.Clone();
         configuration.MemoryAllocator = MemoryAllocator.Create(new MemoryAllocatorOptions { AllocationLimitMegabytes = 1 << 20 });
         return configuration;
     });
-
-    private sealed record Coder(FormatInfo Format, Func<PictureFile.Raster, bool, WriterOptions> Options, Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> Tag) {
-        public bool Whole { get; init; }
-    }
 
     private static readonly FrozenDictionary<ImageFormat, Coder> s_coders = new Dictionary<ImageFormat, Coder> {
         [ImageFormat.Png] = new(PngFormat.Info, static (_, _) => new PngWriterOptions { ParallelCompression = true }, Coded),
@@ -171,8 +219,6 @@ internal static class RasterFiles {
 
     // --- [READING]
 
-    private sealed record Source(ImageBytes Bytes, string Path, EgamiContext Context, RasterMetadata Metadata, RasterInfo Info, Option<AlphaConvention> Declared, ReaderOptions Basis);
-
     internal static IO<OpenedImage> Image(ImageBytes bytes, string path, Option<AlphaConvention> declared = default, ReaderOptions? stated = null)
         => Opened(bytes, path, s_context, declared, stated ?? s_basis);
 
@@ -269,48 +315,6 @@ internal static class RasterFiles {
             { IccProfile.IsEmpty: false } => ColorEncoding.Of(new IccProfile(metadata.IccProfile.ToArray())),
             _ => EncodingOf(metadata.GetColorProfile()),
         };
-
-    private readonly struct Expanding(Vector4 gain, Vector4 offset) : IKernel<Vector4, Vector4> {
-        public static Expanding Of(int bits) => new(new Vector4(new Vector3((float.ScaleB(1f, bits) - 1f) / (219f * float.ScaleB(1f, bits - 8))), 1f), new Vector4(new Vector3(-16f / 219f), 0f));
-
-        public Vector4 Invoke(Vector4 source) => source * gain + offset;
-    }
-
-    private sealed class Rows(Func<RasterDecoder> open) : IDisposable {
-        private readonly Lock _gate = new();
-        private RasterDecoder _decoder = open();
-        private int _next;
-
-        internal PixelLayoutInfo Layout => _decoder.Info.Layout;
-
-        internal ImmutableArray<PixelDamage> Read(Rectangle region, Memory2D<Vector4> canvas, CancellationToken token) {
-            lock (_gate) {
-                if (region.Top < _next) {
-                    _decoder.Dispose();
-                    (_decoder, _next) = (open(), 0);
-                }
-
-                int noted = _decoder.Metadata.Warnings.Count;
-                _next += _decoder.SkipRows(region.Top - _next);
-                while (_next < region.Bottom) {
-                    token.ThrowIfCancellationRequested();
-                    using Raster<RgbaF32> band = Raster.Create<RgbaF32>(_decoder.Info.Width, int.Min(RowsAtOnce, region.Bottom - _next), s_context);
-                    int read = _decoder.ReadRows(band);
-                    for (int row = 0; row < band.Height; row++) {
-                        Span<Vector4> line = canvas.Span.GetRowSpan(_next - region.Top + row);
-                        if (row < read) MemoryMarshal.Cast<RgbaF32, Vector4>(band.Row(row)).Slice(region.Left, region.Width).CopyTo(line);
-                        else line.Clear();
-                    }
-
-                    _next += band.Height;
-                }
-
-                return [.. Noted(_decoder.Metadata, noted, region)];
-            }
-        }
-
-        public void Dispose() => _decoder.Dispose();
-    }
 
     // --- [LAYERS]
 

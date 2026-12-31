@@ -33,6 +33,39 @@ public sealed record Picked<T>(T Value, string Name) where T : notnull {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StockDialog {
+    private sealed record Listing<T>(Seq<object> Items, IO<T> Form, (string Title, Option<T> Initial, Option<string> Message) Shown)
+        : IShapeReader<IO<T>> where T : notnull {
+        public IO<T> Read<TItem>() where TItem : notnull
+            => Several(Shown.Title, toSeq(Items.OfType<TItem>()), Cast<T, HashSet<TItem>>(Shown.Initial).Map(static held => toSeq(held)).IfNone([]), Shown.Message)
+                .Map(static picked => toHashSet(picked)) is IO<T> typed ? typed : Form;
+    }
+
+    public static IO<Unit> Attended => IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
+
+    internal static Window Parent(Option<RhinoDoc> owner) => owner.Bind(static doc => Optional(Rhino.UI.RhinoEtoApp.MainWindowForDocument(doc))).IfNone(static () => Rhino.UI.RhinoEtoApp.MainWindow);
+    internal static IO<T> Answered<T>(Func<Option<T>> show) => IO.lift(() => show().ToFin(Errors.Cancelled));
+
+    internal static IO<T> Presented<T>(Dialog<T> dialog, Option<RhinoDoc> owner)
+        => IO.lift(() => owner.Match(
+            Some: doc => dialog.ShowSemiModal(doc, Parent(owner)),
+            None: () => dialog.ShowModal(Parent(owner))));
+
+    internal static IO<T> Modal<TDialog, T>(Option<RhinoDoc> owner, Func<TDialog> create, Func<TDialog, T> read) where TDialog : Dialog<bool>
+        => use(create).Bind(dialog => Answered(() => dialog.ShowModal(Parent(owner)) ? Some(read(dialog)) : None)).Bracket();
+
+    internal static IO<T> Suppressing<T>(Option<Preference<bool>> suppression, T suppressed, Func<Option<CheckBox>, IO<T>> show) where T : notnull
+        => suppression.Match(
+            Some: shows => shows.Read.Bind(showing => iff(showing,
+                from box in use(static () => new CheckBox { Text = Local("Do not show again") })
+                from answer in show(Some(box))
+                from kept in when(box.Checked is true, shows.Write(value: false)).As()
+                select answer,
+                IO.pure(suppressed)).As()),
+            None: () => show(None)).Bracket();
+
+    private static IO<T> Asked<T>(IO<T> dialog) => (Attended >> dialog).OnMainThread;
+    private static string Local(string text) => LocalText.Of(text).Local;
+    private static string Said(Option<string> message) => Conversions.Unset(message.Map(Local));
 
     // --- [MESSAGES]
 
@@ -44,9 +77,7 @@ public static class StockDialog {
         => Asked(IO.lift(() => ShowMessage(Parent(owner), Local(text), Local(title), buttons, icon, start, options, mode)));
 
     public static IO<Unit> TextWindow(string title, string text) => Asked(IO.lift(() => ShowTextDialog(text, Local(title))));
-
     public static IO<Unit> About(bool forced = false) => Asked(IO.lift(() => ShowAboutDialog(forced)));
-
     public static IO<Unit> Sun(Rhino.Render.Sun sun) => Asked(Answered(() => Conversions.Present(ShowSunDialog(sun), unit)));
 
     // --- [FILES]
@@ -213,15 +244,7 @@ public static class StockDialog {
         };
     }
 
-    private sealed record Listing<T>(Seq<object> Items, IO<T> Form, (string Title, Option<T> Initial, Option<string> Message) Shown)
-        : IShapeReader<IO<T>> where T : notnull {
-        public IO<T> Read<TItem>() where TItem : notnull
-            => Several(Shown.Title, toSeq(Items.OfType<TItem>()), Cast<T, HashSet<TItem>>(Shown.Initial).Map(static held => toSeq(held)).IfNone([]), Shown.Message)
-                .Map(static picked => toHashSet(picked)) is IO<T> typed ? typed : Form;
-    }
-
     private static Option<TOut> Cast<T, TOut>(Option<T> value) where TOut : notnull => value.Bind(static held => held is TOut typed ? Some(typed) : None);
-
     private static Seq<Picked<T>> Named<T>(Seq<T> items) where T : notnull => items.Map(static item => new Picked<T>(item, Item.Named(unit, item).Name)).Strict();
 
     // --- [TABLES]
@@ -269,36 +292,4 @@ public static class StockDialog {
         => Asked(use(() => new ColorListDialog { ColorList = palette, Color = initial.IfNone(Eto.Drawing.Colors.White), AllowAlpha = alpha })
             .Bind(dialog => Answered(() => dialog.ShowDialog(Parent(owner)) is DialogResult.Ok ? Optional(dialog.SelectedEntry) : None))
             .Bracket());
-
-    // --- [WINDOWS]
-
-    private static IO<T> Asked<T>(IO<T> dialog) => (Attended >> dialog).OnMainThread;
-
-    private static string Local(string text) => LocalText.Of(text).Local;
-
-    private static string Said(Option<string> message) => Conversions.Unset(message.Map(Local));
-
-    public static IO<Unit> Attended => IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
-
-    internal static Window Parent(Option<RhinoDoc> owner) => owner.Bind(static doc => Optional(Rhino.UI.RhinoEtoApp.MainWindowForDocument(doc))).IfNone(static () => Rhino.UI.RhinoEtoApp.MainWindow);
-
-    internal static IO<T> Presented<T>(Dialog<T> dialog, Option<RhinoDoc> owner)
-        => IO.lift(() => owner.Match(
-            Some: doc => dialog.ShowSemiModal(doc, Parent(owner)),
-            None: () => dialog.ShowModal(Parent(owner))));
-
-    internal static IO<T> Modal<TDialog, T>(Option<RhinoDoc> owner, Func<TDialog> create, Func<TDialog, T> read) where TDialog : Dialog<bool>
-        => use(create).Bind(dialog => Answered(() => dialog.ShowModal(Parent(owner)) ? Some(read(dialog)) : None)).Bracket();
-
-    internal static IO<T> Answered<T>(Func<Option<T>> show) => IO.lift(() => show().ToFin(Errors.Cancelled));
-
-    internal static IO<T> Suppressing<T>(Option<Preference<bool>> suppression, T suppressed, Func<Option<CheckBox>, IO<T>> show) where T : notnull
-        => suppression.Match(
-            Some: shows => shows.Read.Bind(showing => iff(showing,
-                from box in use(static () => new CheckBox { Text = Local("Do not show again") })
-                from answer in show(Some(box))
-                from kept in when(box.Checked is true, shows.Write(value: false)).As()
-                select answer,
-                IO.pure(suppressed)).As()),
-            None: () => show(None)).Bracket();
 }

@@ -42,7 +42,6 @@ public sealed record BlobRead(long Offset = 0L, Option<long> Length = default, b
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BlobTarget {
     public sealed record Named(string Key) : BlobTarget;
-
     public sealed record ContentAddressed(string Prefix, DigestKind Digest) : BlobTarget;
 }
 
@@ -54,11 +53,8 @@ public enum PathOutput {
 
 public closed record BlobSource {
     public sealed record Bytes(ReadOnlyMemory<byte> Data) : BlobSource;
-
     public sealed record Writer(Func<Stream, IO<Unit>> Encode) : BlobSource;
-
     public sealed record File(FilePath Path) : BlobSource;
-
     public sealed record Stored(string Key) : BlobSource;
 
     public sealed record PathWriter(Func<FilePath, IO<Unit>> Write, Option<FileExtension> Suffix = default) : BlobSource {
@@ -71,8 +67,6 @@ public closed record BlobSource {
                select result;
     }
 
-    public static BlobSource Reading(Func<IO<Stream>> open) => new Writer(Copy(open));
-
     internal Fin<Unit> SingleFile => Fault.Unless(this is not PathWriter { Output: PathOutput.WithSiblings }, StorageReason.Unsupported, this);
 
     internal Fin<Func<Stream, IO<Unit>>> Encoder => this switch {
@@ -82,6 +76,7 @@ public closed record BlobSource {
         Stored or PathWriter => Fault.Of(StorageReason.Unsupported, this),
     };
 
+    public static BlobSource Reading(Func<IO<Stream>> open) => new Writer(Copy(open));
     internal static Func<Stream, IO<Unit>> Writing(ReadOnlyMemory<byte> data) => stream => IO.liftAsync(env => stream.WriteAsync(data, env.Token).AsTask().ToUnit());
 
     internal static Func<Stream, IO<Unit>> Copy<T>(Func<IO<T>> open) where T : Stream
@@ -162,7 +157,6 @@ public static class Blob {
             select plan);
 
     public static Operation<bool> Delete(string key, Option<Precondition> when = default) => Precondition.Delete(when, target => target.DeleteBlob(key, when));
-
     public static Operation<Seq<BlobMeta>> List(Option<Page> page = default) => Page.Listed(page, static (target, stated) => target.ListBlobs(stated));
 
     public static Operation<Uri> Presign(string key, PresignMethod method, NodaTime.Duration expiry)

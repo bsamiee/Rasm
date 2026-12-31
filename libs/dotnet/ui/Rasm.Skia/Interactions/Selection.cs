@@ -154,7 +154,6 @@ internal sealed record ChoiceTiles(Interaction.Choose Choose, LayoutNode Layout)
         => Choose.Anchor.Filter(Choose.Members.Value.Contains) || (reveal ? Choose.Current.Lead.Filter(Choose.Members.Value.Contains) : None);
 
     internal Option<(Key Key, LayoutNode Layout)> Under(Seq<Key> path) => Found(Layout, path);
-
     internal HashSet<Key> Seen(PaneTree tree) => toHashSet(All.Filter(tile => tree.Visible(tile.Layout.Path).IsSome).Map(static tile => tile.Key));
 
     internal Option<(LayoutNode Layout, View.List List)> Listing(Key key) {
@@ -192,15 +191,11 @@ internal sealed record KeyChoice(Interaction.Choose Choose, HitTarget Aim) {
     private readonly record struct Pick(Selection Value, Seq<Key> Order, Option<Figure> Outline = default);
 
     private ChoiceTiles Tiles { get; } = new(Choose, Aim.Owner.Layout);
-
-    private Option<(Key Key, LayoutNode Layout)> Hit => Tiles.Under(Aim.Hit);
-
-    private Option<Key> Lead => Hit.Map(static tile => tile.Key) || Tiles.Leading();
-
     private Option<Func<Seq<Key>, IO<DataTransfer>>> Lift { get; } = Interactions.Lift.At(Aim.Tree, Aim.Owner.Path).Map(static lift => lift.Payload);
 
+    private Option<(Key Key, LayoutNode Layout)> Hit => Tiles.Under(Aim.Hit);
+    private Option<Key> Lead => Hit.Map(static tile => tile.Key) || Tiles.Leading();
     private bool CanPick => Choose.Choosing.IsSome || Choose.Reordering.IsSome || Lift.IsSome;
-
     private bool CanEnclose => !Choose.Toggles && Choose.Choosing.IsSome && Choose.Current is Selection.Many;
 
     private CursorShape Picks(Key key) => Choose.Reordering.IsSome && !Choose.Pinned.Contains(key) ? CursorShape.Grab : CursorShape.Default;

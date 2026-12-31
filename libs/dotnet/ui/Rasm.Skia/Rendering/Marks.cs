@@ -77,6 +77,17 @@ internal static class Marks {
         }
         """, out _);
 
+    private static SKRect Reach(Seq<SKPoint> points, float radius)
+        => points.Head.Map(first => SKRect.Inflate(points.Tail.Fold(SKRect.Create(first, SKSize.Empty),
+            static (held, at) => SKRect.Union(held, SKRect.Create(at, SKSize.Empty))), radius, radius)).IfNone(SKRect.Empty);
+
+    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Map(color => color.Mapped(layout.Cascade.Theme.Theme.ColorScheme.Gamut));
+    private static int Step(float fraction) => (int)MathF.Round(float.Clamp(fraction, 0f, 1f) * (Steps - 1), MidpointRounding.ToEven);
+    private static Seq<Option<SKColorF>> Stops(Func<Fraction, Option<SKColorF>> at) => Fraction.Partition(Steps).Map(at).Strict();
+
+    private static Option<SKShader> Ramp(ColorRamp scale, ColorBoundary boundary)
+        => scale.Shader(new GradientShape.Linear(0f), SKRect.Create(1f, 1f), boundary, SKShaderTileMode.Clamp, SKMatrix.Identity);
+
     // --- [MARKS]
 
     internal static Unit Mark(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, Figure figure, PlotFrame frame) {
@@ -106,6 +117,14 @@ internal static class Marks {
         };
     }
 
+    internal static Unit Label(SKCanvas canvas, PaintPass pass, LayoutNode.Text layout, PaintContext context, Figure.Label label, SKColorF color)
+        => context.Plot.Iter(frame => {
+            MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
+            Outline along = geometry.Traced(pass);
+            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => layout.Typeset.Along(along.Path, label.Offset))
+                .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color)));
+        });
+
     private static Option<SKPicture> Dots(PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, MarkKey geometry, Figure.Points points) {
         float clock = layout.Style.Strokes.Exists(static stroke => stroke.Inputs.Timed) ? (float)pass.Time(layout).TotalSeconds : 0f;
         return pass.Cache.Marks.GetOrAdd(pass.Resources, new(layout, geometry) { Tones = context.Tones, Sample = clock }, () => {
@@ -134,14 +153,6 @@ internal static class Marks {
             Sprites(pass, layout, geometry, color, Some(group.Key), toSeq(group).Map(static placed => new Sprite(placed.At, placed.Degrees, placed.Marker.Size, Value: None, Opacity: 1f)))
                 .Iter(picture => canvas.DrawPicture(picture))));
     }
-
-    internal static Unit Label(SKCanvas canvas, PaintPass pass, LayoutNode.Text layout, PaintContext context, Figure.Label label, SKColorF color)
-        => context.Plot.Iter(frame => {
-            MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
-            Outline along = geometry.Traced(pass);
-            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => layout.Typeset.Along(along.Path, label.Offset))
-                .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color)));
-        });
 
     // --- [SPRITES]
 
@@ -222,11 +233,11 @@ internal static class Marks {
                 });
     }
 
-    private static SKRect Reach(Seq<SKPoint> points, float radius)
-        => points.Head.Map(first => SKRect.Inflate(points.Tail.Fold(SKRect.Create(first, SKSize.Empty),
-            static (held, at) => SKRect.Union(held, SKRect.Create(at, SKSize.Empty))), radius, radius)).IfNone(SKRect.Empty);
+    // --- [SCALAR_FIELDS]
 
-    // --- [FIELDS]
+    internal static Option<SKPaint> Valued(FillContext fill, ColorRamp scale, SKImage source, SKRect crop, SKSamplingOptions sampling)
+        => Ramp(scale, fill.Pass.Cache.Boundary).Bind(ramp =>
+            ramp.Using(colors => Looked(source, colors, sampling, ImageFit.Mapping(crop, fill.Frame), raw: source.IsAlphaOnly)));
 
     private static Option<SKPicture> Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline interior) {
         float[] fractions = field.Fractions();
@@ -242,10 +253,6 @@ internal static class Marks {
         => levels.Head.Filter(_ => stops.Exists(static stop => stop.IsSome)).Map(first => PaintCache.Recorded(
             levels.Tail.Fold(first.Cells.Path.Bounds, static (held, level) => SKRect.Union(held, level.Cells.Path.Bounds)),
             recording => levels.Iter(level => stops[level.Step].Iter(color => recording.DrawPath(level.Cells.Path, pass.Cache.Solid(pass.Resources, color))))));
-
-    internal static Option<SKPaint> Valued(FillContext fill, ColorRamp scale, SKImage source, SKRect crop, SKSamplingOptions sampling)
-        => Ramp(scale, fill.Pass.Cache.Boundary).Bind(ramp =>
-            ramp.Using(colors => Looked(source, colors, sampling, ImageFit.Mapping(crop, fill.Frame), raw: source.IsAlphaOnly)));
 
     private static Option<SKPaint> Looked(SKImage? image, SKShader colors, SKSamplingOptions sampling, SKMatrix mapping, bool raw) {
         if (image is null)
@@ -266,8 +273,6 @@ internal static class Marks {
         return Optional(effect.ToShader(uniforms, children)).Map(static held => held.Using(static owned => new SKPaint { IsAntialias = true, Shader = owned }));
     }
 
-    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Map(color => color.Mapped(layout.Cascade.Theme.Theme.ColorScheme.Gamut));
-
     private static Seq<(int Step, Outline Cells)> Levels(Figure.Field field, PlotFrame frame) {
         float[] fractions = field.Fractions();
         Vector2 grid = new(field.Columns, field.Rows);
@@ -280,11 +285,4 @@ internal static class Marks {
                                     select (origin + corner) / grid
                      select (level.Key, Outline.Of(path => toSeq(frame.Projected([.. vertices]).Chunk(s_corners.Length)).Iter(corners => path.AddPoly(corners))))).Strict();
     }
-
-    private static int Step(float fraction) => (int)MathF.Round(float.Clamp(fraction, 0f, 1f) * (Steps - 1), MidpointRounding.ToEven);
-
-    private static Seq<Option<SKColorF>> Stops(Func<Fraction, Option<SKColorF>> at) => Fraction.Partition(Steps).Map(at).Strict();
-
-    private static Option<SKShader> Ramp(ColorRamp scale, ColorBoundary boundary)
-        => scale.Shader(new GradientShape.Linear(0f), SKRect.Create(1f, 1f), boundary, SKShaderTileMode.Clamp, SKMatrix.Identity);
 }

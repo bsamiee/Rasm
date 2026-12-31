@@ -14,7 +14,6 @@ public enum MeshCurvatureMethod { Stored, Dihedral, Laplacian, Approximation }
 
 public sealed record Curvature {
     public Option<MeshCurvatureMethod> Method { get; init; }
-
     public SubD.ExtraordinaryVertexCurvature Extraordinary { get; init; }
 
     // --- [PLACES]

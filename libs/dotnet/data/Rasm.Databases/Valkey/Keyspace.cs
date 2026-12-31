@@ -16,12 +16,6 @@ internal closed record Keyspace {
         internal Documents(string name) : base(name, "doc") { }
     }
 
-    internal static readonly RedisValue[] s_stamp = ["revision", "at", "bytes", "version"];
-    internal static readonly RedisValue[] s_document = [.. s_stamp, "codec", "content"];
-
-    internal static readonly StoreCodec<(EncodedBytes Value, Revision Revision)> s_value =
-        new StoreCodec<(EncodedBytes Value, Revision Revision)>.MsgPack(Shapes: Some<ITypeShapeProvider>(ValkeyValueShapes.GeneratedTypeShapeProvider));
-
     internal const string MutationSource = """
         local stored, index = KEYS[1], KEYS[2]
         local member, channel, notice, pubCmd, condition, expectedRev, form, expectedType, expiry = unpack(ARGV, 1, 9)
@@ -74,21 +68,28 @@ internal closed record Keyspace {
         return redis.call('ZREM', KEYS[1], unpack(stale))
         """;
 
+    internal static readonly RedisValue[] s_stamp = ["revision", "at", "bytes", "version"];
+    internal static readonly RedisValue[] s_document = [.. s_stamp, "codec", "content"];
+
+    internal static readonly StoreCodec<(EncodedBytes Value, Revision Revision)> s_value =
+        new StoreCodec<(EncodedBytes Value, Revision Revision)>.MsgPack(Shapes: Some<ITypeShapeProvider>(ValkeyValueShapes.GeneratedTypeShapeProvider));
+
+    internal string Name { get; }
+    private string Prefix { get; }
+    internal string Index { get; }
+
     private Keyspace(string name, string family) {
         Name = name;
         Prefix = $"{family}:{{{(name.Length is 0 ? ":" : Uri.EscapeDataString(name))}}}";
         Index = $"idx:{Prefix}";
     }
 
-    internal string Name { get; }
-
-    private string Prefix { get; }
-
-    internal string Index { get; }
+    // --- [KEYS]
 
     internal string Stored(string key) => $"{Prefix}:{key}";
-
     internal static string StreamKey(string channel) => $"stream:{{{Uri.EscapeDataString(channel)}}}";
+
+    // --- [MUTATIONS]
 
     internal RedisValue[] MutationArgs(
         string channel,
@@ -139,6 +140,8 @@ internal closed record Keyspace {
             _ => new StorageFailure(WriteDisposition.Unknown, (Space: Name, Key: key, Code: code), Fault.Of(StorageReason.Corrupt, Name)),
         };
 
+    // --- [PRECONDITIONS]
+
     internal Condition Unchanged(string key, RedisValue[] held)
         => held[0].IsNull
             ? Condition.KeyNotExists(Stored(key))
@@ -154,6 +157,8 @@ internal closed record Keyspace {
         })
             .Bind(revision => when.Met(revision, (Space: Name, Key: key)));
 
+    // --- [DECODING]
+
     internal static Fin<Revision> ParsedRevision(string text) => Revision.From(text).MapFail(error => Fault.Of(StorageReason.Corrupt, (Stored: typeof(Revision), text), inner: error));
 
     internal static Fin<Option<(EncodedBytes Value, Revision Revision)>> Decoded(RedisValue held)
@@ -166,6 +171,8 @@ internal closed record Keyspace {
               from valid in Fault.Unless(row is { Value.Kind: not null, Revision: not null }, StorageReason.Corrupt, (Stored: typeof(EncodedBytes), bytes.Length))
               select Some(row)
             : Option<(EncodedBytes Value, Revision Revision)>.None;
+
+    // --- [READS]
 
     internal Task<RedisValue[]> ReadAsync(IRespKeyspaceTarget target, string key, RedisValue[] fields, CancellationToken token)
         => LeasedAsync(

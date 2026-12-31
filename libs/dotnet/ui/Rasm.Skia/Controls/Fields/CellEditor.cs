@@ -28,8 +28,26 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> Pen, T Ground) : View.Component where T : notnull {
+    private sealed record CellColors(CellGrid<T> Grid, Option<Func<T, Option<Unicolour>>> Color, T Ground, Unicolour Ink) {
+        internal static Option<ImageSource> Drawn(CellColors held) {
+            FrozenDictionary<T, SKColorF> palette = held.Grid.Cells.Distinct().ToFrozenDictionary(static kind => kind,
+                kind => held.Of(kind).Map(static color => color.ToSKColorF()).IfNone(SKColorF.Empty));
+            SKColorF[] colors = [.. held.Grid.Cells.Select(kind => palette[kind])];
+            Span<float> lanes = MemoryMarshal.Cast<SKColorF, float>(colors.AsSpan());
+            using SpanOwner<Half> pixels = SpanOwner<Half>.Allocate(lanes.Length);
+            TensorPrimitives.ConvertToHalf(lanes, pixels.Span);
+            using SKColorSpace space = SKColorSpace.CreateSrgb();
+            return Optional(SKImage.FromPixelCopy(new SKImageInfo(held.Grid.Columns, held.Grid.Rows, SKColorType.RgbaF16, SKAlphaType.Unpremul, space),
+                MemoryMarshal.AsBytes(pixels.Span))).Map<ImageSource>(static image => new ImageSource.Still(image));
+        }
+
+        private Option<Unicolour> Of(T kind)
+            => Color.Match(Some: color => color(kind), None: () => EqualityComparer<T>.Default.Equals(kind, Ground) ? None : Some(Ink));
+    }
+
     private static readonly Key s_first = new Key.Ordinal(0u);
     private static readonly Key s_last = new Key.Ordinal(1u);
+
     private static readonly Grips<CellSpan> s_part = new(
         static part => [new Grip(s_first, Middle(part.First)), new Grip(s_last, Middle(part.Last))],
         static (part, targets, _) => CellSpan.Between(
@@ -39,29 +57,19 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
     };
 
     public Option<Seq<T>> Kinds { get; init; }
-
     public Func<T, Item<T>> Face { get; init; } = Item.Of;
-
     public Option<Func<T, Option<Unicolour>>> Color { get; init; }
-
     public Option<CellLine> Alone { get; init; }
-
     public Factor Aspect { get; init; } = Factor.Unit;
-
     public Option<CellPlace> Pointed { get; init; }
-
     public Option<Func<Option<CellPlace>, IO<Unit>>> Hovered { get; init; }
-
     public Option<Interaction.Navigate> Navigation { get; init; }
-
     public bool Tools { get; init; } = true;
 
     public Option<PlotPlane> Fit
         => Value.Value.Map<PlotPlane>(grid => new PlotPlane.Cartesian(Counted(0f, grid.Columns), Counted(int.Max(1, grid.Rows), 0f)) {
             FrameAspect = Factor.Validated((float)((double)grid.Columns * (float)Aspect / int.Max(1, grid.Rows))).ToOption(),
         });
-
-    private static Axis.Continuous Counted(float from, float to) => new(new AxisRange(from, to), Scale.Count.Notation);
 
     public override View Build(BuildContext context)
         => (from grid in Value.Value
@@ -71,6 +79,8 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
                 Plotted drawn = Drawn(pair.grid, pair.fit, context);
                 return Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), drawn) { Gap = Gap.Row, Width = Sizing.Fill } : drawn;
             }).IfNone(Bound.Blank).Showing(Value);
+
+    private static Axis.Continuous Counted(float from, float to) => new(new AxisRange(from, to), Scale.Count.Notation);
 
     // --- [TOOLS]
 
@@ -102,7 +112,6 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
         ];
 
         string Said(string key) => Readout.Words.Write(culture, key);
-
         Item<CellTool> Offered(string key, string outline) => new Item<CellTool>(Said(key)).Styled(icon: Lucide(outline));
 
         Command<CellPen<T>> Changing(string key, string outline, Func<CellPen<T>, CellGrid<T>, CellGrid<T>> change)
@@ -161,25 +170,6 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
     }
 
     private static CellPlace Square(Vector2 at) => new((int)float.Floor(at.X), (int)float.Floor(at.Y));
-
     private static Vector2 Middle(CellPlace at) => new(at.Column + 0.5f, at.Row + 0.5f);
-
     private static Mark Marked(Figure figure) => new(figure) { Style = StyleRole.Selection, Inspect = false };
-
-    private sealed record CellColors(CellGrid<T> Grid, Option<Func<T, Option<Unicolour>>> Color, T Ground, Unicolour Ink) {
-        internal static Option<ImageSource> Drawn(CellColors held) {
-            FrozenDictionary<T, SKColorF> palette = held.Grid.Cells.Distinct().ToFrozenDictionary(static kind => kind,
-                kind => held.Of(kind).Map(static color => color.ToSKColorF()).IfNone(SKColorF.Empty));
-            SKColorF[] colors = [.. held.Grid.Cells.Select(kind => palette[kind])];
-            Span<float> lanes = MemoryMarshal.Cast<SKColorF, float>(colors.AsSpan());
-            using SpanOwner<Half> pixels = SpanOwner<Half>.Allocate(lanes.Length);
-            TensorPrimitives.ConvertToHalf(lanes, pixels.Span);
-            using SKColorSpace space = SKColorSpace.CreateSrgb();
-            return Optional(SKImage.FromPixelCopy(new SKImageInfo(held.Grid.Columns, held.Grid.Rows, SKColorType.RgbaF16, SKAlphaType.Unpremul, space),
-                MemoryMarshal.AsBytes(pixels.Span))).Map<ImageSource>(static image => new ImageSource.Still(image));
-        }
-
-        private Option<Unicolour> Of(T kind)
-            => Color.Match(Some: color => color(kind), None: () => EqualityComparer<T>.Default.Equals(kind, Ground) ? None : Some(Ink));
-    }
 }

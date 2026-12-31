@@ -17,21 +17,15 @@ public readonly record struct HashSeed(
     int Seed,
     uint Draw,
     uint Stream) {
-    public static uint Named(string stream) => XxHash32.HashToUInt32(Encoding.UTF8.GetBytes(stream));
-
-    public HashSeed Use(uint use, uint draw = 0u) => new(Seed, draw, XxHash32.HashToUInt32(MemoryMarshal.AsBytes([Stream, use])));
-
     public uint Hashed => XxHash32.HashToUInt32(MemoryMarshal.AsBytes([this]));
-
     public float Swing => 2f * Share - 1f;
-
     public float Share => (float)Hashed / uint.MaxValue;
+
+    public static uint Named(string stream) => XxHash32.HashToUInt32(Encoding.UTF8.GetBytes(stream));
+    public HashSeed Use(uint use, uint draw = 0u) => new(Seed, draw, XxHash32.HashToUInt32(MemoryMarshal.AsBytes([Stream, use])));
 }
 
-// --- [NOISE]
-
 public closed record NoiseBasis;
-
 public sealed partial record Perlin : NoiseBasis;
 
 public sealed partial record Voronoi : NoiseBasis {
@@ -43,9 +37,7 @@ public sealed partial record Gabor : NoiseBasis {
 }
 
 public sealed partial record Magic : NoiseBasis;
-
 public sealed partial record WaveNoise : NoiseBasis;
-
 public sealed partial record Shard : NoiseBasis;
 
 public sealed record White : NoiseBasis {
@@ -59,7 +51,6 @@ public sealed record NoiseSource(
     public static NoiseSource Default { get; } = new(Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f));
 
     public ShortSideLength ScaleZ { get; init; } = ShortSideLength.Create(0f);
-
     public Octaves Octaves { get; init; } = Octaves.Default;
 
     [Range(0f, float.MaxValue)][Usual(0d, 1d)] public float Distortion { get; init; }
@@ -67,12 +58,12 @@ public sealed record NoiseSource(
     [Range(0, (int)shading_noise_limit.stages)] public int Stages { get; init; }
 
     [Usual(-1d, 1d)] public float DriftX { get; init; }
+
     [Usual(-1d, 1d)] public float DriftY { get; init; }
 
     [Range(0f, float.MaxValue)][Usual(0d, 4d)] public float Evolution { get; init; }
 
     public NodaTime.Duration Period { get; init; }
-
     public int Seed { get; init; }
 
     public float Swing {
@@ -106,8 +97,6 @@ public sealed record NoiseSource(
             > 0f and var held => ShortSideLength.Validated((float)((double)(float)width * (float)ScaleY / held)),
             _ => ScaleY,
         }).Map(height => this with { ScaleX = width, ScaleY = height });
-
-    // --- [RECORDS]
 
     public static Fin<NoiseSource> Of(field_noise stated)
         => from across in ShortSideLength.Validated(stated.wavelength.X)
@@ -197,8 +186,6 @@ public sealed record NoiseSource(
         }
     }
 
-    private static double Travel(double phase, double period) => double.SinPi(2d * phase) * period / double.Tau;
-
     public Field Share(HashSeed seed, FieldPlacement placement, PixelExtent extent) {
         Field level = Drawn(seed, placement, extent);
         return Swing is > 0f and var swing ? level.Through((-0.5f / swing, 0f), (0.5f / swing, 1f)) : level;
@@ -220,6 +207,8 @@ public sealed record NoiseSource(
             place = new field_placement { origin = new Vector3((float)(DriftX * travel), (float)(DriftY * travel), noise.period > 0f ? 0f : (float)(-turns * depth)) },
         };
     }
+
+    private static double Travel(double phase, double period) => double.SinPi(2d * phase) * period / double.Tau;
 }
 
 public sealed record Patches(

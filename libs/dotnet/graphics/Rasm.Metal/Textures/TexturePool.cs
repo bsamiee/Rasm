@@ -46,8 +46,7 @@ public sealed class TexturePool : IDisposable {
     private bool _disposed;
 
     public IMTLDevice Device { get; }
-
-    public int LargestSide => Device.SupportsFamily(MTLGpuFamily.Apple10) ? NativeMethods.imaging_pixel_maximum_texture_side : MaximumExtent;
+    internal TextureCache Contents { get; }
 
     public long Budget {
         get {
@@ -58,12 +57,14 @@ public sealed class TexturePool : IDisposable {
         private set;
     }
 
-    public void SetBudget(long bytes) {
-        lock (_gate) {
-            Budget = long.Max(bytes, 0L);
-            ignore(Shed());
-        }
+    internal TexturePool(IMTLDevice device) {
+        Device = device;
+        Contents = new TextureCache(this, _gate);
+        _native = new GCHandle<TexturePool>(this);
+        SetBudget((long)device.RecommendedMaxWorkingSetSize);
     }
+
+    public int LargestSide => Device.SupportsFamily(MTLGpuFamily.Apple10) ? NativeMethods.imaging_pixel_maximum_texture_side : MaximumExtent;
 
     public long Available {
         get {
@@ -74,18 +75,16 @@ public sealed class TexturePool : IDisposable {
 
     internal unsafe scheduling_memory NativeRoom => new() { room = &Asked, context = (void*)GCHandle<TexturePool>.ToIntPtr(_native) };
 
-    internal TextureCache Contents { get; }
-
     private long Free => Budget - (long)Device.CurrentAllocatedSize;
 
-    internal TexturePool(IMTLDevice device) {
-        Device = device;
-        Contents = new TextureCache(this, _gate);
-        _native = new GCHandle<TexturePool>(this);
-        SetBudget((long)device.RecommendedMaxWorkingSetSize);
-    }
-
     // --- [MEMORY]
+
+    public void SetBudget(long bytes) {
+        lock (_gate) {
+            Budget = long.Max(bytes, 0L);
+            ignore(Shed());
+        }
+    }
 
     public long Room(long bytes) {
         lock (_gate) {

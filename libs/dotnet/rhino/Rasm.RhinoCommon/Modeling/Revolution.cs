@@ -29,9 +29,7 @@ public readonly union RoundPrimitive(Sphere, Cylinder, Cone, TruncatedCone, Toru
 
 public sealed record Revolution(RoundPrimitive Primitive) {
     public Interval Angles { get; init; } = new(0d, double.Tau);
-
     public Option<Interval> ProfileAngles { get; init; }
-
     public Interval Wall { get; init; }
 
     internal bool IsEntire => this == new Revolution(Primitive);
@@ -80,17 +78,12 @@ public sealed record Revolution(RoundPrimitive Primitive) {
 
 internal closed record Profile {
     internal sealed record Straight(Point2d From, Point2d To) : Profile;
-
     internal sealed record Round(Point2d Center, double Radius, Interval Angles) : Profile;
 
     internal bool IsLoop => this is Round round && RevolvedRegion.Closes(round.Angles);
-
     internal bool HasArea => Length > 0d && Reach > RhinoMath.ZeroTolerance;
-
     internal double Turn => this switch { Straight => 0d, Round round => round.Angles.Length };
-
     internal double Length => this switch { Straight line => line.From.DistanceTo(line.To), Round round => round.Radius * round.Angles.Length };
-
     internal double Reach => this switch { Straight line => double.Max(line.From.X, line.To.X), Round round => round.Center.X + round.Radius };
 
     internal Option<double> Crossing
@@ -135,9 +128,7 @@ internal closed record Profile {
 
 internal sealed record RevolvedRegion(Plane Frame, Interval Angles, Profile Outer, Option<Profile> Inner, (bool Start, bool End) Caps) {
     internal bool IsWhole => Closes(Angles);
-
     internal bool HasCavity => IsWhole && Inner.Exists(static inner => inner.HasArea) && Rims.IsEmpty;
-
     internal double Thickness => Inner.IsSome ? double.Max(Across(0d).Length, Across(1d).Length) : 0d;
 
     internal Seq<(Profile Edge, bool Flipped, bool IsRim)> Sides
@@ -155,7 +146,6 @@ internal sealed record RevolvedRegion(Plane Frame, Interval Angles, Profile Oute
         => IsWhole ? [] : Inner.ToSeq().Bind(static inner => Seq((Turn: 0d, Facing: -1d, Inner: inner), (Turn: 1d, Facing: 1d, Inner: inner)));
 
     internal static bool Closes(Interval angles) => angles.Length >= double.Tau - RhinoMath.SqrtEpsilon;
-
     internal static Seq<double> Shares(int count) => toSeq(Range(0, count + 1)).Map(index => (double)index / count).Strict();
 
     internal Seq<double> Stations(int count) {

@@ -30,9 +30,6 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ComponentHost {
-    internal Component Owner { get; }
-    internal PortSet Ports { get; }
-
     private readonly ComponentDefinition _definition;
     private readonly Option<KeptIterations> _kept;
     private readonly Lazy<HashMap<string, WidgetInstances>> _widgets;
@@ -40,8 +37,12 @@ internal sealed class ComponentHost {
     private readonly ConditionalWeakTable<Solution, ComponentRun> _runs = [];
     private readonly Atom<Option<PoseFrame>> _pose = Atom(Option<PoseFrame>.None);
     private readonly Lock _display = new();
+
     private readonly Atom<Option<(Document Document, SolutionData Result, DisplayRules Baseline, WidgetPreview Preview)>> _widgetRules =
         Atom(Option<(Document, SolutionData, DisplayRules, WidgetPreview)>.None);
+
+    internal Component Owner { get; }
+    internal PortSet Ports { get; }
 
     internal ComponentHost(Component owner, Type marker, ComponentDefinition definition, PortSet ports, bool created) {
         (Owner, _definition, Ports) = (owner, definition, ports);
@@ -79,13 +80,6 @@ internal sealed class ComponentHost {
               select unit
             : unitIO;
 
-    internal Unit Assigned(ActionList actions)
-        => Owner is ModularComponent owner && !Ports.CaseInputs.IsEmpty ? Choose(owner, Some(actions)) : unit;
-
-    internal Unit Restored() => Ports.CaseInputs.IsEmpty ? unit : UpdatedSelections(Selections);
-
-    private Unit UpdatedSelections(HashMap<GrasshopperIO.Name, int> selections) => ignore(_selections.Swap(_ => selections));
-
     private Seq<(GrasshopperIO.Name Key, AbstractParameter Input, IParameter<int> Typed)> Choosers
         => Ports.CaseChoosers.IsEmpty ? [] : toSeq(Owner.Parameters.Inputs).Choose(parameter => (PortCodec.Keyed(parameter), parameter) switch {
             (var key, IParameter<int> typed and AbstractParameter input) when Ports.CaseChoosers.Contains(key) && Editable(typed)
@@ -96,6 +90,13 @@ internal sealed class ComponentHost {
     private HashMap<GrasshopperIO.Name, int> Selections
         => toHashMap(Choosers.Choose(row => toSeq(row.Typed.PersistentData.NonNullItems).Head
             .Filter(index => row.Typed.Presets.FindByValue(index) is not null).Map(index => (row.Key, index))));
+
+    internal Unit Assigned(ActionList actions)
+        => Owner is ModularComponent owner && !Ports.CaseInputs.IsEmpty ? Choose(owner, Some(actions)) : unit;
+
+    internal Unit Restored() => Ports.CaseInputs.IsEmpty ? unit : UpdatedSelections(Selections);
+
+    private Unit UpdatedSelections(HashMap<GrasshopperIO.Name, int> selections) => ignore(_selections.Swap(_ => selections));
 
     private Unit Choose(ModularComponent owner, Option<ActionList> actions) {
         HashMap<GrasshopperIO.Name, int> previous = _selections.Value;
@@ -228,9 +229,9 @@ internal sealed class ComponentHost {
 
     // --- [DISPLAY]
 
-    internal bool Displays(bool native) => native || _definition.Display.IsSome || !Widgets.IsEmpty;
-
     internal bool Shades => Widgets.Values.Any(static widget => widget is SolvedPreview);
+
+    internal bool Displays(bool native) => native || _definition.Display.IsSome || !Widgets.IsEmpty;
 
     internal BoundingBox Bounds(BoundingBox shown)
         => toSeq(Widgets.Values).Fold(BoundingBox.Union(shown, Owner.DisplayCache?.Clipping ?? BoundingBox.Empty),
@@ -378,13 +379,11 @@ internal sealed class ComponentHost {
         return applied;
     }
 
-    // --- [BAKES]
+    // --- [HOSTING]
 
     internal string[] Baked(BakeContext context, BakeUpdateMode mode)
         => Bake.Shapes(_definition.Bakes, context, mode, toSeq(Owner.Parameters.Outputs)
             .Choose(static parameter => Optional(parameter.State?.Data?.Tree()).Map(tree => (parameter.InstanceId, tree))).Strict());
-
-    // --- [PANELS]
 
     internal Unit Panelled(InputPanel panel, Action<InputPanel> append) {
         append(panel);

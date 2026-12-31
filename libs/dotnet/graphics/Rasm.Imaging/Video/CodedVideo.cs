@@ -26,23 +26,16 @@ public sealed partial class ScanLines {
 
 public sealed record JpegSave(Jpeg Coding) {
     public Option<PixelExtent> Size { get; init; }
-
     public Point Cut { get; init; }
 }
 
 public closed record StreamFrame(Picture Picture) : PictureGenerator {
     public int Number { get; init; }
-
     public UInt128 Key { get; init; }
-
     public Func<int, Fin<StreamFrame>> Earlier { get; init; } = static number => Fault.Of(ImagingReason.Missing, (nameof(StreamFrame), number));
-
     public NodaTime.Duration Time { get; init; }
-
     public Option<NodaTime.Duration> Interval { get; init; }
-
     public bool Runs { get; init; } = true;
-
     public Option<PixelExtent> Passing { get; init; }
 
     internal static Fin<StreamFrame> Streamed<T>(T state, Picture input, EffectContext context, double rate, Func<T, Picture, EffectContext, Fin<StreamFrame>> draw) where T : class, IEffect<T> {
@@ -71,30 +64,23 @@ public closed record StreamFrame(Picture Picture) : PictureGenerator {
 
 public sealed record CodedFrame(CodedVideo Settings, Picture Picture) : StreamFrame(Picture) {
     public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
-
     public Option<(Picture Vectors, shading_motion_field Field, float Pace)> Drag { get; init; }
-
     public Seq<Picture> Older { get; init; }
-
     public HashSeed Seed { get; init; }
 }
 
 public sealed partial record CodedVideo : IEffect<CodedVideo> {
-    internal static CodedVideo SavedAgain => new() { Saves = 1, Coded = None, Correction = new() { Quality = 75, Color = JpegColor.Ycbcr420 } };
-
     public Option<Clip> Clip { get; init; }
-
     public NodaTime.Duration Opening { get; init; }
-
     public Option<ScanLines> Coded { get; init; } = ScanLines.Create(480);
-
     public Seq<int> Older { get; init; } = [8, 24];
 
     [Range(0d, 1000d)]
     public Option<int> Saves { get; init; }
 
-    public bool Idle => Saves == Some(0) && Coded.IsNone;
+    internal static CodedVideo SavedAgain => new() { Saves = 1, Coded = None, Correction = new() { Quality = 75, Color = JpegColor.Ycbcr420 } };
 
+    public bool Idle => Saves == Some(0) && Coded.IsNone;
     public EffectNeeds Needs => Saves.IsSome ? EffectNeeds.None : new() { Time = true, Shot = true, Clips = Clip.Map(static clip => clip.Source).ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
@@ -120,8 +106,6 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
             : Sized(Sized(signal, extent, size), size, extent);
 
     private static Picture Sized(Picture picture, PixelExtent held, PixelExtent wanted) => held == wanted ? picture : new Picture.Filtered(picture, new ImageFilter.Scale(wanted, Resampling.Linear));
-
-    // --- [STREAM]
 
     private Fin<StreamFrame> Frame(int number, PixelExtent size, EffectContext context) {
         int first = context.Numbered(Opening);

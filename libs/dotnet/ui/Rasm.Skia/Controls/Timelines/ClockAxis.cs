@@ -50,7 +50,6 @@ public sealed record ClockAxis(Instant Start, DateTimeZone Zone, Func<Instant, s
         ]);
 
         bool Inside(float x) => x > start + spacing && x < finish - spacing;
-
         Positioned Label(Instant instant, float x, UnitPoint align) => new(new Vector2(x, caption), Text(instant)) { Align = align };
 
         Text Text(Instant instant) {

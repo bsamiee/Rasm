@@ -41,14 +41,22 @@ public sealed partial record FieldText {
     private static readonly Regex s_escaped = new(
         $"""[\x00-\x1f"\\%]|(?=import|exec|clr|{string.Join('|', typeof(TextFields).GetMethods(BindingFlags.Public | BindingFlags.Static).Select(static field => field.Name).Distinct(StringComparer.Ordinal))})[a-z]""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly string s_percent = $"%<{Quoted("%")}>%";
+
     private static readonly HashMap<ExpressionType, string> s_operators = HashMap(
         (ExpressionType.Add, "+"), (ExpressionType.AddChecked, "+"), (ExpressionType.Subtract, "-"), (ExpressionType.SubtractChecked, "-"),
         (ExpressionType.Multiply, "*"), (ExpressionType.MultiplyChecked, "*"), (ExpressionType.Divide, "/"));
 
-    private FieldText(string formula) => Formula = formula;
+    [GeneratedRegex(@"(?<!\{)(?:\{\{)*\{\d+,", RegexOptions.CultureInvariant)]
+    private static partial Regex Padding { get; }
+
+    [GeneratedRegex("%<.*?>%", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex Fields { get; }
 
     public string Formula { get; }
+
+    private FieldText(string formula) => Formula = formula;
 
     public override string ToString() => Formula;
 
@@ -100,8 +108,6 @@ public sealed partial record FieldText {
 
     private static string Isolated(string text) => $"\u2068{text}\u2069";
 
-    // --- [FORMULAS]
-
     private static Fin<string> Formulated(Expression node)
         => node switch {
             _ when !FieldCalls.In(node) => Value(node).Map(static value => value.Map(static held => held switch {
@@ -123,9 +129,6 @@ public sealed partial record FieldText {
 
     private static string Quoted(string text) => $"u\"{s_escaped.Replace(text, static found => $"\\{Convert.ToString(found.Value[0], 8).PadLeft(3, '0')}")}\"";
 
-    [GeneratedRegex(@"(?<!\{)(?:\{\{)*\{\d+,", RegexOptions.CultureInvariant)]
-    private static partial Regex Padding { get; }
-
     // --- [READING]
 
     public static IO<string> Format(RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
@@ -135,7 +138,4 @@ public sealed partial record FieldText {
         RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
         => toSeq(Fields.Matches(text).Select(static field => field.Value)).Filter(static field => !string.Equals(field, s_percent, StringComparison.Ordinal)).Strict()
             .MapM(field => Format(doc, field, obj, topParent, immediateParent).Map(static value => Conversions.Present(value is not ("####" or "#####"), value)));
-
-    [GeneratedRegex("%<.*?>%", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
-    private static partial Regex Fields { get; }
 }

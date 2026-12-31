@@ -22,11 +22,6 @@ public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = n
 
     public void Leave() => ignore(Begun(next: null));
 
-    public void Dispose() {
-        Leave();
-        _ = Emptied();
-    }
-
     private CancellationToken Begun(CancellationTokenSource? next) {
         CancellationToken token = next?.Token ?? default;
         using CancellationTokenSource? previous = Interlocked.Exchange(ref _visit, next);
@@ -51,4 +46,9 @@ public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = n
             from kept in IO.lift(() => influence.Retain().Iter(held =>
                 ignore(atomic(() => (Prior: _kept.Value.Find(place), Next: _kept.Swap(rows => rows.AddOrUpdate(place, held))).Prior).Iter(static prior => prior.Dispose()))))
             select influence).BracketFail();
+
+    public void Dispose() {
+        Leave();
+        _ = Emptied();
+    }
 }

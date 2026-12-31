@@ -9,8 +9,6 @@ namespace Rasm.Editing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Commit<T>(string Name, Func<Key, T, Fin<T>> Changed) where T : notnull {
-    public Commit(string name, Func<T, Fin<T>> change) : this(name, (_, value) => change(value)) => Uniform = Some(change);
-
     public Func<Key, T, Fin<T>> Changed {
         get;
         init => (field, Uniform) = (value, None);
@@ -19,6 +17,9 @@ public sealed record Commit<T>(string Name, Func<Key, T, Fin<T>> Changed) where 
     private Option<Func<T, Fin<T>>> Uniform { get; init; }
     public Option<HashSet<Key>> Selection { get; init; }
     internal bool Exact { get; init; }
+
+    public Commit(string name, Func<T, Fin<T>> change) : this(name, (_, value) => change(value)) => Uniform = Some(change);
+
     internal bool IsUniform => Uniform.IsSome && Selection.IsNone;
 
     public Fin<T> Change(T value) => Uniform.Filter(_ => IsUniform).ToFin(Fault.Of(EditingReason.Missing, Name)).Bind(change => change(value));
@@ -35,16 +36,13 @@ public sealed record Commit<T>(string Name, Func<Key, T, Fin<T>> Changed) where 
 public sealed record StateSource<T>(IO<Seq<Entry<T>>> Targets, Source<Unit> Changed, Func<Commit<T>, IO<Unit>> Write) where T : notnull {
     internal bool Positional { get; init; }
     public bool Atomic { get; init; }
-
     public IO<Unit> Accept { get; init; } = unitIO;
-
     public IO<Unit> Discard { get; init; } = unitIO;
-
     public IO<HashSet<Key>> Locked { get; init; } = IO.pure(HashSet<Key>());
 
-    public IO<Store<T>> Open(QuantityFormat format) => Store<T>.Opened(this, format);
-
     public IO<Seq<T>> Read => Targets.Map(static targets => targets.Map(static target => target.Value).Strict());
+
+    public IO<Store<T>> Open(QuantityFormat format) => Store<T>.Opened(this, format);
 
     public StateSource<T> Displayed(Func<T, IO<T>> present)
         => this with { Targets = Targets.Bind(targets => targets.MapM(target => present(target.Value).Map(value => target with { Value = value }))) };
@@ -139,6 +137,7 @@ internal sealed class Broadcast<T>(bool replay = false) where T : notnull {
     }
 
     private readonly Lock _gate = new();
+
     private Option<(Option<T> Latest, HashSet<Channel<T>> Subscribers)> _state =
         Some((Option<T>.None, HashSet<Channel<T>>()));
 
@@ -218,7 +217,6 @@ public sealed class Settlements {
     private readonly Atom<Seq<(Guid Id, IO<Unit> Accept, IO<Unit> Discard)>> _open = Atom(Seq<(Guid Id, IO<Unit> Accept, IO<Unit> Discard)>());
 
     public IO<Unit> Accept => _open.ValueIO.Bind(static open => open.IterM(static held => held.Accept));
-
     public IO<Unit> Discard => _open.ValueIO.Bind(static open => open.Fold(unitIO, static (rest, held) => held.Discard.Ensuring(rest)));
 
     public IO<StateSource<T>> Opened<T>(StateSource<T> source) where T : notnull
@@ -234,6 +232,9 @@ public sealed class Settlements {
 
 public static class StateSource {
     internal sealed record Prepared(IO<Unit> Write, IO<Unit> Revert, bool Atomic);
+
+    private static Fin<Prepared> Staged<T>(StateSource<T> part, string name, Seq<Entry<T>> held, Func<Key, T, Fin<T>> change) where T : notnull
+        => Changed(held, change).Map(next => Replacing(part, name, Differences(held, next)));
 
     // --- [SOURCES]
 
@@ -349,16 +350,25 @@ public static class StateSource {
             (pair, three) => combine(pair.Item1, pair.Item2, three),
             compose(split, static parts => ((parts.Item1, parts.Item2), parts.Item3)));
 
-    // --- [COMMITS]
+    private static Func<Key, T, Fin<T>> Agreed<T>(ILookup<Key, T> projected) where T : notnull
+        => (identity, held) => toSeq(projected[identity].Distinct().Take(2)).Strict() switch {
+            [] => held,
+            [var only] => only,
+            var many => Fault.Of(EditingReason.Unfit, (held, many)),
+        };
 
-    private static Fin<Prepared> Staged<T>(StateSource<T> part, string name, Seq<Entry<T>> held, Func<Key, T, Fin<T>> change) where T : notnull
-        => Changed(held, change).Map(next => Replacing(part, name, Differences(held, next)));
+    // --- [COMMITS]
 
     internal static Fin<Func<T, Fin<T>>> Replaced<T>(Seq<Entry<T>> prior, Seq<Entry<T>> next) where T : notnull {
         ILookup<T, T> replacements = prior.Zip(next).ToLookup(static pair => pair.First.Value, static pair => pair.Second.Value);
         Func<T, Fin<T>> change = value => toSeq(replacements[value]).Head.ToFin(Fault.Of(EditingReason.Order, value));
         return Fault.Unless(replacements.All(static values => !values.Distinct().Skip(1).Any()), EditingReason.Repeated, prior).Map(_ => change);
     }
+
+    internal static Fin<T> Replaced<T>(object subject, T value, T expected, T replacement, bool reverting = false) where T : notnull
+        => EqDefault<T>.Equals(value, expected) || (reverting && EqDefault<T>.Equals(value, replacement))
+            ? replacement
+            : Fault.Of(EditingReason.Order, (subject, expected, value));
 
     internal static Fin<Seq<Entry<T>>> Changed<T>(Seq<Entry<T>> held, Func<Key, T, Fin<T>> change) where T : notnull
         => from unique in Fault.Unless(toHashSet(held.Map(static target => target.Key)).Count == held.Count, EditingReason.Repeated, held)
@@ -384,20 +394,8 @@ public static class StateSource {
                     None: () => value)) { Selection = Some(toHashSet(replacements.Keys)) })).Flatten(),
                 part.Atomic);
 
-    internal static Fin<T> Replaced<T>(object subject, T value, T expected, T replacement, bool reverting = false) where T : notnull
-        => EqDefault<T>.Equals(value, expected) || (reverting && EqDefault<T>.Equals(value, replacement))
-            ? replacement
-            : Fault.Of(EditingReason.Order, (subject, expected, value));
-
     internal static IO<Unit> AppliedTogether(Seq<Prepared> prepared)
         => prepared.FoldBack(unitIO, static (remaining, edit) =>
             (edit.Atomic ? edit.Write : edit.Write.Ensuring(outcome => outcome.IsFail ? edit.Revert : unitIO))
                 .Bind(_ => remaining.Ensuring(outcome => outcome.IsFail ? edit.Revert : unitIO))).Uninterrupted;
-
-    private static Func<Key, T, Fin<T>> Agreed<T>(ILookup<Key, T> projected) where T : notnull
-        => (identity, held) => toSeq(projected[identity].Distinct().Take(2)).Strict() switch {
-            [] => held,
-            [var only] => only,
-            var many => Fault.Of(EditingReason.Unfit, (held, many)),
-        };
 }

@@ -28,17 +28,11 @@ public sealed class PlacedGraph {
     private readonly WireRouter _router;
 
     public Graph Graph { get; }
-
     public HashMap<Key, Vector2> Positions { get; }
-
     public Seq<PlacedBox<GraphNode>> Nodes { get; }
-
     public Seq<PlacedBox<NodeFrame>> Frames { get; }
-
     public HashMap<Key, Fin<WireRoute>> Wires { get; }
-
     public Option<SKRect> Bounds { get; }
-
     public Seq<(Key First, Key Second)> Overlaps { get; }
 
     internal PlacedGraph(Graph graph, GraphLayout layout, Vector2 facing, CancellationToken token) {
@@ -108,9 +102,7 @@ public sealed class PlacedGraph {
     // --- [READS]
 
     public Option<PlacedBox<GraphNode>> FindNode(Key key) => _nodes.Find(key);
-
     public Option<PlacedPort> FindPort(PortKey key) => _router.Ports.Find(key);
-
     public Option<PlacedBox<NodeFrame>> FindFrame(Key key) => _frames.Find(key);
 
     public Seq<Key> NodesIn(SKRect region) => _nodeIndex.Query(region);
@@ -123,7 +115,6 @@ public sealed class PlacedGraph {
     }
 
     public Option<Key> HitNode(Vector2 at, float slop = 0f) => _nodeIndex.Query(Around(at, slop)).Last;
-
     public Option<PortKey> HitPort(Vector2 at, float radius) => _portIndex.Nearest(at, radius);
 
     public Option<Key> HitWire(Vector2 at, float slop = 0f)

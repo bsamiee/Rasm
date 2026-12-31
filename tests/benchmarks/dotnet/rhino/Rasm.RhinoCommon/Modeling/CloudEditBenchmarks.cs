@@ -44,18 +44,6 @@ public class CloudEditBenchmarks {
     [Benchmark]
     public PointCloud Normals() => _oriented = DigestValidator.Required(_scope).Run(DigestValidator.Required(_estimate));
 
-    [IterationCleanup]
-    public void Verify() {
-        using PointCloud result = DigestValidator.Required(Interlocked.Exchange(ref _oriented, value: null));
-        DigestValidator.RequireEqual(nameof(Normals), _expected, Digest(result));
-    }
-
-    [GlobalCleanup]
-    public void Release() {
-        using PointCloud? remaining = Interlocked.Exchange(ref _oriented, value: null);
-        RhinoBenchHost.CloseSession(ref _scope);
-    }
-
     private ulong Digest(PointCloud result) {
         DigestValidator.Require(nameof(Normals), result.Count == Points && result.ContainsNormals);
         Vector3d[] normals = result.GetNormals();
@@ -71,5 +59,17 @@ public class CloudEditBenchmarks {
         bool Tracks(Func<Vector3d, double> axis)
             => normals.Zip(surface, (normal, expected) => double.Pow(sign * axis(normal) - axis(expected), 2d)).Sum()
                 < surface.Sum(expected => axis(expected) * axis(expected));
+    }
+
+    [IterationCleanup]
+    public void Verify() {
+        using PointCloud result = DigestValidator.Required(Interlocked.Exchange(ref _oriented, value: null));
+        DigestValidator.RequireEqual(nameof(Normals), _expected, Digest(result));
+    }
+
+    [GlobalCleanup]
+    public void Release() {
+        using PointCloud? remaining = Interlocked.Exchange(ref _oriented, value: null);
+        RhinoBenchHost.CloseSession(ref _scope);
     }
 }

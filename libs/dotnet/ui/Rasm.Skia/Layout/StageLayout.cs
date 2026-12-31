@@ -27,12 +27,13 @@ internal sealed record LaidPane(PaneFrame Frame, PaneContent Content, PaneTree T
 internal sealed record PaneFade(Seq<Seq<Key>> Kept, Animation<Fraction> Opacity);
 
 internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog Fonts) {
+    private readonly Lazy<HashMap<Key, PaneTree>>? _trees;
+
     internal object Identity { get; init; } = new();
     internal HashMap<Seq<Key>, Fin<ImageSource>> Pictures { get; init; }
     internal Seq<PaneContent> Contents { get; init; }
     internal Seq<LaidPane> Panes { get; private init { field = value; _trees = TreeIndex(); } }
     internal HashMap<Key, (PaneFrame Frame, PaneTree Tree, bool Captured, Option<Seq<Key>> Landing)> Closing { get; private init { field = value; _trees = TreeIndex(); } }
-    private readonly Lazy<HashMap<Key, PaneTree>>? _trees;
     private (NodaTime.Duration At, Tweens Tweens, object? Trees) SampledFrom { get; init; } = (NodaTime.Duration.Zero, Tweens.Idle, null);
     private HashSet<Seq<Key>> SpokenOpenings { get; init; }
     internal HashMap<Key, SkiaReason> Unfit { get; init; }
@@ -40,18 +41,32 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
     internal Tweens Tweens { get; init; } = Tweens.Idle;
     private HashMap<Key, PaneFade> Fading { get; init; }
     internal NodaTime.Duration LastTick { get; init; }
-
     internal HitMap Map { get; private init; } = new([]);
-
     internal FocusOrder Order { get; private init; } = new([], []);
 
     internal HashMap<Key, PaneTree> Trees => _trees?.Value ?? [];
+    internal HashMap<Key, AccessibilityTree> Accessibility => Map.Accessibility;
+    private Seq<Seq<Key>> Landings => Closing.Values.ToSeq().Choose(static pane => pane.Landing);
+
     private Lazy<HashMap<Key, PaneTree>> TreeIndex() => new(() => toHashMap(
         Panes.Map(static pane => (pane.Pane, pane.Tree)) + Closing.Values.ToSeq().Map(static pane => (pane.Frame.Pane, pane.Tree))));
-    private Seq<Seq<Key>> Landings => Closing.Values.ToSeq().Choose(static pane => pane.Landing);
-    internal HashMap<Key, AccessibilityTree> Accessibility => Map.Accessibility;
 
     // --- [QUERIES]
+
+    internal Seq<Seq<Key>> Clocks
+        => Panes.Bind(static pane => pane.Tree.Timed.Map(static layout => layout.Path))
+            .Filter(path => path.Head.Bind(Trees.Find).Bind(tree => tree.Index.Find(path))
+                .Exists(static layout => layout.Style.Motion == MotionLevel.Full) && IsConservativelyVisible(path));
+
+    internal bool FadesWhileHeld => Panes.Exists(static pane => pane.Content.WhileHeld.IsSome);
+
+    internal bool HasVisibleMotion
+        => Tweens.Running && (
+            !Tweens.Panes.IsEmpty
+            || !Closing.IsEmpty
+            || Tweens.Fades.Keys.Any(state => IsConservativelyVisible(state.Path))
+            || Tweens.AnimatedPaths.Exists(IsConservativelyVisible)
+            || Tweens.Leaving.AsIterable().Any(entry => IsExitVisible(entry.Key, entry.Value)));
 
     internal Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSizeI Size, SKRect Frame, SKRect Clip)> Pictured(LivePicturePolicy policy)
         => (from pane in Panes
@@ -72,31 +87,13 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
                 NodePlace.Absolute(liveGeometry.Frame, shownFrame.Frame.Location),
                 NodePlace.Absolute(liveGeometry.Clip, shownFrame.Frame.Location))).Strict();
 
-    internal Seq<Seq<Key>> Clocks
-        => Panes.Bind(static pane => pane.Tree.Timed.Map(static layout => layout.Path))
-            .Filter(path => path.Head.Bind(Trees.Find).Bind(tree => tree.Index.Find(path))
-                .Exists(static layout => layout.Style.Motion == MotionLevel.Full) && IsConservativelyVisible(path));
-
-    internal bool FadesWhileHeld => Panes.Exists(static pane => pane.Content.WhileHeld.IsSome);
-
     internal bool IsFading(NodaTime.Duration now) => Fading.Exists((_, fade) => !fade.Opacity.Settled(now));
-
-    internal bool HasVisibleMotion
-        => Tweens.Running && (
-            !Tweens.Panes.IsEmpty
-            || !Closing.IsEmpty
-            || Tweens.Fades.Keys.Any(state => IsConservativelyVisible(state.Path))
-            || Tweens.AnimatedPaths.Exists(IsConservativelyVisible)
-            || Tweens.Leaving.AsIterable().Any(entry => IsExitVisible(entry.Key, entry.Value)));
-
     internal Option<SKSize> Preferred(Key pane, SKSize offered) => Trees.Find(pane).Map(tree => tree.Preferred(offered));
 
     internal Option<(PaneFrame Frame, PaneTree Tree)> Movable(Key pane)
         => PaneAt(pane).Filter(static item => item.Content.Place is Place.Floating { Movable: true }).Map(static item => (item.Frame, item.Tree));
 
     internal Option<PaneContent> Content(Key pane) => PaneAt(pane).Map(static item => item.Content);
-
-    private Option<LaidPane> PaneAt(Key pane) => Panes.Find(item => item.Pane == pane);
 
     internal Option<Seq<Key>> Resolved(Key key) {
         Option<Seq<Key>> exact = key is Key.Path full
@@ -116,6 +113,17 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
                 Trees.Find(pane).Exists(tree => VisibleIn(tree, target, path))
                 || Map.Sampled.Find(pane).Exists(tree => VisibleIn(tree, Map.SampledFrames.Find(pane).IfNone(target), path))));
 
+    internal bool IsExitVisible(Seq<Key> path, Departure departure)
+        => Stage.Phase != StagePhase.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
+            || Map.PresentedFrame(pane).Exists(frame => Damage.Extents(departure.Last, departure.Place)
+                .Exists(extents => NodePlace.Absolute(extents, frame.Frame.Location)
+                    .IntersectsWith(VisibleBounds(frame)))));
+
+    internal Option<(SKRect At, Option<Key> Region)> Located(Key key)
+        => Stage.Targets.Find(key).Map(static point => (At: SKRect.Create(point, SKSize.Empty), Region: Option<Key>.None)) | Resolved(key).Bind(Staged);
+
+    private Option<LaidPane> PaneAt(Key pane) => Panes.Find(item => item.Pane == pane);
+
     private SKRect VisibleBounds(PaneFrame frame)
         => frame.Plane == PanePlane.Docked
             ? Stage.Panel.Map(static panel => panel.Frame).IfNone(frame.Frame)
@@ -132,20 +140,11 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
                 && NodePlace.Absolute(glass.Bounds, frame.Frame.Location).IntersectsWith(bounds)));
     }
 
-    internal bool IsExitVisible(Seq<Key> path, Departure departure)
-        => Stage.Phase != StagePhase.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
-            || Map.PresentedFrame(pane).Exists(frame => Damage.Extents(departure.Last, departure.Place)
-                .Exists(extents => NodePlace.Absolute(extents, frame.Frame.Location)
-                    .IntersectsWith(VisibleBounds(frame)))));
-
     private bool IsPaneVisible(PaneFrame frame, NodaTime.Duration now) {
         SKRect stageBounds = VisibleBounds(frame);
         return Stage.Phase != StagePhase.Hidden && (frame.Frame.IntersectsWith(stageBounds)
             || Tweens.Pane(frame.Pane, new Tween(frame.Frame), now).Bounds().IntersectsWith(stageBounds));
     }
-
-    internal Option<(SKRect At, Option<Key> Region)> Located(Key key)
-        => Stage.Targets.Find(key).Map(static point => (At: SKRect.Create(point, SKSize.Empty), Region: Option<Key>.None)) | Resolved(key).Bind(Staged);
 
     private Option<(SKRect At, Option<Key> Region)> Staged(Seq<Key> path) => Map.Staged(path).Map(at => (At: at, Region: Map.Region(path)));
 
@@ -510,9 +509,6 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
                 || Openings.Layers(Map).Find(layer => layer.Pane == pane).Bind(static layer => layer.Anchor.Head).Bind(Remaining);
     }
 
-    private (Seq<Seq<Key>> Kept, float Opacity) Resting(Key pane, NodaTime.Duration now)
-        => Fading.Find(pane).Map(fade => (fade.Kept, Opacity: (float)fade.Opacity.At(now))).IfNone((Kept: [], Opacity: 1f));
-
     internal StageLayout Sampled(NodaTime.Duration now)
         => (Theme.Motion == MotionLevel.None, Tweens.Running || !Closing.IsEmpty || !Map.Sampled.IsEmpty || !Map.SampledFrames.IsEmpty) switch {
             (true, true) => Revealed,
@@ -520,6 +516,12 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
             (false, _) => SampledFrom.At == now && ReferenceEquals(SampledFrom.Trees, _trees)
                 && SampledFrom.Tweens.Transitions == Tweens.Transitions && SampledFrom.Tweens.Panes == Tweens.Panes ? Indexed() : Interpolated(now),
         };
+
+    internal (StageLayout Next, Dispatch Dispatch) Ticked(NodaTime.Duration now)
+        => Theme.Motion == MotionLevel.None && Revealed with { LastTick = now } is var settled ? (settled, settled.Damaged(Landings, [])) : Advanced(now);
+
+    private (Seq<Seq<Key>> Kept, float Opacity) Resting(Key pane, NodaTime.Duration now)
+        => Fading.Find(pane).Map(fade => (fade.Kept, Opacity: (float)fade.Opacity.At(now))).IfNone((Kept: [], Opacity: 1f));
 
     private StageLayout Interpolated(NodaTime.Duration now) {
         Tweens shown = Tweens.Culled(this);
@@ -529,9 +531,6 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
             toHashMap(Panes.Choose(pane => shown.Panes.Find(pane.Pane).Map(morph =>
                 (pane.Pane, pane.Frame with { Frame = SKRect.Create(morph.At(now).Frame.Location, pane.Frame.Frame.Size) })))));
     }
-
-    internal (StageLayout Next, Dispatch Dispatch) Ticked(NodaTime.Duration now)
-        => Theme.Motion == MotionLevel.None && Revealed with { LastTick = now } is var settled ? (settled, settled.Damaged(Landings, [])) : Advanced(now);
 
     private (StageLayout Next, Dispatch Dispatch) Advanced(NodaTime.Duration now) {
         HashSet<Key> shown = toHashSet(Closing.Filter(closing => IsPaneVisible(closing.Frame, now)).Keys);

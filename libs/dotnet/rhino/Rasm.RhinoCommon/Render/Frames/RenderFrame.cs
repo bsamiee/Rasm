@@ -22,9 +22,11 @@ namespace Rasm.RhinoCommon.Render.Frames;
 public interface IRenderedFrame {
     public IO<Size> Size { get; }
     public IO<FrameChannels> Channels { get; }
+
     public IRenderedFrame Source => this;
     public Option<CameraView> View => None;
     public Option<Seq<RenderOwnerId>> Owners => None;
+
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default);
 
     public static Fin<IRenderedFrame> Joined(Size picture, Seq<(PictureTile Tile, IRenderedFrame Frame)> tiles)
@@ -68,7 +70,6 @@ public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, Camer
     public Option<DocumentStamp> Stamp { get; init; }
 
     public IO<Option<FrameSequence>> Shot { get; init; } = IO.pure(Option<FrameSequence>.None);
-
     public Option<Func<Error, IO<Unit>>> Noted { get; init; }
 
     internal static IO<RenderedView> Of(RhinoDoc doc, RenderJob job, RenderSession session)
@@ -98,9 +99,7 @@ public sealed class RenderFrame : IRenderedFrame {
     // --- [WINDOW]
 
     public IO<Size> Size => Use(static window => Fin.Succ(window.Size()));
-
     public Option<CameraView> View => _owner.Map(static held => held.Camera);
-
     internal IO<HashSet<Guid>> RequestedChannels => Use(static window => Fin.Succ(toHashSet(window.GetRequestedRenderChannels())));
 
     public IO<FrameChannels> Channels

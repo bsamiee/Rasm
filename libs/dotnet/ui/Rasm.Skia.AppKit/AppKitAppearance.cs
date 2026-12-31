@@ -52,12 +52,6 @@ public static class AppKitAppearance {
 
     // --- [WATCHING]
 
-    internal static IO<NSObject> Observing(NSString name, Action<NSNotification> observed, NSObject? sender = null)
-        => use(() => NSNotificationCenter.DefaultCenter.AddObserver(name, observed, sender), static token => {
-            NSNotificationCenter.DefaultCenter.RemoveObserver(token);
-            token.Dispose();
-        });
-
     public static IO<IDisposable> Watch(IO<Unit> changed) {
         return Seq(NSColor.SystemColorsChanged, NSLocale.CurrentLocaleDidChangeNotification, NSApplication.DidChangeScreenParametersNotification)
             .Traverse(name => Observing(name, _ => Updated())).As()
@@ -72,4 +66,10 @@ public static class AppKitAppearance {
             return HostFaults.Observed(changed.RunSafe(), nameof(AppKitAppearance), None);
         }));
     }
+
+    internal static IO<NSObject> Observing(NSString name, Action<NSNotification> observed, NSObject? sender = null)
+        => use(() => NSNotificationCenter.DefaultCenter.AddObserver(name, observed, sender), static token => {
+            NSNotificationCenter.DefaultCenter.RemoveObserver(token);
+            token.Dispose();
+        });
 }

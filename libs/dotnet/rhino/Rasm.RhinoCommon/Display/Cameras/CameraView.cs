@@ -19,9 +19,7 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 
 public sealed record FrustumWindow(double Left, double Right, double Bottom, double Top, double Near, double Far) {
     public double Width => Right - Left;
-
     public double Height => Top - Bottom;
-
     public double Aspect => Height is 0d ? 0d : Width / Height;
 
     public bool IsValid
@@ -29,9 +27,7 @@ public sealed record FrustumWindow(double Left, double Right, double Bottom, dou
         && RhinoMath.IsValidDouble(Near) && RhinoMath.IsValidDouble(Far) && Far > Near;
 
     public double ShorterHalf => double.Min(Width, Height) / 2d;
-
     internal double CenterX => double.Lerp(Left, Right, 0.5d);
-
     internal double CenterY => double.Lerp(Bottom, Top, 0.5d);
 
     internal double Reach(bool acrossAlone) {
@@ -47,7 +43,6 @@ public sealed record FrustumWindow(double Left, double Right, double Bottom, dou
     };
 
     internal FrustumWindow Expanded(double scale) => Sized(Width * scale, Height * scale);
-
     internal FrustumWindow Scaled(double scale) => this with { Left = Left * scale, Right = Right * scale, Bottom = Bottom * scale, Top = Top * scale };
 
     internal FrustumWindow Between(FrustumWindow end, double share, bool perspective) {
@@ -114,9 +109,7 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
         => Viewports.ReadInfo(viewport, view => Of(view.Viewport, viewport.Size, Viewports.Units(doc, Some(viewport)), Some(FocalBlur.Of(view))));
 
     public static IO<CameraView> Read(RhinoDoc doc, ViewportTarget target) => Viewports.With(doc, target, row => Read(doc, row));
-
     public static IO<CameraView> Read(RhinoDoc doc, ViewportRef row) => IO.lift(() => Of(row.Viewport, doc)).OnMainThread;
-
     public static IO<CameraView> Read(RhinoDoc doc, NamedViewState view) => view.Read(doc, stored => IO.lift(() => Of(stored, doc)));
 
     public static IO<CameraView> Read(RhinoDoc doc, ViewportTarget target, CameraFit fit)
@@ -290,7 +283,6 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
     // --- [FRAMING]
 
     public double TargetDepth => -Frame.DistanceTo(Target);
-
     public Rectangle3d Sheet => SheetAt(TargetDepth);
 
     public Rectangle3d SheetAt(double distance) {

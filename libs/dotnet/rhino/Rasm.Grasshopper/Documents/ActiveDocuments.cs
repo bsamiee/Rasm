@@ -24,10 +24,10 @@ public enum EditorVisibility {
 }
 
 public sealed record ActiveDocuments(Option<RhinoDoc> Rhino, Option<Document> Grasshopper, EditorVisibility Visibility) {
-    public static IO<ActiveDocuments> Current => IO.lift(static () => Read(shuttingDown: false, closingSerial: None)).OnMainThread;
-
     public static HostEvent<ActiveDocuments> Changed { get; } = new HostEvent<ActiveDocuments>(nameof(Changed), Observe)
         .Distinct(static _ => unit, static open => (open.Rhino.Map(static doc => doc.RuntimeSerialNumber), open.Grasshopper.Map(static doc => doc.Identity), open.Visibility));
+
+    public static IO<ActiveDocuments> Current => IO.lift(static () => Read(shuttingDown: false, closingSerial: None)).OnMainThread;
 
     private static IO<Unit> Observe(Action<ActiveDocuments> deliver)
         => Scopes.Owned(

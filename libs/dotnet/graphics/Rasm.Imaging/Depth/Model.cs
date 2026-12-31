@@ -12,8 +12,6 @@ namespace Rasm.Imaging.Depth;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [BODIES]
-
 public enum CutFill {
     None,
     Solid,
@@ -25,27 +23,15 @@ public sealed record ModelBody(MeshBody Mesh) {
     private static readonly ConditionalWeakTable<MeshBody, StrongBox<(Vector3 Least, Vector3 Most)>> s_boxes = [];
 
     public Option<uint> Object { get; init; }
-
     public Seq<uint> Materials { get; init; }
-
     public CornerValues<Vector4> Colors { get; init; }
-
     public ReadOnlyMemory<float> Values { get; init; }
-
     public ReadOnlyMemory<uint> Lines { get; init; }
-
-    // --- [CUTS]
-
     public CutFill Fill { get; init; } = CutFill.Solid;
-
     public Option<uint> CutMaterial { get; init; }
-
     public uint Precedence { get; init; }
 
-    // --- [READINGS]
-
     internal (Vector3 Least, Vector3 Most) Box => s_boxes.GetOrAdd(Mesh, static mesh => new(Boxed(mesh.Positions.Span))).Value;
-
     internal uint Parts => Mesh.Parts.IsEmpty ? 1u : TensorPrimitives.Max(Mesh.Parts.Span) + 1u;
 
     public Fin<ModelBody> Validated() {
@@ -69,21 +55,15 @@ public sealed record ModelBody(MeshBody Mesh) {
 
 public sealed record ModelSection(params Seq<ScenePlane> Planes) {
     public bool Notched { get; init; }
-
     public UnitsNet.Length Tolerance { get; init; } = UnitsNet.Length.FromMillimeters(0.1d);
 }
 
-// --- [MODELS]
-
 public sealed record Model(params Seq<ModelBody> Bodies) {
     public Seq<Unicolour> Colors { get; init; }
-
     public Option<ModelSection> Section { get; init; }
-
     public Option<(double X, double Y, double Z)> Origin { get; init; }
 
     public (double X, double Y, double Z) Place => (Origin || Bodies.Head.Map(static body => body.Mesh.Origin)).IfNone(default((double X, double Y, double Z)));
-
     public bool Tinted => Bodies.Exists(static body => !body.Colors.Values.IsEmpty);
 
     public Seq<(ModelBody Body, uint Object)> Numbered
@@ -91,11 +71,6 @@ public sealed record Model(params Seq<ModelBody> Bodies) {
             uint first = body.Object.IfNone(held.Next);
             return (held.Rows.Add((body, first)), uint.Max(held.Next, first + body.Parts));
         }).Rows.Strict();
-
-    public Matrix4x4 Placed(ModelBody body) {
-        ((double x, double y, double z), (double left, double back, double down)) = (body.Mesh.Origin, Place);
-        return body.Mesh.Frame with { Translation = body.Mesh.Frame.Translation + new Vector3((float)(x - left), (float)(y - back), (float)(z - down)) };
-    }
 
     public Option<(Vector3 Least, Vector3 Most)> Bounds
         => Bodies.Filter(static body => !body.Mesh.Positions.IsEmpty).Bind(body => {
@@ -107,6 +82,11 @@ public sealed record Model(params Seq<ModelBody> Bodies) {
             var corners => Some((corners.Fold(corners[0], Vector3.Min), corners.Fold(corners[0], Vector3.Max))),
         };
 
+    public Matrix4x4 Placed(ModelBody body) {
+        ((double x, double y, double z), (double left, double back, double down)) = (body.Mesh.Origin, Place);
+        return body.Mesh.Frame with { Translation = body.Mesh.Frame.Translation + new Vector3((float)(x - left), (float)(y - back), (float)(z - down)) };
+    }
+
     public ViewSurface Seen(Camera camera, Gamut? working = null) {
         ViewSurface view = SurfacePlane.View(this, camera) with { Origin = Place, Working = working ?? Gamut.StandardRgb };
         return Colors.IsEmpty && !Tinted ? view : view with { Albedo = view.Drawn(new SurfaceTones(1f) { Colors = Ramps.White, Materials = Colors }) };
@@ -115,33 +95,19 @@ public sealed record Model(params Seq<ModelBody> Bodies) {
 
 public sealed record ModelLayers(Model Model) {
     public Unicolour Tint { get; init; } = Css.White;
-
     public float Facing { get; init; } = 1f;
-
     public float Rim { get; init; } = 2f;
-
     public Option<(uint First, uint Count)> Focus { get; init; }
-
     public float Others { get; init; } = 0.2f;
-
     public float Hidden { get; init; }
-
     public Option<UnitsNet.Length> Fade { get; init; }
-
     public float Bias { get; init; } = 0.001f;
-
     public Option<UnitsNet.Length> Stain { get; init; }
-
     public int Ordered { get; init; } = 4;
-
     public float Falloff { get; init; } = 0.5f;
-
     public float Rest { get; init; } = 1f;
-
     public Option<Picture> Nearest { get; init; }
 }
-
-// --- [PLANES]
 
 public readonly union SurfaceSource(Model, Terrain);
 

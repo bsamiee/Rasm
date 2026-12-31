@@ -49,9 +49,6 @@ public class SceneChangesBenchmarks {
     [Benchmark]
     public SceneChanges Combine() => _pending.Combine(_changes);
 
-    [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(Combine), _expected, Digest(Combine()));
-
     private ulong Digest(SceneChanges merged) {
         DigestValidator.Require(nameof(Combine), merged.Transforms.Count == Instances && merged.Materials.Count == Instances
             && _pending.Transforms.ForAll(row => merged.Transforms[row.Key] == _changes.Transforms.Find(row.Key).IfNone(row.Value))
@@ -62,6 +59,9 @@ public class SceneChangesBenchmarks {
         ulong materialDigest = DigestValidator.HashSpan(materials);
         return DigestValidator.HashSpan([poseDigest, materialDigest]);
     }
+
+    [GlobalCleanup]
+    public void Verify() => DigestValidator.RequireEqual(nameof(Combine), _expected, Digest(Combine()));
 }
 
 [BenchmarkCategory("Render")]

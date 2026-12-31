@@ -24,8 +24,6 @@ internal static class Selections {
             (imaging_selection_role.picture, input), .. chain.Pictures.Map(static (picture, index) => (imaging_selection_role.followed + (uint)index, new PlannedSource(picture))),
         ]);
 
-    // --- [FOREGROUND]
-
     internal static PlannedOperation Stated(ForegroundFilter parts, Picture input, Option<(Picture Vectors, shading_motion_field Field)> motion = default, double interval = 0d)
         => PlannedOperation.Of(nameof(Planners.imaging_foreground_plan), parts.Edge.Parameters(interval: (float)interval, motion: motion.Map(static held => held.Field).IfNone(default(shading_motion_field)), origin: default, whole: default, halvings: 0), parts.Part.Map(
             cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop, coverage: imaging_foreground_role.coverage,
@@ -33,8 +31,6 @@ internal static class Selections {
             (imaging_foreground_role.picture, input), (imaging_foreground_role.matte, parts.Matte), (imaging_foreground_role.scene, parts.Scene), (imaging_foreground_role.motion, motion.Map(static held => held.Vectors)),
             (imaging_foreground_role.cutout, parts.Lit.Map(static lit => lit.Cutout)), (imaging_foreground_role.backdrop, parts.Lit.Map(static lit => lit.Backdrop)),
         ]);
-
-    // --- [FIELDS]
 
     internal static Fin<FieldChain> Chain(
         Picture canvas, Seq<Mask> masks, shading_color_alpha alpha, Option<Picture> before = default, ReadOnlyMemory<byte> record = default) {

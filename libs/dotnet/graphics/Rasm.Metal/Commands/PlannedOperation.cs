@@ -135,11 +135,8 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
 public sealed record RefusedPlace(object Subject) {
     public Option<int> Operation { get; init; }
-
     public Option<int> Role { get; init; }
-
     public Option<int> Row { get; init; }
-
     public Option<(double Value, double Least, double Most)> Limits { get; init; }
 }
 

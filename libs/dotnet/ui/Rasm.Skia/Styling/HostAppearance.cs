@@ -90,8 +90,6 @@ public sealed partial class DisplayChoice {
                 (Holds: Asked("accessibilityDisplayShouldReduceMotion"), Choice: LessMotion),
                 (Holds: Asked("accessibilityDisplayShouldDifferentiateWithoutColor"), Choice: WithoutColor));
 
-        private static bool Asked(string property) => Holds(s_workspace, sel_registerName(property)) is not 0;
-
         internal static Unit Watch() {
             nint observing = objc_allocateClassPair(objc_getClass("NSObject"), $"{nameof(DisplayChoice)}{Guid.NewGuid():N}", 0);
             nint changed = sel_registerName("changed:");
@@ -102,6 +100,8 @@ public sealed partial class DisplayChoice {
                 *(nint*)NativeLibrary.GetExport(s_library, "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"), 0);
             return unit;
         }
+
+        private static bool Asked(string property) => Holds(s_workspace, sel_registerName(property)) is not 0;
 
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static void Notified(nint self, nint command, nint notification) => _ = Try.lift(Raise).Run();

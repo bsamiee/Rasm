@@ -10,6 +10,7 @@ namespace Rasm.RhinoCommon.Pure.Tests.Compute;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GrasshopperTreeTests {
+    private static Fin<GrasshopperTree> Branched(string path) => GrasshopperTree.Read(new TreeWire("values", new(StringComparer.Ordinal) { [path] = [new GrasshopperItem("System.Int32", "3")] }));
 
     // --- [PATHS]
 
@@ -109,8 +110,4 @@ public sealed class GrasshopperTreeTests {
         _ = Expect.FailedReason(RhinoArchive.From(0, 1u, payload), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(RhinoArchive.From(80, 1u, []), RhinoReason.Invalid);
     }
-
-    // --- [FIXTURES]
-
-    private static Fin<GrasshopperTree> Branched(string path) => GrasshopperTree.Read(new TreeWire("values", new(StringComparer.Ordinal) { [path] = [new GrasshopperItem("System.Int32", "3")] }));
 }

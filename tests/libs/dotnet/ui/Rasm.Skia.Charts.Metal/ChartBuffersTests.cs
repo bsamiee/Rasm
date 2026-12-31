@@ -18,11 +18,6 @@ public sealed class ChartBuffersTests : IDisposable {
 
     private readonly MetalRenderer _renderer = MetalRenderer.Default.Run();
 
-    public void Dispose() => _renderer.Dispose();
-
-    private static Figure.Curve Filled(params float[] floor)
-        => new(AxisRange.Validated(0f, 4f).ThrowIfFail(), new Samples(new[] { 2f, 2f, 2f })) { Fill = new Samples(floor) };
-
     [Fact]
     public async Task ALongerFloorKeepsItsOwnSpacingUnderTheLine() {
         using ChartBuffers buffers = new(_renderer.Textures);
@@ -51,4 +46,9 @@ public sealed class ChartBuffersTests : IDisposable {
 
         Assert.Same(held ? stroked : other, drawn.ThrowIfFail());
     }
+
+    private static Figure.Curve Filled(params float[] floor)
+        => new(AxisRange.Validated(0f, 4f).ThrowIfFail(), new Samples(new[] { 2f, 2f, 2f })) { Fill = new Samples(floor) };
+
+    public void Dispose() => _renderer.Dispose();
 }

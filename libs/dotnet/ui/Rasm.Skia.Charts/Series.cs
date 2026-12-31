@@ -40,6 +40,15 @@ public sealed record Observation(Key Key, ObservationFace Face) {
 
     public Observation(Key key, Func<View> face) : this(key, new ObservationFace(face)) { }
 
+    internal Option<Figure> Traced => Face is Figure figure ? Some(figure) : None;
+
+    internal Option<SKRect> Box
+        => (Bounds.Map(static box => box.Standardized) || Traced.Map(static figure => (Across: figure.Extent(PhysicalAxis.Horizontal), Up: figure.Extent(PhysicalAxis.Vertical)))
+                .Map(static held => new SKRect(held.Across.Low, held.Up.Low, held.Across.High, held.Up.High))).Filter(Figure.Placeable)
+            || At.Filter(Figure.Placeable).Map(static at => new SKRect(at.X, at.Y, at.X, at.Y));
+
+    internal Option<Vector2> Center => At.Filter(Figure.Placeable) || Box.Map(static box => new Vector2(box.MidX, box.MidY));
+
     internal static Option<Observation> Outlined(PlotFrame frame, Key key, float value, SKPoint center, Figure.Path outline)
         => from at in frame.Valued(center)
            from path in frame.Valued(outline)
@@ -56,22 +65,12 @@ public sealed record Observation(Key Key, ObservationFace Face) {
             : Outlined(frame, key, value, center, new Figure.Path([rect.Location, new(rect.Right, rect.Top), new(rect.Right, rect.Bottom), new(rect.Left, rect.Bottom)]) { Closed = true });
     }
 
-    internal Option<Figure> Traced => Face is Figure figure ? Some(figure) : None;
-
-    internal Option<SKRect> Box
-        => (Bounds.Map(static box => box.Standardized) || Traced.Map(static figure => (Across: figure.Extent(PhysicalAxis.Horizontal), Up: figure.Extent(PhysicalAxis.Vertical)))
-                .Map(static held => new SKRect(held.Across.Low, held.Up.Low, held.Across.High, held.Up.High))).Filter(Figure.Placeable)
-            || At.Filter(Figure.Placeable).Map(static at => new SKRect(at.X, at.Y, at.X, at.Y));
-
-    internal Option<Vector2> Center => At.Filter(Figure.Placeable) || Box.Map(static box => new Vector2(box.MidX, box.MidY));
-
     internal DataExtent Extent(PhysicalAxis along)
         => Traced.Map(figure => figure.Extent(along)).IfNone(() => Box.Map(box => DataExtent.Of(along.Of(box.Location), along.End(box))).IfNone(DataExtent.Empty));
 }
 
 internal readonly union Marks(Figure, Seq<Observation>, Placement) {
     internal Option<Figure> Traced => this is Figure figure ? Some(figure) : None;
-
     internal Seq<Observation> Observations => this is Seq<Observation> held ? held : [];
 
     internal DataExtent Extent(PhysicalAxis along)
@@ -122,10 +121,12 @@ public sealed record Series {
     internal Content<Marks> Marks { get; private init; }
 
     private Series(string name, Marks marks) => (Key, Name, Marks) = (new Key.Named(name), name, new Content<Marks>.Ready(marks));
-
     public Series(string name, Figure figure) : this(name, (Marks)figure) { }
-
     public Series(string name, params Seq<Observation> observations) : this(name, (Marks)observations) { }
+
+    public Option<Error> Failure => Marks is Content<Marks>.Failed failed ? Some(failed.Error) : None;
+    public Option<Figure> Plotted => Marks.Current.Bind(static marks => marks.Traced);
+    internal Option<Placement> Placement => Marks.Current.Bind(static marks => marks is Placement placement ? Some(placement) : None);
 
     public static Series Of<T>(string name, Content<T> content, Func<T, Series> drawn) where T : notnull {
         Series series = content.Current.Map(drawn).IfNone(() => new Series(name, Seq<Observation>()));
@@ -146,13 +147,7 @@ public sealed record Series {
 
     // --- [CONTENT]
 
-    public Option<Error> Failure => Marks is Content<Marks>.Failed failed ? Some(failed.Error) : None;
-
-    public Option<Figure> Plotted => Marks.Current.Bind(static marks => marks.Traced);
-
     public Fin<Seq<Observation>> Observations(PlotFrame frame) => In(frame).Map(static marks => marks.Observations);
-
-    internal Option<Placement> Placement => Marks.Current.Bind(static marks => marks is Placement placement ? Some(placement) : None);
 
     internal Fin<Marks> In(PlotFrame frame)
         => Failure.Match(

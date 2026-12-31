@@ -18,7 +18,6 @@ namespace Rasm.S3;
 
 internal closed record UploadBody(long Length) {
     internal sealed record Local(long Length, Func<long, IO<Stream>> Open, Option<string> Path = default) : UploadBody(Length);
-
     internal sealed record Stored(ObjectMetadata Source) : UploadBody(Source.Blob.ByteCount);
 
     internal static Local Of(ReadOnlyMemory<byte> data)
@@ -49,22 +48,18 @@ internal closed record UploadBody(long Length) {
     }
 }
 
+internal sealed record MultipartSession(string UploadId, Option<ChecksumAlgorithm> Algorithm, Option<ChecksumType> ChecksumType, bool Owned,
+    HashMap<int, PartDetail> Held = default);
+
+internal sealed record UploadAttemptKey(string StorageKey, ContentDigest Digest, long ByteCount, BlobHeaders Headers);
+
 internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobHeaders Headers, HashMap<DigestKind, ContentDigest> Digests,
     Option<Precondition> When, Option<string> Provenance = default, Option<string> Continuation = default) {
     internal const long MinimumPartSize = 5L << 20;
     private const long MaximumPartSize = 5L << 30;
     private const int MaximumParts = 10_000;
 
-    internal static long PartLimit(S3Profile profile) => profile is S3Profile.CloudflareR2 ? MaximumPartSize - MinimumPartSize : MaximumPartSize;
-
-    private static (S3Conditions Put, S3Conditions Complete, S3Conditions Copy, S3Conditions CopyParts) Conditions(Option<Precondition> when) {
-        S3Conditions complete = Required(S3Conditions.CompleteAbsent, S3Conditions.CompleteMatching);
-        return (Required(S3Conditions.PutAbsent, S3Conditions.PutMatching), complete,
-            S3Conditions.CopySource | Required(S3Conditions.CopyAbsent, S3Conditions.CopyMatching), S3Conditions.CopyPartSource | complete);
-
-        S3Conditions Required(S3Conditions absent, S3Conditions matching)
-            => when.Match(Some: condition => condition is Precondition.Absent ? absent : matching, None: static () => S3Conditions.None);
-    }
+    private string ContentType => Headers.ContentType.IfNone(() => AmazonS3Util.MimeTypeFromExtension(Path.GetExtension(Key)));
 
     private (bool Single, S3Conditions Required) Transfer {
         get {
@@ -88,17 +83,18 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         }
     }
 
-    // --- [REQUESTS]
+    internal static long PartLimit(S3Profile profile) => profile is S3Profile.CloudflareR2 ? MaximumPartSize - MinimumPartSize : MaximumPartSize;
 
-    private string ContentType => Headers.ContentType.IfNone(() => AmazonS3Util.MimeTypeFromExtension(Path.GetExtension(Key)));
+    private static (S3Conditions Put, S3Conditions Complete, S3Conditions Copy, S3Conditions CopyParts) Conditions(Option<Precondition> when) {
+        S3Conditions complete = Required(S3Conditions.CompleteAbsent, S3Conditions.CompleteMatching);
+        return (Required(S3Conditions.PutAbsent, S3Conditions.PutMatching), complete,
+            S3Conditions.CopySource | Required(S3Conditions.CopyAbsent, S3Conditions.CopyMatching), S3Conditions.CopyPartSource | complete);
 
-    private TRequest Stamped<TRequest>(TRequest request, Func<TRequest, MetadataCollection> metadata) {
-        MetadataCollection fields = metadata(request);
-        Headers.Metadata.Iter(fields.Add);
-        Digests.Values.Iter(digest => fields.Add(ObjectMetadata.Name(digest.Kind), digest.ToValue()));
-        Provenance.Iter(value => fields.Add(ObjectMetadata.ProvenanceField, value));
-        return request;
+        S3Conditions Required(S3Conditions absent, S3Conditions matching)
+            => when.Match(Some: condition => condition is Precondition.Absent ? absent : matching, None: static () => S3Conditions.None);
     }
+
+    // --- [REQUESTS]
 
     internal IO<Revision> Whole()
         => (Body switch {
@@ -156,6 +152,14 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         => Store.Tested(source.Key, None).Bind(again => IO.fail<(string ETag, string VersionId)>(again == Some(source.Revision)
             ? error
             : Fault.Of(StorageReason.Corrupt, source.Key, inner: error)));
+
+    private TRequest Stamped<TRequest>(TRequest request, Func<TRequest, MetadataCollection> metadata) {
+        MetadataCollection fields = metadata(request);
+        Headers.Metadata.Iter(fields.Add);
+        Digests.Values.Iter(digest => fields.Add(ObjectMetadata.Name(digest.Kind), digest.ToValue()));
+        Provenance.Iter(value => fields.Add(ObjectMetadata.ProvenanceField, value));
+        return request;
+    }
 
     private IO<MultipartSession> Started(Option<UploadAttemptKey> attemptKey)
         => Store
@@ -456,8 +460,3 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 (body, written) => sent(body, effective, HashMap((digest, written)))));
     }
 }
-
-internal sealed record MultipartSession(string UploadId, Option<ChecksumAlgorithm> Algorithm, Option<ChecksumType> ChecksumType, bool Owned,
-    HashMap<int, PartDetail> Held = default);
-
-internal sealed record UploadAttemptKey(string StorageKey, ContentDigest Digest, long ByteCount, BlobHeaders Headers);

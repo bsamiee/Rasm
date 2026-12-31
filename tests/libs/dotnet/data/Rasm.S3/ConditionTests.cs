@@ -15,6 +15,11 @@ namespace Rasm.S3.Tests;
 public sealed class ConditionTests(RustFs server) {
     private static readonly IO<Instant> s_now = IO.lift(TimeProvider.System.GetCurrentInstant);
 
+    public static TheoryData<S3Conditions> Policies => [
+        S3Conditions.PutAbsent,
+        S3Conditions.PutAbsent | S3Conditions.PutMatching,
+    ];
+
     [Fact]
     public async Task OnlyOneWriterCanReplaceTheSameObjectVersion() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -51,11 +56,6 @@ public sealed class ConditionTests(RustFs server) {
             when: match)), StorageReason.NotFound);
         Assert.Empty((await server.Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, TestContext.Current.CancellationToken)).S3Objects ?? []);
     }
-
-    public static TheoryData<S3Conditions> Policies => [
-        S3Conditions.PutAbsent,
-        S3Conditions.PutAbsent | S3Conditions.PutMatching,
-    ];
 
     [Theory]
     [MemberData(nameof(Policies))]

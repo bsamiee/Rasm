@@ -29,10 +29,12 @@ public sealed class LiveView<T> : IAsyncDisposable {
 
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _closing = new();
+
     private readonly Channel<Unit> _signals = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) {
         SingleReader = true,
         FullMode = BoundedChannelFullMode.DropWrite,
     });
+
     private readonly Action<LiveReading<T>> _raise = static _ => { };
     private readonly Event<LiveReading<T>> _changes;
     private readonly Store _store;
@@ -196,6 +198,8 @@ public sealed class LiveView<T> : IAsyncDisposable {
         _snapshot = next;
         return fun(_raise)(next.Shown);
     }
+
+    // --- [CLEANUP]
 
     public ValueTask DisposeAsync() {
         lock (_gate)

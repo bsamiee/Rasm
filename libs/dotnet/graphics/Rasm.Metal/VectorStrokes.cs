@@ -87,14 +87,6 @@ public sealed record VectorPattern(float Width, float Spacing) {
     public bool Separate { get; init; }
     public Seq<VectorPatternStation> Stations { get; init; }
 
-    internal vector_pattern Parameters() => new() {
-        width = Width, spacing = Spacing, site = Site, form = Form, fit = Fit, origin = Origin, crossing = Crossing, join = Join,
-        scatter = Scatter, turn = (float)Turn.Radians, angle = (float)AngleStep.Radians, stretch = Stretch, up = Up, flatness = Flatness,
-        restart = Restart ? (ushort)1 : (ushort)0, alternate = Alternate ? 1u : 0u, mirror = Mirror ? 1u : 0u, whole = Whole ? 1u : 0u, separate = Separate ? 1u : 0u,
-    };
-
-    internal vector_pattern_station[] Readings() => [.. Stations.Map(static station => station.Parameters())];
-
     public Fin<VectorDrawing> Drawn(VectorPath path, Seq<VectorPath> figures, params Seq<VectorInk> inks) {
         BlendingMode blend = Crossing switch {
             VectorMarkCrossing.Higher => Separate ? BlendingMode.Lighten : BlendingMode.Normal,
@@ -104,6 +96,14 @@ public sealed record VectorPattern(float Width, float Spacing) {
         return path.Marked(figures, this).Map<VectorDrawing>(paths => new VectorDrawing.Group(
             paths.Map<VectorDrawing>(mark => new VectorDrawing.Shape(mark, inks) { Blend = blend })) { Isolated = true });
     }
+
+    internal vector_pattern Parameters() => new() {
+        width = Width, spacing = Spacing, site = Site, form = Form, fit = Fit, origin = Origin, crossing = Crossing, join = Join,
+        scatter = Scatter, turn = (float)Turn.Radians, angle = (float)AngleStep.Radians, stretch = Stretch, up = Up, flatness = Flatness,
+        restart = Restart ? (ushort)1 : (ushort)0, alternate = Alternate ? 1u : 0u, mirror = Mirror ? 1u : 0u, whole = Whole ? 1u : 0u, separate = Separate ? 1u : 0u,
+    };
+
+    internal vector_pattern_station[] Readings() => [.. Stations.Map(static station => station.Parameters())];
 }
 
 public sealed record VectorScrollPlan(VectorScroll Design) {
@@ -117,6 +117,10 @@ public sealed record VectorScrollPlan(VectorScroll Design) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class VectorStrokes {
+    private delegate nuint Write(void* storage, nuint size, scheduling_refusal* refusal);
+
+    // --- [SCROLLS]
+
     extension(VectorScrollPlan plan) {
         public unsafe Fin<VectorDrawing> Drawn(VectorPaint paint) => plan.Grown<VectorDrawing>(paths => {
             int[] offsets = [.. toSeq(new ReadOnlySpan<vector_path>(paths.paths, (int)paths.path_count).ToArray())
@@ -154,6 +158,8 @@ public static class VectorStrokes {
             }, read);
         }
     }
+
+    // --- [PATHS]
 
     extension(VectorPath path) {
         public unsafe Fin<Seq<VectorPath>> Clearing(ReadOnlyMemory<Vector4> distances, uint width, float gap, Matrix3x2 frame) {
@@ -204,6 +210,8 @@ public static class VectorStrokes {
         }
     }
 
+    // --- [TOOLS]
+
     extension(VectorLoad tool) {
         public UnitsNet.Length Width(float load) => UnitsNet.Length.FromMillimeters(NativeMethods.vector_load_width(tool.Parameters(), load));
     }
@@ -231,7 +239,13 @@ public static class VectorStrokes {
         };
     }
 
-    private delegate nuint Write(void* storage, nuint size, scheduling_refusal* refusal);
+    private static VectorTip Tip(vector_tip tip) => new() {
+        Offset = UnitsNet.Length.FromMillimeters(tip.offset), Flattening = Fraction.Clamped(tip.nib.flattening), Angle = Angle.FromRadians(tip.nib.angle),
+        StartTaper = UnitsNet.Length.FromMillimeters(tip.taper.X), EndTaper = UnitsNet.Length.FromMillimeters(tip.taper.Y),
+        Bristles = (UnitsNet.Length.FromMillimeters(tip.bristles.X), UnitsNet.Length.FromMillimeters(tip.bristles.Y)),
+    };
+
+    // --- [OUTLINES]
 
     private static Fin<Seq<VectorPath>> Made(Write write) => Made(write, Read);
 
@@ -289,10 +303,4 @@ public static class VectorStrokes {
             };
         }
     }
-
-    private static VectorTip Tip(vector_tip tip) => new() {
-        Offset = UnitsNet.Length.FromMillimeters(tip.offset), Flattening = Fraction.Clamped(tip.nib.flattening), Angle = Angle.FromRadians(tip.nib.angle),
-        StartTaper = UnitsNet.Length.FromMillimeters(tip.taper.X), EndTaper = UnitsNet.Length.FromMillimeters(tip.taper.Y),
-        Bristles = (UnitsNet.Length.FromMillimeters(tip.bristles.X), UnitsNet.Length.FromMillimeters(tip.bristles.Y)),
-    };
 }

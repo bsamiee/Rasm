@@ -20,11 +20,6 @@ namespace Rasm.Skia.Charts.Metal;
 public sealed class ChartBuffers(TexturePool pool) : IDisposable {
     private readonly Dictionary<object, BufferLease> _held = [];
 
-    public void Dispose() {
-        ignore(toSeq(_held.Values).Iter(static lease => lease.Dispose()));
-        _held.Clear();
-    }
-
     public Fin<Picture> Drawn(Chart chart, QuantityFormat format, PixelExtent size, Picture target,
         Func<Series, uint, (Vector4 Color, float Stroke, float Icon)> ink, Func<Picture, Series, Vector4, ReducedLines, Picture> stroke, Func<Picture, Series, PlotFrame, Picture> other)
         => chart.Plots(format, new SKSize(size.Width, size.Height)).Bind(layers => layers.FoldM(target, (picture, layer) => {
@@ -60,15 +55,6 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
                     : page with { Origin = new Vector2(box.Left, box.Bottom), Extent = new Vector2(box.Width, -box.Height) };
     }
 
-    private static Option<PlotScale> ScaleOf(Axis axis)
-        => axis switch {
-            Axis.Continuous { Mapping.IsSome: true } or Axis.Continuous { Scale.Curve: ScaleCurve.SymmetricLog } => None,
-            Axis.Continuous continuous => new PlotScale(axis.Domain.From, axis.Domain.To) { Curve = continuous.Scale.Curve },
-            Axis.Band or Axis.Time => new PlotScale(axis.Domain.From, axis.Domain.To),
-        };
-
-    // --- [COLUMNS]
-
     public Fin<PlotColumns> Points(Figure.Points points, Option<ColorAxis> color, Vector4 tint, float width, float icon)
         => from buffer in Held(points.At, () => pool.Leased<Vector2>([.. points.At]))
            from across in PlotColumn.Of<float>(buffer, points.At.Count, stride: 2 * sizeof(float))
@@ -80,15 +66,6 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
            select new PlotColumns(points.At.Count, across, up) {
                Radius = sizes.Map(values => new PlotResponse(values) { Scale = new PlotScale(0f, 2f / icon) }).IfNone(() => PlotResponse.Number(width / 2f)),
                Opacity = opacity.Map(static values => new PlotResponse(values)).IfNone(() => PlotResponse.Number(1f)), Color = colors,
-           };
-
-    private Fin<PlotResponse> Colored(Samples values, ColorAxis axis, float opacity)
-        => from column in Column(values)
-           from scale in ScaleOf(axis.Axis).ToFin(Fault.Of(ChartReason.Range, axis.Axis))
-           from ramp in RampTable.Of(axis.Ramp, Gamut.StandardRgb)
-           select new PlotResponse(column) {
-               Scale = scale, Response = new Response<Vector4>([.. ramp.Samples.Select((color, index) =>
-                   new Knot<Vector4>(index / (ramp.Samples.Length - 1d), color with { W = color.W * opacity }))]) { Blend = ResponseBlend.Linear },
            };
 
     public Fin<PlotColumns> Bars(Figure.Bars bars, float bandwidth, Vector4 tint)
@@ -110,6 +87,26 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
                select new PlotColumns(samples.Items.Length, across, up);
     }
 
+    public Fin<PlotColumn> Column(Samples samples)
+        => samples.Items.Length is 1 ? PlotColumn.Constant(samples.Items[0])
+            : Held(samples.Items, () => pool.Leased<float>(samples.Items.AsSpan())).Bind(buffer => PlotColumn.Of<float>(buffer, samples.Items.Length));
+
+    private static Option<PlotScale> ScaleOf(Axis axis)
+        => axis switch {
+            Axis.Continuous { Mapping.IsSome: true } or Axis.Continuous { Scale.Curve: ScaleCurve.SymmetricLog } => None,
+            Axis.Continuous continuous => new PlotScale(axis.Domain.From, axis.Domain.To) { Curve = continuous.Scale.Curve },
+            Axis.Band or Axis.Time => new PlotScale(axis.Domain.From, axis.Domain.To),
+        };
+
+    private Fin<PlotResponse> Colored(Samples values, ColorAxis axis, float opacity)
+        => from column in Column(values)
+           from scale in ScaleOf(axis.Axis).ToFin(Fault.Of(ChartReason.Range, axis.Axis))
+           from ramp in RampTable.Of(axis.Ramp, Gamut.StandardRgb)
+           select new PlotResponse(column) {
+               Scale = scale, Response = new Response<Vector4>([.. ramp.Samples.Select((color, index) =>
+                   new Knot<Vector4>(index / (ramp.Samples.Length - 1d), color with { W = color.W * opacity }))]) { Blend = ResponseBlend.Linear },
+           };
+
     private Fin<PlotColumn> Positions(Samples samples, AxisRange domain) {
         int count = samples.Items.Length;
         double spacing = samples.Spacing(domain);
@@ -118,10 +115,11 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
                 .Bind(buffer => PlotColumn.Of<float>(buffer, count));
     }
 
-    public Fin<PlotColumn> Column(Samples samples)
-        => samples.Items.Length is 1 ? PlotColumn.Constant(samples.Items[0])
-            : Held(samples.Items, () => pool.Leased<float>(samples.Items.AsSpan())).Bind(buffer => PlotColumn.Of<float>(buffer, samples.Items.Length));
-
     private Fin<BufferLease> Held(object key, Func<Fin<BufferLease>> fill)
         => _held.TryGetValue(key, out BufferLease? found) ? found : fill().Map(lease => _held[key] = lease);
+
+    public void Dispose() {
+        ignore(toSeq(_held.Values).Iter(static lease => lease.Dispose()));
+        _held.Clear();
+    }
 }

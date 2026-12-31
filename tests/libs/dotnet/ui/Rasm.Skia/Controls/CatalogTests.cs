@@ -56,8 +56,6 @@ public sealed class CatalogTests(RasterFixture raster) {
         Assert.Empty(acted.Filter(static node => node.Name().ForAll(string.IsNullOrWhiteSpace)).Map(static node => (node.Role, node.FullPath)));
     }
 
-    // --- [CONTROLS]
-
     private static Seq<Exhibit> Exhibits(Snapshot<Settings> state) {
         Seq<string> items = s_settings.Items;
         Seq<Key> keys = items.Map(Named).Strict();

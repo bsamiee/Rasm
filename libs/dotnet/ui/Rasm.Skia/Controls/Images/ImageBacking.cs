@@ -14,6 +14,7 @@ namespace Rasm.Skia.Controls.Images;
 public static class ImageBacking {
     private static readonly StyleRole s_surface = new();
     private static readonly ColorValue s_light = new ColorValue.Ground();
+
     private static readonly Seq<Paint> s_checker = [Paint.Effect.Validated(
         """
         uniform float cell;

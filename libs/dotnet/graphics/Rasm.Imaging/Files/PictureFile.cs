@@ -34,9 +34,7 @@ public sealed record ImageLocation(string Name, Option<ReadOnlyMemory<byte>> Dat
 
 public sealed record ImageReading {
     public Option<string> Layer { get; init; }
-
     public bool Values { get; init; }
-
     public bool Partial { get; init; }
 }
 
@@ -50,11 +48,8 @@ public sealed record EmbeddedGainMap(PixelFrame Samples, Color.Views.GainMap Set
 
 public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, Func<ImageReading, IO<PixelReader>> Pixels) {
     public IO<int> Pages { get; init; } = IO.pure(1);
-
     public Option<IO<PixelReader>> Standard { get; init; }
-
     public IO<Option<EmbeddedGainMap>> GainMap { get; init; } = IO.pure(Option<EmbeddedGainMap>.None);
-
     public IO<Option<PictureFile.Document>> Document { get; init; } = IO.pure(Option<PictureFile.Document>.None);
 
     internal static OpenedImage Of(FileMetadata metadata, Func<ImageReading, IO<PixelReader>> pixels, Option<IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>>> layers = default) {
@@ -85,7 +80,6 @@ public sealed record InkPlate(string Ink, PixelReader Coverage);
 public closed record PictureFile {
     public sealed record Exr(Seq<ExrLayer<PixelReader>> Layers, OutputDepth Depth, ExrCompression Compression, bool Multipart) : PictureFile {
         public new Seq<ExrLayer<PixelReader>> Layers { get; init; } = Layers;
-
         public Map<string, string> Fields { get; init; }
         public Seq<HeaderAttribute> Attributes { get; init; }
         public Point DisplayOrigin { get; init; }
@@ -102,19 +96,15 @@ public closed record PictureFile {
         private readonly Option<bool> _alpha;
 
         public new ImageFormat Format { get; init; } = Format;
+        public int Quality { get; init; } = ImageFormat.Quality;
+        public JpegColor Color { get; init; } = JpegColor.Ycbcr420;
+        public bool RunLength { get; init; } = true;
 
         public bool Alpha { get => _alpha.IfNone(() => Pixels.Facts.HasFlag(ImageFacts.Alpha)); init => _alpha = value; }
-
-        public int Quality { get; init; } = ImageFormat.Quality;
-
-        public JpegColor Color { get; init; } = JpegColor.Ycbcr420;
-
-        public bool RunLength { get; init; } = true;
     }
 
     public sealed record GainMap(PixelReader Pixels, ImageFormat Container) : PictureFile {
         public Option<PixelReader> Standard { get; init; }
-
         public int Quality { get; init; } = ImageFormat.Quality;
     }
 
@@ -123,11 +113,11 @@ public closed record PictureFile {
     }
 
     public sealed record Document : PictureFile {
+        public static Seq<OutputDepth> Depths { get; } = ImageFormat.Tiff.Depths.Filter(Documents.Keys.ContainsKey).Strict();
+
         public OutputDepth Depth { get; }
         public new Seq<DocumentLayer> Layers { get; }
         public PixelReader Merged { get; }
-
-        public static Seq<OutputDepth> Depths { get; } = ImageFormat.Tiff.Depths.Filter(Documents.Keys.ContainsKey).Strict();
 
         internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelReader merged) => (Depth, Layers, Merged) = (depth, layers, merged);
 
@@ -139,6 +129,16 @@ public closed record PictureFile {
     }
 
     public sealed record Dng(PixelReader Pixels, string CameraModel, Option<float> Exposure, Option<UnitsNet.Length> FocalLength, Option<float> Aperture) : PictureFile;
+
+    private sealed record Input(ImageLocation File, ImageBytes Bytes, ImageFamily Family);
+
+    private static readonly Lazy<Option<Seq<string>>> s_imageIO = new(static () => OperatingSystem.IsMacOSVersionAtLeast(26) ? Try.lift(AppleFiles.Extensions).Run().ToOption() : None);
+
+    public static FrozenSet<string> Extensions { get; } = (RasterFiles.Extensions + toSeq(ImageFormat.Items).Map(static format => format.Extension)
+        + s_imageIO.Value.IfNone([])).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    [SupportedOSPlatformGuard("macos26.0")]
+    private static bool HasImageIO => s_imageIO.Value.IsSome;
 
     // --- [CAPACITY]
 
@@ -185,14 +185,6 @@ public closed record PictureFile {
            select file;
 
     // --- [READING]
-
-    private static readonly Lazy<Option<Seq<string>>> s_imageIO = new(static () => OperatingSystem.IsMacOSVersionAtLeast(26) ? Try.lift(AppleFiles.Extensions).Run().ToOption() : None);
-
-    [SupportedOSPlatformGuard("macos26.0")]
-    private static bool HasImageIO => s_imageIO.Value.IsSome;
-
-    public static FrozenSet<string> Extensions { get; } = (RasterFiles.Extensions + toSeq(ImageFormat.Items).Map(static format => format.Extension)
-        + s_imageIO.Value.IfNone([])).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static IO<T> Open<T>(ImageLocation file, Func<OpenedImage, IO<T>> read) => Opened(file, input => Image(input).Bind(read));
 
@@ -277,8 +269,6 @@ public closed record PictureFile {
             FileStream file => new FileStream(new SafeFileHandle(file.SafeFileHandle.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, bufferSize: 1 << 16),
             ReadOnlyMemory<byte> data => data.AsStream(),
         };
-
-    private sealed record Input(ImageLocation File, ImageBytes Bytes, ImageFamily Family);
 
     private static IO<T> Opened<T>(ImageLocation file, Func<Input, IO<T>> read) => Named(file, Entered(file).Bind(read).Bracket());
 

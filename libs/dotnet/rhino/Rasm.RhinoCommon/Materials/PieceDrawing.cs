@@ -25,13 +25,8 @@ public sealed record DrawnPiece(
     Seq<string> Words);
 
 public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
-    public Option<string> File { get; init; }
-
-    public double Width { get; init; }
-
     private sealed record Shape(Seq<Curve> Rings, Seq<double> Areas, Option<Rhino.Geometry.Plane> Plane, Seq<string> Words) {
         internal VectorFillRule Rule { get; init; } = VectorFillRule.EvenOdd;
-
         internal bool Hides { get; init; }
 
         internal Option<double> Around(Point3d at, Rhino.Geometry.Plane plane, double tolerance)
@@ -45,6 +40,9 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
     }
 
     private static readonly Unicolour s_ink = new(ColourSpace.Rgb, 0d, 0d, 0d);
+
+    public Option<string> File { get; init; }
+    public double Width { get; init; }
 
     public static IO<Placed<PieceDrawing>> Read(RhinoDoc doc, ObjectTarget target)
         => (from tolerances in Tolerances.Read(doc)

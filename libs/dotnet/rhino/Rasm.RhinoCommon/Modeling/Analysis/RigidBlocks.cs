@@ -10,15 +10,11 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 public sealed record ThrustSection(Plane Frame, RigidBlockRing Ring) {
     public Point3d PointAt(System.Numerics.Complex at) => Frame.PointAt(at.Real, at.Imaginary);
-
     public Vector3d VectorAt(System.Numerics.Complex force) => Frame.XAxis * force.Real + Frame.YAxis * force.Imaginary;
 }
 
 public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double Density) {
     public Seq<(int Block, Point3d At, Vector3d Force)> Loads { get; init; }
-
-    private Fin<Unit> Counted(int blocks, int least)
-        => Fault.Unless(Density is >= 0d and < double.PositiveInfinity && blocks >= least && blocks < int.MaxValue, RhinoReason.OutOfRange, (Density, blocks));
 
     public IO<ThrustSection> Run(Conditions conditions, (Curve Intrados, Curve Extrados) ring, int blocks)
         => Calls.OnGeometry([ring.Intrados, ring.Extrados], (
@@ -61,6 +57,9 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
                 None: () => ordered[^1].Middle.Real < ordered[0].Middle.Real))
             from section in IO.lift(Sectioned(conditions, frame, reverse ? ordered.Map(Reversed).Strict() : ordered, masses))
             select section).Bracket());
+
+    private Fin<Unit> Counted(int blocks, int least)
+        => Fault.Unless(Density is >= 0d and < double.PositiveInfinity && blocks >= least && blocks < int.MaxValue, RhinoReason.OutOfRange, (Density, blocks));
 
     private Fin<ThrustSection> Sectioned(Conditions conditions, Plane frame, Seq<Joint> joints, Seq<(double Measure, Point3d Centroid)> masses)
         => from weights in Calls.Each(masses, (mass, index) => Load.Weight(mass.Measure, mass.Centroid.ToComplex(frame), Density)

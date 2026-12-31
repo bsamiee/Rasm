@@ -12,9 +12,11 @@ namespace Rasm.Materials.Tests.Maps;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MaterialMapsTests {
-    private static PixelFrame Row(params ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).ThrowIfFail();
-
-    private static PixelFrame Photograph(Vector4 texel) => PixelFrame.Row([texel], new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)).ThrowIfFail();
+    private static float[] Laid(int width, MaterialProperty property, params Seq<(int Left, int Width, float Value)> faces) {
+        MaterialMaps wall = MaterialMaps.Laid(PixelExtent.Validated(width, 1).ThrowIfFail(), new MapPlacement.Unwrapped(), faces.Map(face =>
+            (new System.Drawing.Rectangle(face.Left, 0, face.Width, 1), MaterialMaps.Of(MaterialValues.Empty.With(property, [face.Value])).ThrowIfFail())).Strict()).ThrowIfFail();
+        return [.. Enumerable.Range(0, width).Select(at => wall.Sample(new(at, 0), property).IfNone(new Vector4(float.NaN)).X)];
+    }
 
     // --- [STATEMENTS]
 
@@ -42,6 +44,8 @@ public sealed class MaterialMapsTests {
         Expect.Close([0.21404114f, 0.21404114f, 0.21404114f, 0.25f, 0.5f], [surface.@base[0], surface.@base[1], surface.@base[2], surface.@base[3], surface.roughness], 1e-5f);
     }
 
+    private static PixelFrame Photograph(Vector4 texel) => PixelFrame.Row([texel], new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)).ThrowIfFail();
+
     [Fact]
     public void ABaseAloneSaysTheColorUnlessTheHazeOverItWasFoundToVary() {
         static bool Colored(MaterialValues values) => MaterialMaps.Of(values).ThrowIfFail().States(MaterialProperty.Color);
@@ -58,16 +62,12 @@ public sealed class MaterialMapsTests {
             PropertyPlane.Of(MaterialProperty.Height, Row(Vector4.One)), PropertyPlane.Of(MaterialProperty.SpecularRoughness, Row(Vector4.One, Vector4.One)),
         ]), ImagingReason.Mismatch);
 
+    private static PixelFrame Row(params ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).ThrowIfFail();
+
     [Fact]
     public void ADistanceWithoutAnEndStaysOneInTheGapBetweenFaces()
         => Assert.Equal([0.5f, 0.5f, float.MaxValue, float.MaxValue, float.MaxValue], Laid(5, MaterialProperty.Contact, (0, 2, 0.5f), (3, 2, float.MaxValue)));
 
     [Fact]
     public void FacesThatStateOnlyTheShareOfTheirMetalKeepIt() => Assert.Equal([0f, 1f], Laid(2, MaterialProperty.BaseMetalness, (0, 1, 0f), (1, 1, 1f)));
-
-    private static float[] Laid(int width, MaterialProperty property, params Seq<(int Left, int Width, float Value)> faces) {
-        MaterialMaps wall = MaterialMaps.Laid(PixelExtent.Validated(width, 1).ThrowIfFail(), new MapPlacement.Unwrapped(), faces.Map(face =>
-            (new System.Drawing.Rectangle(face.Left, 0, face.Width, 1), MaterialMaps.Of(MaterialValues.Empty.With(property, [face.Value])).ThrowIfFail())).Strict()).ThrowIfFail();
-        return [.. Enumerable.Range(0, width).Select(at => wall.Sample(new(at, 0), property).IfNone(new Vector4(float.NaN)).X)];
-    }
 }

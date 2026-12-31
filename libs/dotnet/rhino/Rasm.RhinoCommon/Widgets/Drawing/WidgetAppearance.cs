@@ -27,6 +27,17 @@ internal sealed class WidgetAppearance {
     private readonly Func<ColorBinding, Fin<Unicolour>> _resolve;
     private readonly double _scale;
 
+    internal WidgetStyle Style { get; }
+    internal ScalarScope Scope { get; }
+    internal double Opacity { get; }
+    internal Option<Color> Stroke { get; }
+    internal Option<Color> Fill { get; }
+    internal Option<Color> Ink { get; }
+    internal Option<Color> Halo { get; }
+    internal float Width { get; }
+    internal Option<DisplayPen> Pen { get; }
+    internal Option<DisplayPen> Underlay { get; }
+
     internal WidgetAppearance(WidgetStyle style, ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve, double scale, Option<WidgetStyle> idle, double presence) {
         (Style, Scope, _resolve, _scale) = (style, scope, resolve, scale);
         Opacity = double.Min(1d, double.MaxNumber(0d, style.Opacity.Map(value => value.Value(scope)).IfNone(1d) * presence));
@@ -40,17 +51,6 @@ internal sealed class WidgetAppearance {
             : Stroked(Stroke.Map(color => Faded(color, style.EffectiveOccludedOpacity)), style.OccludedDash | style.Dash, None, 0f);
     }
 
-    internal WidgetStyle Style { get; }
-    internal ScalarScope Scope { get; }
-    internal double Opacity { get; }
-    internal Option<Color> Stroke { get; }
-    internal Option<Color> Fill { get; }
-    internal Option<Color> Ink { get; }
-    internal Option<Color> Halo { get; }
-    internal float Width { get; }
-    internal Option<DisplayPen> Pen { get; }
-    internal Option<DisplayPen> Underlay { get; }
-
     internal float Pixels(double points) => float.CreateSaturating(double.MaxNumber(0d, points * _scale));
 
     internal SKColor LetterColor(bool accented)
@@ -59,11 +59,11 @@ internal sealed class WidgetAppearance {
     internal SKColor ShadowColor(WidgetShadow shadow)
         => PlacedReadout.Pigment(Faded(shadow.Color.Bind(color => _resolve(color).ToOption()).Map(RhinoTheme.ToColor).IfNone(Color.Black), shadow.Alpha * Opacity));
 
-    private Option<Color> InkOf(Option<WidgetPaint> paint, Option<WidgetPaint> idle)
-        => paint.Bind(held => held.Sampled(Scope, _resolve, idle)).Map(color => Faded(RhinoTheme.ToColor(color), Opacity));
-
     internal static Color Faded(Color color, double opacity)
         => Color.FromArgb(byte.CreateSaturating(double.Round(color.A * double.Clamp(opacity, 0d, 1d), MidpointRounding.ToEven)), color);
+
+    private Option<Color> InkOf(Option<WidgetPaint> paint, Option<WidgetPaint> idle)
+        => paint.Bind(held => held.Sampled(Scope, _resolve, idle)).Map(color => Faded(RhinoTheme.ToColor(color), Opacity));
 
     private Option<DisplayPen> Stroked(Option<Color> stroke, Option<DashPattern> dash, Option<Color> halo, float casing)
         => stroke.Filter(color => color.A > 0 && Width > 0f).Map(color => {
@@ -86,6 +86,17 @@ internal sealed class WidgetAppearance {
             Style.Taper.Iter(taper => pen.SetTaper(Width, Pixels(taper.End), new Point2f(taper.Position, Pixels(taper.Thickness))));
             return pen;
         });
+
+    private Fin<Unit> WithPens(DisplayPipeline pipeline, Action<DisplayPipeline, DisplayPen> draw)
+        => from under in Underlay.Traverse(pen => Draw(pipeline, active => draw(active, pen), through: true)).As()
+           from over in Pen.Traverse(pen => Draw(pipeline, active => draw(active, pen))).As()
+           select unit;
+
+    private Fin<Unit> Draw(DisplayPipeline pipeline, Action<DisplayPipeline> paint, bool through = false)
+        => new DrawState { DepthTesting = Conversions.Present(through || Style.Depth == Some(WidgetDepth.Overlay), value: false), DepthWriting = false }
+            .Around(active => Try.lift(() => paint(active)).Run())(pipeline);
+
+    // --- [MARKS]
 
     internal DisplayPointAttributes Marker(Option<Primitive.Grip> grip = default) => new() {
         PointStyle = (grip.Bind(static mark => mark.Point) | Style.Point).IfNone(PointStyle.Simple),
@@ -110,16 +121,13 @@ internal sealed class WidgetAppearance {
     internal Fin<Unit> StrokeCurve(DisplayPipeline pipeline, Curve curve)
         => WithPens(pipeline, (active, pen) => active.DrawCurve(curve, pen));
 
-    private Fin<Unit> WithPens(DisplayPipeline pipeline, Action<DisplayPipeline, DisplayPen> draw)
-        => from under in Underlay.Traverse(pen => Draw(pipeline, active => draw(active, pen), through: true)).As()
-           from over in Pen.Traverse(pen => Draw(pipeline, active => draw(active, pen))).As()
-           select unit;
-
     internal Fin<Unit> StrokeEdges(DisplayPipeline pipeline, Primitive.Geometry geometry, Tolerances tolerances)
         => Pen.IsNone && Underlay.IsNone ? unit : new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }.Around(display =>
             WireframePreview.WithEdges(geometry, display.Viewport, display.ModelTransform, tolerances,
                 lines => lines.Length is 0 ? unit : WithPens(display, (active, pen) => active.DrawLines(lines, pen)),
                 curves => Strokes(display, curves)))(pipeline);
+
+    // --- [OUTLINES]
 
     internal Fin<Unit> DrawOutline(DisplayPipeline pipeline, Seq<Curve> loops, double tolerance, Option<Gradient> fill = default,
         Option<(double Pitch, double Angle)> hatch = default, (DimensionStyle.ArrowType Start, DimensionStyle.ArrowType End) arrows = default)
@@ -229,8 +237,4 @@ internal sealed class WidgetAppearance {
             return gradient;
         }
     }
-
-    private Fin<Unit> Draw(DisplayPipeline pipeline, Action<DisplayPipeline> paint, bool through = false)
-        => new DrawState { DepthTesting = Conversions.Present(through || Style.Depth == Some(WidgetDepth.Overlay), value: false), DepthWriting = false }
-            .Around(active => Try.lift(() => paint(active)).Run())(pipeline);
 }

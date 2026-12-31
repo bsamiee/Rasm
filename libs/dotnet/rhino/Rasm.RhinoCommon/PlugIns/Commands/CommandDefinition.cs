@@ -25,11 +25,6 @@ namespace Rasm.RhinoCommon.PlugIns.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CommandDefinition {
-    public CommandDefinition(string englishName, Func<CommandRun, IO<Unit>> body)
-        : this(englishName, owner => Hosted<DocumentHost>(owner, body)) { }
-
-    private CommandDefinition(string englishName, Func<CommandBody, Command> host) => (EnglishName, Host) = (englishName, host);
-
     public string EnglishName { get; init; }
 
     public CommandPresentation Presentation {
@@ -41,14 +36,16 @@ public sealed record CommandDefinition {
     public Option<Guid> Id { get; init; }
     public Option<HistoryReplay> History { get; init; }
     public Func<(int LocaleId, bool EmbeddedBrowser, bool SearchLocalHelp), Option<string>> Help { get; init; } = static _ => None;
-
     public IO<Unit> Allowed { get; init; } = unitIO;
-
     public Func<RhinoDoc, Error, string> Refusal { get; init; } = static (_, error) => error.Message;
-
     private Func<CommandBody, Command> Host { get; }
     private CommandOptions Options { get; init; } = CommandOptions.Empty;
     private Option<Action<Command>> Configure { get; init; }
+
+    public CommandDefinition(string englishName, Func<CommandRun, IO<Unit>> body)
+        : this(englishName, owner => Hosted<DocumentHost>(owner, body)) { }
+
+    private CommandDefinition(string englishName, Func<CommandBody, Command> host) => (EnglishName, Host) = (englishName, host);
 
     // --- [KINDS]
 
@@ -70,7 +67,6 @@ public sealed record CommandDefinition {
         => new(englishName, owner => Hosted<TransformationHost>(owner, prompt, body, filter, autoHistory, resetGripsOnCopy));
 
     public CommandDefinition Offering<TState>(params Seq<Property<TState>> properties) where TState : notnull => Offering(CommandOptions.Fields(properties));
-
     public CommandDefinition Offering<TState>(params Seq<Row<TState>> rows) where TState : notnull => this with { Options = new CommandOptions<TState>(rows, None, None) };
 
     private static Command Hosted<THost>(CommandBody body, params Seq<object> bound) where THost : Command
@@ -103,7 +99,6 @@ public sealed record CommandDefinition {
            select unit;
 
     public Fin<Unit> Accepts(params Seq<MacroStep> steps) => Written(steps).Map(static _ => unit);
-
     internal Fin<Seq<string>> Written(Seq<MacroStep> steps) => Options.Written(steps);
 
     // --- [REGISTRATION]
@@ -143,7 +138,6 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
     internal CommandOptions Options { get; init; } = CommandOptions.Empty;
 
     public IO<T> Ask<T>(Prompt<T> prompt) => Options.Checked(prompt).In(this).Ask(Document);
-
     public IO<TAnswer> Ask<TAnswer>(string text, Request<TAnswer> request) => Ask(Prompt.Of(text, request));
 
     public IO<T> Commit<T>(string said, IO<T> edit)
@@ -175,16 +169,12 @@ internal abstract record CommandOptions {
     internal static Seq<Row<TState>> Fields<TState>(Seq<Property<TState>> properties, Seq<Row<TState>> rows = default) where TState : notnull
         => properties.Map<Row<TState>>(Row.Of) + rows;
 
-    internal abstract Fin<Unit> Validate();
-
-    internal abstract Fin<Seq<string>> Written(Seq<MacroStep> steps);
-
-    internal abstract Option<Error> Refusal(Seq<MacroStep> steps);
-
     internal abstract bool Offers { get; }
 
+    internal abstract Fin<Unit> Validate();
+    internal abstract Fin<Seq<string>> Written(Seq<MacroStep> steps);
+    internal abstract Option<Error> Refusal(Seq<MacroStep> steps);
     internal abstract IO<Seq<PromptRoute<T>>> Offered<T>(IO<T> again);
-
     internal abstract Prompt<T> Checked<T>(Prompt<T> prompt);
 }
 
@@ -219,7 +209,6 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
     private Option<Preference<TState>> Settings { get; init; }
 
     internal Seq<Property<TState>> Properties => Listed.Choose(static row => row is Field<TState> shown ? Some(shown.Property) : None).Strict();
-
     private Seq<Row<TState>> Listed => Rows.Bind(static row => row.Preorder());
 
     private Seq<Fin<Entry>> Entries {
@@ -263,6 +252,8 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
 
     // --- [RUNS]
 
+    internal override bool Offers => Settings.IsSome;
+
     internal IO<Unit> Run(CommandRun run, TState first, Seq<Property<TState>> remembered, Func<CommandRun, Preference<TState>, IO<Unit>> body)
         => from stored in IO.lift(() => Preference.Of(SettingsNode.Of(run.Command), remembered, first))
            from start in run.Mode is RunMode.Interactive ? stored.Read : IO.pure(first)
@@ -271,8 +262,6 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
            from done in body(run with { Options = this with { Settings = Some(settings) } }, settings)
            from kept in when(run.Mode is RunMode.Interactive, held.ValueIO.Bind(stored.Write)).As()
            select unit;
-
-    internal override bool Offers => Settings.IsSome;
 
     internal override IO<Seq<PromptRoute<T>>> Offered<T>(IO<T> again)
         => Settings.Match(
@@ -311,15 +300,11 @@ internal sealed record CommandBody(CommandDefinition Definition, HostSession Own
 
 internal abstract class DocumentHost(CommandBody body, Func<CommandRun, IO<Unit>> run) : Command {
     public sealed override Guid Id => body.Id;
-
     public sealed override string EnglishName => body.Definition.EnglishName;
-
     public sealed override string LocalName => body.LocalName;
 
     protected sealed override string GetHelpUrl(int localeId, bool forEmbeddedBrowser, bool searchLocalHelp) => body.HelpUrl(localeId, forEmbeddedBrowser, searchLocalHelp);
-
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
-
     protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => body.Run(this, doc, mode, run);
 }
 
@@ -330,15 +315,11 @@ internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> 
         => RhinoCommands.Began.Choose(args => args.CommandId == Id ? Optional(args.Document) : None).Within(doc => IO.lift(() => { _allowed = body.Allows(doc); }));
 
     public sealed override Guid Id => body.Id;
-
     public sealed override string EnglishName => body.Definition.EnglishName;
-
     public sealed override string LocalName => body.LocalName;
 
     protected sealed override string GetHelpUrl(int localeId, bool forEmbeddedBrowser, bool searchLocalHelp) => body.HelpUrl(localeId, forEmbeddedBrowser, searchLocalHelp);
-
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
-
     protected sealed override bool SelFilter(RhinoObject rhObj) => _allowed && filter(rhObj);
 
     protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
@@ -351,15 +332,11 @@ internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> 
 internal abstract class TransformationHost(CommandBody body, string prompt, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> move,
     ObjectType filter, bool autoHistory, bool resetGripsOnCopy) : TransformCommand {
     public sealed override Guid Id => body.Id;
-
     public sealed override string EnglishName => body.Definition.EnglishName;
-
     public sealed override string LocalName => body.LocalName;
 
     protected sealed override string GetHelpUrl(int localeId, bool forEmbeddedBrowser, bool searchLocalHelp) => body.HelpUrl(localeId, forEmbeddedBrowser, searchLocalHelp);
-
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
-
     protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => body.Run(this, doc, mode, Transformed);
 
     private IO<Unit> Transformed(CommandRun run)

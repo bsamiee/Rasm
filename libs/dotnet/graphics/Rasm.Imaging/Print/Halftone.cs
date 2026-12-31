@@ -16,6 +16,11 @@ public sealed record Halftone(
 
     public static Halftone Default { get; } = new(PrintProof.BlackNewsprint, ShortSideLength.Create(PixelExtent.Reference.Share(8d)));
 
+    public Option<ScreenMark> Mark { get; init; }
+    public Option<FormGuides> Form { get; init; }
+    public Seq<Unicolour> Inks { get; init; }
+    public Option<Unicolour> Paper { get; init; }
+
     public static Seq<EffectLook<Halftone>> Looks => [
         .. PrintProof.Presets.Filter(static print => print.Value.Plates.ForAll(static plate => plate.Screen is { Ruling: > 0f, Grain.Dot: 0f }))
             .Map(static print => new EffectLook<Halftone>($"print-{print.Key}", Default with { Print = print.Value }) { Caption = print.Title }),
@@ -23,14 +28,6 @@ public sealed record Halftone(
         .. ScreenMark.Presets.Map(static mark => new EffectLook<Halftone>($"mark-{mark.Key}", Default with { Mark = Some(mark.Value) }) { Caption = mark.Title }),
         new("form-lines", Default with { Mark = Some(ScreenMark.Line), Form = Some(new FormGuides()) }) { Caption = "Lines along form" },
     ];
-
-    public Option<ScreenMark> Mark { get; init; }
-
-    public Option<FormGuides> Form { get; init; }
-
-    public Seq<Unicolour> Inks { get; init; }
-
-    public Option<Unicolour> Paper { get; init; }
 
     public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
 

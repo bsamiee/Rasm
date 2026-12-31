@@ -15,11 +15,9 @@ public enum KeyModifiers { None = 0, Primary = 1, Option = 1 << 1, Shift = 1 << 
 
 public readonly union KeyEquivalent(char, ConsoleKey) : IEquatable<KeyEquivalent> {
     public static bool operator ==(KeyEquivalent left, KeyEquivalent right) => left.Equals(right);
-
     public static bool operator !=(KeyEquivalent left, KeyEquivalent right) => !left.Equals(right);
 
     public bool Equals(KeyEquivalent other) => Equals(Value, other.Value);
-
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is KeyEquivalent other && Equals(other);
 
     public override int GetHashCode() => HashCode.Combine(Value);
@@ -131,9 +129,7 @@ public sealed record ModifierConvention {
         => ControlIsPrimary && modifiers.HasFlag(KeyModifiers.Control) ? (modifiers & ~KeyModifiers.Control) | KeyModifiers.Primary : modifiers;
 
     internal bool IsCommand(KeyModifiers modifiers) => Normalize(modifiers).Includes(KeyModifiers.Primary);
-
     internal bool Bypasses(KeyModifiers modifiers) => Normalize(modifiers).Includes(Bypass);
-
     internal bool ExtendsSelection(KeyModifiers modifiers) => Normalize(modifiers).Includes(Extend);
 
     public string Format(KeyModifiers modifiers) {

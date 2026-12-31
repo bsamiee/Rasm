@@ -12,10 +12,9 @@ namespace Rasm.RhinoCommon.Tests.Documents.Settings;
 
 public sealed class DocumentPreferenceTests(Fixtures fixtures) {
     private const string Section = nameof(DocumentPreferenceTests);
+
     private static readonly Key.Named s_exposure = new("Exposure");
     private static readonly Key.Named s_contrast = new("Contrast");
-
-    private static Preference<int> Stored(RhinoDoc doc, Key key) => Preference.Of(PreferenceSource.Of(doc, KeyName.Validated(Section).ThrowIfFail()), key, 0);
 
     [Fact]
     public async Task RestoringTheDefaultRemovesOnlyThatOverrideFromTheSavedModel() {
@@ -39,4 +38,6 @@ public sealed class DocumentPreferenceTests(Fixtures fixtures) {
                 .Bind(_ => Stored(doc, s_exposure).Read)), RhinoReason.Unreadable);
         Assert.Equal(s_exposure.Identifier, failure.Subject);
     }
+
+    private static Preference<int> Stored(RhinoDoc doc, Key key) => Preference.Of(PreferenceSource.Of(doc, KeyName.Validated(Section).ThrowIfFail()), key, 0);
 }

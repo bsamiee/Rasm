@@ -6,11 +6,8 @@ namespace Rasm.Geometry.Statics;
 
 internal sealed class Loading(Seq<Load> loads, Complex origin, double length, double weight) {
     public Seq<Load> Loads { get; } = loads;
-
     public Complex Origin { get; } = origin;
-
     public double Length { get; } = length;
-
     public double Weight { get; } = weight;
 
     public Seq<(Complex Force, double Moment)> Carried { get; } = loads.Scan((Force: Complex.Zero, Moment: 0d), (sum, load) =>

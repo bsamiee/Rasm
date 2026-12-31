@@ -76,8 +76,6 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
                    .Bind(rim => Calls.Many(() => Brep.CreatePlanarBreps(rim, tolerances.Absolute))).Bracket()))
            select new Shapes<Brep>(cards.Flatten().Strict()) { Sources = cards.Zip(lines, static (faces, line) => faces.Map(_ => Seq(line.Index))).Flatten().Strict() };
 
-    // --- [SCATTER]
-
     public static IO<Planting> Scatter(Tolerances tolerances, PlanarFigure region, LengthUnit units, Func<float, System.Numerics.Vector2, float, float, IO<Seq<(System.Numerics.Vector2 Site, float Radius, System.Numerics.Vector4 Draws)>>> distribution,
         Seq<Plant> stock, Func<Point3d, double> density, UnitsNet.Length clearance, float contact = 1f)
         => from shape in region.Polygonal(tolerances)

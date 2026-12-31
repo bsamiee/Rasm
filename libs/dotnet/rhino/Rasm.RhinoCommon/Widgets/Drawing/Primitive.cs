@@ -28,32 +28,28 @@ public sealed partial class RulerSide {
 }
 
 public sealed record RulerFacing {
-    private RulerFacing(rhino_ruler_flags flags, Plane plane) => (Flags, Plane) = (flags, plane);
-
     public static RulerFacing View { get; } = new(rhino_ruler_flags.none, Plane.WorldXY);
-
     public static RulerFacing Normal { get; } = new(rhino_ruler_flags.faces_normal, Plane.WorldXY);
-
-    public static RulerFacing In(Plane plane) => new(rhino_ruler_flags.faces_plane, plane);
 
     internal rhino_ruler_flags Flags { get; }
     internal Plane Plane { get; }
-
     public Option<(Interval Across, double MinorWidth, double MajorReach, double MinorReach)> Grid { get; init; }
+
+    private RulerFacing(rhino_ruler_flags flags, Plane plane) => (Flags, Plane) = (flags, plane);
+
+    public static RulerFacing In(Plane plane) => new(rhino_ruler_flags.faces_plane, plane);
 }
 
 public sealed record LabelPlace(Vector2d Offset) {
     private static readonly Seq<double> s_rings = [11d, 20d, 32d, 48d, 68d, 92d, 122d, 156d, 196d];
 
+    public static Seq<LabelPlace> On { get; } = [new(Vector2d.Zero)];
+    public static Seq<LabelPlace> Beside { get; } = s_rings.Bind(static ring => Around(ring, 0.16d * ring)).Strict();
+    public static Seq<LabelPlace> Near { get; } = (On + Around(6d, 1d)).Strict();
+
     public double Cost { get; init; }
     public TextHorizontalAlignment Horizontal { get; init; } = TextHorizontalAlignment.Center;
     public TextVerticalAlignment Vertical { get; init; } = TextVerticalAlignment.Middle;
-
-    public static Seq<LabelPlace> On { get; } = [new(Vector2d.Zero)];
-
-    public static Seq<LabelPlace> Beside { get; } = s_rings.Bind(static ring => Around(ring, 0.16d * ring)).Strict();
-
-    public static Seq<LabelPlace> Near { get; } = (On + Around(6d, 1d)).Strict();
 
     private static Seq<LabelPlace> Around(double away, double cost)
         => [
@@ -72,16 +68,16 @@ public sealed record WidgetMaterial(bool Lit) {
 }
 
 public sealed record InsetCamera {
-    private InsetCamera() { }
-
     public static InsetCamera Live { get; } = new();
+
+    internal Option<Plane> Oriented { get; init; }
+    internal Option<(ScalarPoint Edge, Scalar Minimum)> Fit { get; init; }
+
+    private InsetCamera() { }
 
     public static InsetCamera Fitted(ScalarPoint edge, Scalar minimum) => new() { Fit = Some((edge, minimum)) };
 
     public static InsetCamera Planar(Plane plane) => new() { Oriented = Some(plane) };
-
-    internal Option<Plane> Oriented { get; init; }
-    internal Option<(ScalarPoint Edge, Scalar Minimum)> Fit { get; init; }
 }
 
 public closed record Primitive {
@@ -114,13 +110,13 @@ public closed record Primitive {
     }
 
     public sealed record Sector(Plane Plane, Scalar Inner, Scalar Outer, Scalar From, Scalar To) : Primitive {
-        public Sector(Plane plane, Scalar radius, Scalar from, Scalar to) : this(plane, radius, radius, from, to) { }
-
         public Option<ScalarPoint> Origin { get; init; }
         public DimensionStyle.ArrowType Start { get; init; }
         public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
+
+        public Sector(Plane plane, Scalar radius, Scalar from, Scalar to) : this(plane, radius, radius, from, to) { }
 
         internal Seq<Curve> Boundaries(ScalarScope scope, double tolerance = RhinoMath.ZeroTolerance) {
             (Arc outer, Arc inner, bool stroke) = SweptArcs(scope);
@@ -164,11 +160,12 @@ public closed record Primitive {
         public int Degree { get; init; } = 1;
         public bool Interpolated { get; init; }
         public bool Closed { get; init; }
-        internal bool ScreenRectangle { get; init; }
         public DimensionStyle.ArrowType Start { get; init; }
         public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
+        internal bool ScreenRectangle { get; init; }
+        internal Option<(Seq<double> Values, (Scalar From, Scalar To) Across, (Scalar From, Scalar To) Along)> Sampled { get; init; }
 
         internal Curve? CurveThrough(Seq<Point3d> points) {
             bool joined = Closed && points is [var first, .., var last] && first == last;
@@ -182,8 +179,6 @@ public closed record Primitive {
                 (_, false) => NurbsCurve.Create(Closed, degree, controls),
             };
         }
-
-        internal Option<(Seq<double> Values, (Scalar From, Scalar To) Across, (Scalar From, Scalar To) Along)> Sampled { get; init; }
 
         internal Seq<Point3d> PointsAt(ScalarScope scope)
             => Sampled.Map(held => {
@@ -213,9 +208,6 @@ public closed record Primitive {
         public Option<(Scalar From, Scalar To)> Drawn { get; init; }
         public bool Cells { get; init; }
         internal Option<(double Reach, double Length, double Strength)> Proximity { get; init; }
-
-        public Ruler Near(double reach, double length, double strength) => this with { Proximity = (reach, length, strength) };
-
         public Option<Bound> SnapTo { get; init; }
         public bool AlignedLabels { get; init; }
         public bool Labeled { get; init; } = true;
@@ -227,14 +219,22 @@ public closed record Primitive {
         public double Minor { get; init; } = 4d;
         public RulerFacing Facing { get; init; } = RulerFacing.View;
         public RulerSide Side { get; init; } = RulerSide.Left;
+
+        public Ruler Near(double reach, double length, double strength) => this with { Proximity = (reach, length, strength) };
     }
 
     public sealed record Shape : Primitive {
-        private Shape(rhino_shape_kind kind, Transform unit, rhino_shape_flags flags = rhino_shape_flags.none) => (Kind, Unit, Flags) = (kind, unit, flags);
-
         internal rhino_shape_kind Kind { get; }
         internal Transform Unit { get; }
         internal rhino_shape_flags Flags { get; }
+        public Option<(Interval Around, Interval Up)> Sweep { get; init; }
+        public (int Latitudes, int Longitudes) Lines { get; init; } = (5, 5);
+        public (int Latitudes, int Longitudes) Stronger { get; init; }
+
+        private Shape(rhino_shape_kind kind, Transform unit, rhino_shape_flags flags = rhino_shape_flags.none) => (Kind, Unit, Flags) = (kind, unit, flags);
+
+        public bool IsSolid => Kind is not rhino_shape_kind.plane;
+        public bool IsCurved => Kind is rhino_shape_kind.ellipsoid or rhino_shape_kind.cylinder;
 
         public static Shape Box(Transform unit) => new(rhino_shape_kind.box, unit);
 
@@ -244,14 +244,6 @@ public closed record Primitive {
         public static Shape Ellipsoid(Transform unit) => new(rhino_shape_kind.ellipsoid, unit);
 
         public static Shape Cylinder(Transform unit, bool capped = false) => new(rhino_shape_kind.cylinder, unit, capped ? rhino_shape_flags.capped : rhino_shape_flags.none);
-
-        public bool IsSolid => Kind is not rhino_shape_kind.plane;
-        public bool IsCurved => Kind is rhino_shape_kind.ellipsoid or rhino_shape_kind.cylinder;
-
-        public Option<(Interval Around, Interval Up)> Sweep { get; init; }
-        public (int Latitudes, int Longitudes) Lines { get; init; } = (5, 5);
-
-        public (int Latitudes, int Longitudes) Stronger { get; init; }
     }
 
     public sealed record Label(Readout Readout, ScalarPoint At) : Primitive {
@@ -291,9 +283,7 @@ public closed record Primitive {
 
         public Option<ScalarPoint> Anchor { get; init; }
         public Seq<LabelPlace> Places { get; init; }
-
         public Option<SKFilterMode> Filter { get; init; }
-
         public Option<Curve> Clip { get; init; }
     }
 

@@ -32,11 +32,10 @@ public sealed record WidgetReveal {
     public static readonly WidgetReveal Engaged = new(rhino_reveal.engaged, default);
     public static readonly WidgetReveal Held = new(rhino_reveal.held, default);
 
-    private WidgetReveal(rhino_reveal lowered, Interval approach) => (Lowered, Approach) = (lowered, approach);
-
     internal rhino_reveal Lowered { get; }
-
     internal Interval Approach { get; }
+
+    private WidgetReveal(rhino_reveal lowered, Interval approach) => (Lowered, Approach) = (lowered, approach);
 
     public static WidgetReveal Near(double points) => Near(points * 0.4d, points);
 
@@ -83,23 +82,17 @@ public closed record WidgetPaint {
 
     internal sealed record Shifted(params Seq<ColorModifier> By) : WidgetPaint;
 
-    // --- [CONSTRUCTION]
-
     public static WidgetPaint Transparent { get; } = new Hsv(0d, 0d, 0d, 0d);
 
     public static implicit operator WidgetPaint(ColorBinding color) => new Fixed(color);
-
     public static implicit operator WidgetPaint(Unicolour color) => new Fixed(new ColorBinding.Set(color));
 
     public static WidgetPaint Of(Bound<Unicolour> color) => Of(color.Number(0), color.Number(1), color.Number(2), color.Number(3));
-
     public static WidgetPaint Of(Scalar hue, Scalar saturation, Scalar value, Scalar alpha) => new Hsv(hue, saturation, value, alpha);
 
     public static WidgetPaint Between(Scalar at, params Seq<GradientStop> stops) => new Ramp(at, stops);
 
     public static WidgetPaint AtRest(params Seq<ColorModifier> changes) => new Shifted(changes);
-
-    // --- [MODIFIERS]
 
     internal Option<Unicolour> Sampled(ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve, Option<WidgetPaint> beneath = default)
         => this switch {
@@ -155,11 +148,11 @@ public sealed partial class WidgetDepth {
 }
 
 public sealed record DashPattern {
-    private DashPattern(Seq<double> lengths) => Lengths = lengths;
-
     public static DashPattern Solid { get; } = new([]);
 
     public Seq<double> Lengths { get; }
+
+    private DashPattern(Seq<double> lengths) => Lengths = lengths;
 
     public Seq<double> Cycle => int.IsEvenInteger(Lengths.Count) ? Lengths : Lengths + Lengths;
 
@@ -176,6 +169,7 @@ public sealed record DashPattern {
 }
 
 public sealed record WidgetStyle : Monoid<WidgetStyle> {
+    public static WidgetStyle Empty { get; } = new();
 
     // --- [PAINTS]
 
@@ -190,7 +184,6 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<Scalar> Opacity { get; init; }
     public Option<WidgetDepth> Depth { get; init; }
     public Option<double> OccludedOpacity { get; init; }
-    internal double EffectiveOccludedOpacity => OccludedOpacity.IfNone(() => Depth.Map(static depth => depth.OccludedOpacity).IfNone(0d));
     public Option<DashPattern> OccludedDash { get; init; }
     public Option<double> InactiveOpacity { get; init; }
     public Option<double> InactiveWidth { get; init; }
@@ -198,6 +191,8 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<double> Cover { get; init; }
     public Option<Interval> Fade { get; init; }
     public Option<WidgetReveal> Reveal { get; init; }
+
+    internal double EffectiveOccludedOpacity => OccludedOpacity.IfNone(() => Depth.Map(static depth => depth.OccludedOpacity).IfNone(0d));
 
     // --- [SIZES]
 
@@ -251,8 +246,6 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public HashMap<WidgetStyleState, WidgetStyle> States { get; init; }
 
     // --- [RESOLUTION]
-
-    public static WidgetStyle Empty { get; } = new();
 
     internal WidgetStyle ForState(Option<WidgetStyleState> state) => state.Bind(States.Find).Map(Combine).IfNone(this);
 

@@ -14,7 +14,6 @@ namespace Rasm.Imaging.Skies;
 public closed record LightningWay {
     public sealed record Flat : LightningWay {
         public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
-
         public ShortSideLength Length { get; init; } = ShortSideLength.Create(1f);
 
         [Range(1e-3d, double.PositiveInfinity)]
@@ -27,6 +26,7 @@ public closed record LightningWay {
 
 public sealed record Lightning : IEffect<Lightning> {
     public static Lightning Default { get; } = new();
+
     public static Lightning Arc { get; } = new() {
         Way = new LightningWay.Flat { Side = UnitsNet.Length.FromMeters(1) }, Channel = LightningChannel.Arc, Air = UnitsNet.Length.FromMillimeters(20), Rate = 4f,
     };
@@ -36,11 +36,8 @@ public sealed record Lightning : IEffect<Lightning> {
     public static Lightning Xenon { get; } = Arc with { Gas = LightningGas.Xenon };
 
     public LightningWay Way { get; init; } = new LightningWay.Flat();
-
     public LightningChannel Channel { get; init; } = LightningChannel.CloudToGround;
-
     public LightningFlash Flash { get; init; } = LightningFlash.Storm;
-
     public LightningGas Gas { get; init; } = LightningGas.Air;
 
     [Range(0d, 100d)]
@@ -68,7 +65,6 @@ public sealed record Lightning : IEffect<Lightning> {
     public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
 
     public int Seed { get; init; }
-
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
 
     public EffectNeeds Needs => (Rate is 0f ? EffectNeeds.None : Clock.Needs) with { OptionalGuides = Way is LightningWay.Through ? [PlaneRole.Depth] : [] };

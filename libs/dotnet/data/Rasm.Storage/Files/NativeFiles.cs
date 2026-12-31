@@ -6,6 +6,47 @@ namespace Rasm.Storage.Files;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class NativeFiles {
+    private interface IFileStatus {
+        public ulong VolumeId { get; }
+        public ulong FileId { get; }
+        public ushort Mode { get; }
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 144)]
+    private readonly struct DarwinStat : IFileStatus {
+        [FieldOffset(0x00)] private readonly int _device;
+
+        [field: FieldOffset(0x08)]
+        public ulong FileId { get; }
+
+        [field: FieldOffset(0x04)]
+        public ushort Mode { get; }
+
+        public ulong VolumeId => unchecked((uint)_device);
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private readonly struct LinuxStatx : IFileStatus {
+        [FieldOffset(0x88)] private readonly uint _major;
+        [FieldOffset(0x8C)] private readonly uint _minor;
+
+        [field: FieldOffset(0x20)]
+        public ulong FileId { get; }
+
+        [field: FieldOffset(0x1C)]
+        public ushort Mode { get; }
+
+        public ulong VolumeId => ((ulong)_major << 32) | _minor;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 52)]
+    private readonly struct WinFileInfo {
+        [FieldOffset(0x00)] public readonly uint Attributes;
+        [FieldOffset(0x1C)] public readonly uint VolumeSerialNumber;
+        [FieldOffset(0x2C)] public readonly uint FileIndexHigh;
+        [FieldOffset(0x30)] public readonly uint FileIndexLow;
+    }
+
     private const int DarwinAtFdCwd = -2;
     private const int LinuxAtFdCwd = -100;
     private const uint DarwinRenameExcl = 0x0000_0004u;
@@ -61,42 +102,6 @@ internal static partial class NativeFiles {
     private const int WinFileExists = 80;
     private const int WinDiskFull = 112;
     private const int WinAlreadyExists = 183;
-
-    private interface IFileStatus {
-        public ulong VolumeId { get; }
-        public ulong FileId { get; }
-        public ushort Mode { get; }
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 144)]
-    private readonly struct DarwinStat : IFileStatus {
-        [FieldOffset(0x00)] private readonly int _device;
-
-        public ulong VolumeId => unchecked((uint)_device);
-        [field: FieldOffset(0x08)]
-        public ulong FileId { get; }
-        [field: FieldOffset(0x04)]
-        public ushort Mode { get; }
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 256)]
-    private readonly struct LinuxStatx : IFileStatus {
-        [FieldOffset(0x88)] private readonly uint _major;
-        [FieldOffset(0x8C)] private readonly uint _minor;
-        public ulong VolumeId => ((ulong)_major << 32) | _minor;
-        [field: FieldOffset(0x20)]
-        public ulong FileId { get; }
-        [field: FieldOffset(0x1C)]
-        public ushort Mode { get; }
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 52)]
-    private readonly struct WinFileInfo {
-        [FieldOffset(0x00)] public readonly uint Attributes;
-        [FieldOffset(0x1C)] public readonly uint VolumeSerialNumber;
-        [FieldOffset(0x2C)] public readonly uint FileIndexHigh;
-        [FieldOffset(0x30)] public readonly uint FileIndexLow;
-    }
 
     // --- [ANSWERS]
 

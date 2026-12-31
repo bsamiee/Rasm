@@ -16,6 +16,11 @@ internal sealed record StepCurve(Key Driver, Seq<(double At, Seq<double> Value)>
 internal sealed record StepNumbers(MaterialPlace Place, Seq<double> Lanes, Seq<StepCurve> Curves, bool Divided);
 
 public sealed unsafe class MaterialStep {
+    internal static Seq<(Func<string, StageList> List, string Title, Func<MaterialStep, Option<MaterialStep>> Source)> Inputs { get; } = [
+        (StageList.On, "Starts from", static step => step.Before),
+        (StageList.With, "Joined with", static step => step.Second),
+    ];
+
     private readonly MaterialDesign.Held _design;
     private readonly material_node* _node;
     private readonly Lazy<bool> _earlier;
@@ -23,40 +28,13 @@ public sealed unsafe class MaterialStep {
     private readonly Seq<(field_control Control, bool InUse)> _controls;
 
     public string Place { get; }
-
     internal MaterialRecord Stage { get; }
-
-    public string Kind => Stage.Title;
-
     public Seq<MaterialEntry> Entries { get; }
-
     public Seq<string> Stated { get; }
-
     public Option<MaterialStep> Before { get; }
-
     public Option<MaterialStep> Second { get; }
-
     public Option<string> Name { get; }
-
-    public Option<string> Preset => Entry("").Bind(static entry => entry.Base).Bind(Stage.Preset).Map(static preset => preset.Title);
-
-    public Option<string> Chain => Place.StartsWith("chains.", StringComparison.Ordinal) && Place.Split('.', 3) is [_, var chain, ..] ? Some(chain) : None;
-
-    public string Key => Name.IfNone(Place);
-
-    public string Title => Name.IfNone(Kind);
-
-    internal bool IsEarlier => _earlier.Value;
-
-    internal MaterialListing Listing => _design.Library.Listing;
-    internal Seq<MaterialStep> Fields => _design.Fields;
-
     internal Seq<MaterialStep> Earlier => Stage.Role == Some(MaterialRole.Field) ? _design.Steps : field;
-
-    internal static Seq<(Func<string, StageList> List, string Title, Func<MaterialStep, Option<MaterialStep>> Source)> Inputs { get; } = [
-        (StageList.On, "Starts from", static step => step.Before),
-        (StageList.With, "Joined with", static step => step.Second),
-    ];
 
     internal MaterialStep(MaterialDesign.Held design, material_node* node, MaterialRecord stage, Seq<MaterialStep> earlier) {
         const string FieldPrefix = "fields.";
@@ -78,6 +56,16 @@ public sealed unsafe class MaterialStep {
 
         static Option<string> Given(sbyte* text) => MaterialLibrary.Text(text) switch { "" => None, var held => held };
     }
+
+    public string Kind => Stage.Title;
+    public Option<string> Preset => Entry("").Bind(static entry => entry.Base).Bind(Stage.Preset).Map(static preset => preset.Title);
+    public Option<string> Chain => Place.StartsWith("chains.", StringComparison.Ordinal) && Place.Split('.', 3) is [_, var chain, ..] ? Some(chain) : None;
+    public string Key => Name.IfNone(Place);
+    public string Title => Name.IfNone(Kind);
+    internal bool IsEarlier => _earlier.Value;
+    internal MaterialListing Listing => _design.Library.Listing;
+    internal Seq<MaterialStep> Fields => _design.Fields;
+    private Seq<MaterialPlace> Held => Listing.Places(Stage, None, static _ => true, Count);
 
     private static Option<MaterialStep> Counted(Seq<MaterialStep> steps, uint number) => number switch { 0u => None, _ => steps.At((int)number - 1) };
 
@@ -112,19 +100,15 @@ public sealed unsafe class MaterialStep {
 
     // --- [PLACES]
 
-    private Seq<MaterialPlace> Held => Listing.Places(Stage, None, static _ => true, Count);
-
     public Seq<string> Draws => Paths(static member => member is MaterialParameter.Number { Seed: true });
-
     public Seq<string> Ages => Paths(static member => member is MaterialParameter.Number { Unit: parameter_unit.year, Name: nameof(material_growing_years.age) or nameof(material_fading.years) });
-
-    private Seq<string> Paths(Func<MaterialParameter, bool> asked)
-        => Listing.Places(Stage).Filter(place => asked(place.Parameter) && place.Around.ForAll(static outer => outer.Entry.IsNone)).Map(static place => place.Path).Strict();
-
     internal Seq<string> Words => Held.Filter(static place => place.Parameter is MaterialParameter.Word).Map(static place => place.Path);
 
     internal Seq<(string Path, MaterialRecord Record)> Records
         => (Path: "", Record: Stage).Cons(Held.Filter(static place => !place.IsList).Choose(place => Listing.Inside(place.Parameter).Map(record => (place.Path, Record: record)))).Strict();
+
+    private Seq<string> Paths(Func<MaterialParameter, bool> asked)
+        => Listing.Places(Stage).Filter(place => asked(place.Parameter) && place.Around.ForAll(static outer => outer.Entry.IsNone)).Map(static place => place.Path).Strict();
 
     internal Seq<MaterialPlace> Places(MaterialRecord record, Option<MaterialPlace> within = default)
         => Listing.Places(record, within, Shown,
@@ -142,7 +126,6 @@ public sealed unsafe class MaterialStep {
            select named.Name;
 
     internal string Numbered(string path) => _aliases.Fold(path, static (held, entry) => MaterialPath.Moved(held, entry.Alias, entry.Place));
-
     internal string Called(string path) => _aliases.Rev().Fold(path, static (held, entry) => MaterialPath.Moved(held, entry.Place, entry.Alias));
 
     internal Seq<string> Section(MaterialPlace place)
@@ -223,8 +206,6 @@ public sealed unsafe class MaterialStep {
 
     // --- [FOLLOWING]
 
-    public Seq<string> Following(string field) => Reads.Filter(read => string.Equals(read.Field, field, StringComparison.Ordinal)).Map(static read => read.Path).Distinct().Strict();
-
     public Seq<(string Path, string Field)> Reads
         => _design.Retained(() => (_controls.Filter(static held => held.InUse).Choose(held => from path in Path(held.Control)
                                                                                               from source in Counted(_design.Fields, held.Control.field)
@@ -233,6 +214,8 @@ public sealed unsafe class MaterialStep {
 
     internal Seq<(string Path, string Field)> Surfaces
         => _design.Retained(() => Sources(Earlier, static parameter => parameter is MaterialParameter.Surface));
+
+    public Seq<string> Following(string field) => Reads.Filter(read => string.Equals(read.Field, field, StringComparison.Ordinal)).Map(static read => read.Path).Distinct().Strict();
 
     private Seq<(string Path, string Field)> Sources(Seq<MaterialStep> steps, Func<MaterialParameter, bool> takes)
         => Held.Filter(place => !place.IsList && takes(place.Parameter)).Choose(place =>

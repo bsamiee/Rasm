@@ -18,6 +18,25 @@ public sealed class SeriesLayoutTests {
     private static readonly PlotFrame s_frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 100f));
     private static readonly PlotFrame s_circle = PlotPlane.Polar.Unit.In(SKRect.Create(100f, 100f));
 
+    public static TheoryData<string, string, ChartReason> InvalidSankeyLinks
+        => new() {
+            { "B", "A", ChartReason.Cyclic },
+            { "A", "B", ChartReason.Repeated },
+        };
+
+    private static Fin<Seq<Observation>> Chorded(Seq<Key> groups, float[] first, float[] second, float gap)
+        => Flow.Between(groups, Matrix<float>.Build.DenseOfRowArrays(first, second))
+            .Bind(flows => Series.Chord("Trade", flows, Some(groups), Fraction.Clamped(gap), Fraction.Half).Observations(s_circle));
+
+    private static Seq<Observation> Contoured(int size, float[] values)
+        => Series.Contours("Level", Figure.Field.Validated(size, size, new Samples(values)).ThrowIfFail(), Some<Seq<Tick>>([new(0.5f, Major: true)]))
+            .Observations(s_frame).ThrowIfFail();
+
+    private static Seq<SKPoint> Dotted(Series series, PlotFrame frame)
+        => frame.Points(Assert.IsType<Figure.Points>(series.In(frame).ThrowIfFail().Value).At);
+
+    private static T Plotted<T>(Observation observation) where T : Figure => Assert.IsType<T>(observation.Face.Value);
+
     // --- [HIERARCHIES]
 
     [Fact]
@@ -58,12 +77,6 @@ public sealed class SeriesLayoutTests {
     }
 
     // --- [FLOWS]
-
-    public static TheoryData<string, string, ChartReason> InvalidSankeyLinks
-        => new() {
-            { "B", "A", ChartReason.Cyclic },
-            { "A", "B", ChartReason.Repeated },
-        };
 
     [Theory]
     [MemberData(nameof(InvalidSankeyLinks), DisableDiscoveryEnumeration = true)]
@@ -243,19 +256,4 @@ public sealed class SeriesLayoutTests {
         Expect.Close([0f, 0f, 0f, 1f, 0.375f, 0f, 0.375f, 1f],
             [.. leftRim.SelectMany(static vertex => new[] { vertex.X, vertex.Y })], 1e-6f);
     }
-
-    // --- [READINGS]
-
-    private static T Plotted<T>(Observation observation) where T : Figure => Assert.IsType<T>(observation.Face.Value);
-
-    private static Seq<SKPoint> Dotted(Series series, PlotFrame frame)
-        => frame.Points(Assert.IsType<Figure.Points>(series.In(frame).ThrowIfFail().Value).At);
-
-    private static Fin<Seq<Observation>> Chorded(Seq<Key> groups, float[] first, float[] second, float gap)
-        => Flow.Between(groups, Matrix<float>.Build.DenseOfRowArrays(first, second))
-            .Bind(flows => Series.Chord("Trade", flows, Some(groups), Fraction.Clamped(gap), Fraction.Half).Observations(s_circle));
-
-    private static Seq<Observation> Contoured(int size, float[] values)
-        => Series.Contours("Level", Figure.Field.Validated(size, size, new Samples(values)).ThrowIfFail(), Some<Seq<Tick>>([new(0.5f, Major: true)]))
-            .Observations(s_frame).ThrowIfFail();
 }

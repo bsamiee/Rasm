@@ -23,6 +23,29 @@ public sealed partial record TextureLane(MaterialProperty Property, int Index = 
 
     internal TexelChannel Channel => Property.Channel;
 
+    internal (MaterialProperty Property, int Index) Stored => (Property, Index) switch {
+        (MaterialProperty.Color, 3) => (MaterialProperty.GeometryOpacity, 0),
+        (MaterialProperty.Color, _) => (MaterialProperty.Base, Index),
+        _ => Channel is { Derived: true, Lanes: 1 } ? (Channel.Sources[0], Index) : (Property, Index),
+    };
+
+    internal Seq<MaterialProperty> Sources => (Property, Index) switch {
+        (MaterialProperty.Color, 3) => [MaterialProperty.GeometryOpacity],
+        (MaterialProperty.Color, _) => Channel.Sources.Filter(static source => source is not MaterialProperty.GeometryOpacity),
+        _ => Property.Sources,
+    };
+
+    internal int Address => (int)Stored.Property + Stored.Index;
+    internal (MaterialProperty? Derived, int Component) Key => Channel.Derived ? (Property, Index) : (null, Address);
+
+    internal Option<LevelRange> Limits
+        => Range || Channel switch {
+            { Color: true } when Index < 3 || Property is MaterialProperty.Color or MaterialProperty.Conductor => Some(new LevelRange(0f, 1f)),
+            { Transform: material_transform.axis } when Index is 0 => Some(new LevelRange(0f, 1f)),
+            { Least: > float.MinValue, Most: < float.MaxValue } => Some(new LevelRange(Channel.Least, Channel.Most)),
+            _ => Option<LevelRange>.None,
+        };
+
     public static Seq<TextureLane> Every(MaterialProperty property)
         => toSeq(Enumerable.Range(0, property.Lanes)).Map(lane => new TextureLane(property, lane)).Strict();
 
@@ -45,35 +68,10 @@ public sealed partial record TextureLane(MaterialProperty Property, int Index = 
     }
 
     public string ToValue() => string.Create(CultureInfo.InvariantCulture, $"{(Inverted ? "-" : "")}{Channel.Exchange}.{Index}");
-
-    internal (MaterialProperty Property, int Index) Stored => (Property, Index) switch {
-        (MaterialProperty.Color, 3) => (MaterialProperty.GeometryOpacity, 0),
-        (MaterialProperty.Color, _) => (MaterialProperty.Base, Index),
-        _ => Channel is { Derived: true, Lanes: 1 } ? (Channel.Sources[0], Index) : (Property, Index),
-    };
-
-    internal Seq<MaterialProperty> Sources => (Property, Index) switch {
-        (MaterialProperty.Color, 3) => [MaterialProperty.GeometryOpacity],
-        (MaterialProperty.Color, _) => Channel.Sources.Filter(static source => source is not MaterialProperty.GeometryOpacity),
-        _ => Property.Sources,
-    };
-
-    internal int Address => (int)Stored.Property + Stored.Index;
-
-    internal (MaterialProperty? Derived, int Component) Key => Channel.Derived ? (Property, Index) : (null, Address);
-
-    internal Option<LevelRange> Limits
-        => Range || Channel switch {
-            { Color: true } when Index < 3 || Property is MaterialProperty.Color or MaterialProperty.Conductor => Some(new LevelRange(0f, 1f)),
-            { Transform: material_transform.axis } when Index is 0 => Some(new LevelRange(0f, 1f)),
-            { Least: > float.MinValue, Most: < float.MaxValue } => Some(new LevelRange(Channel.Least, Channel.Most)),
-            _ => Option<LevelRange>.None,
-        };
 }
 
 public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
     public bool Color { get; init; }
-
     public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
 
     public static Seq<string> Suffixes(string path) {
@@ -126,45 +124,116 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 }
 
 public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : MaterialFormat {
+    private sealed record Sheet(TextureFile File, Seq<LevelRange> Ranges, PackedPicture Picture) {
+        internal float Step(int index) => (Ranges[index].High - Ranges[index].Low) / File.Depth.Levels.Map(static levels => levels.MaxCode).IfNone(float.PositiveInfinity);
+
+        internal float Read(int index, float value)
+            => File.Channels[index].Channel.Transform is material_transform.identity && Step(index) > 1f ? float.NaN : float.Clamp(value, Ranges[index].Low, Ranges[index].High);
+    }
+
+    private sealed record Packing(
+        Seq<Sheet> Sheets, MaterialValues Constants, Option<float> White, Func<TextureLane, Seq<MaterialProperty>> Shown, Func<material_texel, TextureLane, float> Value) {
+        internal Seq<(Sheet Sheet, TextureLane Lane, int Index)> Winners { get; } = TextureFile.Winners(Sheets.Map(static sheet => (sheet, sheet.File, true)));
+    }
+
+    private sealed class Recovery {
+        private sealed record Group(TexelChannel Channel, ImmutableArray<(int Lane, int At)> Samples,
+            ImmutableArray<(MaterialProperty Property, ImmutableArray<int> Lanes, Func<material_texel, Vector4, Vector4> Value)> Outputs);
+
+        private readonly material_texel _initial;
+        private readonly ImmutableArray<Group> _groups;
+        private readonly bool _divided;
+        private readonly bool _raised;
+
+        internal Seq<MaterialProperty> Written { get; }
+
+        internal Recovery(Seq<(TextureLane Lane, bool IsStated)> lanes, MaterialValues constants, Option<float> luminance) {
+            HashSet<int> known = constants.Lanes.TryAddRange(lanes.Filter(static row => !row.Lane.Channel.Derived).Map(static row => row.Lane.Address));
+            bool metallic = known.Contains((int)MaterialProperty.BaseMetalness);
+            _raised = !known.Contains((int)MaterialProperty.CoatHeight);
+            _divided = !metallic && lanes.ForAll(static row => !row.IsStated)
+                && Seq(MaterialProperty.Base, MaterialProperty.Specular).ForAll(tint => lanes.Exists(row => row.Lane.Stored == (tint, 0)));
+            _initial = lanes.Filter(row => row.Lane is { Index: < 3, Channel: { Derived: false, Color: true, Lanes: 4 } } && !known.Contains((int)row.Lane.Property + 3))
+                .Fold(constants.Texel, (texel, row) => {
+                    Vector4 value = texel.Values(row.Lane.Property);
+                    return texel.With(row.Lane.Property, value with { W = luminance.Filter(_ => row.Lane.Property is MaterialProperty.Emission).IfNone(row.IsStated ? value.W : 1f) });
+                });
+            _groups = [
+                .. lanes.Map(static (row, at) => (row.Lane, row.IsStated, At: at)).GroupBy(static row => row.Lane.Property).OrderBy(static group => (group.Key.Channel.Derived, group.Key))
+                    .Select(rows => new Group(rows.Key.Channel, [.. rows.Select(static row => (row.Lane.Index, row.At))], [.. Outputs(rows.Key.Channel, toSeq(rows))])),
+            ];
+            Seq<MaterialProperty> outputs = [
+                .. _groups.SelectMany(static group => group.Outputs).Select(static output => output.Property).Distinct(), .. _divided ? Seq(MaterialProperty.Conductor) : [],
+            ];
+            Written = outputs.Filter(property => !(_divided && property is MaterialProperty.Specular) && !outputs.Exists(held => held.Channel.Covers(property.Channel))).Strict();
+
+            Seq<(MaterialProperty Property, ImmutableArray<int> Lanes, Func<material_texel, Vector4, Vector4> Value)> Outputs(TexelChannel channel, Seq<(TextureLane Lane, bool IsStated, int At)> rows)
+                => !channel.Derived ? [(channel.Property, [.. rows.Map(static row => row.Lane.Index)], static (_, value) => value)]
+                    : channel.Inverse.Map(output => (output.Property, Lanes: Recovered(channel, output.Property,
+                            rows.Filter(row => metallic || row.IsStated || output.Property is not MaterialProperty.Conductor).Map(static row => row.Lane.Index))
+                        .Filter(lane => !known.Contains((int)output.Property + lane)).ToImmutableArray(), output.Value)).Filter(static output => !output.Lanes.IsEmpty);
+        }
+
+        internal material_texel Texel<T>(T source, Func<T, int, float> read) {
+            material_texel texel = _initial;
+            foreach (Group group in _groups) {
+                Vector4 value = default;
+                foreach ((int lane, int at) in group.Samples)
+                    value = value.WithElement(lane, read(source, at));
+                foreach ((MaterialProperty property, ImmutableArray<int> lanes, Func<material_texel, Vector4, Vector4> inverse) in group.Outputs) {
+                    Vector4 given = inverse(texel, group.Channel.Transform is material_transform.direction_up ? TexturePart.Facing(value) : value);
+                    foreach (int lane in lanes)
+                        MaterialTexels.At(ref texel, property.Channel)[lane] = given[lane];
+                }
+            }
+
+            return (_divided ? Parted(texel) : texel) with { coat_height = _raised ? texel.height : texel.coat_height };
+        }
+
+        private static material_texel Parted(material_texel texel) {
+            (Vector3 color, float metalness) = SurfaceModel.Divided(texel.surface.@base.AsVector3(), texel.surface.specular.AsVector3());
+            return texel.With(MaterialProperty.Base, new Vector4(color, 1f)).With(MaterialProperty.Conductor, new Vector4(color, metalness))
+                .With(MaterialProperty.Specular, material_texel.Unformed.Values(MaterialProperty.Specular));
+        }
+    }
+
     private const string LayoutField = "material:texture";
     private const string RangePrefix = "material:";
-    private static readonly string s_luminance = RangePrefix + MaterialProperty.Emission.Channel.Inputs[1];
 
+    private static readonly string s_luminance = RangePrefix + MaterialProperty.Emission.Channel.Inputs[1];
     private static readonly Seq<MaterialProperty> s_layers = [MaterialProperty.Coat, MaterialProperty.Subsurface, MaterialProperty.Transmission, MaterialProperty.Fluorescence];
+
     private static readonly FrozenSet<MaterialProperty> s_seen = FrozenSet.ToFrozenSet([
         .. SurfacePicture.Substrate, .. SurfacePicture.Highlight, MaterialProperty.Specular, MaterialProperty.SpecularIor, MaterialProperty.Slope, MaterialProperty.CoatSlope,
         MaterialProperty.CoatAnisotropy, MaterialProperty.CoatSlopeCovariance,
     ]);
-
-    public TextureSet() : this(Separate.Profile, Separate.Textures) { }
-
-    public bool OmitUniform { get; init; }
-
-    public PixelExtent SampleGrid { get; init; } = PixelExtent.Validated(512, 512).ThrowIfFail();
-
-    public int MaxRecursionDepth { get; init; } = 2;
-
-    public Option<UnitsNet.Length> Width { get; init; }
-
-    public Option<UnitsNet.Length> Relief { get; init; }
-
-    public override string Name => $"Texture set, {Profile}";
-
-    public override Seq<string> Extensions { get; } = [".zip"];
-
-    public override Seq<MaterialProperty> Properties => (Textures.Bind(static file => file.Channels.Bind(static lane => lane.Sources)) + (SharesColor ? toSeq(s_seen) : [])).Distinct().Strict();
-
-    // --- [PROFILES]
 
     public static TextureSet OpenPbr { get; } = Of("OpenPBR", FidelityTable.OpenPbr.Own) with { OmitUniform = true };
 
     public static FrozenDictionary<string, TextureSet> Profiles { get; } = FormatListing.Current.Profiles.Select(static row => new TextureSet(row.Key, row.Value)).Append(OpenPbr)
         .ToFrozenDictionary(static set => set.Profile, StringComparer.OrdinalIgnoreCase);
 
+    public bool OmitUniform { get; init; }
+    public PixelExtent SampleGrid { get; init; } = PixelExtent.Validated(512, 512).ThrowIfFail();
+    public int MaxRecursionDepth { get; init; } = 2;
+    public Option<UnitsNet.Length> Width { get; init; }
+    public Option<UnitsNet.Length> Relief { get; init; }
+    public override Seq<string> Extensions { get; } = [".zip"];
+
+    public TextureSet() : this(Separate.Profile, Separate.Textures) { }
+
     public static TextureSet Gltf => Profiles["gltf"];
     public static TextureSet Unreal => Profiles["unreal"];
     public static TextureSet Unity => Profiles["unity"];
     public static TextureSet Separate => Profiles["separate"];
+    public override string Name => $"Texture set, {Profile}";
+    public override Seq<MaterialProperty> Properties => (Textures.Bind(static file => file.Channels.Bind(static lane => lane.Sources)) + (SharesColor ? toSeq(s_seen) : [])).Distinct().Strict();
+
+    internal Fin<Unit> Validated
+        => from unique in Fault.Unless(Textures.Map(static file => file.Suffix).ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count == Textures.Count, ImagingReason.Repeated, Profile)
+           from files in Textures.Traverse(static file => Fault.Unless(file.Channels.Count is >= 1 and <= 4
+               && ImageFormat.Png.Depths.Exists(depth => depth == file.Depth), ImagingReason.Unsupported, file.Suffix)).As()
+           select unit;
 
     public static TextureSet Of(string profile, params Seq<MaterialProperty> properties) {
         bool apart = properties.Exists(static property => property is MaterialProperty.Haze);
@@ -185,22 +254,12 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
         };
     }
 
-    internal Fin<Unit> Validated
-        => from unique in Fault.Unless(Textures.Map(static file => file.Suffix).ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count == Textures.Count, ImagingReason.Repeated, Profile)
-           from files in Textures.Traverse(static file => Fault.Unless(file.Channels.Count is >= 1 and <= 4
-               && ImageFormat.Png.Depths.Exists(depth => depth == file.Depth), ImagingReason.Unsupported, file.Suffix)).As()
-           select unit;
-
     // --- [CONTENT]
 
     internal bool Has(MaterialProperty property) => Textures.Exists(file => file.Channels.Exists(lane => lane.Property == property));
-
     internal bool SharesColor => Textures.Exists(static file => file.Channels.Exists(static lane => lane is { Property: MaterialProperty.Color, Index: < 3 }));
-
     internal bool States(MaterialProperty property, int index) => Textures.Exists(file => file.Channels.Exists(lane => lane.Address == (int)property + index));
-
     internal bool Joins => Has(MaterialProperty.JoinedRoughness) || Has(MaterialProperty.JoinedDirection);
-
     private static bool Sees(TextureLane lane) => lane.Channel.Derived && lane.Sources[0] is MaterialProperty.Base or MaterialProperty.SpecularRoughness or MaterialProperty.Slope;
 
     internal bool Shares(MaterialProperty property) => property.Owner is MaterialProperty.Haze ? !States(property, 0)
@@ -239,18 +298,6 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
     }
 
     // --- [WRITING]
-
-    private sealed record Sheet(TextureFile File, Seq<LevelRange> Ranges, PackedPicture Picture) {
-        internal float Step(int index) => (Ranges[index].High - Ranges[index].Low) / File.Depth.Levels.Map(static levels => levels.MaxCode).IfNone(float.PositiveInfinity);
-
-        internal float Read(int index, float value)
-            => File.Channels[index].Channel.Transform is material_transform.identity && Step(index) > 1f ? float.NaN : float.Clamp(value, Ranges[index].Low, Ranges[index].High);
-    }
-
-    private sealed record Packing(
-        Seq<Sheet> Sheets, MaterialValues Constants, Option<float> White, Func<TextureLane, Seq<MaterialProperty>> Shown, Func<material_texel, TextureLane, float> Value) {
-        internal Seq<(Sheet Sheet, TextureLane Lane, int Index)> Winners { get; } = TextureFile.Winners(Sheets.Map(static sheet => (sheet, sheet.File, true)));
-    }
 
     public override IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file)
         => IO.lift(() => from stored in maps.Stored
@@ -385,67 +432,6 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
             : MaterialMaps.Of(shape.Extent, shape.Window, recovery.Written, index => recovery.Texel(index, read)).Bind(maps => description.Completed(maps, recovery.Written));
     }
 
-    private sealed class Recovery {
-        private sealed record Group(TexelChannel Channel, ImmutableArray<(int Lane, int At)> Samples,
-            ImmutableArray<(MaterialProperty Property, ImmutableArray<int> Lanes, Func<material_texel, Vector4, Vector4> Value)> Outputs);
-
-        private readonly material_texel _initial;
-        private readonly ImmutableArray<Group> _groups;
-        private readonly bool _divided;
-        private readonly bool _raised;
-
-        internal Seq<MaterialProperty> Written { get; }
-
-        internal Recovery(Seq<(TextureLane Lane, bool IsStated)> lanes, MaterialValues constants, Option<float> luminance) {
-            HashSet<int> known = constants.Lanes.TryAddRange(lanes.Filter(static row => !row.Lane.Channel.Derived).Map(static row => row.Lane.Address));
-            bool metallic = known.Contains((int)MaterialProperty.BaseMetalness);
-            _raised = !known.Contains((int)MaterialProperty.CoatHeight);
-            _divided = !metallic && lanes.ForAll(static row => !row.IsStated)
-                && Seq(MaterialProperty.Base, MaterialProperty.Specular).ForAll(tint => lanes.Exists(row => row.Lane.Stored == (tint, 0)));
-            _initial = lanes.Filter(row => row.Lane is { Index: < 3, Channel: { Derived: false, Color: true, Lanes: 4 } } && !known.Contains((int)row.Lane.Property + 3))
-                .Fold(constants.Texel, (texel, row) => {
-                    Vector4 value = texel.Values(row.Lane.Property);
-                    return texel.With(row.Lane.Property, value with { W = luminance.Filter(_ => row.Lane.Property is MaterialProperty.Emission).IfNone(row.IsStated ? value.W : 1f) });
-                });
-            _groups = [
-                .. lanes.Map(static (row, at) => (row.Lane, row.IsStated, At: at)).GroupBy(static row => row.Lane.Property).OrderBy(static group => (group.Key.Channel.Derived, group.Key))
-                    .Select(rows => new Group(rows.Key.Channel, [.. rows.Select(static row => (row.Lane.Index, row.At))], [.. Outputs(rows.Key.Channel, toSeq(rows))])),
-            ];
-            Seq<MaterialProperty> outputs = [
-                .. _groups.SelectMany(static group => group.Outputs).Select(static output => output.Property).Distinct(), .. _divided ? Seq(MaterialProperty.Conductor) : [],
-            ];
-            Written = outputs.Filter(property => !(_divided && property is MaterialProperty.Specular) && !outputs.Exists(held => held.Channel.Covers(property.Channel))).Strict();
-
-            Seq<(MaterialProperty Property, ImmutableArray<int> Lanes, Func<material_texel, Vector4, Vector4> Value)> Outputs(TexelChannel channel, Seq<(TextureLane Lane, bool IsStated, int At)> rows)
-                => !channel.Derived ? [(channel.Property, [.. rows.Map(static row => row.Lane.Index)], static (_, value) => value)]
-                    : channel.Inverse.Map(output => (output.Property, Lanes: Recovered(channel, output.Property,
-                            rows.Filter(row => metallic || row.IsStated || output.Property is not MaterialProperty.Conductor).Map(static row => row.Lane.Index))
-                        .Filter(lane => !known.Contains((int)output.Property + lane)).ToImmutableArray(), output.Value)).Filter(static output => !output.Lanes.IsEmpty);
-        }
-
-        internal material_texel Texel<T>(T source, Func<T, int, float> read) {
-            material_texel texel = _initial;
-            foreach (Group group in _groups) {
-                Vector4 value = default;
-                foreach ((int lane, int at) in group.Samples)
-                    value = value.WithElement(lane, read(source, at));
-                foreach ((MaterialProperty property, ImmutableArray<int> lanes, Func<material_texel, Vector4, Vector4> inverse) in group.Outputs) {
-                    Vector4 given = inverse(texel, group.Channel.Transform is material_transform.direction_up ? TexturePart.Facing(value) : value);
-                    foreach (int lane in lanes)
-                        MaterialTexels.At(ref texel, property.Channel)[lane] = given[lane];
-                }
-            }
-
-            return (_divided ? Parted(texel) : texel) with { coat_height = _raised ? texel.height : texel.coat_height };
-        }
-
-        private static material_texel Parted(material_texel texel) {
-            (Vector3 color, float metalness) = SurfaceModel.Divided(texel.surface.@base.AsVector3(), texel.surface.specular.AsVector3());
-            return texel.With(MaterialProperty.Base, new Vector4(color, 1f)).With(MaterialProperty.Conductor, new Vector4(color, metalness))
-                .With(MaterialProperty.Specular, material_texel.Unformed.Values(MaterialProperty.Specular));
-        }
-    }
-
     private static Seq<int> Recovered(TexelChannel channel, MaterialProperty property, Seq<int> supplied) {
         (Seq<int> pair, Seq<int> color) = (supplied.Filter(static lane => lane < 2).Strict(), supplied.Filter(static lane => lane < 3).Strict());
         return (channel, property) switch {
@@ -458,7 +444,7 @@ public sealed record TextureSet(string Profile, Seq<TextureFile> Textures) : Mat
         };
     }
 
-    // --- [FIELDS]
+    // --- [METADATA]
 
     private static string RangeField(TextureLane lane) => string.Create(CultureInfo.InvariantCulture, $"{RangePrefix}{lane.Property.Exchange}.{lane.Index}");
 

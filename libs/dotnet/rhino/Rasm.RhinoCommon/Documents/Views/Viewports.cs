@@ -31,6 +31,11 @@ public readonly record struct ViewportScreen(Transform Matrix, System.Drawing.Re
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Viewports {
+    private static HostEvent<Guid> Edited(RhinoDoc doc)
+        => Modified.In(doc).Choose(static args => Optional(args.View).Map(static view => view.ActiveViewportID))
+            + ProjectionChanged.In(doc).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id))
+            + ModeSwitched.In(doc).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id))
+            + PageChanged.In(doc).Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id));
 
     // --- [SIGNALS]
 
@@ -75,12 +80,6 @@ public static class Viewports {
             + DetailChanged.In(doc).Choose(static args => Optional(args.PageView).Map(static page => page.ActiveViewportID))
             + Edited(doc);
 
-    private static HostEvent<Guid> Edited(RhinoDoc doc)
-        => Modified.In(doc).Choose(static args => Optional(args.View).Map(static view => view.ActiveViewportID))
-            + ProjectionChanged.In(doc).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id))
-            + ModeSwitched.In(doc).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id))
-            + PageChanged.In(doc).Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id));
-
     public static HostEvent<RhinoView> Framed(RhinoDoc doc)
         => Modified.In(doc).Choose(static args => Optional(args.View)).PerTurn().Choose(static views => views)
             .Distinct(static view => view.RuntimeSerialNumber, static view => view.ScreenRectangle);
@@ -121,7 +120,6 @@ public static class Viewports {
     }
 
     public static Seq<RhinoPageView> Pages(System.Collections.Generic.IEnumerable<RhinoPageView> pages) => toSeq(pages.OrderBy(static page => page.PageNumber)).Strict();
-
     public static Seq<RhinoView> Views(Seq<ViewportRef> rows) => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Strict();
 
     public static Option<RhinoView> Served(RhinoDoc doc, uint serial)
@@ -352,7 +350,6 @@ public static class Viewports {
            select new ViewportScreen(matrix, port);
 
     public static Point2d ToLocal(System.Drawing.Rectangle port, Point2d parent) => new(parent.X - port.X, parent.Y - port.Y);
-
     public static Point2d ToParent(System.Drawing.Rectangle port, Point2d local) => new(local.X + port.X, local.Y + port.Y);
 
     private static Point4d Homogeneous(Transform screen, Point3d point) {

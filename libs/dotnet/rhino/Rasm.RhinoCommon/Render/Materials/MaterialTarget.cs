@@ -34,8 +34,6 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
         => !found.IsLocked && !found.IsReference && !found.IsInstanceDefinitionGeometry
             && (found.ObjectType & (Shapes | ObjectType.InstanceReference)) is not ObjectType.None;
 
-    // --- [SELECTION]
-
     public static IO<Seq<SurfaceTarget>> Selected(RhinoDoc doc)
         => new ObjectTarget.Selected(IncludeSubObjects: true, UseFastSelection: true).In(doc)
             .Map(static owners => owners.Filter(Accepts).Bind(static owner => Conversions.Rows(owner.GetSelectedSubObjects()) switch {
@@ -43,8 +41,6 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
                 var parts => parts.Filter(static part => IsFace(part) || part.ComponentIndexType is ComponentIndexType.MeshFace)
                     .Map(part => IsFace(part) ? new SurfaceTarget(owner.Id, part) : Whole(owner.Id)),
             }).Distinct().Strict()).OnMainThread;
-
-    // --- [READS]
 
     internal ObjRef Reference(RhinoDoc doc) => Face.IsSet switch {
         true => new ObjRef(doc, Object, Face),
@@ -111,21 +107,9 @@ public closed record MaterialTarget {
     }
 
     public sealed record Pieces(params Seq<Seq<Guid>> Paths) : MaterialTarget;
-
     public sealed record ByLayer(params Seq<ComponentRef<Layer>> Rows) : MaterialTarget;
-
     public sealed record Ground : MaterialTarget;
-
     public sealed record Uses(params Seq<Guid> Materials) : MaterialTarget;
-
-    private static readonly ObjectTarget s_placeable = ObjectTarget.All.InSpace(ActiveSpace.None, SurfaceTarget.Shapes | ObjectType.InstanceReference);
-
-    public static IO<MaterialTarget> Named(RhinoDoc doc, string name)
-        => new ObjectTarget.Where(s_placeable, item => string.Equals(item.Attributes.Name, name, StringComparison.OrdinalIgnoreCase)).In(doc)
-            .Bind(found => IO.lift(Fault.Unless(!found.IsEmpty, RhinoReason.Missing, name)
-                .Map<MaterialTarget>(_ => new Surfaces(found.Map(static item => SurfaceTarget.Whole(item.Id)).Strict()))));
-
-    // --- [CHANGE]
 
     private sealed record Change {
         public Seq<RhinoObject> Owners { get; init; }
@@ -138,7 +122,6 @@ public closed record MaterialTarget {
         public bool Grounded { get; init; }
 
         internal bool IsEmpty => Objects.IsEmpty && Faces.IsEmpty && Placed.IsEmpty && Layers.Count is 0 && Materials.Count is 0 && !Grounded;
-
         internal bool Stands => Layers.Count is 0 && Materials.Count is 0 && Objects.ForAll(static item => !item.IsInstanceDefinitionGeometry);
 
         internal Func<PlacedObject, Option<ReachedSurface>> Reader() {
@@ -164,6 +147,23 @@ public closed record MaterialTarget {
             static Option<ReachedSurface> Parted(PlacedObject placed, Seq<ComponentIndex> parts) => Conversions.Present(!parts.IsEmpty, new ReachedSurface(placed, parts));
         }
     }
+
+    private static readonly ObjectTarget s_placeable = ObjectTarget.All.InSpace(ActiveSpace.None, SurfaceTarget.Shapes | ObjectType.InstanceReference);
+
+    public static IO<MaterialTarget> Named(RhinoDoc doc, string name)
+        => new ObjectTarget.Where(s_placeable, item => string.Equals(item.Attributes.Name, name, StringComparison.OrdinalIgnoreCase)).In(doc)
+            .Bind(found => IO.lift(Fault.Unless(!found.IsEmpty, RhinoReason.Missing, name)
+                .Map<MaterialTarget>(_ => new Surfaces(found.Map(static item => SurfaceTarget.Whole(item.Id)).Strict()))));
+
+    private IO<HashMap<Guid, TexturePlacement>> Laid(RhinoDoc doc, Seq<RhinoObject> owners, Option<MaterialPlacement> placement, Option<UnitsNet.Length> repeat, int channel)
+        => placement.Filter(static place => place.Shape is not TextureMappingType.None).Match(
+            Some: place => from stands in IO.lift(Fault.Unless(!owners.IsEmpty && owners.ForAll(static item => item is not InstanceObject && !item.IsInstanceDefinitionGeometry),
+                               RhinoReason.Unsupported, (GetType(), place.Shape)))
+                           from laid in place.Laid(doc, repeat, channel, owners.Map(static item => (item.Geometry, Transform.Identity)).Strict())
+                           select toHashMap(owners.Map(static item => item.Id).Zip(laid)),
+            None: static () => IO.pure(HashMap<Guid, TexturePlacement>()));
+
+    // --- [CHANGE]
 
     private IO<Change> Changed(RhinoDoc doc)
         => this switch {
@@ -225,16 +225,6 @@ public closed record MaterialTarget {
             from selected in unless(whole.IsEmpty && faces.IsEmpty, Commits.Drawn(doc, new Redraw.AllViews(),
                 new SelectionSet(whole.Map(static id => (id, ObjectSelection.Persistent)).Strict(), faces, []).Select(doc, SelectionChange.Replace))).As()
             select whole.Count + faces.Count).OnMainThread;
-
-    // --- [PLACEMENT]
-
-    private IO<HashMap<Guid, TexturePlacement>> Laid(RhinoDoc doc, Seq<RhinoObject> owners, Option<MaterialPlacement> placement, Option<UnitsNet.Length> repeat, int channel)
-        => placement.Filter(static place => place.Shape is not TextureMappingType.None).Match(
-            Some: place => from stands in IO.lift(Fault.Unless(!owners.IsEmpty && owners.ForAll(static item => item is not InstanceObject && !item.IsInstanceDefinitionGeometry),
-                               RhinoReason.Unsupported, (GetType(), place.Shape)))
-                           from laid in place.Laid(doc, repeat, channel, owners.Map(static item => (item.Geometry, Transform.Identity)).Strict())
-                           select toHashMap(owners.Map(static item => item.Id).Zip(laid)),
-            None: static () => IO.pure(HashMap<Guid, TexturePlacement>()));
 
     // --- [ASSIGNMENT]
 

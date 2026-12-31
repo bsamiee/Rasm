@@ -116,21 +116,14 @@ public enum CompareOp {
 
 public closed record Filter<T> where T : class {
     internal sealed record All(Seq<Filter<T>> Terms) : Filter<T>;
-
     internal sealed record Any(Seq<Filter<T>> Terms) : Filter<T>;
-
     internal sealed record Not(Filter<T> Term) : Filter<T>;
-
     internal sealed record Compare(ColumnRef<T> Column, CompareOp Op, FilterValue Value) : Filter<T>;
-
     internal sealed record In(ColumnRef<T> Column, Seq<FilterValue> Values) : Filter<T>;
-
     internal sealed record IsNull(ColumnRef<T> Column) : Filter<T>;
 
     public static Filter<T> operator &(Filter<T> left, Filter<T> right) => left is All { Terms: var terms } ? new All(terms.Add(right)) : new All([left, right]);
-
     public static Filter<T> operator |(Filter<T> left, Filter<T> right) => left is Any { Terms: var terms } ? new Any(terms.Add(right)) : new Any([left, right]);
-
     public static Filter<T> operator !(Filter<T> term) => new Not(term);
 
     internal TResult Fold<TResult>(Func<Seq<TResult>, TResult> all, Func<Seq<TResult>, TResult> any, Func<TResult, TResult> not, Func<Compare, TResult> compare,
@@ -197,7 +190,6 @@ public closed record Filter<T> where T : class {
 public static class Filter {
     extension(CompareOp op) {
         internal bool IsOrdered => op is CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge;
-
         internal bool IsTextual => op is CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith;
     }
 

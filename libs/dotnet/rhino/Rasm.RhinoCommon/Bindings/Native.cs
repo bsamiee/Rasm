@@ -13,15 +13,10 @@ namespace Rasm.RhinoCommon.Bindings;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public delegate rhino_status NativeEntry<T>(T* value) where T : unmanaged;
-
 public delegate rhino_status RowsEntry<TValue>(TValue* value, rhino_rows rows) where TValue : unmanaged;
-
 public delegate rhino_status RowBatchesEntry<TValue>(TValue* value, rhino_rows rows, rhino_rows extra) where TValue : unmanaged;
-
 public delegate rhino_status SessionEntry<T>(rhino_session* session, T* value) where T : unmanaged;
-
 public delegate rhino_status NativeRegistration(rhino_session* session, void* context, rhino_handle* handle);
-
 public delegate T SentEntry<TValue, out T>(TValue* value) where TValue : unmanaged;
 
 public sealed unsafe class RowReceiver<T> : IDisposable {
@@ -102,12 +97,11 @@ internal static unsafe class NativeSession {
 }
 
 public static unsafe class Native {
+
     // --- [HOST_ACCESSORS]
 
     public static nint ConstPointer(CommonObject value) => value.ConstPointer();
-
     public static nint ConstPointer(MeshingParameters value) => value.ConstPointer();
-
     public static nint NonConstPointer(CommonObject value) => value.NonConstPointer();
 
     public static DisplayPipeline Pipeline(nint pointer) {
@@ -125,15 +119,11 @@ public static unsafe class Native {
     // --- [VALUES]
 
     public static rhino_object Address(RhinoDoc doc, Guid id) => new() { document = doc.RuntimeSerialNumber, id = id };
-
     public static rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
-
     public static Color Argb(rhino_color color) => Color.FromArgb(unchecked((int)color.argb));
-
     public static string Text(rhino_text text) => text.count is 0 ? "" : new((char*)text.units, 0, checked((int)text.count));
 
     public static T Sent<T>(Option<string> text, Func<rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
-
     public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged => value.Match(Some: held => call(&held), None: () => call(value: null));
 
     public static T Sent<T>(string text, Func<rhino_text, T> call) {
@@ -158,8 +148,6 @@ public static unsafe class Native {
     public static T Pinned<TItem, T>(Seq<TItem> items, SentEntry<TItem, T> call) where TItem : unmanaged {
         fixed (TItem* values = items.AsSpan()) return call(values);
     }
-
-    // --- [ARCHIVES]
 
     public static Fin<T> Archived<TObject, T>(Option<TObject> value, Func<rhino_archive, T> call) where TObject : CommonObject
         => value.Match(

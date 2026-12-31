@@ -19,9 +19,7 @@ namespace Rasm.RhinoCommon.Materials;
 public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
     private sealed record WallFace(Seq<(Point3d At, Point2d Lengths)> Corners, Seq<Vector3d> Offsets) {
         private Vector3d Normal => Vector3d.CrossProduct(Corners[1].At - Corners[0].At, Corners[2].At - Corners[0].At);
-
         public double Area => Normal.Length;
-
         public Point3d Center => (Corners[0].At + Corners[1].At + Corners[2].At) / 3d;
 
         public bool Holds(double slack, double share = 0d) {
@@ -44,6 +42,8 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
     public Unfolding Folds { get; init; } = new();
 
     public override bool JoinsShapes => true;
+
+    // --- [LAYING]
 
     public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
         => (from units in DocumentUnits.Read(doc)

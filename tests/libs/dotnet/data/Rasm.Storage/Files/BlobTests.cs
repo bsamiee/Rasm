@@ -109,7 +109,6 @@ public abstract class BlobTests() : ListingTests(
     static key => Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes("x"u8.ToArray())).Map(static _ => unit),
     static key => Blob.Delete(key),
     static page => Blob.List(page).Map(static rows => rows.Map(static row => row.Key))) {
-
     protected virtual Task<(StorageReason Replace, StorageReason Delete)> StaleConditionsAsync(StoreAddress address) => Task.FromResult((StorageReason.Conflict, StorageReason.Conflict));
 
     [Fact]

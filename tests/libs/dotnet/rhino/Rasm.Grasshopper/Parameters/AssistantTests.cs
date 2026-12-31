@@ -26,12 +26,11 @@ internal sealed record Elbow : IDefined<TypeDefinition>, ICurvePair {
             static (elbow, morph) => elbow.Mapped(morph.MorphPoint)) { Metrics = [Metric.Length] },
     };
 
+    public required LineCurve First { get; init; }
+    public required LineCurve Second { get; init; }
+
     internal static Elbow Of(double width, double height)
         => new() { First = new(Point3d.Origin, new Point3d(width, 0, 0)), Second = new(new Point3d(width, 0, 0), new Point3d(width, height, 0)) };
-
-    public required LineCurve First { get; init; }
-
-    public required LineCurve Second { get; init; }
 
     private Elbow Mapped(Func<Point3d, Point3d> map)
         => this with {
@@ -55,7 +54,6 @@ internal sealed class Brace(Line first, Line second) : IDefined<TypeDefinition>,
     };
 
     public LineCurve First { get; } = new(first);
-
     public LineCurve Second { get; } = new(second);
 
     private Brace Mapped(Func<Point3d, Point3d> map) => new(new Line(map(First.PointAtStart), map(First.PointAtEnd)), new Line(map(Second.PointAtStart), map(Second.PointAtEnd)));

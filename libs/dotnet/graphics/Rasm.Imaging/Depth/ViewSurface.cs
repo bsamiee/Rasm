@@ -11,48 +11,26 @@ namespace Rasm.Imaging.Depth;
 
 public sealed record ViewSurface(Camera Camera, Picture Points) {
     public bool Located { get; init; }
-
     public Option<Picture> Normals { get; init; }
-
     public Option<Picture> Identities { get; init; }
-
     public Option<Picture> Albedo { get; init; }
-
     public Option<Picture> Light { get; init; }
-
     public Option<Picture> Hidden { get; init; }
-
     public Option<Picture> Open { get; init; }
-
     public Option<Picture> Bounced { get; init; }
-
     public Option<Picture> Tint { get; init; }
-
     public Option<Picture> Measure { get; init; }
-
     public (double X, double Y, double Z) Origin { get; init; }
-
     public Option<UnitsNet.Length> Height { get; init; }
-
-    // --- [PICTURE]
-
     public Gamut Working { get; init; } = Gamut.StandardRgb;
-
     public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
-
     public Option<UnitsNet.Length> PrintWidth { get; init; }
-
     public Option<(Camera Camera, NodaTime.Duration Interval)> Before { get; init; }
-
     public uint Frame { get; init; }
-
     public uint Stream { get; init; }
 
     internal Picture Positions => Located ? Points : new Picture.Positional(Points, new PositionalOperation.WorldPosition(Camera, Matrix4x4.Identity));
-
     internal Picture Distances => Located ? new ViewSurface(Camera, Points) { Located = true }.Read(new SurfaceReading.Distance()) : Points;
-
-    // --- [DRAWING]
 
     public Picture Drawn(SurfaceWork work, Option<Picture> scene = default, Option<Picture> table = default)
         => work switch {
@@ -107,9 +85,7 @@ public closed record SurfaceReading {
 
     public sealed record Lit(Seq<EffectLamp> Lamps) : SurfaceReading {
         public Option<Vector3> Ground { get; init; }
-
         public float Ambient { get; init; }
-
         public float Aspect { get; init; } = 1f;
     }
 
@@ -126,19 +102,12 @@ public closed record SurfaceReading {
     public sealed record Exposure(Terrain Ground) : SurfaceReading {
         public Seq<(Vector3 Toward, float Light)> Suns { get; init; }
         public ExposureShare Share { get; init; }
-
         public Vector3 Up { get; init; } = Vector3.UnitZ;
-
         public UnitsNet.Angle Radius { get; init; } = UnitsNet.Angle.FromDegrees(0.2666m);
-
         public float Falloff { get; init; }
-
         public int Rays { get; init; } = 64;
-
         public float Contrast { get; init; }
-
         public UnitsNet.Length Lift { get; init; } = UnitsNet.Length.FromCentimeters(1);
-
         public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromKilometers(1);
     }
 }
@@ -153,15 +122,15 @@ public sealed record ScenePlane(
     (double X, double Y, double Z) Origin, Vector3 Across, Vector3 Up) {
     public static ScenePlane Level { get; } = new((0d, 0d, 0d), Vector3.UnitX, Vector3.UnitY);
 
-    public static ScenePlane Facing((double X, double Y, double Z) origin, Vector3 normal) {
-        Vector3 across = Vector3.Cross(float.Abs(normal.Z) < 0.9f * normal.Length() ? Vector3.UnitZ : Vector3.UnitX, normal);
-        return new(origin, across, Vector3.Cross(normal, across));
-    }
-
     public (Vector3 Across, Vector3 Up) Axes {
         get {
             Vector3 across = Vector3.Normalize(Across);
             return (across, Vector3.Normalize(Up - Vector3.Dot(Up, across) * across));
         }
+    }
+
+    public static ScenePlane Facing((double X, double Y, double Z) origin, Vector3 normal) {
+        Vector3 across = Vector3.Cross(float.Abs(normal.Z) < 0.9f * normal.Length() ? Vector3.UnitZ : Vector3.UnitX, normal);
+        return new(origin, across, Vector3.Cross(normal, across));
     }
 }

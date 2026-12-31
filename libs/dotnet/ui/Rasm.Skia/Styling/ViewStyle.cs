@@ -73,22 +73,17 @@ public sealed record ViewPhase(StyleState Tone, HashSet<StyleState> Marks) {
     private static readonly Seq<StyleState> s_ranked = [.. StyleState.Items];
     private static readonly Seq<StyleState> s_tones = s_ranked.Filter(static state => state.Tone).Rev().Strict();
 
-    public static ViewPhase Of(HashSet<StyleState> states) => new(s_tones.Find(states.Contains).IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
-
     internal Seq<StyleState> Matching => s_ranked.Filter(Has);
 
-    public bool Has(StyleState state) => Tone == state || Marks.Contains(state);
+    public static ViewPhase Of(HashSet<StyleState> states) => new(s_tones.Find(states.Contains).IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
 
+    public bool Has(StyleState state) => Tone == state || Marks.Contains(state);
     internal ViewPhase With(StyleState state) => state.Tone ? this with { Tone = state } : this with { Marks = Marks.TryAdd(state) };
 }
 
 public sealed record ViewStyle : Monoid<ViewStyle> {
     public static ViewStyle Empty { get; } = new();
-
     public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Paint>(), Strokes = Seq<Stroke>() };
-
-    public static ViewStyle Contrasting(ColorValue fill)
-        => new() { Fills = Seq<Paint>(fill), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
 
     public Option<bool> Clips { get; init; }
     public Option<bool> StacksReversed { get; init; }
@@ -114,14 +109,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public HashMap<StyleState, ViewStyle> States { get; init; }
     public HashMap<StyleRole, ViewStyle> Within { get; init; }
 
-    internal (ViewStyle Style, HashSet<StyleState> Matched) For(ViewPhase phase) {
-        Seq<StyleState> matching = phase.Matching.Strict();
-        return States.IsEmpty || matching.IsEmpty ? (this, []) : SuperEnumerable.TraverseBreadthFirst(
-            (Row: this, State: Option<StyleState>.None),
-            branch => matching.Choose(state => branch.Row.States.Find(state).Map(row => (Row: row, State: Some(state)))).AsEnumerable())
-            .Aggregate((Style: Empty, Matched: HashSet<StyleState>()), static (result, branch) =>
-                (result.Style.Combine(branch.Row), branch.State.Fold(result.Matched, static (marks, state) => marks.TryAdd(state))));
-    }
+    public static ViewStyle Contrasting(ColorValue fill)
+        => new() { Fills = Seq<Paint>(fill), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
 
     public ViewStyle Combine(ViewStyle rhs)
         => ReferenceEquals(rhs, Empty) ? this
@@ -151,6 +140,15 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
                 States = States.Union(rhs.States, Merge: static (_, under, over) => under.Combine(over)),
                 Within = Within.Union(rhs.Within, Merge: static (_, under, over) => under.Combine(over)),
             };
+
+    internal (ViewStyle Style, HashSet<StyleState> Matched) For(ViewPhase phase) {
+        Seq<StyleState> matching = phase.Matching.Strict();
+        return States.IsEmpty || matching.IsEmpty ? (this, []) : SuperEnumerable.TraverseBreadthFirst(
+            (Row: this, State: Option<StyleState>.None),
+            branch => matching.Choose(state => branch.Row.States.Find(state).Map(row => (Row: row, State: Some(state)))).AsEnumerable())
+            .Aggregate((Style: Empty, Matched: HashSet<StyleState>()), static (result, branch) =>
+                (result.Style.Combine(branch.Row), branch.State.Fold(result.Matched, static (marks, state) => marks.TryAdd(state))));
+    }
 }
 
 [SmartEnum]
@@ -168,7 +166,6 @@ public sealed partial class LengthProperty {
     public static readonly LengthProperty EdgeFade = new(inherited: false, @default: None);
 
     internal bool Inherited { get; }
-
     public Option<StyleLength> Default { get; }
 }
 

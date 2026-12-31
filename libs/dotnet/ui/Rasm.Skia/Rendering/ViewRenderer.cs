@@ -31,14 +31,14 @@ public sealed record ViewRenderer {
     public bool Linear { get; init; }
     public RenderCachePolicy Cache { get; init; } = RenderCachePolicy.Default;
 
-    public SKSize Size => Bounds.Size;
-
     internal ViewRenderer(Mount mount, Option<Key> region = default) {
         Option<SKRect> window = mount.Stage.Detached(region);
         SKRect bounds = region.Bind(key => mount.Stage.Regions.Find(held => held.Key == key)).Map(static held => held.Frame).IfNone(mount.Stage.Bounds);
         (_mount, _region, _shown, Bounds) = (mount, region, mount.Presenting(mount, Presentation.Empty, [], animates: false), bounds);
         Panes = _shown.Panes.Filter(pane => pane.Visible && mount.Stage.Detached(pane.Region) == window && pane.Clip.IntersectsWith(bounds)).Strict();
     }
+
+    public SKSize Size => Bounds.Size;
 
     internal static Fin<ViewRenderer> Of(View view, SolvedTheme theme, SKSize offered, Tier tier) {
         LayoutPass pass = new([], [], theme.Host.Fonts, theme.Host.Format, tier, offered.Width) { Height = offered.Height };

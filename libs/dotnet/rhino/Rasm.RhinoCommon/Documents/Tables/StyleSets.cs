@@ -32,19 +32,12 @@ public sealed record StyleSpec {
                 .Map(static rows => new StyleSpec { Linetypes = rows.Map(Tables.Linetypes.Table.Copied).Strict() })));
 
     public Seq<RowSpec<HatchPattern>> HatchPatterns { get; init; }
-
     public Seq<RowSpec<Linetype>> Linetypes { get; init; }
-
     public Seq<RowSpec<SectionStyle>> SectionStyles { get; init; }
-
     public Seq<RowSpec<DimensionStyle>> DimensionStyles { get; init; }
-
     public Option<ComponentRef<HatchPattern>> CurrentHatchPattern { get; init; }
-
     public Option<LinetypeTableState> LinetypeTable { get; init; }
-
     public Option<ComponentRef<DimensionStyle>> CurrentDimensionStyle { get; init; }
-
     public Option<Prune> Prune { get; init; }
 
     public static StyleSpec From(RhinoDoc doc, Seq<StyleMetrics> drawings, Seq<StrokeStyle> additionalStrokes = default) {
@@ -86,7 +79,6 @@ public sealed record StyleSpec {
     }
 
     private static Seq<T> Named<T>(IEnumerable<T?> rows) where T : ModelComponent => Conversions.Rows(rows).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name));
-
     private static HashMap<int, string> Names<T>(IEnumerable<T?> rows) where T : ModelComponent => toHashMap(Named(rows).Filter(static row => row.Index >= 0).Map(static row => (row.Index, row.Name)));
 
     private static Fin<Option<Step<SectionStyle>>> BoundaryReference(RhinoDoc doc, SectionStyle style, HashMap<int, string> strokes) {

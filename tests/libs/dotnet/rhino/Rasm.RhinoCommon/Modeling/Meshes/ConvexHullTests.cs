@@ -8,6 +8,11 @@ namespace Rasm.RhinoCommon.Tests.Modeling.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ConvexHullTests {
+    private static Task<HullMesh> CubeHullAsync(double radius, Point3d centre)
+        => RhinoHost.RunAsync(HullMesh.Validated(
+            toSeq(new BoundingBox(centre - new Vector3d(radius, radius, radius), centre + new Vector3d(radius, radius, radius)).GetCorners()),
+            [Seq(0, 3, 7, 4), Seq(1, 5, 6, 2), Seq(0, 4, 5, 1), Seq(3, 2, 6, 7), Seq(0, 1, 2, 3), Seq(4, 7, 6, 5)]));
+
     // --- [FACETS]
 
     [Fact]
@@ -71,9 +76,4 @@ public sealed class ConvexHullTests {
         Fault<RhinoReason> fault = cube.Poles(ModelGrid.Model, centre).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
-
-    private static Task<HullMesh> CubeHullAsync(double radius, Point3d centre)
-        => RhinoHost.RunAsync(HullMesh.Validated(
-            toSeq(new BoundingBox(centre - new Vector3d(radius, radius, radius), centre + new Vector3d(radius, radius, radius)).GetCorners()),
-            [Seq(0, 3, 7, 4), Seq(1, 5, 6, 2), Seq(0, 4, 5, 1), Seq(3, 2, 6, 7), Seq(0, 1, 2, 3), Seq(4, 7, 6, 5)]));
 }

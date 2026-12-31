@@ -13,7 +13,6 @@ public sealed class Grasshopper2PlugIn : INotifyTestLifecycleAsync {
     private readonly AsyncLazy<Unit> _startup = new(StartAsync);
 
     public ValueTask OnTestStartingAsync(IXunitTest test) => new(_startup.GetValueAsync(CancellationToken.None));
-
     public ValueTask OnTestFinishedAsync(IXunitTest test) => ValueTask.CompletedTask;
 
     private static Task<Unit> StartAsync()

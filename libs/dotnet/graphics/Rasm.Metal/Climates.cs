@@ -18,19 +18,14 @@ public sealed record ClimateYear(Climate Climate, Angle North = default) {
     private readonly (float Sin, float Cos) _north = float.SinCos((float)North.Radians);
 
     public Climate Climate { get; } = Climate;
-
     public Angle North { get; } = North;
 
     public float Frosts => _weather.Year.frosts;
-
     public float WetFrosts => _weather.Year.frosts_wet;
-
     public float Wet => _weather.Year.wet;
-
     public float DryingSeason => _weather.Year.drying_season;
 
     public float Light(Vector3 normal, float season = 0f) => ShadingTypes.shading_climate_light_on(ShadingTypes.shading_climate_light_in(_weather.Year, season), Facing(normal));
-
     public UnitsNet.Length Drying(Vector3 normal) => UnitsNet.Length.FromMeters(ShadingTypes.shading_climate_drying_on(_weather.Year, Facing(normal)));
 
     public ClimateRain Rain(Vector3 normal, UnitsNet.Length height) {

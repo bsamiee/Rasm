@@ -16,13 +16,9 @@ namespace Rasm.Imaging.Print;
 
 public closed record Printing : PictureGenerator {
     public sealed record Stage(PrintedSheet Sheet, PrintStage Wanted) : Printing;
-
     public sealed record Rows(PrintedSheet Sheet, int Field) : Printing;
-
     public sealed record Bits(PrintedSheet Sheet, PlateSetter Setter, Point First, Seq<Picture> Labels) : Printing;
-
     public sealed record Overprints(PrintProof Print) : Printing;
-
     public sealed record Captured(SheetSurface Sheet, Vector2 Size, SheetCapture Capture, uint Page) : Printing;
 
     public sealed record Form(Picture Picture, float Smoothing) : Printing {
@@ -34,6 +30,16 @@ public closed record Printing : PictureGenerator {
 }
 
 public sealed partial record PrintScreen {
+    private Option<imaging_print_screen> Straight
+        => this is { Layout: ScreenLayout.Rows, Ruling: > 0f } && Drops.Size == UnitsNet.Length.Zero ? Some(new imaging_print_screen {
+            ruling = Ruling,
+            angle = (float)Angle.Radians,
+            run = Run,
+            rise = Rise,
+            lattice = new() { aspect = Lattice.Aspect, stagger = Lattice.Stagger },
+            mark = new() { growth = Mark.Growth, crossing = Mark.Crossing },
+        }) : None;
+
     public Option<UnitsNet.Length> Figure(PrintScreen other)
         => from first in Straight
            from second in other.Straight
@@ -44,16 +50,6 @@ public sealed partial record PrintScreen {
     public Option<Angle> TurnFor(UnitsNet.Length figure)
         => Straight.Map(static screen => Seq(0u, 1u, 2u).Map(which => ScreenTypes.imaging_screen_wave_vector(screen, which).Length()).Min(float.PositiveInfinity))
             .Map(marks => Angle.FromRadians(ScreenTypes.imaging_screen_turn(marks * (float)UnitsNet.Length.FromInches(1m).Meters, (float)figure.Meters)));
-
-    private Option<imaging_print_screen> Straight
-        => this is { Layout: ScreenLayout.Rows, Ruling: > 0f } && Drops.Size == UnitsNet.Length.Zero ? Some(new imaging_print_screen {
-            ruling = Ruling,
-            angle = (float)Angle.Radians,
-            run = Run,
-            rise = Rise,
-            lattice = new() { aspect = Lattice.Aspect, stagger = Lattice.Stagger },
-            mark = new() { growth = Mark.Growth, crossing = Mark.Crossing },
-        }) : None;
 }
 
 public sealed partial record PrintPlate {
@@ -100,7 +96,8 @@ public sealed partial record WholeSheet {
 }
 
 public sealed partial record PrintProof {
-    // --- [PLATES]
+    private Seq<PrintScreen> AllScreens => Plates.Map(static plate => plate.Screen) + Screens;
+    internal Seq<int> Fields => AllScreens.Filter(static screen => screen is { Layout: ScreenLayout.Form, Ruling: > 0f }).Map(static screen => screen.Field).Distinct().Strict();
 
     public Seq<(string Name, PrintPlate Plate)> Named() {
         Seq<string> names = Plates.Map(static plate => plate.Name.IfNone(() => Item.Of(plate.Ink).Name)).Strict();
@@ -186,10 +183,6 @@ public sealed partial record PrintProof {
     private static Vector3 Dye(Unicolour color)
         => -Vector3.Log(Vector3.Clamp(Gamut.StandardRgb.Linear(color).AsVector3(), new Vector3(1e-3f), Vector3.One)) / float.Log(10f);
 
-    // --- [FORM]
-
-    private Seq<PrintScreen> AllScreens => Plates.Map(static plate => plate.Screen) + Screens;
-
     internal PrintProof EachScreen(Func<PrintScreen, PrintScreen> change)
         => EachPlate(plate => plate with { Screen = change(plate.Screen) }) with { Screens = Screens.Map(change).Strict() };
 
@@ -222,10 +215,6 @@ public sealed partial record PrintProof {
             };
         }
     }
-
-    internal Seq<int> Fields => AllScreens.Filter(static screen => screen is { Layout: ScreenLayout.Form, Ruling: > 0f }).Map(static screen => screen.Field).Distinct().Strict();
-
-    // --- [CHARTS]
 
     public Fin<Picture> Chart()
         => PixelExtent.Validated(1 << ((Plates.Count + 1) / 2), 1 << (Plates.Count / 2)).Map(Picture (extent) => new Picture.Generated(extent, new Printing.Overprints(this)));

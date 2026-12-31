@@ -10,39 +10,9 @@ using TinyEXR;
 
 namespace Rasm.Imaging.Files;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class LutText {
-    internal static readonly SearchValues<char> s_breaks = SearchValues.Create("\r\n");
-
-    // --- [NUMBERS]
-
-    internal static string Spaced(Vector3 value) => string.Create(CultureInfo.InvariantCulture, $"{value.X} {value.Y} {value.Z}");
-
-    internal static Option<T> Single<T>(string text) where T : struct, INumberBase<T>
-        => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T value) && T.IsFinite(value) ? Some(value) : None;
-
-    internal static Option<float[]> Numbers(ReadOnlySpan<char> text) {
-        using SpanOwner<System.Range> tokens = SpanOwner<System.Range>.Allocate((text.Length + 1) / 2);
-        float[] values = GC.AllocateUninitializedArray<float>(text.SplitAny(tokens.Span, ReadOnlySpan<char>.Empty, StringSplitOptions.RemoveEmptyEntries));
-        Parsed(text, tokens.Span[..values.Length], values);
-        return TensorPrimitives.IsFiniteAll(values) ? values : None;
-    }
-
-    internal static Option<Vector3> Triple(string text) => Numbers(text).Bind(static values => values is [var r, var g, var b] ? Some(new Vector3(r, g, b)) : None);
-
-    internal static Option<int> Edged(string text) => Numbers(text).Bind(static held => LutFormat.Sized(held, 1));
-
-    internal static Func<string, Option<Unit>> Worded(string expected)
-        => text => string.Equals(string.Join(' ', text.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)), expected, StringComparison.OrdinalIgnoreCase) ? Some(unit) : None;
-
-    internal static Option<(Vector3 Low, Vector3 High)> Interval(string text) => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
-
-    private static unsafe void Parsed(ReadOnlySpan<char> text, ReadOnlySpan<System.Range> tokens, Span<float> values) {
-        fixed (char* start = text)
-            tokens.Into(values, new Number(start));
-    }
-
     private readonly unsafe struct Number(char* text) : IKernel<System.Range, float> {
         public float Invoke(System.Range source)
             => float.TryParse(new ReadOnlySpan<char>(text + source.Start.Value, source.End.Value - source.Start.Value),
@@ -50,8 +20,6 @@ internal static class LutText {
                 ? value
                 : float.NaN;
     }
-
-    // --- [ROWS]
 
     internal sealed record Scan(ReadOnlyMemory<char> Text, System.Range[] Rows, HashMap<string, System.Range> Keywords) {
         public static Fin<Scan> Of(ReadOnlyMemory<char> text, Seq<string> keywords, bool commented = false) {
@@ -133,5 +101,33 @@ internal static class LutText {
                     return unit;
                 });
         }
+    }
+
+    internal static readonly SearchValues<char> s_breaks = SearchValues.Create("\r\n");
+
+    internal static string Spaced(Vector3 value) => string.Create(CultureInfo.InvariantCulture, $"{value.X} {value.Y} {value.Z}");
+
+    internal static Option<T> Single<T>(string text) where T : struct, INumberBase<T>
+        => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T value) && T.IsFinite(value) ? Some(value) : None;
+
+    internal static Option<float[]> Numbers(ReadOnlySpan<char> text) {
+        using SpanOwner<System.Range> tokens = SpanOwner<System.Range>.Allocate((text.Length + 1) / 2);
+        float[] values = GC.AllocateUninitializedArray<float>(text.SplitAny(tokens.Span, ReadOnlySpan<char>.Empty, StringSplitOptions.RemoveEmptyEntries));
+        Parsed(text, tokens.Span[..values.Length], values);
+        return TensorPrimitives.IsFiniteAll(values) ? values : None;
+    }
+
+    internal static Option<Vector3> Triple(string text) => Numbers(text).Bind(static values => values is [var r, var g, var b] ? Some(new Vector3(r, g, b)) : None);
+
+    internal static Option<int> Edged(string text) => Numbers(text).Bind(static held => LutFormat.Sized(held, 1));
+
+    internal static Func<string, Option<Unit>> Worded(string expected)
+        => text => string.Equals(string.Join(' ', text.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)), expected, StringComparison.OrdinalIgnoreCase) ? Some(unit) : None;
+
+    internal static Option<(Vector3 Low, Vector3 High)> Interval(string text) => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
+
+    private static unsafe void Parsed(ReadOnlySpan<char> text, ReadOnlySpan<System.Range> tokens, Span<float> values) {
+        fixed (char* start = text)
+            tokens.Into(values, new Number(start));
     }
 }

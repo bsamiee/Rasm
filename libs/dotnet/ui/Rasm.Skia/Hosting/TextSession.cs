@@ -15,17 +15,16 @@ public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, T
     public bool ReadOnly { get; init; }
     public bool CanUndo { get; init; }
     public bool CanRedo { get; init; }
-    public bool IsComposing => Editor.Match(Some: static editor => editor.IsComposing, None: () => Selection.HasMarkedText);
     public Option<Error> Refused { get; init; }
     internal Option<TextEditorState> Editor { get; init; }
     internal Option<string> Unconfirmed { get; init; }
     internal IO<Unit> Cancelled { get; init; } = unitIO;
     internal bool PreserveOnBlur { get; init; }
 
+    public bool IsComposing => Editor.Match(Some: static editor => editor.IsComposing, None: () => Selection.HasMarkedText);
+
     public SKRect FirstLine(int start, int end) => Geometry.Map(held => held.FirstVisualLine(start, end)).IfNone(Frame);
-
     public CaretAffinity AffinityAt(int offset) => offset == Selection.Focus ? Selection.Affinity : CaretAffinity.Leading;
-
     public InputEvent.TextInput Stamp(InputEvent.TextInput input) => input with { Field = Field, Revision = Revision };
 
     internal bool Retyped(Option<TextSession> before)

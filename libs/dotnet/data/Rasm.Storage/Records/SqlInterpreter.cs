@@ -26,7 +26,6 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
     protected SqlDialect Dialect { get; } = dialect;
 
     protected Option<Scope> AmbientScope => ambient.Map(static held => held.Scope);
-
     protected abstract MappingSchema Mapping { get; }
 
     protected internal override StoreCapabilities Capabilities
@@ -34,20 +33,11 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
             | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values
             | StoreCapabilities.Rows | StoreCapabilities.MutateRows | StoreCapabilities.Queues | StoreCapabilities.StreamRows | StoreCapabilities.StreamInserts;
 
-    public override async ValueTask DisposeAsync() {
-        await ambient.Match(Some: static _ => ValueTask.CompletedTask, None: resources.DisposeAsync).ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-        GC.SuppressFinalize(this);
-    }
-
     // --- [SESSIONS]
 
     protected virtual IO<Instant> At(DataConnection db) => Now;
-
     protected abstract IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body);
-
     protected abstract StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope);
-
     protected virtual IO<T> InSession<T>(DataConnection db, Func<IO<T>> body) => IO.lift(body).Flatten();
 
     protected Error Faulted(Error error)
@@ -224,32 +214,6 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
     protected internal override Fin<Execution<long>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
         => SqlTables.Delete(Mapping, where).Bind(run => Session(SqlAccess.Write, run, scope: scope));
 
-    // --- [QUEUES]
-
-    protected internal override Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
-        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
-        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Enqueue(partition, data, priority, maxAttempts, delay, dedupe), Some(IsolationLevel.ReadCommitted));
-
-    protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
-        Option<string> partition, Option<int> maxActive)
-        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Lease(worker, lease, count, partition, maxActive), Some(IsolationLevel.ReadCommitted));
-
-    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
-        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Apply(id, token, update), Some(IsolationLevel.ReadCommitted))
-            .Map(plan => AmbientScope.IsSome ? plan : Execution.Direct(plan.Run()
-                    | @catch(static error => StorageFailure.Aborted(error) && StorageReason.Contended.IsCauseOf(error),
-                        static _ => IO.pure(new LeaseTransition(LeaseOutcome.Busy, None))),
-                static transition => transition.Outcome is LeaseOutcome.Applied or LeaseOutcome.Cancelled ? transition : null));
-
-    protected internal override Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action)
-        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Release(id, action));
-
-    protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
-        => Session(SqlAccess.Read, new SqlQueue(Dialect, queue).Inspect(where));
-
-    protected internal override Fin<Execution<Seq<WorkItem<Unit, Unit>>>> InspectSummary(string queue, WorkFilter where)
-        => Session(SqlAccess.Read, new SqlQueue(Dialect, queue).Summarize(where));
-
     // --- [MAINTENANCE]
 
     protected IO<Seq<MaintenanceStep>> Cleared<TId>(DataConnection db, Instant at, Maintenance policy, bool inspect)
@@ -277,6 +241,32 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
     }
 
     protected static Seq<MaintenanceStep> Emptied(string subject, long count) => count is 0 ? [] : Seq<MaintenanceStep>(new MaintenanceStep.Removed(subject, count));
+
+    // --- [QUEUES]
+
+    protected internal override Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Enqueue(partition, data, priority, maxAttempts, delay, dedupe), Some(IsolationLevel.ReadCommitted));
+
+    protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+        Option<string> partition, Option<int> maxActive)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Lease(worker, lease, count, partition, maxActive), Some(IsolationLevel.ReadCommitted));
+
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Apply(id, token, update), Some(IsolationLevel.ReadCommitted))
+            .Map(plan => AmbientScope.IsSome ? plan : Execution.Direct(plan.Run()
+                    | @catch(static error => StorageFailure.Aborted(error) && StorageReason.Contended.IsCauseOf(error),
+                        static _ => IO.pure(new LeaseTransition(LeaseOutcome.Busy, None))),
+                static transition => transition.Outcome is LeaseOutcome.Applied or LeaseOutcome.Cancelled ? transition : null));
+
+    protected internal override Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Release(id, action));
+
+    protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
+        => Session(SqlAccess.Read, new SqlQueue(Dialect, queue).Inspect(where));
+
+    protected internal override Fin<Execution<Seq<WorkItem<Unit, Unit>>>> InspectSummary(string queue, WorkFilter where)
+        => Session(SqlAccess.Read, new SqlQueue(Dialect, queue).Summarize(where));
 
     // --- [SEARCH]
 
@@ -351,6 +341,14 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
                                 Field: field.MemberName,
                                 Spans: Optional(field.GetProviderValue(row.Row) as string).ToSeq().Bind(spans)))))))
                     .Strict());
+
+    // --- [CLEANUP]
+
+    public override async ValueTask DisposeAsync() {
+        await ambient.Match(Some: static _ => ValueTask.CompletedTask, None: resources.DisposeAsync).ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+        GC.SuppressFinalize(this);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

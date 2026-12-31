@@ -29,34 +29,19 @@ namespace Rasm.Imaging.Effects;
 public sealed record EffectSupply {
     public Seq<VolumeGrid> Volumes { get; init; }
     public Seq<SeaRelief> Seas { get; init; }
-
     public Option<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>> Embers { get; init; }
 }
 
 public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
     public Transfer Signal { get; init; } = new Transfer.Linear();
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-
-    public PixelExtent Canvas => Window.Map(static held => held.Extent).IfNone(Extent);
-
     public Option<(Picture Input, EffectContext Context)> Overview { get; init; }
-
     internal Func<Fin<Option<(Picture Input, EffectContext Context)>>> Surveyed { get; init; } = static () => Option<(Picture Input, EffectContext Context)>.None;
-
     internal Option<Func<EffectGraph, UInt128, EffectSweep, Seq<Picture>>> Sweeps { get; init; }
-
     internal Func<UInt128, EffectSweep, Option<Seq<Picture>>> Swept { get; init; } = static (_, _) => None;
-
-    internal Point Origin => Window.Map(static held => held.Origin).IfNone(Point.Empty);
-
-    internal Option<(PixelExtent Extent, Rectangle Part)> Region
-        => Window.Map(held => (held.Extent, new Rectangle(held.Origin, new Size(Extent.Width, Extent.Height))));
-
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
-
     public Option<UnitsNet.Length> PrintWidth { get; init; }
-
     public Option<Camera> Camera { get; init; }
     public Option<Camera> PreviousCamera { get; init; }
     public Option<SceneLights> Lights { get; init; }
@@ -68,45 +53,65 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }
     public HashMap<string, PictureSequence> Clips { get; init; }
-
     public HashMap<Guid, Fin<Func<EffectContext, EffectSupply>>> Solved { get; init; }
-
     public EffectSupply Supply { get; init; } = new();
-
     public Option<RegionMap> Regions { get; init; }
-
     public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
-
     public HashMap<SceneSight, (Camera Camera, Picture Depth)> Sights { get; init; }
-
     internal Option<SkyView> Above { get; init; }
-
     public Option<Shot> Shot { get; init; }
-
     internal Func<int, Option<PixelExtent>, Fin<(IEffect State, Picture Input, EffectContext Context)>> Ahead { get; init; } = static (frame, _) => Fault.Of(ImagingReason.Missing, (nameof(Shot), frame));
-
     internal (Func<UInt128> Key, Func<NodaTime.Duration, Fin<IEffect>> At) Alone { get; init; } = (static () => UInt128.Zero, static time => Fault.Of(ImagingReason.Missing, (nameof(Shot), time)));
-
     internal Func<int, UInt128> Key { get; init; } = static _ => UInt128.Zero;
-
     public bool Rendering { get; init; }
-
     public bool Live { get; init; }
-
     public Option<Func<GuidePrefilter, Fin<EffectReach>>> Denoiser { get; init; }
-
     public Option<Func<PictureStep, Fin<EffectReach>>> Reads { get; init; }
-
     public uint Stream { get; init; }
-
     public bool DisplayReferred { get; init; }
-    public ColorEncoding Encoding => new(Working, Signal);
     public float ReferenceWhite { get; init; } = 1f;
+
+    public PixelExtent Canvas => Window.Map(static held => held.Extent).IfNone(Extent);
+    internal Point Origin => Window.Map(static held => held.Origin).IfNone(Point.Empty);
+
+    internal Option<(PixelExtent Extent, Rectangle Part)> Region
+        => Window.Map(held => (held.Extent, new Rectangle(held.Origin, new Size(Extent.Width, Extent.Height))));
+
+    public ColorEncoding Encoding => new(Working, Signal);
+
     public BlendingSpace Blending
         => (DisplayReferred, Signal is Transfer.Linear) switch {
             (false, true) => new BlendingSpace.SceneLinear(Working) { White = ReferenceWhite },
             (true, true) => new BlendingSpace.Display(Working) { White = ReferenceWhite },
             (_, false) => new BlendingSpace.Signal(Working),
+        };
+
+    internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
+    internal Fin<Camera> WholeView => View.Bind(camera => Window.Map(held => camera.Around(held.Extent, held.Origin)).IfNone(camera));
+
+    internal Fin<ViewSurface> Surface
+        => (View, Required(PlaneRole.Depth)).Apply((camera, depth) => new ViewSurface(camera, depth) {
+            Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Window = Window, PrintWidth = PrintWidth, Stream = Stream,
+            Before = PreviousCamera.Map(previous => (previous, NodaTime.Duration.FromSeconds(1d / Rate))),
+            Frame = PreviousCamera.Map(_ => uint.CreateTruncating(Number)).IfNone(0u),
+        }).As();
+
+    public int Number => Time.Map(Numbered).IfNone(0);
+    internal double Rate => Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
+    internal Option<Shot> Playback => Shot.Filter(shot => !shot.Unstated && Time.IsSome && shot.Contains(Number));
+    internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
+    private Option<UnitRect> Area => Region.Map(static window => window.Extent.Area(window.Part));
+
+    internal Fin<Seq<(IEffect State, Picture Light, EffectContext Context)>> Beside
+        => Playback.ToSeq().Bind(shot => Seq(Number - 1, Number + 1).Map(number => (Shot: shot, Number: number)))
+            .Traverse(at => Neighbor(at.Number).Map(found => found.Filter(_ => at.Shot.Key(at.Number) != at.Shot.Key(Number)))).As()
+            .Map(static found => found.Somes().Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict());
+
+    public Transfer Codes
+        => (DisplayReferred, Signal, Display.Encoding.Transfer) switch {
+            (true, not Transfer.Linear, _) => new Transfer.Linear(),
+            (_, _, Transfer.Linear) => Transfer.Gamma.Srgb,
+            (_, _, var shown) => shown,
         };
 
     // --- [PLACES]
@@ -123,22 +128,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             new LensProjection.Orthographic(Extent, window), None));
     }
 
-    // --- [READS]
+    // --- [READINGS]
 
     public Option<Picture> Guide(PlaneRole role) => Guides.Find(role);
 
     internal Fin<Picture> Required(PlaneRole role) => Guide(role).ToFin(Fault.Of(ImagingReason.Missing, role));
-
-    internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
-
-    internal Fin<Camera> WholeView => View.Bind(camera => Window.Map(held => camera.Around(held.Extent, held.Origin)).IfNone(camera));
-
-    internal Fin<ViewSurface> Surface
-        => (View, Required(PlaneRole.Depth)).Apply((camera, depth) => new ViewSurface(camera, depth) {
-            Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Window = Window, PrintWidth = PrintWidth, Stream = Stream,
-            Before = PreviousCamera.Map(previous => (previous, NodaTime.Duration.FromSeconds(1d / Rate))),
-            Frame = PreviousCamera.Map(_ => uint.CreateTruncating(Number)).IfNone(0u),
-        }).As();
 
     internal Fin<ViewSurface> Sampled(EffectClock clock) => Surface.Map(surface => clock.Hold.IsSome ? surface with { Frame = clock.At(this).Period } : surface);
 
@@ -152,13 +146,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, ColorEncoding.Linear(Working)));
 
-    public int Number => Time.Map(Numbered).IfNone(0);
-
-    internal double Rate => Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
-
     internal int Numbered(NodaTime.Duration time) => Shot.Map(shot => PictureSequence.At(time, shot.Rate)).IfNone(0);
-
-    internal Option<Shot> Playback => Shot.Filter(shot => !shot.Unstated && Time.IsSome && shot.Contains(Number));
 
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
 
@@ -166,11 +154,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => Shot.Filter(shot => shot.Contains(frame)).Match<Fin<Option<(IEffect, Picture, EffectContext)>>>(
             Some: shot => Ahead(frame, None).Map(Some).BindFail(error => shot.Frames.IsSome ? error : Option<(IEffect, Picture, EffectContext)>.None),
             None: static () => Option<(IEffect, Picture, EffectContext)>.None);
-
-    internal Fin<Seq<(IEffect State, Picture Light, EffectContext Context)>> Beside
-        => Playback.ToSeq().Bind(shot => Seq(Number - 1, Number + 1).Map(number => (Shot: shot, Number: number)))
-            .Traverse(at => Neighbor(at.Number).Map(found => found.Filter(_ => at.Shot.Key(at.Number) != at.Shot.Key(Number)))).As()
-            .Map(static found => found.Somes().Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict());
 
     internal Picture Motion(Picture light, Picture other) => Generated(new OpticalFlow(light, other, FlowSettings.Default));
 
@@ -183,8 +166,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Picture Sunlight(SkyView sky, UnitsNet.Length level)
         => Generated(new Sunlight(sky with { Depth = Guide(PlaneRole.Depth) }, level));
-
-    internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
 
     public Fin<Vector4> Light(Guid light) => Lights.Bind(held => held.Lights.Find(light)).ToFin(Fault.Of(ImagingReason.Missing, light));
 
@@ -281,8 +262,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     // --- [FIELDS]
 
-    private Option<UnitRect> Area => Region.Map(static window => window.Extent.Area(window.Part));
-
     internal Picture Drawn(Field numbers, double seconds = 0d, Option<PixelExtent> extent = default)
         => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some((Canvas, Area.IfNone(UnitRect.Unit))), Seconds = seconds, Stated = new PixelContent.Values() };
 
@@ -337,13 +316,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
 
-    public Transfer Codes
-        => (DisplayReferred, Signal, Display.Encoding.Transfer) switch {
-            (true, not Transfer.Linear, _) => new Transfer.Linear(),
-            (_, _, Transfer.Linear) => Transfer.Gamma.Srgb,
-            (_, _, var shown) => shown,
-        };
-
     internal Fin<Picture> Transmitted(Picture input, Func<Picture, Fin<Picture>> step) => DisplayReferred ? step(input) : step(Decoded(input)).Map(sent => Encoded(sent));
 
     internal Picture Decoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Transformed(pass, Signal.Decode);
@@ -364,7 +336,6 @@ public sealed record Shot(
     Func<int, UInt128> Key,
     Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> Frame) {
     public Option<int> Frames { get; init; }
-
     internal bool Unstated { get; init; }
 
     internal bool Contains(int frame) => frame >= 0 && !Frames.Exists(count => frame >= count);
@@ -373,14 +344,13 @@ public sealed record Shot(
 public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lights);
 
 public sealed record EffectClock(NodaTime.Duration Clock, float Pace) {
-    public static EffectClock Default { get; } = new(NodaTime.Duration.Zero, Pace: 1f);
-
     private static readonly Int128 s_wrap = NodaTime.Duration.FromSeconds(1 << 14).ToInt128Nanoseconds();
+
+    public static EffectClock Default { get; } = new(NodaTime.Duration.Zero, Pace: 1f);
 
     public Option<Hold> Hold { get; init; }
 
     public EffectNeeds Needs => new() { Time = Pace is not 0f };
-
     internal EffectNeeds Reseeding => Hold.IsSome ? Needs : EffectNeeds.None;
 
     public (NodaTime.Duration Time, NodaTime.Duration Held, uint Period) At(EffectContext context) {

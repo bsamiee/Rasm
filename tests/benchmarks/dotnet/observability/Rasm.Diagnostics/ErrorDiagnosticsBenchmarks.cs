@@ -22,6 +22,13 @@ public readonly record struct TraceWorkload(SpanSampling Sampling, int RejectedS
 
 [BenchmarkCategory("ErrorDiagnostics")]
 public class ErrorDiagnosticsBenchmarks : IDisposable {
+    public static IEnumerable<TraceWorkload> Workloads
+        => [
+            new(SpanSampling.Unlistened, 0),
+            new(SpanSampling.PropagationOnly, 32),
+            new(SpanSampling.Recorded, 512),
+        ];
+
     private ActivitySource? _source;
     private ActivityListener? _listener;
     private Activity? _stopped;
@@ -30,13 +37,6 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
 
     [ParamsSource(nameof(Workloads))]
     public TraceWorkload Workload { get; init; }
-
-    public static IEnumerable<TraceWorkload> Workloads
-        => [
-            new(SpanSampling.Unlistened, 0),
-            new(SpanSampling.PropagationOnly, 32),
-            new(SpanSampling.Recorded, 512),
-        ];
 
     [GlobalSetup]
     public void Prepare() {
@@ -74,17 +74,6 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
     [Benchmark]
     public Fin<int> Span() => DigestValidator.Required(_source).Span(nameof(Span), _edit).RunSafe();
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            _stopped = null;
-            Fin<int> outcome = Span();
-            DigestValidator.Require(nameof(Span), Matched(outcome) && Observed);
-        } finally {
-            Dispose();
-        }
-    }
-
     private bool Matched(Fin<int> outcome)
         => outcome.Match(
             Succ: edits => Workload.RejectedSheets is 0 && edits is 1,
@@ -98,6 +87,17 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
                 => string.Equals(_expectedStatus, status, StringComparison.Ordinal),
             _ => false,
         };
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            _stopped = null;
+            Fin<int> outcome = Span();
+            DigestValidator.Require(nameof(Span), Matched(outcome) && Observed);
+        } finally {
+            Dispose();
+        }
+    }
 
     public void Dispose() {
         Dispose(disposing: true);

@@ -46,8 +46,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             }).IfNone(Shared);
         init;
     }
-    public Option<NodaTime.Duration> Time { get; init; }
 
+    public Option<NodaTime.Duration> Time { get; init; }
     public IO<Option<FrameSequence>> Shot { get; init; } = IO.pure(Option<FrameSequence>.None);
     public Option<CameraView> Camera { get; init; }
     public Option<CameraView> PreviousCamera { get; init; }
@@ -56,21 +56,18 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public DisplayDevice Display { get; init; } = DisplayDevice.Srgb;
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public bool Rendering { get; init; }
-
     internal bool Live { get; init; }
 
     public Func<EffectChain, EffectContext, IO<EffectContext>> Supplied { get; init; } = static (_, context) => IO.pure(context);
-
     public Func<Error, IO<Unit>> Noted { get; init; } = static error => IO.lift(() => Session.Failed(error));
 
     public Option<MetalRenderer> Renderer { get; init; }
-    internal IO<MetalRenderer> Drawing => Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default);
     public Option<Denoise> SourceDenoise { get; init; }
     public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
     public Option<PipelinePosition> Position { get; init; }
-
     private Atom<Option<ModelSights>> Sighted { get; init; } = Atom(Option<ModelSights>.None);
 
+    internal IO<MetalRenderer> Drawing => Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default);
     public Fin<EffectChain> Planned => Position.Map(position => position.Sliced(Stack)).IfNone(Stack);
 
     internal StackRun Over(RenderedView view) => this with {
@@ -313,7 +310,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     // --- [NOISE]
 
     internal bool Cleans => !Rendering && Stack.Effects.Exists(static effect => effect.Runs) && !Stack.Effects.Exists(static effect => effect is Effect<Denoise>);
-
     private Option<Denoise> Cleaning => SourceDenoise.Filter(_ => Cleans);
 
     private Fin<StackRun> Chained

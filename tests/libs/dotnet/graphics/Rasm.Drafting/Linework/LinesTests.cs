@@ -9,6 +9,7 @@ namespace Rasm.Drafting.Tests.Linework;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LinesTests {
+
     // --- [PATTERNS]
 
     [Fact]

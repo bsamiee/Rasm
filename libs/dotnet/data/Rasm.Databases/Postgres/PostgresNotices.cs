@@ -81,11 +81,6 @@ internal sealed class PostgresListener : IAsyncDisposable {
         _ = await session.RunSafeAsync(scope).ConfigureAwait(false);
     }
 
-    public ValueTask DisposeAsync() {
-        lock (_lifecycle)
-            return new(_stopping ??= StopAsync());
-    }
-
     private async Task StopAsync() {
         await _stop.CancelAsync().ConfigureAwait(false);
         _ = _ready.TrySetCanceled(_stop.Token);
@@ -97,14 +92,21 @@ internal sealed class PostgresListener : IAsyncDisposable {
         _notices.Dispose();
         _stop.Dispose();
     }
+
+    public ValueTask DisposeAsync() {
+        lock (_lifecycle)
+            return new(_stopping ??= StopAsync());
+    }
 }
 
 internal sealed class PostgresFeed(LogicalReplicationConnection connection, string channel, ReplicationIdentity identity, CancellationToken token)
     : IAsyncDisposable {
     private readonly LogicalReplicationConnection _connection = connection;
+
     private readonly IAsyncEnumerator<PgOutputReplicationMessage> _messages = connection
         .StartReplication(new PgOutputReplicationSlot(identity.Slot), new PgOutputReplicationOptions(channel, PgOutputProtocolVersion.V4, messages: true), token)
         .GetAsyncEnumerator(token);
+
     private readonly Atom<Instant> _committed = Atom(Instant.MinValue);
     private int _pendingAck;
 
@@ -158,6 +160,11 @@ internal sealed class PostgresFeed(LogicalReplicationConnection connection, stri
            }
            select notice;
 
+    private static IO<Unit> Closed(Ref<Option<PostgresFeed>> open)
+        => (from held in atomicIO(() => (Held: open.Value, Detached: open.Swap(static _ => None)).Held)
+            from closed in held.Traverse(static feed => IO.liftVAsync(() => feed.DisposeAsync().ToUnit())).As()
+            select unit).Uninterrupted;
+
     public ValueTask DisposeAsync()
         => new(when(Interlocked.Exchange(ref _pendingAck, 0) is 1,
                 IO.liftAsync(() => _connection.SendStatusUpdate(CancellationToken.None).ToUnit()).IfFail(static _ => unitIO))
@@ -166,9 +173,4 @@ internal sealed class PostgresFeed(LogicalReplicationConnection connection, stri
                 .Ensuring(IO.liftVAsync(() => _messages.DisposeAsync().ToUnit())))
             .RunAsync(CancellationToken.None)
             .AsTask());
-
-    private static IO<Unit> Closed(Ref<Option<PostgresFeed>> open)
-        => (from held in atomicIO(() => (Held: open.Value, Detached: open.Swap(static _ => None)).Held)
-            from closed in held.Traverse(static feed => IO.liftVAsync(() => feed.DisposeAsync().ToUnit())).As()
-            select unit).Uninterrupted;
 }

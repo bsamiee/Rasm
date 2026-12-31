@@ -79,8 +79,10 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ViewStyle s_busy = new() { Fills = Seq(new Paint.Solid(s_fill), s_shimmer), States = [(StyleState.LessMotion, Filled(s_pressed))] };
     private static readonly HashMap<StyleState, ViewStyle> s_edits = [(StyleState.Changed, Texted(s_changed)), (StyleState.Pending, new ViewStyle { TextStyle = s_italic })];
     private static readonly HashMap<StyleState, ViewStyle> s_signaled = Signals(Texted);
+
     private static readonly HashMap<StyleState, ViewStyle> s_picked = [(StyleState.Chosen, s_chosen),
         (StyleState.Inactive, new ViewStyle { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_pressed), Text = s_strong })] })];
+
     private static readonly ViewStyle s_chosenInked = new() { States = [(StyleState.Chosen, s_inked)] };
     private static readonly ViewStyle s_refused = new() { Text = s_failed, Strokes = Seq(new Stroke(s_failed)) };
     private static readonly ViewStyle s_visible = new() { Opacity = Fraction.MaxValue };
@@ -337,8 +339,11 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Tick, Texted(s_strong)),
     ]);
 
-    public Seq<StyleRole> Roles => toSeq(Styles.Keys).Strict();
+    // --- [RULES]
+
     private HashMap<Type, ControlStyle> Controls { get; init; }
+
+    public Seq<StyleRole> Roles => toSeq(Styles.Keys).Strict();
     private bool IsEmpty => Styles.IsEmpty && Controls.IsEmpty;
 
     public ViewStyle Resolve(StyleRole role) => s_prepared.GetOrCreateValue(this).GetValue(role, key => Monoid.combine(key.Lineage.Rev().Choose(Styles.Find)));
@@ -363,20 +368,15 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     // --- [ROWS]
 
     private static Seq<Paint> Solid(ColorValue color) => [color];
-
     private static ViewStyle Filled(ColorValue color) => new() { Fills = Solid(color) };
-
     private static ViewStyle Stroked(ColorValue color) => new() { Strokes = Seq(new Stroke(color)) };
-
     private static ViewStyle Ringed(ColorValue color) => new() { Strokes = Seq(new Stroke(color) { Alignment = StrokeAlignment.Outside }) };
-
     private static ViewStyle Texted(ColorValue color) => new() { Text = color };
 
     private static ViewStyle Glyph(string outline, ColorValue color, bool mirrors = false)
         => Filled(color) with { Shape = new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline).ThrowIfFail()) { Mirrors = mirrors } };
 
     private static TextPaint Marked(ColorValue signal) => new() { Background = signal with { Alpha = Fraction.Create(0.4f) } };
-
     private static Seq<Stroke> Butt(ColorValue color) => [new Stroke(color) { Cap = SKStrokeCap.Butt }];
 
     private static ViewStyle Ranked(float stems, Fraction tone)
@@ -390,7 +390,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             (Tone: StyleState.Dragged, Amount: Fraction.Create(0.24f))).Map(step => (step.Tone, Filled(new ColorValue.Mixed(start, end, step.Amount)))));
 
     private static HashMap<StyleState, ViewStyle> Checked(ViewStyle style) => toHashMap(Seq(StyleState.Chosen, StyleState.Mixed).Map(state => (state, style with { Strokes = Seq<Stroke>() })));
-
     private static HashMap<StyleState, ViewStyle> Emphasized(ViewStyle style) => [(StyleState.Chosen, style), (StyleState.Highlighted, style)];
 
     private static HashMap<StyleState, ViewStyle> Signals(Func<ColorValue, ViewStyle> style)

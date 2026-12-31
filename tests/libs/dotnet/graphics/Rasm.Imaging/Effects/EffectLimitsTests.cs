@@ -17,9 +17,6 @@ namespace Rasm.Imaging.Tests.Effects;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EffectLimitsTests {
-
-    // --- [OFFERS]
-
     public static TheoryData<EffectKind> Kinds => [.. EffectCatalog.Standard.Kinds];
 
     [Theory]
@@ -45,8 +42,6 @@ public sealed class EffectLimitsTests {
             .Match<Option<(string, Error)>>(Succ: static _ => None, Fail: error => Some((held.Name, error)))));
     }
 
-    // --- [LIMITS]
-
     public static TheoryData<IEffect, IEffect> Limits => new() {
         { Coded(1), Coded(0) },
         { Coded(100), Coded(101) },
@@ -71,9 +66,7 @@ public sealed class EffectLimitsTests {
     }
 
     private static CodedVideo Coded(int quality) => CodedVideo.Default with { Correction = CodedVideo.Default.Correction with { Quality = quality } };
-
     private static Defocus.Uniform Bladed(int blades) => new() { Pupil = LensPupil.Round with { Iris = Iris.Round with { Blades = blades } } };
-
     private static FilmPhotograph Flashed(float share) => new(FilmProcess.Default with { Camera = FilmProcess.Default.Camera with { Flash = share } });
 
     private static Starfield Lit(double kelvins)

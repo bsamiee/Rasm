@@ -26,11 +26,8 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     public GeometryAttributeFilter Attributes { get; init; }
     public Option<GetObjectGeometryFilter> Filter { get; init; }
     public int Minimum { get; init; } = 1;
-
     public Option<int> Maximum { get; init; } = 1;
-
     public bool EndsAtMinimum { get; init; }
-
     public Option<SelectionScope> Scope { get; init; }
     public Option<bool> PreSelect { get; init; }
     public Option<bool> IgnoreUnacceptablePreselectedObjects { get; init; }

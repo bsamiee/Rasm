@@ -14,23 +14,17 @@ public static class LocalText {
         private Messages Words { get; } = Messages.Of(PlugIn) | Messages.Of(typeof(LocalText).Assembly);
 
         internal string Pattern(string english) => Words.Resolve(Culture, english).IfNone(() => Tabled(english));
-
         internal string Said(string english) => Words.Localized(Culture, english, Tabled(english));
-
         internal string Written(string english, params Seq<(string Name, MessageValue Value)> arguments) => Words.Write(Culture, english, arguments);
-
         private string Tabled(string english) => Localization.LocalizeString(english, PlugIn, contextId: 0);
     }
 
     private static readonly ConditionalWeakTable<Assembly, Speech> s_speech = [];
 
-    private static Option<Speech> Spoken => Session.Assembly.ToOption().Map(For);
-
-    internal static Speech For(Assembly plugIn) => s_speech.GetValue(plugIn, static held => new Speech(held, SessionSettings.LanguageOf(held)));
-
-    public static CultureInfo Culture => Session.Language;
-
     public static Comparison<string> Order { get; } = Localization.LogicalSort;
+
+    private static Option<Speech> Spoken => Session.Assembly.ToOption().Map(For);
+    public static CultureInfo Culture => Session.Language;
 
     public static string Isolated(string name) => $"\u2068{name}\u2069";
 
@@ -44,6 +38,8 @@ public static class LocalText {
 
     public static Option<string> Translated(string english)
         => Conversions.Present(Of(english).Local).Filter(local => Culture.TwoLetterISOLanguageName is not "en" && !string.Equals(local, english, StringComparison.Ordinal));
+
+    internal static Speech For(Assembly plugIn) => s_speech.GetValue(plugIn, static held => new Speech(held, SessionSettings.LanguageOf(held)));
 
     private static string Formatted(string english, string local, ReadOnlySpan<object?> arguments) {
         CultureInfo culture = Culture;

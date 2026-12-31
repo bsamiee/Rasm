@@ -15,7 +15,6 @@ public sealed record Station(double Parameter, double Normalized, Plane Frame);
 
 public closed record FrameArray {
     public sealed record Through(Seq<Plane> At) : FrameArray;
-
     public sealed record Grid(Plane Start, Seq<(Vector3d Step, int Count)> Axes) : FrameArray;
 
     public sealed record Polar(Plane Start, Line Axis, [property: Range(1, int.MaxValue)] int Count, double Sweep) : FrameArray {
@@ -26,7 +25,6 @@ public closed record FrameArray {
     }
 
     public sealed record Along(Rail Rail, Spacing Spacing) : FrameArray;
-
     public sealed record OnSurface(Surface Surface, Seq<GeometryAddress> At) : FrameArray;
 
     internal Seq<GeometryBase> Guides => this switch {
@@ -94,9 +92,11 @@ public sealed partial class PointGroup {
     public static readonly PointGroup Th = new(Reflected(T.Elements, Vector3d.XAxis));
     public static readonly PointGroup O = new(T.Elements + Rotations([[Constants.Sqrt1Over2, Constants.Sqrt1Over2, 0d, 0d]], s_orders));
     public static readonly PointGroup Oh = new(Reflected(O.Elements, Vector3d.XAxis));
+
     public static readonly PointGroup I = new(T.Elements + Rotations(
         [[Constants.GoldenRatio / 2d, 0d, 1d / (2d * Constants.GoldenRatio), 0.5d]],
         s_orders.Filter(static order => int.IsEvenInteger(new Permutation([.. order]).ToInversions().Index().Count(static step => step.Index != step.Item)))));
+
     public static readonly PointGroup Ih = new(Reflected(I.Elements, Vector3d.XAxis));
 
     public Seq<Transform> Elements { get; }

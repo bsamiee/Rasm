@@ -26,21 +26,6 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class EffectCatalog {
-    private readonly FrozenDictionary<string, EffectKind> _byKey;
-    private readonly FrozenDictionary<Type, EffectKind> _firstByType;
-    private readonly Lazy<JsonTypeInfo<EffectChain>> _info;
-
-    private EffectCatalog(Seq<EffectKind> kinds, EffectChain initial) {
-        (Kinds, Initial) = (kinds, initial);
-        _byKey = kinds.ToFrozenDictionary(static kind => kind.Key, StringComparer.Ordinal);
-        _firstByType = kinds.AsEnumerable().DistinctBy(static kind => kind.StateType).ToFrozenDictionary(static kind => kind.StateType);
-        _info = new(() => EffectChainJson.TypeInfo(this));
-    }
-
-    public Seq<EffectKind> Kinds { get; }
-    public EffectChain Initial { get; }
-    public JsonTypeInfo<EffectChain> Info => _info.Value;
-
     public static EffectCatalog Standard { get; } = Validated(
         Registered("retiming", EffectStage.SceneLight, EffectFamily.Video, ["speed", "slow motion", "optical flow", "interpolation", "reverse"], static (Retiming state) => state.Speed),
         Registered("deflicker", EffectStage.SceneLight, EffectFamily.Video, ["flicker removal", "exposure", "timelapse"], static (Deflicker state) => state.Amount),
@@ -320,6 +305,27 @@ public sealed class EffectCatalog {
         Registered("output-dither", EffectStage.Display, EffectFamily.Formation,
             ["dither", "banding", "blue noise", "8-bit"], static (OutputDither state) => state.Amount) with { Initial = true, Fine = true }).ThrowIfFail();
 
+    private readonly FrozenDictionary<string, EffectKind> _byKey;
+    private readonly FrozenDictionary<Type, EffectKind> _firstByType;
+    private readonly Lazy<JsonTypeInfo<EffectChain>> _info;
+
+    public Seq<EffectKind> Kinds { get; }
+    public EffectChain Initial { get; }
+
+    private EffectCatalog(Seq<EffectKind> kinds, EffectChain initial) {
+        (Kinds, Initial) = (kinds, initial);
+        _byKey = kinds.ToFrozenDictionary(static kind => kind.Key, StringComparer.Ordinal);
+        _firstByType = kinds.AsEnumerable().DistinctBy(static kind => kind.StateType).ToFrozenDictionary(static kind => kind.StateType);
+        _info = new(() => EffectChainJson.TypeInfo(this));
+    }
+
+    public JsonTypeInfo<EffectChain> Info => _info.Value;
+
+    private static Seq<Property<Effect>> Spreading
+        => [Effect.Setting(static (GlareScene state) => state.Strength), Effect.Setting(static (GlareScene state) => state.Size), Effect.Setting(static (GlareScene state) => state.Glare.Threshold)];
+
+    // --- [CATALOG]
+
     [MethodShape]
     public static Fin<EffectCatalog> Validated(params Seq<EffectKind> kinds)
         => from named in Fault.Unless(kinds.ForAll(static kind => kind.Key.Length > 0), ImagingReason.Missing, nameof(EffectKind.Key))
@@ -340,13 +346,12 @@ public sealed class EffectCatalog {
     public Option<EffectKind<T>> Find<T>() where T : class, IEffect<T>
         => _firstByType.TryGetValue(typeof(T), out EffectKind? kind) && kind is EffectKind<T> typed ? Some(typed) : None;
 
+    // --- [REGISTRATION]
+
     private static Property<Effect> Dusted<T>(Expression<Func<CoverageSource.Dust, T>> setting) where T : notnull
         => Effect.Setting(Property.Of(setting).Under<Healing>(
             static healing => healing.Holes.Layers.Choose(static layer => layer.Source is CoverageSource.Dust dust ? Some(dust) : None).Head,
             static (healing, dust) => healing with { Holes = healing.Holes.Edited(dust, layer => layer.Map(held => held with { Source = dust })) }));
-
-    private static Seq<Property<Effect>> Spreading
-        => [Effect.Setting(static (GlareScene state) => state.Strength), Effect.Setting(static (GlareScene state) => state.Size), Effect.Setting(static (GlareScene state) => state.Glare.Threshold)];
 
     private static Seq<Property<Effect>> Controls<T, TCase, TValue>(params Seq<Expression<Func<TCase, TValue>>> settings)
         where T : class, IEffect<T> where TCase : T where TValue : notnull

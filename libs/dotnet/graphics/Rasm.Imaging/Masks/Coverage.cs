@@ -17,7 +17,6 @@ namespace Rasm.Imaging.Masks;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CoverageSource {
-    private static readonly PixelExtent s_skyProfile = PixelExtent.Validated(4, 1).ThrowIfFail();
 
     // --- [PLACES]
 
@@ -60,7 +59,7 @@ public closed record CoverageSource {
 
     public sealed record Image(Option<string> Path = default) : CoverageSource;
 
-    // --- [LIGHT]
+    // --- [SIGNALS]
 
     public sealed record Light(
         EdgeChannel Channel,
@@ -73,7 +72,6 @@ public closed record CoverageSource {
 
     public sealed record Color(HueRange Range) : CoverageSource {
         public static Color Default { get; } = new(HueRange.Open);
-
         public static Color GreenScreen { get; } = Screen(Vector3.UnitY).ThrowIfFail();
 
         public bool FromSource { get; init; }
@@ -107,7 +105,6 @@ public closed record CoverageSource {
         [Range(0f, 1f)] public float Bright { get; init; } = 1f;
 
         public bool Frames { get; init; }
-
         public Option<Coverage> Kept { get; init; }
 
         internal DefectSearch Search(EffectContext context, Option<Picture> kept = default) {
@@ -152,9 +149,7 @@ public closed record CoverageSource {
     }
 
     public sealed record Objects(Seq<Guid> Ids = default) : CoverageSource;
-
     public sealed record Materials(Seq<Guid> Ids = default) : CoverageSource;
-
     public sealed record Subject : CoverageSource;
 
     public sealed record Regions(
@@ -175,9 +170,6 @@ public closed record CoverageSource {
         }
     }
 
-    public bool Alike(CoverageSource other)
-        => GetType() == other.GetType() && (this is not Light own || other is not Light others || own.Channel == others.Channel);
-
     // --- [LOWERING]
 
     public EffectNeeds Needs
@@ -195,6 +187,9 @@ public closed record CoverageSource {
             Subject => new() { Subject = true },
             Regions => new() { Regions = true },
         };
+
+    public bool Alike(CoverageSource other)
+        => GetType() == other.GetType() && (this is not Light own || other is not Light others || own.Channel == others.Channel);
 
     internal Option<EffectReach> ReachOf(EffectContext context)
         => this switch {
@@ -311,6 +306,8 @@ public closed record CoverageSource {
             .. transforms,
         ])).Opaque;
 
+    private static readonly PixelExtent s_skyProfile = PixelExtent.Validated(4, 1).ThrowIfFail();
+
     private static Picture KeyedSky(Picture input, EffectContext context) {
         Picture linear = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         Picture profile = new Picture.Generated(s_skyProfile, new SkyKeyProfile(linear));
@@ -324,9 +321,7 @@ public closed record CoverageSource {
 }
 
 public sealed record SkyKeyProfile(Picture Input, float Band = 0.14f, Option<Picture> Matte = default) : PictureGenerator;
-
 public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : PictureGenerator;
-
 public sealed record PeakKey(Picture Input, float Size, float Stops, float Within, Gamut Working) : PictureGenerator;
 
 public sealed record ChromaKey(params Seq<Vector3> Backings) : PositionalOperation {
@@ -353,6 +348,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public static Coverage Floor { get; } = CoverageSource.Facing.Default;
     public static Coverage Center { get; } = CoverageSource.Shape.Default;
     public static Coverage Edges { get; } = new(new CoverageLayer(CoverageSource.Shape.Default) { Inverted = true });
+
     public static Coverage Banks { get; } = new(
         CoverageSource.Ramp.Default,
         new CoverageLayer(CoverageSource.Clouds.Default) {
@@ -360,11 +356,14 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
                 new UnitPoint(Fraction.Clamped(0.42f), Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.Half), new UnitPoint(Fraction.Clamped(0.58f), Fraction.MaxValue),
             ]).ThrowIfFail(),
         });
+
     public static Coverage Clusters { get; } = CoverageSource.Scattered.Default;
 
     public static Seq<(string Name, Coverage Place)> Named { get; } = toSeq(typeof(Coverage).GetProperties(BindingFlags.Public | BindingFlags.Static))
         .Choose(static property => property.GetValue(null) is Coverage place ? Some((property.Name, place)) : None)
         .Strict();
+
+    public EffectNeeds Needs => Layers.Fold(EffectNeeds.None, static (needs, layer) => needs + layer.Source.Needs);
 
     public static implicit operator Coverage(CoverageSource source) => new([new CoverageLayer(source)]);
 
@@ -374,10 +373,6 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
         => Layers.Map((layer, index) => (Layer: layer, Index: index)).Filter(row => row.Layer.Source.Alike(source)).At(occurrence).Match(
             Some: prior => new Coverage(Layers.Map((layer, index) => index == prior.Index ? change(Some(layer)) : Some(layer)).Somes().Strict()),
             None: () => new Coverage(Layers + change(None).ToSeq()));
-
-    // --- [LOWERING]
-
-    public EffectNeeds Needs => Layers.Fold(EffectNeeds.None, static (needs, layer) => needs + layer.Source.Needs);
 
     public Option<EffectReach> Reach(EffectContext context)
         => EffectReach.Widest(Layers, layer => layer.Source.ReachOf(context));
@@ -422,6 +417,10 @@ public sealed record CoverageLayer(CoverageSource Source) {
     public bool Inverted { get; init; }
     public ResponseCurve Response { get; init; } = ResponseCurve.Identity;
 
+    private Fin<ColorTransform.ChannelCurve> Curve
+        => Lut1D.From(Fraction.Partition(257).Map(at => (float)Response.At(at)).Bind(static level => Seq(level, level, level)).ToArray(), Vector3.Zero, Vector3.One)
+            .Map(static table => new ColorTransform.ChannelCurve(table));
+
     public static implicit operator CoverageLayer(CoverageSource source) => new(source);
 
     public Fraction At(Fraction covered) => Inverted ? Response.At(covered).Complement : Response.At(covered);
@@ -430,8 +429,4 @@ public sealed record CoverageLayer(CoverageSource Source) {
         => from found in Source.Plane(input, context with { Stream = s_stream })
            from shaped in found.Traverse(plane => Response == ResponseCurve.Identity ? plane : Curve.Map(Picture (curve) => new Picture.Transformed(plane, curve))).As()
            select shaped.Map(plane => new Mask(Operation, MaskKey.Lightness(context.Working), Some(plane), Inverted));
-
-    private Fin<ColorTransform.ChannelCurve> Curve
-        => Lut1D.From(Fraction.Partition(257).Map(at => (float)Response.At(at)).Bind(static level => Seq(level, level, level)).ToArray(), Vector3.Zero, Vector3.One)
-            .Map(static table => new ColorTransform.ChannelCurve(table));
 }

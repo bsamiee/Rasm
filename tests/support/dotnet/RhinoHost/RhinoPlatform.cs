@@ -31,16 +31,16 @@ internal sealed class RhinoFaults {
     private int _read;
     private Option<string> _alertLog;
 
-    internal void Watch(string path) {
-        lock (_gate)
-            _alertLog = path;
-    }
-
     internal bool Pending {
         get {
             lock (_gate)
                 return !_reported.IsEmpty || Unread().Length > 0;
         }
+    }
+
+    internal void Watch(string path) {
+        lock (_gate)
+            _alertLog = path;
     }
 
     internal void Reported(string source, Exception exception) {
@@ -73,9 +73,7 @@ internal sealed class RhinoStartup(Action revoked) {
     internal bool Ready => _licensed.Task.IsCompletedSuccessfully;
 
     internal Task<Unit> LicensedAsync(CancellationToken cancellation) => _licensed.Task.WaitAsync(cancellation);
-
     internal void Initialized(bool canSave) => Transition(state => (true, state.Allowed ?? canSave));
-
     internal void LicenseChanged(object? sender, LicenseStateChangedEventArgs args) => Transition(state => (state.Running, args.CallingRhinoCommonAllowed));
 
     internal Fin<Unit> Ended(Fin<Unit> outcome) {
@@ -108,7 +106,6 @@ internal sealed class RhinoStartup(Action revoked) {
 
 internal static partial class RhinoPlatform {
     internal static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
-
     internal static Version SdkBuild { get; } = Version.Parse(Option("RhinoSdkBuild"));
 
     internal static FilePath PlugInFile => FilePath.From(Option("RhinoPlugIn")).ThrowIfFail();
@@ -119,33 +116,39 @@ internal static partial class RhinoPlatform {
             : throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
 
     internal static partial void Prepare(string application);
-
     internal static partial string[] Enter(DirectoryInfo home);
-
     internal static partial void RequestWindowedLicense();
-
     internal static partial void Pump(RhinoCore core, Task work);
-
     internal static partial void EndHostedProcess(int status);
-
     internal static partial RhinoDoc? Untitled();
-
     internal static partial void Close(uint serial);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
+    private sealed class HostSkin : Skin;
+
     internal static RhinoFaults Faults { get; } = new();
 
-    private static readonly AsyncManualResetEvent s_requested = new();
     private static readonly RhinoStartup s_booted = new(static () => Faults.Reported(nameof(RhinoApp.LicenseStateChanged),
         new InvalidOperationException("Rhino no longer permits licensed operations.")));
+
+    private static readonly AsyncManualResetEvent s_requested = new();
     private static readonly TaskCompletionSource s_shutdownRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource<Fin<Unit>> s_stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly ConcurrentDictionary<Assembly, AsyncLazy<Fin<Unit>>> s_applied = new();
 
     internal static bool Booted => s_booted.Ready;
+    internal static IO<Unit> StopRequested => IO.lift(static () => ignore(s_shutdownRequested.TrySetResult())).Uninterrupted;
+    internal static IO<Unit> Native => Grasshopper.Bind(Bound);
+
+    internal static IO<Unit> Stopped
+        => StopRequested >> IO.liftAsync(static environment => s_stopped.Task.WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
+
+    private static IO<PlugIn> Grasshopper
+        => IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
+            .Bind(static id => Calls.Accepted(() => PlugIn.LoadPlugIn(id)) >> IO.lift(() => Conversions.Required(PlugIn.Find(id))));
 
     internal static Task<Unit> BootAsync(CancellationToken cancellation) {
         s_requested.Set();
@@ -155,11 +158,6 @@ internal static partial class RhinoProcess {
     internal static IO<Unit> Finished(string phase, Action<string> write)
         => IO.lift(static () => Booted)
             .Bind(booted => when(booted, Calls.Each(Seq(Session.Close.OnMainThread, Faults.Checked(phase, write), Stopped)).Map(unit)).As());
-
-    internal static IO<Unit> StopRequested => IO.lift(static () => ignore(s_shutdownRequested.TrySetResult())).Uninterrupted;
-
-    internal static IO<Unit> Stopped
-        => StopRequested >> IO.liftAsync(static environment => s_stopped.Task.WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
 
     internal static IO<RhinoDoc> Opened(RhinoMode mode)
         => IO.lift(() => Conversions.Required(mode switch {
@@ -181,8 +179,6 @@ internal static partial class RhinoProcess {
             from sized in (Bound() >> MainLoop.Turn >> IO.lift(() => Viewports.Resize(view, size))).Bracket()
             select view).OnMainThread;
 
-    private sealed class HostSkin : Skin;
-
     internal static IO<Unit> Bound(PlugIn? plugIn = null)
         => IO.lift(static () => Session.Assembly.IsSucc)
             .Bind(held => held ? unitIO : Scopes.Acquired((plugIn switch {
@@ -192,17 +188,11 @@ internal static partial class RhinoProcess {
                 _ => Session.Open(plugIn, typeof(RhinoProcess).Assembly, NullLogger.Instance),
             }).Map(unit), static _ => Session.Close));
 
-    internal static IO<Unit> Native => Grasshopper.Bind(Bound);
-
     internal static IO<Unit> Applied(Assembly body, IO<Unit> apply)
         => IO.liftAsync(environment => s_applied.GetOrAdd(body, static (assembly, register) => new AsyncLazy<Fin<Unit>>(() =>
                 Grasshopper.Bind(plugIn => Session.Open(plugIn, assembly, NullLogger.Instance)).Bind(_ => register.Scoped()).OnMainThread.RunSafeAsync().AsTask()),
             apply).GetValueAsync(environment.Token))
             .Bind(static applied => IO.lift(applied));
-
-    private static IO<PlugIn> Grasshopper
-        => IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
-            .Bind(static id => Calls.Accepted(() => PlugIn.LoadPlugIn(id)) >> IO.lift(() => Conversions.Required(PlugIn.Find(id))));
 
     private static partial Task<int> RunAsync(string[] args);
 

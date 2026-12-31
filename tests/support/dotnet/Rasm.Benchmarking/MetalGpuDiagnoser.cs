@@ -10,14 +10,15 @@ namespace Rasm.Benchmarking;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract class MetalBenchmarks<T> where T : class, IDisposable {
-    protected static BenchHost.Metal Host => MetalGpuDiagnoser.Meter.Host;
     [field: MaybeNull]
     protected T Resource { get => DigestValidator.Required(field, nameof(Resource)); private set; }
+
     [field: MaybeNull]
     protected EnvIO Scope { get => DigestValidator.Required(field, nameof(Scope)); private set; }
+
+    protected static BenchHost.Metal Host => MetalGpuDiagnoser.Meter.Host;
+
     protected abstract IO<T> Open { get; }
-    protected virtual void Begin() => Verify();
-    protected abstract void Verify();
 
     [GlobalSetup]
     public void Prepare() {
@@ -36,6 +37,9 @@ public abstract class MetalBenchmarks<T> where T : class, IDisposable {
         using EnvIO released = Scope;
         Verify();
     }
+
+    protected virtual void Begin() => Verify();
+    protected abstract void Verify();
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -81,7 +85,6 @@ internal sealed class MetalGpuMeter(BenchHost.Metal host) {
     internal BenchHost.Metal Host { get; } = host;
 
     internal long Expected => Interlocked.Read(ref _expected);
-
     internal long Failures => Interlocked.Read(ref _failures);
 
     internal void Expect(int count) => _ = Interlocked.Add(ref _expected, count);
@@ -125,6 +128,8 @@ public static class MetalGpuDiagnoser {
 
     internal static MetalGpuMeter Meter => s_meters.Value.Last.IfNone(static () => throw new InvalidOperationException("No Metal benchmark is running."));
 
+    public static void ExpectCommandBuffers(int count = 1) => Meter.Expect(count);
+
     internal static TResult Measured<TResult>(BenchHost.Metal host, Func<TResult> run) {
         MetalGpuMeter meter = new(host);
         using MeterListener listener = meter.Listen();
@@ -135,6 +140,4 @@ public static class MetalGpuDiagnoser {
             _ = s_meters.Swap(active => active.Filter(held => held != meter).Strict());
         }
     }
-
-    public static void ExpectCommandBuffers(int count = 1) => Meter.Expect(count);
 }

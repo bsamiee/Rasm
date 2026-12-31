@@ -26,11 +26,33 @@ public closed record ColorScale {
     }
 
     private const int Steps = 1_024;
+
     private static readonly ConditionalWeakTable<ColorRamp, int[]> s_tables = [];
 
     public Color Missing { get; init; } = Color.Transparent;
 
-    // --- [RANGE]
+    public Fin<Func<double, Color>> Colors => Argb.Map<Func<double, Color>>(static read => value => Color.FromArgb(read(value)));
+
+    internal Fin<Func<double, int>> Argb
+        => this switch {
+            Continuous graded => Graded(graded),
+            Categorical { Distinct: var distinct, Unmatched: var unmatched } => distinct.Map<Func<double, int>>(rows => {
+                (int missing, int other) = (Missing.ToArgb(), unmatched.ToArgb());
+                FrozenDictionary<int, int> colors = rows.ToFrozenDictionary(static row => row.Code, static row => row.Color.ToArgb());
+                return value => !RhinoMath.IsValidDouble(value) ? missing
+                    : value is >= int.MinValue and <= int.MaxValue && double.IsInteger(value) && colors.TryGetValue((int)value, out int color) ? color : other;
+            }),
+        };
+
+    public Fin<Legend> Legend
+        => this switch {
+            Continuous graded => Graded(graded).Bind(_ => Axis.Over(graded.Values)(DataExtent.Empty))
+                .Map(axis => new Legend { Color = new ColorAxis(axis, graded.Ramp) }),
+            Categorical { Distinct: var distinct } => distinct.Map(static rows => new Legend(rows.Map(static row =>
+                new LegendEntry(new Key.Ordinal(unchecked((uint)row.Code)), row.Label) {
+                    Color = new ColorValue.Fixed(RhinoTheme.ToUnicolour(row.Color)),
+                }).Strict())),
+        };
 
     public ColorScale Fitted(params Seq<Interval> domains)
         => this is Continuous { Values: { Endless: true } scale } held && !domains.IsEmpty
@@ -53,21 +75,6 @@ public closed record ColorScale {
                 (low, high) = (double.Min(low, double.CreateTruncating(value)), double.Max(high, double.CreateTruncating(value)));
         return Conversions.Present(low <= high, new Interval(low, high));
     }
-
-    // --- [COLORS]
-
-    public Fin<Func<double, Color>> Colors => Argb.Map<Func<double, Color>>(static read => value => Color.FromArgb(read(value)));
-
-    internal Fin<Func<double, int>> Argb
-        => this switch {
-            Continuous graded => Graded(graded),
-            Categorical { Distinct: var distinct, Unmatched: var unmatched } => distinct.Map<Func<double, int>>(rows => {
-                (int missing, int other) = (Missing.ToArgb(), unmatched.ToArgb());
-                FrozenDictionary<int, int> colors = rows.ToFrozenDictionary(static row => row.Code, static row => row.Color.ToArgb());
-                return value => !RhinoMath.IsValidDouble(value) ? missing
-                    : value is >= int.MinValue and <= int.MaxValue && double.IsInteger(value) && colors.TryGetValue((int)value, out int color) ? color : other;
-            }),
-        };
 
     private Fin<Func<double, int>> Graded(Continuous graded) {
         (Scale scale, ColorRamp ramp) = graded;
@@ -96,16 +103,4 @@ public closed record ColorScale {
         => Colors.Bind(color => Calls.Each(parts, (part, index) => Fault.Unless(
             part.Values.Length is 0 || part.Mesh.VertexColors.SetColors([.. part.Values.Select(color)]), RhinoReason.Declined, part.Mesh.ObjectType, index)))
             .Map(static _ => unit);
-
-    // --- [LEGEND]
-
-    public Fin<Legend> Legend
-        => this switch {
-            Continuous graded => Graded(graded).Bind(_ => Axis.Over(graded.Values)(DataExtent.Empty))
-                .Map(axis => new Legend { Color = new ColorAxis(axis, graded.Ramp) }),
-            Categorical { Distinct: var distinct } => distinct.Map(static rows => new Legend(rows.Map(static row =>
-                new LegendEntry(new Key.Ordinal(unchecked((uint)row.Code)), row.Label) {
-                    Color = new ColorValue.Fixed(RhinoTheme.ToUnicolour(row.Color)),
-                }).Strict())),
-        };
 }

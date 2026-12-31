@@ -19,8 +19,6 @@ public sealed class MaterialProgramTests : IDisposable {
 
     private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
 
-    public void Dispose() => _library.Dispose();
-
     [Fact]
     public async Task AuthoredAndPictureDrivenControlsReachTheBakedSurfaceAndItsSinglePoints() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -39,8 +37,6 @@ public sealed class MaterialProgramTests : IDisposable {
         Assert.All(sampled, static value => Expect.Close(new Vector4(0.5f, 0.25f, 0.125f, 0.375f), value, 1e-5));
     }
 
-    // --- [FIXTURES]
-
     private MaterialDesign Halved() {
         MaterialDesign sheet = MaterialDesign.Of("sheet", s_authored, _library).ThrowIfFail();
         return sheet.Edit(
@@ -51,4 +47,6 @@ public sealed class MaterialProgramTests : IDisposable {
 
     private static shading_surface_properties Surface(MaterialMaps maps, System.Drawing.Point texel)
         => maps.Sample(texel).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample))).surface;
+
+    public void Dispose() => _library.Dispose();
 }

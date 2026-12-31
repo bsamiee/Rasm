@@ -56,16 +56,6 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     public IO<ResourceLease> Render(SKCanvas canvas, Seq<PresentedPane> panes, SKRect bounds, Option<SKImage> behind = default)
         => Retaining(resources => Painted(canvas, _cache, resources, panes, bounds, behind));
 
-    private IO<ResourceLease> Retaining(Func<ResourceLease, Fin<Unit>> draw)
-        => (from lease in use(static () => new ResourceLease())
-            from drawn in IO.lift(() => {
-                lock (_drawGate) {
-                    _cache.RequireLive();
-                    return draw(lease);
-                }
-            })
-            select lease).BracketFail();
-
     public void Prefetch(Painting painting, float scale, Action invalidate, Action<Error> faulted, CancellationToken token) {
         EnvIO scope = EnvIO.New(token: token);
         _ = use(painting.Retain).Bind(lease => IO.liftAsync(async env => {
@@ -81,6 +71,16 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
                 faulted(error);
             });
     }
+
+    private IO<ResourceLease> Retaining(Func<ResourceLease, Fin<Unit>> draw)
+        => (from lease in use(static () => new ResourceLease())
+            from drawn in IO.lift(() => {
+                lock (_drawGate) {
+                    _cache.RequireLive();
+                    return draw(lease);
+                }
+            })
+            select lease).BracketFail();
 
     // --- [PANES]
 
@@ -237,9 +237,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     private static Extent ExtentOf(LayoutNode layout)
         => s_extents.GetValue(layout, static node => node.Children.Map(ExtentOf).Fold(new Extent(
             node is {
-
                 View: not (View.Native or View.Image or View.Mark or View.Plotted), Timed: false,
-
                 Style: { Backdrop.IsNone: true, Cascaded.Blend.IsNone: true, Inputs: { Timed: false, Pointing: false } }
             },
             node.View is View.Glyph { Icon: Icon.Art }, Nodes: 1),

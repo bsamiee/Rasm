@@ -17,8 +17,10 @@ namespace Rasm.Grasshopper.Components;
 
 internal sealed class ParameterLayout {
     private const string ShownKey = "Port.Shown";
+
     private static readonly Name s_identifier = new("__ioid");
     private static readonly Name s_version = new("Plugin.Version");
+
     private readonly HashMap<(Side Side, Name Key), int> _indices;
     private readonly HashMap<Name, Seq<int>> _series;
 
@@ -42,9 +44,7 @@ internal sealed class ParameterLayout {
     // --- [LOOKUP]
 
     internal Fin<int> Located(Port port, Side side) => _indices.Find((side, port.Key)).ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side)));
-
     internal Seq<int> Repeated(Name key) => _series.Find(key).IfNone([]);
-
     internal Seq<int> Inlets(Port port) => port.Placement is Placement.Repeated ? Repeated(port.Key) : _indices.Find((Side.Input, port.Key)).ToSeq();
 
     internal Seq<IParameter> Attached(Port port, Side side)

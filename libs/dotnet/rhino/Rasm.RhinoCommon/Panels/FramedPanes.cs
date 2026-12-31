@@ -102,6 +102,14 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
         // --- [POINTER]
 
+        protected override bool IsMouseOver(MouseState mouse) => Aimed(mouse).Exists(static aim => aim.Pane.Accepts(aim.At, Touches.None));
+        protected override void OnMouseEnter(MouseState mouse) => Pointed(mouse, EditPhase.Step, 0);
+        protected override void OnMouseMove(MouseState mouse) => Pointed(mouse, EditPhase.Step, 0);
+        protected override void OnMouseDown(MouseState mouse) => Pointed(mouse, EditPhase.Begin, 1);
+        protected override void OnMouseUp(MouseState mouse) => Pointed(mouse, EditPhase.Commit, 1);
+        protected override void OnMouseDoubleClick(MouseState mouse) => Pointed(mouse, EditPhase.Begin, 2);
+        protected override void OnMouseLeave(MouseState mouse) => Received(new InputEvent.Hover(None));
+
         private Option<(PresentedPane Pane, SKPoint At)> Aimed(MouseState mouse)
             => from placed in _placed
                from view in Optional(mouse.View)
@@ -109,8 +117,6 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                let origin = view.ActiveViewport.WorldToClient(placed.World)
                let per = Client(mouse.DpiScale)
                select (placed.Pane, placed.Screen + new SKPoint((float)(mouse.Location.X - origin.X) / per, (float)(mouse.Location.Y - origin.Y) / per));
-
-        protected override bool IsMouseOver(MouseState mouse) => Aimed(mouse).Exists(static aim => aim.Pane.Accepts(aim.At, Touches.None));
 
         private void Pointed(MouseState mouse, EditPhase phase, int clicks)
             => Aimed(mouse).Map<InputEvent>(aim => mouse.Button switch {
@@ -124,18 +130,6 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
         private void Received(InputEvent input)
             => ignore(Session.Run(HeldKeys.Read.Bind(keys => sent(input with { Modifiers = keys.Modifiers, Pane = key }))));
-
-        protected override void OnMouseEnter(MouseState mouse) => Pointed(mouse, EditPhase.Step, 0);
-
-        protected override void OnMouseMove(MouseState mouse) => Pointed(mouse, EditPhase.Step, 0);
-
-        protected override void OnMouseDown(MouseState mouse) => Pointed(mouse, EditPhase.Begin, 1);
-
-        protected override void OnMouseUp(MouseState mouse) => Pointed(mouse, EditPhase.Commit, 1);
-
-        protected override void OnMouseDoubleClick(MouseState mouse) => Pointed(mouse, EditPhase.Begin, 2);
-
-        protected override void OnMouseLeave(MouseState mouse) => Received(new InputEvent.Hover(None));
 
         // --- [CLEANUP]
 
@@ -154,8 +148,6 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
     private readonly Guid _group = Guid.NewGuid();
     private HashMap<Key, Tag> _tags;
-
-    // --- [PRESENTING]
 
     internal IO<Unit> Present(Seq<PresentedPane> panes, Option<Key> raised)
         => (from closed in IO.lift(() => Closed(_tags.Filter((key, _) => !panes.Exists(pane => pane.Key == key))))

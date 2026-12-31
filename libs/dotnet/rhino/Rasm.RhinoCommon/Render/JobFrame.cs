@@ -11,7 +11,6 @@ namespace Rasm.RhinoCommon.Render;
 
 public sealed record JobFrame(Option<SequenceNumber> Number = default, Option<NodaTime.Duration> Time = default) {
     public Seq<Step<RenderSettings>> Settings { get; init; }
-
     public Seq<Step<RenderSettings>> Staged { get; init; }
     public Option<CameraView> Camera { get; init; }
 

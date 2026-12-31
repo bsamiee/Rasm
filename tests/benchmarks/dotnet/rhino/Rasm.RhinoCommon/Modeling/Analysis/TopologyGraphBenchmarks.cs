@@ -31,9 +31,6 @@ public class TopologyGraphBenchmarks {
     [Benchmark]
     public TopologyGraph Build() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_build));
 
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
-
     private ulong Digest(TopologyGraph topology) {
         Seq<Seq<int>> components = topology.Components;
         double totalWeight = topology.Graph.Edges.Sum(topology.Weight);
@@ -49,4 +46,7 @@ public class TopologyGraphBenchmarks {
         ];
         return DigestValidator.HashSpan(edges);
     }
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

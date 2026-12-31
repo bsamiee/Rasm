@@ -54,15 +54,6 @@ public class ViewBenchmarks : IDisposable {
 
     private (Mount Next, Dispatch Dispatch) Shown() => DigestValidator.Required(_start).Show(_contents, NodaTime.Duration.Zero).ThrowIfFail();
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Drawn), _expected, MountedPanel.LayoutDigest(Shown()));
-        } finally {
-            Dispose();
-        }
-    }
-
     // --- [CONTENT]
 
     private Seq<PaneContent> Inspector(int rows, uint revision)
@@ -91,7 +82,6 @@ public class ViewBenchmarks : IDisposable {
             : Heading(first, count).Cons(Parts(first, count).Bind(part => Texts(part.First, part.Count, revision)));
 
     private static string Heading(int first, int count) => string.Create(CultureInfo.InvariantCulture, $"Rows {first} to {first + count - 1}");
-
     private static string Value(int index, uint revision) => $"{((uint)index * 17u + (index is 0 ? revision : 0u)) % 100u}%";
 
     // --- [OBSERVATION]
@@ -100,6 +90,15 @@ public class ViewBenchmarks : IDisposable {
         => mount.Laid.Trees.Values.ToSeq().Bind(static tree => tree.Layout.Preorder).Choose(static node => node.TextNode).Map(static text => text.Written.Content).Strict();
 
     // --- [CLEANUP]
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            DigestValidator.RequireEqual(nameof(Drawn), _expected, MountedPanel.LayoutDigest(Shown()));
+        } finally {
+            Dispose();
+        }
+    }
 
     public void Dispose() {
         Dispose(disposing: true);

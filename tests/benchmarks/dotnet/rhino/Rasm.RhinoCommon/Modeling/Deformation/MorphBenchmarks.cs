@@ -42,9 +42,6 @@ public class MorphBenchmarks {
     [Benchmark]
     public Seq<Point3d> Along() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_flow));
 
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
-
     private static ulong Digest(Seq<Point3d> moved, NurbsCurve rail, Seq<Point3d> points) {
         DigestValidator.Require(nameof(Along), moved.Count == points.Count && moved.Zip(points).ForAll(pair => {
             Point3d target = rail.PointAtNormalizedLength(pair.Second.X / Length);
@@ -53,4 +50,7 @@ public class MorphBenchmarks {
         }));
         return DigestValidator.HashSpan(moved.AsSpan());
     }
+
+    [GlobalCleanup]
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

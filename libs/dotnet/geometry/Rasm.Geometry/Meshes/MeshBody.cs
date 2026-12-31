@@ -183,7 +183,6 @@ public sealed unsafe class PinnedMesh : IDisposable {
     private readonly MemoryHandle[] _pins;
 
     public MeshBody Mesh { get; }
-
     public mesh_body Body { get; }
 
     internal PinnedMesh(MeshBody mesh) {

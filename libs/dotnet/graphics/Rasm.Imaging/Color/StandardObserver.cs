@@ -59,13 +59,6 @@ public static class StandardObserver {
     extension(Observer observer) {
         public Fin<Arr<(float Wavelength, Vector3 Matching)>> ColorMatching => s_resources.Find(observer).ToFin(Fault.Of(ImagingReason.Missing, observer.Name)).Bind(s_spectra);
 
-        public Fin<Arr<Vector3>> Sampled(float shortest, float interval, int count)
-            => from rows in observer.ColorMatching
-               from x in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.X)), shortest, interval, count)
-               from y in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Y)), shortest, interval, count)
-               from z in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Z)), shortest, interval, count)
-               select toArray(Enumerable.Range(0, count).Select(row => new Vector3(x[row], y[row], z[row])));
-
         public Fin<Arr<Vector2>> Locus
             => s_resources.Find(observer).Match(
                 Some: resource => s_spectra(resource).Map(static Arr<Vector2> (rows) => [.. toSeq(rows).Choose(static row =>
@@ -77,6 +70,13 @@ public static class StandardObserver {
                         .Where(static xy => double.IsFinite(xy.X) && double.IsFinite(xy.Y))
                         .Select(static xy => new Vector2((float)xy.X, (float)xy.Y))];
                 }).Run().MapFail(cause => Fault.Of(ImagingReason.Missing, observer.Name, inner: cause)));
+
+        public Fin<Arr<Vector3>> Sampled(float shortest, float interval, int count)
+            => from rows in observer.ColorMatching
+               from x in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.X)), shortest, interval, count)
+               from y in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Y)), shortest, interval, count)
+               from z in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Z)), shortest, interval, count)
+               select toArray(Enumerable.Range(0, count).Select(row => new Vector3(x[row], y[row], z[row])));
     }
 
     extension(Wacton.Unicolour.Temperature temperature) {

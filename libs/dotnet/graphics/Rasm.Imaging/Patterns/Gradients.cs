@@ -86,7 +86,6 @@ public sealed record ColorField(Seq<ColorPoint> Points,
     };
 
     public Option<Field> Streak { get; init; }
-
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Streak.IsSome || Points.Exists(static point => point.Drift != Vector2.Zero) ? Clock.Needs : EffectNeeds.None;
@@ -104,7 +103,6 @@ public sealed record ColorField(Seq<ColorPoint> Points,
 public sealed record ColorFieldLayer(Seq<(Vector2 At, Vector4 Light)> Points, float Falloff, float Grain, HashSeed Seed) : PictureGenerator {
     public Option<Field> Streak { get; init; }
     public float Time { get; init; }
-
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 }
 
@@ -112,7 +110,6 @@ public sealed record ColorFieldLayer(Seq<(Vector2 At, Vector4 Light)> Points, fl
 
 public static class Ramps {
     internal static Unicolour Clear { get; } = new(ColourSpace.Rgb, 0d, 0d, 0d, 0d);
-
     public static ColorRamp White { get; } = Solid(new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d));
 
     public static ColorRamp Grayscale { get; } =

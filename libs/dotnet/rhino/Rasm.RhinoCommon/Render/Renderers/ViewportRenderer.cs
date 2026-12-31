@@ -18,11 +18,10 @@ public sealed record ViewportRender {
 
     private readonly Func<Func<RenderControl, RenderControl>, IO<Unit>> _steer;
 
-    internal ViewportRender(Guid mode, IO<RenderProgress> progress, Func<Func<RenderControl, RenderControl>, IO<Unit>> steer) => (Mode, Progress, _steer) = (mode, progress, steer);
-
     public Guid Mode { get; }
-
     public IO<RenderProgress> Progress { get; }
+
+    internal ViewportRender(Guid mode, IO<RenderProgress> progress, Func<Func<RenderControl, RenderControl>, IO<Unit>> steer) => (Mode, Progress, _steer) = (mode, progress, steer);
 
     public IO<Unit> Control(Func<RenderControl, RenderControl> change) => _steer(change);
 
@@ -46,13 +45,12 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
     private readonly Ref<Option<Owned<DisplayPipelineAttributes>>> _attributes = Ref(Option<Owned<DisplayPipelineAttributes>>.None);
 
     internal Option<RenderProgress> Running => _loops.Value.Map(static owned => owned.Value.Progress);
+    internal IO<Unit> Stopped => Scopes.Clear(_loops).Ensuring(Scopes.Clear(_attributes));
 
     // --- [LIFECYCLE]
 
     public override void PostConstruct() => SetUseDrawOpenGl(s_mode.OpenGl);
-
     public override bool DrawOpenGl() => s_mode.OpenGl;
-
     public override bool UseFastDraw() => s_mode.FastDraw;
 
     public override void CreateWorld(RhinoDoc doc, ViewInfo viewInfo, DisplayPipelineAttributes displayPipelineAttributes)
@@ -65,9 +63,7 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
     }
 
     public override bool OnRenderSizeChanged(int width, int height) => Session.Run(Resized(new Size(width, height))).IfFail(alternative: false);
-
     public override void ShutdownRenderer() => ignore(Session.Run(Stopped));
-
     public override void GetRenderSize(out int width, out int height) => (width, height) = Running.Map(static progress => (progress.Size.Width, progress.Size.Height)).IfNone((0, 0));
 
     internal IO<Unit> Started(
@@ -144,8 +140,6 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 
     internal IO<bool> Resized(Size size) => Changed((held, now) => held.Resized(size, now));
 
-    internal IO<Unit> Stopped => Scopes.Clear(_loops).Ensuring(Scopes.Clear(_attributes));
-
     internal IO<Unit> Hooked<T>(Func<RenderWork, Option<Func<T, IO<Unit>>>> hook, T value)
         => IO.lift(() => _loops.Value.Bind(owned => hook(owned.Value.Work)))
             .Bind(active => active.Map(react => react(value)).IfNone(unitIO));
@@ -158,39 +152,27 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
         => Running.Exists(progress => progress.Frame.Exists(frame => progress.Locked || progress.ForCapture || frame == ComputeViewportCrc(view)));
 
     public override bool IsCompleted() => Running.Exists(static progress => progress.Completed);
-
     public override int LastRenderedPass() => Running.Map(static progress => progress.Pass).IfNone(base.LastRenderedPass);
-
     public override bool ShowCaptureProgress() => s_mode.CaptureProgress;
-
     public override double CaptureProgress() => Running.Bind(static progress => progress.Share).IfNone(base.CaptureProgress);
 
     // --- [HUD]
 
     public override bool HudShow() => s_mode.Hud.HasFlag(HudParts.Shown);
-
     public override bool HudShowControls() => s_mode.Hud.HasFlag(HudParts.Controls);
-
     public override string HudProductName() => s_engine.Caption.Local;
 
     public override string HudCustomStatusText() => Conversions.Unset(Running.Bind(static progress => progress.Status));
-
     public override bool HudShowCustomStatusText() => Shows(HudParts.StatusText, static progress => progress.Status.IsSome);
 
     public override int HudLastRenderedPass() => Running.Map(static progress => progress.Pass).IfNone(base.HudLastRenderedPass);
-
     public override bool HudShowPasses() => Shows(HudParts.Passes, static _ => true);
-
     public override int HudMaximumPasses() => Running.Bind(static progress => progress.Limit).IfNone(base.HudMaximumPasses);
-
     public override bool HudShowMaxPasses() => Shows(HudParts.MaximumPasses, static progress => progress.Limit.IsSome);
-
     public override bool HudAllowEditMaxPasses() => Shows(HudParts.MaximumPassesEdit, static progress => progress.Limit.IsSome);
 
     public override bool HudRendererPaused() => Running.Exists(static progress => progress.PausedAt.IsSome);
-
     public override bool HudRendererLocked() => Running.Exists(static progress => progress.Locked);
-
     public override DateTime HudStartTime() => Running.Map(static progress => progress.Started.ToDateTimeUtc()).IfNone(base.HudStartTime);
 
     private bool Shows(HudParts part, Func<RenderProgress, bool> known) => s_mode.Hud.HasFlag(part) && Running.Exists(known);

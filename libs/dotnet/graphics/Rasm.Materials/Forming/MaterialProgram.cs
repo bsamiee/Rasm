@@ -44,11 +44,8 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     internal NativeResource Native { get; }
     internal DesignTextures Pictures { get; }
-
     public MaterialLibrary Library { get; }
-
     public MaterialDesign Design { get; }
-
     public UnitsNet.Length Width { get; }
 
     private MaterialProgram(nint program, MaterialLibrary library, MaterialDesign design, DesignTextures pictures, Func<MaterialImage, IO<PixelFrame>> opened) {
@@ -59,8 +56,6 @@ public sealed unsafe class MaterialProgram : IDisposable {
         }, library.Native);
         Width = UnitsNet.Length.FromMeters(Usual.placement.texel);
     }
-
-    public void Dispose() => Native.Dispose();
 
     // --- [COMPILATION]
 
@@ -86,14 +81,6 @@ public sealed unsafe class MaterialProgram : IDisposable {
     // --- [FORMING]
 
     internal material_domain Usual => Domain(UnitsNet.Length.Zero, PixelExtent.Single);
-
-    internal material_domain Domain(UnitsNet.Length width, PixelExtent extent)
-        => Native.Retained(address => Library.Table->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));
-
-    public IO<MaterialRaster> Raster(MaterialDomain domain, float memory = 0f, WorkPace? pace = null) => MaterialRaster.Of(this, domain, memory, pace ?? WorkPace.Shared);
-
-    public IO<MaterialSampler> Sampler(MaterialDomain.Tile domain, ulong memory = 0ul, WorkPace? pace = null) => MaterialSampler.Of(this, domain, memory, pace ?? WorkPace.Frame);
-
     public IO<MaterialSpacings> Spacings => MaterialSpacings.Of(this);
 
     public Seq<UnitsNet.Length> Radii
@@ -105,10 +92,14 @@ public sealed unsafe class MaterialProgram : IDisposable {
             return toSeq(radii).Map(static radius => UnitsNet.Length.FromMeters(radius)).Strict();
         });
 
+    internal material_domain Domain(UnitsNet.Length width, PixelExtent extent)
+        => Native.Retained(address => Library.Table->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));
+
+    public IO<MaterialRaster> Raster(MaterialDomain domain, float memory = 0f, WorkPace? pace = null) => MaterialRaster.Of(this, domain, memory, pace ?? WorkPace.Shared);
+    public IO<MaterialSampler> Sampler(MaterialDomain.Tile domain, ulong memory = 0ul, WorkPace? pace = null) => MaterialSampler.Of(this, domain, memory, pace ?? WorkPace.Frame);
+
     public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<MaterialProperty> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
         => use(Raster(domain, memory, pace)).Bind(raster => raster.Maps(properties, progress: progress)).Bracket();
-
-    // --- [SAMPLING]
 
     public IO<ImmutableArray<Vector4>> Sample(MaterialProperty property, ReadOnlyMemory<Vector3> metersInMaterial, UnitsNet.Length footprint)
         => MaterialLibrary.Apart(_ => {
@@ -119,4 +110,8 @@ public sealed unsafe class MaterialProgram : IDisposable {
                     return Library.Table->program_sample(program, points, (nuint)values.Length, (float)footprint.Meters, property, sampled, error);
             }, property).Map(_ => ImmutableCollectionsMarshal.AsImmutableArray(values));
         });
+
+    // --- [CLEANUP]
+
+    public void Dispose() => Native.Dispose();
 }

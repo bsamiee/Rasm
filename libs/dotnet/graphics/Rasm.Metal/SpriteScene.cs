@@ -37,7 +37,6 @@ public sealed record SurroundingVolumes(Picture Light, Picture Transmission) {
 
 public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
     public Sprites Drawing { get; init; } = Sprites.Default;
-
     public Option<Vector3> Sun { get; init; }
     public Option<KernelRows> Count { get; init; }
     public Option<Picture> Scene { get; init; }
@@ -46,6 +45,7 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
     public Option<SurroundingVolumes> Volumes { get; init; }
 
     public Picture Picture => Run(SpriteReading.Picture).Picture();
+    private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 
     public static Fin<SpriteScene> Projected(SplatPicture scan)
         => from section in Models.Sectioned(scan.Section)
@@ -64,8 +64,6 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
             (effect_sprites_role.froxel_light, PlannedSource.Of(Slices.Map(static slices => slices.Light))), (effect_sprites_role.froxel_transmission, PlannedSource.Of(Slices.Map(static slices => slices.Transmission))),
         ]).Run(Camera.Lens.Extent, version: None, outputs.Map(KernelOutput (reading) => reading is SpriteReading.Picture ? new KernelOutput.Picture(Camera.Lens.Extent) : new KernelOutput.Picture(Channels: 1)));
     }
-
-    private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 
     private effect_sprites Stated() {
         Matrix4x4 eye = Camera.ViewToWorld;

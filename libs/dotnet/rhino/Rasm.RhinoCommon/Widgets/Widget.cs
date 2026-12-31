@@ -14,14 +14,14 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
     internal sealed record Sample((Type Type, object Identity) Key, IO<object> Work, Option<object> Ready,
         Func<Option<object>, Widget> Project, bool RequiredForPresentation);
 
+    public static Widget Empty { get; } = new();
+
     public Option<Bound<Plane>> Frame { get; init; }
     public WidgetStyleSheet StyleSheet { get; init; } = WidgetStyleSheet.Empty;
     public bool Output { get; init; }
     internal Seq<(Guid View, SKRect Bounds, SKRect Trigger, StateEdit Close)> Menus { get; init; }
     internal Seq<Sample> Samples { get; init; }
     internal bool AwaitingSamples { get; init; }
-
-    public static Widget Empty { get; } = new();
 
     internal bool HasContent => !Parts.IsEmpty || !Samples.IsEmpty;
     internal bool ParticipatesInOutput => Output || Parts.Exists(static part => part.Output);

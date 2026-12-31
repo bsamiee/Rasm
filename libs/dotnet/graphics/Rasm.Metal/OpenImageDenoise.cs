@@ -18,9 +18,9 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
 
     private readonly NativeResource _filter;
 
-    private static denoising_interface* Functions => (denoising_interface*)s_interface.Value;
-
     private OpenImageDenoise(nint filter) => _filter = new(filter, static held => Functions->filter_destroy((denoising_filter*)held));
+
+    private static denoising_interface* Functions => (denoising_interface*)s_interface.Value;
 
     public static Fin<IDenoiser> Open(IMTLDevice device)
         => Try.lift(() => {
@@ -34,8 +34,6 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
             return opened.Map(IDenoiser (_) => new OpenImageDenoise(filter));
         }).Run().MapFail(static error => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
             ? Fault.Of(MetalReason.Missing, nameof(OpenImageDenoise), inner: Some(error)) : error);
-
-    // --- [EXECUTION]
 
     public IO<Unit> Denoise(IMTLTexture picture, DenoiseFilter<IMTLTexture> filter, Option<IMTLTexture> output = default)
         => IO.liftAsync(environment => Task.Run(() => _filter.Retained(address => NativeCall.Watched(progress: null, (cancelled, share) => {
@@ -93,8 +91,6 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
             GuidePrefilter.Fast => denoising_guides.noisy,
             GuidePrefilter.Accurate => denoising_guides.filtered,
         };
-
-    // --- [CLEANUP]
 
     public void Dispose() => _filter.Dispose();
 }

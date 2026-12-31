@@ -14,7 +14,9 @@ public sealed record GamutMapping(Gamut Target) : IEffect<GamutMapping>, IDomain
     public static Seq<DomainRule<GamutMapping>> Domains { get; } = [DomainRule.Of(static (GamutMapping state) => state.Target, static _ => Gamut.Known)];
 
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)][Usual(0.4d, 0.95d)] public Fraction Onset { get; init; } = Fraction.Clamped(0.8f);
+
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public float Peak { get; init; } = 1f;
+
     public bool Inverted { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {

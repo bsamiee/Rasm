@@ -28,17 +28,15 @@ public sealed partial class MeshVertexSpace {
 }
 
 public sealed record MeshField {
+    private readonly record struct Crossing(Point3d At, int Low, int High);
+
     public Mesh Source { get; }
-
     public MeshVertexSpace Space { get; }
-
     public Seq<double> Values { get; private init; }
-
-    public Seq<Option<double>> Samples => Values.Map(Conversions.Present).Strict();
 
     private MeshField(Mesh mesh, MeshVertexSpace space, Seq<double> values) => (Source, Space, Values) = (mesh, space, values.Strict());
 
-    // --- [FIELDS]
+    public Seq<Option<double>> Samples => Values.Map(Conversions.Present).Strict();
 
     [MethodShape]
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values)
@@ -83,6 +81,36 @@ public sealed record MeshField {
         return toSeq(sums);
     }
 
+    private static Fin<Unit> Finite(Seq<double> values, Func<int, bool>? present = null)
+        => toSeq(values.Index().Where(row => !RhinoMath.IsValidDouble(row.Item) && present?.Invoke(row.Index) is not false)).Strict() switch {
+            [] => unit,
+            var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item, row.Index))),
+        };
+
+    private IO<T> OnSource<T>(Func<Mesh, CancellationToken, IO<T>> use)
+        => IO.lift(() => Fault.Unless(!Source.Disposed, RhinoReason.Unavailable, Space)).Bind(_ => Operations.Detached(Seq(Source), held =>
+            from counted in IO.lift(() => Fault.Unless(Space.Count(held[0]) == Values.Count, RhinoReason.Mismatched, (Space, Values.Count)))
+            from token in cancelToken
+            from result in use(held[0], token)
+            select result));
+
+    private ParallelQuery<T> Over<T>(Mesh mesh, Func<Point3d[], double[], (int A, int B, int C), T> read, CancellationToken token) {
+        Point3d[] points = mesh.Vertices.ToPoint3dArray();
+        int[] corners = mesh.Faces.ToIntArray(asTriangles: false);
+        _ = mesh.TopologyVertices.Count;
+        double[] values = Space == MeshVertexSpace.Vertex
+            ? [.. Values]
+            : [.. ParallelEnumerable.Range(0, points.Length).AsOrdered().WithCancellation(token).Select(vertex => Values[Space.Index(mesh, vertex)])];
+        return ParallelEnumerable.Range(0, corners.Length / 2).AsOrdered().WithCancellation(token)
+            .Select(half => (Start: half / 2 * 4, Second: int.IsOddInteger(half)))
+            .Where(half => !half.Second || corners[half.Start + 2] != corners[half.Start + 3])
+            .Select(half => read(points, values, half.Second
+                ? (corners[half.Start + 2], corners[half.Start + 3], corners[half.Start])
+                : (corners[half.Start], corners[half.Start + 1], corners[half.Start + 2])));
+    }
+
+    // --- [TRANSFORMS]
+
     public IO<MeshField> Rebound(Mesh target, Seq<int> sources = default, Option<MeshVertexSpace> space = default)
         => Calls.OnGeometry([target], IO.lift(() => {
             Seq<Option<double>> samples = Samples;
@@ -101,20 +129,7 @@ public sealed record MeshField {
             }, mesh))
             select this with { Values = values });
 
-    private static Fin<Unit> Finite(Seq<double> values, Func<int, bool>? present = null)
-        => toSeq(values.Index().Where(row => !RhinoMath.IsValidDouble(row.Item) && present?.Invoke(row.Index) is not false)).Strict() switch {
-            [] => unit,
-            var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item, row.Index))),
-        };
-
-    private IO<T> OnSource<T>(Func<Mesh, CancellationToken, IO<T>> use)
-        => IO.lift(() => Fault.Unless(!Source.Disposed, RhinoReason.Unavailable, Space)).Bind(_ => Operations.Detached(Seq(Source), held =>
-            from counted in IO.lift(() => Fault.Unless(Space.Count(held[0]) == Values.Count, RhinoReason.Mismatched, (Space, Values.Count)))
-            from token in cancelToken
-            from result in use(held[0], token)
-            select result));
-
-    // --- [SAMPLING]
+    // --- [MEASUREMENTS]
 
     public IO<Seq<Option<double>>> Sampled(Seq<Point3d> points, Option<double> within = default)
         => OnSource((mesh, token) =>
@@ -130,8 +145,6 @@ public sealed record MeshField {
             .FoldM(0d, (sum, weight) => Conversions.Present(Values[Space.Index(point.Mesh, face[weight.Index])]).Map(value => double.FusedMultiplyAdd(value, weight.Item, sum))).As()
             .Bind(Conversions.Present);
     }
-
-    // --- [INTEGRATION]
 
     public IO<(double Total, double Area)> Integral()
         => OnSource((mesh, token) => IO.lift(() => Over(mesh, static (points, values, triangle) => {
@@ -150,8 +163,6 @@ public sealed record MeshField {
             from curves in Scopes.Transfer(levels.Map(level => Calls.Many<Curve>(() =>
                 contours[level].Select(static points => new PolylineCurve(points)), minimum: 0)))
             select Shapes<Curve>.Sourced(curves, static chains => new Shapes<Curve>(chains)));
-
-    private readonly record struct Crossing(Point3d At, int Low, int High);
 
     private ILookup<double, Seq<Point3d>> Contours(Mesh mesh, Tolerances tolerances, Seq<double> levels, bool weld, CancellationToken token) {
         ImmutableArray<double> cuts = [.. levels.Distinct().Order()];
@@ -210,23 +221,6 @@ public sealed record MeshField {
         return toSeq(Enumerable.Range(0, ends.Length).OrderBy(onward.ContainsKey))
             .Fold((Walked: HashSet<int>(), Trails: Seq<Seq<Point3d>>()), (held, start) => held.Walked.Contains(start / 2) ? held : Step(held, start)).Trails;
     }
-
-    // --- [TRIANGLES]
-
-    private ParallelQuery<T> Over<T>(Mesh mesh, Func<Point3d[], double[], (int A, int B, int C), T> read, CancellationToken token) {
-        Point3d[] points = mesh.Vertices.ToPoint3dArray();
-        int[] corners = mesh.Faces.ToIntArray(asTriangles: false);
-        _ = mesh.TopologyVertices.Count;
-        double[] values = Space == MeshVertexSpace.Vertex
-            ? [.. Values]
-            : [.. ParallelEnumerable.Range(0, points.Length).AsOrdered().WithCancellation(token).Select(vertex => Values[Space.Index(mesh, vertex)])];
-        return ParallelEnumerable.Range(0, corners.Length / 2).AsOrdered().WithCancellation(token)
-            .Select(half => (Start: half / 2 * 4, Second: int.IsOddInteger(half)))
-            .Where(half => !half.Second || corners[half.Start + 2] != corners[half.Start + 3])
-            .Select(half => read(points, values, half.Second
-                ? (corners[half.Start + 2], corners[half.Start + 3], corners[half.Start])
-                : (corners[half.Start], corners[half.Start + 1], corners[half.Start + 2])));
-    }
 }
 
 public readonly union Relief(MeshDisplacementInfo, ScalarField, MeshField) {
@@ -273,9 +267,7 @@ public readonly union Relief(MeshDisplacementInfo, ScalarField, MeshField) {
 
 public sealed record ImplicitMesh(int Resolution) : IOperation<ScalarField, Shapes<Mesh>> {
     public double Level { get; init; }
-
     public int RootSteps { get; init; } = 4;
-
     public Option<BoundingBox> Within { get; init; }
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, ScalarField field)

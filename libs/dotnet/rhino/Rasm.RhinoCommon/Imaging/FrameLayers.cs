@@ -34,6 +34,10 @@ public sealed record FrameLayer(RenderChannel.Standard Source, FrameLayerKind Ki
 }
 
 public sealed record FrameLayers {
+    private readonly struct Marking(ReadOnlyMemory2D<Vector4> ids, Func<ushort, bool> missing, Action<ushort> mark) : IAction2D {
+        public void Invoke(int i, int j) => RenderOwnerId.Decoded(ids.Span[i, j].X).Filter(missing).Iter(mark);
+    }
+
     public Option<Seq<RenderChannel>> Channels { get; init; }
     public ChannelNaming Naming { get; init; } = new("rgba", static role => RenderGuide.For(role).Map(static guide => guide.Key).IfNone(role.ToString), "position", "inverse-depth", Matrix4x4.Identity, Matrix4x4.Identity);
     public bool ViewSpace { get; init; }
@@ -151,9 +155,5 @@ public sealed record FrameLayers {
                     ReadOnlyMemory2D<Vector4> view = part.View;
                     ParallelHelper.For2D(..view.Height, ..view.Width, new Marking(view, id => !Volatile.Read(ref present[id]), id => Volatile.Write(ref present[id], value: true)));
                 }))).Map(_ => present));
-    }
-
-    private readonly struct Marking(ReadOnlyMemory2D<Vector4> ids, Func<ushort, bool> missing, Action<ushort> mark) : IAction2D {
-        public void Invoke(int i, int j) => RenderOwnerId.Decoded(ids.Span[i, j].X).Filter(missing).Iter(mark);
     }
 }

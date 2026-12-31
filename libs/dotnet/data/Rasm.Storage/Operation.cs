@@ -16,9 +16,7 @@ public enum Replay {
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Scope {
     public sealed record ReadTransaction(IsolationLevel Isolation = IsolationLevel.RepeatableRead) : Scope;
-
     public sealed record WriteTransaction(IsolationLevel Isolation = IsolationLevel.ReadCommitted) : Scope;
-
     public sealed record Batch : Scope;
 
     internal static Fin<Unit> Writable(Option<Scope> scope) => Fault.Unless(!scope.Exists(static held => held is ReadTransaction), StorageReason.Unsupported, scope);
@@ -27,17 +25,16 @@ public closed record Scope {
 public sealed record Operation<T> : K<Operation, T> {
     private readonly Func<Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<Execution<T>>>> _prepare;
 
+    internal Replay Replay { get; }
+
     internal Operation(Replay replay, Func<Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<Execution<T>>>> prepare)
         => (Replay, _prepare) = (replay, prepare);
 
     internal Operation(Replay replay, Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<Execution<T>>> plan) : this(replay, () => plan) { }
 
-    internal Replay Replay { get; }
-
     internal Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<Execution<T>>> Prepare() => _prepare();
 
     public Operation<TResult> Map<TResult>(Func<T, TResult> map) => Transform(plan => plan.Map(map));
-
     public Operation<TResult> MapFin<TResult>(Func<T, Fin<TResult>> map) => Transform(plan => plan.Then(value => IO.lift(map(value))));
 
     private Operation<TResult> Transform<TResult>(Func<Execution<T>, Execution<TResult>> transform)

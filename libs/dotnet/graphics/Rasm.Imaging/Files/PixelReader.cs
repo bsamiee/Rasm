@@ -15,13 +15,68 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelContent Content, Func<Rectangle, IO<PixelFrame>> Read) {
+    private readonly struct Averaging(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
+        internal static AlphaConvention Blended(PixelContent content)
+            => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque ? alpha : AlphaConvention.Associated;
+
+        public void Invoke(int i) {
+            PixelExtent full = source.Extent;
+            Action<ReadOnlySpan<Vector4>, Span<Vector4>> associate = source.Content.To(Blended(source.Content));
+            Span<Vector4> line = pixels.Span.GetRowSpan(i);
+            using SpanOwner<Vector4> owner = SpanOwner<Vector4>.Allocate(source.Size.Width);
+            Span<Vector4> row = owner.Span;
+            (long top, long bottom) = ((long)(region.Y + i) * full.Height, (long)(region.Y + i + 1) * full.Height);
+            line.Clear();
+            for (long y = top / size.Height; y * size.Height < bottom; y++) {
+                float down = long.Min(bottom, (y + 1) * size.Height) - long.Max(top, y * size.Height);
+                associate(source.View.Span.GetRowSpan((int)y - source.Origin.Y), row);
+                for (int x = 0; x < line.Length; x++) {
+                    (long left, long right) = ((long)(region.X + x) * full.Width, (long)(region.X + x + 1) * full.Width);
+                    Vector4 across = Vector4.Zero;
+                    for (long column = left / size.Width; column * size.Width < right; column++)
+                        across += row[(int)column - source.Origin.X] * (long.Min(right, (column + 1) * size.Width) - long.Max(left, column * size.Width));
+                    line[x] += across * down;
+                }
+            }
+
+            foreach (ref Vector4 pixel in line)
+                pixel /= (float)full.Width * full.Height;
+        }
+    }
+
+    private readonly struct Picking(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
+        public void Invoke(int i) {
+            ReadOnlySpan<Vector4> row = source.View.Span.GetRowSpan(PixelExtent.Center(region.Y + i, size.Height, source.Extent.Height) - source.Origin.Y);
+            Span<Vector4> line = pixels.Span.GetRowSpan(i);
+            for (int x = 0; x < line.Length; x++)
+                line[x] = row[PixelExtent.Center(region.X + x, size.Width, source.Extent.Width) - source.Origin.X];
+        }
+    }
+
+    private sealed class LightMeter {
+        internal Atom<(float Most, double Sum)> Levels { get; } = Atom((Most: 0f, Sum: 0d));
+
+        internal IO<PixelFrame> Measured(PixelFrame frame, Rectangle region) {
+            (float most, double sum) = frame.Light(region.Top, region.Bottom);
+            return Levels.SwapIO(held => (Most: float.Max(held.Most, most), Sum: held.Sum + sum)).Map(_ => frame);
+        }
+    }
+
     private const long HeldBytes = 1L << 28;
 
     public bool Integers { get; init; }
 
     private bool Fills => Window == new Rectangle(0, 0, Extent.Width, Extent.Height);
 
-    // --- [CREATION]
+    internal ImageFacts Facts
+        => (Content switch {
+            PixelContent.Values => ImageFacts.Unbounded,
+            PixelContent.Colors colors => (colors.Alpha == AlphaConvention.Opaque ? ImageFacts.None : ImageFacts.Alpha)
+                | (colors.Stated.Exists(static stated => stated.Transfer is Transfer.Linear) ? ImageFacts.Unbounded : ImageFacts.None)
+                | (colors.Stated.Exists(static stated => stated != ColorEncoding.Srgb) ? ImageFacts.Color : ImageFacts.None),
+        })
+        | (Integers ? ImageFacts.Integers : ImageFacts.None)
+        | (Fills ? ImageFacts.None : ImageFacts.Window);
 
     public static implicit operator PixelReader(PixelFrame frame)
         => new(frame.Extent, frame.Window, frame.Content, _ => IO.pure(frame)) { Integers = frame.UInt32Samples.IsSome };
@@ -137,44 +192,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
                select drawn;
     }
 
-    private readonly struct Averaging(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
-        internal static AlphaConvention Blended(PixelContent content)
-            => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque ? alpha : AlphaConvention.Associated;
-
-        public void Invoke(int i) {
-            PixelExtent full = source.Extent;
-            Action<ReadOnlySpan<Vector4>, Span<Vector4>> associate = source.Content.To(Blended(source.Content));
-            Span<Vector4> line = pixels.Span.GetRowSpan(i);
-            using SpanOwner<Vector4> owner = SpanOwner<Vector4>.Allocate(source.Size.Width);
-            Span<Vector4> row = owner.Span;
-            (long top, long bottom) = ((long)(region.Y + i) * full.Height, (long)(region.Y + i + 1) * full.Height);
-            line.Clear();
-            for (long y = top / size.Height; y * size.Height < bottom; y++) {
-                float down = long.Min(bottom, (y + 1) * size.Height) - long.Max(top, y * size.Height);
-                associate(source.View.Span.GetRowSpan((int)y - source.Origin.Y), row);
-                for (int x = 0; x < line.Length; x++) {
-                    (long left, long right) = ((long)(region.X + x) * full.Width, (long)(region.X + x + 1) * full.Width);
-                    Vector4 across = Vector4.Zero;
-                    for (long column = left / size.Width; column * size.Width < right; column++)
-                        across += row[(int)column - source.Origin.X] * (long.Min(right, (column + 1) * size.Width) - long.Max(left, column * size.Width));
-                    line[x] += across * down;
-                }
-            }
-
-            foreach (ref Vector4 pixel in line)
-                pixel /= (float)full.Width * full.Height;
-        }
-    }
-
-    private readonly struct Picking(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
-        public void Invoke(int i) {
-            ReadOnlySpan<Vector4> row = source.View.Span.GetRowSpan(PixelExtent.Center(region.Y + i, size.Height, source.Extent.Height) - source.Origin.Y);
-            Span<Vector4> line = pixels.Span.GetRowSpan(i);
-            for (int x = 0; x < line.Length; x++)
-                line[x] = row[PixelExtent.Center(region.X + x, size.Width, source.Extent.Width) - source.Origin.X];
-        }
-    }
-
     internal (PixelReader Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) => Content.Encoding.Map(static encoding => encoding.Transfer)
             .Filter(transfer => transfer is Transfer.Pq or Transfer.Hlg && (stated.Peak.IsNone || stated.Average.IsNone))
             .Map(static transfer => transfer.Range.WhiteLuminance).Match(
@@ -185,15 +202,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
                             UnitsNet.Luminance.FromNits(level.Most * white), UnitsNet.Luminance.FromNits(level.Sum * white / ((double)Extent.Width * Extent.Height)))));
                 },
                 None: () => (this, IO.pure(stated)));
-
-    private sealed class LightMeter {
-        internal Atom<(float Most, double Sum)> Levels { get; } = Atom((Most: 0f, Sum: 0d));
-
-        internal IO<PixelFrame> Measured(PixelFrame frame, Rectangle region) {
-            (float most, double sum) = frame.Light(region.Top, region.Bottom);
-            return Levels.SwapIO(held => (Most: float.Max(held.Most, most), Sum: held.Sum + sum)).Map(_ => frame);
-        }
-    }
 
     // --- [BANDS]
 
@@ -241,17 +249,7 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
            }
            select (canvas.Extent, encoding);
 
-    // --- [PUBLICATION]
-
-    internal ImageFacts Facts
-        => (Content switch {
-            PixelContent.Values => ImageFacts.Unbounded,
-            PixelContent.Colors colors => (colors.Alpha == AlphaConvention.Opaque ? ImageFacts.None : ImageFacts.Alpha)
-                | (colors.Stated.Exists(static stated => stated.Transfer is Transfer.Linear) ? ImageFacts.Unbounded : ImageFacts.None)
-                | (colors.Stated.Exists(static stated => stated != ColorEncoding.Srgb) ? ImageFacts.Color : ImageFacts.None),
-        })
-        | (Integers ? ImageFacts.Integers : ImageFacts.None)
-        | (Fills ? ImageFacts.None : ImageFacts.Window);
+    // --- [WRITING]
 
     public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default)
         => IO.lift(PictureFile.Of(this, path, depth)).Bind(file => file.Save(path, metadata.IfNone(FileMetadata.Empty)));

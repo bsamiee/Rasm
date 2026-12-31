@@ -15,21 +15,13 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
     private static readonly ConcurrentDictionary<Type, Seq<string>> s_answered = new();
 
     internal Seq<(string Key, string Value)> Parameters { get; init; }
-
     internal Option<Type> Answer { get; init; }
-
     internal Func<JsonElement, JsonElement> Own { get; init; } = static answer => answer;
-
     internal Func<Reply, Option<Error>> Explained { get; init; } = static _ => None;
-
     internal bool Joins { get; init; }
-
     internal bool Shortens { get; init; }
-
     internal int RhinoVersion { get; init; } = ComputeJson.ServerVersion;
-
     internal ComputeRequirements Needs { get; init; } = new();
-
     internal Map<string, object> Metadata { get; init; }
 
     internal string Address(bool several)
@@ -67,16 +59,13 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
 }
 
 public sealed record ComputeCall<T> where T : notnull {
-    internal ComputeCall(Request asked, Func<JsonElement, Option<string>, Fin<T>> read) => (Asked, Read) = (asked, read);
-
     internal Request Asked { get; private init; }
-
     internal Func<JsonElement, Option<string>, Fin<T>> Read { get; }
 
+    internal ComputeCall(Request asked, Func<JsonElement, Option<string>, Fin<T>> read) => (Asked, Read) = (asked, read);
+
     public int RhinoVersion { get => Asked.RhinoVersion; init => Asked = Asked with { RhinoVersion = value }; }
-
     public ComputeRequirements Needs { get => Asked.Needs; init => Asked = Asked with { Needs = value }; }
-
     public Map<string, object> Metadata { get => Asked.Metadata; init => Asked = Asked with { Metadata = value }; }
 
     public ComputeCall<TOut> As<TOut>() where TOut : notnull => new(Asked, static (answer, _) => ComputeJson.Read<TOut>(answer));
@@ -107,7 +96,6 @@ public static class ComputeCall {
         => new(Sent(route.Trim('/'), typeof(T), () => arguments.Map(static argument => Some(argument))), static (answer, _) => ComputeJson.Read<T>(answer));
 
     public static T As<T>(this RhinoArchive archive) where T : CommonObject => archive.ToObject<T>().ThrowIfFail();
-
     public static IEnumerable<T> As<T>(this IEnumerable<RhinoArchive> archives) where T : CommonObject => archives.Select(static archive => archive.As<T>());
 
     private static ComputeCall<T> Called<T>(Expression body, Option<string> prefix) where T : notnull {

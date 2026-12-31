@@ -18,16 +18,11 @@ public readonly union GumballBasis(GumballAlignment, Plane);
 public sealed record GumballPlacement {
     public Option<ViewportTarget> Viewport { get; init; }
     public Option<GumballBasis> Basis { get; init; }
-
     public bool FollowsShape { get; init; }
-
     public Option<Point3d> Pivot { get; init; }
     public bool CentersOnBounds { get; init; }
-
     public Option<int> ReferenceIndex { get; init; }
-
     public (Option<double> X, Option<double> Y, Option<double> Z) ScaleGrips { get; init; }
-
     public Option<GumballScaleMode> ScaleMode { get; init; }
 
     internal uint StatedGrips => ScaleGrips.X.Map(static _ => Axes.X.Mask).IfNone(0u) | ScaleGrips.Y.Map(static _ => Axes.Y.Mask).IfNone(0u) | ScaleGrips.Z.Map(static _ => Axes.Z.Mask).IfNone(0u);

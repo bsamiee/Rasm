@@ -18,6 +18,8 @@ namespace Rasm.Imaging.Tests.Effects;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EffectChoiceTests {
+    private static Seq<T> Offered<TState, T>(Expression<Func<TState, T>> member, TState state) where TState : notnull where T : notnull
+        => Assert.IsType<Domain<T>.Offered>(Property.Of(member).Domain(state)).Items;
 
     // --- [SETTINGS]
 
@@ -92,9 +94,6 @@ public sealed class EffectChoiceTests {
         Assert.DoesNotContain(LutFormat.Spi1d, formats);
         Assert.DoesNotContain(LutFormat.SpiMatrix, formats);
     }
-
-    private static Seq<T> Offered<TState, T>(Expression<Func<TState, T>> member, TState state) where TState : notnull where T : notnull
-        => Assert.IsType<Domain<T>.Offered>(Property.Of(member).Domain(state)).Items;
 
     [Fact]
     public void LatticeEditingStopsAtTheLastCubeThatFitsTheSuppliedCanvas() {

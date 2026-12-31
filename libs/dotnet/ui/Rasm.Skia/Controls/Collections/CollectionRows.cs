@@ -19,7 +19,12 @@ internal sealed class CollectionItem<T> where T : notnull {
 
     internal T Item { get; }
     internal Option<SearchMatch> Match { get; }
+
+    internal CollectionItem(T item, CollectionContents<T> contents, Seq<Func<T, CellValue>> cells)
+        => (Item, _contents, _cells, Match) = (item, contents, cells, contents.Matched.Bind(read => read(item)));
+
     internal Item<T> Face => field ??= _contents.Face(Item).In(_contents.Format.Culture);
+
     internal IndexEntry Index => field ??= (_contents.Indexed.Map(read => read(Item)), _cells.Choose(read => read(Item).Text).Strict()) switch {
         (var stated, _) when _cells.IsEmpty => stated.IfNone(() => Face.Index),
         (var stated, var written) => new IndexEntry(written + stated.Map(static entry => entry.Texts).IfNone([])) {
@@ -27,9 +32,6 @@ internal sealed class CollectionItem<T> where T : notnull {
             Pinned = stated.Exists(static entry => entry.Pinned),
         },
     };
-
-    internal CollectionItem(T item, CollectionContents<T> contents, Seq<Func<T, CellValue>> cells)
-        => (Item, _contents, _cells, Match) = (item, contents, cells, contents.Matched.Bind(read => read(item)));
 
     internal bool Answers => _contents.Asked.Terms.IsEmpty || Match.IsSome || _contents.Asked.Matches(Index.Texts, _contents.Format.Culture);
 
@@ -89,13 +91,14 @@ internal sealed record CollectionSection<T>(Option<(Option<Key> Group, string Na
 internal sealed class CollectionRows<T>(Seq<CollectionSection<T>> sections) where T : notnull {
     internal Seq<CollectionSection<T>> Sections { get; } = sections;
     internal Seq<OutlineRow<CollectionItem<T>>> Rows { get; } = sections.Bind(static section => section.Rows).Strict();
+    internal bool Ranked { get; init; }
+
     internal Seq<Key> Keys => field = field.IsEmpty ? Rows.Map(static row => row.Key).Strict() : field;
     internal Interaction.Choose Choice => field ??= new(Keys);
-    internal bool Ranked { get; init; }
+    internal Seq<T> Found => Sections.Bind(static section => section.Found);
+
     internal HashMap<Key, (OutlineRow<CollectionItem<T>> Row, int Index)> ByKey
         => field = field.IsEmpty ? Keyed.Index(Rows.Map(static (row, index) => (row.Key, (row, index)))) : field;
-
-    internal Seq<T> Found => Sections.Bind(static section => section.Found);
 
     internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
 }

@@ -53,5 +53,4 @@ internal static class AppleFiles {
             }).Bracket();
 
     private static Option<string> Text(NSObject? value) => Optional(value?.ToString());
-
 }

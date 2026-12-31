@@ -25,12 +25,10 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
     public TextSelection(string text) : this(text, text.Length, text.Length) { }
 
     public (int Start, int End) Range => ClampRange(Text, Anchor, Focus);
-
     public bool HasSelection => Range is var (start, end) && start < end;
-
     public bool HasMarkedText => Marked.Exists(static range => range.Start < range.End);
-
     public int Length => Text.Length;
+    public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 
     public string Selected {
         get {
@@ -38,8 +36,6 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
             return Text[start..end];
         }
     }
-
-    public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 
     public static int Clamp(string text, int index, bool forward = false) {
         int clamped = int.Clamp(index, 0, text.Length);
@@ -122,6 +118,7 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
 
     public bool Multiline { get; init; }
     public Option<int> MaxLength { get; init; }
+
     public int MaxUndoDepth {
         get;
         init {
@@ -130,6 +127,7 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
             Later = Later.Skip(int.Max(0, Later.Count - field));
         }
     } = 128;
+
     public int Revision { get; init; }
     private Option<TextSelection> BeforeComposition { get; init; }
     private Seq<TextSelection> Earlier { get; init; }

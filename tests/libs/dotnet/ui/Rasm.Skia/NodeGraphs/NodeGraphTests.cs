@@ -24,19 +24,6 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
     private static readonly Key s_glaze = new Key.Named("glaze");
     private static readonly PlotPlane s_plane = new PlotPlane.Cartesian(AxisRange.Validated(0f, 1000f).ThrowIfFail(), AxisRange.Validated(600f, 0f).ThrowIfFail());
 
-    private static GraphNode Stage(Key key) => new(key, key.Identifier) { Inputs = [new Port(s_in, s_number)], Outputs = [new Port(s_out, s_number)] };
-
-    private static Wire Link(Key from, Key to) => new(new PortKey(from, s_out), new PortKey(to, s_in));
-
-    private Seq<View> Drawn(Graph graph, Atom<Seq<Edit<Graph>>> edits) {
-        Snapshot<Graph> state = new([graph], (_, edit) => edits.SwapIO(held => held.Add(edit)).Map(static _ => unit));
-        Bound<PlotPlane> view = new(new Key.Named("view"), "View", s_plane, static _ => unitIO);
-        NodeGraph editor = new(state, new Interaction.Navigate(view)) {
-            Chosen = new Bound<Selection>(new Key.Named("chosen"), "Chosen", Selection.Unselected, static _ => unitIO) { Settable = true },
-        };
-        return toSeq(Flattened(editor.Build(ui.Context), ui.Context).Distinct<View>(System.Collections.Generic.ReferenceEqualityComparer.Instance)).Strict();
-    }
-
     [Fact]
     public void VerticalBranchesLeaveOneCellOfHorizontalClearance()
         => Gen.Int[32, 128].Sample(static width => {
@@ -97,5 +84,17 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         Lift lift = Assert.Single(drawn.Filter(view => view is View.Layers layers && layers.Views.Exists(child => child.Key == Some(end))).Bind(static view => view.Behavior.Lift.ToSeq()));
 
         Assert.Equal([[s_kiln, s_in, Link(s_clay, s_kiln).Identity]], Assert.IsType<CarriedItems>(lift.Payload([end]).Run().Value).Paths);
+    }
+
+    private static GraphNode Stage(Key key) => new(key, key.Identifier) { Inputs = [new Port(s_in, s_number)], Outputs = [new Port(s_out, s_number)] };
+    private static Wire Link(Key from, Key to) => new(new PortKey(from, s_out), new PortKey(to, s_in));
+
+    private Seq<View> Drawn(Graph graph, Atom<Seq<Edit<Graph>>> edits) {
+        Snapshot<Graph> state = new([graph], (_, edit) => edits.SwapIO(held => held.Add(edit)).Map(static _ => unit));
+        Bound<PlotPlane> view = new(new Key.Named("view"), "View", s_plane, static _ => unitIO);
+        NodeGraph editor = new(state, new Interaction.Navigate(view)) {
+            Chosen = new Bound<Selection>(new Key.Named("chosen"), "Chosen", Selection.Unselected, static _ => unitIO) { Settable = true },
+        };
+        return toSeq(Flattened(editor.Build(ui.Context), ui.Context).Distinct<View>(System.Collections.Generic.ReferenceEqualityComparer.Instance)).Strict();
     }
 }

@@ -20,6 +20,7 @@ internal sealed record ExrPartReport(
     ImmutableDictionary<string, ExrChannelReport> Channels);
 
 internal sealed record ExrReadReport(ImmutableArray<ExrPartReport> Parts);
+internal sealed record ExrWriteChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
 internal sealed record ImageReport(
     string Format,
@@ -42,10 +43,7 @@ internal sealed record IccReport(
 internal sealed record JpegHeaderReport(ImmutableArray<int> Factors, int? AdobeTransform);
 
 internal sealed record SampleReport(string Name, string Gamut, string Transfer, string Alpha, ImmutableArray<ImmutableArray<float>> Pixels, float Tolerance);
-
 internal sealed record SamplesReport(ImmutableArray<SampleReport> Samples);
-
-internal sealed record ExrWriteChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -54,13 +52,16 @@ public sealed class ImageProbeGroup : ICollectionFixture<ImageProbeFixture>;
 
 public sealed class ImageProbeFixture : IAsyncLifetime {
     private const int DiagnosticCharacters = 4096;
+
     private static readonly TimeSpan s_shutdown = TimeSpan.FromSeconds(5);
+
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web) {
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true,
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+
     private readonly ProcessStartInfo _start = new("uv") {
         WorkingDirectory = AppContext.BaseDirectory,
         ArgumentList = { "run", "--no-config", "--locked", "--script", "image_probe.py" },
@@ -69,6 +70,7 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
         RedirectStandardOutput = true,
         RedirectStandardError = true,
     };
+
     private (Process Process, StringBuilder Errors)? _worker;
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
@@ -81,10 +83,10 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     internal Task<ImageReport> ReadImageAsync(string path, bool unassociatedAlpha, CancellationToken cancellation, int level = 0)
         => CallAsync<ImageReport>(new { op = "read-image", path, unassociatedAlpha, level }, cancellation);
 
-    internal Task<JpegHeaderReport> ReadJpegHeaderAsync(string path, CancellationToken cancellation) => CallAsync<JpegHeaderReport>(new { op = "read-jpeg-header", path }, cancellation);
-
     internal Task<IccReport> ReadIccAsync(byte[] profileBytes, CancellationToken cancellation)
         => CallAsync<IccReport>(new { op = "read-icc", bytes = Convert.ToBase64String(profileBytes) }, cancellation);
+
+    internal Task<JpegHeaderReport> ReadJpegHeaderAsync(string path, CancellationToken cancellation) => CallAsync<JpegHeaderReport>(new { op = "read-jpeg-header", path }, cancellation);
 
     internal async Task<ImmutableArray<SampleReport>> WriteSamplesAsync(string folder, CancellationToken cancellation)
         => (await CallAsync<SamplesReport>(new { op = "write-samples", folder }, cancellation).ConfigureAwait(false)).Samples;

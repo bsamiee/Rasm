@@ -8,6 +8,7 @@ namespace Rasm.RhinoCommon.Tests.Modeling.Placement;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DecompositionTests {
+    private static Decomposition Rigid(Transform turn) => new(Vector3d.Zero, turn, Transform.Identity, new Vector3d(1d, 1d, 1d));
 
     // --- [AFFINE_TRANSFORMS]
 
@@ -123,6 +124,4 @@ public sealed class DecompositionTests {
         Assert.Equal(new Point3d(4, 5, 16), flat.Composed * new Point3d(2, 3, 4));
         _ = Expect.FailedReason(flat.Toward(full), RhinoReason.Unsupported);
     }
-
-    private static Decomposition Rigid(Transform turn) => new(Vector3d.Zero, turn, Transform.Identity, new Vector3d(1d, 1d, 1d));
 }

@@ -35,21 +35,6 @@ public abstract class RendererBenchmarks : MetalBenchmarks<MetalRenderer> {
 
 [BenchmarkCategory("Metal", CpuCounterDiagnoser.ProcessCounters)]
 public abstract class FramePassBenchmarks : RendererBenchmarks {
-    private const int RingDepth = 3;
-
-    private sealed record Frame(Pass Pass, FrameTextures Textures) {
-        internal ulong Digest { get; init; }
-        internal Option<Vector4[]> Reference { get; init; }
-    }
-
-    private ImmutableArray<Frame> _frames;
-    private ITimer? _watch;
-    private TimeSpan _patience;
-    private Submission? _pending;
-    private int _next;
-
-    private protected static PixelExtent Extent { get; } = Plates.Extent(PictureSize.FullHd);
-
     private protected sealed record Pass(Picture Root, int ExpectedStages, Option<Picture> Equivalent = default) {
         internal PixelExtent Output { get; init; } = Extent;
         internal Reading<Unit> Readings { get; init; } = Reading.Pure(unit).As();
@@ -57,9 +42,20 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
         internal bool Approximate { get; init; }
     }
 
-    private protected abstract Pass PassAt(int slot);
+    private sealed record Frame(Pass Pass, FrameTextures Textures) {
+        internal ulong Digest { get; init; }
+        internal Option<Vector4[]> Reference { get; init; }
+    }
 
-    private protected virtual FramePixels Source(int seed) => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
+    private const int RingDepth = 3;
+
+    private protected static PixelExtent Extent { get; } = Plates.Extent(PictureSize.FullHd);
+
+    private ImmutableArray<Frame> _frames;
+    private ITimer? _watch;
+    private TimeSpan _patience;
+    private Submission? _pending;
+    private int _next;
 
     internal static Reading<Unit> LiveReadings(Picture root) => (
             root.Read(new Measurement.Luminance(FrameStatistic.MeanColor) { Working = Gamut.Acescg }),
@@ -68,7 +64,9 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
             root.Read(new Measurement.Histogram(HistogramScale.Highlights(binsPerStop: 16, topStop: 8).ThrowIfFail()) { Working = Gamut.Acescg }))
         .Apply(static (_, _, _, _) => unit).As();
 
-    // --- [LIFECYCLE]
+    private protected abstract Pass PassAt(int slot);
+
+    private protected virtual FramePixels Source(int seed) => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
 
     protected override void Begin() {
         EnvIO scope = Scope;
@@ -134,6 +132,8 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
         DigestValidator.RequireEqual(nameof(SubmitNextFrame), _frames.Length, _frames.DistinctBy(static frame => frame.Digest).Count());
     }
 
+    // --- [SUBMISSION]
+
     private protected Unit SubmitNextFrame() {
         (Pass pass, FrameTextures textures) = _frames[_next];
         Submission submission = Resource.Submit(pass.Root, textures, pass.Readings.Reads).Run();
@@ -157,6 +157,10 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
         }
     }
 
+    // --- [VERIFICATION]
+
+    private protected virtual void RequireResult(Vector4[] source, Vector4[] pixels) => DigestValidator.Require(nameof(SubmitNextFrame), !pixels.AsSpan().SequenceEqual(source));
+
     protected override void Verify() {
         _ = Retire(submitted: null);
         _ = toSeq(_frames).Iter(frame => {
@@ -170,8 +174,4 @@ public abstract class FramePassBenchmarks : RendererBenchmarks {
                 None: () => actual == frame.Digest));
         });
     }
-
-    // --- [VERIFICATION]
-
-    private protected virtual void RequireResult(Vector4[] source, Vector4[] pixels) => DigestValidator.Require(nameof(SubmitNextFrame), !pixels.AsSpan().SequenceEqual(source));
 }

@@ -14,13 +14,13 @@ namespace Rasm.RhinoCommon.Tests.PlugIns.HostViews;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed class CountPanel(RhinoDoc document) : PanelControl(Definition, document) {
+    internal sealed record Counts(Atom<int> Changes, Atom<int> Deliveries, Atom<int> Mounts);
+
     private static HostView.Panel Definition { get; } = new() {
         Identity = typeof(CountPanel),
         Presentation = new CommandPresentation(nameof(CountPanel)),
         Children = [Counter],
     };
-
-    internal sealed record Counts(Atom<int> Changes, Atom<int> Deliveries, Atom<int> Mounts);
 
     internal static Counts Of(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(CountPanel), static _ => new Counts(Atom(0), Atom(0), Atom(0)));
 

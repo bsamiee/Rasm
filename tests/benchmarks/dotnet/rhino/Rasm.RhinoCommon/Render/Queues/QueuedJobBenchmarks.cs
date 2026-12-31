@@ -14,7 +14,9 @@ namespace Rasm.RhinoCommon.Benchmarks.Render.Queues;
 [BenchmarkCategory("Render")]
 public class QueuedJobBenchmarks {
     private const int Frames = 60;
+
     private static readonly Instant s_start = Instant.FromUnixTimeSeconds(0);
+
     private Seq<WorkItem<JsonElement, JsonElement>> _items;
 
     [Params(32, 256)]

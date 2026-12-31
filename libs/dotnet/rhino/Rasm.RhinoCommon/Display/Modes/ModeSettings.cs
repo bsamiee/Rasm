@@ -38,11 +38,7 @@ internal static class ModeSettings {
         toSeq(Enum.GetValues<PaintingMedium>()).Find(medium => field.Key.Identifier.StartsWith($"{medium}", StringComparison.Ordinal))
             .Map(medium => (field, medium, medium is PaintingMedium.Watercolor ? $"WC{field.Key.Identifier[$"{medium}".Length..]}" : field.Key.Identifier))).Strict();
 
-    // --- [TABLE]
-
     private static readonly Seq<ModeSetting> s_stated = [
-        // --- [VIEWPORT]
-
         new(new Key.Named(nameof(ViewportStyle.Background)),
             static (style, attributes, _) => style with { Background = ViewportBackground.Read(attributes) with { Renderer = style.Background.Renderer } },
             static (change, attributes) => {
@@ -62,8 +58,6 @@ internal static class ModeSettings {
         Member(static style => style.LinearWorkflow.InputGamma, static host => host.PreProcessGamma),
         Member(static style => style.LinearWorkflow.OutputImage, static host => host.PostProcessFrameBuffer),
         Member(static style => style.LinearWorkflow.OutputGamma, static host => host.PostProcessGamma),
-
-        // --- [SURFACES]
 
         Member(static style => style.Shading.Enabled, static host => host.ShadingEnabled),
         Member(static style => style.Shading.VertexColors, static host => host.ShadeVertexColors),
@@ -116,8 +110,6 @@ internal static class ModeSettings {
         Member(static style => style.Visibility.HorizontalScale, static host => host.ViewSpecificAttributes.HorizontalViewportScale),
         Member(static style => style.Visibility.VerticalScale, static host => host.ViewSpecificAttributes.VerticalViewportScale),
 
-        // --- [LIGHT]
-
         Member(static style => style.Lighting.Scheme, static host => host.LightingScheme),
         Member(static style => style.Lighting.Enabled, static host => host.ShowLighting),
         Member(static style => style.Lighting.Ambient, static host => host.AmbientLightingColor),
@@ -136,8 +128,6 @@ internal static class ModeSettings {
         Member(static style => style.Shadows.TransparencyTolerance, static host => host.ShadowTransparencyTolerance),
         Member(static style => style.Shadows.ClippingRadius, static host => host.ShadowClippingRadius),
         Member(static style => style.Shadows.IgnoreClippingPlanes, static host => host.ShadowsIgnoreUserDefinedClippingPlanes),
-
-        // --- [GRID]
 
         Member(static style => style.Grid.UseDocumentGrid, static host => host.ViewSpecificAttributes.UseDocumentGrid),
         Member(static style => style.Grid.DrawGrid, static host => host.ViewSpecificAttributes.DrawGrid),
@@ -177,8 +167,6 @@ internal static class ModeSettings {
         Member(static style => style.Points.ControlPointPixels, static host => host.ControlPolygonGripSize),
         Member(static style => style.Points.ShowObjectsWithControlPoints, static host => host.ControlPolygonShowSurface),
         Member(static style => style.Points.HighlightControlPolygon, static host => host.ControlPolygonHighlight),
-
-        // --- [LINES]
 
         .. Technical(static style => style.Lines.Silhouettes, "TSi", 4, static host => host.ShowSilhouttes),
         .. Technical(static style => style.Lines.TechnicalEdges, "TE", 2, static host => host.ShowEdges),
@@ -283,8 +271,6 @@ internal static class ModeSettings {
         Pixels(static style => style.Lines.ControlPolygons.Pixels, static host => host.ControlPolygonWireThickness),
         Inverse(static style => style.Lines.ControlPolygons.ApplyPattern, static host => host.ControlPolygonUseSolidLines),
 
-        // --- [OBJECTS]
-
         Member(static style => style.ClippingPlanes.UseSectionStyles, static host => host.UseSectionStyles),
         Member(static style => style.ClippingPlanes.ShowFills, static host => host.ShowClippingFills),
         Member(static style => style.ClippingPlanes.FillSource, static host => host.ClippingPlaneFillColorUsage),
@@ -301,14 +287,10 @@ internal static class ModeSettings {
         Member(static style => style.LockedObjects.Behind, static host => host.LockedObjectsDrawBehindOthers),
         Member(static style => style.LockedObjects.IncludeLayers, static host => host.LayersFollowLockUsage),
 
-        // --- [RENDERING]
-
         Row(static style => style.Rendering.Renderer, new ModeKey(None, "RealtimeDisplayId"), static text => parseGuid(text), static id => id),
         Member(static style => style.Rendering.Passes, static host => host.RealtimeRenderPasses),
         Member(static style => style.Rendering.ProgressBar, static host => host.ShowRealtimeRenderProgressBar),
         Choice(static style => style.Rendering.DynamicRange, new ModeKey(View, "DynamicRangeQuality")),
-
-        // --- [PAINTING]
 
         Flag(static style => style.Painting.Enabled, new ModeKey(Objects, "StylizeEnabled")),
         Choice(static style => style.Painting.Medium, new ModeKey(Objects, "PaintMedium")),
@@ -338,8 +320,6 @@ internal static class ModeSettings {
             .Filter(static constant => !s_stated.Exists(setting => setting.Field == constant.Field)),
     ];
 
-    // --- [FIELDS]
-
     private static readonly Seq<Key> s_unstored = [
         Property.Keyed(static (ViewportStyle style) => style.Lighting.Lights), Property.Keyed(static (ViewportStyle style) => style.Background.Renderer),
         Property.Keyed(static (ViewportStyle style) => style.Rendering.SsaoRadiusMultiplier),
@@ -361,6 +341,8 @@ internal static class ModeSettings {
         .. s_lines.Map(static line => (line, Property.Of<ViewportStyle, Option<bool>>(line, Property.Keyed(static (ViewportLineStyle held) => held.Visible)))),
     ];
 
+    // --- [MODES]
+
     internal static Option<PaintingMedium> MediumOf(ViewportPainting painting) {
         ViewportPainting plain = new();
         return painting == plain ? None : s_media.Find(row => !row.Field.Differences(plain, painting).IsEmpty).Map(static row => row.Medium);
@@ -376,8 +358,6 @@ internal static class ModeSettings {
             Contours = style.Contours,
             Rendering = style.Rendering with { Renderer = None, DynamicRange = None },
         };
-
-    // --- [MODES]
 
     internal static ViewportStyle Read(DisplayPipelineAttributes attributes, ModeTable rows, ViewportStyle onto, bool constants = false)
         => s_settings.Filter(setting => setting.Constant == constants).Fold(onto, (style, setting) => setting.Read(style, attributes, rows));

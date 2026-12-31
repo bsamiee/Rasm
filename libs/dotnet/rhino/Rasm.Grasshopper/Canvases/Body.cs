@@ -29,8 +29,6 @@ public sealed record Body(Func<(SizeF Minimum, SizeF Maximum)> Measure, Action<I
     public Func<PointF, bool> ShowTooltipAt { get; init; } = static _ => false;
     public IO<Unit> Released { get; init; } = unitIO;
 
-    // --- [INTERFACES]
-
     public static Func<IDocumentObject, Body> Of<TState>(TimeProvider clock, Interface<TState> declaration, Func<IDocumentObject, Fin<StateSource<TState>>>? state = null)
         where TState : notnull
         => owner => Session.Run(Scopes.Transfer(
@@ -55,6 +53,7 @@ internal sealed class BodyLayout {
     }
 
     private const string SizeKey = "Attr.Size";
+
     private readonly IAttributes _attributes;
     private readonly Seq<Func<IDocumentObject, Body>> _bodies;
     private readonly Responses _responder;
@@ -79,6 +78,22 @@ internal sealed class BodyLayout {
         _ = ObjectDefinition.InDocument(attributes.Owner, () => when(_faces.IsValueCreated, Release).As() >> Scopes.Released(Release));
     }
 
+    internal SizeF Size => _layout.Value.Size;
+
+    internal RectangleF Bounds {
+        get {
+            RectangleF capsule = _capsule();
+            SizeF size = Size;
+            float baseline = _attributes.Owner is IPinCushion { Pins: { BelowCount: > 0 } pins }
+                ? pins.Below.Last().PinAttributes.Bounds.Bottom : capsule.Bottom;
+            return new RectangleF(new PointF(capsule.Center.X - size.Width / 2f, baseline + StandardLayout.IconPadding), size);
+        }
+    }
+
+    private IO<Unit> Release
+        => Calls.Each(Seq(Scopes.Clear(_watch),
+            IO.lift(Refaced).Bind(static prior => Calls.Each(prior.Map(static face => face.Released)).Map(unit)))).Map(unit);
+
     private Seq<Body> Faces() => _bodies.Map(face => face(_attributes.Owner)).Map(Redrawn).Strict();
 
     private Body Redrawn(Body face) {
@@ -86,10 +101,6 @@ internal sealed class BodyLayout {
         _ = face.Responder.Iter(held => held.Responder.RedrawRequired += Redraw);
         return face with { Released = IO.lift(() => face.Responder.Iter(held => held.Responder.RedrawRequired -= Redraw)) >> face.Released };
     }
-
-    private IO<Unit> Release
-        => Calls.Each(Seq(Scopes.Clear(_watch),
-            IO.lift(Refaced).Bind(static prior => Calls.Each(prior.Map(static face => face.Released)).Map(unit)))).Map(unit);
 
     private Seq<Body> Refaced() {
         Seq<Body> prior = _faces.IsValueCreated ? _faces.Value : [];
@@ -104,8 +115,6 @@ internal sealed class BodyLayout {
         _layout = new(Measure);
         return unit;
     }
-
-    internal SizeF Size => _layout.Value.Size;
 
     internal Unit Resize(SizeF value) {
         Layout layout = _layout.Value;
@@ -130,16 +139,6 @@ internal sealed class BodyLayout {
     }
 
     internal RectangleF Including(RectangleF capsule) => _layingOut ? capsule : RectangleF.Union(capsule, Bounds);
-
-    internal RectangleF Bounds {
-        get {
-            RectangleF capsule = _capsule();
-            SizeF size = Size;
-            float baseline = _attributes.Owner is IPinCushion { Pins: { BelowCount: > 0 } pins }
-                ? pins.Below.Last().PinAttributes.Bounds.Bottom : capsule.Bottom;
-            return new RectangleF(new PointF(capsule.Center.X - size.Width / 2f, baseline + StandardLayout.IconPadding), size);
-        }
-    }
 
     private static SizeF Fit(SizeF size, SizeF minimum, SizeF maximum)
         => SizeF.Max(minimum, SizeF.Min(size, maximum));
@@ -207,8 +206,6 @@ internal sealed class BodyLayout {
             _ = Session.Run(when(Mouse.Buttons is MouseButtons.None, IO.lift(() => ReferenceEquals(canvas.ActiveResponsive, _responder) ? ignore(canvas.ActiveResponsive = null) : unit)).As());
         });
     }
-
-    // --- [KEYBOARD]
 
     private bool Entered(Canvas canvas)
         => _attributes.Owner.FoundingObject is { Selected: true } owner
@@ -354,29 +351,18 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
     }
 
     public IDocumentObject Owner => _inner.Owner;
-
     public PointF Pivot { get => _inner.Pivot; set => _inner.Pivot = value; }
-
     public RectangleF Bounds => _body.Including(_inner.Bounds);
-
     public RectangleF AggregateBounds => _body.Including(_inner.AggregateBounds);
-
     public bool Snappable => _inner.Snappable;
-
     SizeF IResizableAttributes.Size { get => _body.Size; set => _ = _body.Resize(value); }
 
     public void Move(float dx, float dy) => _inner.Move(dx, dy);
-
     public bool IsCoincident(PointF point) => _body.Bounds.Contains(point) || _inner.IsCoincident(point);
-
     public bool Intersects(RectangleF box) => box.Intersects(_body.Bounds) || _inner.Intersects(box);
-
     public bool IsContained(RectangleF box) => box.Contains(_body.Bounds) && (_inner.Bounds.IsEmpty || _inner.IsContained(box));
-
     public bool ShowTooltipAt(PointF point) => _body.Bounds.Contains(point) ? _body.ShowTooltipAt(point) : _inner.ShowTooltipAt(point);
-
     public bool HandleDoubleClick(PointF point) => !_body.Bounds.Contains(point) && _inner.HandleDoubleClick(point);
-
     public void Layout(Shape shape) => _body.Bare(() => _inner.Layout(shape));
 
     public void InvalidateLayout() {
@@ -400,7 +386,6 @@ internal sealed class VariableBodyAttributes : ComponentAttributes, IAttributes,
     public VariableBodyAttributes(Component owner, Seq<Func<IDocumentObject, Body>> bodies) : base(owner) => _body = new(this, bodies, Responder, () => Bounds);
 
     SizeF IResizableAttributes.Size { get => _body.Size; set => _ = _body.Resize(value); }
-
     RectangleF IAttributes.Bounds => _body.Including(Bounds);
 
     public override void Layout(Shape shape) => _body.Bare(() => base.Layout(shape));
@@ -411,13 +396,9 @@ internal sealed class VariableBodyAttributes : ComponentAttributes, IAttributes,
     }
 
     public override bool IsCoincident(PointF point) => _body.Bounds.Contains(point) || base.IsCoincident(point);
-
     public override bool Intersects(RectangleF box) => box.Intersects(_body.Bounds) || base.Intersects(box);
-
     public override bool IsContained(RectangleF box) => box.Contains(_body.Bounds) && base.IsContained(box);
-
     public override bool ShowTooltipAt(PointF point) => _body.Bounds.Contains(point) ? _body.ShowTooltipAt(point) : base.ShowTooltipAt(point);
-
     public override bool HandleDoubleClick(PointF point) => !_body.Bounds.Contains(point) && base.HandleDoubleClick(point);
 
     public override void Draw(Context context, Skin skin) {

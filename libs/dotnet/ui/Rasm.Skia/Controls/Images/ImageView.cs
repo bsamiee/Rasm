@@ -64,6 +64,15 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
         };
     }
 
+    internal static Option<View> Projected(View image, SKRect bounds)
+        => PlotPlane.Cartesian.FromBounds(bounds.Standardized, PhysicalAxis.Vertical).ToOption()
+            .Map<View>(plane => new Plotted(plane, new Positioned(Vector2.Zero, image.Grown()) { Span = Vector2.One }) { Style = ImageRegistration.Clipped });
+
+    internal static Option<Positioned> InWindow(SKRect bounds, Func<View> draw)
+        => ImageRules.FinitePositive(bounds.Size)
+            ? new Positioned(bounds.Location, draw().Grown()) { Span = new Vector2(bounds.Width, bounds.Height) }
+            : None;
+
     private View Loaded(Content<ImageSource> content, BuildContext context)
         => content is Content<ImageSource>.Empty or Content<ImageSource>.Failed ? Backing.Stated(content)
             : content.Drawn(source => Placed(content, source.Info.Size, context).IfNone(Empty));
@@ -135,15 +144,6 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
                 FrameFit = (fit, new SKSize(natural.X, natural.Y)),
             });
     }
-
-    internal static Option<View> Projected(View image, SKRect bounds)
-        => PlotPlane.Cartesian.FromBounds(bounds.Standardized, PhysicalAxis.Vertical).ToOption()
-            .Map<View>(plane => new Plotted(plane, new Positioned(Vector2.Zero, image.Grown()) { Span = Vector2.One }) { Style = ImageRegistration.Clipped });
-
-    internal static Option<Positioned> InWindow(SKRect bounds, Func<View> draw)
-        => ImageRules.FinitePositive(bounds.Size)
-            ? new Positioned(bounds.Location, draw().Grown()) { Span = new Vector2(bounds.Width, bounds.Height) }
-            : None;
 }
 
 public closed record ImageMark {

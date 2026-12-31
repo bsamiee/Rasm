@@ -12,7 +12,6 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class DisplayRows {
-
     private readonly SortedDictionary<rhino_display_pool, Pool> _pools = [];
     private readonly List<Action> _clear = [];
     private readonly List<Error> _faults = [];
@@ -23,6 +22,7 @@ internal sealed class DisplayRows {
     internal DisplayRows() => _pools.Add(rhino_display_pool.geometries, _pointers);
 
     private ImmutableArray<Pool> Pools => field.IsDefault ? field = [.. _pools.Values] : field;
+    internal Fin<Unit> Outcome => _faults.Count is 0 ? unit : Error.Many(toSeq(_faults));
 
     internal Pool<T> Pool<T>(rhino_display_pool kind) where T : unmanaged {
         Pool<T> pool = new(kind);
@@ -41,8 +41,6 @@ internal sealed class DisplayRows {
         _clear.Add(cache.Clear);
         return cache;
     }
-
-    internal Fin<Unit> Outcome => _faults.Count is 0 ? unit : Error.Many(toSeq(_faults));
 
     internal T Settled<T>(Fin<T> outcome) where T : struct => outcome.IfFail(error => Failing(error, default(T)));
 
@@ -106,6 +104,7 @@ internal sealed class DisplayRows {
 
 internal sealed class DisplayIdentity {
     internal readonly record struct TargetKey(Key Key, Option<Guid> Viewport, Option<WidgetRole> Role, Option<double> Choice);
+
     internal readonly record struct Site(Option<Key> Occurrence, Option<Guid> Viewport) {
         internal static Site Of(WidgetPart part) => new(part.HoverInstance || part.Group.Bind(static group => group.HoverInstance), part.Viewport);
 
@@ -142,7 +141,6 @@ internal abstract class Pool(rhino_display_pool kind) {
     internal abstract rhino_span Native { get; }
 
     internal abstract void Clear();
-
     internal abstract bool Same(Pool other);
 
     internal static bool Equal<T>(in T left, in T right) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in left)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in right)));
@@ -153,24 +151,10 @@ internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : un
     private int _count;
 
     internal ReadOnlySpan<T> Rows => _rows.AsSpan(0, _count);
-
     internal ReadOnlyMemory<T> Held => _rows.AsMemory(0, _count);
-
     internal override unsafe rhino_span Native => new() { data = _count is 0 ? null : (void*)Marshal.UnsafeAddrOfPinnedArrayElement(_rows, 0), count = (nuint)_count };
 
-    private Span<T> Free(int count) {
-        _rows = checked(_count + count) <= _rows.Length ? _rows : Grown(_count + count);
-        return _rows.AsSpan(_count, count);
-    }
-
-    private T[] Grown(int needed) {
-        T[] grown = GC.AllocateUninitializedArray<T>((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)needed), pinned: true);
-        Rows.CopyTo(grown);
-        return grown;
-    }
-
     internal override void Clear() => _count = 0;
-
     internal override bool Same(Pool other) => other is Pool<T> held && MemoryMarshal.AsBytes(Rows).SequenceEqual(MemoryMarshal.AsBytes(held.Rows));
 
     internal uint Add(T row) {
@@ -184,12 +168,12 @@ internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : un
         return new() { first = (uint)(_count - added.Length), count = (uint)added.Length };
     }
 
+    internal rhino_range Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) => Each(sources, source => Add(row(source)));
+
     internal rhino_range Rewritten(ReadOnlySpan<T> rows) {
         Clear();
         return Add(rows);
     }
-
-    internal rhino_range Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) => Each(sources, source => Add(row(source)));
 
     internal rhino_range Each<TSource>(Seq<TSource> sources, Action<TSource> add) {
         uint first = (uint)_count;
@@ -201,5 +185,16 @@ internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : un
         rhino_range shown = Add(System.Array.ConvertAll(rows, static row => row.Shown));
         return (shown, System.Array.TrueForAll(rows, static row => Equal(in row.Shown, in row.Alternate))
             ? shown : Add(System.Array.ConvertAll(rows, static row => row.Alternate)));
+    }
+
+    private Span<T> Free(int count) {
+        _rows = checked(_count + count) <= _rows.Length ? _rows : Grown(_count + count);
+        return _rows.AsSpan(_count, count);
+    }
+
+    private T[] Grown(int needed) {
+        T[] grown = GC.AllocateUninitializedArray<T>((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)needed), pinned: true);
+        Rows.CopyTo(grown);
+        return grown;
     }
 }

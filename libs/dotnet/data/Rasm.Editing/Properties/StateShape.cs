@@ -36,6 +36,11 @@ public closed partial record StateShape {
     }
 
     public sealed record Cases : StateShape {
+        private sealed record Constant(ITypeShape Root, object Item) : IShapeReader<StateShape> {
+            public StateShape Read<T>() where T : notnull
+                => new Record([]) { Source = Root, Make = Some<Making>(new MakingConstant<T>((T)Item)), Seeded = () => Some(Item) };
+        }
+
         private readonly Seq<(string Name, string Identifier, ITypeShape Shape)> _types;
         private readonly Lazy<Seq<StateShape>> _typed;
         private readonly Lazy<Seq<(string Name, string Identifier, object Item)>> _members;
@@ -62,7 +67,6 @@ public closed partial record StateShape {
         public Seq<(string Name, string Identifier, StateShape Shape)> Variants => _variants.Value;
         public Seq<object> Instances => _instances.Value;
         internal Seq<StateShape> Typed => _typed.Value;
-
         public bool HasPayloads => _types.Exists(held => !held.Shape.Type.IsAssignableTo(Type));
 
         public Option<(int Index, object Payload)> Unmarshal(object value)
@@ -70,34 +74,30 @@ public closed partial record StateShape {
 
         public Option<object> Marshal(int index, object payload)
             => index < _types.Count ? _marshaling.Marshal(index, payload) : _members.Value.At(index - _types.Count).Map(static held => held.Item);
-
-        private sealed record Constant(ITypeShape Root, object Item) : IShapeReader<StateShape> {
-            public StateShape Read<T>() where T : notnull
-                => new Record([]) { Source = Root, Make = Some<Making>(new MakingConstant<T>((T)Item)), Seeded = () => Some(Item) };
-        }
     }
 
     public sealed record Sequence : StateShape {
         private readonly ITypeShape _element;
 
+        public bool Set { get; init; }
+
         internal Sequence(ITypeShape element) => _element = element;
 
         public StateShape Element => Of(_element);
-        public bool Set { get; init; }
     }
 
     public sealed record Mapping : StateShape {
         private readonly ITypeShape _index;
         private readonly ITypeShape _element;
 
+        internal Indexed Indexed { get; }
+
         internal Mapping(ITypeShape index, ITypeShape element, Indexed indexed) => (_index, _element, Indexed) = (index, element, indexed);
 
         public StateShape Index => Of(_index);
         public StateShape Element => Of(_element);
-        internal Indexed Indexed { get; }
 
         public Fin<Seq<(object Key, object? Value)>> ToEntries(object? dictionary) => Indexed.ToEntries(dictionary);
-
         public Fin<object> FromEntries(Seq<(object Key, object? Value)> entries) => Indexed.FromEntries(entries);
     }
 
@@ -222,6 +222,10 @@ public closed partial record StateShape {
             => new Maybe(Inner, static () => Option<T>.None, static held => held is T item ? Optional<object>(Some(item)) : None) { Source = Shape };
     }
 
+    private sealed record Held(object Value) : IShapeReader<Option<object>> {
+        public Option<object> Read<T>() where T : notnull => Value is Option<T> option ? option.Map(static object (inner) => inner) : Some(Value);
+    }
+
     private static readonly MultiProviderTypeCache s_shapes = new() { ValueBuilderFactory = static _ => new Shaping() };
 
     public required ITypeShape Source { get; init; }
@@ -292,17 +296,13 @@ public closed partial record StateShape {
             Value or Record or Sequence or Mapping => None,
         };
 
-    private sealed record Held(object Value) : IShapeReader<Option<object>> {
-        public Option<object> Read<T>() where T : notnull => Value is Option<T> option ? option.Map(static object (inner) => inner) : Some(Value);
-    }
-
     internal static Option<TAttribute> Stated<TAttribute>(Seq<IGenericCustomAttributeProvider> sources) where TAttribute : Attribute
         => sources.Choose(static source => Optional(source.GetCustomAttribute<TAttribute>(inherit: true))).Head;
 
     internal static string Titled(Seq<IGenericCustomAttributeProvider> sources, string name)
         => Stated<DisplayAttribute>(sources).Bind(static held => Optional(held.GetName())).IfNone(() => Worded(name));
 
-    // --- [CONSTRUCTION]
+    // --- [FACTORIES]
 
     public Seq<StateMember> Stored
         => this switch {
@@ -362,11 +362,11 @@ public closed partial record StateShape {
 
     private static Metadata ReadMetadata<TOwner>() where TOwner : IMetadataOwner => TOwner.Metadata;
 
-    internal Option<Func<TKey, Fin<T>>> DeclaredFactory<T, TKey>() where T : notnull
-        => Factories.Choose(static make => make is Making<T> typed ? typed.Factory<TKey>() : None).Head;
-
     public Option<Func<TKey, Fin<T>>> Factory<T, TKey>(IFormatProvider? provider = null) where T : notnull where TKey : notnull
         => KeyConversion<T, TKey>.Factory(this, provider ?? CultureInfo.InvariantCulture);
+
+    internal Option<Func<TKey, Fin<T>>> DeclaredFactory<T, TKey>() where T : notnull
+        => Factories.Choose(static make => make is Making<T> typed ? typed.Factory<TKey>() : None).Head;
 
     public Fin<T> Built<T>(Func<StateMember, Option<object>> member) where T : notnull
         => from make in Make.Bind(static held => held is Making<T> typed ? Some(typed) : None).ToFin(Fault.Of(EditingReason.Missing, Type))
@@ -381,7 +381,6 @@ public closed partial record StateShape {
 
 internal abstract record Indexed {
     public abstract Fin<Seq<(object Key, object? Value)>> ToEntries(object? dictionary);
-
     public abstract Fin<object> FromEntries(Seq<(object Key, object? Value)> entries);
 }
 
@@ -390,10 +389,7 @@ internal sealed record DictionaryForm<TDictionary, TKey, TValue> : Indexed where
 
     internal DictionaryForm(IDictionaryTypeShape<TDictionary, TKey, TValue> shape) => _shape = (IDictionaryTypeShape<TDictionary, TKey, TValue?>)shape;
 
-    private IReadOnlyDictionary<TKey, TValue?> Read(TDictionary held) => _shape.GetGetDictionary()(held);
-
     public Seq<KeyValuePair<TKey, TValue?>> Pairs(TDictionary held) => toSeq(Read(held));
-
     public Option<TValue> Find(TDictionary held, TKey key) => Read(held).TryGetValue(key, out TValue? found) ? Optional(found) : None;
 
     public CollectionConstructionOptions<TKey> Options(TDictionary held) {
@@ -447,6 +443,8 @@ internal sealed record DictionaryForm<TDictionary, TKey, TValue> : Indexed where
            }).As()
            from made in Try.lift(() => Optional<object>(make(pairs)).ToFin(Fault.Of(EditingReason.Unfit, typeof(TDictionary)))).Run()
            select made;
+
+    private IReadOnlyDictionary<TKey, TValue?> Read(TDictionary held) => _shape.GetGetDictionary()(held);
 }
 
 file sealed record Opening<TResult>(IShapeReader<TResult> Reader) : ITypeShapeFunc {

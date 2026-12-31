@@ -13,6 +13,7 @@ namespace Rasm.Telemetry;
 public sealed class PropagatorScope : IDisposable {
     private static readonly Lock s_gate = new();
     private static readonly LinkedList<TextMapPropagator> s_defaults = new();
+
     private readonly LinkedListNode<TextMapPropagator> _entry;
 
     static PropagatorScope() => RuntimeHelpers.RunClassConstructor(typeof(Sdk).TypeHandle);
@@ -56,14 +57,16 @@ public sealed class PropagatorScope : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ProcessEnvironment {
+    private const string BaggageSlot = "otel.baggage";
+
     public static HashMap<EqStringOrdinalIgnoreCase, string, TextMapPropagator> PropagatorCatalog { get; } =
         HashMap<EqStringOrdinalIgnoreCase, string, TextMapPropagator>(
             ("tracecontext", new TraceContextPropagator()), ("baggage", new BaggagePropagator()), ("none", new CompositeTextMapPropagator([])));
 
     private static readonly FrozenSet<string> s_fields = PropagatorCatalog.Values
         .SelectMany(static propagator => propagator.Fields ?? Enumerable.Empty<string>()).ToFrozenSet(StringComparer.Ordinal);
+
     private static readonly AsyncLocal<(TextMapPropagator Propagator, (Activity? Entry, ActivityContext Context)? Parent)?> s_context = new();
-    private const string BaggageSlot = "otel.baggage";
 
     public static TextMapPropagator Propagator => s_context.Value?.Propagator ?? PropagatorScope.Current;
 
@@ -74,6 +77,21 @@ public static class ProcessEnvironment {
             return new(InheritedParent(activity, local).IfNone(local), Baggage.Current);
         }
     }
+
+    private static bool HasTraceIdentity(ActivityContext context) => context.TraceId != default && context.SpanId != default;
+
+    private static Option<ActivityContext> InheritedParent(Activity? activity, ActivityContext local)
+        => s_context.Value?.Parent is { } parent && (ReferenceEquals(activity, parent.Entry) || !HasTraceIdentity(local)) ? Some(parent.Context) : None;
+
+    private static object? AttachBaggage(Baggage baggage) {
+        _ = Baggage.Current;
+        object? previous = RuntimeContext.GetValue(BaggageSlot);
+        RuntimeContext.SetValue(BaggageSlot, value: null);
+        Baggage.Current = baggage;
+        return previous;
+    }
+
+    // --- [ENCODING]
 
     public static IReadOnlyDictionary<string, string?> Encode(
         PropagationContext context, Option<string> program = default, Option<TextMapPropagator> propagator = default, bool includeUnset = false) {
@@ -94,6 +112,8 @@ public static class ProcessEnvironment {
         return unit;
     }
 
+    // --- [DECODING]
+
     public static Option<PropagationContext> Read(
         Option<string> program = default, Option<IReadOnlyDictionary<string, string?>> environment = default, Option<TextMapPropagator> propagator = default) {
         Func<string, string?> lookup = environment.Match<Func<string, string?>>(
@@ -108,6 +128,8 @@ public static class ProcessEnvironment {
         _ = AttachBaggage(context.Baggage);
         return context.ActivityContext;
     }
+
+    // --- [SCOPES]
 
     public static T Within<T>(
         Option<string> program, Func<Option<ActivityContext>, T> operation,
@@ -142,17 +164,4 @@ public static class ProcessEnvironment {
 
     public static T WithInherited<T>(Option<string> program, Func<ActivityContext, T> operation)
         => Within(program, parent => operation(parent.IfNone(default(ActivityContext))));
-
-    private static bool HasTraceIdentity(ActivityContext context) => context.TraceId != default && context.SpanId != default;
-
-    private static Option<ActivityContext> InheritedParent(Activity? activity, ActivityContext local)
-        => s_context.Value?.Parent is { } parent && (ReferenceEquals(activity, parent.Entry) || !HasTraceIdentity(local)) ? Some(parent.Context) : None;
-
-    private static object? AttachBaggage(Baggage baggage) {
-        _ = Baggage.Current;
-        object? previous = RuntimeContext.GetValue(BaggageSlot);
-        RuntimeContext.SetValue(BaggageSlot, value: null);
-        Baggage.Current = baggage;
-        return previous;
-    }
 }

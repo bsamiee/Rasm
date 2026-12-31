@@ -21,19 +21,20 @@ public sealed class PictureFileTests(ImageProbeFixture probe, Fixtures fixtures)
     private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Straight, ColorEncoding.LinearSrgb);
     private static readonly PixelFrame s_white = PixelFrame.Row([Vector4.One], s_srgb).ThrowIfFail();
     private static readonly PixelFrame s_light = PixelFrame.Row([new(2f, 0.5f, -0.25f, 1f)], s_linear).ThrowIfFail();
+
     private static readonly PixelFrame s_displayP3 = PixelFrame.Row([new(0.75f, 0.25f, 0.5f, 1f)],
         new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Srgb))).ThrowIfFail();
+
     private static readonly PixelFrame s_scene = new(new Point(1, 0), PixelExtent.Validated(1, 1).ThrowIfFail(), PixelExtent.Validated(2, 1).ThrowIfFail(),
         new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(Gamut.Rec2020)), PixelSamples.Fill(1, 1, new Vector4(4f, 0.5f, 0.25f, 0.5f)));
+
     private static readonly PixelFrame s_beside = new(Point.Empty, s_scene.Size, s_scene.Extent, new PixelContent.Values(), PixelSamples.Fill(1, 1, Vector4.One));
     private static readonly PixelFrame s_across = new(Point.Empty, s_scene.Extent, s_scene.Extent, new PixelContent.Values(), PixelSamples.Fill(2, 1, Vector4.One));
     private static readonly ExrLayer<PixelReader> s_beauty = new(None, s_light, ExrChannels.Rgba);
 
-    // --- [REFUSALS]
-
-    private static PictureFile.Exr Exr(OutputDepth depth, params Seq<ExrLayer<PixelReader>> layers) => new(layers, depth, ExrCompression.Zip, Multipart: false);
-
     private static FileMetadata Field(string key, string value) => FileMetadata.Empty with { Fields = Map((key, value)) };
+
+    // --- [REFUSALS]
 
     public static TheoryData<PictureFile, FileMetadata, ImagingReason> Unwritable => new() {
         { Exr(OutputDepth.Float16), FileMetadata.Empty, ImagingReason.NoSamples },
@@ -59,6 +60,8 @@ public sealed class PictureFileTests(ImageProbeFixture probe, Fixtures fixtures)
         _ = await Expect.FailReasonAsync(file.Write(metadata, sink), reason);
         Assert.Equal(0L, sink.Length);
     }
+
+    private static PictureFile.Exr Exr(OutputDepth depth, params Seq<ExrLayer<PixelReader>> layers) => new(layers, depth, ExrCompression.Zip, Multipart: false);
 
     [Fact]
     public async Task BytesOfNoFormatGoByTheirNameInAFaultApartFromAMissingFile() {

@@ -39,11 +39,11 @@ public sealed record SheetView(PixelExtent Extent, float TexelSize, Vector2 Cent
 public sealed record SheetSurface(
     Picture Reflectance,
     Option<Picture> Relief) {
-    public static implicit operator SheetSurface(Picture flat) => new(flat, None);
-
     public Option<Picture> Specular { get; init; }
     public Option<Picture> Transmission { get; init; }
     public Option<Picture> Emission { get; init; }
+
+    public static implicit operator SheetSurface(Picture flat) => new(flat, None);
 }
 
 public readonly union SheetGround(PrintedSheet, SheetSurface) {
@@ -56,7 +56,6 @@ public readonly union SheetGround(PrintedSheet, SheetSurface) {
 
 public closed record SheetCapture {
     public sealed record Scanned(ScannedPicture Glass) : SheetCapture;
-
     public sealed record Photographed(PagePhotograph Camera) : SheetCapture;
 
     public Picture Of(SheetSurface sheet, PixelExtent pixels, Vector2 size, uint page = 0u) => new Picture.Generated(pixels, new Printing.Captured(sheet, size, this, page));
@@ -64,38 +63,35 @@ public closed record SheetCapture {
 
 public sealed record PlateFields {
     public Option<Field> Choice { get; init; }
-
     public Option<Field> Dryness { get; init; }
-
     public Option<Field> Center { get; init; }
-
     public Option<Field> Angle { get; init; }
-
     public Option<Field> Outline { get; init; }
-
     public Option<Field> Size { get; init; }
-
     public Option<Field> Turn { get; init; }
 }
 
 public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 Size, PrintProof Print) {
     private static readonly PixelContent s_values = new PixelContent.Values();
 
-    internal static PrintedSheet Of(Picture input, EffectContext context, float texel, PrintProof print) {
-        Vector2 size = context.Extent.Point(Vector2.One) * texel;
-        Vector2 origin = new(context.Origin.X, context.Origin.Y);
-        return new(input.Converted(context.Encoding, ColorEncoding.LinearSrgb), context.Extent, size, print) {
-            Middle = (origin - context.Canvas.Point(Vector2.One) / 2f) * texel + size / 2f,
-        };
-    }
-
     public Seq<PlateFields> Fields { get; init; }
-
     public NodaTime.Duration Time { get; init; }
-
     public Vector2 Middle { get; init; }
-
     public Option<SheetView> Window { get; init; }
+    public uint Impression { get; init; }
+    public Option<Picture> Toner { get; init; }
+    public Seq<Picture> Artwork { get; init; }
+    public Option<Picture> ScreenPicture { get; init; }
+    public Option<Picture> Bends { get; init; }
+    public Option<Picture> Relief { get; init; }
+    public Option<(Picture Face, Picture Within)> Formed { get; init; }
+    public Option<SheetGround> Ground { get; init; }
+    public Option<PrintedSheet> Back { get; init; }
+    public Seq<LiquifyStroke> Strokes { get; init; }
+    public Option<Picture> Positions { get; init; }
+    public Option<Picture> Normals { get; init; }
+    public Option<Picture> Outlines { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion { get; init; }
 
     public SheetView View => Window.IfNone(() => new SheetView(Pixels, Size.X / Pixels.Width, Middle));
 
@@ -108,48 +104,12 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
         }
     }
 
-    public uint Impression { get; init; }
-
-    public Option<Picture> Toner { get; init; }
-
-    public Seq<Picture> Artwork { get; init; }
-
-    public Option<Picture> ScreenPicture { get; init; }
-
-    public Option<Picture> Bends { get; init; }
-
-    public Option<Picture> Relief { get; init; }
-
-    public Option<(Picture Face, Picture Within)> Formed { get; init; }
-
-    public Option<SheetGround> Ground { get; init; }
-
-    public Option<PrintedSheet> Back { get; init; }
-
-    // --- [FORM]
-
-    public Seq<LiquifyStroke> Strokes { get; init; }
-
-    public Option<Picture> Positions { get; init; }
-
-    public Option<Picture> Normals { get; init; }
-
-    public Option<Picture> Outlines { get; init; }
-
-    public Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion { get; init; }
-
     public Seq<(int Field, Picture Laid)> Rows {
         get {
             PrintedSheet still = this with { Window = None, Impression = 0u, Relief = None, Formed = None, Ground = None, Back = None };
             return Print.Fields.Map(index => (index, (Picture)new Picture.Generated(Pixels, new Printing.Rows(still, index)))).Strict();
         }
     }
-
-    // --- [PICTURES]
-
-    public PrintedSheet Blank() => this with { Toner = new Picture.Pattern(Pixels, 1f) };
-
-    public Picture At(PrintStage stage) => new Picture.Generated(Drawn(stage), new Printing.Stage(this, stage));
 
     public Picture Proof => At(PrintStage.Proof);
 
@@ -161,6 +121,26 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
 
     public (Picture Relief, Picture Place, Picture Stains) Stock => (Plane(PrintStage.Stock, 0), Plane(PrintStage.Stock, 1), Plane(PrintStage.Stock, 2));
 
+    public Seq<(string Name, Picture Tones)> Separations
+        => Print.Named().Map((plate, index) => {
+            (int plane, int lane) = int.DivRem(index, 4);
+            Picture planes = Plane(PrintStage.Separations, plane);
+            ChannelSource source = ChannelSource.Get(lane);
+            return (plate.Name, new Picture.Positional(planes, new PositionalOperation.Channels(planes, source, source, source, source)).Opaque);
+        }).Strict();
+
+    // --- [PICTURES]
+
+    internal static PrintedSheet Of(Picture input, EffectContext context, float texel, PrintProof print) {
+        Vector2 size = context.Extent.Point(Vector2.One) * texel;
+        Vector2 origin = new(context.Origin.X, context.Origin.Y);
+        return new(input.Converted(context.Encoding, ColorEncoding.LinearSrgb), context.Extent, size, print) {
+            Middle = (origin - context.Canvas.Point(Vector2.One) / 2f) * texel + size / 2f,
+        };
+    }
+
+    public PrintedSheet Blank() => this with { Toner = new Picture.Pattern(Pixels, 1f) };
+    public Picture At(PrintStage stage) => new Picture.Generated(Drawn(stage), new Printing.Stage(this, stage));
     public Picture Captured(SheetCapture capture) => capture.Of(Surface, View.Extent, View.Size, Impression);
 
     public Picture Behind(SheetView view)
@@ -170,21 +150,12 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
         }).At(PrintStage.Passed);
 
     private Picture.Generated Plane(PrintStage stage, int index) => new(Drawn(stage), new TableSlice(At(stage), index));
-
     private PixelExtent Drawn(PrintStage stage) => stage is PrintStage.Separations ? Pixels : View.Extent;
 
     internal Option<EffectReach> Reach(EffectContext context)
         => Toner.IsSome ? None : context.Reach(new Printing.Stage(this, PrintStage.Proof));
 
     // --- [PLATES]
-
-    public Seq<(string Name, Picture Tones)> Separations
-        => Print.Named().Map((plate, index) => {
-            (int plane, int lane) = int.DivRem(index, 4);
-            Picture planes = Plane(PrintStage.Separations, plane);
-            ChannelSource source = ChannelSource.Get(lane);
-            return (plate.Name, new Picture.Positional(planes, new PositionalOperation.Channels(planes, source, source, source, source)).Opaque);
-        }).Strict();
 
     public Fin<Seq<InkPlate>> Exposed(PlateSetter setter, IRenderer renderer, params Seq<Picture> labels) {
         Seq<string> names = Print.Named().Map(static plate => plate.Name).Strict();

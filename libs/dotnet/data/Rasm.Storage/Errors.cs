@@ -27,7 +27,6 @@ public sealed record StorageFailure(WriteDisposition Disposition, object? Eviden
             .As().IsSucc;
 
     public static Error After(Seq<object> receipts, Error cause) => WithReceipts(receipts, cause, WriteDisposition.Committed);
-
     internal static Error Interrupted(Seq<object> receipts, Error cause) => WithReceipts(receipts, cause, WriteDisposition.Partial);
 
     private static Error WithReceipts(Seq<object> receipts, Error cause, WriteDisposition completed)
@@ -68,7 +67,6 @@ public sealed partial class StorageReason : IFaultReason {
     public string Message { get; }
 
     internal bool IsTransient => this == Contended || this == Unavailable || this == Throttled;
-
     internal bool IsRetryable => IsTransient || this == TimedOut;
 
     public bool IsCauseOf(Error error) => Any(error, reason => reason == this);

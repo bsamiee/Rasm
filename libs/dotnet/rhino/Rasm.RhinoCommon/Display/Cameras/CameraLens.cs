@@ -27,8 +27,6 @@ public closed record CameraLens {
             Parallel or Perspective => false,
         }, RhinoReason.OutOfRange, this);
 
-    // --- [SIZE]
-
     internal double Size
         => this switch {
             Parallel lens => lens.Extent,
@@ -54,8 +52,6 @@ public closed record CameraLens {
             (Parallel, Perspective) or (Perspective, Parallel) => false,
         };
 
-    // --- [PROJECTION]
-
     internal static CameraLens Of(ViewportInfo camera, FrustumWindow window)
         => (camera.IsParallelProjection && camera.GetViewScale() is [var x, var y, var z]
             ? (CameraLens)new Parallel(0d) { Scale = new Vector3d(x, y, z) }
@@ -75,9 +71,7 @@ public enum CameraMeasureAxis { Horizontal, Vertical, Diagonal }
 
 public closed record CameraMeasure {
     public sealed record FieldOfView(CameraMeasureAxis Axis) : CameraMeasure;
-
     public sealed record Extent(CameraMeasureAxis Axis, LengthUnit Unit) : CameraMeasure;
-
     public sealed record FocalLength(Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Sensor = default) : CameraMeasure;
 
     public Option<double> Of(CameraView camera) {

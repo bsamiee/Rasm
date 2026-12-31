@@ -71,6 +71,7 @@ public sealed record PostgresLimits {
 
 public sealed record PostgresAddress(PostgresConnections Connections) : StoreAddress, IHostedStoreAddress {
     private const int MinimumServerMajor = 19;
+
     private static readonly Marten.Services.OpenTelemetryOptions s_events = new();
 
     public Option<StoreSchema> Schema { get; init; }
@@ -81,9 +82,19 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     public Option<TimeProvider> Clock { get; init; }
     public bool ServerClock { get; init; } = true;
     internal Option<ILoggerFactory> Loggers { get; init; }
-    internal string Channel => PostgresSources.Bounded($"{DatabaseSchema}.notices");
 
+    public StreamIdentity StreamIdentity { get; init; }
+    public Seq<Type> EventTypes { get; init; }
+    public Seq<Func<IEventStoreOptions, ITagTypeRegistration>> EventTagTypes { get; init; }
+    public Seq<(IProjectionSource<IDocumentOperations, IQuerySession> Projection, ProjectionLifecycle Lifecycle)> Projections { get; init; }
+    public Option<DaemonMode> Daemon { get; init; }
+
+    internal string Channel => PostgresSources.Bounded($"{DatabaseSchema}.notices");
+    internal Option<DaemonMode> Coordinator => Daemon.Filter(static mode => mode is DaemonMode.Solo or DaemonMode.HotCold);
+    internal Seq<Type> AsyncProjections => Projections.Filter(static row => row.Lifecycle is ProjectionLifecycle.Async).Map(static row => row.Projection.GetType());
     TelemetryPlan IHostedStoreAddress.Telemetry => new([s_events.ActivitySource.Name], [s_events.Meter.Name], Postgres: true);
+
+    // --- [CONNECTION]
 
     StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
 
@@ -116,16 +127,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
 
     // --- [EVENTS]
 
-    public StreamIdentity StreamIdentity { get; init; }
-    public Seq<Type> EventTypes { get; init; }
-    public Seq<Func<IEventStoreOptions, ITagTypeRegistration>> EventTagTypes { get; init; }
-    public Seq<(IProjectionSource<IDocumentOperations, IQuerySession> Projection, ProjectionLifecycle Lifecycle)> Projections { get; init; }
-    public Option<DaemonMode> Daemon { get; init; }
-
-    internal Option<DaemonMode> Coordinator => Daemon.Filter(static mode => mode is DaemonMode.Solo or DaemonMode.HotCold);
-
-    internal Seq<Type> AsyncProjections => Projections.Filter(static row => row.Lifecycle is ProjectionLifecycle.Async).Map(static row => row.Projection.GetType());
-
     public static Operation<Option<TState>> Aggregate<TState>(StreamKey stream, Option<long> atVersion = default) where TState : class
         => Operation.For<PostgresInterpreter, Option<TState>>(Replay.Idempotent, (postgres, scope) => postgres.Evented(
             SqlAccess.Read,
@@ -154,24 +155,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             target switch { StreamKey stream => Some(stream), EventTagQuery => None },
             scope));
 
-    private static IO<Option<StreamReceipt>> Decided<TState, TEvent>(IDocumentSession session, DecisionTarget target, Func<Option<TState>, Fin<Seq<TEvent>>> decide,
-        Instant at) where TState : class where TEvent : class
-        => from read in target switch {
-            StreamKey stream => IO
-                .liftAsync(env => stream.Switch(state: (session.Events, env.Token),
-                    guid: static (state, id) => state.Events.FetchForWriting<TState>(id, state.Token),
-                    @string: static (state, key) => state.Events.FetchForWriting<TState>(key, state.Token)))
-                .Map<(Option<TState> State, Action<IEnumerable<object>> Append)>(static writing => (Optional(writing.Aggregate), writing.AppendMany)),
-            EventTagQuery query => IO
-                .liftAsync(env => session.Events.FetchForWritingByTags<TState>(query, env.Token))
-                .Map<(Option<TState> State, Action<IEnumerable<object>> Append)>(static boundary => (Optional(boundary.Aggregate), boundary.AppendMany)),
-        }
-           from decided in IO.lift(decide(read.State))
-           from built in IO.lift(() => PostgresInterpreter.Built(session, decided, [], at))
-           from appended in when(built is not [], IO.lift(() => read.Append(built)))
-           from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
-           select toSeq(built).Last.Map(PostgresInterpreter.Receipt);
-
     public static Operation<Unit> WaitForProjections(long highWaterSequence, NodaTime.Duration timeout)
         => Operation.For<PostgresInterpreter, Unit>(Replay.Idempotent, (postgres, scope) => postgres.Session(
             SqlAccess.Direct,
@@ -195,6 +178,24 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             scope: scope));
 
     internal Fin<Unit> Identified(StreamKey stream) => Fault.Unless(stream.IsGuid == (StreamIdentity is StreamIdentity.AsGuid), StorageReason.Invalid, (Stream: stream, Identity: StreamIdentity));
+
+    private static IO<Option<StreamReceipt>> Decided<TState, TEvent>(IDocumentSession session, DecisionTarget target, Func<Option<TState>, Fin<Seq<TEvent>>> decide,
+        Instant at) where TState : class where TEvent : class
+        => from read in target switch {
+            StreamKey stream => IO
+                .liftAsync(env => stream.Switch(state: (session.Events, env.Token),
+                    guid: static (state, id) => state.Events.FetchForWriting<TState>(id, state.Token),
+                    @string: static (state, key) => state.Events.FetchForWriting<TState>(key, state.Token)))
+                .Map<(Option<TState> State, Action<IEnumerable<object>> Append)>(static writing => (Optional(writing.Aggregate), writing.AppendMany)),
+            EventTagQuery query => IO
+                .liftAsync(env => session.Events.FetchForWritingByTags<TState>(query, env.Token))
+                .Map<(Option<TState> State, Action<IEnumerable<object>> Append)>(static boundary => (Optional(boundary.Aggregate), boundary.AppendMany)),
+        }
+           from decided in IO.lift(decide(read.State))
+           from built in IO.lift(() => PostgresInterpreter.Built(session, decided, [], at))
+           from appended in when(built is not [], IO.lift(() => read.Append(built)))
+           from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
+           select toSeq(built).Last.Map(PostgresInterpreter.Receipt);
 
     private static IO<Unit> Rebuilt<TProjection>(IProjectionDaemon daemon) => IO.liftAsync(env => daemon.RebuildProjectionAsync<TProjection>(env.Token).ToUnit());
 

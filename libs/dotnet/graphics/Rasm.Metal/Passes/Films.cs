@@ -30,8 +30,6 @@ internal sealed record MarkRows(imaging_film_marks[] Marks, imaging_film_event[]
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Films {
-    // --- [PROCESSES]
-
     internal static ColorStep Grained(PictureGrain grain)
         => ColorStep.Of(imaging_color_step_code.picture_grain, bind => new imaging_picture_grain {
             scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(shading_texture_table)), chroma = grain.Chroma,
@@ -43,16 +41,6 @@ internal static class Films {
                 amount = grain.Amount, crystals = FilmTypes.imaging_film_crystals_of(grain.Stage.Parameters(Gamut.StandardRgb)),
             },
         });
-
-    // --- [FRAMES]
-
-    private static imaging_film_frame Placed(FilmGauge gauge, FilmRun run, Option<FilmStop> stop, int first, imaging_film_stage_kind stage) {
-        double stood = stop.Map(held => FilmTypes.imaging_film_stood(held.Parameters(), run.Time.TotalSeconds)).IfNone(0d);
-        imaging_film_frame shown = FilmTypes.imaging_film_frame_shown(gauge.Parameters(), (uint)run.Extent.Width, (uint)run.Extent.Height, run.Time.TotalSeconds - stood);
-        return shown with { index = int.CreateSaturating((long)shown.index + first), stage = stage, reel = run.Reel, origin = run.Origin.Parameters() };
-    }
-
-    // --- [WORN_PICTURES]
 
     internal static PlannedOperation Stated(FilmWearFilter worn, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_film_wear_plan), pins => Wearing(pins, worn), imaging_film_wear_role.shown, [
@@ -69,16 +57,6 @@ internal static class Films {
                 .Map(stop => FilmTypes.imaging_film_gate_stopped(running, stop.Parameters(), placed.gauge.rate, run.Time.TotalSeconds)).IfNone(running)).ToNullable()),
         };
     }
-
-    private static unsafe imaging_film_damage* Damaged(PinnedMemory pins, FilmWear wear)
-        => wear.Wears ? pins.Of<imaging_film_damage>(wear.Damage.Parameters(default, 0u, 0u, Vector3.Zero, pictured: 0u)) : null;
-
-    private static unsafe imaging_light_leak* Leaked(PinnedMemory pins, Seq<LightLeak> leaks, Gamut working)
-        => pins.Of<imaging_light_leak>(leaks.Map(leak => leak.Parameters(default, working)).ToArray());
-
-    private static PictureCopies Drawings(FilmRun run) => new(run.Drawings) { Layered = true, Mipmapped = true };
-
-    // --- [PHOTOGRAPHS]
 
     internal static PlannedOperation Stated(FilmFilter film, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_film_plan), pins => Photograph(pins, film), Stated(film.Wanted), [
@@ -134,12 +112,24 @@ internal static class Films {
             new imaging_film_passage { wear = rows, gate = pins.Of(wear.Gate.Map(static held => held.Parameters(default, 0u, 0u, stood: 0)).ToNullable()) });
     }
 
-    // --- [BURNS]
-
     internal static PlannedOperation Stated(FilmBurnFilter film, Picture input) {
         imaging_film_burning shown = FilmTypes.imaging_film_burning_shown(film.Burn.Parameters(), film.Burn.Stop.Parameters(), film.Burn.Gauge.Parameters(),
             (uint)film.Run.Extent.Width, (uint)film.Run.Extent.Height, film.Run.Time.TotalSeconds);
         return PlannedOperation.Of(nameof(Planners.imaging_film_burn_plan), shown with { frame = shown.frame with { reel = film.Run.Reel, origin = film.Run.Origin.Parameters() } },
             film.Heats ? imaging_film_burn_role.heat : imaging_film_burn_role.transmitted, [(imaging_film_burn_role.picture, input), (imaging_film_burn_role.heat, film.Heat)]) with { Resizes = film.Heats };
     }
+
+    private static imaging_film_frame Placed(FilmGauge gauge, FilmRun run, Option<FilmStop> stop, int first, imaging_film_stage_kind stage) {
+        double stood = stop.Map(held => FilmTypes.imaging_film_stood(held.Parameters(), run.Time.TotalSeconds)).IfNone(0d);
+        imaging_film_frame shown = FilmTypes.imaging_film_frame_shown(gauge.Parameters(), (uint)run.Extent.Width, (uint)run.Extent.Height, run.Time.TotalSeconds - stood);
+        return shown with { index = int.CreateSaturating((long)shown.index + first), stage = stage, reel = run.Reel, origin = run.Origin.Parameters() };
+    }
+
+    private static unsafe imaging_film_damage* Damaged(PinnedMemory pins, FilmWear wear)
+        => wear.Wears ? pins.Of<imaging_film_damage>(wear.Damage.Parameters(default, 0u, 0u, Vector3.Zero, pictured: 0u)) : null;
+
+    private static unsafe imaging_light_leak* Leaked(PinnedMemory pins, Seq<LightLeak> leaks, Gamut working)
+        => pins.Of<imaging_light_leak>(leaks.Map(leak => leak.Parameters(default, working)).ToArray());
+
+    private static PictureCopies Drawings(FilmRun run) => new(run.Drawings) { Layered = true, Mipmapped = true };
 }

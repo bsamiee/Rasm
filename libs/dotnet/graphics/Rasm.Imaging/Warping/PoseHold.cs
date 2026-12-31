@@ -16,13 +16,9 @@ public sealed record PoseHold : IEffect<PoseHold> {
     public static PoseHold Default { get; } = new();
 
     public Seq<PoseDuration> Poses { get; init; }
-
     public PlaneRole Objects { get; init; } = PlaneRole.ObjectId;
-
     public Option<PlaneRole> Camera { get; init; }
-
     public shading_motion_field Vectors { get; init; }
-
     public Option<PlaneRole> Plate { get; init; }
 
     public bool Idle => Poses.ForAll(static pose => pose.Frames is 1);

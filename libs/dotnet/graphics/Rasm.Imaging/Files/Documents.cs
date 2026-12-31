@@ -29,11 +29,8 @@ public closed record DocumentLayer {
     public string Name { get; }
     public float Opacity { get; }
     public bool Visible { get; }
-
     public float Fill { get; init; } = 1f;
-
     public Option<PixelReader> Mask { get; init; }
-
     public bool Clipped { get; init; }
 
     private DocumentLayer(string name, float opacity, bool visible) => (Name, Opacity, Visible) = (name, opacity, visible);
@@ -50,59 +47,6 @@ public closed record DocumentLayer {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Documents {
-    private const int MaximumRecords = 8000;
-    private const short MaskChannel = -2;
-    private const short JoinedMaskChannel = -3;
-    private const int MaskFields = 4 * sizeof(int) + 2 * sizeof(byte);
-    private static readonly uint s_signature = BinaryPrimitives.ReadUInt32BigEndian("8BIM"u8);
-    private static readonly uint s_unicode = BinaryPrimitives.ReadUInt32BigEndian("luni"u8);
-    private static readonly uint s_section = BinaryPrimitives.ReadUInt32BigEndian("lsct"u8);
-    private static readonly uint s_nestedSection = BinaryPrimitives.ReadUInt32BigEndian("lsdk"u8);
-    private static readonly uint s_fill = BinaryPrimitives.ReadUInt32BigEndian("iOpa"u8);
-    private static readonly uint s_pass = BinaryPrimitives.ReadUInt32BigEndian("pass"u8);
-    private static readonly FrozenDictionary<uint, BlendingMode> s_modes = BlendingMode.Items.ToFrozenDictionary(static mode => mode.BlendModeKey);
-    private static readonly Encoding s_macRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("Mac Roman missing from CodePagesEncodingProvider");
-    internal static FrozenDictionary<OutputDepth, (uint Layers, uint Transparency)> Keys { get; } = new Dictionary<OutputDepth, (uint Layers, uint Transparency)> {
-        [OutputDepth.UInt8] = (BinaryPrimitives.ReadUInt32BigEndian("Layr"u8), BinaryPrimitives.ReadUInt32BigEndian("MTrn"u8)),
-        [OutputDepth.UInt16] = (BinaryPrimitives.ReadUInt32BigEndian("Lr16"u8), BinaryPrimitives.ReadUInt32BigEndian("Mt16"u8)),
-        [OutputDepth.Float32] = (BinaryPrimitives.ReadUInt32BigEndian("Lr32"u8), BinaryPrimitives.ReadUInt32BigEndian("Mt32"u8)),
-    }.ToFrozenDictionary();
-    internal static TiffFieldInfo SourceField { get; } = new((TiffTag)(ushort)ExifTag.ImageSourceData, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2,
-        TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, nameof(ExifTag.ImageSourceData));
-    private static readonly Seq<(short Id, int Component)> s_colorChannels = [(-1, 3), (0, 0), (1, 1), (2, 2)];
-
-    private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
-
-    // --- [READING]
-
-    internal static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layers(ImageBytes bytes, string path)
-        => (from stream in use(() => PictureFile.Reader(bytes))
-            from tiff in TiffFiles.Opened(stream, path, "r")
-            from directory in IO.lift(() => tiff.GetField(SourceField.Tag) is [_, var block] ? LayerData.Directory(block.GetBytes()) : Option<LayerDirectory>.None)
-            from canvas in IO.lift(TiffFiles.Extent(tiff))
-            from layers in IO.lift(directory.Traverse(held => held.Layered(canvas, TiffFiles.EncodingOf(tiff)).Map(layers => (held.Depth, Layers: layers))).As())
-            select layers).Bracket();
-
-    internal static Fin<Option<BlendingMode>> Blend(string name, uint key)
-        => key == s_pass ? Option<BlendingMode>.None : s_modes.TryGetValue(key, out BlendingMode? mode) ? Some(mode) : Fault.Of(ImagingReason.Unsupported, (name, key));
-
-    internal static PixelReader Masking(PixelReader painted, Rectangle area, float outside, float density) {
-        float shown = Covered(outside);
-        PixelExtent canvas = painted.Extent;
-        return shown is 0f ? painted : PixelReader.Whole(canvas, new Rectangle(0, 0, canvas.Width, canvas.Height), painted.Content, painted.Read(painted.Window)
-            .Map(frame => Spread(density is 1f ? frame : frame.Map(painted.Content, pixel => pixel with { W = Covered(pixel.W) }))));
-
-        float Covered(float held) => 1f - density * (1f - held);
-
-        PixelFrame Spread(PixelFrame frame) {
-            (PixelFrame whole, Memory2D<Vector4> pixels) = PixelFrame.Blank(Point.Empty, canvas, canvas, painted.Content);
-            pixels.Span.Fill(new Vector4(Vector3.Zero, shown));
-            if (Rectangle.Intersect(area, whole.Window) is { Width: > 0, Height: > 0 } held)
-                frame.View.Span.Slice(held.Y - area.Y, held.X - area.X, held.Height, held.Width).CopyTo(pixels.Span.Slice(held.Y, held.X, held.Height, held.Width));
-            return whole;
-        }
-    }
-
     private sealed record LayerDirectory(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data) {
         public Fin<Seq<DocumentLayer>> Layered(PixelExtent canvas, Option<ColorEncoding> encoding) {
             LayerData data = Data.FromStart();
@@ -347,6 +291,92 @@ internal static class Documents {
     private sealed record LayerHeader(
         string Name, uint Section, uint Mode, float Opacity, float Fill, bool Visible, bool Clipped, Rectangle Window, Option<LayerMask> Mask, Seq<(short Id, int Length)> Channels);
 
+    private sealed record LayerRecord(string Name, uint Mode, float Opacity, bool Visible, Seq<uint> Section) {
+        internal Option<PixelReader> Color { get; init; }
+        internal float Fill { get; init; } = 1f;
+        internal Option<PixelReader> Mask { get; init; }
+        internal bool Clipped { get; init; }
+
+        internal Seq<short> Channels => s_colorChannels.Map(static channel => channel.Id) + Mask.Map(static _ => MaskChannel).ToSeq();
+
+        internal byte[] Fields(Seq<uint> lengths) {
+            static byte[] Edges(Rectangle rectangle) => Words(rectangle.Top, rectangle.Left, rectangle.Bottom, rectangle.Right);
+            static byte Share(float held) => byte.CreateSaturating(float.Round(held * byte.MaxValue, MidpointRounding.ToEven));
+            byte[] bytes = s_macRoman.GetBytes(Name);
+            ReadOnlySpan<byte> pascal = bytes.AsSpan(0, int.Min(bytes.Length, byte.MaxValue));
+            ReadOnlySpan<byte> unicode = Encoding.Unicode.GetBytes(Name);
+            byte[] extra = [
+                .. Mask.Match(Some: static mask => [.. Words(20u), .. Edges(mask.Window), .. Words(0u)], None: static () => Words(0u)), .. Words(0u),
+                (byte)pascal.Length, .. pascal, .. new byte[~pascal.Length & 3],
+                .. Words(s_signature, s_unicode, (uint)((sizeof(uint) + unicode.Length + 3) & ~3), (uint)Name.Length), .. unicode, .. new byte[unchecked(-unicode.Length) & 3],
+                .. Words(s_signature, s_fill, (uint)sizeof(uint)), Share(Fill), 0, 0, 0,
+                .. Section.IsEmpty ? [] : Words([s_signature, s_section, (uint)(sizeof(uint) * Section.Count), .. Section]),
+            ];
+            return [
+                .. Edges(Color.Map(static pixels => pixels.Window).IfNone(Rectangle.Empty)), .. Words((ushort)Channels.Count),
+                .. Channels.Zip(lengths).Bind(static channel => toSeq([.. Words(channel.First), .. Words(channel.Second)])),
+                .. Words(s_signature, Mode), Share(Opacity), (byte)(Clipped ? 1 : 0), (byte)((Visible ? 8 : 10) + (Section.IsEmpty ? 0 : 16)), 0,
+                .. Words((uint)extra.Length), .. extra,
+            ];
+        }
+    }
+
+    private const int MaximumRecords = 8000;
+    private const short MaskChannel = -2;
+    private const short JoinedMaskChannel = -3;
+    private const int MaskFields = 4 * sizeof(int) + 2 * sizeof(byte);
+
+    private static readonly uint s_signature = BinaryPrimitives.ReadUInt32BigEndian("8BIM"u8);
+    private static readonly uint s_unicode = BinaryPrimitives.ReadUInt32BigEndian("luni"u8);
+    private static readonly uint s_section = BinaryPrimitives.ReadUInt32BigEndian("lsct"u8);
+    private static readonly uint s_nestedSection = BinaryPrimitives.ReadUInt32BigEndian("lsdk"u8);
+    private static readonly uint s_fill = BinaryPrimitives.ReadUInt32BigEndian("iOpa"u8);
+    private static readonly uint s_pass = BinaryPrimitives.ReadUInt32BigEndian("pass"u8);
+    private static readonly FrozenDictionary<uint, BlendingMode> s_modes = BlendingMode.Items.ToFrozenDictionary(static mode => mode.BlendModeKey);
+    private static readonly Encoding s_macRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("Mac Roman missing from CodePagesEncodingProvider");
+    private static readonly Seq<(short Id, int Component)> s_colorChannels = [(-1, 3), (0, 0), (1, 1), (2, 2)];
+
+    internal static FrozenDictionary<OutputDepth, (uint Layers, uint Transparency)> Keys { get; } = new Dictionary<OutputDepth, (uint Layers, uint Transparency)> {
+        [OutputDepth.UInt8] = (BinaryPrimitives.ReadUInt32BigEndian("Layr"u8), BinaryPrimitives.ReadUInt32BigEndian("MTrn"u8)),
+        [OutputDepth.UInt16] = (BinaryPrimitives.ReadUInt32BigEndian("Lr16"u8), BinaryPrimitives.ReadUInt32BigEndian("Mt16"u8)),
+        [OutputDepth.Float32] = (BinaryPrimitives.ReadUInt32BigEndian("Lr32"u8), BinaryPrimitives.ReadUInt32BigEndian("Mt32"u8)),
+    }.ToFrozenDictionary();
+
+    internal static TiffFieldInfo SourceField { get; } = new((TiffTag)(ushort)ExifTag.ImageSourceData, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2,
+        TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, nameof(ExifTag.ImageSourceData));
+
+    private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
+
+    // --- [READING]
+
+    internal static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layers(ImageBytes bytes, string path)
+        => (from stream in use(() => PictureFile.Reader(bytes))
+            from tiff in TiffFiles.Opened(stream, path, "r")
+            from directory in IO.lift(() => tiff.GetField(SourceField.Tag) is [_, var block] ? LayerData.Directory(block.GetBytes()) : Option<LayerDirectory>.None)
+            from canvas in IO.lift(TiffFiles.Extent(tiff))
+            from layers in IO.lift(directory.Traverse(held => held.Layered(canvas, TiffFiles.EncodingOf(tiff)).Map(layers => (held.Depth, Layers: layers))).As())
+            select layers).Bracket();
+
+    internal static Fin<Option<BlendingMode>> Blend(string name, uint key)
+        => key == s_pass ? Option<BlendingMode>.None : s_modes.TryGetValue(key, out BlendingMode? mode) ? Some(mode) : Fault.Of(ImagingReason.Unsupported, (name, key));
+
+    internal static PixelReader Masking(PixelReader painted, Rectangle area, float outside, float density) {
+        float shown = Covered(outside);
+        PixelExtent canvas = painted.Extent;
+        return shown is 0f ? painted : PixelReader.Whole(canvas, new Rectangle(0, 0, canvas.Width, canvas.Height), painted.Content, painted.Read(painted.Window)
+            .Map(frame => Spread(density is 1f ? frame : frame.Map(painted.Content, pixel => pixel with { W = Covered(pixel.W) }))));
+
+        float Covered(float held) => 1f - density * (1f - held);
+
+        PixelFrame Spread(PixelFrame frame) {
+            (PixelFrame whole, Memory2D<Vector4> pixels) = PixelFrame.Blank(Point.Empty, canvas, canvas, painted.Content);
+            pixels.Span.Fill(new Vector4(Vector3.Zero, shown));
+            if (Rectangle.Intersect(area, whole.Window) is { Width: > 0, Height: > 0 } held)
+                frame.View.Span.Slice(held.Y - area.Y, held.X - area.X, held.Height, held.Width).CopyTo(pixels.Span.Slice(held.Y, held.X, held.Height, held.Width));
+            return whole;
+        }
+    }
+
     private static Fin<PixelFrame> ReadPixels(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes,
         Map<short, LayerData> channels, OutputDepth depth, PixelExtent canvas, CancellationToken token)
         => PixelExtent.Validated(int.Max(1, bounds.Width), int.Max(1, bounds.Height)).Bind(size =>
@@ -535,35 +565,6 @@ internal static class Documents {
                     [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(s_pass)]) { Fill = folder.Fill, Mask = folder.Mask, Clipped = folder.Clipped },
             ],
         });
-
-    private sealed record LayerRecord(string Name, uint Mode, float Opacity, bool Visible, Seq<uint> Section) {
-        internal Option<PixelReader> Color { get; init; }
-        internal float Fill { get; init; } = 1f;
-        internal Option<PixelReader> Mask { get; init; }
-        internal bool Clipped { get; init; }
-        internal Seq<short> Channels => s_colorChannels.Map(static channel => channel.Id) + Mask.Map(static _ => MaskChannel).ToSeq();
-
-        internal byte[] Fields(Seq<uint> lengths) {
-            static byte[] Edges(Rectangle rectangle) => Words(rectangle.Top, rectangle.Left, rectangle.Bottom, rectangle.Right);
-            static byte Share(float held) => byte.CreateSaturating(float.Round(held * byte.MaxValue, MidpointRounding.ToEven));
-            byte[] bytes = s_macRoman.GetBytes(Name);
-            ReadOnlySpan<byte> pascal = bytes.AsSpan(0, int.Min(bytes.Length, byte.MaxValue));
-            ReadOnlySpan<byte> unicode = Encoding.Unicode.GetBytes(Name);
-            byte[] extra = [
-                .. Mask.Match(Some: static mask => [.. Words(20u), .. Edges(mask.Window), .. Words(0u)], None: static () => Words(0u)), .. Words(0u),
-                (byte)pascal.Length, .. pascal, .. new byte[~pascal.Length & 3],
-                .. Words(s_signature, s_unicode, (uint)((sizeof(uint) + unicode.Length + 3) & ~3), (uint)Name.Length), .. unicode, .. new byte[unchecked(-unicode.Length) & 3],
-                .. Words(s_signature, s_fill, (uint)sizeof(uint)), Share(Fill), 0, 0, 0,
-                .. Section.IsEmpty ? [] : Words([s_signature, s_section, (uint)(sizeof(uint) * Section.Count), .. Section]),
-            ];
-            return [
-                .. Edges(Color.Map(static pixels => pixels.Window).IfNone(Rectangle.Empty)), .. Words((ushort)Channels.Count),
-                .. Channels.Zip(lengths).Bind(static channel => toSeq([.. Words(channel.First), .. Words(channel.Second)])),
-                .. Words(s_signature, Mode), Share(Opacity), (byte)(Clipped ? 1 : 0), (byte)((Visible ? 8 : 10) + (Section.IsEmpty ? 0 : 16)), 0,
-                .. Words((uint)extra.Length), .. extra,
-            ];
-        }
-    }
 
     private static byte[] Words<T>(params ReadOnlySpan<T> words) where T : unmanaged, IBinaryInteger<T> {
         byte[] bytes = MemoryMarshal.AsBytes(words).ToArray();

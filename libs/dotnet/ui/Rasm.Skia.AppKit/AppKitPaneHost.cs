@@ -24,6 +24,8 @@ namespace Rasm.Skia.AppKit;
 public sealed partial class AppKitPaneHost : OverlayHost {
     private sealed record Overlay(NSWindow Window, AppKitHostView Seat, Seq<(CoveredView Covered, NSView View)> Regions, IDisposable Watched);
 
+    internal static HostThread Main { get; } = new(static () => NSThread.IsMain, static work => DispatchQueue.MainQueue.DispatchAsync(work));
+
     private readonly TimeProvider _clock;
     private readonly AppKitHostView _docked;
     private readonly IDisposable _observing;
@@ -38,25 +40,11 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     private double _lastTick = double.NegativeInfinity;
     private bool _awaitingStage;
 
-    internal static HostThread Main { get; } = new(static () => NSThread.IsMain, static work => DispatchQueue.MainQueue.DispatchAsync(work));
-
     public Func<NSEvent, Option<NSResponder>, bool> InterceptsKey { get; init; } = OutsideText;
-
     public Func<Key, Option<AccessibilityNode>, IO<(NSView View, IO<Unit> Removed)>> Native { get; init; } = static (_, _) => IO.lift(static () => (new NSView(), unitIO));
-
     public Func<NSView, bool> FillsWindow { get; init; } = static docked => docked.Window is { } window && docked.Equals(window.ContentView);
-
     public Func<(BackdropShape Shape, Option<(SKImage Picture, SKRect Frame)> Behind, float Scale, GraphiteDevice Device), Option<(SKImage Picture, SKRect Frame)>> Glass { get; init; } = static _ => None;
-
-    public NSView Docked => _docked;
-
     internal AppKitDragging Dragging { get; } = new();
-
-    internal NSCursor Cursor => Shown.Cursor.Switch(
-        @default: static () => NSCursor.ArrowCursor, pointer: static () => NSCursor.PointingHandCursor, text: static () => NSCursor.IBeamCursor,
-        crosshair: static () => NSCursor.CrosshairCursor, move: static () => NSCursor.OpenHandCursor, grab: static () => NSCursor.OpenHandCursor,
-        grabbing: static () => NSCursor.ClosedHandCursor, columnResize: static () => NSCursor.ColumnResizeCursor, rowResize: static () => NSCursor.RowResizeCursor,
-        notAllowed: static () => NSCursor.OperationNotAllowedCursor);
 
     public AppKitPaneHost(TimeProvider clock) : base(Main) {
         _clock = clock;
@@ -74,27 +62,53 @@ public sealed partial class AppKitPaneHost : OverlayHost {
                       select unit).Retained.Run();
     }
 
+    public NSView Docked => _docked;
     private Seq<AppKitPaneView> Views => toSeq(Panes.Values).Map(static held => (AppKitPaneView)held);
-
     private Seq<AppKitPaneView> Ranked => Shown.Panes.Choose(pane => Viewed(pane.Key)).Strict();
-
-    private Option<AppKitPaneView> Viewed(Key pane) => Panes.Find(pane).Map(static held => (AppKitPaneView)held);
-
     private AppKitHostView Staging => _overlays.Head.Map(static held => held.Seat).IfNone(_docked);
-
     private Seq<AppKitHostView> Seats => Views.Choose(static view => view.Floated).Map(static floated => floated.Seat) + _overlays.Map(static held => held.Seat) + Seq(_docked);
 
+    internal NSCursor Cursor => Shown.Cursor.Switch(
+        @default: static () => NSCursor.ArrowCursor, pointer: static () => NSCursor.PointingHandCursor, text: static () => NSCursor.IBeamCursor,
+        crosshair: static () => NSCursor.CrosshairCursor, move: static () => NSCursor.OpenHandCursor, grab: static () => NSCursor.OpenHandCursor,
+        grabbing: static () => NSCursor.ClosedHandCursor, columnResize: static () => NSCursor.ColumnResizeCursor, rowResize: static () => NSCursor.RowResizeCursor,
+        notAllowed: static () => NSCursor.OperationNotAllowedCursor);
+
+    private Option<(AppKitPaneView View, NSWindow Window)> KeyboardTarget
+        => from view in Shown.KeyboardOwner.Bind(Viewed)
+           let seat = Seated(view)
+           where view.Pane.Visible && !seat.IsHiddenOrHasHiddenAncestor
+           from window in Optional(seat.Window)
+           select (view, window);
+
+    public static bool OutsideText(NSEvent _, Option<NSResponder> responder) => responder.ForAll(static held => held is not NSText);
+
+    private Option<AppKitPaneView> Viewed(Key pane) => Panes.Find(pane).Map(static held => (AppKitPaneView)held);
     private Option<Overlay> Covering(Key region) => _overlays.Find(overlay => overlay.Regions.Exists(held => held.Covered.Key == region));
+    private bool OwnsPlacedResponder(NSResponder responder) => Views.Exists(view => view.OwnsPlacedResponder(responder));
 
     private AppKitHostView Seated(AppKitPaneView view)
         => view.Pane.Plane == PanePlane.Above ? view.Pane.Region.Bind(Covering).Map(static overlay => overlay.Seat).IfNone(() => Staging)
             : view.Floated.Map(static floated => floated.Seat).IfNone(_docked);
 
-    public static bool OutsideText(NSEvent _, Option<NSResponder> responder) => responder.ForAll(static held => held is not NSText);
+    private void Rest() {
+        Option<NSWindow> owner = KeyboardTarget.Map(static held => held.Window);
+        HashMap<NSWindow, Option<NSResponder>> released = _rested.Filter((window, _) => !owner.Exists(window.Equals));
+        _rested = _rested.RemoveRange(released.Keys);
+        released.Iter(static (window, prior) => {
+            if (window.FirstResponder is AppKitPaneView)
+                _ = window.MakeFirstResponder(prior.Filter(responder => responder is not NSView view || window.Equals(view.Window)).ValueUnsafe());
+        });
+        if (owner.IsSome) return;
+        Option<NSWindow> carried = _carried;
+        _carried = None;
+        carried.Filter(window => window.IsKeyWindow && !window.Equals(Staging.Window)).Iter(_ => Staging.Window?.MakeKeyWindow());
+    }
 
     // --- [STAGE]
 
     public override IO<HostAppearance> Appearance => IO.lift(() => Main.Run(() => Staging)).Bind(seat => AppKitAppearance.Read(seat, Fonts));
+    protected override float Scale => (float)(Optional(Staging.Window).Map(static window => window.BackingScaleFactor) || Optional(NSScreen.MainScreen).Map(static screen => screen.BackingScaleFactor)).IfNone(1);
 
     protected override T Changing<T>(Func<T> change)
         => base.Changing(() => {
@@ -108,8 +122,45 @@ public sealed partial class AppKitPaneHost : OverlayHost {
         });
 
     internal Unit Moved() => Restaged();
-
     protected override Unit Restaged() => Deferred(Queue);
+
+    protected override Fin<Unit> Covered(Seq<CoveredView> views) {
+        _covered = views.Choose(static covered => Optional(Runtime.GetNSObject<NSView>(covered.View)).Map(view => (covered, view))).Strict();
+        return Regrouped();
+    }
+
+    protected override Stage Measured() {
+        AppKitHostView staging = Staging;
+        SKRect area = staging.Bounds.Skia;
+        bool floats = _docked.Window is { } own && !own.Equals(staging.Window);
+        return new Stage(SKRect.Create(area.Size), Scale) {
+            Panel = (_docked.Window, _docked.IsHiddenOrHasHiddenAncestor, _docked.Bounds.IsEmpty) switch {
+                (null, _, _) or (_, true, _) or (_, _, true) => None,
+                (_, false, false) when ReferenceEquals(_docked, staging) => Some((UnitPoint.Center, area)),
+                (_, false, false) => Across(_docked, _docked.Bounds, staging).Map(static held => held.Skia).Bind(frame =>
+                    Layout.Stage.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => floats)),
+            },
+            PanelFloats = floats,
+            Regions = _overlays.Bind(overlay => overlay.Regions.Choose(region => Across(region.View, Part(region), staging).Map(frame => new StageRegion(region.Covered.Key, frame.Skia) {
+                Occupied = Shared(region, region.Covered.Occupied),
+                Subjects = Shared(region, region.Covered.Subjects),
+                Beneath = Tones(region.Covered.Key),
+                Window = Some(overlay.Seat).Filter(seat => !ReferenceEquals(seat, staging)).Bind(seat => Across(seat, seat.Bounds, staging)).Map(static held => held.Skia),
+            }))).Strict(),
+            Window = FillsWindow(_docked),
+            Phase = Seats.Map(static seat => seat.Phase).Fold(StagePhase.Hidden, static (activity, next) =>
+                next == StagePhase.Active || activity == StagePhase.Hidden ? next : activity),
+        };
+
+        Seq<SKRect> Shared((CoveredView Covered, NSView View) region, Seq<SKRect> areas)
+            => areas.Choose(held => Across(region.View, Inner(region.View, held), staging)).Map(static held => held.Skia).Strict();
+    }
+
+    protected override Option<SKPoint> Origin(Key region)
+        => _covered.Find(held => held.Covered.Key == region).Bind(held => Across(held.View, held.View.Bounds, Staging)).Map(static frame => frame.Skia.Location);
+
+    internal Unit Appeared(AppKitHostView seat) => ReferenceEquals(seat, _docked) || _overlays.Exists(held => ReferenceEquals(held.Seat, seat)) ? Appeared() : unit;
+    private Unit Appeared() => Deferred(Restyle);
 
     private void Queue() {
         if (_awaitingStage) return;
@@ -119,11 +170,6 @@ public sealed partial class AppKitPaneHost : OverlayHost {
             if (!Disposed)
                 _ = Changing(() => _covered.Exists(held => Optional(held.View.Window) != Covering(held.Covered.Key).Map(static overlay => overlay.Window)) ? Regrouped() : Placed());
         });
-    }
-
-    protected override Fin<Unit> Covered(Seq<CoveredView> views) {
-        _covered = views.Choose(static covered => Optional(Runtime.GetNSObject<NSView>(covered.View)).Map(view => (covered, view))).Strict();
-        return Regrouped();
     }
 
     private Unit Regrouped() {
@@ -163,10 +209,6 @@ public sealed partial class AppKitPaneHost : OverlayHost {
         return Pace();
     }
 
-    internal Unit Appeared(AppKitHostView seat) => ReferenceEquals(seat, _docked) || _overlays.Exists(held => ReferenceEquals(held.Seat, seat)) ? Appeared() : unit;
-
-    private Unit Appeared() => Deferred(Restyle);
-
     private void Restyle() {
         _ = Changing(() => {
             Views.Iter(static view => view.Restyle());
@@ -175,38 +217,6 @@ public sealed partial class AppKitPaneHost : OverlayHost {
         });
         Paced();
     }
-
-    protected override float Scale => (float)(Optional(Staging.Window).Map(static window => window.BackingScaleFactor) || Optional(NSScreen.MainScreen).Map(static screen => screen.BackingScaleFactor)).IfNone(1);
-
-    protected override Stage Measured() {
-        AppKitHostView staging = Staging;
-        SKRect area = staging.Bounds.Skia;
-        bool floats = _docked.Window is { } own && !own.Equals(staging.Window);
-        return new Stage(SKRect.Create(area.Size), Scale) {
-            Panel = (_docked.Window, _docked.IsHiddenOrHasHiddenAncestor, _docked.Bounds.IsEmpty) switch {
-                (null, _, _) or (_, true, _) or (_, _, true) => None,
-                (_, false, false) when ReferenceEquals(_docked, staging) => Some((UnitPoint.Center, area)),
-                (_, false, false) => Across(_docked, _docked.Bounds, staging).Map(static held => held.Skia).Bind(frame =>
-                    Layout.Stage.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => floats)),
-            },
-            PanelFloats = floats,
-            Regions = _overlays.Bind(overlay => overlay.Regions.Choose(region => Across(region.View, Part(region), staging).Map(frame => new StageRegion(region.Covered.Key, frame.Skia) {
-                Occupied = Shared(region, region.Covered.Occupied),
-                Subjects = Shared(region, region.Covered.Subjects),
-                Beneath = Tones(region.Covered.Key),
-                Window = Some(overlay.Seat).Filter(seat => !ReferenceEquals(seat, staging)).Bind(seat => Across(seat, seat.Bounds, staging)).Map(static held => held.Skia),
-            }))).Strict(),
-            Window = FillsWindow(_docked),
-            Phase = Seats.Map(static seat => seat.Phase).Fold(StagePhase.Hidden, static (activity, next) =>
-                next == StagePhase.Active || activity == StagePhase.Hidden ? next : activity),
-        };
-
-        Seq<SKRect> Shared((CoveredView Covered, NSView View) region, Seq<SKRect> areas)
-            => areas.Choose(held => Across(region.View, Inner(region.View, held), staging)).Map(static held => held.Skia).Strict();
-    }
-
-    protected override Option<SKPoint> Origin(Key region)
-        => _covered.Find(held => held.Covered.Key == region).Bind(held => Across(held.View, held.View.Bounds, Staging)).Map(static frame => frame.Skia.Location);
 
     private static CGRect Part((CoveredView Covered, NSView View) region) => region.Covered.Part.Map(part => Inner(region.View, part)).IfNone(region.View.Bounds);
 
@@ -261,36 +271,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
 
     // --- [KEYBOARD_FOCUS]
 
-    private Option<(AppKitPaneView View, NSWindow Window)> KeyboardTarget
-        => from view in Shown.KeyboardOwner.Bind(Viewed)
-           let seat = Seated(view)
-           where view.Pane.Visible && !seat.IsHiddenOrHasHiddenAncestor
-           from window in Optional(seat.Window)
-           select (view, window);
-
-    private bool OwnsPlacedResponder(NSResponder responder) => Views.Exists(view => view.OwnsPlacedResponder(responder));
-
-    private void Rest() {
-        Option<NSWindow> owner = KeyboardTarget.Map(static held => held.Window);
-        HashMap<NSWindow, Option<NSResponder>> released = _rested.Filter((window, _) => !owner.Exists(window.Equals));
-        _rested = _rested.RemoveRange(released.Keys);
-        released.Iter(static (window, prior) => {
-            if (window.FirstResponder is AppKitPaneView)
-                _ = window.MakeFirstResponder(prior.Filter(responder => responder is not NSView view || window.Equals(view.Window)).ValueUnsafe());
-        });
-        if (owner.IsSome) return;
-        Option<NSWindow> carried = _carried;
-        _carried = None;
-        carried.Filter(window => window.IsKeyWindow && !window.Equals(Staging.Window)).Iter(_ => Staging.Window?.MakeKeyWindow());
-    }
-
-    private void Carry(NSWindow next)
-        => Optional(NSApplication.SharedApplication.KeyWindow)
-            .Filter(prior => !prior.Equals(next) && next.CanBecomeKeyWindow && Seats.Exists(seat => prior.Equals(seat.Window)))
-            .Iter(_ => {
-                _carried = next;
-                next.MakeKeyWindow();
-            });
+    private Option<Key> Entry => Ranked.Find(static view => view.Pane is { Visible: true } pane && pane.Plane == PanePlane.Docked && view.Focusable).Map(static view => view.Pane.Key);
 
     protected override void Focused(bool asked) {
         Optional(Staging.Window).Iter(parent => {
@@ -322,8 +303,6 @@ public sealed partial class AppKitPaneHost : OverlayHost {
                 _ = Sent(view.Pane.Key, new InputEvent.Unfocused());
         });
 
-    private Option<Key> Entry => Ranked.Find(static view => view.Pane is { Visible: true } pane && pane.Plane == PanePlane.Docked && view.Focusable).Map(static view => view.Pane.Key);
-
     internal bool Enterable(AppKitHostView seat) => !Disposed && ReferenceEquals(seat, _docked) && Shown.KeyboardOwner.IsNone && Entry.IsSome;
 
     internal void Entered(AppKitHostView seat, KeyModifiers shift)
@@ -339,6 +318,14 @@ public sealed partial class AppKitPaneHost : OverlayHost {
             Passed(window, shift);
             return !Equals(window.FirstResponder, prior);
         });
+
+    private void Carry(NSWindow next)
+        => Optional(NSApplication.SharedApplication.KeyWindow)
+            .Filter(prior => !prior.Equals(next) && next.CanBecomeKeyWindow && Seats.Exists(seat => prior.Equals(seat.Window)))
+            .Iter(_ => {
+                _carried = next;
+                next.MakeKeyWindow();
+            });
 
     private void Passed(NSWindow window, KeyModifiers shift) {
         if (shift is KeyModifiers.None) window.SelectKeyViewFollowingView(_docked);
@@ -395,40 +382,8 @@ public sealed partial class AppKitPaneHost : OverlayHost {
 
     // --- [KEYS]
 
-    [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial nint AddMonitor(nint receiver, nint selector, NSEventMask mask, BlockLiteral* handler);
-
-    private unsafe Fin<NSObject> Monitor() {
-        delegate* unmanaged<nint, nint, nint> invoke = &Filtered;
-        Func<NSEvent, Option<NSEvent>> filter = Monitored;
-        using BlockLiteral handler = new(invoke, filter, "@@?@");
-        nint monitor = AddMonitor(Class.GetHandle(nameof(NSEvent)), Selector.GetHandle("addLocalMonitorForEventsMatchingMask:handler:"),
-            NSEventMask.KeyDown | NSEventMask.KeyUp | NSEventMask.FlagsChanged, &handler);
-        return Optional(Runtime.GetNSObject<NSObject>(monitor)).ToFin(Fault.Of(SkiaReason.Refused, nameof(Monitored)));
-    }
-
-    [UnmanagedCallersOnly]
-    private static nint Filtered(nint block, nint raised)
-        => HostFaults.Observed(Try.lift(() => Runtime.GetNSObject<NSEvent>(raised) is { } input
-            ? BlockLiteral.GetTarget<Func<NSEvent, Option<NSEvent>>>(block)(input).Map(static next => (nint)next.Handle).IfNone(0)
-            : raised).Run(), nameof(Monitored), None).IfFail(raised);
-
     internal bool Sent(Key pane, InputEvent input) => Sent(input with { Pane = pane });
-
-    private Option<NSEvent> Monitored(NSEvent monitored) {
-        if (Disposed) return monitored;
-        _passed = None;
-        return monitored.Type switch {
-            NSEventType.KeyDown when monitored.Window?.FirstResponder is { } responder && OwnsPlacedResponder(responder) => monitored,
-            NSEventType.KeyDown when Shown.Entering.IsSome && monitored.Window?.FirstResponder is AppKitPaneView => monitored,
-            NSEventType.KeyDown when Struck(monitored) => None,
-            NSEventType.KeyDown => ignore(_passed = monitored).Return(monitored),
-            NSEventType.KeyUp when Released(monitored) => None,
-            NSEventType.FlagsChanged => Views.Filter(view => view.Window?.WindowNumber == monitored.WindowNumber)
-                .Iter(view => view.ModifiersChanged(monitored.ModifierFlags.KeyModifiers)).Return(monitored),
-            _ => monitored,
-        };
-    }
+    internal bool Released(NSEvent theEvent) => Released(theEvent.ModifierFlags.KeyModifiers, theEvent.KeyCode);
 
     internal bool Struck(NSEvent theEvent, Option<AppKitHostView> seat = default) {
         if (Disposed) return false;
@@ -446,15 +401,6 @@ public sealed partial class AppKitPaneHost : OverlayHost {
                 select Struck(theEvent.KeyCode, target.Pane, stroke, theEvent.IsARepeat)).IfNone(noneValue: false);
     }
 
-    internal bool Released(NSEvent theEvent) => Released(theEvent.ModifierFlags.KeyModifiers, theEvent.KeyCode);
-
-    private void Deactivated() {
-        _passed = None;
-        _ = Released(KeyModifiers.None);
-        Views.Iter(static view => view.CancelInput());
-        _ = Restaged();
-    }
-
     internal Option<NSResponder> Below(AppKitPaneView pane, NSEvent theEvent) {
         CGPoint windowed = theEvent.Type is NSEventType.KeyDown or NSEventType.KeyUp or NSEventType.FlagsChanged
             ? pane.ConvertPointToView(new CGPoint(pane.Bounds.X + pane.Bounds.Width / 2, pane.Bounds.Y + pane.Bounds.Height / 2), aView: null)
@@ -464,11 +410,64 @@ public sealed partial class AppKitPaneHost : OverlayHost {
             None: () => Optional(_docked.Superview).Filter(_ => pane.IsDescendantOf(_docked)).Map(static NSResponder (view) => view));
     }
 
+    [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
+    private static partial nint AddMonitor(nint receiver, nint selector, NSEventMask mask, BlockLiteral* handler);
+
+    [UnmanagedCallersOnly]
+    private static nint Filtered(nint block, nint raised)
+        => HostFaults.Observed(Try.lift(() => Runtime.GetNSObject<NSEvent>(raised) is { } input
+            ? BlockLiteral.GetTarget<Func<NSEvent, Option<NSEvent>>>(block)(input).Map(static next => (nint)next.Handle).IfNone(0)
+            : raised).Run(), nameof(Monitored), None).IfFail(raised);
+
+    private unsafe Fin<NSObject> Monitor() {
+        delegate* unmanaged<nint, nint, nint> invoke = &Filtered;
+        Func<NSEvent, Option<NSEvent>> filter = Monitored;
+        using BlockLiteral handler = new(invoke, filter, "@@?@");
+        nint monitor = AddMonitor(Class.GetHandle(nameof(NSEvent)), Selector.GetHandle("addLocalMonitorForEventsMatchingMask:handler:"),
+            NSEventMask.KeyDown | NSEventMask.KeyUp | NSEventMask.FlagsChanged, &handler);
+        return Optional(Runtime.GetNSObject<NSObject>(monitor)).ToFin(Fault.Of(SkiaReason.Refused, nameof(Monitored)));
+    }
+
+    private Option<NSEvent> Monitored(NSEvent monitored) {
+        if (Disposed) return monitored;
+        _passed = None;
+        return monitored.Type switch {
+            NSEventType.KeyDown when monitored.Window?.FirstResponder is { } responder && OwnsPlacedResponder(responder) => monitored,
+            NSEventType.KeyDown when Shown.Entering.IsSome && monitored.Window?.FirstResponder is AppKitPaneView => monitored,
+            NSEventType.KeyDown when Struck(monitored) => None,
+            NSEventType.KeyDown => ignore(_passed = monitored).Return(monitored),
+            NSEventType.KeyUp when Released(monitored) => None,
+            NSEventType.FlagsChanged => Views.Filter(view => view.Window?.WindowNumber == monitored.WindowNumber)
+                .Iter(view => view.ModifiersChanged(monitored.ModifierFlags.KeyModifiers)).Return(monitored),
+            _ => monitored,
+        };
+    }
+
+    private void Deactivated() {
+        _passed = None;
+        _ = Released(KeyModifiers.None);
+        Views.Iter(static view => view.CancelInput());
+        _ = Restaged();
+    }
+
     // --- [PACING]
 
     protected override void Paced() => Pace();
-
     internal Unit Pace() => Deferred(Synchronize);
+
+    internal void Ticked(AppKitPaneView view, CAMetalDisplayLinkUpdate update) {
+        Tick(update.TargetTimestamp);
+        if (view.Drawn is { Stale: true, RasterFallback: false }) Draw([(view, Some(update.Drawable))]);
+        else update.Drawable.Dispose();
+        _ = Pace();
+    }
+
+    internal void Ticked(AppKitHostView seat, double target) {
+        if (Disposed || _pacing != Some(seat)) return;
+        Tick(target);
+        Draw(Views.Filter(static view => view.Drawn is { Stale: true, HasLink: false }).Map(static view => (view, Option<ICAMetalDrawable>.None)).Strict());
+        _ = Pace();
+    }
 
     private void Synchronize() {
         Seq<AppKitPaneLayer> drawn = Views.Map(static view => view.Drawn).Strict();
@@ -484,20 +483,6 @@ public sealed partial class AppKitPaneHost : OverlayHost {
         if (!Shown.Animates || Disposed || target <= _lastTick) return;
         _lastTick = target;
         _ = Sent(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L)) + NodaTime.Duration.FromSeconds(target - CAAnimation.CurrentMediaTime()));
-    }
-
-    internal void Ticked(AppKitPaneView view, CAMetalDisplayLinkUpdate update) {
-        Tick(update.TargetTimestamp);
-        if (view.Drawn is { Stale: true, RasterFallback: false }) Draw([(view, Some(update.Drawable))]);
-        else update.Drawable.Dispose();
-        _ = Pace();
-    }
-
-    internal void Ticked(AppKitHostView seat, double target) {
-        if (Disposed || _pacing != Some(seat)) return;
-        Tick(target);
-        Draw(Views.Filter(static view => view.Drawn is { Stale: true, HasLink: false }).Map(static view => (view, Option<ICAMetalDrawable>.None)).Strict());
-        _ = Pace();
     }
 
     // --- [DRAWING]

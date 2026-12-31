@@ -8,6 +8,15 @@ namespace Rasm.Diagnostics.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ErrorDiagnosticsTests {
+    private static ActivityListener Listen(ActivitySource source, Action<Activity> stopped, ActivitySamplingResult sampling) {
+        ActivityListener listener = new() {
+            ShouldListenTo = candidate => ReferenceEquals(candidate, source),
+            Sample = (ref _) => sampling,
+            ActivityStopped = stopped,
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
 
     // --- [CAUSES]
 
@@ -140,15 +149,5 @@ public sealed class ErrorDiagnosticsTests {
         Activity span = Assert.Single(stopped);
         Assert.Equal(ActivityStatusCode.Unset, span.Status);
         Assert.Null(span.GetTagItem("error.type"));
-    }
-
-    private static ActivityListener Listen(ActivitySource source, Action<Activity> stopped, ActivitySamplingResult sampling) {
-        ActivityListener listener = new() {
-            ShouldListenTo = candidate => ReferenceEquals(candidate, source),
-            Sample = (ref _) => sampling,
-            ActivityStopped = stopped,
-        };
-        ActivitySource.AddActivityListener(listener);
-        return listener;
     }
 }

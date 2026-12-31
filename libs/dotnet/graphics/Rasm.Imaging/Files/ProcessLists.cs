@@ -33,9 +33,12 @@ internal static partial class ProcessLists {
             }
             select (ColorTransform)new ColorTransform.Affine(Matrix4x4.CreateScale(scales.In) * Gamut.Homogeneous(array.Values, columns)
                 * Matrix4x4.CreateScale(1f / scales.Out)));
+
         public static readonly ClfNode Lut1D = new("LUT1D", static (node, scales) => ReadCurve(node, scales, static curve => curve));
+
         public static readonly ClfNode InverseLut1D = new("InverseLUT1D", static (node, scales) => ReadCurve(node, (scales.Out, scales.In), static curve
             => curve.Inverse()), Dialect.Ctf);
+
         public static readonly ClfNode Lut3D = new("LUT3D", static (node, scales) =>
             from array in Values(node)
             from interpolation in Attribute(node, Interpolation).Match(Some: s_interpolations.Read, None: static () => LutInterpolation.Trilinear).ToFin(Malformed(node))
@@ -44,6 +47,7 @@ internal static partial class ProcessLists {
             from cube in LutFormat.Lattice(size, LutFormat.Transposed(array.Values, size, 1f / scales.Out), LutFormat.s_unitDomain, interpolation)
             from table in Indexed(node, scales.In, size, cube)
             select table);
+
         public static readonly ClfNode Range = new("Range", static (node, scales) =>
             from stated in (
                     Bound(node, MinIn, MinOut, scales),
@@ -52,6 +56,7 @@ internal static partial class ProcessLists {
                 .Apply(static (minimum, maximum, clamps) => new ColorTransform.Range(minimum, maximum, clamps)).As()
             from _ in Fault.Unless(Bounded(stated), ImagingReason.Malformed, node.Name.LocalName, Line(node))
             select (ColorTransform)stated);
+
         public static readonly ClfNode Log = new("Log", static (node, _) =>
             from style in Attribute(node, Style).Bind(s_logs.Read).ToFin(Malformed(node))
             from curve in style.Base.Match(
@@ -61,8 +66,10 @@ internal static partial class ProcessLists {
                         ? Converted(node, channels)
                         : Parametric(node, channels, style.Camera)))
             select (ColorTransform)new ColorTransform.Log(curve, style.Inverted));
+
         public static readonly ClfNode Exponent = new("Exponent", static (node, _) => ReadExponent(node, ExponentParams, ExponentValue));
         public static readonly ClfNode Gamma = new("Gamma", static (node, _) => ReadExponent(node, "GammaParams", "gamma"), Dialect.Ctf);
+
         public static readonly ClfNode Cdl = new("ASC_CDL", static (node, _) =>
             from read in (
                     Attribute(node, Style).Match(Some: s_corrections.Read, None: static () => (Clamps: true, Inverted: false)).ToFin(Malformed(node)),
@@ -71,6 +78,7 @@ internal static partial class ProcessLists {
                 .As()
             select (ColorTransform)new ColorTransform.Cdl(
                 read.Values.Slope, read.Values.Offset, read.Values.Power, read.Values.Saturation, read.Style.Clamps, read.Style.Inverted));
+
         public static readonly ClfNode FixedFunction = new("FixedFunction", static (node, _) =>
             from token in Attribute(node, Style).ToFin(Malformed(node))
             from inverted in s_compressions.Read(token).ToFin(Fault.Of(ImagingReason.Unsupported, token, Line(node)))
@@ -102,19 +110,6 @@ internal static partial class ProcessLists {
                 .RunAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static readonly Tokens<(Option<float> Base, bool Camera, bool Inverted)> s_logs = new([
-        ("log10", (10f, false, false)), ("antiLog10", (10f, false, true)), ("log2", (2f, false, false)), ("antiLog2", (2f, false, true)),
-        ("linToLog", (None, false, false)), ("logToLin", (None, false, true)), ("cameraLinToLog", (None, true, false)), ("cameraLogToLin", (None, true, true)),
-    ]);
-    private static readonly Tokens<(ExponentStyle Style, bool Inverted)> s_exponents = new(
-        toSeq(ExponentStyle.Items).Bind(static style => Seq(($"{style.Key}Fwd", (style, false)), ($"{style.Key}Rev", (style, true)))).Strict());
-    private static readonly Tokens<(bool Clamps, bool Inverted)> s_corrections = new([
-        ("Fwd", (true, false)), ("FwdNoClamp", (false, false)), ("Rev", (true, true)), ("RevNoClamp", (false, true)),
-        ("v1.2_Fwd", (true, false)), ("noClampFwd", (false, false)), ("v1.2_Rev", (true, true)), ("noClampRev", (false, true)),
-    ]);
-    private static readonly Tokens<bool> s_compressions = new([("GamutComp13Fwd", false), ("GamutComp13Rev", true)]);
-    private static readonly Tokens<bool> s_clamps = new([("Clamp", true), ("noClamp", false)]);
-    private static readonly Tokens<LutInterpolation> s_interpolations = new([("trilinear", LutInterpolation.Trilinear), ("tetrahedral", LutInterpolation.Tetrahedral)]);
     private const string ProcessListNode = "ProcessList";
     private const string ArrayNode = "Array";
     private const string Dimensions = "dim";
@@ -139,23 +134,40 @@ internal static partial class ProcessLists {
     private const string LinSideOffset = "linSideOffset";
     private const string LinSideBreak = "linSideBreak";
     private const string LinearSlope = "linearSlope";
-    private static readonly Seq<string> s_cineon = ["gamma", "refWhite", "refBlack", "highlight", "shadow"];
     private const string ExponentParams = "ExponentParams";
     private const string ExponentValue = "exponent";
     private const string OffsetValue = "offset";
     private const string Channel = "channel";
-    private static readonly Seq<string> s_channels = ["R", "G", "B"];
     private const string CorrectionNode = "ColorCorrection";
     private const string SopNode = "SOPNode";
     private const string SatNode = "SatNode";
+    private const string Compatible = "compCLFversion";
+    private const string Version = "version";
+
+    private static readonly Tokens<(Option<float> Base, bool Camera, bool Inverted)> s_logs = new([
+        ("log10", (10f, false, false)), ("antiLog10", (10f, false, true)), ("log2", (2f, false, false)), ("antiLog2", (2f, false, true)),
+        ("linToLog", (None, false, false)), ("logToLin", (None, false, true)), ("cameraLinToLog", (None, true, false)), ("cameraLogToLin", (None, true, true)),
+    ]);
+
+    private static readonly Tokens<(ExponentStyle Style, bool Inverted)> s_exponents = new(
+        toSeq(ExponentStyle.Items).Bind(static style => Seq(($"{style.Key}Fwd", (style, false)), ($"{style.Key}Rev", (style, true)))).Strict());
+
+    private static readonly Tokens<(bool Clamps, bool Inverted)> s_corrections = new([
+        ("Fwd", (true, false)), ("FwdNoClamp", (false, false)), ("Rev", (true, true)), ("RevNoClamp", (false, true)),
+        ("v1.2_Fwd", (true, false)), ("noClampFwd", (false, false)), ("v1.2_Rev", (true, true)), ("noClampRev", (false, true)),
+    ]);
+
+    private static readonly Tokens<bool> s_compressions = new([("GamutComp13Fwd", false), ("GamutComp13Rev", true)]);
+    private static readonly Tokens<bool> s_clamps = new([("Clamp", true), ("noClamp", false)]);
+    private static readonly Tokens<LutInterpolation> s_interpolations = new([("trilinear", LutInterpolation.Trilinear), ("tetrahedral", LutInterpolation.Tetrahedral)]);
+    private static readonly Seq<string> s_cineon = ["gamma", "refWhite", "refBlack", "highlight", "shadow"];
+    private static readonly Seq<string> s_channels = ["R", "G", "B"];
     private static readonly XNamespace s_asc = "urn:ASC:CDL:v1.01";
     private static readonly string s_float = Token(OutputDepth.Float32);
+
     private static readonly FrozenDictionary<string, OutputDepth> s_depths = OutputDepth.Items
         .Where(static depth => depth != OutputDepth.UInt14 && depth != OutputDepth.Bit)
         .ToFrozenDictionary(Token, StringComparer.Ordinal);
-
-    private const string Compatible = "compCLFversion";
-    private const string Version = "version";
 
     // --- [READING]
 

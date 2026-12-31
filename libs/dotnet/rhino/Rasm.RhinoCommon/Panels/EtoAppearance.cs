@@ -20,6 +20,7 @@ namespace Rasm.RhinoCommon.Panels;
 
 public static class EtoAppearance {
     private static readonly Lazy<TextBox> s_field = new(static () => new TextBox());
+
     internal static float ControlHeight => s_field.Value.GetPreferredSize().Height;
 
     [SupportedOSPlatformGuard("windows")]
@@ -56,10 +57,10 @@ public static class EtoAppearance {
             Italic = font.Italic,
         };
 
+    public static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
+
     [SupportedOSPlatform("windows")]
     private static NodaTime.Duration Repeated() => NodaTime.Duration.FromMilliseconds(new System.Windows.Controls.Primitives.RepeatButton().Interval);
-
-    public static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
 
     // --- [WATCHING]
 

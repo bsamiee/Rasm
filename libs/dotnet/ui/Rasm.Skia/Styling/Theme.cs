@@ -70,12 +70,6 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
             .Apply(static (_, _, _, _, _) => unit).As().Bind(_ => types[TypeRole.Label].Stem(host.Fonts).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
     }
 
-    private static bool Extent(double value) => value is >= 0d and < double.PositiveInfinity;
-
-    private static bool Ratio(double value) => value is >= 1d and <= 21d;
-
-    private static bool FiniteColor(Unicolour color) => double.IsFinite(color.RelativeLuminance);
-
     internal HashMap<Ink, Unicolour> InksOver(Unicolour seed, Unicolour ground, LuminanceRange beneath, (double Strong, double Soft, double Mark) floors) {
         Unicolour strong = PaneColors.Adjusted(seed.WithAlpha(1d), beneath, floors.Strong, ColorScheme.Gamut).Shade;
         return [(Ink.Strong, strong), (Ink.Soft, Floored(floors.Soft)), (Ink.Mark, Floored(floors.Mark)), (Ink.Faint, strong.WithAlpha((float)ColorScheme.Faint))];
@@ -98,6 +92,10 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
             : PaneColors.Passing(alpha => ink.WithAlpha(alpha).Blend(ground, BlendMode.Normal).Difference(ground, DeltaE.Ok) - steps * ColorScheme.Distinction, 0d, limit)
                 .IfNone(limit);
     }
+
+    private static bool Extent(double value) => value is >= 0d and < double.PositiveInfinity;
+    private static bool Ratio(double value) => value is >= 1d and <= 21d;
+    private static bool FiniteColor(Unicolour color) => double.IsFinite(color.RelativeLuminance);
 }
 
 public sealed record Elevation(float Drop, float Spread, float Strength) {
@@ -281,7 +279,6 @@ public sealed record TierStyle {
         : style with { Backdrop = s_frost, Elevation = 1f });
 
     public Option<Backdrop> Backdrop { get; init; }
-
     public float Elevation { get; init; }
     public Fraction Least { get; init; }
     public Fraction Most { get; init; } = Fraction.MaxValue;
@@ -347,9 +344,7 @@ public sealed record GlassSheet {
     internal bool Mirrors => Room > Fraction.MinValue;
 
     internal float Rim(float corner) => float.Max(1f, float.MaxNumber(Bezel.Least, (float)Bezel.Share * corner));
-
     internal float Slope(float corner) => float.Min(Rise, Thickness) / Rim(corner);
-
     internal float Bend(float corner) => Slope(corner) * (Thickness * (1f - 1f / Index) + Distance * (Index - 1f)) * (1f - (float)Legibility);
 }
 

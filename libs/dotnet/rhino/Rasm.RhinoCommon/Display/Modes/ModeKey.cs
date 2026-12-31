@@ -81,7 +81,6 @@ internal readonly union ModeValue(bool, int, float, Color, Guid, string, ModeVal
             }).IfNone(row.Value) : row.Value));
 
     internal static HashMap<ModeKey, ModeValue> Stated(HashMap<ModeKey, string> rows) => rows.Map(static text => (ModeValue)text);
-
     internal static Option<bool> ReadFlag(string text) => text switch { Yes => Some(value: true), No => Some(value: false), _ => None };
 
     internal static Option<T> Choice<T>(string text) where T : struct, Enum
@@ -106,6 +105,8 @@ internal sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
         SectionRegex = Sections,
         CommentRegex = EmptyTextures,
     };
+
+    internal static ModeTable Unconfigured { get; } = new(HashMap<ModeKey, string>());
 
     [GeneratedRegex(@"^\[.*\]$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Sections { get; }
@@ -150,17 +151,12 @@ internal sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     // --- [MERGES]
 
-    internal static ModeTable Unconfigured { get; } = new(HashMap<ModeKey, string>());
+    internal ModeTable Unregistered => new(Rows.Filter(static (key, _) => !key.IsRegistration));
+    internal ModeTable Registered => new(Rows.Filter(static (key, _) => key.IsRegistration));
+    internal ModeTable Owned => new(Rows.Filter(static (key, _) => key != ModeKey.Order && key != ModeKey.DerivedFrom));
 
     internal ModeTable With(ModeTable over) => new(Rows.AddOrUpdateRange(over.Rows.AsIterable()));
-
     internal ModeTable Named(string name) => new(Rows.AddOrUpdate(ModeKey.Name, name));
-
-    internal ModeTable Unregistered => new(Rows.Filter(static (key, _) => !key.IsRegistration));
-
-    internal ModeTable Registered => new(Rows.Filter(static (key, _) => key.IsRegistration));
-
-    internal ModeTable Owned => new(Rows.Filter(static (key, _) => key != ModeKey.Order && key != ModeKey.DerivedFrom));
 
     internal ModeTable Rebasing(ModeTable previous, ModeTable next)
         => new ModeTable(next.Rows.Filter((key, _) => Rows.ContainsKey(key) || !previous.Rows.ContainsKey(key)))
@@ -170,11 +166,11 @@ internal sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Keys) {
     internal static ModePatch Empty { get; } = new(ModeTable.Unconfigured, []);
 
-    internal ModePatch With(ModePatch later)
-        => new(Table.With(later.Table), Keys.AddOrUpdateRange(later.Keys.AsIterable()));
-
     internal ModePatch WithoutRegistration
         => new(Table.Unregistered, Keys.Filter(static (key, _) => !key.IsRegistration));
+
+    internal ModePatch With(ModePatch later)
+        => new(Table.With(later.Table), Keys.AddOrUpdateRange(later.Keys.AsIterable()));
 
     internal static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<ModeTable> current = default, Option<FolderPath> package = default) {
         HashMap<ModeKey, ModeValue> stated = keys.Map((key, value) => value is ModeValue.Bits bits

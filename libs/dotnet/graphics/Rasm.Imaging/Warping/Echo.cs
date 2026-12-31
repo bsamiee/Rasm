@@ -8,7 +8,6 @@ namespace Rasm.Imaging.Warping;
 
 public sealed partial record Echo : IEffect<Echo> {
     public bool Idle => Count is 1 || Decay is 0f;
-
     public EffectNeeds Needs => new() { Time = true, Shot = true };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)

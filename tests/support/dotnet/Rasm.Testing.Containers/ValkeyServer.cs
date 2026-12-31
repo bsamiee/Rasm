@@ -13,5 +13,4 @@ public abstract class ValkeyServer(IMessageSink sink, params string[] settings) 
 }
 
 public sealed class DurableValkey(IMessageSink sink) : ValkeyServer(sink, "--appendonly", "yes");
-
 public sealed class EvictingValkey(IMessageSink sink) : ValkeyServer(sink, "--maxmemory-policy", "allkeys-lru");

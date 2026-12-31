@@ -54,7 +54,6 @@ public static class Effects {
             => items.PickM(item => predicate(item).Map(keep => keep ? Some(item) : None));
 
         public IO<bool> ExistsM(Func<TItem, IO<bool>> predicate) => items.FindM(predicate).Map(static found => found.IsSome);
-
         public IO<bool> ForAllM(Func<TItem, IO<bool>> predicate) => items.FindM(item => predicate(item).Map(static passed => !passed)).Map(static failed => failed.IsNone);
     }
 
@@ -152,7 +151,6 @@ public static class IOResources {
 
     extension<T>(K<IO, T> acquire) where T : IAsyncDisposable {
         public IO<TResult> Using<TResult>(Func<T, K<IO, TResult>> body) => acquire.Using(body, static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit()));
-
         public IO<TResult> Transferring<TResult>(Func<T, K<IO, TResult>> body) => acquire.Transferring(body, static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit()));
     }
 

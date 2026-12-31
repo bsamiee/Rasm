@@ -11,15 +11,18 @@ namespace Rasm.RhinoCommon.PlugIns.HostViews;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ViewCatalog(Seq<HostView> Rows) {
-    internal Option<string> Help { get; init; }
-
     private static readonly ConditionalWeakTable<HostSession, Ref<Option<Owned<ViewCatalog>>>> s_loaded = [];
 
-    private static Ref<Option<Owned<ViewCatalog>>> Registration(HostSession session)
-        => s_loaded.GetValue(session, static _ => Ref(Option<Owned<ViewCatalog>>.None));
+    internal Option<string> Help { get; init; }
 
     internal static Fin<ViewCatalog> Current
         => Session.Current.Bind(static session => Registration(session).Value.Map(static held => held.Value).ToFin(Fault.Of(RhinoReason.Unavailable, session.Assembly)));
+
+    internal static IO<Unit> ResetMessageBoxes
+        => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).IterM(static shows => shows.Write(value: true)));
+
+    private static Ref<Option<Owned<ViewCatalog>>> Registration(HostSession session)
+        => s_loaded.GetValue(session, static _ => Ref(Option<Owned<ViewCatalog>>.None));
 
     internal static Option<string> Topic(Option<string> declared)
         => (declared || Current.ToOption().Bind(static catalog => catalog.Help)).Filter(static topic => !string.IsNullOrWhiteSpace(topic));
@@ -28,9 +31,6 @@ internal sealed record ViewCatalog(Seq<HostView> Rows) {
         => IO.lift(static () => Session.Current).Bind(session => Scopes.Replace(Registration(session),
             from registered in unless(RhinoApp.IsRunningHeadless, catalog.Registered).As()
             select catalog)).Map(unit).Scoped().OnMainThread;
-
-    internal static IO<Unit> ResetMessageBoxes
-        => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).IterM(static shows => shows.Write(value: true)));
 
     private Seq<T> Listed<T>() where T : HostView => toSeq(Rows.OfType<T>()).Filter(static view => view.Presentation.Platforms.IsCurrent).Strict();
 

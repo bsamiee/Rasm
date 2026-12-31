@@ -110,8 +110,6 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
                 : Fault.Of(RhinoReason.Declined, Diagnosis.Located(tolerances.Absolute, pieces, DefectKind.NakedEdges)))
             select pieces).BracketFail();
 
-    // --- [STATIONS]
-
     private Fin<Arris> Read(Tolerances tolerances, Brep brep, int index, Law law)
         => from bounded in Conversions.Within(index, brep.Edges.Count)
            let edge = brep.Edges[index]
@@ -143,9 +141,11 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
 public closed record FilletSection {
     public static FilletSection Chamfer { get; } = new Plain(nameof(Chamfer),
         static (engine, railDegree, extend, fillets) => engine.Lines(railDegree, extend, fillets), Brep.FilletSurfaceSettings.CreateChamferSettings);
+
     public static FilletSection Arc { get; } = new Plain(nameof(Arc),
         static (engine, railDegree, extend, fillets) => engine.RationalArcs(railDegree, extend, fillets),
         static (radius, _, tolerance, trim, extend) => Brep.FilletSurfaceSettings.CreateRationalArcSettings(radius, tolerance, trim, extend));
+
     public static FilletSection G2 { get; } = new Plain(nameof(G2),
         static (engine, railDegree, extend, fillets) => engine.G2ChordalQuintic(railDegree, extend, fillets),
         static (radius, _, tolerance, trim, extend) => Brep.FilletSurfaceSettings.CreateG2BlendSettings(radius, tolerance, trim, extend));

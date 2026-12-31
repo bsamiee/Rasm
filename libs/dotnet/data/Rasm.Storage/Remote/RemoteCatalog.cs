@@ -47,7 +47,6 @@ public sealed class RemoteCatalog {
         private Operation<Reply> Encoded(Operation<Seq<T>> rows) => rows.MapFin(items => items.Traverse(Codec.Encode).As().Map<Reply>(static payloads => new Reply.Encoded(payloads)));
 
         private static Fin<FieldUpdate<T>> Field((string Column, Option<FilterValue> Value) item) => ColumnRef<T>.Named(item.Column).Map(column => new FieldUpdate<T>(column, item.Value));
-
         private static Reply Count(long rows) => new Reply.Count(Some(rows));
     }
 
@@ -57,12 +56,14 @@ public sealed class RemoteCatalog {
         | StoreCapabilities.PresignBlob | StoreCapabilities.Stages | StoreCapabilities.Search | StoreCapabilities.Cache | StoreCapabilities.Watch
         | StoreCapabilities.Follow | StoreCapabilities.Publish | StoreCapabilities.BatchMatching | StoreCapabilities.DocumentBatchMatching;
 
+    public static RemoteCatalog Empty { get; } = new(HashMap<string, Entry>(), RemoteLimits.Default);
+
     private readonly HashMap<string, Entry> _entries;
     private readonly RemoteLimits _limits;
 
     private RemoteCatalog(HashMap<string, Entry> entries, RemoteLimits limits) => (_entries, _limits) = (entries, limits);
 
-    public static RemoteCatalog Empty { get; } = new(HashMap<string, Entry>(), RemoteLimits.Default);
+    // --- [REGISTRATION]
 
     public RemoteCatalog WithType<T>(StoreCodec<T> codec) where T : class => WithType(typeof(T).FullName ?? typeof(T).Name, codec);
 
@@ -73,6 +74,8 @@ public sealed class RemoteCatalog {
 
     internal Option<(string Name, StoreCodec<T> Codec)> Registration<T>() where T : class
         => toSeq(_entries.AsIterable()).Choose(static row => row.Value is Entry<T> typed ? Some((Name: row.Key, typed.Codec)) : None).Head;
+
+    // --- [DISPATCH]
 
     public IO<Unit> Handle(Store target, PipeReader input, PipeWriter output)
         => Frame.Read(input, _limits)

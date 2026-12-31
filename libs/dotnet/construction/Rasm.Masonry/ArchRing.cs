@@ -8,26 +8,18 @@ namespace Rasm.Masonry;
 
 public sealed record ArchOrder {
     public int Headers { get; init => field = int.Max(1, value); } = 1;
-
     public double Thickness { get; init; } = 1d;
-
     public bool Strip { get; init; }
-
     public Option<double> Length { get; init; }
-
     public double Proud { get; init; }
-
     public double Toothed { get; init; }
-
     public bool Open { get; init; }
-
     public double Returns { get; init; }
 
     [Display(Name = "Whole bricks")]
     public bool Rough { get; init; }
 
     public UnitKind Kind { get; init; } = UnitKind.Voussoir;
-
     public Option<double> Depth { get; init; }
 
     [JsonIgnore]
@@ -48,7 +40,6 @@ public sealed record ArchScreen(
     double Height,
     double Depth) {
     public double Back { get; init; }
-
     public bool Closed { get; init; }
 
     public ArchScreen Scaled(double along, double up, double through) => this with { Length = Length * along, Height = Height * up, Depth = Depth * through, Back = Back * through };
@@ -61,8 +52,8 @@ public sealed record ArchRing(
     internal const double DefaultSlope = double.Pi / 3d;
 
     public ArcCorner Corner { get; init; } = ArcCorner.Extended;
-
     public double Taper { get; init; } = 1d;
+    public Option<ArchScreen> Screen { get; init; }
 
     [JsonIgnore]
     [Display(Name = "Ring at the foot")]
@@ -74,7 +65,6 @@ public sealed record ArchRing(
     public int Count { get; init => field = Keystone ? value | 1 : value; } = 13;
 
     public double Joint { get; init; }
-
     public Seq<ArchOrder> Orders { get; init => field = value.IsEmpty ? [new()] : value.Strict(); } = [new()];
 
     [Display(Name = "Level courses")]
@@ -98,20 +88,8 @@ public sealed record ArchRing(
     [Display(Name = "Keystone")]
     public double KeyWidth { get; init; } = 1.25;
 
-    [JsonIgnore]
-    public double Widths => Keystone ? Count - 1d + KeyWidth : Count;
-
     public double Projection { get; init; } = 0.25;
-
-    [JsonIgnore]
-    [Display(Name = "Above the ring")]
-    public double KeyProjection => Keystone ? Crown * Projection : 0d;
-
     public double Drop { get; init; }
-
-    [JsonIgnore]
-    [Display(Name = "Keystone drop")]
-    public double KeyDrop => Keystone ? Crown * Drop : 0d;
 
     [Display(Name = "Keystone out of the wall")]
     public double KeyProud { get; init; }
@@ -119,9 +97,16 @@ public sealed record ArchRing(
     [Display(Name = "Stones stepping up")]
     public int KeySteps { get; init => field = int.Max(0, value); }
 
-    // --- [SCREEN]
+    [JsonIgnore]
+    public double Widths => Keystone ? Count - 1d + KeyWidth : Count;
 
-    public Option<ArchScreen> Screen { get; init; }
+    [JsonIgnore]
+    [Display(Name = "Above the ring")]
+    public double KeyProjection => Keystone ? Crown * Projection : 0d;
+
+    [JsonIgnore]
+    [Display(Name = "Keystone drop")]
+    public double KeyDrop => Keystone ? Crown * Drop : 0d;
 
     // --- [JAMBS]
 
@@ -138,7 +123,6 @@ public sealed record ArchRing(
     public bool Square => LeftJamb is 0d && RightJamb is 0d;
 
     public double Splay(double depth) => depth * (double.Tan(LeftJamb) + double.Tan(RightJamb));
-
     public double Skew(double depth) => depth * (double.Tan(RightJamb) - double.Tan(LeftJamb)) / 2d;
 
     // --- [SIZE]

@@ -15,6 +15,11 @@ public enum StripStyle { Unset, Single, Double, HalfLeft, HalfRight }
 public readonly union SubDTag(SubDEdgeTag, SubDVertexTag);
 
 internal sealed record SubDStage(GeometryEdit Edit, SubD Staged, Conditions Conditions, bool Report) {
+    internal IO<Unit> Settled => IO.lift(() => {
+        Staged.UpdateAllTagsAndSectorCoefficients();
+        Staged.UpdateSurfaceMeshCache(lazyUpdate: true);
+    });
+
     // --- [RESULTS]
 
     internal IO<EditShapes> Unchanged<T>(IO<T> edit) => edit.Map(_ => new EditShapes(Staged) { Correspondence = Some((true, Seq<(ComponentIndex, ComponentIndex)>())) });
@@ -38,11 +43,6 @@ internal sealed record SubDStage(GeometryEdit Edit, SubD Staged, Conditions Cond
     internal static IO<EditShapes> Invalid(object value) => IO.fail<EditShapes>(Fault.Of(RhinoReason.Invalid, value));
 
     // --- [STEPS]
-
-    internal IO<Unit> Settled => IO.lift(() => {
-        Staged.UpdateAllTagsAndSectorCoefficients();
-        Staged.UpdateSurfaceMeshCache(lazyUpdate: true);
-    });
 
     internal IO<Seq<int>> Held(ComponentIndexType kind, Seq<uint> ids) => IO.lift(() => Staged.Within(kind, ids.Map(static id => unchecked((int)id))));
 
@@ -127,7 +127,6 @@ public closed record SubDEdit : GeometryEdit {
 
     public sealed record Bridge(SubDChain From, SubDChain To) : SubDEdit {
         public SubDEdgeTag EdgeTag { get; init; } = SubDEdgeTag.Smooth;
-
         public SubDEdgeTag BoundaryTag { get; init; } = SubDEdgeTag.Smooth;
     }
 
@@ -147,7 +146,6 @@ public closed record SubDEdit : GeometryEdit {
         [Range(0d, 1d)] public double Location { get; init; } = 0.5;
 
         public bool RequireAll { get; init; }
-
         public SubDEdgeTag EdgeTag { get; init; } = SubDEdgeTag.Smooth;
     }
 
@@ -158,9 +156,7 @@ public closed record SubDEdit : GeometryEdit {
         [property: Range(0d, double.MaxValue)] double Aspect,
         [property: Range(0d, double.Pi / 2d)] double Angle) : SubDEdit {
         public bool Boundaries { get; init; } = true;
-
         public bool CreaseEdges { get; init; } = true;
-
         public bool SmoothEdges { get; init; } = true;
     }
 
@@ -175,7 +171,6 @@ public closed record SubDEdit : GeometryEdit {
     // --- [COMPONENTS]
 
     public sealed record Interpolate(Seq<(uint Vertex, Point3d To)> Points) : SubDEdit;
-
     public sealed record Tag(Seq<uint> At, SubDTag Value) : SubDEdit;
 
     // --- [SYMMETRY]
@@ -184,7 +179,6 @@ public closed record SubDEdit : GeometryEdit {
 
     public sealed record OnPlane(Plane Plane) : SubDEdit {
         public Option<double> Distance { get; init; }
-
         public bool Deletes { get; init; }
     }
 
@@ -195,7 +189,6 @@ public closed record SubDEdit : GeometryEdit {
     // --- [WITHOUT_SETTINGS]
 
     public static SubDEdit CullDegenerate { get; } = new Plain(nameof(CullDegenerate), static stage => stage.Applied(rhino_subd_edit_kind.cull_degenerate, default));
-
     public static SubDEdit PackFaces { get; } = new Plain(nameof(PackFaces), static stage => stage.Unchanged(IO.lift(stage.Staged.PackFaces)));
 
     private sealed record Plain(string Name, Func<SubDStage, IO<EditShapes>> Change) : SubDEdit {
@@ -294,9 +287,7 @@ public closed record SubDEdit : GeometryEdit {
 
 public sealed record SubDSymmetry {
     public Option<Plane> Mirror { get; init; }
-
     public Option<(Line Axis, uint Count)> Turns { get; init; }
-
     public bool World { get; init; }
 
     public static unsafe IO<Option<(SubDSymmetry Symmetry, bool Holds)>> Of(SubD subd)

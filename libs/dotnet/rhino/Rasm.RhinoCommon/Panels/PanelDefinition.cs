@@ -31,15 +31,12 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public Type Identity { get; init; } = typeof(TState);
     public PanelType Kind { get; init; } = PanelType.PerDoc;
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
-
     public Option<Func<WidgetState<TState>, ViewportRef, Widget>> InViewport { get; init; }
-
     public Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> Drafted { get; init; } = static (_, _) => unitIO;
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
     public Func<TState, Seq<BoundingBox>> Subjects { get; init; } = static _ => [];
     public Option<Func<TState, DataTransfer, ViewportRef, Point2d, Option<IO<Unit>>>> Placed { get; init; }
-
     public bool PointerDepth { get; init; }
     public DockPlacement Placement { get; init; } = new DockPlacement.Last();
     public required TimeProvider Clock { get; init; }
@@ -48,8 +45,6 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
         get => field ?? new(Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name));
         init;
     }
-
-    private CommandPresentation Titled => Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) };
 
     public HostView.Panel Panel
         => new() {
@@ -63,6 +58,14 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
 
     public CommandDefinition Open
         => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Titled };
+
+    internal Preference<SessionLayout> Layout
+        => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(HostView.IdOf(Identity).ToString("D", CultureInfo.InvariantCulture))));
+
+    private CommandPresentation Titled => Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) };
+    private DocumentSlot<ShownInterface<TState>> Shown => new(Identity.GUID);
+
+    // --- [COMMANDS]
 
     public CommandDefinition Editing(
         Func<RhinoDoc, IO<Unit>>? opened = null,
@@ -105,19 +108,16 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
                 new Bound<string>(new Key.Named(nameof(Tool<>.Search)), nameof(Tool<>.Search), None, static _ => unitIO));
     }
 
-    public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
-        => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,
-            HeadlessSources.None);
-
-    internal Preference<SessionLayout> Layout
-        => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(HostView.IdOf(Identity).ToString("D", CultureInfo.InvariantCulture))));
-
     // --- [SESSIONS]
 
     public IO<ShownInterface<TState>> Show(RhinoDoc doc, bool expand = false)
         => (from shown in Shown.GetOrAdd(doc, ShownInterface<TState>.Opened(this, doc, State(doc), Some(Panel.Host)))
             from placed in when(expand, shown.Arrange(static layout => layout with { Panel = PanelState.Docked })).As()
             select shown).OnMainThread;
+
+    public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
+        => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,
+            HeadlessSources.None);
 
     public IO<Unit> Ask<TAnswer>(RhinoDoc doc, Question<TAnswer> question, Func<TAnswer, IO<Unit>> accepted) where TAnswer : notnull
         => IO.lift(() => ignore(Session.StartAsync(Show(doc)
@@ -130,9 +130,6 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     }
 
     public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden) => Show(doc).Bind(shown => shown.Arrange(layout => layout with { Panel = layout.Panel == PanelState.Docked ? hidden : PanelState.Docked })).OnMainThread;
-
-    private DocumentSlot<ShownInterface<TState>> Shown => new(Identity.GUID);
-
     internal IO<Unit> Register(RhinoDoc doc) => Scopes.Released(Shown.Remove(doc).Map(unit));
 
     // --- [EDITING]
@@ -162,6 +159,8 @@ internal sealed class DockedPane(
             next => stored.Swap(next).Bind(restore => Preference.Exchange(Apply(next.Panel), restore)).Map(unit),
             Some(stored.Signal + HostEvent.Of(presence).Choose(static state => state.Prior).Signal())).State;
 
+    internal IO<Unit> Closed => Transition(static current => Conversions.Present(current == PanelState.Docked, PanelState.Closed)).Map(unit);
+
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
            from visible in panel.Traverse(host => host.Visible(doc)).As()
@@ -177,8 +176,6 @@ internal sealed class DockedPane(
            let opened = dock.Transition(static current => Conversions.Present(current != PanelState.Docked, PanelState.Docked)).Map(unit)
            from watched in panel.Traverse(host => host.Shown(doc).Within(selected => selected ? opened : dock.Closed)).As()
            select dock;
-
-    internal IO<Unit> Closed => Transition(static current => Conversions.Present(current == PanelState.Docked, PanelState.Closed)).Map(unit);
 
     internal IO<Unit> Change(Func<SessionLayout, SessionLayout> change) => Layout.Write(new Commit<SessionLayout>(nameof(SessionLayout), layout => change(layout)));
 

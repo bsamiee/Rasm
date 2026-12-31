@@ -41,8 +41,12 @@ file sealed class ProcessEnd(Action<Unit> ended) : IDisposable {
 
 public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersion, bool IsHeadless, bool IsBatchMode, bool IsUnattended) {
     private const string PackageDirectoriesVariable = "RHINO_PACKAGE_DIRS";
+
     private static readonly Atom<bool> s_initialized = Atom(value: false);
     private static readonly AtomHashMap<string, IO<Unit>> s_reloads = AtomHashMap<string, IO<Unit>>();
+
+    public static HostEvent<Unit> Ending { get; } = new(nameof(Ending), static deliver => ApplicationEvents.Closing.Subscribe(deliver)
+        >> IO.lift(() => HostUtils.RegisterStaticIDisposable(new ProcessEnd(deliver))));
 
     public static IO<Option<RhinoProcess>> Current
         => IO.lift(static () => HostUtils.RunningInRhino
@@ -50,9 +54,6 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
             : None);
 
     // --- [LIFETIME]
-
-    public static HostEvent<Unit> Ending { get; } = new(nameof(Ending), static deliver => ApplicationEvents.Closing.Subscribe(deliver)
-        >> IO.lift(() => HostUtils.RegisterStaticIDisposable(new ProcessEnd(deliver))));
 
     public static IO<Unit> Interactive => IO.lift(static () => RhinoApp.IsRunningUnattended ? Fin.Fail<Unit>(Errors.Cancelled) : unit);
 

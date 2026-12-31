@@ -17,10 +17,54 @@ namespace Rasm.Imaging.Color;
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial record Gamut : IConvertible<string> {
     private const string PrimariesForm = "primaries";
+
     private static readonly WhitePoint s_d65 = XyzConfiguration.D65.WhitePoint;
+
+    public static Gamut StandardRgb { get; } = new(RgbConfiguration.StandardRgb) { Key = "standard-rgb", InteropId = "lin_rec709_scene", Cicp = CicpColorPrimaries.ItuRBt709_6 };
+    public static Gamut DisplayP3 { get; } = new(RgbConfiguration.DisplayP3) { Key = "display-p3", InteropId = "lin_p3d65_scene", Cicp = CicpColorPrimaries.SmpteEg432_1 };
+    public static Gamut Rec2020 { get; } = new(RgbConfiguration.Rec2020) { Key = "rec2020", InteropId = "lin_rec2020_scene", Cicp = CicpColorPrimaries.ItuRBt2020_2 };
+    public static Gamut Acescg { get; } = new(RgbConfiguration.Acescg) { Key = "acescg", InteropId = "lin_ap1_scene" };
+    public static Gamut EGamut { get; } = new(Primaries.FilmlightEgamut, "E-Gamut") { Key = "e-gamut", InteropId = "blender:lin_egamut_scene" };
+
+    public static Seq<Gamut> Known { get; } = [
+        StandardRgb, DisplayP3, Rec2020,
+        new(RgbConfiguration.Rec601Line625) { Key = "rec601-line-625", Cicp = CicpColorPrimaries.ItuRBt601_7_625 },
+        new(RgbConfiguration.Rec601Line525) { Key = "rec601-line-525", Cicp = CicpColorPrimaries.ItuRBt601_7_525 },
+        new(RgbConfiguration.Ntsc) { Key = "ntsc", Cicp = CicpColorPrimaries.ItuRBt470_6M },
+        new(new(0.681, 0.319), new(0.243, 0.692), new(0.145, 0.049), RgbConfiguration.Ntsc.WhitePoint, "Generic Film") { Key = "generic-film", Cicp = CicpColorPrimaries.GenericFilm },
+        new(new(0.63, 0.34), new(0.295, 0.605), new(0.155, 0.077), s_d65, "EBU Tech. 3213-E") { Key = "ebu-tech-3213-e", Cicp = CicpColorPrimaries.EbuTech3213E },
+        new(RgbModels.DisplayP3.R, RgbModels.DisplayP3.G, RgbModels.DisplayP3.B, new(0.314, 0.351), "DCI-P3") { Key = "dci-p3", Cicp = CicpColorPrimaries.SmpteRp431_2 },
+        new(RgbConfiguration.A98) { Key = "a98", InteropId = "lin_adobergb_scene" },
+        Acescg,
+        new(RgbConfiguration.Aces20651) { Key = "aces20651", InteropId = "lin_ap0_scene" },
+        new(RgbConfiguration.ProPhoto) { Key = "pro-photo" },
+        EGamut,
+        new(Primaries.ArriWideGamut3, "ARRI Wide Gamut 3") { Key = "arri-wide-gamut-3" },
+        new(Primaries.ArriWideGamut4, "ARRI Wide Gamut 4") { Key = "arri-wide-gamut-4" },
+        new(Primaries.SonySgamut3, "S-Gamut3") { Key = "s-gamut3" },
+        new(Primaries.SonySgamut3Cine, "S-Gamut3.Cine") { Key = "s-gamut3-cine" },
+        new(Primaries.SonyVeniceSgamut3, "Venice S-Gamut3") { Key = "venice-s-gamut3" },
+        new(Primaries.SonyVeniceSgamut3Cine, "Venice S-Gamut3.Cine") { Key = "venice-s-gamut3-cine" },
+        new(Primaries.CanonCinemaGamut, "Cinema Gamut") { Key = "cinema-gamut" },
+        new(Primaries.RedWideGamut, "REDWideGamutRGB") { Key = "red-wide-gamut-rgb" },
+        new(Primaries.PanasonicVgamut, "V-Gamut") { Key = "v-gamut" },
+        new(Primaries.DjiDgamut, "D-Gamut") { Key = "d-gamut" },
+        new(Primaries.GoproProtune, "Protune Native") { Key = "protune-native" },
+        new(Primaries.BlackmagicWideGamut, "Blackmagic Wide Gamut") { Key = "blackmagic-wide-gamut" },
+        new(Primaries.DavinciWideGamut, "DaVinci Wide Gamut") { Key = "davinci-wide-gamut" },
+        new(Primaries.AppleWideGamut, "Apple Wide Gamut") { Key = "apple-wide-gamut" },
+    ];
 
     private readonly Vector256<float> _primaries;
     private readonly Configuration _native;
+
+    public Configuration Configuration { get; }
+    public Matrix4x4 ToXyz { get; }
+    public Matrix4x4 FromXyz { get; }
+    public Vector3 Luminance { get; }
+    internal Option<string> InteropId { get; private init; }
+    internal Option<CicpColorPrimaries> Cicp { get; private init; }
+    private Option<string> Key { get; init; }
 
     private Gamut(RgbConfiguration rgb) {
         Configuration = new(rgb);
@@ -38,11 +82,6 @@ public sealed partial record Gamut : IConvertible<string> {
 
     private Gamut(Primaries published, string name)
         : this(new(published.RedX, published.RedY), new(published.GreenX, published.GreenY), new(published.BlueX, published.BlueY), s_d65, name) { }
-
-    public Configuration Configuration { get; }
-    public Matrix4x4 ToXyz { get; }
-    public Matrix4x4 FromXyz { get; }
-    public Vector3 Luminance { get; }
 
     internal Seq<double> Coordinates
         => Seq(Configuration.Rgb.ChromaticityR, Configuration.Rgb.ChromaticityG, Configuration.Rgb.ChromaticityB, Configuration.Rgb.WhitePoint.Chromaticity).Bind(static point => Seq(point.X, point.Y)).Strict();
@@ -100,45 +139,6 @@ public sealed partial record Gamut : IConvertible<string> {
 
     // --- [CATALOG]
 
-    public static Gamut StandardRgb { get; } = new(RgbConfiguration.StandardRgb) { Key = "standard-rgb", InteropId = "lin_rec709_scene", Cicp = CicpColorPrimaries.ItuRBt709_6 };
-    public static Gamut DisplayP3 { get; } = new(RgbConfiguration.DisplayP3) { Key = "display-p3", InteropId = "lin_p3d65_scene", Cicp = CicpColorPrimaries.SmpteEg432_1 };
-    public static Gamut Rec2020 { get; } = new(RgbConfiguration.Rec2020) { Key = "rec2020", InteropId = "lin_rec2020_scene", Cicp = CicpColorPrimaries.ItuRBt2020_2 };
-    public static Gamut Acescg { get; } = new(RgbConfiguration.Acescg) { Key = "acescg", InteropId = "lin_ap1_scene" };
-    public static Gamut EGamut { get; } = new(Primaries.FilmlightEgamut, "E-Gamut") { Key = "e-gamut", InteropId = "blender:lin_egamut_scene" };
-
-    public static Seq<Gamut> Known { get; } = [
-        StandardRgb, DisplayP3, Rec2020,
-        new(RgbConfiguration.Rec601Line625) { Key = "rec601-line-625", Cicp = CicpColorPrimaries.ItuRBt601_7_625 },
-        new(RgbConfiguration.Rec601Line525) { Key = "rec601-line-525", Cicp = CicpColorPrimaries.ItuRBt601_7_525 },
-        new(RgbConfiguration.Ntsc) { Key = "ntsc", Cicp = CicpColorPrimaries.ItuRBt470_6M },
-        new(new(0.681, 0.319), new(0.243, 0.692), new(0.145, 0.049), RgbConfiguration.Ntsc.WhitePoint, "Generic Film") { Key = "generic-film", Cicp = CicpColorPrimaries.GenericFilm },
-        new(new(0.63, 0.34), new(0.295, 0.605), new(0.155, 0.077), s_d65, "EBU Tech. 3213-E") { Key = "ebu-tech-3213-e", Cicp = CicpColorPrimaries.EbuTech3213E },
-        new(RgbModels.DisplayP3.R, RgbModels.DisplayP3.G, RgbModels.DisplayP3.B, new(0.314, 0.351), "DCI-P3") { Key = "dci-p3", Cicp = CicpColorPrimaries.SmpteRp431_2 },
-        new(RgbConfiguration.A98) { Key = "a98", InteropId = "lin_adobergb_scene" },
-        Acescg,
-        new(RgbConfiguration.Aces20651) { Key = "aces20651", InteropId = "lin_ap0_scene" },
-        new(RgbConfiguration.ProPhoto) { Key = "pro-photo" },
-        EGamut,
-        new(Primaries.ArriWideGamut3, "ARRI Wide Gamut 3") { Key = "arri-wide-gamut-3" },
-        new(Primaries.ArriWideGamut4, "ARRI Wide Gamut 4") { Key = "arri-wide-gamut-4" },
-        new(Primaries.SonySgamut3, "S-Gamut3") { Key = "s-gamut3" },
-        new(Primaries.SonySgamut3Cine, "S-Gamut3.Cine") { Key = "s-gamut3-cine" },
-        new(Primaries.SonyVeniceSgamut3, "Venice S-Gamut3") { Key = "venice-s-gamut3" },
-        new(Primaries.SonyVeniceSgamut3Cine, "Venice S-Gamut3.Cine") { Key = "venice-s-gamut3-cine" },
-        new(Primaries.CanonCinemaGamut, "Cinema Gamut") { Key = "cinema-gamut" },
-        new(Primaries.RedWideGamut, "REDWideGamutRGB") { Key = "red-wide-gamut-rgb" },
-        new(Primaries.PanasonicVgamut, "V-Gamut") { Key = "v-gamut" },
-        new(Primaries.DjiDgamut, "D-Gamut") { Key = "d-gamut" },
-        new(Primaries.GoproProtune, "Protune Native") { Key = "protune-native" },
-        new(Primaries.BlackmagicWideGamut, "Blackmagic Wide Gamut") { Key = "blackmagic-wide-gamut" },
-        new(Primaries.DavinciWideGamut, "DaVinci Wide Gamut") { Key = "davinci-wide-gamut" },
-        new(Primaries.AppleWideGamut, "Apple Wide Gamut") { Key = "apple-wide-gamut" },
-    ];
-
-    internal Option<string> InteropId { get; private init; }
-    internal Option<CicpColorPrimaries> Cicp { get; private init; }
-    private Option<string> Key { get; init; }
-
     internal static Option<Gamut> OfInterop(string id) => Known.Find(known => known.InteropId == Some(id));
 
     public string ToValue() => Key.IfNone(Configuration.Rgb.Name);
@@ -156,7 +156,7 @@ public sealed partial record Gamut : IConvertible<string> {
             _ => Known.Find(known => known.Key == Some(value)).ToFin(Fault.Of(ImagingReason.Missing, value)),
         };
 
-    // --- [CONVERSION]
+    // --- [CONVERSIONS]
 
     public Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : ToXyz * target.FromXyz;
 

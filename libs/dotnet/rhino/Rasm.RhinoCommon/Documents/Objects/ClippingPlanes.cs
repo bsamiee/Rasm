@@ -13,9 +13,7 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 public closed record ClipParticipation {
     public sealed record Everything : ClipParticipation;
-
     public sealed record Only(HashSet<Guid> Objects, HashSet<int> Layers) : ClipParticipation;
-
     public sealed record Except(HashSet<Guid> Objects, HashSet<int> Layers) : ClipParticipation;
 
     private Option<(HashSet<Guid> Objects, HashSet<int> Layers, bool Excluded)> Listed
@@ -24,8 +22,6 @@ public closed record ClipParticipation {
             Only only => Some((only.Objects, only.Layers, Excluded: false)),
             Except except => Some((except.Objects, except.Layers, Excluded: true)),
         };
-
-    private static ClipParticipation Of(HashSet<Guid> objects, HashSet<int> layers, bool excluded) => excluded ? new Except(objects, layers) : new Only(objects, layers);
 
     public static ClipParticipation Of(ClippingPlaneSurface surface) {
         surface.GetClipParticipation(out System.Collections.Generic.IEnumerable<Guid> objects, out System.Collections.Generic.IEnumerable<int> layers, out bool exclusion);
@@ -46,6 +42,8 @@ public closed record ClipParticipation {
         _ = Listed.Match(Some: held => surface.SetClipParticipation(held.Objects, held.Layers, held.Excluded), None: surface.ClearClipParticipationLists);
         surface.ParticipationListsEnabled = Listed.IsSome;
     }
+
+    private static ClipParticipation Of(HashSet<Guid> objects, HashSet<int> layers, bool excluded) => excluded ? new Except(objects, layers) : new Only(objects, layers);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -79,8 +77,6 @@ public static unsafe class ClippingPlanes {
                     Some(ObjectModes.Ignored));
             })
             .OnMainThread;
-
-    // --- [DYNAMIC_DISPLAY]
 
     public static IO<bool> DynamicDisplay(RhinoDoc doc, Guid id, Option<bool> enabled = default)
         => IO.lift(() => Native.Value<bool>(id, held => Native.Sent(enabled, stated => NativeMethods.rhino_clipping_dynamic_display_set(Native.Address(doc, id), stated, held)))).OnMainThread;

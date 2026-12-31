@@ -4,9 +4,6 @@ namespace Rasm.Drafting;
 
 [SmartEnum]
 public sealed partial class DraftingReason : IFaultReason {
-
-    // --- [VALUES]
-
     public static readonly DraftingReason Blank = new("is blank");
     public static readonly DraftingReason Empty = new("has no entries");
     public static readonly DraftingReason Range = new("is out of range");
@@ -14,8 +11,6 @@ public sealed partial class DraftingReason : IFaultReason {
     public static readonly DraftingReason Repeated = new("appears more than once");
     public static readonly DraftingReason Uneven = new("differ in length");
     public static readonly DraftingReason Unreadable = new("cannot be read");
-
-    // --- [FIELDS]
 
     public static readonly DraftingReason Missing = new("is missing");
     public static readonly DraftingReason Undeclared = new("is not declared");

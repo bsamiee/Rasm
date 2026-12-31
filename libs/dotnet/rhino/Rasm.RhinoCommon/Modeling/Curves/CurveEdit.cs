@@ -21,8 +21,10 @@ public closed record CurveEdit : GeometryEdit {
     public static CurveEdit CloseGaps { get; } = new Plain(nameof(CloseGaps), static _ => Step.Write<Curve>(static curve => curve is PolyCurve polycurve
         ? IO.lift(polycurve.CloseGaps).Map(static _ => unit)
         : IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, curve.ObjectType))));
+
     public static CurveEdit CombineShortSegments { get; } = new Plain(nameof(CombineShortSegments), static conditions =>
         Step.Write<Curve>(curve => IO.lift(() => curve.CombineShortSegments(conditions.Tolerances.Absolute)).Map(static _ => unit)));
+
     public static CurveEdit RemoveShortSegments { get; } = new Plain(nameof(RemoveShortSegments), static conditions =>
         Step.Write<Curve>(curve => IO.lift(() => curve.RemoveShortSegments(conditions.Tolerances.Absolute)).Map(static _ => unit)));
 
@@ -36,15 +38,12 @@ public closed record CurveEdit : GeometryEdit {
 
     public sealed record SetEnd(CurveEnd End, Point3d At) : CurveEdit {
         public Option<Vector3d> Tangent { get; init; }
-
         public Option<Vector3d> Curvature { get; init; }
     }
 
     public sealed record RebuildLike(Curve Template) : CurveEdit {
         public bool Reversed { get; init; }
-
         public bool PreserveEndTangents { get; init; } = true;
-
         public bool SubDFriendly { get; init; }
     }
 
@@ -54,19 +53,14 @@ public closed record CurveEdit : GeometryEdit {
 
     public sealed record Fair : CurveEdit {
         public Option<double> Accuracy { get; init; }
-
         public Option<double> Angle { get; init; }
-
         public int HeldAtStart { get; init; }
-
         public int HeldAtEnd { get; init; }
-
         public int Iterations { get; init; } = 1;
     }
 
     public sealed record Simplify : CurveEdit {
         public CurveSimplifyOptions Options { get; init; } = CurveSimplifyOptions.All;
-
         public CurveEnd End { get; init; } = CurveEnd.Both;
     }
 
@@ -75,12 +69,10 @@ public closed record CurveEdit : GeometryEdit {
     }
 
     public sealed record FilletCorners(double Radius) : CurveEdit;
-
     public sealed record ChamferCorners(double Before, double After) : CurveEdit;
 
     public sealed record RevisionCloud([property: Range(double.Pi / 2d, double.Pi)] double Angle) : CurveEdit {
         public Option<int> Arcs { get; init; }
-
         public bool Reversed { get; init; }
     }
 
@@ -88,7 +80,6 @@ public closed record CurveEdit : GeometryEdit {
 
     public sealed record Symmetric(Plane Plane) : CurveEdit {
         public bool Turned { get; init; }
-
         public Option<double> Radius { get; init; }
     }
 
@@ -203,8 +194,6 @@ public closed record CurveEdit : GeometryEdit {
 }
 
 public closed record KnotChange {
-    public static KnotChange Uniform { get; } = new Plain();
-
     public sealed record Degree([property: Range(1, MaximumDegree)] int Value) : KnotChange;
 
     public sealed record Insert(Seq<double> At) : KnotChange {
@@ -214,7 +203,6 @@ public closed record KnotChange {
     public sealed record Remove(Interval Span) : KnotChange;
     public sealed record RemoveNearest(double Parameter) : KnotChange;
     public sealed record RemoveMultiple(int Minimum, int Maximum, double Tolerance) : KnotChange;
-
     public sealed record Bezier(bool UnitEndWeights = false) : KnotChange;
 
     public sealed record Like(NurbsCurve Template) : KnotChange {
@@ -232,7 +220,7 @@ public closed record KnotChange {
 
     internal const int MaximumDegree = 11;
 
-    // --- [BASIS]
+    public static KnotChange Uniform { get; } = new Plain();
 
     private static Interval PointCounts(int degree, int limit) => new(degree + 1d, limit);
 
@@ -246,8 +234,6 @@ public closed record KnotChange {
     private static IO<Unit> Removed(Interval span, IEnumerable<double> knots, Func<int, int, bool> remove, [CallerArgumentExpression(nameof(remove))] string expression = "")
         => IO.lift(() => toSeq(knots).Map((knot, index) => span.IncludesParameter(knot) ? Some(index) : None).Somes().Strict())
             .Bind(inside => inside.IsEmpty ? IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, span)) : Calls.Accepted(() => remove(inside[0], inside[^1] + 1), expression));
-
-    // --- [CURVES]
 
     internal IO<Curve> Applied(Tolerances tolerances, Curve curve) {
         IO<Curve> Changed(Func<NurbsCurve, bool> change, [CallerArgumentExpression(nameof(change))] string expression = "")
@@ -268,8 +254,6 @@ public closed record KnotChange {
             Rational rational => Changed(nurbs => rational.Value ? nurbs.Points.MakeRational() : nurbs.Points.MakeNonRational()),
         };
     }
-
-    // --- [SURFACES]
 
     internal IO<Unit> Applied(NurbsSurface surface, SurfaceDirection direction) {
         NurbsSurfaceKnotList knots = direction.Knots(surface);

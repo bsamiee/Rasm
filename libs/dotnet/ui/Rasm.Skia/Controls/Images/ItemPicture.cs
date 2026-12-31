@@ -37,7 +37,6 @@ public closed record ItemPicture {
         };
 
     public static implicit operator ItemPicture(ImageSource source) => new Loaded(new Content<ImageSource>.Ready(source));
-
     public static implicit operator ItemPicture(Content<ImageSource> content) => new Loaded(content);
 }
 
@@ -45,17 +44,17 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
     private static readonly ImageRules s_cover = ImageRules.Default with { Fit = ImageFit.Cover };
     private static readonly Entrance s_fade = new Entrance.Fade();
 
-    internal Option<Fin<ImageSource>> Shown { get => field || Picture.Arrived; init; }
-    internal Option<ImageSource> Previous { get; init; }
-    internal bool Replaced { get; init; }
-    internal bool AwaitingReplacement { get; init; }
     public ImageRules Rules { get; init; } = s_cover;
     public ImageRegistration Registration { get; init; } = ImageRegistration.Whole;
     public ElementStyle Backing { get; init; } = StyleRole.Well;
     public Option<Func<Content<ImageSource>, View>> Presentation { get; init; }
 
-    internal object EffectiveFamily => Picture.Family.IfNone(Picture.Identity);
+    internal Option<Fin<ImageSource>> Shown { get => field || Picture.Arrived; init; }
+    internal Option<ImageSource> Previous { get; init; }
+    internal bool Replaced { get; init; }
+    internal bool AwaitingReplacement { get; init; }
 
+    internal object EffectiveFamily => Picture.Family.IfNone(Picture.Identity);
     internal Option<ImageSource> ReadyImage => Shown.Bind(static result => result.ToOption()) || Previous;
 
     public override View Build(BuildContext context) {

@@ -16,7 +16,6 @@ public closed record Progress {
     }
 
     public sealed record Done : Progress;
-
     public sealed record Failed(Error Reason) : Progress;
 }
 
@@ -27,9 +26,7 @@ public closed record Content<T> where T : notnull {
     }
 
     public sealed record Ready(T Value) : Content<T>;
-
     public sealed record Empty(string Reason) : Content<T>;
-
     public sealed record Failed(Error Error) : Content<T>;
 
     public Option<T> Current

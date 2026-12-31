@@ -18,8 +18,18 @@ public sealed record PositionState(string Name) : NamedState(Table, Name) {
     };
 
     public Option<ObjectTarget> Objects { get; init; }
-
     public bool FailOnSkipped { get; init; }
+
+    private IO<Guid> Located(RhinoDoc doc) => Id.Match(Some: IO.pure, None: () => IO.lift(() => Conversions.Present(doc.NamedPositions.Id(Name)).ToFin(Fault.Of(RhinoReason.Missing, Name))));
+    private static IO<Unit> Deleted(RhinoDoc doc, Guid id) => Calls.Accepted(() => doc.NamedPositions.Delete(id));
+
+    private static IO<DocumentHold> Placed(RhinoDoc doc, Seq<Guid> objects)
+        => objects.Distinct().Strict() switch {
+            { IsEmpty: true } => IO.pure(DocumentHold.Empty),
+            var held => from name in IO.lift(Aside)
+                        from id in IO.lift(() => Conversions.Present(doc.NamedPositions.Save(name, held)).ToFin(Fault.Of(RhinoReason.Declined, name)))
+                        select new DocumentHold(Calls.Accepted(() => doc.NamedPositions.Restore(id)), when(IO.lift(() => doc.IsLive), Deleted(doc, id)).As()),
+        };
 
     // --- [STATES]
 
@@ -46,7 +56,6 @@ public sealed record PositionState(string Name) : NamedState(Table, Name) {
             >> Located(doc).Bind(id => Calls.Accepted(() => doc.NamedPositions.Restore(id)));
 
     protected override IO<Unit> Restored(RhinoDoc doc) => RestoreCore(doc);
-
     protected override IO<Unit> RenameCore(RhinoDoc doc, string from, string to) => Calls.Accepted(() => doc.NamedPositions.Rename(from, to));
 
     protected override IO<Unit> DeleteCore(RhinoDoc doc)
@@ -64,18 +73,6 @@ public sealed record PositionState(string Name) : NamedState(Table, Name) {
         }))).OnMainThread;
 
     public override IO<Seq<Guid>> ObjectIds(RhinoDoc doc) => Located(doc).Bind(id => IO.lift(() => Conversions.Rows(doc.NamedPositions.ObjectIds(id)))).OnMainThread;
-
-    private IO<Guid> Located(RhinoDoc doc) => Id.Match(Some: IO.pure, None: () => IO.lift(() => Conversions.Present(doc.NamedPositions.Id(Name)).ToFin(Fault.Of(RhinoReason.Missing, Name))));
-
-    private static IO<Unit> Deleted(RhinoDoc doc, Guid id) => Calls.Accepted(() => doc.NamedPositions.Delete(id));
-
-    private static IO<DocumentHold> Placed(RhinoDoc doc, Seq<Guid> objects)
-        => objects.Distinct().Strict() switch {
-            { IsEmpty: true } => IO.pure(DocumentHold.Empty),
-            var held => from name in IO.lift(Aside)
-                        from id in IO.lift(() => Conversions.Present(doc.NamedPositions.Save(name, held)).ToFin(Fault.Of(RhinoReason.Declined, name)))
-                        select new DocumentHold(Calls.Accepted(() => doc.NamedPositions.Restore(id)), when(IO.lift(() => doc.IsLive), Deleted(doc, id)).As()),
-        };
 }
 
 public sealed record SelectionState(string Name) : NamedState(Table, Name) {
@@ -88,8 +85,28 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
     };
 
     public Option<SelectionSet> Members { get; init; }
-
     public SelectionChange Change { get; init; } = SelectionChange.Replace;
+
+    private static Seq<string> Names(RhinoDoc doc) => Conversions.Rows(doc.NamedSelections.Names);
+    private Option<string> Listed(RhinoDoc doc) => Names(doc).Find(held => Table.Names.Equals(held, Name));
+
+    private IO<Seq<ObjRef>> Stored(RhinoDoc doc)
+        => Scopes.Acquired(IO.lift(() => Listed(doc).ToFin(Fault.Of(RhinoReason.Missing, Name)).Map(held => Conversions.Rows(doc.NamedSelections.Objects(held)))));
+
+    // --- [READS]
+
+    public IO<SelectionSet> Read(RhinoDoc doc)
+        => Stored(doc)
+            .Map(static references => references.Fold(SelectionSet.Empty, static (held, row) => row.Object() switch {
+                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).Map(static found => (Grip: found, State: ObjectSelection.Persistent)).ToSeq() },
+                _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part, ObjectSelection.Persistent)) },
+                _ => held with { Objects = held.Objects.Add((row.ObjectId, ObjectSelection.Persistent)) },
+            }))
+            .Bracket().OnMainThread;
+
+    public override IO<Seq<Guid>> ObjectIds(RhinoDoc doc)
+        => Read(doc).Map(static held => (held.Objects.Map(static row => row.Id) + held.SubObjects.Map(static row => row.ObjectId)
+            + held.Grips.Map(static row => row.Grip.OwnerId)).Distinct().Strict());
 
     // --- [STATES]
 
@@ -107,7 +124,6 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
             : Read(doc).Bind(members => members.Select(doc, Change));
 
     protected override IO<Unit> RenameCore(RhinoDoc doc, string from, string to) => Calls.Accepted(() => doc.NamedSelections.Rename(from, to));
-
     protected override IO<Unit> DeleteCore(RhinoDoc doc) => EditTransaction.Held(Kept(doc), Calls.Accepted(() => doc.NamedSelections.Delete(Name)));
 
     protected internal override IO<bool> Matches(RhinoDoc doc)
@@ -117,21 +133,6 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
               from held in Read(doc)
               select held.Members == wanted.Members;
 
-    // --- [MEMBERS]
-
-    public IO<SelectionSet> Read(RhinoDoc doc)
-        => Stored(doc)
-            .Map(static references => references.Fold(SelectionSet.Empty, static (held, row) => row.Object() switch {
-                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).Map(static found => (Grip: found, State: ObjectSelection.Persistent)).ToSeq() },
-                _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part, ObjectSelection.Persistent)) },
-                _ => held with { Objects = held.Objects.Add((row.ObjectId, ObjectSelection.Persistent)) },
-            }))
-            .Bracket().OnMainThread;
-
-    public override IO<Seq<Guid>> ObjectIds(RhinoDoc doc)
-        => Read(doc).Map(static held => (held.Objects.Map(static row => row.Id) + held.SubObjects.Map(static row => row.ObjectId)
-            + held.Grips.Map(static row => row.Grip.OwnerId)).Distinct().Strict());
-
     private static Seq<ObjRef> Beyond(SelectionSet named, Seq<ObjRef> rows) {
         (HashSet<Guid> owners, HashSet<(Guid, ComponentIndex)> parts, HashSet<GripReference> grips) = named.Members;
         return rows.Filter(row => !owners.Contains(row.ObjectId) && !parts.Contains((row.ObjectId, row.GeometryComponentIndex))
@@ -139,13 +140,6 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
     }
 
     private IO<SelectionSet> Wanted(RhinoDoc doc) => Members.Match(Some: IO.pure, None: () => SelectionSet.Read(doc));
-
-    private static Seq<string> Names(RhinoDoc doc) => Conversions.Rows(doc.NamedSelections.Names);
-
-    private Option<string> Listed(RhinoDoc doc) => Names(doc).Find(held => Table.Names.Equals(held, Name));
-
-    private IO<Seq<ObjRef>> Stored(RhinoDoc doc)
-        => Scopes.Acquired(IO.lift(() => Listed(doc).ToFin(Fault.Of(RhinoReason.Missing, Name)).Map(held => Conversions.Rows(doc.NamedSelections.Objects(held)))));
 
     private IO<DocumentHold> Kept(RhinoDoc doc)
         => IO.lift(() => Listed(doc)).Bind(found => found.Match(

@@ -38,8 +38,6 @@ public sealed partial class DocumentUnits {
                 .Apply(static (_, _, _) => unit).As(),
             RhinoReason.Invalid);
 
-    // --- [CONVERSION]
-
     public Fin<DocumentUnits> In(LengthUnit unit, Option<DrawingScale> scale = default, Option<DistanceDisplayMode> display = default) {
         DrawingScale drawn = scale.IfNone(DrawingScale.Full);
         DistanceDisplayMode shown = display.IfNone(Display);
@@ -53,7 +51,6 @@ public sealed partial class DocumentUnits {
     // --- [STORAGE]
 
     public static IO<DocumentUnits> Read(RhinoDoc doc, Option<Space> space = default) => IO.lift(() => Of(space.IfNone(Space.Model).Read(doc))).OnMainThread;
-
     public static Fin<DocumentUnits> Of(File3dmSettings settings, Option<Space> space = default) => Of(space.IfNone(Space.Model).Stored(settings));
 
     private static Fin<DocumentUnits> Of(Fin<(LengthUnit Unit, Tolerances Tolerances, DistanceDisplayMode Display, int Precision)> held)

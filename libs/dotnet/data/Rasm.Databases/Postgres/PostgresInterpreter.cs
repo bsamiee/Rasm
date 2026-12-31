@@ -44,6 +44,18 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     private static readonly IComparer<NpgsqlTid> s_tidOrder = Comparer<NpgsqlTid>.Create(static (left, right)
         => (left.BlockNumber, left.OffsetNumber).CompareTo((right.BlockNumber, right.OffsetNumber)));
 
+    private static readonly HashMap<string, StorageReason> s_states = toHashMap(Seq<(StorageReason Reason, Seq<string> States)>(
+            (StorageReason.Taken, [PostgresErrorCodes.UniqueViolation]),
+            (StorageReason.PreconditionFailed, [PostgresErrorCodes.NotNullViolation, PostgresErrorCodes.RestrictViolation, PostgresErrorCodes.ForeignKeyViolation,
+                PostgresErrorCodes.CheckViolation, PostgresErrorCodes.ExclusionViolation]),
+            (StorageReason.Contended, [PostgresErrorCodes.SerializationFailure, PostgresErrorCodes.DeadlockDetected, PostgresErrorCodes.LockNotAvailable]),
+            (StorageReason.TimedOut, [PostgresErrorCodes.QueryCanceled, PostgresErrorCodes.IdleSessionTimeout, "25P03", "25P04"]),
+            (StorageReason.Unavailable, [PostgresErrorCodes.ReadOnlySqlTransaction, PostgresErrorCodes.ConfigurationLimitExceeded]),
+            (StorageReason.SchemaBlocked, [PostgresErrorCodes.UndefinedTable, PostgresErrorCodes.UndefinedObject, PostgresErrorCodes.InvalidCatalogName]),
+            (StorageReason.AccessDenied, [PostgresErrorCodes.InsufficientPrivilege, PostgresErrorCodes.InvalidAuthorizationSpecification, PostgresErrorCodes.InvalidPassword]),
+            (StorageReason.Unsupported, [PostgresErrorCodes.FeatureNotSupported]))
+        .Bind(static row => row.States.Map(state => (state, row.Reason))));
+
     internal PostgresSources Sources { get; } = sources;
 
     protected override StoreCapabilities Capabilities
@@ -51,6 +63,22 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             | StoreCapabilities.Watch | StoreCapabilities.Follow | StoreCapabilities.Publish;
 
     protected override MappingSchema Mapping => Sources.Mapping;
+
+    internal static IO<int> Run(DataConnection db, string sql) => IO.liftAsync(env => db.ExecuteAsync(sql, env.Token));
+    internal static IO<T> Scalar<T>(DataConnection db, string sql) => IO.liftAsync(env => db.ExecuteAsync<T>(sql, env.Token));
+    internal static string Milliseconds(NodaTime.Duration span) => string.Create(CultureInfo.InvariantCulture, $"{(long)span.TotalMilliseconds}ms");
+
+    internal static IO<Seq<TRow>> QueryUnion<TRow>(DataConnection db, Seq<string> queries) {
+        string columns = PostgresSources.Listed(toSeq(db.MappingSchema.GetEntityDescriptor(typeof(TRow)).Columns));
+        return queries switch {
+            { IsEmpty: true } => IO.pure(Seq<TRow>()),
+            _ => IO.liftAsync(env => db.QueryToArrayAsync<TRow>(
+                    $"SELECT {columns} FROM ({string.Join("\nUNION ALL\n", queries.Map((query, index) => string.Create(
+                        CultureInfo.InvariantCulture, $"SELECT {index} AS _ord, _q.* FROM ({query}) AS _q({columns})")))}) AS _u ORDER BY _ord",
+                    env.Token))
+                .Map(static rows => toSeq(rows)),
+        };
+    }
 
     // --- [SESSIONS]
 
@@ -123,9 +151,6 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 Fail: _ => Faulted(error)));
     }
 
-    private IO<DataConnection> Connected(NpgsqlConnection connection)
-        => IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)));
-
     internal Fin<Execution<T>> Evented<T>(SqlAccess access, Func<DataConnection, IDocumentSession, Instant, IO<T>> run, Option<StreamKey> stream, Option<Scope> scope = default)
         => stream.Traverse(Sources.Address.Identified).As().Bind(_ => Session(
             access,
@@ -139,6 +164,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     internal Fin<Execution<T>> Locked<T>(Func<DataConnection, Instant, IO<T>> run, Option<Scope> scope = default)
         => Session(SqlAccess.Direct, (db, at) => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token))
             .Bind(open => Lock((NpgsqlConnection)open, db, held => run(held, at))), scope: scope);
+
+    private IO<DataConnection> Connected(NpgsqlConnection connection)
+        => IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)));
 
     private IO<T> Lock<T>(NpgsqlConnection connection, DataConnection db, Func<DataConnection, IO<T>> body)
         => from direct in PostgresSources.VerifyDirect(connection)
@@ -167,29 +195,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             new DataParameter("names", changes.Map(static change => change.Name).ToArray()),
             new DataParameter("values", changes.Map(static change => change.Value).ToArray())));
 
-    internal static IO<int> Run(DataConnection db, string sql) => IO.liftAsync(env => db.ExecuteAsync(sql, env.Token));
-
-    internal static IO<T> Scalar<T>(DataConnection db, string sql) => IO.liftAsync(env => db.ExecuteAsync<T>(sql, env.Token));
-
-    internal static IO<Seq<TRow>> QueryUnion<TRow>(DataConnection db, Seq<string> queries) {
-        string columns = PostgresSources.Listed(toSeq(db.MappingSchema.GetEntityDescriptor(typeof(TRow)).Columns));
-        return queries switch {
-            { IsEmpty: true } => IO.pure(Seq<TRow>()),
-            _ => IO.liftAsync(env => db.QueryToArrayAsync<TRow>(
-                    $"SELECT {columns} FROM ({string.Join("\nUNION ALL\n", queries.Map((query, index) => string.Create(
-                        CultureInfo.InvariantCulture, $"SELECT {index} AS _ord, _q.* FROM ({query}) AS _q({columns})")))}) AS _u ORDER BY _ord",
-                    env.Token))
-                .Map(static rows => toSeq(rows)),
-        };
-    }
-
     // --- [POSITIONS]
 
     internal static IO<NpgsqlLogSequenceNumber> Position(DataConnection db) => Scalar<NpgsqlLogSequenceNumber>(db, "SELECT pg_current_wal_insert_lsn()");
-
-    private IO<T> Fenced<T>(T committed, IO<Unit> note)
-        => note.Map(_ => committed).IfFail(error => Sources.RequiredFence.SwapIO(static previous => previous + 1)
-            .Bind(_ => IO.fail<T>(new StorageFailure(WriteDisposition.Committed, committed, Faulted(error)))));
 
     internal IO<Unit> Noted(DataConnection db)
         => when(Sources.Replicated,
@@ -216,6 +224,10 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 .ToFin(Fault.Of(StorageReason.Unsupported, (Operation: nameof(PostgresAddress.WaitForLsn), Position: position))))
             .Map(source => Execution.Direct(PostgresSources.Opened(source).Using(connection => Reached(connection, lsn, timeout, position))
                 .MapFail(Faulted)));
+
+    private IO<T> Fenced<T>(T committed, IO<Unit> note)
+        => note.Map(_ => committed).IfFail(error => Sources.RequiredFence.SwapIO(static previous => previous + 1)
+            .Bind(_ => IO.fail<T>(new StorageFailure(WriteDisposition.Committed, committed, Faulted(error)))));
 
     private static IO<Unit> ReachedFence(NpgsqlConnection connection, WalFence fence, NodaTime.Duration timeout) {
         const string LineageQuery =
@@ -248,8 +260,6 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 "success" => unitIO,
                 _ => IO.fail<Unit>(Fault.Of(StorageReason.Unavailable, (Lsn: lsn, Status: status))),
             });
-
-    internal static string Milliseconds(NodaTime.Duration span) => string.Create(CultureInfo.InvariantCulture, $"{(long)span.TotalMilliseconds}ms");
 
     // --- [MAINTENANCE]
 
@@ -314,6 +324,20 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
            from plan in Evented(SqlAccess.Read, (db, session, _) => Recorded<TEvent>(db, session, stream, marked, fromSequence, limit), stream)
            select plan;
 
+    internal static IEvent[] Built<TEvent>(IDocumentSession session, Seq<TEvent> stated, Seq<TextTag> tags, Instant at) where TEvent : class {
+        DateTimeOffset stamped = at.ToDateTimeOffset();
+        return [
+            .. stated.Map(data => {
+                IEvent built = session.Events.BuildEvent(data);
+                built.Timestamp = stamped;
+                _ = tags.Iter(tag => built.AddTag(tag));
+                return built;
+            }),
+        ];
+    }
+
+    internal static StreamReceipt Receipt(IEvent last) => new(Streamed(last), last.Version, last.Sequence);
+
     private IO<Seq<RecordedEvent<TEvent>>> Recorded<TEvent>(DataConnection db, IDocumentSession session, Option<StreamKey> stream, Seq<TextTag> tags, long fromSequence,
         Option<int> limit) where TEvent : class {
         Option<Type[]> knownTypes = typeof(TEvent) == typeof(object)
@@ -353,20 +377,6 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                        toSeq(tagged[recorded.Sequence]).Somes()))
                    : None);
     }
-
-    internal static IEvent[] Built<TEvent>(IDocumentSession session, Seq<TEvent> stated, Seq<TextTag> tags, Instant at) where TEvent : class {
-        DateTimeOffset stamped = at.ToDateTimeOffset();
-        return [
-            .. stated.Map(data => {
-                IEvent built = session.Events.BuildEvent(data);
-                built.Timestamp = stamped;
-                _ = tags.Iter(tag => built.AddTag(tag));
-                return built;
-            }),
-        ];
-    }
-
-    internal static StreamReceipt Receipt(IEvent last) => new(Streamed(last), last.Version, last.Sequence);
 
     private static StreamKey Streamed(IEvent recorded) => recorded.StreamKey is { } text ? new StreamKey(text) : new StreamKey(recorded.StreamId);
 
@@ -567,18 +577,6 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     }
 
     // --- [FAULTS]
-
-    private static readonly HashMap<string, StorageReason> s_states = toHashMap(Seq<(StorageReason Reason, Seq<string> States)>(
-            (StorageReason.Taken, [PostgresErrorCodes.UniqueViolation]),
-            (StorageReason.PreconditionFailed, [PostgresErrorCodes.NotNullViolation, PostgresErrorCodes.RestrictViolation, PostgresErrorCodes.ForeignKeyViolation,
-                PostgresErrorCodes.CheckViolation, PostgresErrorCodes.ExclusionViolation]),
-            (StorageReason.Contended, [PostgresErrorCodes.SerializationFailure, PostgresErrorCodes.DeadlockDetected, PostgresErrorCodes.LockNotAvailable]),
-            (StorageReason.TimedOut, [PostgresErrorCodes.QueryCanceled, PostgresErrorCodes.IdleSessionTimeout, "25P03", "25P04"]),
-            (StorageReason.Unavailable, [PostgresErrorCodes.ReadOnlySqlTransaction, PostgresErrorCodes.ConfigurationLimitExceeded]),
-            (StorageReason.SchemaBlocked, [PostgresErrorCodes.UndefinedTable, PostgresErrorCodes.UndefinedObject, PostgresErrorCodes.InvalidCatalogName]),
-            (StorageReason.AccessDenied, [PostgresErrorCodes.InsufficientPrivilege, PostgresErrorCodes.InvalidAuthorizationSpecification, PostgresErrorCodes.InvalidPassword]),
-            (StorageReason.Unsupported, [PostgresErrorCodes.FeatureNotSupported]))
-        .Bind(static row => row.States.Map(state => (state, row.Reason))));
 
     internal static Error MapFault(Error error)
         => error.IsExpected

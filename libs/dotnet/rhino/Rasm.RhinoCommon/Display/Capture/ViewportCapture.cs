@@ -62,27 +62,17 @@ public sealed record ViewportCapture(ViewportSet Views) {
     private static readonly NodaTime.Duration s_pause = NodaTime.Duration.FromMilliseconds(50);
 
     public Seq<CameraView> Cameras { get; init; }
-
     public Option<Size> Pixels { get; init; }
-
     public Option<double> Density { get; init; }
-
     public Option<Guid> Mode { get; init; }
-
     public Option<(DisplayModeDefinition Definition, Option<Guid> Owner)> Style { get; init; }
-
     public Seq<Step<DisplayPipelineAttributes>> Steps { get; init; }
 
     public bool Transparent { get; init; }
-
     public bool ScaleScreenItems { get; init; } = true;
-
     public Option<int> Samples { get; init; }
-
     public bool IncludesPlugInDrawing { get; init; } = true;
-
     public PictureTiles Tiles { get; init; } = new(4_096);
-
     public Option<ViewportScene> Scene { get; init; }
 
     // --- [READING]
@@ -222,12 +212,13 @@ public sealed class ViewTile {
     private readonly rhino_view_capture _request;
     private readonly Option<(IO<rhino_handle> Started, IO<Unit> Pause)> _render;
 
+    public Size FrameSize { get; }
+    public CameraView Camera { get; }
+
     internal ViewTile(Size frame, CameraView camera, PictureTile part, ViewInfo view, DisplayModeDescription? draft, rhino_view_capture request,
         Option<(IO<rhino_handle> Started, IO<Unit> Pause)> render)
         => (FrameSize, Camera, _part, _view, _draft, _request, _render) = (frame, camera, part, view, draft, request, render);
 
-    public Size FrameSize { get; }
-    public CameraView Camera { get; }
     public Rectangle Area => _part.Area;
     private Rectangle Crop => new(Area.X - _part.Drawn.X, Area.Y - _part.Drawn.Y, Area.Width, Area.Height);
 

@@ -11,24 +11,6 @@ namespace Rasm.Imaging.Tests.Files;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SvgFileTests {
-    private static IO<VectorDrawing> Read(string content)
-        => SvgFile.Read(Encoding.UTF8.GetBytes($"""<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">{content}</svg>"""), "drawing.svg");
-
-    private static async Task<(VectorDrawing.Shape Shape, Matrix3x2 Placement, Seq<VectorMask> Masks)> OnlyAsync(string content) {
-        return Assert.Single(Shapes(await Read(content).RunAsync(TestContext.Current.CancellationToken), Matrix3x2.Identity, []));
-
-        static Seq<(VectorDrawing.Shape Shape, Matrix3x2 Placement, Seq<VectorMask> Masks)> Shapes(VectorDrawing drawing, Matrix3x2 around, Seq<VectorMask> masks) {
-            Matrix3x2 placement = drawing.Transform * around;
-            Seq<VectorMask> through = masks + drawing.Mask.ToSeq();
-            return drawing switch {
-                VectorDrawing.Shape shape => [(shape, placement, through)],
-                VectorDrawing.Group group => group.Drawings.Bind(inner => Shapes(inner, placement, through)),
-            };
-        }
-    }
-
-    private static UnitsNet.Length Pixels(double count) => UnitsNet.Length.FromInches(count / 96d);
-
     [Fact]
     public async Task AGroupPlacesAClippedShapeWithItsGradient() {
         (VectorDrawing.Shape shape, Matrix3x2 placement, Seq<VectorMask> masks) = await OnlyAsync("""
@@ -59,6 +41,8 @@ public sealed class SvgFileTests {
         Expect.Close([4f, 1f, 3f, 4f, 1f, 3f], [.. stroke.Dashed(static length => (length / Pixels(1d)).ToDouble()).Runs.Map(static run => (float)run)], 1e-4f);
     }
 
+    private static UnitsNet.Length Pixels(double count) => UnitsNet.Length.FromInches(count / 96d);
+
     [Fact]
     public async Task OpacityOfAGroupHoldsForItsShapesTogether() {
         VectorDrawing drawing = await Read("""<g opacity=".5"><path d="M0 0H9V9Z"/><path d="M0 0H9V9Z"/></g>""").RunAsync(TestContext.Current.CancellationToken);
@@ -68,5 +52,21 @@ public sealed class SvgFileTests {
         Assert.Equal(2, faded.Drawings.Count);
 
         static Seq<VectorDrawing.Group> Groups(VectorDrawing drawing) => drawing is VectorDrawing.Group group ? group.Cons(group.Drawings.Bind(Groups)) : [];
+    }
+
+    private static IO<VectorDrawing> Read(string content)
+        => SvgFile.Read(Encoding.UTF8.GetBytes($"""<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">{content}</svg>"""), "drawing.svg");
+
+    private static async Task<(VectorDrawing.Shape Shape, Matrix3x2 Placement, Seq<VectorMask> Masks)> OnlyAsync(string content) {
+        return Assert.Single(Shapes(await Read(content).RunAsync(TestContext.Current.CancellationToken), Matrix3x2.Identity, []));
+
+        static Seq<(VectorDrawing.Shape Shape, Matrix3x2 Placement, Seq<VectorMask> Masks)> Shapes(VectorDrawing drawing, Matrix3x2 around, Seq<VectorMask> masks) {
+            Matrix3x2 placement = drawing.Transform * around;
+            Seq<VectorMask> through = masks + drawing.Mask.ToSeq();
+            return drawing switch {
+                VectorDrawing.Shape shape => [(shape, placement, through)],
+                VectorDrawing.Group group => group.Drawings.Bind(inner => Shapes(inner, placement, through)),
+            };
+        }
     }
 }

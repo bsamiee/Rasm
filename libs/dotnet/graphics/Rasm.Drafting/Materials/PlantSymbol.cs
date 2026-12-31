@@ -12,8 +12,10 @@ namespace Rasm.Drafting.Materials;
 public sealed partial class PlantStatus {
     public static readonly PlantStatus Existing = new(
         "existing", LineType.Continuous, LineWeight.Narrow, LineWeight.Wide, crossed: false, Hedgerow(slanted: true), Publication.Iso11091.At("3.20 and 3.22"));
+
     public static readonly PlantStatus Proposed = new(
         "proposed", LineType.Continuous, LineWeight.Wide, LineWeight.Narrow, crossed: true, Hedgerow(slanted: false), Publication.Iso11091.At("3.21 and 3.23"));
+
     public static readonly PlantStatus Removed = new("to be removed", LineType.Dashed, LineWeight.Narrow, LineWeight.Narrow, crossed: false, Hedgerow(slanted: true), Publication.Iso11091.At("3.9"));
 
     public string Name { get; }
@@ -24,12 +26,12 @@ public sealed partial class PlantStatus {
     internal HatchFill.Spanning Figure { get; }
     public Clause Source { get; }
 
-    internal StrokeStyle Stroke(StyleMetrics style, LineWeight weight) => new(Type, style.Lines.Width(weight));
-
     public DrawingMarks Hedge(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style)
         => Along(outline.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))), style) with { Key = [($"hedge, {Name}", Along(style.Swatch.Outline, style))] };
 
     private DrawingMarks Along(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style) => new(Figure.Lines(outline).Map(line => (Stroke(style, Crown), line)));
+
+    internal StrokeStyle Stroke(StyleMetrics style, LineWeight weight) => new(Type, style.Lines.Width(weight));
 
     private static HatchFill.Spanning Hedgerow(bool slanted)
         => new([
@@ -57,10 +59,22 @@ public sealed record Plant(string Kind, PlantSymbol Symbol, PlantStatus Status, 
 }
 
 public sealed record PlantSymbol {
-    private PlantSymbol(
-        string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms,
-        double stemShare, bool stemMeasured = false, bool stemSolid = false)
-        => (Name, Forms, StemShare, StemMeasured, StemSolid) = (name, forms, stemShare, stemMeasured, stemSolid);
+    public static Seq<(double X, double Y)> Circle { get; } = Rim(48, static _ => 1d);
+    public static Seq<Seq<(double X, double Y)>> Cross { get; } = [[(-1d, 0d), (1d, 0d)], [(0d, -1d), (0d, 1d)]];
+
+    public static readonly PlantSymbol Iso11091 = new("tree", [(None, [Circle], [], None)], 0.2d, stemMeasured: true) { Source = Publication.Iso11091.At("3.22 and 3.23") };
+    public static readonly PlantSymbol Iso11091Shrub = new("shrub or plant", [(None, [Circle], [], None)], 0.12d, stemSolid: true) { Source = Publication.Iso11091.At("3.18") };
+
+    public static readonly PlantSymbol NcsDeciduous = new("tree, deciduous", [(None, [
+        Circle.Map(static at => (0.95d * at.X + 0.05d, 0.97d * at.Y - 0.03d)).Strict(), Circle.Map(static at => (0.95d * at.X - 0.05d, 0.97d * at.Y + 0.03d)).Strict(),
+    ], [], None)], 0.12d) { Source = Publication.Ncs.At("UDS 6.2, 32 93 00") };
+
+    public static readonly PlantSymbol NcsGeneric = new("tree, generic", [(None, [Lobed(13, 0.1d)], [], None)], 0.12d) { Source = Publication.Ncs.At("UDS 6.2, 32 93 00") };
+
+    public static readonly PlantSymbol Broadleaf = Detailed("broadleaf tree", Lobed(13, 0.1d), Forked(7, 0.1d, 0.45d, 0.85d), 0.05d);
+    public static readonly PlantSymbol Conifer = Detailed("conifer", Spiked(24, 0.12d), Spokes(12, 0.1d, 1d), 0.05d);
+    public static readonly PlantSymbol Palm = Detailed("palm", Spiked(11, 0.65d), Spokes(11, 0.08d, 1d), 0.08d);
+    public static readonly PlantSymbol Shrub = Detailed("shrub", Lobed(7, 0.12d), Spokes(7, 0.2d, 0.6d), 0.12d, solid: true);
 
     public string Name { get; }
     public Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> Forms { get; }
@@ -69,10 +83,32 @@ public sealed record PlantSymbol {
     public bool StemSolid { get; }
     public Option<Clause> Source { get; private init; }
 
-    // --- [FIGURES]
+    private PlantSymbol(
+        string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms,
+        double stemShare, bool stemMeasured = false, bool stemSolid = false)
+        => (Name, Forms, StemShare, StemMeasured, StemSolid) = (name, forms, stemShare, stemMeasured, stemSolid);
 
-    public static Seq<(double X, double Y)> Circle { get; } = Rim(48, static _ => 1d);
-    public static Seq<Seq<(double X, double Y)>> Cross { get; } = [[(-1d, 0d), (1d, 0d)], [(0d, -1d), (0d, 1d)]];
+    [MethodShape]
+    public static Fin<PlantSymbol> Validated(
+        string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms,
+        double stemShare, bool stemMeasured = false, bool stemSolid = false)
+        => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)),
+            Fault.Unless(forms.Head.Exists(static row => row.Above.IsNone), DraftingReason.Missing, nameof(Forms)),
+            Fault.Unless(forms.Zip(forms.Tail).ForAll(static pair => pair.First.Above.CompareTo(pair.Second.Above) < 0), DraftingReason.Order, name),
+            Fault.Unless(forms.ForAll(static row => !row.Rims.IsEmpty && (row.Rims + row.Limbs).ForAll(static line => line.Count > 1)), DraftingReason.Empty, nameof(Forms)),
+            Fault.Unless(stemShare is > 0d and <= 1d
+                && forms.ForAll(static row => (row.Rims + row.Limbs).ForAll(static line => line.ForAll(static at => double.IsFinite(at.X) && double.IsFinite(at.Y)))),
+                DraftingReason.Range, stemShare))
+            .Apply((_, _, _, _, _) => new PlantSymbol(name.Trim(), forms.Strict(), stemShare, stemMeasured, stemSolid)).As();
+
+    private static PlantSymbol Detailed(string name, Seq<(double X, double Y)> rim, Seq<Seq<(double X, double Y)>> limbs, double stemShare, bool solid = false)
+        => new(name, [
+            (None, [rim], [], None),
+            (DrawingScale.FromTerms(1, 500).ToOption(), [rim], limbs, None),
+            (DrawingScale.FromTerms(1, 200).ToOption(), [rim], limbs, new HatchFill.Tinted(Ratio.FromPercent(15))),
+        ], stemShare, stemMeasured: !solid, stemSolid: solid);
+
+    // --- [FIGURES]
 
     public static Seq<(double X, double Y)> Lobed(int lobes, double depth, int segmentsPerLobe = 8)
         => Rim(lobes * segmentsPerLobe, step => 1d - depth * (1d - double.Abs(double.SinPi((double)step / segmentsPerLobe))));
@@ -91,42 +127,6 @@ public sealed record PlantSymbol {
         => toSeq(Range(0, sides + 1)).Map(step => Polar(2d * step / sides, radius(step))).Strict();
 
     private static (double X, double Y) Polar(double turn, double radius) => (radius * double.CosPi(turn), radius * double.SinPi(turn));
-
-    // --- [PUBLISHED]
-
-    public static readonly PlantSymbol Iso11091 = new("tree", [(None, [Circle], [], None)], 0.2d, stemMeasured: true) { Source = Publication.Iso11091.At("3.22 and 3.23") };
-    public static readonly PlantSymbol Iso11091Shrub = new("shrub or plant", [(None, [Circle], [], None)], 0.12d, stemSolid: true) { Source = Publication.Iso11091.At("3.18") };
-    public static readonly PlantSymbol NcsDeciduous = new("tree, deciduous", [(None, [
-        Circle.Map(static at => (0.95d * at.X + 0.05d, 0.97d * at.Y - 0.03d)).Strict(), Circle.Map(static at => (0.95d * at.X - 0.05d, 0.97d * at.Y + 0.03d)).Strict(),
-    ], [], None)], 0.12d) { Source = Publication.Ncs.At("UDS 6.2, 32 93 00") };
-    public static readonly PlantSymbol NcsGeneric = new("tree, generic", [(None, [Lobed(13, 0.1d)], [], None)], 0.12d) { Source = Publication.Ncs.At("UDS 6.2, 32 93 00") };
-
-    // --- [DETAILED]
-
-    public static readonly PlantSymbol Broadleaf = Detailed("broadleaf tree", Lobed(13, 0.1d), Forked(7, 0.1d, 0.45d, 0.85d), 0.05d);
-    public static readonly PlantSymbol Conifer = Detailed("conifer", Spiked(24, 0.12d), Spokes(12, 0.1d, 1d), 0.05d);
-    public static readonly PlantSymbol Palm = Detailed("palm", Spiked(11, 0.65d), Spokes(11, 0.08d, 1d), 0.08d);
-    public static readonly PlantSymbol Shrub = Detailed("shrub", Lobed(7, 0.12d), Spokes(7, 0.2d, 0.6d), 0.12d, solid: true);
-
-    private static PlantSymbol Detailed(string name, Seq<(double X, double Y)> rim, Seq<Seq<(double X, double Y)>> limbs, double stemShare, bool solid = false)
-        => new(name, [
-            (None, [rim], [], None),
-            (DrawingScale.FromTerms(1, 500).ToOption(), [rim], limbs, None),
-            (DrawingScale.FromTerms(1, 200).ToOption(), [rim], limbs, new HatchFill.Tinted(Ratio.FromPercent(15))),
-        ], stemShare, stemMeasured: !solid, stemSolid: solid);
-
-    [MethodShape]
-    public static Fin<PlantSymbol> Validated(
-        string name, Seq<(Option<DrawingScale> Above, Seq<Seq<(double X, double Y)>> Rims, Seq<Seq<(double X, double Y)>> Limbs, Option<HatchFill> Fill)> forms,
-        double stemShare, bool stemMeasured = false, bool stemSolid = false)
-        => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)),
-            Fault.Unless(forms.Head.Exists(static row => row.Above.IsNone), DraftingReason.Missing, nameof(Forms)),
-            Fault.Unless(forms.Zip(forms.Tail).ForAll(static pair => pair.First.Above.CompareTo(pair.Second.Above) < 0), DraftingReason.Order, name),
-            Fault.Unless(forms.ForAll(static row => !row.Rims.IsEmpty && (row.Rims + row.Limbs).ForAll(static line => line.Count > 1)), DraftingReason.Empty, nameof(Forms)),
-            Fault.Unless(stemShare is > 0d and <= 1d
-                && forms.ForAll(static row => (row.Rims + row.Limbs).ForAll(static line => line.ForAll(static at => double.IsFinite(at.X) && double.IsFinite(at.Y)))),
-                DraftingReason.Range, stemShare))
-            .Apply((_, _, _, _, _) => new PlantSymbol(name.Trim(), forms.Strict(), stemShare, stemMeasured, stemSolid)).As();
 
     // --- [MARKS]
 

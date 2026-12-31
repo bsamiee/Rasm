@@ -15,6 +15,27 @@ namespace Rasm.RhinoCommon.Tests.Display.Cameras;
 public sealed class MotionTests(Fixtures fixtures) {
     private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();
 
+    private static Fin<CameraTrack> Shifted(CameraView start, CameraView opening, Vector3d offset, double seconds)
+        => CameraTrack.Between(start, start with { Frame = opening.Frame with { Origin = opening.Frame.Origin + offset }, Target = opening.Target + offset },
+            NodaTime.Duration.FromSeconds(seconds));
+
+    private static IO<(RhinoViewport Viewport, CameraView Camera, CameraMove Move)> Staged(RhinoDoc doc, Vector3d stride, double seconds)
+        => from view in RhinoHost.View(doc, nameof(MotionTests), DefinedViewportProjection.Perspective, new System.Drawing.Size(320, 240))
+           let target = ViewportTarget.Of(view)
+           from camera in CameraView.Read(doc, target)
+           select (view.ActiveViewport, camera, new CameraMove(target, start => Shifted(start, camera, stride, seconds)) {
+               Clock = TimeProvider.System, Drawing = Some<Redraw>(new Redraw.Silent()),
+           });
+
+    private static CameraView Keyed(Point3d target, double angle) {
+        Vector3d away = new(double.Cos(angle), double.Sin(angle), 0d);
+        FrustumWindow window = new(-1d, 1d, -0.75d, 0.75d, 1d, 100d);
+        return new CameraView(
+            new Plane(target + 10d * away, Vector3d.CrossProduct(Vector3d.ZAxis, away), Vector3d.ZAxis), target,
+            new CameraLens.Perspective(double.Atan2(window.Top, window.Near)),
+            window, new System.Drawing.Size(400, 300), default);
+    }
+
     // --- [POSES]
 
     [Fact]
@@ -88,18 +109,6 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     // --- [MOVES]
 
-    private static Fin<CameraTrack> Shifted(CameraView start, CameraView opening, Vector3d offset, double seconds)
-        => CameraTrack.Between(start, start with { Frame = opening.Frame with { Origin = opening.Frame.Origin + offset }, Target = opening.Target + offset },
-            NodaTime.Duration.FromSeconds(seconds));
-
-    private static IO<(RhinoViewport Viewport, CameraView Camera, CameraMove Move)> Staged(RhinoDoc doc, Vector3d stride, double seconds)
-        => from view in RhinoHost.View(doc, nameof(MotionTests), DefinedViewportProjection.Perspective, new System.Drawing.Size(320, 240))
-           let target = ViewportTarget.Of(view)
-           from camera in CameraView.Read(doc, target)
-           select (view.ActiveViewport, camera, new CameraMove(target, start => Shifted(start, camera, stride, seconds)) {
-               Clock = TimeProvider.System, Drawing = Some<Redraw>(new Redraw.Silent()),
-           });
-
     [Fact(Timeout = 30_000)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task PausingRejectsOldTicksAndRetargetingRestartsFromTheLastVisiblePose() {
@@ -158,15 +167,6 @@ public sealed class MotionTests(Fixtures fixtures) {
     }
 
     // --- [TRACKS]
-
-    private static CameraView Keyed(Point3d target, double angle) {
-        Vector3d away = new(double.Cos(angle), double.Sin(angle), 0d);
-        FrustumWindow window = new(-1d, 1d, -0.75d, 0.75d, 1d, 100d);
-        return new CameraView(
-            new Plane(target + 10d * away, Vector3d.CrossProduct(Vector3d.ZAxis, away), Vector3d.ZAxis), target,
-            new CameraLens.Perspective(double.Atan2(window.Top, window.Near)),
-            window, new System.Drawing.Size(400, 300), default);
-    }
 
     [Fact]
     public void SplineKeyframesCircleAFixedTargetWhileEveryFrameStaysAimedAtIt() {

@@ -17,15 +17,6 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
     private static readonly Size s_wide = new(480, 240);
     private static readonly Size s_tall = new(320, 480);
 
-    private static IO<(RhinoView View, NamedViewState State)> Saved(RhinoDoc doc)
-        => from stored in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
-               .Bind(wide => new NamedViewState(nameof(NamedViewsTests)) { Source = ViewportTarget.Of(wide) }.Save(doc)).Bracket()
-           from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
-           select (tall, new NamedViewState(nameof(NamedViewsTests)) {
-               Targets = ViewportTarget.Of(tall),
-               MatchAspect = true,
-           });
-
     [Fact]
     public async Task AWideViewFitsInsideTheTallPortAndAFailureAfterItGivesThePortItsSizeBack() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -81,4 +72,13 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
             })
             select unit));
     }
+
+    private static IO<(RhinoView View, NamedViewState State)> Saved(RhinoDoc doc)
+        => from stored in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
+               .Bind(wide => new NamedViewState(nameof(NamedViewsTests)) { Source = ViewportTarget.Of(wide) }.Save(doc)).Bracket()
+           from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
+           select (tall, new NamedViewState(nameof(NamedViewsTests)) {
+               Targets = ViewportTarget.Of(tall),
+               MatchAspect = true,
+           });
 }

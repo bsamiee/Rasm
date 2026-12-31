@@ -10,10 +10,9 @@ namespace Rasm.Geometry.Tests.Statics;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FunicularTests {
+    private static ArcPolygon Straight(Seq<Complex> corners) => new(corners.Map(static corner => new ArcVertex(corner)));
 
     // --- [LOADS]
-
-    private static ArcPolygon Straight(Seq<Complex> corners) => new(corners.Map(static corner => new ArcVertex(corner)));
 
     [Fact]
     public void AnOutlineOfTwoPointsCannotSupplyTheWeightOfAVoussoir()

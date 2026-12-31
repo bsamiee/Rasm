@@ -48,13 +48,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private Option<(double Gpu, double Schedule)> _started;
 
     internal CommandResources Resources { get; }
-
     internal PipelineCache Pipelines { get; }
-
     internal WorkPace Pace { get; }
-
     internal CommandPurpose Purpose { get; }
-
     internal (double Gpu, double Schedule) Took { get; private set; }
 
     internal CommandStream(
@@ -189,11 +185,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         => PixelFrame.Integers(new ReadOnlySpan<uint>((void*)shared.Contents, extent.Width * extent.Height).ToArray().AsMemory().AsMemory2D(extent.Height, extent.Width), extent)
             .Map(frame => frame.As(content));
 
-    // --- [PIPELINES]
+    // --- [ENCODERS]
 
     internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record) => IO.lift(() => Pipelines.Kernel(record, compiles: Purpose is not CommandPurpose.Lent));
-
-    // --- [ENCODERS]
 
     internal IO<Unit> Blit(Action<IMTLBlitCommandEncoder> encode, [CallerMemberName] string operation = "")
         => use(static () => new NSAutoreleasePool()).Bind(_ => Encoded(() => Settled().RootCommandBuffer.BlitCommandEncoder, encode, operation)).Bracket();
@@ -416,18 +410,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal void OnDrop(Action action) => _onDrop = action;
 
-    protected override void Dispose(bool disposing) {
-        if (Interlocked.Exchange(ref _closed, 1) is not 0)
-            return;
-
-        using NSAutoreleasePool pool = new();
-        try {
-            _ = CloseAsync(Closing());
-        } finally {
-            base.Dispose(disposing);
-        }
-    }
-
     private IO<Unit> Closing() {
         IO<Unit> release = IO.lift(Released);
         if (Interlocked.CompareExchange(ref _submission, Submission.Abandoned, Submission.Open) is Submission.Submitted)
@@ -453,6 +435,18 @@ internal sealed class CommandStream : MPSCommandBuffer {
             Interlocked.Exchange(ref _onDrop, value: null)?.Invoke();
         } finally {
             ignore(Purpose is CommandPurpose.Lent ? unit : Resources?.Release(published: false));
+        }
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (Interlocked.Exchange(ref _closed, 1) is not 0)
+            return;
+
+        using NSAutoreleasePool pool = new();
+        try {
+            _ = CloseAsync(Closing());
+        } finally {
+            base.Dispose(disposing);
         }
     }
 }

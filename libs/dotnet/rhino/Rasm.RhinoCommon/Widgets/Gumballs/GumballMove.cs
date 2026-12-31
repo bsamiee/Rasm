@@ -12,16 +12,23 @@ namespace Rasm.RhinoCommon.Widgets.Gumballs;
 public enum GumballGripDirections { ControlPolygon, Tangents, Extrapolated }
 
 public sealed record GumballDirections {
-    private GumballDirections(Vector3d normal, Seq<Vector3d> along, bool compass) => (Normal, Along, IsCompass) = (normal, along, compass);
-
     public Vector3d Normal { get; }
-
     public Seq<Vector3d> Along { get; }
-
     public Seq<uint> EdgeIds { get; private init; }
     public Option<int> ActiveEdge { get; init; }
-
     private bool IsCompass { get; }
+
+    private GumballDirections(Vector3d normal, Seq<Vector3d> along, bool compass) => (Normal, Along, IsCompass) = (normal, along, compass);
+
+    internal Option<GumballDirections> Available => Conversions.Present(Along.Add(Normal).Exists(Usable), this);
+    internal Seq<Vector3d> EdgeVectors => IsCompass ? [] : Along.Map(Visible).Strict();
+
+    internal rhino_gumball_uvn Lowered {
+        get {
+            Vector3d Side(int index) => IsCompass ? Visible(Along[index]) : Vector3d.Unset;
+            return new() { east = Side(0), west = Side(1), north = Side(2), south = Side(3), normal = Visible(Normal), active_edge = ActiveEdge.IfNone(-1) };
+        }
+    }
 
     public static GumballDirections Compass(Vector3d east, Vector3d west, Vector3d north, Vector3d south, Vector3d normal) => new(normal, Seq(east, west, north, south), compass: true);
 
@@ -51,17 +58,6 @@ public sealed record GumballDirections {
                 || Conversions.Present(new Plane(point, first)));
     }
 
-    internal Option<GumballDirections> Available => Conversions.Present(Along.Add(Normal).Exists(Usable), this);
-
-    internal Seq<Vector3d> EdgeVectors => IsCompass ? [] : Along.Map(Visible).Strict();
-
-    internal rhino_gumball_uvn Lowered {
-        get {
-            Vector3d Side(int index) => IsCompass ? Visible(Along[index]) : Vector3d.Unset;
-            return new() { east = Side(0), west = Side(1), north = Side(2), south = Side(3), normal = Visible(Normal), active_edge = ActiveEdge.IfNone(-1) };
-        }
-    }
-
     private static Vector3d Toward(GripObject grip, int r, int s, Vector3d tangent, GumballGripDirections policy, bool wrap) {
         Point3d at = grip.CurrentLocation;
         Option<Vector3d> Neighbor(int dr, int ds) => Optional(grip.NeighborGrip(dr, ds, 0, wrap)).Map(next => next.CurrentLocation - at).Filter(Usable);
@@ -73,7 +69,6 @@ public sealed record GumballDirections {
     }
 
     private static bool Usable(Vector3d direction) => direction.IsValid && !direction.IsZero;
-
     private static Vector3d Visible(Vector3d direction) => Usable(direction) ? direction : Vector3d.Unset;
 }
 
@@ -103,11 +98,8 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballMod
     private const int Normal = 4;
 
     public Option<int> Direction { get; init; }
-
     public Option<string> Command { get; init; }
-
     public bool Relocating { get; init; }
-    public bool Resting => !Relocating && Action is GumballAction.Rest && Delta.IsIdentity;
     public required GumballFrame Baseline { get; init; }
     public Transform Prior { get; init; } = Transform.Identity;
     public required Transform Delta { get; init; }
@@ -117,13 +109,11 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballMod
     public GumballAction Action { get; init; }
     public GumballEdits Edits { get; init; }
     public Option<Vector3d> Along { get; init; }
-
     public Option<Vector3d> Displacement { get; init; }
-
     public Option<Angle> Turn { get; init; }
-
     public Option<Vector3d> Factors { get; init; }
 
+    public bool Resting => !Relocating && Action is GumballAction.Rest && Delta.IsIdentity;
     public Option<Transform> ObjectTransform => Conversions.Present(!Relocating && Action is GumballAction.Translate or GumballAction.Rotate or GumballAction.Scale, Moved);
 
     public Transform DeltaAt(Plane plane)

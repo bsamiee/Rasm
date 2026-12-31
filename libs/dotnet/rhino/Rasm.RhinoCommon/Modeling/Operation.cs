@@ -7,11 +7,24 @@ namespace Rasm.RhinoCommon.Modeling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public interface IOperation<in TSubject> {
+    public IO<Shapes> Shape(Conditions conditions, TSubject subject);
+}
+
+public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where TShapes : Shapes {
+    public IO<TShapes> Run(Conditions conditions, TSubject subject);
+    public IO<TShapes> Attempt(Conditions conditions, TSubject subject) => Run(conditions, subject);
+    IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
+}
+
+public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<T>> where T : GeometryBase {
+    public new IO<T> Run(Conditions conditions, TSubject subject);
+    IO<Shapes<T>> IOperation<TSubject, Shapes<T>>.Run(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static piece => new Shapes<T>(piece));
+}
+
 public readonly union Operand(GeometryBase, Seq<GeometryBase>, Plane, Line, Circle, Arc, Sphere, Cylinder, Box, BoundingBox) {
     public static implicit operator Operand(Seq<Curve> curves) => curves.Map(static GeometryBase (curve) => curve).Strict();
-
     public static implicit operator Operand(Seq<Brep> breps) => breps.Map(static GeometryBase (brep) => brep).Strict();
-
     public static implicit operator Operand(Seq<Mesh> meshes) => meshes.Map(static GeometryBase (mesh) => mesh).Strict();
 
     internal Seq<GeometryBase> Geometry
@@ -48,24 +61,6 @@ public readonly union Operand(GeometryBase, Seq<GeometryBase>, Plane, Line, Circ
 public sealed record Operands(Seq<Operand> First, Seq<Operand> Second = default);
 
 public readonly union GeometryAddress(double, (CurveMeasure Measure, double Value), (int Segment, double Parameter), Point2d, Point3d, (Point3d To, double Within));
-
-public interface IOperation<in TSubject> {
-    public IO<Shapes> Shape(Conditions conditions, TSubject subject);
-}
-
-public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where TShapes : Shapes {
-    public IO<TShapes> Run(Conditions conditions, TSubject subject);
-
-    public IO<TShapes> Attempt(Conditions conditions, TSubject subject) => Run(conditions, subject);
-
-    IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
-}
-
-public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<T>> where T : GeometryBase {
-    public new IO<T> Run(Conditions conditions, TSubject subject);
-
-    IO<Shapes<T>> IOperation<TSubject, Shapes<T>>.Run(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static piece => new Shapes<T>(piece));
-}
 
 internal sealed class ProgressReport<T>(Action<T> report) : IProgress<T> {
     public void Report(T value) => report(value);
@@ -165,7 +160,6 @@ public static class Operations {
             => Scopes.Acquired(operation.Run(conditions, subject)).Bind(use).Bracket();
 
         public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects) => Batched(conditions, subjects, operation.Run);
-
         public IO<Batch<TShapes>> AttemptEach(Conditions conditions, Seq<TSubject> subjects) => Batched(conditions, subjects, operation.Attempt);
     }
 
@@ -189,8 +183,6 @@ public static class Operations {
                 select next));
         }
     }
-
-    // --- [ERRORS]
 
     extension(Error error) {
         public Seq<Finding> Findings => error.Faults<RhinoReason>().Bind(static fault => fault.Subject is Seq<Finding> findings ? findings : []).Strict();

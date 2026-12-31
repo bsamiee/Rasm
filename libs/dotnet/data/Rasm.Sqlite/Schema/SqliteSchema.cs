@@ -14,7 +14,6 @@ namespace Rasm.Sqlite.Schema;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record EventRow(long Sequence, StreamKey Stream, long Version, string Type, ReadOnlyMemory<byte> Data, Instant At);
-
 internal sealed record EventTagRow(string Kind, string Value, long Sequence);
 
 internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type, SqliteTable> Tables, HashSet<string> Retired, Option<string> Vec0) {
@@ -32,6 +31,8 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
 
     private sealed record TableObservation(
         SqliteTable Table, string Name, Option<string> Former, Option<HashSet<string>> Columns, Seq<(string Former, string Next)> Renames);
+
+    private static (Phase Phase, SchemaStep Step) Halted(string name, string reason) => (Phase.Detach, new SchemaStep.Hazard(name, reason));
 
     // --- [DECLARATION]
 
@@ -200,8 +201,6 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
         };
 
     private static (Phase Phase, SchemaStep Step) Altered(Phase phase, string name, string sql) => (phase, new SchemaStep.Alter(name, sql));
-
-    private static (Phase Phase, SchemaStep Step) Halted(string name, string reason) => (Phase.Detach, new SchemaStep.Hazard(name, reason));
 
     // --- [APPLICATION]
 

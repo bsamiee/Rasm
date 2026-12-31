@@ -17,6 +17,7 @@ namespace Rasm.Metal.Passes;
 
 internal static class Reliefs {
     private const float Unlimited = 1e6f;
+
     private static readonly uint[] s_lanes = [0u, 1u];
 
     // --- [MEASURES]

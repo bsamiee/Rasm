@@ -33,13 +33,9 @@ public closed record ValkeyMode {
 
 public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string KeyPrefix = "") : StoreAddress, IHostedStoreAddress {
     public Option<Action<ConfigurationOptions>> ConfigureConnection { get; init; }
-
     public ValkeyEvictionCheck EvictionCheck { get; init; } = ValkeyEvictionCheck.RequireKnown;
-
     public ValkeyPubSubMode PubSub { get; init; } = ValkeyPubSubMode.Global;
-
     internal Option<ILoggerFactory> Loggers { get; init; }
-
     internal Option<StackExchangeRedisInstrumentation> Tracing { get; init; }
 
     public StoreCapabilities Capabilities

@@ -14,12 +14,10 @@ namespace Rasm.RhinoCommon.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record HistoryGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph, HashSet<Guid> Missing);
-
 public sealed record HistoryRecordInfo(Guid Id, Guid CommandId, int Version, Seq<Guid> Antecedents, Seq<Guid> Descendants);
 
 public abstract record HistoryReplay(int Version) {
     public bool CopyOnReplace { get; init; }
-
     public bool ReplayOnAttributeChange { get; init; }
 
     public abstract IO<Unit> Replay(ReplayHistoryData data);
@@ -28,8 +26,6 @@ public abstract record HistoryReplay(int Version) {
 public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Func<T, IO<Seq<GeometryPair>>> Build) : HistoryReplay(Version) where T : notnull {
     public bool ReplaceAttributes { get; init; }
 
-    // --- [EXECUTION]
-
     public IO<Seq<Guid>> Run(RhinoDoc doc, Command command, T inputs, Option<ObjectAttributes> attributes = default)
         => (from built in Outputs(inputs)
             from supported in IO.lift(() => Calls.Each(built, static (pair, index) => Prepared(pair, index, existing: null)))
@@ -37,12 +33,6 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             from written in Inputs.Write(doc, record, inputs)
             from placed in ObjectEdits.Add(doc, built.Map(pair => pair.Attributes.IsSome ? pair : pair with { Attributes = attributes }), Some(record)).Uninterrupted
             select placed).Bracket().OnMainThread;
-
-    private IO<Seq<GeometryPair>> Outputs(T inputs)
-        => Scopes.Captured(Build(inputs).Map(static pairs => pairs.Strict()), static pairs =>
-            pairs.Bind(static pair => Seq<CommonObject>(pair.Geometry) + pair.Attributes.Map<CommonObject>(static held => held).ToSeq()));
-
-    // --- [REPLAY]
 
     public override IO<Unit> Replay(ReplayHistoryData data)
         => Histories.Replaying((
@@ -64,6 +54,10 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             from matched in IO.lift(Fault.Unless(results.Length == count, RhinoReason.Mismatched, results.Length))
             from applied in IO.lift(() => prepared.FoldM(unit, (_, update) => update(data, results)).As())
             select applied).Bracket().OnMainThread);
+
+    private IO<Seq<GeometryPair>> Outputs(T inputs)
+        => Scopes.Captured(Build(inputs).Map(static pairs => pairs.Strict()), static pairs =>
+            pairs.Bind(static pair => Seq<CommonObject>(pair.Geometry) + pair.Attributes.Map<CommonObject>(static held => held).ToSeq()));
 
     private static Fin<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>> Prepared(GeometryPair pair, int index, RhinoObject? existing) {
         GeometryBase geometry = pair.Geometry;
@@ -119,8 +113,11 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 public static unsafe class Histories {
     private static readonly AsyncLocal<bool> s_replaying = new();
     private static readonly Atom<(int Depth, bool Prior)> s_replayPause = Atom((Depth: 0, Prior: false));
+
     private static readonly Atom<(int Depth, (bool Recording, bool NextCommand) Prior)> s_recordingPause
         = Atom((Depth: 0, Prior: (Recording: false, NextCommand: false)));
+
+    public static bool IsReplaying => s_replaying.Value;
 
     // --- [GRAPH]
 
@@ -170,8 +167,6 @@ public static unsafe class Histories {
         }).OnMainThread;
 
     // --- [REPLAY]
-
-    public static bool IsReplaying => s_replaying.Value;
 
     internal static IO<T> Replaying<T>(IO<T> body) => body.Holding(s_replaying, value: true);
 

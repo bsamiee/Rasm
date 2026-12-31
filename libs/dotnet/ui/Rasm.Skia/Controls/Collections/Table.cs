@@ -29,7 +29,6 @@ public sealed record ColumnLayout(Key Column) {
 public sealed record Column<T>(Key Key, string Name) where T : notnull {
     private sealed record Reading(QuantityFormat Format) : FieldReader<T, Func<T, CellValue>> {
         public override Func<T, CellValue> Read<TValue>(Field<T, TValue> field) => Of(field.Member, field.Kind);
-
         public override Func<T, CellValue> Read<TItem>(Items<T, TItem> items) => Of(items.Member, items.Kind);
 
         private Func<T, CellValue> Of<TValue>(Property<T, TValue> member, Option<ControlKind> kind) where TValue : notnull
@@ -56,7 +55,6 @@ public sealed record Column<T>(Key Key, string Name) where T : notnull {
     }
 
     internal bool Sortable => Order.IsSome || Field.IsSome || Text.IsSome;
-
     internal View Header => new View.Flex(PhysicalAxis.Horizontal, Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq().Add(new View.Text(Name) { Role = TypeRole.Label, MaxLines = 1 }));
 
     internal Option<Func<T, CellValue>> Values(QuantityFormat format)
@@ -93,6 +91,7 @@ internal sealed record CellValue(Option<IComparable> Order, Option<string> Text)
 internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> Rows,
     Seq<Column<T>> Fields, Seq<(Column<T> Column, ColumnLayout Layout)> Shown) : View.Component where T : notnull {
     private static readonly Key s_sharedColumns = new Key.Named(nameof(Table<>) + nameof(CollectionView<>.Columns));
+
     private readonly HashMap<Key, (int Index, ListSortDirection Direction)> _ranks = Keyed.Index(Collection.Sorts.Map(static (entry, index) => (entry.Column, (index, entry.Direction))));
 
     private Option<Bound<HashMap<Key, float>>> Sized
@@ -267,6 +266,10 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
 
     // --- [ARRANGEMENT]
 
+    internal static Seq<ColumnLayout> Placed(Seq<ColumnLayout> stated, Seq<Column<T>> fields)
+        => toSeq(stated.IntersectBy(fields.Map(static column => column.Key), static held => held.Column)
+            .UnionBy(fields.Map(static column => new ColumnLayout(column.Key)), static held => held.Column));
+
     private Bound<Selection> Sorting(BuildContext context) {
         Seq<(Key Column, ListSortDirection Direction)> sorts = Collection.Sorts;
         HashSet<Key> sortable = toHashSet(Shown.Filter(static held => held.Column.Sortable).Map(static held => held.Column.Key));
@@ -277,10 +280,6 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
             Settable = Collection.Sort.Exists(static sort => sort.Settable),
         };
     }
-
-    internal static Seq<ColumnLayout> Placed(Seq<ColumnLayout> stated, Seq<Column<T>> fields)
-        => toSeq(stated.IntersectBy(fields.Map(static column => column.Key), static held => held.Column)
-            .UnionBy(fields.Map(static column => new ColumnLayout(column.Key)), static held => held.Column));
 
     private Bound<bool> Flag(Bound<Seq<ColumnLayout>> layout, Column<T> column, Func<ColumnLayout, bool> read, Func<ColumnLayout, bool, ColumnLayout> write)
         => (layout with { Value = layout.Value.IfNone([]) }).Focused<bool>(

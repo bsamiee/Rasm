@@ -16,8 +16,6 @@ public sealed class PythonEngine : ICollectionFixture<PythonEngine>, IAsyncLifet
             .Ensuring(RhinoProcess.Faults.Checked("while loading IronPython for text fields", static line => TestContext.Current.SendDiagnosticMessage(line))))
             .ConfigureAwait(false);
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
     private static Fin<Unit> Registered() {
         const string Bundle = "RhinoDLR_Python.rhp";
         string path = Path.Join(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", Bundle, Bundle);
@@ -25,4 +23,6 @@ public sealed class PythonEngine : ICollectionFixture<PythonEngine>, IAsyncLifet
             PlugIn.PlugInExists(s_ironPython, out _, out _) || PlugIn.LoadPlugIn(path, out _) is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded,
             RhinoReason.Declined, path);
     }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

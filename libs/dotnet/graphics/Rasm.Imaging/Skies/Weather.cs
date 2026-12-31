@@ -70,9 +70,7 @@ public sealed record Weather : IEffect<Weather> {
     public static Weather WinterNight { get; } = new() { Storm = WeatherStorm.WinterNight, Look = Precipitation.Snow };
 
     public WeatherStorm Storm { get; init; } = WeatherStorm.Shower;
-
     public Precipitation Look { get; init; } = Precipitation.Rain;
-
     public Option<KernelVolume> Crystal { get; init; }
 
     [Range(0d, double.PositiveInfinity)]
@@ -80,11 +78,8 @@ public sealed record Weather : IEffect<Weather> {
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
 
     public Seq<EffectLamp> Lamps { get; init; }
-
     public Vector3 Travel { get; init; }
-
     public bool Sheltered { get; init; } = true;
-
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Clock.Needs with { OptionalGuides = [PlaneRole.Depth] };
@@ -121,9 +116,7 @@ public sealed record WetPane : IEffect<WetPane> {
     public static WetPane Waxed { get; } = new() { Pane = Drops.Waxed };
 
     public WeatherStorm Storm { get; init; } = WeatherStorm.Shower;
-
     public Drops Pane { get; init; } = Drops.Rain;
-
     public Seq<DropsStroke> Strokes { get; init; }
 
     [Range(0d, double.PositiveInfinity)]
@@ -137,7 +130,6 @@ public sealed record WetPane : IEffect<WetPane> {
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     private bool Runs => Step > NodaTime.Duration.Zero && Clock.Pace is not 0f;
-
     public EffectNeeds Needs => Clock.Needs with { Shot = Runs };
 
     public Option<EffectReach> Reach(EffectContext context)

@@ -19,11 +19,8 @@ namespace Rasm.Materials.Designs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [LISTS]
-
 public sealed record StageList {
     public static StageList Formed { get; } = new("formed");
-
     public static StageList Weathered { get; } = new("weathered");
 
     public string Place { get; }
@@ -35,13 +32,9 @@ public sealed record StageList {
     public static StageList With(string stage) => new($"{stage}.with");
 }
 
-// --- [CHANGES]
-
 internal closed record Change(string Place) {
     internal sealed record Text(string Place, string Json) : Change(Place);
-
     internal sealed record Lanes(string Place, Seq<double> Numbers) : Change(Place);
-
     internal sealed record Node(string Place, Type Stage, Option<string> Name, ImmutableArray<byte> Record) : Change(Place);
 
     internal sealed record Pattern(string Place, Field Root, HashMap<Field, string> Names, HashMap<Picture, string> Files) : Change(Place) {
@@ -97,9 +90,7 @@ internal closed record Change(string Place) {
     }
 
     internal sealed record Laid(string Place, MaterialDesign Part) : Change(Place);
-
     internal sealed record Named(string Place, material_edit_kind Kind, string Name) : Change(Place);
-
     internal sealed record Bare(string Place, material_edit_kind Kind) : Change(Place);
 
     internal unsafe material_edit Parameters(PinnedMemory pins) {
@@ -128,7 +119,6 @@ internal closed record Change(string Place) {
 
 internal closed record StageStart {
     internal sealed record Listed(string Stage, Option<string> Preset) : StageStart;
-
     internal sealed record Given(Type Stage, ImmutableArray<byte> Record) : StageStart;
 
     internal static StageStart Of(MaterialPreset preset) => new Listed(preset.Record, preset.Name);
@@ -153,13 +143,10 @@ internal closed record StageStart {
         };
 }
 
-// --- [EDITS]
-
 public sealed class MaterialEdit {
     public static MaterialEdit Empty { get; } = Of();
 
     internal Fin<Seq<Change>> Changes { get; }
-
     internal HashMap<string, PixelFrame> Pictures { get; private init; }
 
     private MaterialEdit(Fin<Seq<Change>> changes) => Changes = changes;
@@ -238,17 +225,14 @@ public sealed class MaterialEdit {
             return held + Field(field, read) + Set($"{field}.{nameof(field_picture.picture)}", plane.Frame) + Set($"{name}.{plane.Control}", field);
         });
     }
+
     private static MaterialEdit Added(Option<string> name, StageStart start, StageList? list, Option<string> on, Option<string> with)
         => start.At($"{(list ?? StageList.Formed).Place}[]", name, on, with);
 
     public static MaterialEdit Field(string name, MaterialPreset preset) => StageStart.Of(preset).At($"fields.{name}", None, None, None);
-
     public static MaterialEdit Field(string name, Field field, HashMap<Picture, string> files = default) => Field(name, _ => field, files);
-
     public static MaterialEdit Field(string name, Func<Func<string, Field>, Field> joined, HashMap<Picture, string> files = default) => Of(Change.Pattern.Joined(name, joined, files));
-
     public static MaterialEdit Field<TRecord>(string name, TRecord record) where TRecord : unmanaged => StageStart.Of(record).At($"fields.{name}", None, None, None);
-
     internal static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
 
     public static MaterialEdit Lay(MaterialDesign part, StageList? list = null, Option<string> place = default) => Of(new Change.Laid(place.IfNone(() => (list ?? StageList.Formed).Place), part));
@@ -266,19 +250,14 @@ public sealed class MaterialEdit {
         => place.StartsWith("variants.", StringComparison.Ordinal) ? Copy(place, $"variants.{name}") + Remove(place) : Set($"{place}.name", name);
 
     public static MaterialEdit Preset(string place, string preset) => Set($"{place}.base", preset);
-
     public static MaterialEdit Move(string from, string to) => Of(new Change.Named(to, material_edit_kind.move, from));
-
     public static MaterialEdit Copy(string from, string to) => Of(new Change.Named(to, material_edit_kind.copy, from));
-
     public static MaterialEdit Remove(string place) => Of(new Change.Bare(place, material_edit_kind.restore));
 
     // --- [VALUES]
 
     public static MaterialEdit Seed(uint value) => Json("seed", () => JsonValue.Create(value));
-
     public static MaterialEdit Set(string place, params Seq<double> lanes) => Of(new Change.Lanes(place, lanes.Strict()));
-
     public static MaterialEdit Set(string place, string name) => Json(place, () => JsonValue.Create(name));
 
     public static MaterialEdit Set(string place, PixelFrame picture) {
@@ -310,21 +289,17 @@ public sealed class MaterialEdit {
             : Stated($"variants.{state}", ("approved", JsonValue.Create(approved.Map(static moment => (moment - DateTimeOffset.UnixEpoch).TotalSeconds).IfNone(0d))));
 
     public static MaterialEdit Apply(string state) => Of(new Change.Named("", material_edit_kind.variant, state));
-
     public static MaterialEdit Carry(string field, string state) => Of(new Change.Named($"fields.{field}", material_edit_kind.variant, state));
 
     // --- [PRESETS]
 
     public static MaterialEdit Update(string place = "") => Of(new Change.Bare(place, material_edit_kind.update));
-
     public static MaterialEdit Keep(string place = "") => Of(new Change.Bare(place, material_edit_kind.keep));
 
     // --- [CHANGES]
 
     internal static MaterialEdit Of(params Seq<Change> changes) => new(changes.Strict());
-
     internal static MaterialEdit Holding(HashMap<string, PixelFrame> pictures) => new(Seq<Change>()) { Pictures = pictures };
-
     internal static MaterialEdit Failed(Error error) => new(error);
 
     internal MaterialEdit Placed(MaterialDesign design)

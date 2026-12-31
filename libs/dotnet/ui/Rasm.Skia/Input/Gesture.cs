@@ -18,22 +18,15 @@ internal closed record TextEditCommand {
 
     internal sealed record Select(TextSelection Wanted) : TextEditCommand {
         internal bool Fits(TextSelection text) => string.Equals(Wanted.Text, text.Text, StringComparison.Ordinal);
-
         internal TextSelection Within(TextSelection text, Option<TextLayout> layout) => text.WithGraphemeRange(Wanted.Anchor, Wanted.Focus, Wanted.Affinity, layout);
     }
 
     internal sealed record Delete(CaretDirection Direction, TextGranularity By) : TextEditCommand;
-
     internal sealed record Paste(string Text) : TextEditCommand;
-
     internal sealed record Assign(string Text) : TextEditCommand;
-
     internal sealed record Undo : TextEditCommand;
-
     internal sealed record Redo : TextEditCommand;
-
     internal sealed record Settle(bool Commit) : TextEditCommand;
-
     internal sealed record Suggest(string Text) : TextEditCommand;
 }
 
@@ -46,7 +39,6 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
         internal bool Ended { get; init; }
 
         internal SKPoint At => Dragged.IfNone(From);
-
         internal bool Clicked => Ended && Dragged.IsNone;
         internal bool Bypasses => Convention.Bypasses(Modifiers);
 
@@ -106,9 +98,7 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
     }
 
     internal sealed record Perform(InputAction Action) : Gesture;
-
     internal sealed record Text(InputEvent.TextInput Input) : Gesture(Input.Modifiers);
-
     internal sealed record EditText(TextEditCommand Command) : Gesture;
 
     internal ModifierConvention Convention { get; init; } = ModifierConvention.Current;

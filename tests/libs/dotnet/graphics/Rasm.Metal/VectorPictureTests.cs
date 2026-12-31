@@ -24,8 +24,6 @@ public sealed class VectorPictureTests {
         Assert.Equal(0.5f * 0.2126f, drawn.Block[3], 0.002f);
     }
 
-    // --- [LEVELS]
-
     [Fact]
     public async Task LevelsFindEveryLoopOfAFieldWithMoreOfThemThanItsFirstRoom() {
         PixelExtent extent = PixelExtent.Validated(256, 256).ThrowIfFail();

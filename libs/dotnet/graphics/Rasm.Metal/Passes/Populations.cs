@@ -27,7 +27,6 @@ public readonly record struct PopulationElement {
     public float Age => _element.age;
     public float Depth => _element.depth;
     public float Scale => _element.scale;
-
     public Vector4 Draws => new Vector4(_element.draw[0] & ushort.MaxValue, _element.draw[0] >> 16, _element.draw[1] & ushort.MaxValue, _element.draw[1] >> 16) / ushort.MaxValue;
 
     public Quaternion Turn {

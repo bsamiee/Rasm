@@ -59,11 +59,8 @@ public sealed record LayoutMarks(int Columns, int Rows) {
 
 public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
     public Seq<LayoutWall> Walls { get; init; }
-
     public Seq<uint> Marks { get; init; }
-
     public HashMap<string, Seq<field_waypoint>> Strokes { get; init; }
-
     public Seq<LayoutLot> Lots { get; init; }
 
     public static MaterialInstance Of(LayoutWall wall) => new(new SurfaceIdentity(wall.Object)) { Walls = [wall] };

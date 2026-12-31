@@ -25,8 +25,6 @@ public class FramePresenterBenchmarks : RendererBenchmarks {
     [Params(MTLPixelFormat.RGBA16Float, MTLPixelFormat.RGBA32Float)]
     public MTLPixelFormat Format { get; init; }
 
-    // --- [LIFECYCLE]
-
     protected override void Begin() {
         PixelExtent extent = Plates.Extent(PictureSize.Delivery4K);
         _source = GC.AllocateUninitializedArray<Half>(extent.Width * extent.Height * PixelSamples.Channels);
@@ -49,6 +47,17 @@ public class FramePresenterBenchmarks : RendererBenchmarks {
         }
     }
 
+    private void Fill(IMTLTexture picture) {
+        ReadOnlySpan<byte> bytes = Format is MTLPixelFormat.RGBA32Float
+            ? MemoryMarshal.AsBytes(System.Array.ConvertAll(_source, static lane => (float)lane).AsSpan())
+            : MemoryMarshal.AsBytes(_source.AsSpan());
+        MTLRegion whole = MTLRegion.Create2D(0, 0, (int)picture.Width, (int)picture.Height);
+        unsafe {
+            fixed (byte* start = bytes)
+                picture.ReplaceRegion(whole, 0, (nint)start, (nuint)bytes.Length / picture.Height);
+        }
+    }
+
     [Benchmark]
     public Unit Draw() {
         MetalRenderer renderer = Resource;
@@ -66,19 +75,6 @@ public class FramePresenterBenchmarks : RendererBenchmarks {
         s_gpuDuration.Record(commands.GpuEndTime - commands.GpuStartTime);
         s_scheduleDuration.Record(commands.KernelEndTime - commands.KernelStartTime);
         return unit;
-    }
-
-    // --- [VERIFICATION]
-
-    private void Fill(IMTLTexture picture) {
-        ReadOnlySpan<byte> bytes = Format is MTLPixelFormat.RGBA32Float
-            ? MemoryMarshal.AsBytes(System.Array.ConvertAll(_source, static lane => (float)lane).AsSpan())
-            : MemoryMarshal.AsBytes(_source.AsSpan());
-        MTLRegion whole = MTLRegion.Create2D(0, 0, (int)picture.Width, (int)picture.Height);
-        unsafe {
-            fixed (byte* start = bytes)
-                picture.ReplaceRegion(whole, 0, (nint)start, (nuint)bytes.Length / picture.Height);
-        }
     }
 
     protected override void Verify() {

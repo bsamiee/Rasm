@@ -17,27 +17,21 @@ public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Fu
 }
 
 internal readonly record struct Executed<T>(T Value, Seq<object> Receipts);
-
 internal readonly record struct Submitted<T>(IO<Executed<T>> Read, Seq<object> Receipts);
 
 public sealed class Execution<T> {
     private readonly Either<IO<Executed<T>>, IO<Submitted<T>>> _steps;
 
     private Execution(Either<IO<Executed<T>>, IO<Submitted<T>>> steps) => _steps = steps;
-
     private Execution(IO<Executed<T>> run) : this(Left<IO<Executed<T>>, IO<Submitted<T>>>(run)) { }
-
     private Execution(IO<Submitted<T>> submit) : this(Right<IO<Executed<T>>, IO<Submitted<T>>>(submit)) { }
-
     internal Execution(IO<T> run, Func<T, object?>? receipt) : this(Record(run, receipt)) { }
 
     internal Execution(IO<IO<T>> submit, Func<T, object?>? receipt)
         : this(submit.Map(read => new Submitted<T>(Record(read, receipt), []))) { }
 
     public IO<T> Run() => _steps.IfRight(static submit => submit.Bind(Complete)).Map(static held => held.Value);
-
     public IO<IO<T>> Submit() => Submission().Map(static held => Complete(held).Map(static result => result.Value));
-
     public Execution<TResult> Map<TResult>(Func<T, TResult> map) => Then(value => IO.lift(() => map(value)));
 
     public Execution<TResult> Then<TResult>(Func<T, IO<TResult>> read) {
@@ -78,7 +72,6 @@ public sealed class Execution<T> {
     }
 
     private IO<Submitted<T>> Submission() => _steps.IfLeft(static run => run.Map(static held => new Submitted<T>(IO.pure(new Executed<T>(held.Value, [])), held.Receipts)));
-
     private static IO<Executed<T>> Complete(Submitted<T> held) => Continue(held.Receipts, held.Read, StorageFailure.After);
 
     private static IO<Executed<TResult>> Record<TResult>(IO<TResult> work, Func<TResult, object?>? receipt)
@@ -92,6 +85,5 @@ public sealed class Execution<T> {
 
 public static class Execution {
     public static Execution<T> Direct<T>(IO<T> run, Func<T, object?>? receipt = null) => new(run, receipt);
-
     public static Execution<T> Deferred<T>(IO<IO<T>> submit, Func<T, object?>? receipt = null) => new(submit, receipt);
 }

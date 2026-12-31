@@ -12,6 +12,8 @@ namespace Rasm.Geometry.Tests.Statics;
 
 public sealed class RigidBlockRingTests {
 
+    // --- [STABILITY]
+
     [Fact]
     public void AUnitSemicircleReachesHeymansThicknessAtCollapse() {
         const int Blocks = 180;
@@ -39,6 +41,52 @@ public sealed class RigidBlockRingTests {
         Assert.NotEmpty(closest.Departures(ThrustBand.Ring));
         Assert.All(closest.Joints, static joint => Assert.True(joint.Normal > 0d));
     }
+
+    [Fact]
+    public void AnInvertedArchCannotCarryDownwardLoadsInCompression() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        RigidBlockRing inverted = RigidBlockRing.Validated(
+            [new(new(0, -1), new(0, 1)), new(new(2, -4), new(2, -2)), new(new(4, -1), new(4, 1))],
+            [[new(new(1, -1), -Complex.ImaginaryOne)], [new(new(3, -1), -Complex.ImaginaryOne)]], 1e-9).ThrowIfFail();
+
+        Expect.FailedReason(inverted.Range(token: token), StaticsReason.Unstable);
+        Assert.Equal(2d / 3d, inverted.Assess([], token: token).ThrowIfFail().SafetyFactor, 1e-5);
+        ThrustLine closest = inverted.Closest(token: token).ThrowIfFail();
+        Assert.Equal(3d / 2d, closest.Eccentricity, 1e-5);
+        Assert.Equal(2d / 3d, closest.SafetyFactor, 1e-5);
+        Assert.NotEmpty(closest.Departures(ThrustBand.Ring));
+        Assert.All(closest.Joints, static joint => Assert.True(joint.Normal > 0d));
+    }
+
+    [Fact]
+    public void AHangingSemicircleHasNoCompressiveThrustLineAtAnyBand() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        const int Blocks = 12;
+        Seq<double> angles = toSeq(Generate.LinearSpaced(Blocks + 1, -double.Pi, 0d));
+        RigidBlockRing hanging = RigidBlockRing.Validated(
+            angles.Map(static angle => new Joint(Complex.FromPolarCoordinates(0.9, angle), Complex.FromPolarCoordinates(1.1, angle))),
+            angles.Zip(angles.Tail, static (first, next) => Seq(new Load(Complex.FromPolarCoordinates(1d, (first + next) / 2d), -Complex.ImaginaryOne))),
+            1e-9).ThrowIfFail();
+
+        Expect.FailedReason(hanging.Range(token: token), StaticsReason.Unstable);
+        Expect.FailedReason(hanging.Assess([], token: token), StaticsReason.Unstable);
+        Expect.FailedReason(hanging.Closest(token: token), StaticsReason.Unstable);
+    }
+
+    [Fact]
+    public void ACancelledSectionCalculationCannotBeReportedAsAnUnstableArch() {
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ParameterSpan span = ParameterSpan.Validated(0.1, 0.2).ThrowIfFail();
+        Fin<double> limit = RigidBlockRing.Critical(_ => {
+            stop.Cancel();
+            return RigidBlockRing.Validated([new(new(0, -1), new(0, 1)), new(new(2, -1), new(2, 1))],
+                [[new(new(1, 0), -Complex.ImaginaryOne)]], 1e-9);
+        }, span, ThrustBand.Ring, 1e-6, stop.Token);
+
+        Assert.True(limit.RequireFailure().Is(Errors.Cancelled));
+    }
+
+    // --- [THRUST]
 
     [Fact]
     public void TheCrownMomentBoundsHorizontalThrustByTheTwoExtremeRisesOfTheMiddleThird() {
@@ -70,21 +118,7 @@ public sealed class RigidBlockRingTests {
         Assert.Equal(Upright(1d, 1d), least.Joints[1].Governing().Joint);
     }
 
-    [Fact]
-    public void AnInvertedArchCannotCarryDownwardLoadsInCompression() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        RigidBlockRing inverted = RigidBlockRing.Validated(
-            [new(new(0, -1), new(0, 1)), new(new(2, -4), new(2, -2)), new(new(4, -1), new(4, 1))],
-            [[new(new(1, -1), -Complex.ImaginaryOne)], [new(new(3, -1), -Complex.ImaginaryOne)]], 1e-9).ThrowIfFail();
-
-        Expect.FailedReason(inverted.Range(token: token), StaticsReason.Unstable);
-        Assert.Equal(2d / 3d, inverted.Assess([], token: token).ThrowIfFail().SafetyFactor, 1e-5);
-        ThrustLine closest = inverted.Closest(token: token).ThrowIfFail();
-        Assert.Equal(3d / 2d, closest.Eccentricity, 1e-5);
-        Assert.Equal(2d / 3d, closest.SafetyFactor, 1e-5);
-        Assert.NotEmpty(closest.Departures(ThrustBand.Ring));
-        Assert.All(closest.Joints, static joint => Assert.True(joint.Normal > 0d));
-    }
+    // --- [CAPACITY]
 
     [Fact]
     public void ALiveLoadPastItsCapacityLeavesNoCompressiveLineWhereALighterOneStillStands() {
@@ -116,33 +150,5 @@ public sealed class RigidBlockRingTests {
 
         Assert.True(ring.Capacity(weights, token: token).ThrowIfFail().IsNone);
         Expect.FailedReason(ring.Capacity(weights.Tail, token: token), GeometryReason.Count);
-    }
-
-    [Fact]
-    public void AHangingSemicircleHasNoCompressiveThrustLineAtAnyBand() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        const int Blocks = 12;
-        Seq<double> angles = toSeq(Generate.LinearSpaced(Blocks + 1, -double.Pi, 0d));
-        RigidBlockRing hanging = RigidBlockRing.Validated(
-            angles.Map(static angle => new Joint(Complex.FromPolarCoordinates(0.9, angle), Complex.FromPolarCoordinates(1.1, angle))),
-            angles.Zip(angles.Tail, static (first, next) => Seq(new Load(Complex.FromPolarCoordinates(1d, (first + next) / 2d), -Complex.ImaginaryOne))),
-            1e-9).ThrowIfFail();
-
-        Expect.FailedReason(hanging.Range(token: token), StaticsReason.Unstable);
-        Expect.FailedReason(hanging.Assess([], token: token), StaticsReason.Unstable);
-        Expect.FailedReason(hanging.Closest(token: token), StaticsReason.Unstable);
-    }
-
-    [Fact]
-    public void ACancelledSectionCalculationCannotBeReportedAsAnUnstableArch() {
-        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        ParameterSpan span = ParameterSpan.Validated(0.1, 0.2).ThrowIfFail();
-        Fin<double> limit = RigidBlockRing.Critical(_ => {
-            stop.Cancel();
-            return RigidBlockRing.Validated([new(new(0, -1), new(0, 1)), new(new(2, -1), new(2, 1))],
-                [[new(new(1, 0), -Complex.ImaginaryOne)]], 1e-9);
-        }, span, ThrustBand.Ring, 1e-6, stop.Token);
-
-        Assert.True(limit.RequireFailure().Is(Errors.Cancelled));
     }
 }

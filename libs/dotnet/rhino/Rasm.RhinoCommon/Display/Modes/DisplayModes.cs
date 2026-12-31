@@ -25,9 +25,7 @@ public sealed record DisplayModeInfo(Guid Id, string Name, string EnglishName) {
 
 public sealed record DisplayModeDefinition(string Name, Guid Base) {
     public Option<Guid> Identity { get; init; }
-
     public bool AsRegistered { get; init; }
-
     public Seq<string> Replaces { get; init; }
 
     public bool InMenu { get; init; } = true;
@@ -36,9 +34,11 @@ public sealed record DisplayModeDefinition(string Name, Guid Base) {
     public ViewportStyle Style { get; init; } = new();
 
     public HashMap<ModeKey, string> Rows { get; init; }
-
     public Seq<Step<DisplayModeDescription>> Steps { get; init; }
     public Option<PipelineDefinition> Pipeline { get; init; }
+
+    internal HashMap<ModeKey, ModeValue> Registration
+        => HashMap<ModeKey, ModeValue>((ModeKey.Name, Name), (ModeKey.AddToMenu, InMenu));
 
     internal Fin<ModePatch> Overrides(HashMap<ModeKey, ModeValue> styled, ModeTable current, Option<FolderPath> package) {
         HashMap<ModeKey, ModeValue> offered = toHashMap(Seq(
@@ -48,22 +48,20 @@ public sealed record DisplayModeDefinition(string Name, Guid Base) {
                from pipeline in ModePatch.Of(toHashMap(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)held.Id)).ToSeq()))
                select appearance.WithoutRegistration.With(pipeline);
     }
-
-    internal HashMap<ModeKey, ModeValue> Registration
-        => HashMap<ModeKey, ModeValue>((ModeKey.Name, Name), (ModeKey.AddToMenu, InMenu));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DisplayModes {
     private static readonly AsyncSemaphore s_registry = new(1);
-
     private static readonly Atom<Option<Guid>> s_raised = Atom(Option<Guid>.None);
 
-    // --- [LISTING]
+    public static HostEvent<Guid> Changed { get; } = HostEvent.Of(s_raised).Choose(identity)
+        + HostEvent.Of<DisplayModeChangedEventArgs>(
+            static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
+            .Choose(static args => Conversions.Present(!Viewports.Switched(args), args.ChangedDisplayModeId));
 
-    public static Guid Id(Guid owner, DisplayModeDefinition mode)
-        => Uuid.NewNameBased(owner, mode.Identity.Map(static identity => identity.ToString("D")).IfNone(mode.Name));
+    // --- [LISTING]
 
     public static IO<Guid> Concept => ModeStore.Concept;
 
@@ -77,10 +75,15 @@ public static class DisplayModes {
                 HostsRenderer = HostsRenderer(mode),
             }).Strict()).Bracket().OnMainThread;
 
+    public static Guid Id(Guid owner, DisplayModeDefinition mode)
+        => Uuid.NewNameBased(owner, mode.Identity.Map(static identity => identity.ToString("D")).IfNone(mode.Name));
+
     internal static bool HostsRenderer(DisplayModeDescription mode)
         => mode.DisplayAttributes.RealtimeDisplayId != Guid.Empty || mode.Id == DisplayModeDescription.RaytracedId;
 
     // --- [REGISTRATION]
+
+    public static IO<Seq<DisplayModeInfo>> Ensured(Guid owner) => Serialized(ModeRegistry.For(owner).Bind(static registry => registry.Ensured));
 
     internal static IO<T> Serialized<T>(IO<T> body)
         => use(IO.liftAsync(environment => s_registry.EnterAsync(environment.Token))).Bind(_ => body.OnMainThread).Bracket();
@@ -90,15 +93,12 @@ public static class DisplayModes {
 
     public static IO<Guid> Ensure(Guid owner, DisplayModeDefinition mode) => Serialized(ModeRegistry.For(owner).Bind(registry => registry.Ensure(mode)));
 
-    public static IO<Seq<DisplayModeInfo>> Ensured(Guid owner) => Serialized(ModeRegistry.For(owner).Bind(static registry => registry.Ensured));
-
     public static IO<Unit> Remove(Guid owner, Guid id)
         => Serialized(ModeRegistry.For(owner).Bind(registry => registry.Remove(id)));
 
     // --- [READS]
 
     public static IO<ViewportStyle> Style(Guid mode, bool builtIn = false) => ModeStore.With(mode, builtIn, ViewportStyle.Read);
-
     public static IO<HashMap<ModeKey, string>> Rows(Guid mode, bool builtIn = false) => ModeStore.With(mode, builtIn, ModeStore.Rows).Map(static table => table.Rows);
 
     public static IO<DisplayModeDefinition> Definition(Guid mode)
@@ -131,8 +131,8 @@ public static class DisplayModes {
             Raise(Native.Available ? retired : imported + retired);
         })).As().OnMainThread;
 
+    internal static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => ignore(s_raised.Swap(_ => Some(id))));
     public static IO<Unit> Restore(Guid mode) => Serialized(ModeStore.Restore(mode).Bind(static changed => Published(changed.ToSeq())));
-
     public static IO<T> With<T>(Guid mode, Func<DisplayModeDescription, IO<T>> body) => use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode))).Bind(body).Bracket().OnMainThread;
 
     public static IO<T> Preview<T>(DisplayModeDefinition mode, Func<DisplayModeDescription, IO<T>> body, Option<Guid> owner = default)
@@ -178,15 +178,6 @@ public static class DisplayModes {
            select imported;
 
     public static IO<Unit> Export(Guid mode, FilePath file) => With(mode, description => ModeStore.Export(description, file));
-
-    // --- [SIGNALS]
-
-    public static HostEvent<Guid> Changed { get; } = HostEvent.Of(s_raised).Choose(identity)
-        + HostEvent.Of<DisplayModeChangedEventArgs>(
-            static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
-            .Choose(static args => Conversions.Present(!Viewports.Switched(args), args.ChangedDisplayModeId));
-
-    internal static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => ignore(s_raised.Swap(_ => Some(id))));
 
     // --- [STEPS]
 

@@ -48,14 +48,14 @@ public sealed record AnimationTimeline {
 public sealed record AnimationFrame {
     public AnimationTimeline Timeline { get; }
     public int Index { get; }
-    public double Progress => Index / (Timeline.FrameCount - 1d);
-    public NodaTime.Duration Time => NodaTime.Duration.FromSeconds(Index / Timeline.FrameRate);
 
     internal AnimationFrame(AnimationTimeline timeline, int index) => (Timeline, Index) = (timeline, index);
+
+    public double Progress => Index / (Timeline.FrameCount - 1d);
+    public NodaTime.Duration Time => NodaTime.Duration.FromSeconds(Index / Timeline.FrameRate);
 }
 
 public sealed record AnimationKey(Guid ObjectId, int Index, IObjectState State);
-
 internal sealed record NativePlayback(AnimationFrame Frame, Option<uint> Model);
 
 public sealed class AnimationEvaluation {
@@ -119,6 +119,8 @@ public sealed class AnimationEvaluation {
 
     public Option<AnimationFrame> LastPresented => _state.Value.LastPresented;
 
+    // --- [SAMPLING]
+
     internal static Fin<AnimationEvaluation> Open(Document graph, Animation animation, Seq<AnimationKey> keys, RhinoDoc? model, SolutionMode mode, Func<IO<Unit>, IO<Unit>> serialize) {
         AnimationTimeline timeline = AnimationTimeline.Of(animation);
         Seq<AnimationBinding> bindings = toSeq(animation.Bindings).Filter(static binding => binding.Enabled).Strict();
@@ -145,6 +147,8 @@ public sealed class AnimationEvaluation {
 
     public IO<Unit> Evaluate(IEnumerable<int> indices, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> consume)
         => indices.IterM(index => Seek(index, consume)).Bracket();
+
+    // --- [PLAYBACK]
 
     public IO<Unit> Scrub(ChannelReader<int> requests, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> present)
         => Monad.recur(unit, state =>
@@ -221,6 +225,8 @@ public sealed class AnimationEvaluation {
                     TimeSpan.FromMilliseconds(double.Clamp((next / rate - elapsed) * 1000d, 1d, uint.MaxValue - 1d)),
                     clock, environment.Token).ToUnit()).Map(static _ => Next.Loop<Unit, long>(unit))
             select waiting).As();
+
+    // --- [CLEANUP]
 
     internal IO<Unit> Restore
         => IO.lift(() => _state.Value.Applied)

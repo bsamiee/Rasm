@@ -39,15 +39,10 @@ internal sealed record Mount {
     private Mount(StageLayout laid) => Laid = laid;
 
     public HashMap<Key, SkiaReason> Unfit => Laid.Unfit;
-
     public Stage Stage => Laid.Stage;
-
     public SolvedTheme Theme => Laid.Theme;
-
     public HashMap<Key, AccessibilityTree> Accessibility => Laid.Accessibility;
-
     public Option<Key> Focused => Keys.Focused.Map(static path => (Key)new Key.Path(path));
-
     internal Option<(Key Pane, Key Node)> Returns => Keys.Focused.Bind(static path => path.Head.Map(pane => (Pane: pane, Node: (Key)new Key.Path(path))));
 
     internal Seq<IO<Unit>> Released => Keys.Entering.Map(static session => session.Cancelled).ToSeq()
@@ -56,13 +51,14 @@ internal sealed record Mount {
         + Pointers.Leaving(Laid);
 
     public Option<Key> Hovered => Pointers.Hover.Head.Map(static path => (Key)new Key.Path(path));
-
     public Option<Key> Captured => Pointers.Capture.Map(static capture => (Key)new Key.Path(capture.Owner));
 
     internal Option<Seq<Key>> HelpTarget
         => Pointers.Capture.IsSome ? None : (Keys.Focus.Filter(focus => focus.Traversed && Stage.Phase == StagePhase.Active)
             .Map(static focus => focus.Node).ToSeq() + Pointers.Hover.Head.ToSeq())
             .Find(path => path.Head.Exists(pane => !Laid.Map.Inert(pane)) && Pointers.Helped(Laid, path).IsSome);
+
+    private Mount Begun => this with { Busy = [] };
 
     private HashSet<LiveState> Live(StageLayout laid) => Active(laid).Union(Within(laid));
 
@@ -321,19 +317,12 @@ internal sealed record Mount {
 
     // --- [ROUTES]
 
-    private Mount Begun => this with { Busy = [] };
-
     internal Mount Handled => this with { Dispatch = Dispatch with { Taken = true } };
 
     internal Mount WithEffects(Seq<IO<Unit>> effects) => this with { Dispatch = Dispatch with { Effects = Dispatch.Effects + effects } };
-
     internal Mount Ran(Option<Seq<Key>> node, Seq<IO<Unit>> effects) => node.Filter(_ => !effects.IsEmpty).Map(path => this with { Busy = Busy.TryAdd(path) }).IfNone(this).WithEffects(effects);
-
     internal Mount Requested(HostRequest request) => this with { Dispatch = Dispatch.Requesting(request) };
-
     internal Mount Lifting(IO<HostRequest> request) => this with { Dispatch = Dispatch with { Lifted = Dispatch.Lifted.Add(request) } };
-
     internal Mount Arranging((StageLayout Next, Dispatch Dispatch) step) => this with { Laid = step.Next, Dispatch = Dispatch.Combine(step.Dispatch) };
-
     internal Mount Routed((Pointers Next, Seq<IO<Unit>> Effects) step) => (this with { Pointers = step.Next }).WithEffects(step.Effects);
 }

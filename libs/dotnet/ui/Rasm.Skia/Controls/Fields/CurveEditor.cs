@@ -76,7 +76,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         }).Over(values);
 
     private Vector2 Projected(Vector2 share) => new(Plane.X.Value(share.X), Plane.Y.Value(share.Y));
-
     private Vector2 Unprojected(Vector2 at) => new(Plane.X.Fraction(at.X), Plane.Y.Fraction(at.Y));
 
     private Mark Graphed(Func<double, double> level, Scale along, Scale up, ElementStyle style)

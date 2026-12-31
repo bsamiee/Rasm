@@ -37,6 +37,7 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
         public GradingRgbm Offset { get; init; } = GradingRgbm.Zero;
         public GradingRgbm Lift { get; init; } = GradingRgbm.Zero;
         public GradingRgbm Contrast { get; init; } = GradingRgbm.Unit;
+
         [Range(-7f, 7f)] public float Pivot { get; init; }
     }
 
@@ -71,8 +72,11 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
     public static GradingPrimary Default { get; } = new Video();
 
     [Range(0f, 4f)] public float Saturation { get; init; } = 1f;
+
     [Range(-1f, 1f)] public float Vibrance { get; init; }
+
     [Range(0f, 1f)] public float PreserveHue { get; init; }
+
     public LevelRange Clamp { get; init; } = new(None, None);
 
     public Option<ColorTransform> Graded(Gamut working) {
@@ -137,10 +141,15 @@ public sealed record ColorWheels(GradingRgbm Global, GradingRgbm Shadows, Gradin
         static state => state.Global, static state => state.Shadows, static state => state.Midtones, static state => state.Highlights);
 
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float ShadowsEnd { get; init; } = 0.333f;
+
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float HighlightsStart { get; init; } = 0.55f;
+
     [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public float HighlightsWidth { get; init; } = 0.45f;
+
     [Range(0f, 4f)][Usual(0d, 2d)] public float ShadowSaturation { get; init; } = 1f;
+
     [Range(0f, 4f)][Usual(0d, 2d)] public float MidtoneSaturation { get; init; } = 1f;
+
     [Range(0f, 4f)][Usual(0d, 2d)] public float HighlightSaturation { get; init; } = 1f;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)

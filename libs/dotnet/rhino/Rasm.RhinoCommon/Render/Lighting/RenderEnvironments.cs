@@ -13,15 +13,15 @@ namespace Rasm.RhinoCommon.Render.Lighting;
 public sealed record EnvironmentUse(RenderSettings.EnvironmentUsage Usage, Option<Guid> Content, bool Overrides) {
     public Option<BackgroundStyle> Style { get; init; }
 
-    internal static EnvironmentUse Of(RenderSettings settings, RenderSettings.EnvironmentUsage usage, RenderSettings.EnvironmentPurpose purpose)
-        => new(usage, Conversions.Present(settings.RenderEnvironmentId(usage, purpose)), settings.RenderEnvironmentOverride(usage)) {
-            Style = Conversions.Present(usage is RenderSettings.EnvironmentUsage.Background, settings.BackgroundStyle),
-        };
-
     public Fin<Step<RenderSettings>> Chosen
         => Fault.Unless(Enum.IsDefined(Usage) && Content.ForAll(static id => id != Guid.Empty)
                 && (Usage is RenderSettings.EnvironmentUsage.Background || !Overrides || Content.IsSome),
             RhinoReason.Invalid, this).Map(_ => Step.Write<RenderSettings>(Applied));
+
+    internal static EnvironmentUse Of(RenderSettings settings, RenderSettings.EnvironmentUsage usage, RenderSettings.EnvironmentPurpose purpose)
+        => new(usage, Conversions.Present(settings.RenderEnvironmentId(usage, purpose)), settings.RenderEnvironmentOverride(usage)) {
+            Style = Conversions.Present(usage is RenderSettings.EnvironmentUsage.Background, settings.BackgroundStyle),
+        };
 
     internal IO<Unit> Applied(RenderSettings settings)
         => IO.lift(() => settings.SetRenderEnvironmentId(Usage, Conversions.Unset(Content))) >>
@@ -37,10 +37,9 @@ public sealed record EnvironmentUse(RenderSettings.EnvironmentUsage Usage, Optio
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RenderEnvironments {
+    internal static Seq<RenderSettings.EnvironmentUsage> Usages { get; } = toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>());
 
     // --- [USES]
-
-    internal static Seq<RenderSettings.EnvironmentUsage> Usages { get; } = toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>());
 
     public static IO<Seq<EnvironmentUse>> Read(RenderSettingsSource source, RenderSettings.EnvironmentPurpose purpose = RenderSettings.EnvironmentPurpose.Standard)
         => RenderSettingsSource.Read(source, settings => IO.lift(() => Usages.Map(usage => EnvironmentUse.Of(settings, usage, purpose)).Strict()));

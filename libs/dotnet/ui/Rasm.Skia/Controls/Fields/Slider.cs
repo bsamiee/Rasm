@@ -57,7 +57,6 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
 
 internal interface ISlider {
     public bool ShowsName(BuildContext context);
-
     public View Placed(Option<View> label = default, Seq<View> behind = default, Option<Key> columns = default);
 }
 
@@ -80,21 +79,21 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         => Kind == ControlKind.Scrub || ((Kind == ControlKind.Bar || Kind == ControlKind.Dial)
             && Resolved(context).Caption.Exists(static place => place.ShowsName));
 
+    View ISlider.Placed(Option<View> label, Seq<View> behind, Option<Key> columns)
+        => this with { Label = Label || label, Behind = Behind + behind, SharedColumns = columns || SharedColumns };
+
+    public override View Build(BuildContext context)
+        => Value.Measured(context.Format).Match(
+            Some: measured => Shown(measured, Resolved(context), context),
+            None: () => new Readout<T>(Value).Build(context));
+
     private SliderStyle Resolved(BuildContext context) {
         SliderStyle sheet = context.Style<SliderStyle>();
         SliderStyle stated = sheet.OverPictures.Filter(_ => !Behind.IsEmpty).Fold(sheet, static (held, over) => held.Combine(over)).Combine(Style.Rules.Of<SliderStyle>());
         return stated with { Rules = stated.Rules.Combine(Style.Rules) };
     }
 
-    View ISlider.Placed(Option<View> label, Seq<View> behind, Option<Key> columns)
-        => this with { Label = Label || label, Behind = Behind + behind, SharedColumns = columns || SharedColumns };
-
     private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(color) })]);
-
-    public override View Build(BuildContext context)
-        => Value.Measured(context.Format).Match(
-            Some: measured => Shown(measured, Resolved(context), context),
-            None: () => new Readout<T>(Value).Build(context));
 
     private View Shown(Measurement<T> value, SliderStyle style, BuildContext context) {
         Measurement<T> measured = value with {
@@ -209,7 +208,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         }
     }
 
-    // --- [LABELS]
+    // --- [SCRUBBING]
 
     private Grid Scrubbed(Measurement<T> measured) {
         Scale scale = measured.Scale;

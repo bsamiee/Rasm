@@ -58,6 +58,15 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             }) { Style = StyleRole.Flex }
             : Framed(context);
 
+    internal static View Inline(View caption, Bound<string> text)
+        => caption with {
+            Behavior = caption.Behavior with { Interaction = new Interaction.Enter(text, new TextRules()) },
+            Accessibility = new() { Role = AccessibilityRole.TextBox, Label = text.Name, Value = text.Value },
+        };
+
+    internal static bool Masked<T>(Domain<T> domain, Option<ControlKind> kind) where T : notnull
+        => domain is Domain<T>.Text { Rules.Secret: true } || kind == Some(ControlKind.Secret);
+
     private View Framed(BuildContext context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         TextRules stated = Value.Domain is Domain<string>.Text { Rules: var held } ? held : new TextRules();
@@ -106,16 +115,6 @@ public sealed record TextField(Bound<string> Value) : View.Component {
         }.Drawn(culture);
 
         IO<Unit> Commit(string raw) => editor.Validate(raw).Match(Succ: Apply, Fail: error => Value.Edited(new Edit<string>(EditPhase.Preview, _ => error)));
-
         IO<Unit> Apply(string committed) => Value.Write(EditPhase.Commit, committed) >> Submitted.Map(submit => submit(committed)).IfNone(unitIO);
     }
-
-    internal static View Inline(View caption, Bound<string> text)
-        => caption with {
-            Behavior = caption.Behavior with { Interaction = new Interaction.Enter(text, new TextRules()) },
-            Accessibility = new() { Role = AccessibilityRole.TextBox, Label = text.Name, Value = text.Value },
-        };
-
-    internal static bool Masked<T>(Domain<T> domain, Option<ControlKind> kind) where T : notnull
-        => domain is Domain<T>.Text { Rules.Secret: true } || kind == Some(ControlKind.Secret);
 }

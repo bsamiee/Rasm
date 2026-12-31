@@ -43,6 +43,16 @@ public sealed class SolutionTests {
             })
             select unit).Bracket());
 
+    private static IO<IO<Unit>> Paused
+        => from entered in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+           from release in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+           from pause in Scopes.Forked(DocumentSolutions.Paused([], IO.liftAsync(environment => {
+               entered.SetResult();
+               return release.Task.WaitAsync(environment.Token).ToUnit();
+           })))
+           from begun in IO.liftAsync(environment => entered.Task.WaitAsync(environment.Token).ToUnit())
+           select IO.lift(release.SetResult) >> pause.Await;
+
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task CallerCancellationReachesTheRunningSolutionAndTheDocumentCanSolveAgain()
@@ -259,16 +269,4 @@ public sealed class SolutionTests {
             select evaluated.Report).Bracket());
         Assert.Equal(offending, Expect.FailedReason(result, reason).Subject);
     }
-
-    // --- [SETUP]
-
-    private static IO<IO<Unit>> Paused
-        => from entered in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
-           from release in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
-           from pause in Scopes.Forked(DocumentSolutions.Paused([], IO.liftAsync(environment => {
-               entered.SetResult();
-               return release.Task.WaitAsync(environment.Token).ToUnit();
-           })))
-           from begun in IO.liftAsync(environment => entered.Task.WaitAsync(environment.Token).ToUnit())
-           select IO.lift(release.SetResult) >> pause.Await;
 }

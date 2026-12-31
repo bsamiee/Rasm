@@ -23,9 +23,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
         internal Option<((object Identity, SKSizeI Pixels) Key, Fin<Lifetime<ImageSource>> Result, bool Finished)> Shown { get; init; }
 
         internal (object Identity, SKSizeI Pixels) Key => (Picture.Identity, Pixels);
-
         internal bool Current => Shown.Exists(shown => shown.Finished && shown.Key.Equals(Key));
-
         internal bool Needed(float margin) => !Current && Frame.IntersectsWith(SKRect.Inflate(Clip, margin, margin));
     }
 
@@ -60,10 +58,11 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
     private readonly IScopedCache<(object Identity, SKSizeI Pixels), ImageSource> _cache =
         new ConcurrentLruBuilder<(object Identity, SKSizeI Pixels), ImageSource>()
             .WithCapacity(policy.CacheCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
+
     private readonly ConcurrentDictionary<long, EnvIO> _unsettled = new();
     private long _nextToken;
 
-    internal void MarkSettled(long token) => _ = _unsettled.TryRemove(token, out _);
+    // --- [PLANNING]
 
     internal State Reconciled(State state, Mount mount, bool switched) {
         HashMap<Seq<Key>, Well> wells = toHashMap(mount.Laid.Pictured(policy).Map(at => {
@@ -147,6 +146,10 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
             };
     }
 
+    // --- [LIFECYCLE]
+
+    internal void MarkSettled(long token) => _ = _unsettled.TryRemove(token, out _);
+
     internal State Received(State state, Well well, Job job, Fin<ImageSource> result, bool finished)
         => state.Jobs.Find(well.Key).Filter(active => active.Token == job.Token).Match(
             Some: _ => {
@@ -160,6 +163,13 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
                 result.Iter(static image => image.Dispose());
                 return state;
             });
+
+    internal void Close(State state) {
+        (state.Jobs.Values.ToSeq().Map(static job => job.Scope) + toSeq(_unsettled.Values))
+            .Distinct()
+            .Iter(static scope => ignore(CancelSafe(scope)));
+        Disposables.DisposeAll((state.Retiring + state.Leases).Distinct().Map<Action>(static lease => lease.Dispose).Add(_cache.Clear));
+    }
 
     private static Fin<Lifetime<ImageSource>> Preview(ImageSource image) {
         using Scoped<ImageSource> scope = new(image);
@@ -182,13 +192,6 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
                 throw;
             }
         }
-    }
-
-    internal void Close(State state) {
-        (state.Jobs.Values.ToSeq().Map(static job => job.Scope) + toSeq(_unsettled.Values))
-            .Distinct()
-            .Iter(static scope => ignore(CancelSafe(scope)));
-        Disposables.DisposeAll((state.Retiring + state.Leases).Distinct().Map<Action>(static lease => lease.Dispose).Add(_cache.Clear));
     }
 
     private static Unit CancelSafe(EnvIO scope) => Try.lift(() => { scope.Source.Cancel(); return unit; }).Run().IfFail(unit);

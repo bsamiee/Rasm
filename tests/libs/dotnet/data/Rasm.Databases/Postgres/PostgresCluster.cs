@@ -20,17 +20,45 @@ namespace Rasm.Databases.Tests.Postgres;
 public sealed class PostgresFixture : ICollectionFixture<PostgresCluster>;
 
 public sealed class PostgresCluster : PostgresServer {
+    private sealed class Replica(IMessageSink sink, PostgresCluster cluster) : PostgresServer(sink) {
+        protected override PostgreSqlBuilder Configure()
+            => Node.DependsOn(cluster.Container)
+                .WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
+                .WithEntrypoint("bash", "-ec", $"""
+                    install -d -m 0700 -o postgres -g postgres "$PGDATA"
+                    gosu postgres pg_basebackup -h {cluster.Container.IpAddress} -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
+                    exec docker-entrypoint.sh postgres -c hot_standby_feedback=on "$@"
+                    """, "--");
+    }
+
+    private sealed class Pooler(IMessageSink sink, PostgresCluster cluster) : ContainerFixture<ContainerBuilder, IContainer>(sink) {
+        protected override ContainerBuilder Configure()
+            => new ContainerBuilder(ContainerImages.Pinned("pgbouncer"))
+                .DependsOn(cluster.Container)
+                .WithPortBinding(PostgreSqlBuilder.PostgreSqlPort, assignRandomHostPort: true)
+                .WithEnvironment("DB_HOST", cluster.Container.IpAddress)
+                .WithEnvironment("DB_USER", PostgreSqlBuilder.DefaultUsername)
+                .WithEnvironment("DB_PASSWORD", PostgreSqlBuilder.DefaultPassword)
+                .WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
+                .WithEnvironment("PGCONNECT_TIMEOUT", "5")
+                .WithEnvironment("AUTH_TYPE", "scram-sha-256")
+                .WithEnvironment("POOL_MODE", "transaction")
+                .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted(
+                    ["psql", "-w", "-h", "127.0.0.1", "-U", PostgreSqlBuilder.DefaultUsername, "-d", PostgreSqlBuilder.DefaultDatabase, "-c", "SELECT 1"],
+                    waitStrategyModifier: static strategy => strategy.WithTimeout(TimeSpan.FromMinutes(1))));
+    }
+
+    private static PostgreSqlBuilder Node
+        => Pinned.WithCommand(new OverwriteEnumerable<string>([.. Settings, "-c", "wal_level=logical", "-c", "max_prepared_transactions=8"]));
+
     private readonly Pooler _pool;
+
+    public PostgresServer Standby { get; }
 
     public PostgresCluster(IMessageSink sink) : base(sink) {
         Standby = new Replica(sink, this);
         _pool = new Pooler(sink, this);
     }
-
-    public PostgresServer Standby { get; }
-
-    private static PostgreSqlBuilder Node
-        => Pinned.WithCommand(new OverwriteEnumerable<string>([.. Settings, "-c", "wal_level=logical", "-c", "max_prepared_transactions=8"]));
 
     protected override PostgreSqlBuilder Configure()
         => Node.WithResourceMapping("echo 'host replication all all scram-sha-256' >> \"$PGDATA/pg_hba.conf\"\n"u8.ToArray(),
@@ -83,33 +111,5 @@ public sealed class PostgresCluster : PostgresServer {
     protected override async ValueTask DisposeAsyncCore() {
         await Task.WhenAll(new IAsyncDisposable[] { Standby, _pool }.Select(static node => node.DisposeAsync().AsTask()));
         await base.DisposeAsyncCore();
-    }
-
-    private sealed class Replica(IMessageSink sink, PostgresCluster cluster) : PostgresServer(sink) {
-        protected override PostgreSqlBuilder Configure()
-            => Node.DependsOn(cluster.Container)
-                .WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
-                .WithEntrypoint("bash", "-ec", $"""
-                    install -d -m 0700 -o postgres -g postgres "$PGDATA"
-                    gosu postgres pg_basebackup -h {cluster.Container.IpAddress} -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
-                    exec docker-entrypoint.sh postgres -c hot_standby_feedback=on "$@"
-                    """, "--");
-    }
-
-    private sealed class Pooler(IMessageSink sink, PostgresCluster cluster) : ContainerFixture<ContainerBuilder, IContainer>(sink) {
-        protected override ContainerBuilder Configure()
-            => new ContainerBuilder(ContainerImages.Pinned("pgbouncer"))
-                .DependsOn(cluster.Container)
-                .WithPortBinding(PostgreSqlBuilder.PostgreSqlPort, assignRandomHostPort: true)
-                .WithEnvironment("DB_HOST", cluster.Container.IpAddress)
-                .WithEnvironment("DB_USER", PostgreSqlBuilder.DefaultUsername)
-                .WithEnvironment("DB_PASSWORD", PostgreSqlBuilder.DefaultPassword)
-                .WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
-                .WithEnvironment("PGCONNECT_TIMEOUT", "5")
-                .WithEnvironment("AUTH_TYPE", "scram-sha-256")
-                .WithEnvironment("POOL_MODE", "transaction")
-                .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted(
-                    ["psql", "-w", "-h", "127.0.0.1", "-U", PostgreSqlBuilder.DefaultUsername, "-d", PostgreSqlBuilder.DefaultDatabase, "-c", "SELECT 1"],
-                    waitStrategyModifier: static strategy => strategy.WithTimeout(TimeSpan.FromMinutes(1))));
     }
 }

@@ -59,8 +59,6 @@ internal sealed class PacedQueue {
 
     internal PacedQueue() => _ = _turn.Writer.TryWrite(unit);
 
-    // --- [SUBMISSION]
-
     internal Unit Commit(IMTLCommandBuffer command, HashMap<WorkKey, double> work, double added, WorkPace pace, Action commit, CancellationToken cancellation) {
         bool rests = pace.Share < 1d;
         using EnvIO waiting = EnvIO.New(token: cancellation);

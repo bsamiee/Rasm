@@ -21,7 +21,6 @@ namespace Rasm.Skia.Controls;
 
 public sealed record Exhibit(Key Key, Item<Key> Item, Func<Tier, StyleState, View> Content) {
     public Exhibit(Key key, Item<Key> item, View content) : this(key, item, (_, _) => content) { }
-
     public Exhibit(string name, View content) : this(new Key.Named(name), new Item<Key>(name), content) { }
 }
 

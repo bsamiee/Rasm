@@ -37,7 +37,20 @@ public sealed record Histogram {
     public double InRangeWeight => Bins.Sum(static bin => bin.Weight);
     public int TotalCount => InRangeCount + Underflow.Count + Overflow.Count + Invalid.Count;
 
-    // --- [BINNING]
+    public Figure Figure {
+        get {
+            double width = (double)Bins[0].High - Bins[0].Low;
+            double start = Bins[0].Low + width / 2d;
+            return Some(Bins).Filter(bins => bins.ForAll(bin => Precision.AlmostEqualRelative((double)bin.High - bin.Low, width)))
+                .Bind(bins => AxisRange.Validated((float)start, (float)(start + width * int.Max(1, bins.Count - 1))).ToOption())
+                .Map<Figure>(centers => new Figure.Bars(centers, Samples.Of(Bins.Map(static bin => bin.Weight))))
+                .IfNone(() => new Figure.Path([
+                    new(Bins[0].Low, 0f),
+                    .. Bins.Bind(static bin => Seq(new Vector2(bin.Low, (float)bin.Weight), new Vector2(bin.High, (float)bin.Weight))),
+                    new(Bins[^1].High, 0f),
+                ]) { Closed = true });
+        }
+    }
 
     public static Fin<Histogram> Of(Samples values, Option<Scale> scale = default, Option<Seq<float>> edges = default, Option<Samples> weights = default) {
         Scale held = scale.IfNone(Scale.Free);
@@ -70,23 +83,6 @@ public sealed record Histogram {
 
         return totals;
     }
-
-    // --- [DRAWING]
-
-    public Figure Figure {
-        get {
-            double width = (double)Bins[0].High - Bins[0].Low;
-            double start = Bins[0].Low + width / 2d;
-            return Some(Bins).Filter(bins => bins.ForAll(bin => Precision.AlmostEqualRelative((double)bin.High - bin.Low, width)))
-                .Bind(bins => AxisRange.Validated((float)start, (float)(start + width * int.Max(1, bins.Count - 1))).ToOption())
-                .Map<Figure>(centers => new Figure.Bars(centers, Samples.Of(Bins.Map(static bin => bin.Weight))))
-                .IfNone(() => new Figure.Path([
-                    new(Bins[0].Low, 0f),
-                    .. Bins.Bind(static bin => Seq(new Vector2(bin.Low, (float)bin.Weight), new Vector2(bin.High, (float)bin.Weight))),
-                    new(Bins[^1].High, 0f),
-                ]) { Closed = true });
-        }
-    }
 }
 
 file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, float least) {
@@ -102,21 +98,6 @@ file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, floa
 
     private readonly int _width = field.Columns + 2;
     private readonly float[] _heights = Padded(field, lines);
-
-    private static bool Corner(int shape, int corner) => ((shape >> (corner % Corners)) & 1) is 1;
-
-    private static float[] Padded(Figure.Field field, bool lines) {
-        float[] heights = new float[(field.Columns + 2) * (field.Rows + 2)];
-        System.Array.Fill(heights, float.NegativeInfinity);
-        Span2D<float> padded = new(heights, field.Rows + 2, field.Columns + 2);
-        field.Values.Items.AsSpan().AsSpan2D(field.Rows, field.Columns).CopyTo(padded[1..^1, 1..^1]);
-        if (!lines) return heights;
-
-        padded.GetRowSpan(1).CopyTo(padded.GetRowSpan(0));
-        padded.GetRowSpan(field.Rows).CopyTo(padded.GetRowSpan(field.Rows + 1));
-        for (int row = 0; row < padded.Height; row++) (padded[row, 0], padded[row, field.Columns + 1]) = (padded[row, 1], padded[row, field.Columns]);
-        return heights;
-    }
 
     internal Seq<(Figure.Path Path, Tick Level)> At(Tick level)
         => Some(level.Value).Filter(float.IsFinite).Map(at => (lines ? Merged(Segments(at)) : Enclosed(Segments(at)))
@@ -159,6 +140,8 @@ file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, floa
             ? s_cuts[shape].Joined : s_cuts[shape].Separate;
     }
 
+    private static bool Corner(int shape, int corner) => ((shape >> (corner % Corners)) & 1) is 1;
+
     private SKPoint Crossed(int node, int edge, float threshold) {
         int offset = edge switch { 1 => 1, 2 => _width, _ => 0 };
         int low = node + offset;
@@ -179,6 +162,19 @@ file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, floa
         if (!(least > 0f)) return true;
         SKPoint[] placed = frame.Placed(loop);
         return float.Max(placed.Max(static at => at.X) - placed.Min(static at => at.X), placed.Max(static at => at.Y) - placed.Min(static at => at.Y)) >= least;
+    }
+
+    private static float[] Padded(Figure.Field field, bool lines) {
+        float[] heights = new float[(field.Columns + 2) * (field.Rows + 2)];
+        System.Array.Fill(heights, float.NegativeInfinity);
+        Span2D<float> padded = new(heights, field.Rows + 2, field.Columns + 2);
+        field.Values.Items.AsSpan().AsSpan2D(field.Rows, field.Columns).CopyTo(padded[1..^1, 1..^1]);
+        if (!lines) return heights;
+
+        padded.GetRowSpan(1).CopyTo(padded.GetRowSpan(0));
+        padded.GetRowSpan(field.Rows).CopyTo(padded.GetRowSpan(field.Rows + 1));
+        for (int row = 0; row < padded.Height; row++) (padded[row, 0], padded[row, field.Columns + 1]) = (padded[row, 1], padded[row, field.Columns]);
+        return heights;
     }
 }
 

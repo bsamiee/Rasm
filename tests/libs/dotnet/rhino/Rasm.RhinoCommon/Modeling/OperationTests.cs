@@ -14,8 +14,6 @@ public sealed class OperationTests : IProgress<double> {
 
     private Conditions Reporting => new(ModelGrid.Model) { Progress = Some<IProgress<double>>(this) };
 
-    void IProgress<double>.Report(double value) => _reports.Enqueue(value);
-
     [Fact]
     public async Task RefusedChamfersKeepTheirPlacesInBatchResultsAndProgress() {
         using PolylineCurve touching = new([Point3d.Origin, new(4, 0, 0), new(4, 2, 0), new(8, 2, 0)]);
@@ -60,4 +58,6 @@ public sealed class OperationTests : IProgress<double> {
         Assert.Equal(1, source);
         RhinoHost.PointsClose(new Point3d(3, 4, 1), Assert.IsType<Curve>(Assert.Single(shapes.Values), exactMatch: false).PointAtEnd, ModelGrid.Model.Absolute);
     }
+
+    void IProgress<double>.Report(double value) => _reports.Enqueue(value);
 }

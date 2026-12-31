@@ -32,23 +32,11 @@ internal sealed record CutSolid<T>(SolidCuts<T> Cuts, GeometryBase Whole) where 
     }
 }
 
-file static class CutSolid {
-    internal static Fin<GeometryBase> Under(GeometryBase shape, Transform motion) {
-        return (Moving(shape.Duplicate()) || Moving((shape as Extrusion)?.ToBrep(splitKinkyFaces: true))).ToFin(Fault.Of(RhinoReason.Declined, motion));
-
-        Option<GeometryBase> Moving(GeometryBase? copy) => Optional(copy).Bind(held => held.Transform(motion) ? Some(held) : Calls.Disposed(Seq(held)).Return(Option<GeometryBase>.None));
-    }
-}
-
 public closed record CutNotice {
     public sealed record SolidGone : CutNotice;
-
     public sealed record SolidReshaped : CutNotice;
-
     public sealed record CutterClear : CutNotice;
-
     public sealed record CutterStayed(Error Reason) : CutNotice;
-
     public sealed record CutRefused(Error Reason) : CutNotice;
 }
 
@@ -57,24 +45,14 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
     private readonly ConditionalWeakTable<RhinoDoc, Atom<HashMap<Guid, (uint Serial, Lazy<Fin<Option<CutSolid<T>>>> Held)>>> _read = [];
 
     public required Lens<T, Seq<Guid>> Solids { get; init; }
-
     public required Func<GeometryBase, Seq<T>, Tolerances, IO<Brep>> Cut { get; init; }
-
     public required Func<RhinoObject, T, bool> Meets { get; init; }
-
     public required Func<T, T, double, bool> Coincides { get; init; }
-
     public required string Title { get; init; }
-
     public Func<CutNotice, IO<Unit>> Told { get; init; } = static _ => unitIO;
-
     public Option<Func<RhinoDoc, Option<(GeometryBase Whole, Seq<(Guid Id, T State)> Cutters)>, Fin<Step<ObjectAttributes>>>> Stated { get; init; }
 
-    // --- [READS]
-
     private static Option<RhinoObject> Live(RhinoDoc doc, Guid id) => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted);
-
-    private static IO<RhinoObject> Found(RhinoDoc doc, Guid id) => IO.lift(() => Live(doc, id).ToFin(Fault.Of(RhinoReason.Missing, id)));
 
     private Fin<Option<CutSolid<T>>> Read(RhinoObject solid) {
         return solid.Geometry is Brep { HasUserData: true } or Extrusion { HasUserData: true }
@@ -90,14 +68,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
     }
 
     private Option<CutSolid<T>> Held(RhinoObject solid) => Read(solid).ToOption().Flatten();
-
     private bool IsCut(RhinoObject solid) => Read(solid).Match(Succ: static held => held.IsSome, Fail: static _ => true);
-
-    public Option<GeometryBase> Whole(RhinoObject solid) => Held(solid).Map(static held => held.Whole);
-
-    public Seq<RhinoObject> CutBy(RhinoDoc doc, Guid cutter, T state)
-        => Solids.Get(state).Choose(id => Live(doc, id)).Filter(solid => Held(solid).Exists(held =>
-            held.Cuts.Solid == solid.Id && held.Cuts.Cutters.Exists(known => known.Id == cutter))).Strict();
 
     private IO<Seq<(RhinoObject Owner, T State)>> Linked(RhinoDoc doc, Guid solid)
         => cutters.States(doc).Read.Map(rows => rows.Filter(row => Solids.Get(row.State).Exists(solid.Equals)).Strict());
@@ -109,6 +80,14 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     private bool Holds(CutSolid<T> solid, SolidCutter<T> cutter)
         => solid.Motion == Transform.Identity && solid.Cuts.Cutters.Exists(known => known.Id == cutter.Id && Coincides(known.State, cutter.State, 0d));
+
+    // --- [READS]
+
+    public Option<GeometryBase> Whole(RhinoObject solid) => Held(solid).Map(static held => held.Whole);
+
+    public Seq<RhinoObject> CutBy(RhinoDoc doc, Guid cutter, T state)
+        => Solids.Get(state).Choose(id => Live(doc, id)).Filter(solid => Held(solid).Exists(held =>
+            held.Cuts.Solid == solid.Id && held.Cuts.Cutters.Exists(known => known.Id == cutter))).Strict();
 
     public IO<Func<T, IO<Brep>>> Trial(RhinoDoc doc, RhinoObject solid)
         => from tolerances in Tolerances.Read(doc, Space.Model)
@@ -159,6 +138,8 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                 .Filter(row => !held.Cuts.Cutters.Exists(known => known.Id == row.Owner.Id) && Meets(solid, row.State))
                 .IterM(row => Link(doc, row.Owner, ids => ids.Filter(id => id != held.Cuts.Solid).Add(solid.Id)))),
             None: static () => unitIO);
+
+    private static IO<RhinoObject> Found(RhinoDoc doc, Guid id) => IO.lift(() => Live(doc, id).ToFin(Fault.Of(RhinoReason.Missing, id)));
 
     private IO<Seq<CutNotice>> Lost(RhinoDoc doc, Guid solid)
         => from rows in Linked(doc, solid)
@@ -263,4 +244,14 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
     private IO<Unit> Settled(RhinoDoc doc, Seq<Guid> solids)
         => Update(doc, solids) | @catch(RhinoResults.Refused, error => solids is [_]
             ? Told(new CutNotice.CutRefused(error)) : solids.IterM(solid => Settled(doc, [solid])));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+file static class CutSolid {
+    internal static Fin<GeometryBase> Under(GeometryBase shape, Transform motion) {
+        return (Moving(shape.Duplicate()) || Moving((shape as Extrusion)?.ToBrep(splitKinkyFaces: true))).ToFin(Fault.Of(RhinoReason.Declined, motion));
+
+        Option<GeometryBase> Moving(GeometryBase? copy) => Optional(copy).Bind(held => held.Transform(motion) ? Some(held) : Calls.Disposed(Seq(held)).Return(Option<GeometryBase>.None));
+    }
 }

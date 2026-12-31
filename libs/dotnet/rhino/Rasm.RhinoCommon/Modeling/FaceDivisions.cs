@@ -41,7 +41,6 @@ public closed record FaceDivisions {
     }
 
     private static int HalfTurns(double angle) => (int)(angle / double.Pi + RhinoMath.SqrtEpsilon);
-
     private static int Spans(double length, double longest) => int.Max(1, (int)double.Ceiling(length / longest - RhinoMath.SqrtEpsilon));
 }
 

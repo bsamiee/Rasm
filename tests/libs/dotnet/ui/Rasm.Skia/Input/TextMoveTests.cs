@@ -24,8 +24,6 @@ public sealed class TextMoveTests(RasterFixture raster) {
     public void CommandWithAnArrowReachesTheEdgeOfTheLineOnThatSide(string text, ConsoleKey arrow, int expected)
         => Assert.Equal(Some(expected), Edited(text, 4, new InputEvent.Pressed(arrow) { Modifiers = KeyModifiers.Primary }).Caret);
 
-    // --- [FIXTURES]
-
     private TextSelection Edited(string text, int caret, InputEvent.Pressed pressed) {
         Key field = new Key.Named("note");
         View entry = new View.Text(text) {

@@ -28,9 +28,6 @@ namespace Rasm.RhinoCommon.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record LaidObject {
-    private const int Largest = 1 << 14;
-    private const int Margin = 3;
-
     private sealed record Part(Rectangle Area, Rectangle Window, HashMap<string, Seq<field_waypoint>> Strokes, Seq<(VectorPath Outline, Seq<string> Words)> Pieces, Seq<LayoutZone> Zones) {
         internal bool IsBare => Strokes.IsEmpty && Pieces.IsEmpty && Zones.IsEmpty;
 
@@ -39,6 +36,9 @@ internal sealed record LaidObject {
     }
 
     private sealed record Chart(UInt128 File, Part Part, MaterialOverrides Overrides);
+
+    private const int Largest = 1 << 14;
+    private const int Margin = 3;
 
     private static readonly ConcurrentLru<UInt128, Chart> s_charts = new(capacity: 512);
 
@@ -52,12 +52,9 @@ internal sealed record LaidObject {
     private readonly ImmutableArray<bool> _mirrored;
 
     internal MeasuredObject Measured { get; }
-
     internal MaterialFinish Finish { get; }
-
     private MaterialOverrides Overrides { get; }
     private WallSetting Setting { get; }
-
     internal UInt128 Sheet { get; }
 
     private LaidObject(MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, WallSetting setting, UInt128 placement, float reach, double meters, Seq<Point3d> corners, ImmutableArray<Vector2> places) {
@@ -83,8 +80,6 @@ internal sealed record LaidObject {
 
     private static float Turn(ReadOnlySpan<Vector2> corners, int face)
         => Vector2.Cross(corners[3 * face + 1] - corners[3 * face], corners[3 * face + 2] - corners[3 * face]);
-
-    // --- [LAYING]
 
     internal static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach, Option<WallSetting> stated = default, Guid material = default)
         => from units in DocumentUnits.Read(doc)
@@ -422,7 +417,6 @@ internal sealed record LaidSheet {
     private readonly PixelExtent _extent;
 
     internal Seq<(LaidObject Object, Rectangle Place)> Rows { get; }
-
     internal UInt128 Number { get; }
 
     private LaidSheet(Seq<(LaidObject Object, Rectangle Place)> rows, PixelExtent extent) {
@@ -459,7 +453,6 @@ internal sealed record LaidSheet {
     // --- [MAPS]
 
     internal Fin<PixelExtent> Extent(int side, Option<UnitsNet.Length> texel) => LaidObject.Sized(_extent, Rows[0].Object.Measured.Surface.Texel, side, texel);
-
     internal UnitsNet.Length Texel(PixelExtent extent) => Rows[0].Object.Measured.Surface.Texel * _extent.Width / extent.Width;
 
     internal IO<FinishMaps> Source

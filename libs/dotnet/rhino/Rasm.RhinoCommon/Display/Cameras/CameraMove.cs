@@ -16,25 +16,17 @@ public enum CameraLoop { Once, Repeat, PingPong }
 
 public sealed record CameraMove(ViewportSet Targets, Func<CameraView, Fin<CameraTrack>> Track) {
     public required TimeProvider Clock { get; init; }
-
     public double Speed { get; init; } = 1d;
-
     public CameraLoop Loop { get; init; }
-
     public Option<NodaTime.Duration> Start { get; init; }
-
     public Option<double> FrameRate { get; init; }
 
     public Option<TimingCurve> Rejoin { get; init; }
-
     public NodaTime.Duration Settling { get; init; } = NodaTime.Duration.FromMilliseconds(250);
-
     public bool Returns { get; init; }
 
     public Option<Redraw> Drawing { get; init; }
-
     public Option<Func<Func<NodaTime.Duration, bool>, IO<Unit>>> Frames { get; init; }
-
     public Func<NodaTime.Duration, IO<Unit>>? Shown { get; init; }
 
     public IO<MotionHandle> Drive(RhinoDoc document)
@@ -53,21 +45,14 @@ public sealed record CameraMove(ViewportSet Targets, Func<CameraView, Fin<Camera
 public sealed class MotionHandle {
     internal sealed record Leg(ViewportRef Row, CameraView Opening, CameraTrack Track, Option<CameraSequence> Steps) {
         internal CameraView Shown { get; init; } = Opening;
-
         internal Option<double> Share { get; init; }
-
         internal uint Written { get; init; } = Row.Viewport.ChangeCounter;
-
         internal Option<(uint Counter, NodaTime.Duration Since)> Taken { get; init; }
-
         internal Option<(CameraView From, NodaTime.Duration Since)> Rejoining { get; init; }
-
         private Guid Id { get; } = Row.Viewport.Id;
 
         internal bool IsServed => Row.Viewport.Id == Id && Row.Viewport.IsValidCamera && !Row.ProjectionLocked;
-
         internal bool IsUntouched => IsServed && Taken.IsNone && Row.Viewport.ChangeCounter == Written;
-
         internal NodaTime.Duration At => Track.Length * Share.IfNone(0d);
 
         internal Fin<Leg> Following(Func<CameraView, Fin<CameraTrack>> track, Option<double> rate)
@@ -98,9 +83,7 @@ public sealed class MotionHandle {
 
     private closed record Phase {
         public sealed record Running(EnvIO Source) : Phase;
-
         public sealed record Paused : Phase;
-
         public sealed record Stopped : Phase;
     }
 
@@ -124,18 +107,16 @@ public sealed class MotionHandle {
         => (_document, _move, _state) = (document, move, Ref(new MotionState(legs,
             move.Start.Map(static start => start.TotalSeconds).IfNone(() => MotionState.Beginning(legs, move.Speed)), move.Speed, None, new Phase.Paused())));
 
+    public IO<Unit> Completed => Session.Waited(_ended.Task.WaitAsync).Bind(static ended => IO.lift(ended));
+    public IO<NodaTime.Duration> Position => Held.Map(static state => state.Legs.Head.Map(static leg => leg.At).IfNone(NodaTime.Duration.Zero));
+    private IO<MotionState> Held => atomicIO(() => _state.Value);
+
     internal static IO<Leg> Opened(RhinoDoc document, CameraMove move, ViewportRef row)
         => from unlocked in IO.lift(Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Name))
            from camera in CameraView.Read(document, row)
            from track in IO.lift(() => move.Track(camera))
            from steps in IO.lift(move.FrameRate.Traverse(track.Sequence).As())
            select new Leg(row, camera, track, steps);
-
-    public IO<Unit> Completed => Session.Waited(_ended.Task.WaitAsync).Bind(static ended => IO.lift(ended));
-
-    public IO<NodaTime.Duration> Position => Held.Map(static state => state.Legs.Head.Map(static leg => leg.At).IfNone(NodaTime.Duration.Zero));
-
-    private IO<MotionState> Held => atomicIO(() => _state.Value);
 
     private IO<(MotionState Prior, MotionState Next)> Transition(Func<MotionState, MotionState> next) => atomicIO(() => (Prior: _state.Value, Next: _state.Swap(next)));
 
@@ -186,6 +167,8 @@ public sealed class MotionHandle {
             .Bind(static moved => moved.Next.Phase is Phase.Stopped ? IO.fail<MotionState>(Errors.Cancelled) : IO.pure(moved.Next));
 
     // --- [FRAMES]
+
+    private static bool IsPressed => Application.Instance is not null && Mouse.Buttons is not MouseButtons.None;
 
     private IO<Unit> Framed(Seq<Leg> legs, EnvIO scope)
         => from cancel in use(() => scope.Token.Register(() => ignore(MainLoop.Post(Failed(scope, Errors.Cancelled)).RunSafe().IfFail(static error => Session.Failed(error)))))
@@ -253,8 +236,6 @@ public sealed class MotionHandle {
                     : CameraView.Read(_document, leg.Row).Map(camera => leg with { Shown = camera, Written = counter, Taken = None, Rejoining = Some((camera, now)) }),
                 None: () => IO.pure(leg with { Taken = Some((counter, now)) }));
     }
-
-    private static bool IsPressed => Application.Instance is not null && Mouse.Buttons is not MouseButtons.None;
 
     private IO<Seq<Leg>> Moved(MotionState state, NodaTime.Duration now)
         => Drawn(state.Legs, state.Legs.MapM(leg => leg.Taken.IsSome ? IO.pure(leg) : Placed(leg, state, now)).Bind(legs => Told(state.Legs, legs)));

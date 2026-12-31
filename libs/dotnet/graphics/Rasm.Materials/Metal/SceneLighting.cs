@@ -19,8 +19,6 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [LAMPS]
-
 [SupportedOSPlatform("macos27.0")]
 public sealed record SceneLamp(EffectLamp Lamp) {
     public Option<Picture> Picture { get; init; }
@@ -36,8 +34,6 @@ public sealed record SceneMask(LampMask Mask) {
 
     public static implicit operator SceneMask(LampMask mask) => new(mask);
 }
-
-// --- [SURROUNDINGS]
 
 [SupportedOSPlatform("macos27.0")]
 public closed record SceneSurroundings {
@@ -61,7 +57,6 @@ public closed record SceneSurroundings {
 [SupportedOSPlatform("macos27.0")]
 public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<SceneLamp> Lamps) {
     public static Seq<Preset<SceneLighting>> Presets { get; } = LightingSetup.Presets.Map(static preset => preset.Map(static setup => Of(setup))).Strict();
-
     public static SceneLighting Photographic { get; } = Of(LightingSetup.Photographic);
 
     public Seq<SceneMask> Masks { get; init; }
@@ -70,7 +65,6 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
     public Option<UnitsNet.Length> Unit { get; init; }
     public Option<uint> Side { get; init; }
     public Option<uint> FilteredSide { get; init; }
-
     public Option<SceneSurroundings> Reflection { get; init; }
     public Option<SceneSurroundings> Background { get; init; }
 
@@ -88,8 +82,6 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
             Masks = Masks.Map(mask => mask with { Mask = mask.Mask.Placed(frame) }).Strict(),
         };
     }
-
-    // --- [SETUPS]
 
     public static IO<T> Under<T>(Sky sky, MetalRenderer renderer, EffectContext context, Func<SceneLighting, IO<T>> draw, int side = 512)
         => (from lamps in sky.Lamps(renderer, context)
@@ -128,11 +120,19 @@ internal sealed unsafe class NativeLighting : IDisposable {
         }, library.Native);
     }
 
-    public void Dispose() => Native.Dispose();
+    internal Fin<(shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> Environment
+        => Native.Retained<Fin<(shading_light_environment, shading_light, IMTLTexture, IMTLTexture)>>(static address => {
+            void* radiance = null;
+            void* filtered = null;
+            shading_light sun = default;
+            shading_light_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered, &sun);
+            return (Texture(radiance), Texture(filtered)) switch {
+                ( { } sky, { } blurred) => (environment, sun, sky, blurred),
+                _ => Fault.Of(MetalReason.Missing, nameof(IMTLTexture)),
+            };
 
-    internal Unit Detached() => _pictures.Values.Iter(static lease => ignore(lease.Detached()));
-
-    // --- [STATING]
+            static IMTLTexture? Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false);
+        });
 
     internal static IO<NativeLighting> Of(MetalMaterials library, MetalRenderer renderer, SceneLighting rig)
         => SceneStream.Kept(None, rig.Pictures, picture => Leased(renderer, picture))
@@ -202,19 +202,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
         Fin<nint> Handle(Picture picture) => pictures.Find(picture).ToFin(Fault.Of(MetalReason.Missing, picture)).Map(static lease => (nint)lease.Texture.Handle);
     }
 
-    // --- [READING]
+    internal Unit Detached() => _pictures.Values.Iter(static lease => ignore(lease.Detached()));
 
-    internal Fin<(shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> Environment
-        => Native.Retained<Fin<(shading_light_environment, shading_light, IMTLTexture, IMTLTexture)>>(static address => {
-            void* radiance = null;
-            void* filtered = null;
-            shading_light sun = default;
-            shading_light_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered, &sun);
-            return (Texture(radiance), Texture(filtered)) switch {
-                ( { } sky, { } blurred) => (environment, sun, sky, blurred),
-                _ => Fault.Of(MetalReason.Missing, nameof(IMTLTexture)),
-            };
-
-            static IMTLTexture? Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false);
-        });
+    public void Dispose() => Native.Dispose();
 }

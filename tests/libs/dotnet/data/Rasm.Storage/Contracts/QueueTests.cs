@@ -14,11 +14,14 @@ public abstract class QueueTests {
     protected static StoreCodec<int> Number { get; } = new StoreCodec<int>.MsgPack();
     protected static NodaTime.Duration Minute { get; } = NodaTime.Duration.FromMinutes(1);
     protected static WorkerId Worker { get; } = new("worker", 1, Instant.FromUnixTimeSeconds(1));
+
     protected FakeTimeProvider Clock { get; } = new();
 
     protected IO<Instant> Now => IO.lift(Clock.GetCurrentInstant);
 
     protected abstract ValueTask<StoreAddress> AddressAsync();
+
+    // --- [DEDUPLICATION]
 
     [Fact]
     public async Task CompetingSubmissionsCannotReplaceTheWinningPayloadOrResetItsAttemptBudget() {
@@ -51,39 +54,27 @@ public abstract class QueueTests {
     }
 
     [Fact]
-    public async Task TwoWorkersCannotBothClaimTheLastJob() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress address = await AddressAsync();
-        await using Store one = await address.Open(Now).RunAsync(token);
-        await using Store two = await address.Open(Now).RunAsync(token);
-        Guid job = (await one.Run(Work.Enqueue("jobs", "one", 3, Number, 2)).RunAsync(token)).Value;
-        async Task<(WorkerId Worker, Seq<Lease<int, int>> Claims)> ClaimAsync(Store store, WorkerId worker)
-            => (worker, await store.Run(Work.Lease("jobs", worker, Minute, Number, Number)).RunAsync(token));
-
-        (WorkerId Worker, Seq<Lease<int, int>> Claims)[] results = await Fixtures.TogetherAsync(
-            () => ClaimAsync(one, Worker), () => ClaimAsync(two, Worker with { ProcessId = 2 }));
-        (WorkerId owner, Seq<Lease<int, int>> claims) = Assert.Single(results, static result => !result.Claims.IsEmpty);
-        Assert.Equal(job, Assert.Single(claims).Id);
-        WorkItem<int, int> held = Assert.Single(await two.Run(Work.Inspect("jobs", Number, Number)).RunAsync(token));
-        Assert.Equal((job, Some(owner), 1), (held.Id, held.Owner, held.Attempts));
-    }
-
-    [Fact]
-    public async Task CancellationWinsAgainstCompletionAndAnExpiredCancelledLeaseNeverReappears() {
+    public async Task RetentionCannotReleaseADeduplicationKeyBeforeItsWindowCloses() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
-        _ = await store.Run(Work.Enqueue("jobs", "one", 1, Number, 3)).RunAsync(token);
-        _ = await store.Run(Work.Enqueue("jobs", "two", 2, Number, 3)).RunAsync(token);
-        Operation<Seq<Lease<int, int>>> take = Work.Lease("jobs", Worker, Minute, Number, Number, 2);
-        Seq<Lease<int, int>> leases = await store.Run(take).RunAsync(token);
-        Assert.True(await store.Run(Work.Release("jobs", leases[0].Id, new ReleaseAction.Cancel())).RunAsync(token));
-        Assert.True(await store.Run(Work.Release("jobs", leases[1].Id, new ReleaseAction.Cancel())).RunAsync(token));
-        Assert.Equal(LeaseOutcome.Cancelled, (await store.Run(leases[0].Finish(WorkOutcome.Complete)).RunAsync(token)).Outcome);
-        Clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.Empty(await store.Run(take).RunAsync(token));
-        Assert.Equal(Seq(WorkStatus.Cancelled, WorkStatus.Cancelled), (await store.Run(Work.Inspect("jobs", Number, Number)).RunAsync(token)).Map(static row => row.Status));
+        Operation<WriteOutcome<Guid>> enqueue = Work.Enqueue("pay", "one", 1, Number, 1, dedupe: new Dedupe("invoice", Minute));
+        WriteOutcome<Guid> first = await store.Run(enqueue).RunAsync(token);
+        Lease<int, int> lease = Assert.Single(await store.Run(Work.Lease("pay", Worker, Minute, Number, Number)).RunAsync(token));
+        _ = await store.Run(lease.Finish(WorkOutcome.Complete)).RunAsync(token);
+        Maintenance maintenance = new(FinishedWork: NodaTime.Duration.FromSeconds(1));
+        Clock.Advance(TimeSpan.FromSeconds(59));
+        _ = await store.Run(maintenance.Run()).RunAsync(token);
+        Assert.Equal(new WriteOutcome<Guid>(first.Value, Deduplicated: true), await store.Run(enqueue).RunAsync(token));
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        _ = await store.Run(maintenance.Run(inspect: true)).RunAsync(token);
+        Assert.Equal(WorkStatus.Completed, Assert.Single(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token)).Status);
+        _ = await store.Run(maintenance.Run()).RunAsync(token);
+        Assert.Empty(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token));
+        Assert.NotEqual(first.Value, (await store.Run(enqueue).RunAsync(token)).Value);
     }
+
+    // --- [SCHEDULING]
 
     [Fact]
     public async Task DelaysAndPartitionsFilterBeforePriorityAndAnExhaustedRetryKeepsItsReason() {
@@ -141,25 +132,24 @@ public abstract class QueueTests {
         Assert.Equal((first.Id, 1), Assert.Single((await store.Run(claim).RunAsync(token)).Map(static lease => (lease.Id, lease.Data))));
     }
 
+    // --- [LEASES]
+
     [Fact]
-    public async Task RetentionCannotReleaseADeduplicationKeyBeforeItsWindowCloses() {
+    public async Task TwoWorkersCannotBothClaimTheLastJob() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now).RunAsync(token);
-        Operation<WriteOutcome<Guid>> enqueue = Work.Enqueue("pay", "one", 1, Number, 1, dedupe: new Dedupe("invoice", Minute));
-        WriteOutcome<Guid> first = await store.Run(enqueue).RunAsync(token);
-        Lease<int, int> lease = Assert.Single(await store.Run(Work.Lease("pay", Worker, Minute, Number, Number)).RunAsync(token));
-        _ = await store.Run(lease.Finish(WorkOutcome.Complete)).RunAsync(token);
-        Maintenance maintenance = new(FinishedWork: NodaTime.Duration.FromSeconds(1));
-        Clock.Advance(TimeSpan.FromSeconds(59));
-        _ = await store.Run(maintenance.Run()).RunAsync(token);
-        Assert.Equal(new WriteOutcome<Guid>(first.Value, Deduplicated: true), await store.Run(enqueue).RunAsync(token));
-        Clock.Advance(TimeSpan.FromSeconds(1));
-        _ = await store.Run(maintenance.Run(inspect: true)).RunAsync(token);
-        Assert.Equal(WorkStatus.Completed, Assert.Single(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token)).Status);
-        _ = await store.Run(maintenance.Run()).RunAsync(token);
-        Assert.Empty(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token));
-        Assert.NotEqual(first.Value, (await store.Run(enqueue).RunAsync(token)).Value);
+        await using Store one = await address.Open(Now).RunAsync(token);
+        await using Store two = await address.Open(Now).RunAsync(token);
+        Guid job = (await one.Run(Work.Enqueue("jobs", "one", 3, Number, 2)).RunAsync(token)).Value;
+        async Task<(WorkerId Worker, Seq<Lease<int, int>> Claims)> ClaimAsync(Store store, WorkerId worker)
+            => (worker, await store.Run(Work.Lease("jobs", worker, Minute, Number, Number)).RunAsync(token));
+
+        (WorkerId Worker, Seq<Lease<int, int>> Claims)[] results = await Fixtures.TogetherAsync(
+            () => ClaimAsync(one, Worker), () => ClaimAsync(two, Worker with { ProcessId = 2 }));
+        (WorkerId owner, Seq<Lease<int, int>> claims) = Assert.Single(results, static result => !result.Claims.IsEmpty);
+        Assert.Equal(job, Assert.Single(claims).Id);
+        WorkItem<int, int> held = Assert.Single(await two.Run(Work.Inspect("jobs", Number, Number)).RunAsync(token));
+        Assert.Equal((job, Some(owner), 1), (held.Id, held.Owner, held.Attempts));
     }
 
     [Fact]
@@ -215,6 +205,25 @@ public abstract class QueueTests {
         Assert.True(await store.Run(reclaim).RunAsync(token));
         Assert.Equal(LeaseOutcome.Lost, (await store.Run(lease.Finish(WorkOutcome.Complete)).RunAsync(token)).Outcome);
         Assert.Equal(2, Assert.Single(await store.Run(claim).RunAsync(token)).Attempt);
+    }
+
+    // --- [LIFECYCLE]
+
+    [Fact]
+    public async Task CancellationWinsAgainstCompletionAndAnExpiredCancelledLeaseNeverReappears() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreAddress address = await AddressAsync();
+        await using Store store = await address.Open(Now).RunAsync(token);
+        _ = await store.Run(Work.Enqueue("jobs", "one", 1, Number, 3)).RunAsync(token);
+        _ = await store.Run(Work.Enqueue("jobs", "two", 2, Number, 3)).RunAsync(token);
+        Operation<Seq<Lease<int, int>>> take = Work.Lease("jobs", Worker, Minute, Number, Number, 2);
+        Seq<Lease<int, int>> leases = await store.Run(take).RunAsync(token);
+        Assert.True(await store.Run(Work.Release("jobs", leases[0].Id, new ReleaseAction.Cancel())).RunAsync(token));
+        Assert.True(await store.Run(Work.Release("jobs", leases[1].Id, new ReleaseAction.Cancel())).RunAsync(token));
+        Assert.Equal(LeaseOutcome.Cancelled, (await store.Run(leases[0].Finish(WorkOutcome.Complete)).RunAsync(token)).Outcome);
+        Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty(await store.Run(take).RunAsync(token));
+        Assert.Equal(Seq(WorkStatus.Cancelled, WorkStatus.Cancelled), (await store.Run(Work.Inspect("jobs", Number, Number)).RunAsync(token)).Map(static row => row.Status));
     }
 
     [Fact]

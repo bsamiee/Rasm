@@ -12,11 +12,6 @@ public static class GrasshopperHost {
         new(static () => Try.lift(static () => PluginShell.Registered(GrasshopperDefinitions.Hosted
             .Filter(static item => !item.Marker.IsAssignableTo(typeof(IDefined<ObjectDefinition>)) || item.Check().IsSucc))).Run());
 
-    public static IO<Document> Inert
-        => Scopes.Acquired(
-            IO.lift(Document.NewInertDocument).OnMainThread,
-            static document => IO.lift(document.Close).OnMainThread);
-
     internal static IO<Unit> Loaded { get; } =
         InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId)
             .Bind(static _ => IO.lift(static () => {
@@ -24,6 +19,11 @@ public static class GrasshopperHost {
                 LoadState stage = PluginServer.LoadState;
                 return Startup(loaded, PluginServer.State, stage, stage >= LoadState.Core ? s_registered.Value : Seq<Fin<Type>>());
             })).OnMainThread;
+
+    public static IO<Document> Inert
+        => Scopes.Acquired(
+            IO.lift(Document.NewInertDocument).OnMainThread,
+            static document => IO.lift(document.Close).OnMainThread);
 
     internal static Fin<Unit> Startup(Fin<Unit> loaded, Plugins plugins, LoadState stage, Fin<Seq<Fin<Type>>> registered) {
         Seq<Error> failures = [

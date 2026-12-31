@@ -13,32 +13,25 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
     Func<Scalar, Scalar, Track> track, Seq<Graduation> divisions, Option<Func<Scalar, ScalarPoint>> place,
     Func<Scalar, Scalar, Primitive> span, Func<Scalar, double, Primitive> bar, Option<(Scalar From, Scalar To)> whole = default,
     bool snapToTrack = true) {
+    internal Scalar Value { get; } = motion.By.Number();
+    internal Scalar Initial { get; } = motion.By.Initial();
+    internal Seq<Detent> Detents { get; } = row.Scale.Detents.Strict();
+    private Seq<Detent> Labeled { get; } = toSeq(row.Scale.Detents.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At)).Strict();
+    private Scalar Point { get; } = new Scalar.PointAt(grip) / motion.Pace;
+
     internal WidgetPart Grip => grip;
     internal Seq<PartMotion> Outer => outer;
     internal Bound Binding => motion.By;
-    internal Primitive Span(Scalar from, Scalar to) => span(from, to);
-    internal Primitive Bar(Scalar at, double half) => bar(at, half);
+    internal Scalar Side => row.Scale.Signed ? (Value < 0d).Choose(-1d, 1d) : 1d;
+    private Scalar Size => row.Scale.Signed ? Magnitude(Value) : Value;
+    private Scalar Asked => row.Scale.Signed ? Magnitude(motion.By.Requested()) : motion.By.Requested();
+
     internal Primitive.Ruler Ticks => new(track(From, To), snapToTrack ? divisions : []) {
         Ends = false, Drawn = snapToTrack ? Some((From, To)) : None, SnapTo = snapToTrack ? Some(motion.By) : None,
     };
 
-    // --- [VALUES]
-
-    internal Scalar Value { get; } = motion.By.Number();
-
-    internal Scalar Initial { get; } = motion.By.Initial();
-
-    internal Scalar Side => row.Scale.Signed ? (Value < 0d).Choose(-1d, 1d) : 1d;
-
-    internal Seq<Detent> Detents { get; } = row.Scale.Detents.Strict();
-
-    private Seq<Detent> Labeled { get; } = toSeq(row.Scale.Detents.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At)).Strict();
-
-    private Scalar Size => row.Scale.Signed ? Magnitude(Value) : Value;
-
-    private Scalar Point { get; } = new Scalar.PointAt(grip) / motion.Pace;
-
-    private Scalar Asked => row.Scale.Signed ? Magnitude(motion.By.Requested()) : motion.By.Requested();
+    internal Primitive Span(Scalar from, Scalar to) => span(from, to);
+    internal Primitive Bar(Scalar at, double half) => bar(at, half);
 
     // --- [REACH]
 
@@ -51,7 +44,6 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
         });
 
     internal Scalar To => whole.Map(static range => range.To).IfNone(() => Side * (double.IsFinite(row.Scale.High) ? Reach.Min(row.Scale.High.At) : Reach));
-
     private Scalar Reach => Detents.Fold(Size, (held, mark) => held.Max((mark.At < Size + 230d * Point).Choose(mark.At, Size))) + 84d * Point;
 
     internal Option<Primitive> Outside
@@ -71,9 +63,7 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
     // --- [STATES]
 
     internal Scalar Travelled => Magnitude(Delta(Value - Initial)) > 1.5d * Point;
-
     internal Scalar Caught => Detents.Fold((Scalar)0d, (held, mark) => held.Max(Stands(mark)));
-
     internal Scalar Refused => Passed.Fold((Scalar)0d, static (held, end) => held.Max(end.When));
 
     internal Readout Reading(Readout value, Readout follows) {

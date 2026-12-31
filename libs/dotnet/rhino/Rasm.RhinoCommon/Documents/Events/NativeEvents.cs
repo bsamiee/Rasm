@@ -33,9 +33,6 @@ internal static unsafe class NativeEvents {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static rhino_status Raised(void* context, rhino_event* raised) => Native.Dispatch<NativeEntry<rhino_event>>(context, receive => receive(raised));
 
-    // --- [FACTS]
-
     internal static ObjectRevision Revision(rhino_object_revision held) => new(held.id, held.serial);
-
     internal static Seq<T> Rows<T>(T* rows, nuint count) where T : unmanaged => [.. new ReadOnlySpan<T>(rows, checked((int)count))];
 }

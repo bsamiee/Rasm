@@ -33,9 +33,7 @@ public readonly union CaptureSource(ViewportCapture, PageCapture, VideoRecording
 
 public sealed record CaptureFormat(FileExtension Extension) {
     public bool Layers { get; init; }
-
     public VideoSettings Video { get; init; } = new();
-
     public Option<Func<Bitmap, Option<double>, Stream, IO<Unit>>> Encode { get; init; }
 }
 
@@ -47,8 +45,6 @@ public static class Captures {
             ("pdf", Document), ("svg", Drawings), ("mp4", Film), ("m4v", Film), ("png", Pictures(ImageFormat.Png)), ("jpg", Pictures(ImageFormat.Jpeg)),
             ("jpeg", Pictures(ImageFormat.Jpeg)), ("tif", Pictures(ImageFormat.Tiff)), ("tiff", Pictures(ImageFormat.Tiff)), ("bmp", Pictures(ImageFormat.Bmp)),
         }.ToFrozenDictionary(static row => row.Extension, static row => row.Files, StringComparer.OrdinalIgnoreCase);
-
-    // --- [SAVING]
 
     public static IO<Unit> Save(RhinoDoc doc, FilePath file, params Seq<CaptureSource> sources)
         => (from extension in IO.lift(file.Extension.ToFin(Fault.Of(RhinoReason.Unsupported, file)))
@@ -75,8 +71,6 @@ public static class Captures {
 
     public static IO<Seq<T>> Each<T>(RhinoDoc doc, CaptureSource source, Func<Bitmap, Option<double>, IO<T>> body)
         => source.Shots(doc).Bind(shots => shots.MapM(shot => shot.Bind(taken => body(taken.Bitmap, taken.Density)).Bracket())).Bracket();
-
-    // --- [FORMATS]
 
     private static IO<Seq<PrintedPage>> Paged(RhinoDoc doc, Seq<CaptureSource> sources) => sources.MapM(source => source.Pages(doc)).Map(static pages => pages.Flatten().Strict());
 
@@ -107,8 +101,6 @@ public static class Captures {
             from written in FilePublication.Together(Seq((Target: staged, Source: item)), FileWriteMode.CreateNew, Durability.Atomic)
             from copied in IO.lift(() => File.OpenRead(staged.To())).Using(source => IO.liftAsync(scope => source.CopyToAsync(stream, scope.Token).ToUnit()))
             select copied).Bracket();
-
-    // --- [CLEANING]
 
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
         => (from rows in Viewports.Resolve(doc, views)

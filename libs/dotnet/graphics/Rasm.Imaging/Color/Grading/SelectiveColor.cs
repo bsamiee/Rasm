@@ -68,7 +68,6 @@ public sealed record SelectiveColor(
     [property: Range(0f, 4f)][property: Usual(0d, 2d)] float Saturation = 1f,
     [property: Range(-4f, 4f)] float Exposure = 0f) : IEffect<SelectiveColor>, IDomains<SelectiveColor> {
     public static SelectiveColor Default { get; } = new(HueRange.Open);
-
     public static SelectiveColor HueIsolation { get; } = Default with { Isolated = true };
 
     public static Seq<DomainRule<SelectiveColor>> Domains { get; } =
@@ -77,9 +76,7 @@ public sealed record SelectiveColor(
     [Range(-1f, 8f)][Usual(-1d, 2d)] public float Density { get; init; }
 
     public Option<Unicolour> Tint { get; init; }
-
     public bool Perceived { get; init; }
-
     public bool Isolated { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {

@@ -46,8 +46,6 @@ public sealed record EllipticalArc(
 }
 
 public closed record VectorSegment(Complex End) {
-    internal const double Roundoff = 1e-12d;
-
     private sealed class Trace(Func<double, Complex> at, Func<double, Complex> slope, Seq<double> turns) {
         internal double Length => Integrate.GaussKronrod(share => Complex.Abs(slope(share)), 0d, 1d, 1e-10d);
         internal Seq<Complex> Extremes => turns.Map(at);
@@ -112,6 +110,8 @@ public closed record VectorSegment(Complex End) {
         }
     }
 
+    internal const double Roundoff = 1e-12d;
+
     // --- [PLACEMENT]
 
     internal VectorSegment Transformed(Func<Complex, Complex> place, Complex x, Complex y)
@@ -125,7 +125,6 @@ public closed record VectorSegment(Complex End) {
     // --- [MEASURES]
 
     internal double Length(Complex start) => this is Line ? Complex.Abs(End - start) : Traced(start).Length;
-
     internal Seq<Complex> Extremes(Complex start) => this is Line ? [End] : Traced(start).Extremes.Add(End);
 
     private Trace Traced(Complex start) {
@@ -222,11 +221,6 @@ public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, b
 }
 
 public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : DomainType<VectorPath, string> {
-    private const string Space = @"[\t\n\f\r ]*";
-    private const string Separator = $"(?>{Space}(?:,{Space})?)";
-    private const string Number = $@"{Separator}(?<number>(?>[-+]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][-+]?[0-9]+)?))";
-    private const string Flag = $"{Separator}(?<number>[01])";
-
     private sealed record Pen(Seq<VectorSubpath> Drawn, Option<VectorSubpath> Open) {
         internal Seq<VectorSubpath> Lifted => Open.Fold(Drawn, static (drawn, open) => drawn.Add(open));
 
@@ -267,12 +261,10 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
         }
     }
 
-    public static VectorPath Of(ArcPolygon polygon)
-        => new(polygon.Rings.Map(static ring => new VectorSubpath(ring[0].Start, CurveSegments.Of(ring), Closed: true)).Strict());
-
-    public static VectorPath operator +(VectorPath first, VectorPath second) => new(first.Subpaths + second.Subpaths);
-
-    // --- [PATH_DATA]
+    private const string Space = @"[\t\n\f\r ]*";
+    private const string Separator = $"(?>{Space}(?:,{Space})?)";
+    private const string Number = $@"{Separator}(?<number>(?>[-+]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][-+]?[0-9]+)?))";
+    private const string Flag = $"{Separator}(?<number>[01])";
 
     [GeneratedRegex($$"""
         \G{{Space}}(?<verb>[ACHLMQSTVZachlmqstvz])(?!{{Space}},)(?:
@@ -284,6 +276,19 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
         (?<=[Aa])(?<part>(?:{{Number}}){3}(?:{{Flag}}){2}(?:{{Number}}){2})+)
         """, RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace)]
     private static partial Regex Commands { get; }
+
+    public Option<Bounds> Bounds
+        => Geometry.Bounds.Enclosing(Subpaths.Filter(static subpath => subpath.Closed || !subpath.Segments.IsEmpty)
+            .Bind(static subpath => subpath.Start.Cons(subpath.Spans.Bind(static span => span.Segment.Extremes(span.Start)))).Map(static at => at.Raised).Strict()).ToOption();
+
+    public double Length => Subpaths.Bind(static subpath => subpath.Spans).Sum(static span => span.Segment.Length(span.Start));
+
+    public static VectorPath Of(ArcPolygon polygon)
+        => new(polygon.Rings.Map(static ring => new VectorSubpath(ring[0].Start, CurveSegments.Of(ring), Closed: true)).Strict());
+
+    public static VectorPath operator +(VectorPath first, VectorPath second) => new(first.Subpaths + second.Subpaths);
+
+    // --- [PATH_DATA]
 
     public static Fin<VectorPath> From(string value) {
         (VectorPath path, Option<string> unread) = Read(value);
@@ -329,14 +334,6 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
 
         static string Point(Complex at) => string.Create(CultureInfo.InvariantCulture, $"{at.Real} {at.Imaginary}");
     }
-
-    // --- [MEASURES]
-
-    public Option<Bounds> Bounds
-        => Geometry.Bounds.Enclosing(Subpaths.Filter(static subpath => subpath.Closed || !subpath.Segments.IsEmpty)
-            .Bind(static subpath => subpath.Start.Cons(subpath.Spans.Bind(static span => span.Segment.Extremes(span.Start)))).Map(static at => at.Raised).Strict()).ToOption();
-
-    public double Length => Subpaths.Bind(static subpath => subpath.Spans).Sum(static span => span.Segment.Length(span.Start));
 
     // --- [PLACEMENT]
 

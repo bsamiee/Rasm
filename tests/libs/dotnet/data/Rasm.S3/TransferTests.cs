@@ -48,6 +48,29 @@ public sealed class TransferTests(RustFs server) {
     }
 
     [Fact]
+    public async Task AbortingOneUploadDoesNotDiscardTheOtherWritersPartsForTheSameKey() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        S3Address address = await server.BucketAsync(token);
+        InitiateMultipartUploadResponse[] uploads = await Task.WhenAll(Seq("one/frame", "one/frame", "two/frame").Select(key =>
+            server.Client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = address.Bucket, Key = key }, token)));
+        await using MemoryStream part = new("keep"u8.ToArray());
+        UploadPartResponse saved = await server.Client.UploadPartAsync(new UploadPartRequest {
+            BucketName = address.Bucket, Key = uploads[1].Key, UploadId = uploads[1].UploadId, PartNumber = 1,
+            PartSize = part.Length, InputStream = part, UseChunkEncoding = false,
+        }, token);
+        await using Store store = await address.Open(s_now).RunAsync(token);
+        Seq<(string Key, string UploadId, Instant InitiatedAt)> pending = await store.Run(S3Address.PendingUploads("one/")).RunAsync(token);
+        Assert.Equal(uploads.Take(2).Select(static upload => upload.UploadId).Order(StringComparer.Ordinal),
+            pending.Select(static upload => upload.UploadId).Order(StringComparer.Ordinal));
+        _ = await store.Run(S3Address.AbortUpload(uploads[0].Key, uploads[0].UploadId)).RunAsync(token);
+        _ = await server.Client.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest {
+            BucketName = address.Bucket, Key = uploads[1].Key, UploadId = uploads[1].UploadId, PartETags = [new PartETag(1, saved.ETag)],
+        }, token);
+        ListMultipartUploadsResponse after = await server.Client.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = address.Bucket }, token);
+        Assert.Equal(uploads[2].UploadId, Assert.Single(after.MultipartUploads).UploadId);
+    }
+
+    [Fact]
     public async Task ADeleteBatchLargerThanOneS3RequestReportsOnlyTheFirstDeleteInInputOrder() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
@@ -88,29 +111,6 @@ public sealed class TransferTests(RustFs server) {
         Assert.Equal(Some(digest), Assert.Single((await store.Run(Blob.Head("payload")).RunAsync(token)).ToSeq()).Digest);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Read("payload",
             static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)), new BlobRead(Verified: true))), StorageReason.Corrupt);
-    }
-
-    [Fact]
-    public async Task AbortingOneUploadDoesNotDiscardTheOtherWritersPartsForTheSameKey() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        S3Address address = await server.BucketAsync(token);
-        InitiateMultipartUploadResponse[] uploads = await Task.WhenAll(Seq("one/frame", "one/frame", "two/frame").Select(key =>
-            server.Client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = address.Bucket, Key = key }, token)));
-        await using MemoryStream part = new("keep"u8.ToArray());
-        UploadPartResponse saved = await server.Client.UploadPartAsync(new UploadPartRequest {
-            BucketName = address.Bucket, Key = uploads[1].Key, UploadId = uploads[1].UploadId, PartNumber = 1,
-            PartSize = part.Length, InputStream = part, UseChunkEncoding = false,
-        }, token);
-        await using Store store = await address.Open(s_now).RunAsync(token);
-        Seq<(string Key, string UploadId, Instant InitiatedAt)> pending = await store.Run(S3Address.PendingUploads("one/")).RunAsync(token);
-        Assert.Equal(uploads.Take(2).Select(static upload => upload.UploadId).Order(StringComparer.Ordinal),
-            pending.Select(static upload => upload.UploadId).Order(StringComparer.Ordinal));
-        _ = await store.Run(S3Address.AbortUpload(uploads[0].Key, uploads[0].UploadId)).RunAsync(token);
-        _ = await server.Client.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest {
-            BucketName = address.Bucket, Key = uploads[1].Key, UploadId = uploads[1].UploadId, PartETags = [new PartETag(1, saved.ETag)],
-        }, token);
-        ListMultipartUploadsResponse after = await server.Client.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = address.Bucket }, token);
-        Assert.Equal(uploads[2].UploadId, Assert.Single(after.MultipartUploads).UploadId);
     }
 
     [Fact]

@@ -22,24 +22,20 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     public static CameraMotionBlur Default { get; } = new();
 
     public Shutter Shutter { get; init; } = Shutter.Cine;
-
     public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(1d / Clip.PicturesPerSecond);
-
     public ShortSideLength MaximumRadius { get; init; } = ShortSideLength.Create(0.06f);
+
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
+
     [Range(1, 256)] public int Taps { get; init; } = 24;
 
     public Angle Pan { get; init; } = Angle.FromDegrees(1.5);
-
     public Angle Tilt { get; init; } = Angle.Zero;
-
     public Vector3 Travel { get; init; }
-
     public int Seed { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     private bool Moving => (Shutter.Seconds != NodaTime.Duration.Zero || Shutter.Read > 0d) && Taps is not 1 && (float)MaximumRadius > 0f;
-
     public EffectNeeds Needs => Moving ? Clock.Reseeding with { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 
     public Option<EffectReach> Reach(EffectContext context)
@@ -75,16 +71,10 @@ public sealed record MotionBlur(
     NodaTime.Duration Interval,
     ShortSideLength Radius, int Taps) : PictureGenerator {
     public Option<Picture> Motion { get; init; }
-
     public Option<(LensProjection.Rectilinear Lens, Quaternion Turn)> Turned { get; init; }
-
     public Option<Picture> Depth { get; init; }
-
     public Option<Picture> Behind { get; init; }
-
     public float Discontinuity { get; init; } = 1f;
-
     public HashSeed Seed { get; init; }
-
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 }

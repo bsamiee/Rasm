@@ -11,17 +11,16 @@ namespace Rasm.Imaging.Benchmarks.Files;
 
 internal static class EncodedStreams {
     internal static FileMetadata Metadata { get; } = new(nameof(PictureFile), DateTimeOffset.UnixEpoch, 72d, default);
-
     internal static RecyclableMemoryStreamManager Streams { get; } = new();
 
     extension(RecyclableMemoryStream stream) {
+        internal ulong Digest => DigestValidator.HashSequence(stream.GetReadOnlySequence());
+
         internal long Rewritten(Func<Stream, IO<Unit>> write) {
             stream.SetLength(0L);
             write(stream).Run();
             return stream.Length;
         }
-
-        internal ulong Digest => DigestValidator.HashSequence(stream.GetReadOnlySequence());
     }
 }
 
@@ -37,9 +36,6 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
 
     private protected abstract TImage Image { get; }
     private protected string SavedPath => DigestValidator.Required(_path);
-    public abstract TResult Read();
-    private protected abstract void Validate(TImage image, TResult decoded);
-    private protected abstract ulong Digest(TResult decoded);
 
     [GlobalSetup(Target = nameof(Write))]
     public void PrepareWrite() => Prepare(writing: true);
@@ -71,14 +67,10 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
     [Benchmark]
     public long Write() => DigestValidator.Required(_stream).Rewritten(DigestValidator.Required(_write));
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(GetType().Name, _expected, _stream is { } stream ? stream.Digest : Digest(Read()));
-        } finally {
-            Dispose();
-        }
-    }
+    public abstract TResult Read();
+
+    private protected abstract void Validate(TImage image, TResult decoded);
+    private protected abstract ulong Digest(TResult decoded);
 
     private protected static bool Holds(PixelFrame source, PixelFrame decoded, OutputDepth depth, bool mask = false)
         => source.Window == decoded.Window && source.Extent == decoded.Extent
@@ -92,6 +84,15 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
                         _ when depth == OutputDepth.Float16 => pair.Actual == (float)(Half)pair.Sample,
                         _ => pair.Actual == pair.Sample,
                     }));
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            DigestValidator.RequireEqual(GetType().Name, _expected, _stream is { } stream ? stream.Digest : Digest(Read()));
+        } finally {
+            Dispose();
+        }
+    }
 
     public void Dispose() {
         Dispose(disposing: true);

@@ -25,9 +25,7 @@ internal interface IPinned {
 }
 
 public sealed record Iteration<TInput>(TInput Input) where TInput : notnull;
-
 public readonly union PortData<T>(Pear<T>, Twig<T>, Tree<T>) where T : notnull;
-
 public sealed record Once<T>(T Value) where T : notnull;
 
 public sealed record Pinned<TPin, T>(Option<T> Value) : IPinned where TPin : Pin<T>, new() where T : notnull {
@@ -52,9 +50,7 @@ internal sealed class IterationWrites {
     internal Seq<Action> Results => _pending.Value switch { (var writes, var notices) => notices + writes.IfNone([]) };
 
     internal Unit Add(Action write) => ignore(_pending.Swap(held => held with { Writes = held.Writes.Map(writes => writes.Add(write)) }));
-
     internal Unit Notify(Action send) => ignore(_pending.Swap(held => held with { Notices = held.Notices.Add(send) }));
-
     internal Unit Reject() => ignore(_pending.Swap(static held => held with { Writes = None }));
 }
 
@@ -76,8 +72,9 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
     internal bool Ready => _status.IsSucc;
     internal ParameterLayout Layout => _layout.Value;
 
-    internal ITree Shaped(int index, ITree tree) => _paths.Find(index).Map(tree.WithPaths).IfNone(tree);
+    // --- [STAGING]
 
+    internal ITree Shaped(int index, ITree tree) => _paths.Find(index).Map(tree.WithPaths).IfNone(tree);
     internal Unit Labelled(int iteration, string text) => ignore(_labels = _labels.Add((iteration, text)));
 
     internal void Stage(IDataAccess access, int index, ITree tree) {
@@ -89,6 +86,8 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
         => _widgets = _widgets.AddOrUpdate(source, _widgets.Find(source).IfNone([]).Add(row));
 
     internal void Stage(IterationPreview preview) => _previews = _previews.Add(preview);
+
+    // --- [PUBLICATION]
 
     internal SolutionData Publish(SolutionData computed, Action<string> label) {
         solution.Token.ThrowIfCancellationRequested();
@@ -119,6 +118,8 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
         return result;
     }
 
+    // --- [EXECUTION]
+
     internal Fin<T> Step<T>(Func<IO<T>> phase)
         => Admitted(() => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment))));
 
@@ -148,42 +149,44 @@ public sealed class Solving : IProgress<double> {
     private readonly ComponentRun _run;
 
     public IDataAccess Access { get; }
-
     internal EnvIO Environment { get; }
-
     public Seq<Solving> Iterations { get; internal init; } = [];
 
     internal Solving(ComponentHost host, ComponentRun run, IDataAccess access, EnvIO environment) => (_host, _run, Access, Environment) = (host, run, access, environment);
 
     internal Seq<Solving> Rows => Iterations.IsEmpty ? [this] : Iterations;
+    private IterationWrites Writes => _run.Writes[Index];
+    public int Index => Access.Index;
+    public int Count => Access.Iterations;
+    public Component Owner => _host.Owner;
+    public Option<RhinoDoc> Document => _run.Document;
+    public CancellationToken Token => Environment.Token;
+    internal PortSet Ports => _host.Ports;
+    internal Option<Widgets.PoseFrame> Frame => _run.Frame;
+    public Option<AnimationFrame> Animation => _run.Animation;
+    public Option<NodaTime.Duration> Playback => Animation.Map(static frame => frame.Time);
+    internal HashMap<string, Widgets.WidgetInstances> Widgets => _host.Widgets;
+    internal ParameterLayout Layout => _run.Layout;
+    internal bool Finishes => Access.Solution is not { Mode: SolutionMode.Regular, Document.State: DocumentState.Active } || Animation.IsSome;
+    internal Fin<Conditions> Conditions => Tolerance.Map(tolerances => new Conditions(tolerances) { Progress = Some(Progress) });
+
+    internal Fin<Tolerances> Tolerance
+        => from size in Measured<double>(AbsoluteTolerancePin.Id, identity, _run.Units.Map(static units => units.Absolute))
+           from fraction in Measured<double>(RelativeTolerancePin.Id, identity, _run.Units.Map(static units => units.Relative))
+           from rotation in Measured<Angle>(AngularTolerancePin.Id, static turn => turn.Radians, _run.Units.Map(static units => units.Angle))
+           from validated in Tolerances.Validated(size, fraction, rotation)
+           select validated;
+
+    internal Fin<LengthUnit> Length
+        => Access.GetItem(UnitSystemPin.Id, out Grasshopper2.Parameters.Standard.UnitSystem units) && units is not null
+            ? Stated(units)
+            : ModelLength.ToFin(Fault.Of(RhinoReason.Unavailable, UnitSystemPin.Id));
+
+    private Option<LengthUnit> ModelLength => _run.Units.Map(static model => model.Units);
+    internal Language Language => Access.GetLanguage(out Language language) ? language : Language.Invariant;
+    internal IProgress<double> Progress => this;
 
     internal Solving Over(Seq<Solving> rows) => Iterations.IsEmpty ? this : new(_host, _run, rows[0].Access, Environment) { Iterations = rows };
-
-    private IterationWrites Writes => _run.Writes[Index];
-
-    public int Index => Access.Index;
-
-    public int Count => Access.Iterations;
-
-    public Component Owner => _host.Owner;
-
-    public Option<RhinoDoc> Document => _run.Document;
-
-    public CancellationToken Token => Environment.Token;
-
-    internal PortSet Ports => _host.Ports;
-
-    internal Option<Widgets.PoseFrame> Frame => _run.Frame;
-
-    public Option<AnimationFrame> Animation => _run.Animation;
-
-    public Option<NodaTime.Duration> Playback => Animation.Map(static frame => frame.Time);
-
-    internal HashMap<string, Widgets.WidgetInstances> Widgets => _host.Widgets;
-
-    internal ParameterLayout Layout => _run.Layout;
-
-    internal bool Finishes => Access.Solution is not { Mode: SolutionMode.Regular, Document.State: DocumentState.Active } || Animation.IsSome;
 
     // --- [PORTS]
 
@@ -200,7 +203,6 @@ public sealed class Solving : IProgress<double> {
         => IO.lift(() => Ports.Bound(Side.Input, input).Read(this).Bind(value => Conversions.Cast<Pear<T>>(value, input.Key)).Map(static pear => pear.Item));
 
     public IO<Unit> Write<T>(Port<T> output, T item) where T : notnull => IO.lift(() => Assigned(output, item));
-
     public IO<Unit> Write<T>(Port<T> output, PortData<T> data) where T : notnull => IO.lift(() => Assigned(output, data.Value));
 
     internal Fin<Unit> Assigned(Port port, object? value) {
@@ -225,25 +227,9 @@ public sealed class Solving : IProgress<double> {
         => Ports.Select(member, Side.Input)
             .Exists(port => Layout.Inlets(port).Exists(Access.HasInputChanged));
 
-    internal Fin<Conditions> Conditions => Tolerance.Map(tolerances => new Conditions(tolerances) { Progress = Some(Progress) });
-
-    internal Fin<Tolerances> Tolerance
-        => from size in Measured<double>(AbsoluteTolerancePin.Id, identity, _run.Units.Map(static units => units.Absolute))
-           from fraction in Measured<double>(RelativeTolerancePin.Id, identity, _run.Units.Map(static units => units.Relative))
-           from rotation in Measured<Angle>(AngularTolerancePin.Id, static turn => turn.Radians, _run.Units.Map(static units => units.Angle))
-           from validated in Tolerances.Validated(size, fraction, rotation)
-           select validated;
-
     private Fin<double> Measured<T>(Guid pin, Func<T, double> read, Option<double> fallback) where T : struct
         => (Conversions.Present(Access.GetItem(pin, out T value), value).Map(read).Filter(static amount => amount is not < 0d) || fallback)
             .ToFin(Fault.Of(RhinoReason.Unavailable, pin));
-
-    internal Fin<LengthUnit> Length
-        => Access.GetItem(UnitSystemPin.Id, out Grasshopper2.Parameters.Standard.UnitSystem units) && units is not null
-            ? Stated(units)
-            : ModelLength.ToFin(Fault.Of(RhinoReason.Unavailable, UnitSystemPin.Id));
-
-    private Option<LengthUnit> ModelLength => _run.Units.Map(static model => model.Units);
 
     private Fin<LengthUnit> Stated(Grasshopper2.Parameters.Standard.UnitSystem units)
         => (units.System is Rhino.UnitSystem.CustomUnits
@@ -254,10 +240,6 @@ public sealed class Solving : IProgress<double> {
                 : Try.lift(() => LengthUnit.FromCustomUnitSystem(units.ToString(), units.Factor * LengthUnit.Scale(in length, in LengthUnit.Meters)))
                     .Run().MapFail(error => Fault.Of(RhinoReason.OutOfRange, units, inner: error)));
 
-    internal Language Language => Access.GetLanguage(out Language language) ? language : Language.Invariant;
-
-    internal IProgress<double> Progress => this;
-
     void IProgress<double>.Report(double value)
         => _ = Conversions.Present(value)
             .Filter(_ => !Token.IsCancellationRequested)
@@ -267,9 +249,7 @@ public sealed class Solving : IProgress<double> {
     // --- [EFFECTS]
 
     internal Unit Write(Action write) => Writes.Add(write);
-
     internal Unit Written(int index, ITree tree) => Write(() => _run.Stage(Access, index, tree));
-
     internal Unit Publish<T>(Widgets.WidgetInstances<T> source, Widgets.Instance<T> row) where T : notnull => Write(() => _run.Stage(source, row));
 
     internal Unit Shown(Preview preview, Option<Port> output, Option<MetaData> meta)

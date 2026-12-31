@@ -86,11 +86,11 @@ public sealed record LineFamily(
 
 public closed record HatchFill {
     public sealed record Tinted : HatchFill {
-        internal Tinted(Ratio screening) => Screening = screening;
-
         public static readonly Tinted Solid = new(Ratio.FromPercent(100));
 
         public Ratio Screening { get; }
+
+        internal Tinted(Ratio screening) => Screening = screening;
 
         [MethodShape]
         public static Fin<Tinted> Validated(Ratio screening)
@@ -98,13 +98,13 @@ public closed record HatchFill {
     }
 
     public sealed record Lined : HatchFill {
-        internal Lined(Seq<LineFamily> families, UnitsNet.Length pitch, bool trueSize = false, Option<LineWidth> pen = default)
-            => (Families, Pitch, TrueSize, Pen) = (families, pitch, trueSize, pen);
-
         public Seq<LineFamily> Families { get; }
         public UnitsNet.Length Pitch { get; }
         public bool TrueSize { get; }
         public Option<LineWidth> Pen { get; }
+
+        internal Lined(Seq<LineFamily> families, UnitsNet.Length pitch, bool trueSize = false, Option<LineWidth> pen = default)
+            => (Families, Pitch, TrueSize, Pen) = (families, pitch, trueSize, pen);
 
         [MethodShape]
         public static Fin<Lined> Validated(Seq<LineFamily> families, UnitsNet.Length pitch, bool trueSize = false, Option<LineWidth> pen = default)
@@ -149,6 +149,8 @@ public closed record HatchFill {
                 }).As();
         }
 
+        public Lined Combine(Lined other) => new(Families + other.Families, UnitMath.Min(Pitch, other.Pitch), TrueSize, Pen);
+
         internal static Lined Ruled(Angle angle, UnitsNet.Length repeat, Seq<(UnitsNet.Length Offset, Seq<UnitsNet.Length> Dashes)> lines, Option<LineWidth> pen = default, bool trueSize = false) {
             (double sine, double cosine) = double.SinCos(angle.Radians.ToDouble());
             Seq<UnitsNet.Length> offsets = lines.Map(static line => line.Offset).Strict();
@@ -156,8 +158,6 @@ public closed record HatchFill {
                 lines.Map(line => new LineFamily(angle, (line.Offset * -sine, line.Offset * cosine), (UnitsNet.Length.Zero, repeat), line.Dashes)).Strict(),
                 offsets.Zip(offsets.Tail.Add(offsets[0] + repeat), static (left, right) => right - left).Min(repeat), trueSize, pen);
         }
-
-        public Lined Combine(Lined other) => new(Families + other.Families, UnitMath.Min(Pitch, other.Pitch), TrueSize, Pen);
 
         internal Lined Resolved(DrawingScale scale, LineWidth pen)
             => TrueSize
@@ -169,8 +169,6 @@ public closed record HatchFill {
     }
 
     public sealed record Spanning : HatchFill {
-        internal Spanning(Seq<Seq<(double Along, double Across)>> figures, Option<double> repeat = default) => (Figures, Repeat) = (figures, repeat);
-
         public static readonly Spanning Quilt = new(
             [toSeq(Generate.LinearSpacedMap(33, 0d, 1d, static at => (
                 Along: 0.5d * at + 0.08d * double.SinPi(4d * at),
@@ -179,6 +177,8 @@ public closed record HatchFill {
 
         public Seq<Seq<(double Along, double Across)>> Figures { get; }
         public Option<double> Repeat { get; }
+
+        internal Spanning(Seq<Seq<(double Along, double Across)>> figures, Option<double> repeat = default) => (Figures, Repeat) = (figures, repeat);
 
         [MethodShape]
         public static Fin<Spanning> Validated(Seq<Seq<(double Along, double Across)>> figures, Option<double> repeat = default)
@@ -200,8 +200,6 @@ public closed record HatchFill {
             Tinted or Spanning => this,
             Lined lined => lined.Resolved(scale, pen),
         };
-
-    // --- [LINES]
 
     public Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Lines(params Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> outlines) {
         Seq<(Complex From, Complex To)> sides = outlines.Bind(Sides).Strict();

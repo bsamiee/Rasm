@@ -7,9 +7,7 @@ namespace Rasm.Metal;
 
 public sealed record PipelineFiles {
     public Option<string> Folder { get; init; }
-
     public Option<string> Shipped { get; init; }
-
     public Option<string> Script { get; init; }
 
     public unsafe scheduling_opening Opening(Func<string, nint> pin, TexturePool? textures = null)

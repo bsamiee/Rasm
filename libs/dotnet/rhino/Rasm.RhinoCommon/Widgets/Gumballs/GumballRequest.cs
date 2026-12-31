@@ -49,7 +49,6 @@ public sealed record GumballSteps {
     public Option<bool> SnapsToObjects { get; init; }
     public bool PrefersGeometry { get; init; }
     public GumballMenu Menu { get; init; } = GumballMenu.None;
-
     public Option<bool> Snappy { get; init; }
 
     internal bool IsConfigured => this != s_host;
@@ -152,48 +151,21 @@ public sealed record GumballRequest(GumballFrame Frame, params Seq<ObjectReferen
     }
 
     public GumballAppearance Appearance { get; init; } = new();
-
     public Option<GumballSteps> Steps { get; init; } = Some(new GumballSteps());
-
     public Option<GumballDirections> Directions { get; init; }
     public Option<Transform> PreTransform { get; init; }
     public Option<ViewportTarget> Viewport { get; init; }
     public Option<Axes> ScaleAxes { get; init; }
     public bool MeasureScale { get; init; } = true;
     public bool GeometryActions { get; init; }
-
     public Option<BoundingBox> LocalBounds { get; internal init; }
-
     public Option<Axes> Extend { get; internal init; }
-
     internal uint DerivedScaleAxes { get; init; }
     private Option<Func<GumballMove, Widget>> Preview { get; init; }
 
-    public GumballRequest Previewed(Func<GumballMove, Widget> show) => this with { Preview = Some(show) };
-
-    // --- [PLACEMENT]
-
-    public static IO<GumballRequest> On(RhinoDoc doc, Seq<ObjectReference> subjects, Option<GumballPlacement> placement = default)
-        => GumballFrames.Placed(doc, subjects, placement.IfNone(static () => new GumballPlacement()), individual: false).Bind(rows => IO.lift(Conversions.Required(rows.Head, subject: subjects)));
-
-    public static IO<Seq<GumballRequest>> OnEach(RhinoDoc doc, Seq<ObjectReference> subjects, Option<GumballPlacement> placement = default)
-        => GumballFrames.Placed(doc, subjects, placement.IfNone(static () => new GumballPlacement()), individual: true);
-
-    public static IO<GumballRequest> On(Seq<GeometryBase> geometry, Plane basis, Option<GumballPlacement> placement = default)
-        => IO.lift(() => GumballFrames.Measured(geometry, basis, placement.IfNone(static () => new GumballPlacement()))).OnMainThread;
-
-    public static IO<GumballRequest> On(GripObject grip, GumballGripDirections policy = GumballGripDirections.ControlPolygon, bool wrap = false)
-        => IO.lift(() =>
-            from directions in GumballDirections.Of(grip, policy, wrap).ToFin(Fault.Of(RhinoReason.Unsupported, (grip.OwnerId, grip.Index)))
-            from plane in directions.At(grip.CurrentLocation).ToFin(Fault.Of(RhinoReason.Invalid, grip.CurrentLocation))
-            select new GumballRequest(new GumballFrame { Plane = plane }) { Directions = Some(directions) }).OnMainThread;
-
-    public static IO<GumballRequest> On(RhinoDoc doc, GripReference grip, GumballGripDirections policy = GumballGripDirections.ControlPolygon, bool wrap = false)
-        => grip.Find(doc).Bind(found => On(found, policy, wrap));
-
-    // --- [ASKING]
-
     private uint Scaling => ScaleAxes.Map(static axes => axes.Mask).IfNone(!MeasureScale ? DerivedScaleAxes : Frame.ScaleGripDistance.IsZero ? Axes.XYZ.Mask : 0u);
+
+    public GumballRequest Previewed(Func<GumballMove, Widget> show) => this with { Preview = Some(show) };
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<GumballMove, IO<T>> answered)
         => (from stepped in IO.lift(Steps.Traverse(static steps => steps.Checked).As())
@@ -218,6 +190,26 @@ public sealed record GumballRequest(GumballFrame Frame, params Seq<ObjectReferen
                     : Holds.While(doc, Conducted(doc, prompt, answered, space, port, objects, subjects))
                 select dragged)
             select answer).OnMainThread;
+
+    // --- [PLACEMENT]
+
+    public static IO<GumballRequest> On(RhinoDoc doc, Seq<ObjectReference> subjects, Option<GumballPlacement> placement = default)
+        => GumballFrames.Placed(doc, subjects, placement.IfNone(static () => new GumballPlacement()), individual: false).Bind(rows => IO.lift(Conversions.Required(rows.Head, subject: subjects)));
+
+    public static IO<Seq<GumballRequest>> OnEach(RhinoDoc doc, Seq<ObjectReference> subjects, Option<GumballPlacement> placement = default)
+        => GumballFrames.Placed(doc, subjects, placement.IfNone(static () => new GumballPlacement()), individual: true);
+
+    public static IO<GumballRequest> On(Seq<GeometryBase> geometry, Plane basis, Option<GumballPlacement> placement = default)
+        => IO.lift(() => GumballFrames.Measured(geometry, basis, placement.IfNone(static () => new GumballPlacement()))).OnMainThread;
+
+    public static IO<GumballRequest> On(GripObject grip, GumballGripDirections policy = GumballGripDirections.ControlPolygon, bool wrap = false)
+        => IO.lift(() =>
+            from directions in GumballDirections.Of(grip, policy, wrap).ToFin(Fault.Of(RhinoReason.Unsupported, (grip.OwnerId, grip.Index)))
+            from plane in directions.At(grip.CurrentLocation).ToFin(Fault.Of(RhinoReason.Invalid, grip.CurrentLocation))
+            select new GumballRequest(new GumballFrame { Plane = plane }) { Directions = Some(directions) }).OnMainThread;
+
+    public static IO<GumballRequest> On(RhinoDoc doc, GripReference grip, GumballGripDirections policy = GumballGripDirections.ControlPolygon, bool wrap = false)
+        => grip.Find(doc).Bind(found => On(found, policy, wrap));
 
     // --- [NATIVE]
 

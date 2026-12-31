@@ -22,6 +22,8 @@ public closed record DrawnLength {
 public static class FrameDrawing {
     private static readonly double s_pixelsPerMillimeter = 96d * UnitsNet.Length.FromMillimeters(1d).Inches.ToDouble();
 
+    // --- [PIPELINE]
+
     extension(DisplayPipeline pipeline) {
         private unsafe Option<rhino_frame> Facts
             => Native.Value<rhino_frame>(pipeline, frame => NativeMethods.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline),
@@ -31,13 +33,10 @@ public static class FrameDrawing {
             => pipeline.Facts.Map(static frame => (frame.flags & (rhino_frame_flags.requires_complete_draw | rhino_frame_flags.printing | rhino_frame_flags.view_capture)) is not rhino_frame_flags.none)
                 .IfNone(() => pipeline.IsPrinting || pipeline.IsInViewCapture);
 
-        // --- [LENGTHS]
-
         internal (double Pixel, double Paper, double Width) Scale
             => pipeline.Facts.Map(static frame => (frame.pixel_scale, frame.paper_scale, frame.width_scale)).IfNone((1d, s_pixelsPerMillimeter, s_pixelsPerMillimeter));
 
         private double Density => pipeline.DpiScale is > 0f and var density ? density : 1d;
-
         internal double DotsPerPixel => pipeline.Scale.Pixel * pipeline.Density;
 
         public Option<double> PixelsOf(DrawnLength length, Point3d at)
@@ -76,8 +75,6 @@ public static class FrameDrawing {
         private Option<double> PixelsPerUnit(Point3d at)
             => pipeline.Viewport is { } viewport && viewport.GetWorldToScreenScale(at, out double dots) && dots > 0d ? dots / pipeline.Density : None;
 
-        // --- [PLACES]
-
         public RectangleF Placed(Func<SizeF, RectangleF> area) {
             float scale = (float)pipeline.DotsPerPixel;
             Rectangle whole = pipeline.IsInTiledDraw(out Size full, out Rectangle tile) ? new Rectangle(-tile.X, -tile.Y, full.Width, full.Height)
@@ -86,8 +83,6 @@ public static class FrameDrawing {
             RectangleF stated = area(new SizeF(whole.Width / scale, whole.Height / scale));
             return new RectangleF(whole.X + stated.X * scale, whole.Y + stated.Y * scale, stated.Width * scale, stated.Height * scale);
         }
-
-        // --- [DRAWS]
 
         public Fin<Unit> DrawPattern(Seq<Mesh> meshes, GrasshopperDisplayMaterial material, Option<Color> fill = default) {
             Color diffuse = fill.IfNone(material.Diffuse);

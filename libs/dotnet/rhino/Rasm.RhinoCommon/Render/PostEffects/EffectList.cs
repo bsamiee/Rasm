@@ -45,9 +45,50 @@ public closed record ListEdit {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EffectList {
-    internal const string StateParameter = "state";
+    private sealed record StackState(
+        PostEffectCollection Collection, Seq<Guid> Order, HashMap<Guid, (uint Data, bool On, bool Shown)> Effects, HashMap<rhino_post_effect_stage, Guid> Selection) {
+        internal static IO<StackState> Open(RenderSettings settings)
+            => from effects in use(Calls.Of(() => settings.PostEffects))
+               from rows in Rows(effects)
+               select new StackState(effects, rows.Map(static row => row.Id).Strict(),
+                   toHashMap(rows.Map(static row => (row.Id, (row.DataCRC(0u), row.On, row.Shown)))),
+                   toHashMap(toSeq(Enum.GetValues<rhino_post_effect_stage>()).Map(stage =>
+                       (stage, effects.GetSelectedPostEffect((PostEffectType)stage, out Guid id) ? id : Guid.Empty))));
 
+        internal bool Matches(StackState other) => Order == other.Order && Effects == other.Effects && Selection == other.Selection;
+
+        internal IO<Unit> Restore(StackState before, StackState written)
+            => Matches(written) ? Copied(Collection, before.Collection) :
+                from ordered in RenderSettingsSource.Changed(before.Order, written.Order, Order)
+                    .Filter(ids => ids.Count == Order.Count && ids.ForAll(Effects.ContainsKey)).Map(ids => Ordered(Collection, ids)).IfNone(unitIO)
+                from selected in IO.lift(() => toSeq(Selection.Keys).Iter(stage => RenderSettingsSource.Changed(before.Selection[stage], written.Selection[stage], Selection[stage])
+                    .Filter(id => id == Guid.Empty || Effects.ContainsKey(id)).Iter(id => Collection.SetSelectedPostEffect((PostEffectType)stage, id))))
+                from changed in before.Order.Filter(id => Effects.ContainsKey(id) && written.Effects.Find(id).Exists(value => before.Effects[id] != value))
+                    .IterM(id => Restore(id, before, written))
+                select unit;
+
+        private unsafe IO<Unit> Restore(Guid id, StackState before, StackState written)
+            => Data(Collection, id).Bind(row => IO.lift(() => {
+                RenderSettingsSource.Changed(before.Effects[id].On, written.Effects[id].On, row.On).Iter(on => row.On = on);
+                RenderSettingsSource.Changed(before.Effects[id].Shown, written.Effects[id].Shown, row.Shown).Iter(shown => row.Shown = shown);
+                return Native.Available ? Native.Value<byte>(id, _ => NativeMethods.rhino_post_effect_parameters_restore(
+                    (ON_PostEffects*)Collection.CppPointer, (ON_PostEffects*)before.Collection.CppPointer, (ON_PostEffects*)written.Collection.CppPointer, id),
+                    Collection, before.Collection, written.Collection).Map(static _ => unit) : unit;
+            }));
+    }
+
+    internal const string StateParameter = "state";
     private const PostEffectType ToneMappingStage = (PostEffectType)rhino_post_effect_stage.tone_mapping;
+
+    private static readonly AtomHashMap<int, (Guid Effect, Func<Option<Guid>> Rendering, Func<Guid, Option<string>, IO<Unit>> Refresh)> s_running =
+        AtomHashMap<int, (Guid, Func<Option<Guid>>, Func<Guid, Option<string>, IO<Unit>>)>();
+
+    private static readonly Seq<PostEffectType> s_stages = toSeq(Enum.GetValues<PostEffectType>());
+
+    private static HostEvent<uint> Changes
+        => DocumentEvents.PropertiesChanged.Choose(static args => Optional(args.Document)
+               .Filter(static document => !document.UndoActive && !document.RedoActive).Bind(Conversions.Serial))
+           + DocumentEvents.UndoRedone.Choose(static change => Conversions.Present(change.Stepped, change.DocumentSerialNumber));
 
     // --- [READS]
 
@@ -81,11 +122,6 @@ public static class EffectList {
            from found in Parameter(source, typeof(TEffect).GUID, StateParameter)
            from state in IO.lift(found.Traverse(value => Conversions.Cast<string>(value, typeof(TEffect)).Bind(definition.Decoded)).As())
            select state;
-
-    private static HostEvent<uint> Changes
-        => DocumentEvents.PropertiesChanged.Choose(static args => Optional(args.Document)
-               .Filter(static document => !document.UndoActive && !document.RedoActive).Bind(Conversions.Serial))
-           + DocumentEvents.UndoRedone.Choose(static change => Conversions.Present(change.Stepped, change.DocumentSerialNumber));
 
     public static HostEvent<Unit> Changed(RhinoDoc doc)
         => Changes.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Signal(perTurn: true);
@@ -143,62 +179,6 @@ public static class EffectList {
             ListEdit.CopiedFrom { Settings: var other } => Collected(other, copied => Copied(effects, copied)),
         });
 
-    internal static IO<Unit> OrderedLike(RenderSettings target, RenderSettings source) => Collected(source, prior => Collected(target, effects => OrderedLike(effects, prior)));
-
-    private static IO<Unit> Copied(PostEffectCollection target, PostEffectCollection source) => IO.lift(() => target.CopyFrom(source)) >> OrderedLike(target, source);
-
-    private static IO<Seq<PostEffectData>> Rows(PostEffectCollection effects) => Scopes.Acquired(Calls.Many(() => effects, minimum: 0));
-
-    private static IO<Unit> OrderedLike(PostEffectCollection target, PostEffectCollection source)
-        => Order(source).Bind(expected => Order(target).Bind(actual => expected == actual ? unitIO : Ordered(target, expected)));
-
-    private static IO<Seq<Guid>> Order(PostEffectCollection effects) => Rows(effects).Map(static rows => rows.Map(static row => row.Id).Strict()).Bracket();
-
-    private static IO<Unit> Ordered(PostEffectCollection effects, Seq<Guid> ids)
-        => IO.lift(() => Calls.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index)).Map(static _ => unit));
-
-    // --- [RESTORATION]
-
-    internal static IO<Unit> Restore(RenderSettings prior, RenderSettings applied, RenderSettings current)
-        => (from before in StackState.Open(prior)
-            from written in StackState.Open(applied)
-            from restored in before.Matches(written) ? unitIO : StackState.Open(current).Bind(live => live.Restore(before, written))
-            select unit).Bracket();
-
-    private sealed record StackState(
-        PostEffectCollection Collection, Seq<Guid> Order, HashMap<Guid, (uint Data, bool On, bool Shown)> Effects, HashMap<rhino_post_effect_stage, Guid> Selection) {
-        internal static IO<StackState> Open(RenderSettings settings)
-            => from effects in use(Calls.Of(() => settings.PostEffects))
-               from rows in Rows(effects)
-               select new StackState(effects, rows.Map(static row => row.Id).Strict(),
-                   toHashMap(rows.Map(static row => (row.Id, (row.DataCRC(0u), row.On, row.Shown)))),
-                   toHashMap(toSeq(Enum.GetValues<rhino_post_effect_stage>()).Map(stage =>
-                       (stage, effects.GetSelectedPostEffect((PostEffectType)stage, out Guid id) ? id : Guid.Empty))));
-
-        internal bool Matches(StackState other) => Order == other.Order && Effects == other.Effects && Selection == other.Selection;
-
-        internal IO<Unit> Restore(StackState before, StackState written)
-            => Matches(written) ? Copied(Collection, before.Collection) :
-                from ordered in RenderSettingsSource.Changed(before.Order, written.Order, Order)
-                    .Filter(ids => ids.Count == Order.Count && ids.ForAll(Effects.ContainsKey)).Map(ids => Ordered(Collection, ids)).IfNone(unitIO)
-                from selected in IO.lift(() => toSeq(Selection.Keys).Iter(stage => RenderSettingsSource.Changed(before.Selection[stage], written.Selection[stage], Selection[stage])
-                    .Filter(id => id == Guid.Empty || Effects.ContainsKey(id)).Iter(id => Collection.SetSelectedPostEffect((PostEffectType)stage, id))))
-                from changed in before.Order.Filter(id => Effects.ContainsKey(id) && written.Effects.Find(id).Exists(value => before.Effects[id] != value))
-                    .IterM(id => Restore(id, before, written))
-                select unit;
-
-        private unsafe IO<Unit> Restore(Guid id, StackState before, StackState written)
-            => Data(Collection, id).Bind(row => IO.lift(() => {
-                RenderSettingsSource.Changed(before.Effects[id].On, written.Effects[id].On, row.On).Iter(on => row.On = on);
-                RenderSettingsSource.Changed(before.Effects[id].Shown, written.Effects[id].Shown, row.Shown).Iter(shown => row.Shown = shown);
-                return Native.Available ? Native.Value<byte>(id, _ => NativeMethods.rhino_post_effect_parameters_restore(
-                    (ON_PostEffects*)Collection.CppPointer, (ON_PostEffects*)before.Collection.CppPointer, (ON_PostEffects*)written.Collection.CppPointer, id),
-                    Collection, before.Collection, written.Collection).Map(static _ => unit) : unit;
-            }));
-    }
-
-    // --- [WRITES]
-
     private static unsafe IO<Unit> Listed(PostEffectCollection effects, ListEdit.Parameter parameter, CustomPostEffectAttribute effect)
         => IO.lift(() => Conversions.Cast<string>(parameter.Value, parameter.Effect).Bind(text =>
             Native.Value<Unit>(parameter.Effect, _ => Native.Sent(effect.Name, name => Native.Sent(parameter.Name, key => Native.Sent(text, value => {
@@ -214,6 +194,24 @@ public static class EffectList {
                 return NativeMethods.rhino_post_effect_parameter_write((ON_PostEffects*)effects.CppPointer, &written);
             }))), effects)));
 
+    internal static IO<Unit> OrderedLike(RenderSettings target, RenderSettings source) => Collected(source, prior => Collected(target, effects => OrderedLike(effects, prior)));
+    private static IO<Unit> Copied(PostEffectCollection target, PostEffectCollection source) => IO.lift(() => target.CopyFrom(source)) >> OrderedLike(target, source);
+    private static IO<Seq<PostEffectData>> Rows(PostEffectCollection effects) => Scopes.Acquired(Calls.Many(() => effects, minimum: 0));
+
+    private static IO<Unit> OrderedLike(PostEffectCollection target, PostEffectCollection source)
+        => Order(source).Bind(expected => Order(target).Bind(actual => expected == actual ? unitIO : Ordered(target, expected)));
+
+    private static IO<Seq<Guid>> Order(PostEffectCollection effects) => Rows(effects).Map(static rows => rows.Map(static row => row.Id).Strict()).Bracket();
+
+    private static IO<Unit> Ordered(PostEffectCollection effects, Seq<Guid> ids)
+        => IO.lift(() => Calls.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index)).Map(static _ => unit));
+
+    internal static IO<Unit> Restore(RenderSettings prior, RenderSettings applied, RenderSettings current)
+        => (from before in StackState.Open(prior)
+            from written in StackState.Open(applied)
+            from restored in before.Matches(written) ? unitIO : StackState.Open(current).Bind(live => live.Restore(before, written))
+            select unit).Bracket();
+
     // --- [TONE_MAPPING]
 
     internal static Guid ToneMapper(Option<Guid> chosen) => chosen.Bind(Conversions.Present).IfNone(static () => PostEffectUuids.ToneMapper_Clamp);
@@ -228,9 +226,6 @@ public static class EffectList {
              select (Gamma: Conversions.Present(workflow.PostProcessGammaOn, workflow.PostProcessGamma), ToneMapper: Selected(effects))).Bracket());
 
     // --- [INSTANCES]
-
-    private static readonly AtomHashMap<int, (Guid Effect, Func<Option<Guid>> Rendering, Func<Guid, Option<string>, IO<Unit>> Refresh)> s_running =
-        AtomHashMap<int, (Guid, Func<Option<Guid>>, Func<Guid, Option<string>, IO<Unit>>)>();
 
     internal static IO<Unit> Following
         => when(IO.lift(static () => Native.Available),
@@ -260,10 +255,7 @@ public static class EffectList {
 
     // --- [LOOKUP]
 
-    private static readonly Seq<PostEffectType> s_stages = toSeq(Enum.GetValues<PostEffectType>());
-
     private static Seq<PostEffect> Listed(EtoPostEffectCollapsibleSection host) => s_stages.Bind(type => toSeq(host.GetPostEffects(type))).Strict();
-
     private static IO<PostEffect> Running(EtoPostEffectCollapsibleSection host, Guid id) => IO.lift(() => Conversions.Required(Listed(host).Find(listed => listed.Id == id), subject: id));
 
     private static Option<object> Param(PostEffect effect, string name) {
@@ -275,6 +267,7 @@ public static class EffectList {
 
     private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id)
         => Scopes.Acquired(Calls.Maybe(() => effects.FindPostEffect(id) is 0 ? null : effects.PostEffectDataFromId(id)));
+
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 
     private static IO<Option<T>> Parameter<T>(PostEffectCollection effects, Guid id, string name) where T : notnull

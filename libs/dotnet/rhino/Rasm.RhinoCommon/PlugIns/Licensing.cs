@@ -15,9 +15,7 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 public sealed record LicenseDefinition(Either<LicenseBuildType, LicenseCapabilities> Request, Func<string, IO<LicenseData>> Validate) {
     public Option<string> TextMask { get; init; }
-
     public Seq<CommandDefinition> Commands { get; init; }
-
     public Func<Option<LicenseLease>, IO<Unit>> LeaseChanged { get; init; } = static _ => unitIO;
 
     internal Fin<Seq<CommandDefinition>> Guarded(Seq<CommandDefinition> registered) {
@@ -90,6 +88,9 @@ public static class Licensing {
 
     // --- [ACTIONS]
 
+    public static IO<Unit> LogIn => Shown(LicenseUtils.LoginToCloudZoo);
+    public static IO<Unit> LogOut => Shown(LicenseUtils.LogoutOfCloudZoo);
+
     public static IO<Unit> Enter(LicenseBuildType build, bool standalone)
         => (from interactive in RhinoProcess.Interactive
             from held in Held
@@ -108,11 +109,8 @@ public static class Licensing {
                select held.Settle(Holding.Absent(held.Owner))).OnMainThread;
 
     public static IO<Unit> CheckOut(Option<Guid> product = default) => Asked(product, LicenseUtils.CheckOutLicense);
-
     public static IO<Unit> CheckIn(Option<Guid> product = default) => Asked(product, LicenseUtils.CheckInLicense);
-
     public static IO<Unit> Convert(Option<Guid> product = default) => Asked(product, LicenseUtils.ConvertLicense);
-
     public static IO<Unit> Delete(Option<Guid> product = default) => Asked(product, LicenseUtils.DeleteLicense);
 
     public static IO<Unit> ChangeKey(Option<Guid> product = default)
@@ -122,10 +120,6 @@ public static class Licensing {
         => (RhinoProcess.Interactive >> Licensed(product).Bind(static id => IO.lift(() => LicenseUtils.ShowBuyLicenseUi(id)))).OnMainThread;
 
     public static IO<Unit> Validate(string cdkey) => Shown(() => LicenseUtils.ShowLicenseValidationUi(cdkey));
-
-    public static IO<Unit> LogIn => Shown(LicenseUtils.LoginToCloudZoo);
-
-    public static IO<Unit> LogOut => Shown(LicenseUtils.LogoutOfCloudZoo);
 
     public static IO<Unit> SetCapabilities(LicenseCapabilities capabilities, Guid license, Option<string> textMask = default)
         => IO.lift(static () => Session.PlugIn).Bind(plugIn => IO.lift(() => plugIn.SetLicenseCapabilities(textMask.ValueUnsafe(), capabilities, license))).OnMainThread;
@@ -169,15 +163,19 @@ public static class Licensing {
 }
 
 public static class Accounts {
-
-    // --- [USER]
+    public static IO<Option<string>> Entitlement
+        => IO.lift(CloudHostUtils.CheckEntitlement)
+            >> IO.lift(static Fin<Option<string>> () => CloudHostUtils.AppliesToThisInstance switch {
+                false => Option<string>.None,
+                true when CloudHostUtils.IsStartupDenied(out string reason) => Refused(RhinoReason.Declined, reason),
+                true when CloudHostUtils.IsEntitled => Some(Conversions.Unset(Optional(CloudHostUtils.Signature))),
+                true => Refused(RhinoReason.Unavailable, CloudHostUtils.DenyReason),
+            });
 
     public static IO<Option<T>> LoggedInUser<T>(Func<string, Image, T> read)
         => IO.lift(static () => RhinoApp.UserIsLoggedIn ? Conversions.Present(RhinoApp.LoggedInUserName) : Option<string>.None)
             .Bind(name => name.Traverse(present => use(Calls.Of(static () => RhinoApp.LoggedInUserAvatar)).Map(avatar => read(present, avatar)).Bracket()).As())
             .OnMainThread;
-
-    // --- [TOKENS]
 
     public static IO<Option<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)>> TryGetAuthTokens(string clientId, Option<Seq<string>> scope = default)
         => Calls.Answered<SecretKey, Option<(IOpenIDConnectToken, IOAuth2Token)>>(RhinoAccountsManager.ExecuteProtectedCode,
@@ -203,17 +201,6 @@ public static class Accounts {
         => Calls.Answered<T>(answer => IO.liftAsync(environment =>
             RhinoAccountsManager.ExecuteProtectedCodeAsync(async key => answer(await call(key, environment.Token).ConfigureAwait(false)))
                 .ToUnit()));
-
-    // --- [ENTITLEMENT]
-
-    public static IO<Option<string>> Entitlement
-        => IO.lift(CloudHostUtils.CheckEntitlement)
-            >> IO.lift(static Fin<Option<string>> () => CloudHostUtils.AppliesToThisInstance switch {
-                false => Option<string>.None,
-                true when CloudHostUtils.IsStartupDenied(out string reason) => Refused(RhinoReason.Declined, reason),
-                true when CloudHostUtils.IsEntitled => Some(Conversions.Unset(Optional(CloudHostUtils.Signature))),
-                true => Refused(RhinoReason.Unavailable, CloudHostUtils.DenyReason),
-            });
 
     private static Fault<RhinoReason> Refused(RhinoReason reason, string? said) => Fault.Of(reason, nameof(Entitlement), inner: Conversions.Present(said).Map(static text => Error.New(text)));
 }

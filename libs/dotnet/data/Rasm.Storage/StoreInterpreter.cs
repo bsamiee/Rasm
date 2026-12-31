@@ -49,11 +49,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected IO<Instant> Now { get; } = now;
 
     protected internal virtual StoreCapabilities Capabilities => StoreCapabilities.None;
-
-    public virtual ValueTask DisposeAsync() {
-        GC.SuppressFinalize(this);
-        return ValueTask.CompletedTask;
-    }
+    protected internal virtual StageBackend? Staging => null;
 
     private Fault<StorageReason> Refused([CallerMemberName] string hook = "") => Fault.Of(StorageReason.Unsupported, (Engine: GetType(), Hook: hook));
 
@@ -78,17 +74,13 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
         };
 
     protected internal virtual Fin<Execution<TResult>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work) => Refused();
-
     protected internal virtual Fin<Execution<TResult>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work) => Refused();
 
     // --- [DOCUMENTS]
 
     protected internal virtual Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key) => Refused();
-
     protected internal virtual Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when) => Refused();
-
     protected internal virtual Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when) => Refused();
-
     protected internal virtual Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page) => Refused();
 
     protected internal virtual Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
@@ -98,11 +90,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     // --- [VALUES]
 
     protected internal virtual Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key) => Refused();
-
     protected internal virtual Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry) => Refused();
-
     protected internal virtual Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Refused();
-
     protected internal virtual Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page) => Refused();
 
     // --- [ROWS]
@@ -111,26 +100,20 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
         where TRow : class => Refused();
 
     protected internal virtual Fin<Execution<long>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class => Refused();
-
     protected internal virtual Fin<Execution<bool>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class => Refused();
-
     protected internal virtual Fin<Execution<Seq<TResult>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope) => Refused();
 
     protected internal virtual Fin<Execution<TResult>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
         Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume, Option<Scope> scope) => Refused();
 
     protected internal virtual Fin<Execution<long>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
-
     protected internal virtual Fin<Execution<long>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
-
     protected internal virtual Fin<Execution<long>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope) where TRow : class => Refused();
-
     protected internal virtual Fin<Execution<long>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope) where TRow : class => Refused();
 
     // --- [MAINTENANCE]
 
     protected internal virtual Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode) => Refused();
-
     protected internal virtual Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect) => Refused();
 
     // --- [EVENTS]
@@ -150,9 +133,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
         Option<string> partition, Option<int> maxActive) => Refused();
 
     protected internal virtual Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update) => Refused();
-
     protected internal virtual Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action) => Refused();
-
     protected internal virtual Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => Refused();
 
     protected internal virtual Fin<Execution<Seq<WorkItem<Unit, Unit>>>> InspectSummary(string queue, WorkFilter where)
@@ -161,29 +142,20 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     // --- [BLOBS]
 
     protected internal virtual Fin<Execution<Option<BlobMeta>>> HeadBlob(string key) => Refused();
-
     protected internal virtual Fin<Execution<Option<(BlobMeta Meta, Stream Content)>>> ReadBlob(string key, BlobRead read, Option<Revision> revision = default) => Refused();
-
     protected internal virtual Fin<Execution<WriteOutcome<FileReceipt>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when) => Refused();
-
     protected internal virtual Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when) => Refused();
-
     protected internal virtual Fin<Execution<Seq<BlobMeta>>> ListBlobs(Page page) => Refused();
-
     protected internal virtual Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> continueAfter) => Refused();
-
     protected internal virtual Fin<Execution<Uri>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry) => Refused();
 
     // --- [STAGES]
-
-    protected internal virtual StageBackend? Staging => null;
 
     internal virtual Fin<Execution<Seq<StagedSet>>> Stage(StageRequest request) => Staging?.Answer(request, Now) ?? Refused();
 
     // --- [SEARCH]
 
     protected internal virtual Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchRequest request, Option<Filter<TRow>> filter, int limit) where TRow : class => Refused();
-
     protected internal virtual Fin<Execution<Unit>> RebuildIndex<TRow>() where TRow : class => Refused();
 
     // --- [CACHE]
@@ -199,16 +171,19 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
         where TKey : notnull => Refused();
 
     protected internal virtual Fin<Execution<Unit>> RemoveCache<TKey>(string region, TKey key, CacheRemoval mode) where TKey : notnull => Refused();
-
     protected internal virtual Fin<Execution<Unit>> EvictTags(string region, Seq<string> tags) => Refused();
-
     protected internal virtual Fin<Execution<Unit>> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Refused();
 
     // --- [NOTICES]
 
     protected internal virtual Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix) => Refused();
-
     protected internal virtual Fin<Execution<Source<ChangeNotice>>> Follow(string subscriber, Seq<string> channels) => Refused();
-
     protected internal virtual Fin<Execution<Option<long>>> Publish(string channel, string message) => Refused();
+
+    // --- [CLEANUP]
+
+    public virtual ValueTask DisposeAsync() {
+        GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
+    }
 }

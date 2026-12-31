@@ -100,7 +100,6 @@ public closed record View {
         public Option<float> MaxHeight { get; init; }
         public Fraction Truncation { get; init; } = Fraction.MaxValue;
         public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
-
         public Option<Fraction> KashidaShare { get; init; }
         public Fraction VerticalAlignment { get; init; }
         public Option<string> Placeholder { get; init; }
@@ -117,8 +116,6 @@ public closed record View {
     public sealed record Native(Key Control) : View;
 
     public abstract record Canvas : View {
-        public abstract void Draw(SKCanvas canvas, SKSize size);
-
         internal Canvas Drawing => this with {
             Key = None,
             BoxSizing = BoxSizing.Content,
@@ -128,6 +125,8 @@ public closed record View {
             StaysWhileHeld = false,
             Accessibility = AccessibilityProperties.Empty,
         };
+
+        public abstract void Draw(SKCanvas canvas, SKSize size);
     }
 
     public abstract record Component : View {
@@ -145,67 +144,20 @@ public closed record View {
 
     public Option<Key> Key { get; init; }
     public BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
-    public Sizing Width { get => BoxSizing.Width; init => BoxSizing = BoxSizing with { Width = value }; }
-    public Sizing Height { get => BoxSizing.Height; init => BoxSizing = BoxSizing with { Height = value }; }
     public ElementStyle Style { get; init; } = ElementStyle.None;
     public Behavior Behavior { get; init; } = Behavior.None;
     public Entrance Entrance { get; init; } = s_fade;
     public bool StaysWhileHeld { get; init; }
     public AccessibilityProperties Accessibility { get; init; } = AccessibilityProperties.Empty;
 
-    // --- [STYLING]
-
-    public static View Divider(PhysicalAxis container)
-        => new Layers {
-            Style = StyleRole.Divider,
-            Accessibility = new() { Role = AccessibilityRole.Separator, Orientation = container.Cross },
-        }.Stretched(container.Cross);
-
-    public View WithState(StyleState state) => this with { Style = Style.WithState(state) };
-
-    public View Styled(ElementStyle style) => this with { Style = Style.Combine(style) };
-
-    public View Styled<T>(T style) where T : Monoid<T> => this with { Style = Style with { Rules = Style.Rules.With(style) } };
-
-    public View LabelledBy(Key label) => this with { Accessibility = Accessibility with { LabelledBy = label } };
-
-    public View Resized(PhysicalAxis along, Sizing extent)
-        => along == PhysicalAxis.Horizontal ? this with { Width = extent } : this with { Height = extent };
-
-    public View Stretched(PhysicalAxis along) {
-        Sizing held = along.Map(horizontal: Width, vertical: Height);
-        return held.Stretches ? this : Resized(along, Sizing.Fill with { Min = held.Min, Max = held.Max });
-    }
-
-    public View Grown() => Stretched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Vertical);
-
-    // --- [VALUES]
-
-    public View Showing(Bound value)
-        => this with {
-            Key = Key || Some(value.Key),
-            Style = Style with { States = Style.States.Union(value.States) },
-            Behavior = Behavior with {
-                Menu = (Behavior.Menu + value.Commands.Filter(offered => !Behavior.Menu.Exists(held => held.Key == offered.Key))).Strict(),
-                Help = value.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }) || Behavior.Help,
-            },
-            Accessibility = Accessibility.Describing(value),
-        };
-
-    // --- [RENDERING]
-
-    public Fin<ViewRenderer> Renderer(SolvedTheme theme, SKSize offered, Option<Tier> tier = default) => ViewRenderer.Of(this, theme, offered, tier.IfNone(Tier.Body));
+    public Sizing Width { get => BoxSizing.Width; init => BoxSizing = BoxSizing with { Width = value }; }
+    public Sizing Height { get => BoxSizing.Height; init => BoxSizing = BoxSizing with { Height = value }; }
 
     // --- [PROJECTIONS]
 
-    internal Option<TCase> Case<TCase>() where TCase : View => this is TCase matched ? Some(matched) : None;
-
     internal bool AcceptsBackground => this is not (Mark or Image);
-
     internal bool Covers => this is Mark or Text or Glyph or Image or Native or Canvas;
-
     internal bool Shrinks => this is Grid or List or Scroll or Plotted or Image;
-
     internal bool InheritsStates => Style.Role.IsNone || this is Text or Glyph;
 
     internal bool Hovers => Behavior.Help.IsSome || this is Mark { Key.IsSome: true }
@@ -229,10 +181,48 @@ public closed record View {
         };
 
     internal Option<Figure> Traced => this is Mark { Figure: var figure } ? Some(figure) : None;
-
     internal Option<Figure> Inspectable => this is Mark { Inspect: true, Figure: var figure } ? Some(figure) : None;
 
+    public Fin<ViewRenderer> Renderer(SolvedTheme theme, SKSize offered, Option<Tier> tier = default) => ViewRenderer.Of(this, theme, offered, tier.IfNone(Tier.Body));
+
+    internal Option<TCase> Case<TCase>() where TCase : View => this is TCase matched ? Some(matched) : None;
     internal bool Clips(View child) => this is Scroll || (this is Plotted && child is Mark);
+
+    // --- [STYLING]
+
+    public View WithState(StyleState state) => this with { Style = Style.WithState(state) };
+    public View Styled(ElementStyle style) => this with { Style = Style.Combine(style) };
+    public View Styled<T>(T style) where T : Monoid<T> => this with { Style = Style with { Rules = Style.Rules.With(style) } };
+    public View LabelledBy(Key label) => this with { Accessibility = Accessibility with { LabelledBy = label } };
+
+    public View Showing(Bound value)
+        => this with {
+            Key = Key || Some(value.Key),
+            Style = Style with { States = Style.States.Union(value.States) },
+            Behavior = Behavior with {
+                Menu = (Behavior.Menu + value.Commands.Filter(offered => !Behavior.Menu.Exists(held => held.Key == offered.Key))).Strict(),
+                Help = value.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }) || Behavior.Help,
+            },
+            Accessibility = Accessibility.Describing(value),
+        };
+
+    // --- [LAYOUT]
+
+    public static View Divider(PhysicalAxis container)
+        => new Layers {
+            Style = StyleRole.Divider,
+            Accessibility = new() { Role = AccessibilityRole.Separator, Orientation = container.Cross },
+        }.Stretched(container.Cross);
+
+    public View Resized(PhysicalAxis along, Sizing extent)
+        => along == PhysicalAxis.Horizontal ? this with { Width = extent } : this with { Height = extent };
+
+    public View Stretched(PhysicalAxis along) {
+        Sizing held = along.Map(horizontal: Width, vertical: Height);
+        return held.Stretches ? this : Resized(along, Sizing.Fill with { Min = held.Min, Max = held.Max });
+    }
+
+    public View Grown() => Stretched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Vertical);
 }
 
 public sealed record Positioned(Vector2 At, View View) {
@@ -271,6 +261,7 @@ public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier,
 
         internal LayoutPass Pass { get; private set; } = pass;
         internal Seq<Key> Path { get; } = path;
+
         internal BuildMemory Memory => memory;
         internal bool ReadsLayout => _readsLayout.Value;
 
@@ -299,22 +290,20 @@ public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier,
             => memory.Recalled(_build, inputs, build);
     }
 
-    internal StyleSheet Sheet => Enclosing.Map(static cascade => cascade.Sheet).IfNone(Theme.Sheet);
     internal Option<Cascade> Enclosing { get; init; }
     internal Option<Measurement> Scope { get; init; }
     public Option<Seq<Key>> Hovered { get; init; }
     public float Width { get => Scope.Fold(field, static (width, scope) => scope.Offered(PhysicalAxis.Horizontal, width)); init; } = Width;
     public float Height { get => Scope.Fold(field, static (height, scope) => scope.Offered(PhysicalAxis.Vertical, height)); init; } = float.PositiveInfinity;
-
     public Option<Bound<SessionLayout>> Layout { get => Scope.Fold(field, static (layout, scope) => scope.Read(layout)); init; }
 
+    internal StyleSheet Sheet => Enclosing.Map(static cascade => cascade.Sheet).IfNone(Theme.Sheet);
     public bool RightToLeft => Scope.Map(static held => held.Pass.Mirrors).IfNone(() => Format.Culture.TextInfo.IsRightToLeft);
+    private Cascade Cascade => Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
 
     public bool IsHovered(Key key)
         => Hovered.Exists(path => new Key.Path([key]).Segments is { IsEmpty: false } run
             && new Key.Path(path).Segments.AsSpan().IndexOf(run.AsSpan()) >= 0);
-
-    private Cascade Cascade => Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
 
     public T Style<T>() where T : Monoid<T> => Cascade.Sheet.Of<T>();
 
@@ -426,7 +415,6 @@ public closed record Trigger {
         };
 
     internal bool AtPointer => this is Secondary;
-
     internal Option<AccessibilityRole> AnchorRole => this is Press ? Some(AccessibilityRole.PopUpButton) : None;
 
     internal Option<NodaTime.Duration> Hovered

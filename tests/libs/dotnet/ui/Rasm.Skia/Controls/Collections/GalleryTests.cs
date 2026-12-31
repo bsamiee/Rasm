@@ -17,11 +17,6 @@ namespace Rasm.Skia.Tests.Controls.Collections;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GalleryTests(RasterFixture ui) {
-    private static CollectionView<Key> Tiles(Seq<Key> keys, Arrangement.Gallery gallery)
-        => new(new Bound<Seq<Key>>(new Key.Named("tiles"), "Tiles", Some(keys), static _ => unitIO) { Settable = true }, static key => new Item<Key>(key.Identifier), identity) {
-            Arrangement = gallery,
-        };
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -61,4 +56,9 @@ public sealed class GalleryTests(RasterFixture ui) {
         Assert.True(tiles[3].Right <= tiles[4].Left);
         Assert.Equal(tiles[3].Top, tiles[4].Top, 0.5f);
     }
+
+    private static CollectionView<Key> Tiles(Seq<Key> keys, Arrangement.Gallery gallery)
+        => new(new Bound<Seq<Key>>(new Key.Named("tiles"), "Tiles", Some(keys), static _ => unitIO) { Settable = true }, static key => new Item<Key>(key.Identifier), identity) {
+            Arrangement = gallery,
+        };
 }

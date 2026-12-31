@@ -102,7 +102,6 @@ file static class ElementKey {
 file static class TreeMerge {
     internal closed record Side {
         internal sealed record Held(JsonNode? Value) : Side;
-
         internal sealed record Absent : Side;
 
         internal JsonNode? Node
@@ -136,10 +135,12 @@ file static class TreeMerge {
     private sealed record Split(Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Children, Func<string, Option<string>> Schema,
         Func<Seq<(string Name, JsonNode? Node)>, JsonNode> Rebuild, Option<(Option<string> Base, Option<string> Local, Option<string> Remote)> OrderConflict);
 
+    internal static string Escaped(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+
+    // --- [TRAVERSAL]
+
     internal static Fin<Draft> Of(Map<string, string> keys, JsonNode? ancestor, JsonNode? local, JsonNode? remote)
         => Merged(keys, "", Some(""), new Side.Held(ancestor), new Side.Held(local), new Side.Held(remote)).Run();
-
-    internal static string Escaped(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
 
     private static Trampoline<Fin<Draft>> Merged(
         Map<string, string> keys, string pointer, Option<string> schema, Side ancestor, Side local, Side remote)
@@ -204,6 +205,8 @@ file static class TreeMerge {
                              _ => schema,
                              static drafts => new JsonArray([.. drafts.Map(static draft => draft.Node)]),
                              order.Conflicted ? Some((ancestor.Text, local.Text, remote.Text)) : None));
+
+    // --- [CHILDREN]
 
     private static Option<Seq<(string Name, Side Child)>> Based(Side ancestor, Func<Side, Option<Seq<(string Name, Side Child)>>> read)
         => ancestor switch {

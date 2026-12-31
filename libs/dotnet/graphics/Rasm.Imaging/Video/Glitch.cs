@@ -68,11 +68,8 @@ public sealed record Glitch(
     };
 
     public Option<ShortSideLength> BlockShift { get; init; }
-
     public Option<ShortSideLength> BlockLift { get; init; }
-
     public Option<ShortSideLength> Tear { get; init; }
-
     public ShortSideLength Split { get; init; } = ShortSideLength.Create(0f);
 
     [Usual(0d, 2d)] public float RedSplit { get; init; } = 1f;
@@ -82,11 +79,8 @@ public sealed record Glitch(
     [Range(0d, 16d)] public float CorruptionStops { get; init; } = 4f;
 
     public Vector2 Freeze { get; init; }
-
     public Angle Heading { get; init; }
-
     public Option<ShortSideLength> Snap { get; init; }
-
     public Option<ShortSideLength> Drift { get; init; }
 
     [Range(0f, 1f)]
@@ -113,11 +107,8 @@ public sealed record Glitch(
     public float Grain { get; init; }
 
     public Option<Clip> Clip { get; init; }
-
     public NodaTime.Duration Carried { get; init; } = NodaTime.Duration.FromMilliseconds(250);
-
     public Option<ShortSideLength> Waking { get; init; }
-
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 12d)) };
 
     public static EffectLook<Glitch> Corruption
@@ -139,9 +130,7 @@ public sealed record Glitch(
 
     private bool Moves => (!Blocks.IsEmpty && (BlockShift.IsSome || BlockLift.IsSome || Freeze != Vector2.Zero || Clip.IsSome)) || Tear.IsSome || Drift.IsSome || Torn > 0f;
     private bool Corrupts => !Blocks.IsEmpty && (Wraps > 0f || (CorruptionStops is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f)));
-
     public bool Idle => !Moves && !Corrupts && Split <= 0f;
-
     public EffectNeeds Needs => (!Moves && !Corrupts && SplitJitter is 0f ? Blocks.Needs : Blocks.Timed(Clock) + Clock.Needs) + Clip.Map(static clip => EffectNeeds.FromSettings(clip)).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
@@ -159,6 +148,5 @@ public sealed record Glitch(
 
 public sealed record DamagedSignal(Glitch Settings, Picture Codes, PointScatter Blocks) : PictureGenerator {
     public Option<(Picture Vectors, shading_motion_field Field, float Pace)> Motion { get; init; }
-
     public bool Moves { get; init; }
 }

@@ -57,6 +57,8 @@ internal sealed record TrackMapping(ScaleCurve Curve, Interval Domain, Scalar Fr
 }
 
 public sealed record Track {
+    private static readonly ConditionalWeakTable<TrackShape, Lazy<Curve>> s_curves = [];
+
     internal TrackShape Shape { get; private init; }
     public Scalar From { get; init; }
     public Scalar To { get; init; }
@@ -64,8 +66,6 @@ public sealed record Track {
     public bool ByLength { get; init; } = true;
     internal Seq<TrackMapping> Mappings { get; private init; }
     private Option<double> CapturedLength { get; init; }
-
-    private static readonly ConditionalWeakTable<TrackShape, Lazy<Curve>> s_curves = [];
 
     public Track(Curve curve, Scalar from, Scalar to) : this(new TrackShape.Geometry(curve), from, to) { }
 
@@ -79,6 +79,27 @@ public sealed record Track {
 
     private Track(TrackShape shape, Scalar from, Scalar to) => (Shape, From, To) = (shape, from, to);
 
+    internal (Scalar From, Scalar To) Domain => (Source(From), Source(To));
+
+    internal Option<Func<Scalar, ScalarPoint>> Place
+        => Shape switch {
+            TrackShape.Circular { Arc: var arc } => Polar(arc),
+            TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.TryGetArc(out Arc arc) => Polar(arc),
+            TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.IsLinear() => Straight(curve.PointAtStart, curve.PointAtEnd),
+            TrackShape.Path { Value: { Closed: false, Through: [var from, var to] } } => Straight(from, to),
+            TrackShape.Stationed { Stations: [var from, var to] } => Straight(from.Point, to.Point),
+            TrackShape.Geometry or TrackShape.Path or TrackShape.Stationed => None,
+        };
+
+    internal (ScalarPoint Start, ScalarPoint End) Ends
+        => Shape switch {
+            TrackShape.Geometry { Curve: { Disposed: false } curve } => (curve.PointAtStart, curve.PointAtEnd),
+            TrackShape.Geometry => (ScalarPoint.Origin, ScalarPoint.Origin),
+            TrackShape.Path { Value: var path } => (path.Through.Head.IfNone(ScalarPoint.Origin), (path.Closed ? path.Through.Head : path.Through.Last).IfNone(ScalarPoint.Origin)),
+            TrackShape.Circular { Arc: var arc } => (arc.StartPoint, arc.EndPoint),
+            TrackShape.Stationed { Stations: var stations } => (stations[0].Point, stations[^1].Point),
+        };
+
     public static Track Around(Circle circle) => Along(new Arc(circle, double.Tau));
 
     public static Track Along(Arc arc) => new(new TrackShape.Circular(arc), 0d, arc.Angle);
@@ -87,8 +108,6 @@ public sealed record Track {
         => Calibrated(new TrackMapping(curve.IfNone(static () => new ScaleCurve.Linear()), values, from, to));
 
     internal Track Calibrated(TrackMapping mapping) => this with { Mappings = mapping.Cons(Mappings).Strict() };
-
-    internal (Scalar From, Scalar To) Domain => (Source(From), Source(To));
 
     private Scalar Source(Scalar station) => Mappings.Rev().Fold(station, static (value, mapping) => mapping.Reverse(value));
 
@@ -217,25 +236,6 @@ public sealed record Track {
         return Conversions.Present(new Plane(curve.PointAt(parameter), tangent, across.IsTiny() ? Vector3d.CrossProduct(Vector3d.YAxis, tangent) : across))
             .ToFin(Fault.Of(RhinoReason.Declined, parameter));
     }
-
-    internal Option<Func<Scalar, ScalarPoint>> Place
-        => Shape switch {
-            TrackShape.Circular { Arc: var arc } => Polar(arc),
-            TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.TryGetArc(out Arc arc) => Polar(arc),
-            TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.IsLinear() => Straight(curve.PointAtStart, curve.PointAtEnd),
-            TrackShape.Path { Value: { Closed: false, Through: [var from, var to] } } => Straight(from, to),
-            TrackShape.Stationed { Stations: [var from, var to] } => Straight(from.Point, to.Point),
-            TrackShape.Geometry or TrackShape.Path or TrackShape.Stationed => None,
-        };
-
-    internal (ScalarPoint Start, ScalarPoint End) Ends
-        => Shape switch {
-            TrackShape.Geometry { Curve: { Disposed: false } curve } => (curve.PointAtStart, curve.PointAtEnd),
-            TrackShape.Geometry => (ScalarPoint.Origin, ScalarPoint.Origin),
-            TrackShape.Path { Value: var path } => (path.Through.Head.IfNone(ScalarPoint.Origin), (path.Closed ? path.Through.Head : path.Through.Last).IfNone(ScalarPoint.Origin)),
-            TrackShape.Circular { Arc: var arc } => (arc.StartPoint, arc.EndPoint),
-            TrackShape.Stationed { Stations: var stations } => (stations[0].Point, stations[^1].Point),
-        };
 
     private Func<Scalar, ScalarPoint> Straight(ScalarPoint from, ScalarPoint to) => at => from.Toward(to, Shared(at).Max(0d).Min(1d));
 

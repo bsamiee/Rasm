@@ -14,6 +14,11 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
     internal sealed record Passage(int Id, string Body, ReadOnlyMemory<float> Embedding);
 
     protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));
+
+    protected static StoreSchema Points(VectorIndexKind kind, VectorQuantization quantization, int dimensions)
+        => StoreSchema.Empty.Entity(static map => map.HasAttribute(new TableAttribute("points") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
+            [new SchemaSpec<Point>.Vector("neighbors", ColumnRef.Of(static (Point row) => row.Coordinates), dimensions, VectorMetric.L2, kind, quantization)]);
+
     protected StoreSchema Sheets { get; } = StoreSchema.Empty.Entity(static map => map
         .HasAttribute(new TableAttribute("sheets") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
         [new SchemaSpec<Sheet>.Bm25("words", [(ColumnRef.Of(static (Sheet row) => row.Title), 8d), (ColumnRef.Of(static (Sheet row) => row.Body), 1d)], tokenizer)]);
@@ -24,10 +29,6 @@ public abstract class SearchTests(string tokenizer, VectorIndexKind index, Vecto
             new SchemaSpec<Passage>.Vector("meaning", ColumnRef.Of(static (Passage row) => row.Embedding), 2, VectorMetric.L2,
                 index, quantization),
         ]);
-
-    protected static StoreSchema Points(VectorIndexKind kind, VectorQuantization quantization, int dimensions)
-        => StoreSchema.Empty.Entity(static map => map.HasAttribute(new TableAttribute("points") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
-            [new SchemaSpec<Point>.Vector("neighbors", ColumnRef.Of(static (Point row) => row.Coordinates), dimensions, VectorMetric.L2, kind, quantization)]);
 
     protected abstract ValueTask<StoreAddress> AddressAsync(StoreSchema schema);
 

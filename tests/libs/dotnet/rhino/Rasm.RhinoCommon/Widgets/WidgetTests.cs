@@ -1,5 +1,4 @@
 #if !WINDOWS
-
 using System.Globalization;
 using System.Runtime.Versioning;
 using Rasm.Editing;

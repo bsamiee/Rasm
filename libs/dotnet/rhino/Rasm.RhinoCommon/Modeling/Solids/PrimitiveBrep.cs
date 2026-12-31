@@ -9,6 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 [SmartEnum]
 public sealed partial class SphereSeams {
     public static readonly SphereSeams Quads = new(static (sphere, _) => Brep.CreateQuadSphere(sphere));
+
     public static readonly SphereSeams Baseball = new(static (sphere, tolerance) => Brep.CreateBaseballSphere(Point3d.Origin, sphere.Radius, tolerance) is { } ball
         && ball.Transform(Transform.PlaneToPlane(Plane.WorldXY, sphere.EquatorialPlane)) ? ball : null);
 
@@ -18,7 +19,6 @@ public sealed partial class SphereSeams {
 
 public sealed record PrimitiveBrep : ISingleOperation<GeometricPrimitive, Brep> {
     public Option<SphereSeams> SphereSeams { get; init; }
-
     public (bool Bottom, bool Top) Caps { get; init; } = (true, true);
 
     public IO<Brep> Run(Conditions conditions, GeometricPrimitive primitive)
@@ -64,7 +64,6 @@ public sealed record BrepConversion : ISingleOperation<GeometryBase, Brep> {
     public Option<SubDToBrepOptions.ExtraordinaryVertexProcessOption> ExtraordinaryVertices { get; init; }
 
     public IO<Brep> Run(Conditions conditions, GeometryBase subject) => Converted(subject);
-
     internal static IO<Brep> Scoped(GeometryBase source) => source is Brep brep ? IO.pure(brep) : Scopes.Acquired(new BrepConversion().Converted(source));
 
     private IO<Brep> Converted(GeometryBase subject)
@@ -87,9 +86,12 @@ public sealed partial class BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>
     public static readonly BrepCombination Joined = new(static (tolerances, breps) =>
         Shapes<Brep>.Mapped(() => (Brep.JoinBreps(breps, tolerances.Absolute, tolerances.Angle, out List<int[]> map), map), minimum: 1)
             .Map(joined => joined is { Values.Count: 1, Sources.IsEmpty: true } ? joined with { Sources = [toSeq(Range(0, breps.Count))] } : joined));
+
     public static readonly BrepCombination Appended = new(static (_, breps) => Whole(breps,
         Scopes.Transfer(static () => new Brep(), made => IO.lift(() => breps.Iter(made.Append)).Bind(_ => Calls.Of(() => made)))));
+
     public static readonly BrepCombination Merged = new(static (tolerances, breps) => Whole(breps, Calls.Of(() => Brep.MergeBreps(breps, tolerances.Absolute))));
+
     public static readonly BrepCombination Enclosed = new(static (tolerances, breps) =>
         Calls.Many(() => Brep.CreateSolid(breps, tolerances.Absolute)).Map(static solids => new Shapes<Brep>(solids)));
 

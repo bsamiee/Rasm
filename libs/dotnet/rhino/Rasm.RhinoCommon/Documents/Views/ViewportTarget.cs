@@ -8,11 +8,9 @@ namespace Rasm.RhinoCommon.Documents.Views;
 
 public readonly union ViewportTarget(Guid, string) {
     public static ViewportTarget Active => default;
-
-    public static ViewportTarget Of(RhinoView view) => view.MainViewport.Id;
-
     public bool FollowsActive => Value is null;
 
+    public static ViewportTarget Of(RhinoView view) => view.MainViewport.Id;
     public override string ToString() => Value?.ToString() ?? nameof(Active);
 }
 
@@ -35,26 +33,20 @@ public readonly union ViewportSet(ViewportTarget, Seq<ViewportTarget>, ViewportS
 }
 
 public sealed class ViewportRef : IDisposable {
+    public RhinoView View { get; }
+    public RhinoViewport Viewport { get; }
+    public Guid Id { get; }
+    public Option<DetailViewObject> Detail { get; }
+    public Option<DetailViewObject> Pending { get; }
+
     public ViewportRef(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail = default, bool pending = false) {
         (View, Viewport, Detail) = (view, viewport, detail);
         Pending = detail.Filter(_ => pending);
         Id = Pending.Map(static held => held.DetailGeometry.Viewport.Id).IfNone(() => viewport.Id);
     }
 
-    public RhinoView View { get; }
-
-    public RhinoViewport Viewport { get; }
-
-    public Guid Id { get; }
-
-    public Option<DetailViewObject> Detail { get; }
-
-    public Option<DetailViewObject> Pending { get; }
-
     public ViewportTarget Target => Detail.Map(static detail => detail.Id).IfNone(() => View.MainViewport.Id);
-
     public bool ProjectionLocked => Viewport.LockedProjection || Detail.Exists(static detail => detail.DetailGeometry is { IsProjectionLocked: true });
-
     public IO<Unit> Commit => Pending.Traverse(static detail => Calls.Accepted(detail.CommitViewportChanges)).As().Map(static _ => unit).OnMainThread;
 
     public void Dispose() => Viewport.Dispose();

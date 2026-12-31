@@ -30,19 +30,10 @@ public sealed record GrasshopperTheme(string Name) {
     private static readonly ConditionalWeakTable<Document, Preference<Option<Guises>>> s_document = [];
     private static readonly Atom<Seq<GrasshopperTheme>> s_listed = Atom(Seq<GrasshopperTheme>());
     private static readonly Ref<Option<(GrasshopperTheme Theme, IO<Unit> Restore)>> s_applied = Ref(Option<(GrasshopperTheme, IO<Unit>)>.None);
+
     private static readonly Preference<Option<Guises>> s_preview = Preference.Of(
         IO.lift(static () => Optional(Defaults.UserDefault).Filter(static guises => !ReferenceEquals(guises, Defaults.GrasshopperDefault))),
         static held => when(IO.lift(static () => RhinoDoc.ActiveDoc is not null), IO.lift(() => ignore(Defaults.UserDefault = held.ValueUnsafe()))).As());
-
-    public Option<SkinDefinition> Basis { get; init; }
-    public Seq<Action<SkinDefinition>> Layers { get; init; }
-    public Option<Func<Guises, Guises>> Preview { get; init; }
-    public Seq<NamedColour> Swatches { get; init; }
-    public Either<PaletteMergeBehaviour, NamedPalette.MergeDelegate> Collisions { get; init; } = PaletteMergeBehaviour.Throw;
-    public Seq<Rule> Tabs { get; init; }
-    public Seq<IO<IO<Unit>>> Overrides { get; init; }
-
-    public static IO<Skin> CurrentSkin => IO.lift(CurrentCanvasSkin).OnMainThread;
 
     internal static HostEvent<Unit> AppearanceChanged { get; } = new(nameof(AppearanceChanged),
         deliver => IO.lift(static () => ignore(CurrentCanvasSkin())) >> (
@@ -56,11 +47,33 @@ public sealed record GrasshopperTheme(string Name) {
     public static HostEvent<Skin> Changed { get; } = new(nameof(CurrentSkin),
         deliver => AppearanceChanged.Subscribe(_ => deliver(CurrentCanvasSkin())) >> IO.lift(() => deliver(CurrentCanvasSkin())));
 
+    public Option<SkinDefinition> Basis { get; init; }
+    public Seq<Action<SkinDefinition>> Layers { get; init; }
+    public Option<Func<Guises, Guises>> Preview { get; init; }
+    public Seq<NamedColour> Swatches { get; init; }
+    public Either<PaletteMergeBehaviour, NamedPalette.MergeDelegate> Collisions { get; init; } = PaletteMergeBehaviour.Throw;
+    public Seq<Rule> Tabs { get; init; }
+    public Seq<IO<IO<Unit>>> Overrides { get; init; }
+
+    public static IO<Skin> CurrentSkin => IO.lift(CurrentCanvasSkin).OnMainThread;
     public static IO<Seq<GrasshopperTheme>> Listed => s_listed.ValueIO;
 
     private static Skin CurrentCanvasSkin() => Settings.CanvasDarkMode ? SkinServer.Dim : SkinServer.Lit;
 
     // --- [DEFINITION]
+
+    public Fin<SkinDefinition> Definition
+        => Try.lift(() => {
+            SkinDefinition skin = Basis.Match(Some: static held => held.Duplicate(), None: static () => SkinDefinition.Default);
+            _ = Layers.Iter(edit => edit(skin));
+            return skin;
+        }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
+
+    public Fin<(Skin Lit, Skin Dim)> Skins
+        => from definition in Definition
+           from lit in Rendered(definition, PropertyId.Lit)
+           from dim in Rendered(definition, PropertyId.Dim)
+           select (lit, dim);
 
     public static Fin<GrasshopperTheme> Parse(string name, string text)
         => Read(name, () => (SkinDefinition.Parse(text, out string[] diagnostics), diagnostics));
@@ -81,19 +94,6 @@ public sealed record GrasshopperTheme(string Name) {
            let theme = new GrasshopperTheme(name) { Basis = Some(held.Skin) }
            from rendered in theme.Skins
            select theme;
-
-    public Fin<SkinDefinition> Definition
-        => Try.lift(() => {
-            SkinDefinition skin = Basis.Match(Some: static held => held.Duplicate(), None: static () => SkinDefinition.Default);
-            _ = Layers.Iter(edit => edit(skin));
-            return skin;
-        }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
-
-    public Fin<(Skin Lit, Skin Dim)> Skins
-        => from definition in Definition
-           from lit in Rendered(definition, PropertyId.Lit)
-           from dim in Rendered(definition, PropertyId.Dim)
-           select (lit, dim);
 
     private Fin<Skin> Rendered(SkinDefinition host, PropertyId mode) => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
 
@@ -161,6 +161,8 @@ public sealed record GrasshopperTheme(string Name) {
                     >> WhileCurrent(Settings.CanvasSkin.Preference.Write(Settings.CanvasSkin.Default))).OnMainThread,
             Some(Settings.CanvasSkin.Preference.Signal));
 
+    private string PreviewPath => Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle");
+
     private IO<Unit> Installed(SkinDefinition definition, Skin lit)
         => from plugIn in IO.lift(static () => Session.PlugIn)
            from assembly in IO.lift(static () => Session.Assembly)
@@ -213,8 +215,6 @@ public sealed record GrasshopperTheme(string Name) {
 
     private static IEnumerable<string> PaletteRows(NamedPalette palette)
         => palette.Colours.Select(static colour => colour.ToString()).Order(StringComparer.Ordinal);
-
-    private string PreviewPath => Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle");
 
     private static IO<Unit> Refreshed(SettingsNode stamps, string path, Func<byte[], bool> same, IO<Unit> write) {
         Preference<Option<string>> stamp = Preference.Stored<string>(stamps, new Key.Named(Path.GetFileName(path)));

@@ -18,7 +18,6 @@ public readonly union ArchiveSource(FilePath, ReadOnlyMemory<byte>);
 
 public sealed record ArchiveHeader(FilePath Path) {
     public IO<int> Version => Read<int>(static path => File3dm.ReadArchiveVersion(path) is > 0 and var version ? version : Fault.Of(RhinoReason.Unreadable, path));
-
     public IO<Option<string>> Notes => Read<Option<string>>(static path => Conversions.Present(File3dm.ReadNotes(path)));
 
     public IO<(string Name, string Url, string Details)> Application
@@ -37,6 +36,8 @@ public sealed record ArchiveHeader(FilePath Path) {
         => use(Read(static path => Optional(File3dm.ReadEarthAnchorPoint(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path))))
             .Bind(static anchor => IO.lift(() => Units.EarthAnchor.Of(anchor))).Bracket();
 
+    public IO<Seq<File3dmPlugInDetails>> LoadedPlugIns => Settings(static settings => IO.lift(() => Conversions.Rows(settings.LoadedPlugIns())));
+
     public IO<T> PageViews<T>(Func<Seq<ViewInfo>, IO<T>> read)
         => Scopes.Acquired(Read<Seq<ViewInfo>>(static path => Conversions.Rows(File3dm.ReadPageViews(path)))).Bind(read).Bracket();
 
@@ -48,8 +49,6 @@ public sealed record ArchiveHeader(FilePath Path) {
 
     public IO<T> Settings<T>(Func<File3dmSettings, IO<T>> read)
         => use(Read(static path => Optional(File3dm.ReadSettings(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path)))).Bind(model => read(model.Settings)).Bracket();
-
-    public IO<Seq<File3dmPlugInDetails>> LoadedPlugIns => Settings(static settings => IO.lift(() => Conversions.Rows(settings.LoadedPlugIns())));
 
     private IO<T> Read<T>(Func<string, Fin<T>> read) => Path.Existing.Bind(path => IO.lift(() => read(path))).OffMainThread;
 }
@@ -66,10 +65,10 @@ public sealed record ArchiveAddress(FilePath Path, bool ReadOnly = false) : Stor
 
 file sealed class ArchiveInterpreter : UserTextInterpreter {
     private readonly AsyncSemaphore _access = new(1);
-    private bool _changed;
     private readonly FilePath _path;
     private readonly File3dm _model;
     private readonly bool _readOnly;
+    private bool _changed;
 
     internal ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm model, bool readOnly) : base(now, model, None) => (_path, _model, _readOnly) = (path, model, readOnly);
 
@@ -103,6 +102,13 @@ public static class Archives {
 
     // --- [SCOPES]
 
+    public static IO<T> Use<T>(
+        ArchiveSource source, Func<File3dm, IO<T>> body, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
+        => use(Opened(source, filter)).Bind(body).Bracket();
+
+    public static IO<T> Edit<T>(FilePath path, Func<File3dm, IO<T>> edit, Option<File3dmWriteOptions> options = default)
+        => Use(path, model => edit(model).Bind(value => Write(model, path, options).Map(_ => value)));
+
     internal static IO<File3dm> Opened(ArchiveSource source, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
         => (source switch {
             FilePath path => path.Existing.Bind(_ => IO.lift(() => filter
@@ -114,13 +120,6 @@ public static class Archives {
                     MemoryMarshal.TryGetArray(bytes, out ArraySegment<byte> segment) && segment.Array is { } array && array.Length == bytes.Length ? array : bytes.ToArray()))
                 .ToFin(Fault.Of(RhinoReason.Unreadable, bytes.Length)))),
         }).OffMainThread;
-
-    public static IO<T> Use<T>(
-        ArchiveSource source, Func<File3dm, IO<T>> body, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
-        => use(Opened(source, filter)).Bind(body).Bracket();
-
-    public static IO<T> Edit<T>(FilePath path, Func<File3dm, IO<T>> edit, Option<File3dmWriteOptions> options = default)
-        => Use(path, model => edit(model).Bind(value => Write(model, path, options).Map(_ => value)));
 
     // --- [WRITES]
 
@@ -154,8 +153,6 @@ public static class Archives {
 
     // --- [READS]
 
-    internal static bool IsNewer(FilePath path) => File3dm.ReadArchiveVersion(path) / 10 > RhinoApp.ExeVersion;
-
     public static IO<Seq<(Guid Id, Option<string> Log)>> Invalid(File3dm model)
         => IO.lift(() => Conversions.Rows(model.Objects).Choose(static item => item.Geometry switch {
             null => Some((item.Id, Log: Option<string>.None)),
@@ -172,4 +169,6 @@ public static class Archives {
                     .ToFin(Fault.Of(RhinoReason.Missing, (From: from, To: to)))
                     .Map(static scale => Transform.Scale(Point3d.Origin, scale));
             }));
+
+    internal static bool IsNewer(FilePath path) => File3dm.ReadArchiveVersion(path) / 10 > RhinoApp.ExeVersion;
 }

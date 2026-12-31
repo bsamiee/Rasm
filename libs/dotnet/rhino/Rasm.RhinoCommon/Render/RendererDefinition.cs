@@ -30,11 +30,9 @@ namespace Rasm.RhinoCommon.Render;
 public sealed record RendererDefinition : PlugInDefinition {
     public required RenderEngine Engine { get; init; }
     public Seq<RenderPlugIn.RenderFeature> Features { get; init; } = [RenderPlugIn.RenderFeature.RenderWindow, RenderPlugIn.RenderFeature.RenderInWindow];
-
     public Seq<(IterableNE<FileExtension> Extensions, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write)> SaveTypes { get; init; }
     public Func<Seq<Guid>, Seq<Guid>> ContentTypes { get; init; } = identity;
     public Func<Seq<Guid>, Seq<Guid>> RenderSections { get; init; } = identity;
-
     public Seq<RenderWindowView> WindowViews { get; init; }
     public Seq<HostView.Section> SettingsSections { get; init; }
     public Seq<HostView.Section> SunSections { get; init; }
@@ -60,6 +58,8 @@ public sealed class RenderBody {
 
     // --- [RENDERING]
 
+    public Func<IEnumerable<FileType>, List<FileType>> SupportedOutputTypes => inherited => [.. _definition.OutputTypes(toSeq(inherited))];
+
     public OptionsDialogPage? RenderOptionsDialogPage(RhinoDoc doc)
         => _definition.RenderPage.Match(
             Some: page => _owner.Run(page.Built(Some(doc)))
@@ -81,25 +81,18 @@ public sealed class RenderBody {
             .IfFail(Result.Failure);
 
     public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => _definition.Features.Exists(held => held == feature);
-
     public void OnSetCurrent(bool current) => ignore(_owner.Run(current ? _definition.Entered : _definition.Left));
-
-    public Func<IEnumerable<FileType>, List<FileType>> SupportedOutputTypes => inherited => [.. _definition.OutputTypes(toSeq(inherited))];
 
     // --- [CHANNELS]
 
-    public Guid[] SupportedChannels() => [.. _definition.Engine.SupportedChannels];
-
     public Guid? InitialChannelToDisplay => _definition.Engine.InitialChannel.Map(static channel => channel.Id).ToNullable();
+
+    public Guid[] SupportedChannels() => [.. _definition.Engine.SupportedChannels];
 
     public string CustomChannelName(Guid id)
         => Conversions.Unset(toSeq(_definition.Engine.RenderChannels.OfType<RenderChannel.Custom>()).Find(channel => channel.Id == id).Map(static channel => LocalText.Of(channel.Name).Local));
 
     // --- [CONTENT]
-
-    public IEnumerable<RenderContentSerializer> RenderContentSerializers() => _definition.Serializers.Map(static serializer => serializer.Serializer);
-
-    public bool AllowChooseContent(RenderContent content) => _definition.Choosable(content);
 
     public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes => inherited => {
         IO<Seq<Guid>> available =
@@ -110,6 +103,9 @@ public sealed class RenderBody {
     };
 
     public Func<IEnumerable<Guid>, List<Guid>> RenderSettingsSections => inherited => [.. _definition.RenderSections(toSeq(inherited))];
+
+    public IEnumerable<RenderContentSerializer> RenderContentSerializers() => _definition.Serializers.Map(static serializer => serializer.Serializer);
+    public bool AllowChooseContent(RenderContent content) => _definition.Choosable(content);
 
     // --- [DECALS]
 
@@ -127,15 +123,11 @@ public sealed class RenderBody {
     // --- [MATERIALS]
 
     public bool EnableAssignMaterialButton => _definition.AssignMaterial.IsSome;
-
-    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(_definition.AssignMaterial, doc, material);
-
-    public bool EnableEditMaterialButton(RhinoDoc _, Material _1) => _definition.EditMaterial.IsSome;
-
-    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(_definition.EditMaterial, doc, material);
-
     public bool EnableCreateMaterialButton => _definition.CreateMaterial.IsSome;
 
+    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(_definition.AssignMaterial, doc, material);
+    public bool EnableEditMaterialButton(RhinoDoc _, Material _1) => _definition.EditMaterial.IsSome;
+    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(_definition.EditMaterial, doc, material);
     public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => Pressed(_definition.CreateMaterial, doc, material);
 
     private (bool Pressed, Material Material) Pressed(Option<Func<RhinoDoc, Material, IO<Material>>> button, RhinoDoc doc, Material material)
@@ -146,11 +138,8 @@ public sealed class RenderBody {
     // --- [REGISTRATION]
 
     public void RegisterRenderPanels(RenderPanels panels) => ignore(_owner.Run(RenderWindowView.Register(panels, _definition.WindowViews)));
-
     public void RegisterRenderTabs(RenderTabs tabs) => ignore(_owner.Run(RenderWindowView.Register(tabs, _definition.WindowViews)));
-
     public void RenderSettingsCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(SectionModels.Mount(_definition.SettingsSections, sections)));
-
     public void SunCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(SectionModels.Mount(_definition.SunSections, sections)));
 
     public void RegisterCustomRenderSaveFileTypes(CustomRenderSaveFileTypes types)
@@ -166,7 +155,6 @@ public sealed class RenderBody {
     public RenderPlugIn.PreviewRenderTypes? PreviewRenderType => _definition.Preview.Map(static provider => provider.Type).ToNullable();
 
     public void CreatePreview(CreatePreviewEventArgs args) => Preview(provider => provider.Content(args), bitmap => args.PreviewImage = bitmap);
-
     public void CreateTexture2dPreview(CreateTexture2dPreviewEventArgs args) => Preview(provider => provider.Texture(args), bitmap => args.PreviewImage = bitmap);
 
     private void Preview(Func<PreviewProvider, IO<Option<Bitmap>>> render, Action<Bitmap> publish)

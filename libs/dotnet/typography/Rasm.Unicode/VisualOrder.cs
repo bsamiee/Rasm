@@ -43,8 +43,6 @@ public static class VisualOrder {
             .Bind(static cell => toSeq(cell)).Map(static character => character.Shown));
     }
 
-    // --- [LETTERS]
-
     private static Seq<Character> Shaped(string text, Bidi bidi) {
         Seq<Rune> runes = toSeq(text.EnumerateRunes()).Strict();
         Seq<(Rune Rune, int At)> placed = runes.Zip(runes.Scan(0, static (at, rune) => at + rune.Utf16SequenceLength), static (rune, at) => (Rune: rune, At: at)).Strict();

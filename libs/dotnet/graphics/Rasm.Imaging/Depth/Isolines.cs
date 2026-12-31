@@ -15,11 +15,8 @@ namespace Rasm.Imaging.Depth;
 
 public sealed record DrawnIsolines(Isolines Settings, Picture Numbers, ChannelSource Channel) : PictureGenerator {
     public Option<(Picture Picture, LevelRange Light)> Relief { get; init; }
-
     public Option<Picture> Labels { get; init; }
-
     public Gamut Working { get; init; } = Gamut.StandardRgb;
-
     public Option<PixelExtent> Canvas { get; init; }
 }
 
@@ -39,7 +36,6 @@ public sealed record Isolines(
     ];
 
     public Vector2 Light { get; init; }
-
     public ShortSideLength Gap { get; init; } = ShortSideLength.Create(0f);
 
     [Range(0f, 1f)] public float Minimum { get; init; } = 0.25f;

@@ -17,6 +17,35 @@ public static class LightProperties {
         (Light.Attenuation.InverseSquared, Light.InverseSquaredAttenuationVector),
     ];
 
+    private static Property<LightState, T> Of<T>(string name, Domain<T> domain, Func<LightState, Option<T>> read, Func<LightState, T, Fin<LightState>> write) where T : notnull
+        => new(new Key.Named(name), name, read) {
+            Domain = _ => domain,
+            Write = Some<Func<LightState, T, Fin<LightState>>>((light, value) =>
+                Fault.Unless(light.Editable, RhinoReason.Unwritable, light.Id).Bind(_ => write(light, value))),
+        };
+
+    private static Property<LightState, T> Specified<T>(string name, Domain<T> domain, Func<LightSpec, Option<T>> read, Func<LightSpec, T, LightSpec> write) where T : notnull
+        => Of(name, domain, light => read(light.Spec), (light, value) => light with { Spec = write(light.Spec, value) });
+
+    private static Property<LightState, double> Focused(string name, Scale scale,
+        Func<LightSpec, LightShape.SpotLight, double> read, Func<LightSpec, LightShape.SpotLight, double, LightSpec> write)
+        => Specified(name, new Domain<double>.Measured(scale),
+            spec => spec.Shape is LightShape.SpotLight spot ? Some(read(spec, spot)) : None,
+            (spec, value) => spec.Shape is LightShape.SpotLight spot ? write(spec, spot, value) : spec);
+
+    private static Property<LightState, double> Spanning(string name, double least, Func<LightShape, Option<double>> read, Func<LightShape, double, LightShape> write)
+        => Of(name, new Domain<double>.Measured(Scale.Length.Above(least)),
+            light => read(light.Spec.Shape).Map(span => span * Meters(light)),
+            (light, meters) => light.Shaped(write(light.Spec.Shape, meters / Meters(light))));
+
+    private static double Meters(LightState light) => LengthUnit.Scale(light.Unit, in LengthUnit.Meters);
+    private static Vector3d Sized(Vector3d side, double length) => side * (length / side.Length);
+
+    private static T Lit<T>(LightShape.SpotLight spot, Func<Light, T> read) {
+        using Light light = new() { LightStyle = spot.Style, SpotAngleRadians = spot.Angle.Radians.ToDouble(), HotSpot = spot.HotSpot };
+        return read(light);
+    }
+
     // --- [EMISSION]
 
     public static Property<LightState, string> Name { get; } = Specified("Name", new Domain<string>.Text(new TextRules()),
@@ -113,36 +142,4 @@ public static class LightProperties {
             },
             SpotExponent = Some(exponent),
         });
-
-    // --- [FORMS]
-
-    private static Property<LightState, T> Of<T>(string name, Domain<T> domain, Func<LightState, Option<T>> read, Func<LightState, T, Fin<LightState>> write) where T : notnull
-        => new(new Key.Named(name), name, read) {
-            Domain = _ => domain,
-            Write = Some<Func<LightState, T, Fin<LightState>>>((light, value) =>
-                Fault.Unless(light.Editable, RhinoReason.Unwritable, light.Id).Bind(_ => write(light, value))),
-        };
-
-    private static Property<LightState, T> Specified<T>(string name, Domain<T> domain, Func<LightSpec, Option<T>> read, Func<LightSpec, T, LightSpec> write) where T : notnull
-        => Of(name, domain, light => read(light.Spec), (light, value) => light with { Spec = write(light.Spec, value) });
-
-    private static Property<LightState, double> Focused(string name, Scale scale,
-        Func<LightSpec, LightShape.SpotLight, double> read, Func<LightSpec, LightShape.SpotLight, double, LightSpec> write)
-        => Specified(name, new Domain<double>.Measured(scale),
-            spec => spec.Shape is LightShape.SpotLight spot ? Some(read(spec, spot)) : None,
-            (spec, value) => spec.Shape is LightShape.SpotLight spot ? write(spec, spot, value) : spec);
-
-    private static Property<LightState, double> Spanning(string name, double least, Func<LightShape, Option<double>> read, Func<LightShape, double, LightShape> write)
-        => Of(name, new Domain<double>.Measured(Scale.Length.Above(least)),
-            light => read(light.Spec.Shape).Map(span => span * Meters(light)),
-            (light, meters) => light.Shaped(write(light.Spec.Shape, meters / Meters(light))));
-
-    private static double Meters(LightState light) => LengthUnit.Scale(light.Unit, in LengthUnit.Meters);
-
-    private static Vector3d Sized(Vector3d side, double length) => side * (length / side.Length);
-
-    private static T Lit<T>(LightShape.SpotLight spot, Func<Light, T> read) {
-        using Light light = new() { LightStyle = spot.Style, SpotAngleRadians = spot.Angle.Radians.ToDouble(), HotSpot = spot.HotSpot };
-        return read(light);
-    }
 }

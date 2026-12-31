@@ -27,10 +27,9 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     private static readonly string s_exposure = EffectSamples.Entry(new SceneExposure()).Kind.Key;
 
     private static EffectChain Opened(JsonElement rows) => Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
-
     private static JsonElement Saved(EffectChain chain) => JsonSerializer.SerializeToElement(chain, EffectCatalog.Standard.Info);
-
     private static IO<EffectGraph> Drawn(EffectChain chain, EffectContext? context = null) => chain.Graph(new Picture.Frame(), context ?? EffectSamples.Context(), EffectFiles.Create());
+    private static IEnumerable<Guid> Rows(Fin<EffectChain> chain) => Saved(chain.ThrowIfFail()).EnumerateArray().Select(static row => row.GetProperty(nameof(Effect.Id)).GetGuid());
 
     // --- [READING]
 
@@ -162,8 +161,6 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
         Assert.Equal([unread, kept.Id, moved.Id], Rows(Opened(rows).Applied(new EffectEdit.Replace(moved with { Of = display }))));
     }
-
-    private static IEnumerable<Guid> Rows(Fin<EffectChain> chain) => Saved(chain.ThrowIfFail()).EnumerateArray().Select(static row => row.GetProperty(nameof(Effect.Id)).GetGuid());
 
     [Theory]
     [InlineData(-1, false)]

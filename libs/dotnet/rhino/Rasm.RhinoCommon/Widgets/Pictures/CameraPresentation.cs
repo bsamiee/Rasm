@@ -26,6 +26,7 @@ internal sealed class CameraPresentation {
 
     private sealed record Frame(Option<VisibleFrame> Fallback, Option<Fin<CameraFrame>> Result) {
         internal static Frame Pending { get; } = new(None, None);
+
         internal Option<CameraFrame> Exact => Result.Bind(static found => found.ToOption());
         internal Seq<CameraFrame> Leases => Fallback.Map(static held => held.Frame).ToSeq() + Exact.ToSeq();
     }
@@ -34,14 +35,12 @@ internal sealed class CameraPresentation {
         internal Ref<HashMap<CameraPicture.FrameKey, Frame>> Frames { get; } = Ref(toHashMap(Request.Content.Map(static key => (key, Frame.Pending))));
         internal Ref<Option<CameraFrame>> Depth { get; } = Ref(Option<CameraFrame>.None);
 
-        private static Seq<CameraFrame> Leases(HashMap<CameraPicture.FrameKey, Frame> frames) => toSeq(frames.Values).Bind(static held => held.Leases);
+        internal IO<Unit> DisposeFrames => IO.lift(() => Leases(Frames.Value).Iter(static frame => frame.Dispose())).OnMainThread;
 
         internal IO<Unit> Changed(Func<HashMap<CameraPicture.FrameKey, Frame>, HashMap<CameraPicture.FrameKey, Frame>> next)
             => atomicIO(() => (Prior: Frames.Value, Next: Frames.Swap(next))).Bind(change =>
                 IO.lift(() => toSeq(Leases(change.Prior).Except<CameraFrame>(Leases(change.Next), System.Collections.Generic.ReferenceEqualityComparer.Instance))
                     .Iter(static frame => frame.Dispose()))).Uninterrupted.OnMainThread;
-
-        internal IO<Unit> DisposeFrames => IO.lift(() => Leases(Frames.Value).Iter(static frame => frame.Dispose())).OnMainThread;
 
         internal HashMap<CameraPicture.FrameKey, VisibleFrame> Shown(HashMap<CameraPicture.FrameKey, Frame> frames) {
             bool waiting = Request.Slot.Grouped && frames.Values.Any(static frame => frame.Exact.IsNone);
@@ -68,6 +67,8 @@ internal sealed class CameraPresentation {
                     .Filter(held => held.Source.CanStandInFor(row.Key)).Bind(static held => held.Frame.Retain().Map(frame => held with { Frame = frame }))
                     : None, row.Exact.Map<Fin<CameraFrame>>(static held => held)))));
         }
+
+        private static Seq<CameraFrame> Leases(HashMap<CameraPicture.FrameKey, Frame> frames) => toSeq(frames.Values).Bind(static held => held.Leases);
     }
 
     private sealed record Page(Owned<Resident> Resident, Owned<Unit> Loading);
@@ -79,12 +80,11 @@ internal sealed class CameraPresentation {
     private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
     private readonly Ref<Seq<CameraPicture>> _pictures = Ref(Seq<CameraPicture>());
 
+    internal Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> Ready { get; } = Atom(HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>());
+    internal Ref<HashMap<uint, CameraSample>> Samples { get; } = Ref(HashMap<uint, CameraSample>());
+
     private CameraPresentation(RhinoDoc document, Tolerances tolerances, EnvIO scope, Func<SlotKey, IO<Unit>, IO<Unit>> progressed)
         => (_document, _tolerances, _scope, _progressed) = (document, tolerances, scope, progressed);
-
-    internal Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> Ready { get; } = Atom(HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>());
-
-    internal Ref<HashMap<uint, CameraSample>> Samples { get; } = Ref(HashMap<uint, CameraSample>());
 
     // --- [LIFECYCLE]
 

@@ -28,7 +28,6 @@ public readonly record struct CanvasPointer(PointF ContentLocation, PointF Contr
 
 file closed record DragPhase {
     public sealed record Idle(bool Pending) : DragPhase;
-
     public sealed record Held(CanvasDrag Drag, Option<FlexControl> Host, CanvasPointer Last, bool Moved, bool Snapping) : DragPhase;
 
     internal static DragPhase Rest { get; } = new Idle(Pending: false);
@@ -307,12 +306,12 @@ internal sealed class ResponseHooks : Responses, IResponsive {
 
 internal sealed class CanvasNudging {
     private sealed record Gesture(Document Document, Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Rows, HashSet<Keys> Pressed) {
+        private Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Held => Rows.Filter(row => Owns(row.Object, row.Latest)).Strict();
+
         internal static Gesture Of(Document document)
             => new(document, ObjectPlacement.Movable(document, toSeq(document.Objects.SelectedObjects)).Map(static row => (row, new PivotAction(row), row.Attributes.Pivot)).Strict(), []);
 
         private bool Owns(IDocumentObject item, PointF position) => ReferenceEquals(item.Document, Document) && item.Attributes.Pivot == position;
-
-        private Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Held => Rows.Filter(row => Owns(row.Object, row.Latest)).Strict();
 
         internal IO<Option<Gesture>> Step(SizeF offset, Keys key)
             => Held.Traverse(row => IO.lift(() => (row.Object, row.Prior, Latest: Placed(row.Object.Attributes, row.Latest + offset)))).As()
@@ -363,7 +362,6 @@ internal sealed class CanvasNudging {
     private IO<Unit> Release => End(restore: false).Ensuring(IO.lift(() => _canvas.PopFocus(_responder)).Map(unit));
 
     private IO<Unit> End(bool restore) => _gesture.Exchange(static _ => None).Bind(prior => prior.Traverse(nudge => nudge.Ended(restore, _canvas)).As()).Map(unit);
-
     private static Response Finish(IO<Unit> effect) => ignore(Session.Run(effect)).Return(Response.Release);
 
     private Response Down(KeyEventArgs args)

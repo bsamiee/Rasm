@@ -15,18 +15,13 @@ public enum CaptiveChange {
 
 public closed record CagePlace {
     public sealed record Control(Option<ObjectAttributes> Attributes = default, Option<HistoryRecord> History = default, bool Reference = false) : CagePlace;
-
     public sealed record Cage(Option<ObjectAttributes> Attributes = default) : CagePlace;
-
     public sealed record Replacing(Guid Id) : CagePlace;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Cages {
-
-    // --- [PLACEMENT]
-
     public static IO<Guid> Set(RhinoDoc doc, MorphControl control, CagePlace place)
         => IO.lift(() => place switch {
             CagePlace.Control add => Conversions.Present(doc.Objects.AddMorphControl(
@@ -37,8 +32,6 @@ public static unsafe class Cages {
             CagePlace.Cage { Attributes: var attributes } => ObjectEdits.SetGeometry(doc, place, Guid.Empty, control, attributes),
             CagePlace.Replacing { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, place)).Bind(held => ObjectEdits.SetGeometry(doc, place, held, control)),
         }).OnMainThread;
-
-    // --- [CAPTIVES]
 
     public static IO<Option<(Guid Control, Seq<(Guid Id, bool Live)> Captives)>> Captives(RhinoDoc doc, Guid id)
         => IO.lift(() => Native.Rows<Guid, rhino_captive, (Guid Id, bool Live)>(id, static link => (link.id, link.live),

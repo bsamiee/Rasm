@@ -17,6 +17,7 @@ public enum BarColor { Row = (int)chart_follow.row, Rise = (int)chart_follow.ris
 
 public sealed record MarkOutline(float Corners = 0f, float Inset = 0f, float Roundness = 0f, float Arm = 0f, float Aspect = 1f, float Turn = 0f) {
     public Option<(Vector4 Tile, float Area)> Atlas { get; init; }
+
     internal chart_shape Parameters() => new() {
         corners = Corners, inset = Inset, roundness = Roundness, arm = Arm, aspect = Aspect, turn = Turn,
         tile = Atlas.Map(static item => item.Tile).IfNone(Vector4.Zero), ink = Atlas.Map(static item => item.Area).IfNone(0f),
@@ -48,6 +49,7 @@ public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale U
     public ColorEncoding Encoding { get; init; } = ColorEncoding.LinearSrgb;
 
     internal chart_page Page => new() { extent = new Vector2(Size.Width, Size.Height), clip = Clip, encoding = Encoding.Stored };
+
     internal chart_frame Frame => new() {
         across = Across.Parameters(), up = Up.Parameters(), origin = Origin, extent = Extent,
         layout = Arc.IsSome ? chart_layout.round : chart_layout.rectangular, start = Arc.Map(static arc => arc.Start).IfNone(0f), sweep = Arc.Map(static arc => arc.Sweep).IfNone(0f),

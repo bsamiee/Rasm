@@ -33,15 +33,11 @@ public sealed class NullableKeyMarshaler<TValue, TKey, TError> : IMarshaler<TVal
 
 public sealed class ValueMarshaler : IMarshaler<Instant, Int128>, IMarshaler<NodaTime.Duration, Int128>, IMarshaler<LocalDate, string>, IMarshaler<Index, (int Value, bool IsFromEnd)> {
     public Int128 Marshal(Instant value) => (value - NodaConstants.UnixEpoch).ToInt128Nanoseconds();
-
     public Int128 Marshal(NodaTime.Duration value) => value.ToInt128Nanoseconds();
-
     public string Marshal(LocalDate value) => LocalDatePattern.FullRoundtrip.Format(value);
-
     public (int Value, bool IsFromEnd) Marshal(Index value) => (value.Value, value.IsFromEnd);
 
     Instant IMarshaler<Instant, Int128>.Unmarshal(Int128 value) => NodaConstants.UnixEpoch + NodaTime.Duration.FromNanoseconds(value);
-
     NodaTime.Duration IMarshaler<NodaTime.Duration, Int128>.Unmarshal(Int128 value) => NodaTime.Duration.FromNanoseconds(value);
 
     public LocalDate Unmarshal(string? value)
@@ -56,15 +52,10 @@ public sealed class ValueMarshaler : IMarshaler<Instant, Int128>, IMarshaler<Nod
 public sealed class CollectionMarshaler<T> : IMarshaler<Option<T>, T[]>, IMarshaler<Seq<T>, IEnumerable<T>>, IMarshaler<Lst<T>, IEnumerable<T>>,
     IMarshaler<Arr<T>, IEnumerable<T>>, IMarshaler<Set<T>, IEnumerable<T>>, IMarshaler<LanguageExt.HashSet<T>, IEnumerable<T>> {
     public T[] Marshal(Option<T> value) => value.Match<T[]>(Some: static item => [item], None: static () => []);
-
     public IEnumerable<T> Marshal(Seq<T> value) => value;
-
     public IEnumerable<T> Marshal(Lst<T> value) => value;
-
     public IEnumerable<T> Marshal(Arr<T> value) => value;
-
     public IEnumerable<T> Marshal(Set<T> value) => value;
-
     public IEnumerable<T> Marshal(LanguageExt.HashSet<T> value) => value;
 
     public Option<T> Unmarshal(T[]? value)
@@ -76,20 +67,15 @@ public sealed class CollectionMarshaler<T> : IMarshaler<Option<T>, T[]>, IMarsha
         };
 
     Seq<T> IMarshaler<Seq<T>, IEnumerable<T>>.Unmarshal(IEnumerable<T>? value) => value is null ? [] : toSeq(value);
-
     Lst<T> IMarshaler<Lst<T>, IEnumerable<T>>.Unmarshal(IEnumerable<T>? value) => value is null ? [] : toList(value);
-
     Arr<T> IMarshaler<Arr<T>, IEnumerable<T>>.Unmarshal(IEnumerable<T>? value) => value is null ? [] : toArray(value);
-
     Set<T> IMarshaler<Set<T>, IEnumerable<T>>.Unmarshal(IEnumerable<T>? value) => value is null ? [] : toSet(value);
-
     LanguageExt.HashSet<T> IMarshaler<LanguageExt.HashSet<T>, IEnumerable<T>>.Unmarshal(IEnumerable<T>? value) => value is null ? [] : toHashSet(value);
 }
 
 public sealed class DictionaryMarshaler<TKey, TValue> : IMarshaler<Map<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>>, IMarshaler<HashMap<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>>
     where TKey : notnull {
     public IReadOnlyDictionary<TKey, TValue> Marshal(Map<TKey, TValue> value) => value;
-
     public IReadOnlyDictionary<TKey, TValue> Marshal(HashMap<TKey, TValue> value) => value;
 
     Map<TKey, TValue> IMarshaler<Map<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>>.Unmarshal(IReadOnlyDictionary<TKey, TValue>? value)

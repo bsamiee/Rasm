@@ -24,11 +24,8 @@ public sealed class GraphiteDevice : IDisposable {
     private readonly SKGraphiteContext _context;
 
     internal long Generation { get; }
-
     public IMTLDevice Device { get; }
-
     public IMTLCommandQueue Queue { get; }
-
     public SKGraphiteRecorder Recorder { get; }
 
     private GraphiteDevice(long generation, IMTLDevice device, IMTLCommandQueue queue, SKGraphiteContext context, SKGraphiteRecorder recorder)
@@ -57,11 +54,17 @@ public sealed class GraphiteDevice : IDisposable {
             select new GraphiteDevice(s_generations.Swap(static current => current + 1L), device, queue, context, recorder)).BracketFail();
 
     private Fin<Unit> Live => Fault.Unless(Current && !_context.IsDeviceLost, SkiaReason.Missing, nameof(GraphiteDevice));
+    private bool Current => s_shared.Value.Exists(held => ReferenceEquals(held, this));
 
     public Fin<Unit> Draw(Seq<(IMTLTexture Texture, SKColorType Color, SKColorSpace? Space, Action<SKCanvas> Paint)> targets) {
         lock (s_gate)
             return Live.Bind(_ => targets.IsEmpty ? unit : Submitted(targets.FoldM(unit, (_, target) =>
                 Recorded<Unit>(target.Texture, target.Color, target.Space, canvas => fun(() => target.Paint(canvas))())).As(), static _ => unit));
+    }
+
+    public void CheckAsyncWorkCompletion() {
+        lock (s_gate)
+            if (Current) _context.CheckAsyncWorkCompletion();
     }
 
     internal static void ReleaseSurface(IDisposable surface) {
@@ -98,8 +101,6 @@ public sealed class GraphiteDevice : IDisposable {
 
     private static IO<Unit> Released(Seq<ResourceLease> leases) => leases.Map(static lease => IO.lift(lease.Dispose)).RunEvery();
 
-    private bool Current => s_shared.Value.Exists(held => ReferenceEquals(held, this));
-
     private Fin<T> Recorded<T>(IMTLTexture texture, SKColorType color, SKColorSpace? space, Func<SKCanvas, Fin<T>> record)
         => Try.lift(() => {
             using SKGraphiteBackendTexture? backend = SKGraphiteBackendTexture.CreateMetal((int)texture.Width, (int)texture.Height, texture.Handle);
@@ -124,11 +125,6 @@ public sealed class GraphiteDevice : IDisposable {
     private Error Drained(Error error)
         => Try.lift(() => _context.Submit(new SKGraphiteSubmitInfo { Sync = true })).Run()
             .Match(Succ: _ => error, Fail: failed => error + failed);
-
-    public void CheckAsyncWorkCompletion() {
-        lock (s_gate)
-            if (Current) _context.CheckAsyncWorkCompletion();
-    }
 
     public void Dispose() {
         lock (s_gate) {

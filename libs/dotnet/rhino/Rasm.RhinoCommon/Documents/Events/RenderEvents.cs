@@ -35,6 +35,14 @@ public enum RenderWindowChange { Channels, State, PostEffectProgress, Histogram,
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class RenderEvents {
+    private static DocumentEvent<RhinoDoc> Documented(rhino_event_flags kind, [CallerMemberName] string label = "")
+        => NativeEvents.Of(kind, static raised => Conversions.Document(raised->document), static document => Conversions.Serial(document), label: label);
+
+    private static Option<uint> Serial(Option<RhinoDoc> document) => document.Bind(static held => Conversions.Serial(held));
+
+    private static HostEvent<(RhinoDoc Document, RenderSetting Setting)> Changed(
+        RenderSetting setting, Action<EventHandler<RenderPropertyChangedEvent>> add, Action<EventHandler<RenderPropertyChangedEvent>> remove)
+        => HostEvent.Of(add, remove, setting.ToString()).Choose(args => Optional(args.Document).Map(document => (Document: document, Setting: setting)));
 
     // --- [SETTINGS]
 
@@ -50,9 +58,7 @@ public static unsafe class RenderEvents {
             .Documented(static change => Conversions.Serial(change.Document));
 
     public static DocumentEvent<RhinoDoc> RhinoSettingsChanged { get; } = Documented(rhino_event_flags.rhino_settings_changed);
-
     public static DocumentEvent<RhinoDoc> PostEffectSettingsChanged { get; } = Documented(rhino_event_flags.post_effect_settings_changed);
-
     public static HostEvent<Unit> PostEffectParameterChanged { get; } = NativeEvents.Of(rhino_event_flags.post_effect_param_changed, static _ => Some(unit));
 
     // --- [RENDERS]
@@ -62,7 +68,6 @@ public static unsafe class RenderEvents {
         static ended => Serial(ended.Document));
 
     public static HostEvent<bool> EngineBusy { get; } = NativeEvents.Of(rhino_event_flags.render_engine_state_changed, static raised => Some(raised->data.render.busy));
-
     public static HostEvent<Unit> BakingCompleted { get; } = NativeEvents.Of(rhino_event_flags.asynchronous_baking_completed, static _ => Some(unit));
 
     public static HostEvent<ImageFileEventArgs> ImageFilesChanged { get; } =
@@ -154,15 +159,4 @@ public static unsafe class RenderEvents {
         static raised => Some((ContentType: raised->data.content.content_type, Kind: (RenderContentKind)raised->data.content.kind)));
 
     public static HostEvent<RenderContentKind> FactoryDeleted { get; } = NativeEvents.Of(rhino_event_flags.factory_deleted, static raised => Some((RenderContentKind)raised->data.content.kind));
-
-    // --- [SOURCES]
-
-    private static DocumentEvent<RhinoDoc> Documented(rhino_event_flags kind, [CallerMemberName] string label = "")
-        => NativeEvents.Of(kind, static raised => Conversions.Document(raised->document), static document => Conversions.Serial(document), label: label);
-
-    private static Option<uint> Serial(Option<RhinoDoc> document) => document.Bind(static held => Conversions.Serial(held));
-
-    private static HostEvent<(RhinoDoc Document, RenderSetting Setting)> Changed(
-        RenderSetting setting, Action<EventHandler<RenderPropertyChangedEvent>> add, Action<EventHandler<RenderPropertyChangedEvent>> remove)
-        => HostEvent.Of(add, remove, setting.ToString()).Choose(args => Optional(args.Document).Map(document => (Document: document, Setting: setting)));
 }

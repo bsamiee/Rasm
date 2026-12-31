@@ -8,9 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 
 public sealed record MeshCutting {
     public HostSetting SplitAtCoplanar { get; init; }
-
     public HostSetting CreateNgons { get; init; }
-
     public bool CompleteOpenCuts { get; init; }
 
     internal bool Unchanged => SplitAtCoplanar is HostSetting.Kept && CreateNgons is HostSetting.Kept && !CompleteOpenCuts;

@@ -19,7 +19,6 @@ internal sealed class RemoteInterpreter(
     RemoteLimits sending,
     Option<Atom<(Seq<Command> Commands, Seq<Reply> Replies)>> scoped = default, bool planning = false) : StoreInterpreter(now) {
     private bool InScope => planning || scoped.IsSome;
-
     protected internal override StoreCapabilities Capabilities => capabilities;
 
     // --- [SCOPES]
@@ -315,7 +314,6 @@ internal sealed class RemoteInterpreter(
     }
 
     private Fin<T> One<T>(Option<T> value) => value.ToFin(Fault.Of(StorageReason.Unreadable, (connection.Endpoint, Value: typeof(T))));
-
     private Fin<Option<T>> AtMostOne<T>(Seq<T> values) => Fault.Unless(values.Count <= 1, StorageReason.Unreadable, (connection.Endpoint, values.Count)).Map(_ => values.Head);
 
     private Fin<(string Name, StoreCodec<T> Codec)> Typed<T>() where T : class
@@ -330,15 +328,10 @@ internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits, Cance
     private bool _sinkClosed;
 
     internal bool SinkClosed => Volatile.Read(ref _sinkClosed);
-
     public override bool CanRead => false;
-
     public override bool CanSeek => false;
-
     public override bool CanWrite => !_disposed;
-
     public override long Length => throw new NotSupportedException();
-
     public override long Position { get => _position; set => throw new NotSupportedException(); }
 
     public override void Flush() {
@@ -355,9 +348,7 @@ internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits, Cance
         };
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
     public override void SetLength(long value) => throw new NotSupportedException();
-
     public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     public override void Write(byte[] buffer, int offset, int count) {
@@ -402,22 +393,16 @@ internal sealed class DownloadStream(Connection connection, Response response, s
     private bool _closed;
     private int _disposed;
 
-    public override bool CanRead => Volatile.Read(ref _disposed) is 0;
-
-    public override bool CanSeek => false;
-
-    public override bool CanWrite => false;
-
     public override long Length { get; } = length;
 
+    public override bool CanRead => Volatile.Read(ref _disposed) is 0;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
     public override long Position { get => Length - _remaining - _pending.Length; set => throw new NotSupportedException(); }
 
     public override void Flush() => throw new NotSupportedException();
-
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
     public override void SetLength(long value) => throw new NotSupportedException();
-
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     public override int Read(byte[] buffer, int offset, int count) => ReadInto(buffer.AsMemory(offset, count)).Run();

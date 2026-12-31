@@ -146,7 +146,7 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
     public async Task AMaterialThatStatesNothingIsRoughMetalAsTheFormatDefaultsIt() {
         shading_surface_properties surface = (await ReadAsync("{}")).surface;
         Assert.Equal((1f, 1f), (surface.conductor[3], surface.roughness));
-        Assert.Equal(0f, (await ReadAsync(/*lang=json,strict*/ """{ "extensions": { "KHR_materials_unlit": {} } }""")).surface.conductor[3]);
+        Assert.Equal(0f, (await ReadAsync("""{ "extensions": { "KHR_materials_unlit": {} } }""")).surface.conductor[3]);
     }
 
     [Theory]
@@ -162,7 +162,7 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ADirectionTurnsAgainstTheClockFromTheTangent() {
-        Vector64<float> moment = (await ReadAsync(/*lang=json,strict*/ """
+        Vector64<float> moment = (await ReadAsync("""
             { "pbrMetallicRoughness": { "roughnessFactor": 0.5 }, "extensions": { "KHR_materials_anisotropy": { "anisotropyStrength": 0.75, "anisotropyRotation": 0.7853982 } } }
             """, "KHR_materials_anisotropy")).surface.anisotropy;
 

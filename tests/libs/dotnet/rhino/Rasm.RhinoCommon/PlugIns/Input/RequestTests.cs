@@ -7,9 +7,6 @@ namespace Rasm.RhinoCommon.Tests.PlugIns.Input;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RequestTests {
-    private static IO<GumballMove> Dragged(Func<GumballRequest, GumballRequest> change)
-        => RhinoHost.Headless(doc => Prompt.Of(nameof(GumballMove), change(new GumballRequest(new() { Plane = Plane.WorldXY }))).Ask(doc));
-
     [Theory]
     [InlineData(-1d)]
     [InlineData(0d)]
@@ -31,4 +28,7 @@ public sealed class RequestTests {
             Steps = None,
             Directions = Some(GumballDirections.Compass(Vector3d.XAxis, -Vector3d.XAxis, Vector3d.YAxis, -Vector3d.YAxis, Vector3d.ZAxis)),
         }), RhinoReason.Invalid);
+
+    private static IO<GumballMove> Dragged(Func<GumballRequest, GumballRequest> change)
+        => RhinoHost.Headless(doc => Prompt.Of(nameof(GumballMove), change(new GumballRequest(new() { Plane = Plane.WorldXY }))).Ask(doc));
 }

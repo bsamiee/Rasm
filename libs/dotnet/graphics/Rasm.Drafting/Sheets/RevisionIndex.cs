@@ -11,12 +11,10 @@ namespace Rasm.Drafting.Sheets;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RevisionScheme {
-    private RevisionScheme(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages) {
-        (Letters, MinWidth, MaxWidth, DraftDigits, Stages) = (letters, minWidth, maxWidth, draftDigits, stages);
-        Skipped = letters.Length is 0 ? 0 : (int)Capacity(letters.Length, minWidth - 1);
-        Count = (int)Capacity(letters.Length, maxWidth) - Skipped;
-        DraftCount = (int)Capacity(0, draftDigits);
-    }
+    public static readonly RevisionScheme Iso7200 = new("ABCDEFGHJKLMNPQRSTUVWXYZ", 1, 2, 0, "") { Source = Publication.Iso7200.At("5.1.4") };
+    public static readonly RevisionScheme AsmeY14 = new("ABCDEFGHJKLMNPRTUVWY", 1, 2, 0, "") { Source = Publication.AsmeY14Part35.At("5.1") };
+    public static readonly RevisionScheme Numbers = new("", 1, 3, 0, "") { Source = Publication.Iso7200.At("5.1.4") };
+    public static readonly RevisionScheme Preliminary = new("", 2, 2, 2, "P", "C") { Source = Publication.BsEnIso19650Part2.At("UK National Annex") };
 
     public string Letters { get; }
     public int MinWidth { get; }
@@ -24,13 +22,16 @@ public sealed record RevisionScheme {
     public int DraftDigits { get; }
     public Seq<string> Stages { get; }
     public Option<Clause> Source { get; private init; }
+    private int Skipped { get; }
+    internal int Count { get; }
+    internal int DraftCount { get; }
 
-    // --- [PUBLISHED]
-
-    public static readonly RevisionScheme Iso7200 = new("ABCDEFGHJKLMNPQRSTUVWXYZ", 1, 2, 0, "") { Source = Publication.Iso7200.At("5.1.4") };
-    public static readonly RevisionScheme AsmeY14 = new("ABCDEFGHJKLMNPRTUVWY", 1, 2, 0, "") { Source = Publication.AsmeY14Part35.At("5.1") };
-    public static readonly RevisionScheme Numbers = new("", 1, 3, 0, "") { Source = Publication.Iso7200.At("5.1.4") };
-    public static readonly RevisionScheme Preliminary = new("", 2, 2, 2, "P", "C") { Source = Publication.BsEnIso19650Part2.At("UK National Annex") };
+    private RevisionScheme(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages) {
+        (Letters, MinWidth, MaxWidth, DraftDigits, Stages) = (letters, minWidth, maxWidth, draftDigits, stages);
+        Skipped = letters.Length is 0 ? 0 : (int)Capacity(letters.Length, minWidth - 1);
+        Count = (int)Capacity(letters.Length, maxWidth) - Skipped;
+        DraftCount = (int)Capacity(0, draftDigits);
+    }
 
     [MethodShape]
     public static Fin<RevisionScheme> Validated(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages)
@@ -43,17 +44,11 @@ public sealed record RevisionScheme {
                 && Capacity(letters.Length, maxWidth) <= int.MaxValue && Capacity(0, draftDigits) <= int.MaxValue, DraftingReason.Range, (minWidth, maxWidth, draftDigits)))
             .Apply((_, _, _, _) => new RevisionScheme(letters, minWidth, maxWidth, draftDigits, stages.Strict())).As();
 
-    // --- [FORMS]
-
-    private int Skipped { get; }
-    internal int Count { get; }
-    internal int DraftCount { get; }
-
-    private static long Capacity(int letters, int width)
-        => letters is 1 ? width : Range(0, width).FoldWhile(0L, (count, _) => letters is 0 ? count * 10 + 9 : (count + 1) * letters, static step => step.State <= int.MaxValue);
-
     internal string Format(int stage, int ordinal, Option<int> draft)
         => Stages[stage] + (Letters.Length > 0 ? string.Concat(Digits(ordinal + Skipped).Rev()) : Padded(ordinal, MinWidth)) + draft.Map(at => $".{Padded(at, DraftDigits)}").IfNone("");
+
+    private Seq<char> Digits(int remaining) => remaining <= 0 ? [] : Letters[(remaining - 1) % Letters.Length].Cons(Digits((remaining - 1) / Letters.Length));
+    private static string Padded(int value, int digits) => value.ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0');
 
     internal Option<(int Stage, int Ordinal, Option<int> Draft)> Parse(string text)
         => text.Split('.') switch {
@@ -76,20 +71,19 @@ public sealed record RevisionScheme {
             : toSeq(text).Map(letter => Some(Letters.IndexOf(char.ToUpperInvariant(letter), StringComparison.Ordinal)).Filter(static at => at >= 0))
                 .Traverse(static digit => digit).As().Map(digits => digits.Fold(0, (total, digit) => total * Letters.Length + digit + 1) - Skipped);
 
-    private Seq<char> Digits(int remaining) => remaining <= 0 ? [] : Letters[(remaining - 1) % Letters.Length].Cons(Digits((remaining - 1) / Letters.Length));
-
     private static Option<int> Whole(string text) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : None;
 
-    private static string Padded(int value, int digits) => value.ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0');
+    private static long Capacity(int letters, int width)
+        => letters is 1 ? width : Range(0, width).FoldWhile(0L, (count, _) => letters is 0 ? count * 10 + 9 : (count + 1) * letters, static step => step.State <= int.MaxValue);
 }
 
 public sealed record RevisionIndex : IComparable<RevisionIndex> {
-    private RevisionIndex(RevisionScheme scheme, int stage, int ordinal, Option<int> draft) => (Scheme, Stage, Ordinal, Draft) = (scheme, stage, ordinal, draft);
-
     public RevisionScheme Scheme { get; }
     public int Stage { get; }
     public int Ordinal { get; }
     public Option<int> Draft { get; }
+
+    private RevisionIndex(RevisionScheme scheme, int stage, int ordinal, Option<int> draft) => (Scheme, Stage, Ordinal, Draft) = (scheme, stage, ordinal, draft);
 
     [MethodShape]
     public static Fin<RevisionIndex> Validated(RevisionScheme scheme, int ordinal, int stage = 0, Option<int> draft = default)
@@ -128,14 +122,22 @@ public sealed record RevisionIndex : IComparable<RevisionIndex> {
 public sealed record RevisionEntry(RevisionIndex Index, LocalDate Date, string Description, Option<string> Approval = default, Option<string> Zone = default);
 
 public sealed record RevisionTableForm {
-    private RevisionTableForm(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns)
-        => (Title, RowHeight, Columns) = (title, rowHeight, columns);
-
     public string Title { get; }
     public UnitsNet.Length RowHeight { get; }
     public Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> Columns { get; }
-    public UnitsNet.Length Width => Columns.Fold(UnitsNet.Length.Zero, static (total, column) => total + column.Width);
     public Option<Clause> Source { get; private init; }
+
+    private RevisionTableForm(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns)
+        => (Title, RowHeight, Columns) = (title, rowHeight, columns);
+
+    public UnitsNet.Length Width => Columns.Fold(UnitsNet.Length.Zero, static (total, column) => total + column.Width);
+
+    [MethodShape]
+    public static Fin<RevisionTableForm> Validated(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns)
+        => (Fault.Unless(SheetBounds.Positive(rowHeight), DraftingReason.Range, rowHeight),
+            Fault.Unless(!columns.IsEmpty, DraftingReason.Empty, nameof(Columns)),
+            columns.Map(static (column, index) => Fault.Unless(SheetBounds.Positive(column.Width), DraftingReason.Range, column.Width, index)).Traverse(static held => held).As())
+            .Apply((_, _, _) => new RevisionTableForm(title, rowHeight, columns.Strict())).As();
 
     public static Fin<RevisionTableForm> AsmeY14(UnitsNet.Length description, bool zoned = true) {
         Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns = [
@@ -148,15 +150,6 @@ public sealed record RevisionTableForm {
         return Validated("REVISION HISTORY", UnitsNet.Length.FromInches(0.25m), zoned ? columns : columns.Tail)
             .Map(static form => form with { Source = Publication.AsmeY14Part1.At("Fig. 7-1") });
     }
-
-    [MethodShape]
-    public static Fin<RevisionTableForm> Validated(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns)
-        => (Fault.Unless(SheetBounds.Positive(rowHeight), DraftingReason.Range, rowHeight),
-            Fault.Unless(!columns.IsEmpty, DraftingReason.Empty, nameof(Columns)),
-            columns.Map(static (column, index) => Fault.Unless(SheetBounds.Positive(column.Width), DraftingReason.Range, column.Width, index)).Traverse(static held => held).As())
-            .Apply((_, _, _) => new RevisionTableForm(title, rowHeight, columns.Strict())).As();
-
-    // --- [MARKS]
 
     internal DrawingMarks Marks(Seq<RevisionEntry> revisions, StyleMetrics style) {
         StrokeStyle thin = style.Lines.Narrow;

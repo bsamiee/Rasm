@@ -28,15 +28,10 @@ namespace Rasm.Metal;
 
 public sealed record GpuSupport {
     public required PixelExtent Largest { get; init; }
-
     public bool Denoising { get; internal init; }
-
     public required Option<(float Least, float Most)> SpatialScaling { get; init; }
-
     public required Option<(float Least, float Most)> TemporalScaling { get; init; }
-
     public required Option<(float Least, float Most)> DenoisedScaling { get; init; }
-
     public required bool FrameInterpolation { get; init; }
 
     public static Fin<GpuSupport> Of(IMTLDevice device)
@@ -122,29 +117,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private readonly ConditionalWeakTable<object, KeptGraph> _graphs = [];
 
     public IMTLDevice Device { get; }
-    public IMTLCommandQueue Queue => _shared.Queue;
-    public TexturePool Textures => _shared.Textures;
-
-    public FramePresenter Presenter => new(_shared.Pipelines, _shared.Textures);
-
     public GpuSupport Support { get; }
-    public PixelExtent Largest => Support.Largest;
-
-    public unsafe Fin<PixelExtent> RenderExtent(PixelExtent output, float enlargement) {
-        reconstruction_size size = NativeMethods.reconstruction_render_size((void*)(nint)Device.Handle, new() { width = (uint)output.Width, height = (uint)output.Height }, enlargement);
-        GC.KeepAlive(Device);
-        return PixelExtent.Validated((int)size.width, (int)size.height);
-    }
-
     public WorkPace Pace { get; }
-
     public PipelineFiles Pipelines { get; }
-
-    internal Fin<IDenoiser> Denoiser => _denoiser.Value;
-
-    public Fin<EffectReach> Reach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
-
-    public Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) => PictureOperations.Reach(step, whole);
 
     private MetalRenderer(
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
@@ -152,6 +127,23 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         _denoiser = new HeldResource<IDenoiser>(() => denoising.ToFin(Fault.Of(MetalReason.NoDenoiser, nameof(Denoise))).Bind(open => open(device)));
         _owned = new Scoped<Owned>(new Owned(shared, _denoiser));
     }
+
+    public IMTLCommandQueue Queue => _shared.Queue;
+    public TexturePool Textures => _shared.Textures;
+    public FramePresenter Presenter => new(_shared.Pipelines, _shared.Textures);
+    public PixelExtent Largest => Support.Largest;
+    internal Fin<IDenoiser> Denoiser => _denoiser.Value;
+
+    // --- [CAPABILITIES]
+
+    public unsafe Fin<PixelExtent> RenderExtent(PixelExtent output, float enlargement) {
+        reconstruction_size size = NativeMethods.reconstruction_render_size((void*)(nint)Device.Handle, new() { width = (uint)output.Width, height = (uint)output.Height }, enlargement);
+        GC.KeepAlive(Device);
+        return PixelExtent.Validated((int)size.width, (int)size.height);
+    }
+
+    public Fin<EffectReach> Reach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
+    public Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) => PictureOperations.Reach(step, whole);
 
     // --- [OWNERSHIP]
 
@@ -179,8 +171,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private Fin<Lifetime<Owned>> Held()
         => _owned.TryCreateLifetime(out Lifetime<Owned>? held) ? held : Error.New(new ObjectDisposedException(nameof(MetalRenderer)));
 
-    public void Dispose() => _owned.Dispose();
-
     // --- [FRAMES]
 
     public Fin<Unit> Accepts(Picture picture) => Graph(picture, [], None).Map(static _ => unit);
@@ -189,13 +179,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => Submitted(frame, picture, readings.Distinct().Strict(), progress);
 
     public IO<Submission> Submit(KernelRun run, FrameOrder? order = null) => Submitted(order ?? Paced(), run);
-
     public IO<Unit> Prepare(Picture picture, FrameTextures frame) => Rehearsed(frame with { Settled = false }, picture);
-
     public IO<Unit> Prepare(KernelRun run, FrameOrder? order = null) => Rehearsed(order ?? Paced(), run);
-
     public Fin<Unit> Encode(Picture picture, FrameTextures frame, IMTLCommandBuffer commands) => Lent(frame with { Settled = false }, picture, commands);
-
     public Fin<Unit> Encode(KernelRun run, IMTLCommandBuffer commands, FrameOrder? order = null) => Lent(order ?? Paced(), run, commands);
 
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,
@@ -247,7 +233,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => use(Submitted(pace, encode)).Bind(static submission => submission.Completed).Bracket();
 
     private static IO<T> Paced<T>(WorkPace pace, IO<T> work) => pace.Share < 1d ? Away(work) : work;
-
     private static IO<T> Away<T>(IO<T> work) => IO.liftAsync(environment => Task.Run(() => work.RunAsync(environment).AsTask(), environment.Token));
 
     private IO<CommandStream> Streamed(WorkPace pace, CommandPurpose purpose = CommandPurpose.Own, Option<IMTLCommandBuffer> lent = default)
@@ -292,8 +277,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            from _ in IO.lift(() => scope.Finished(drawn).MapFail(scope.Abandon))
            select drawn;
 
-    // --- [STREAMS]
-
     private IO<Unit> Decoded(CommandStream buffer, Picture.Generated picture, StreamFrame frame, UInt128 digest, Option<FramePixels> supplied) {
         return IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest))).Bind(found => found.IsSome ? unitIO
             : from own in IO.lift(Fault.Unless(buffer.Purpose is not CommandPurpose.Lent, MetalReason.Unsupported, frame.GetType()))
@@ -327,6 +310,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                     ignore(supplied.IsNone ? fun(() => _graphs.AddOrUpdate(root.Identity, new KeptGraph(readings, graph)))() : unit);
                     return graph;
                 }));
+
+    // --- [TELEMETRY]
 
     private static Activity? StartSpan(string operation) {
         Activity? prior = Activity.Current;
@@ -375,7 +360,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 : CommandStream.Framed(copy.Shared, copy.Extent, picture.Content));
 
     public IO<T> Measured<T>(Reading<T> reading) => Measured(reading, Pace);
-
     public IO<T> Measured<T>(Reading<T> reading, TemporalHistory history, bool cut = false) => Measured(reading, Pace, Some(new FrameOrder { Pace = Pace, History = Some(history), Reset = cut }));
 
     private IO<T> Measured<T>(Reading<T> reading, WorkPace pace, Option<FrameOrder> order = default)
@@ -398,4 +382,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 target => Finished(WorkPace.Frame, stream => stream.Blit(blit => blit.CopyFromTexture(source.UsedBy(new GpuCommands(stream)), 0, 0, default,
                     new MTLSize(source.Shape.Extent.Width, source.Shape.Extent.Height, 1), target.UsedBy(new GpuCommands(stream)), 0, 0, default))).Map(_ => target),
                 static target => IO.lift(target.Dispose));
+
+    // --- [CLEANUP]
+
+    public void Dispose() => _owned.Dispose();
 }

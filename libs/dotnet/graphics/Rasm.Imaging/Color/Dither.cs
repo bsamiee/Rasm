@@ -90,14 +90,14 @@ public sealed partial class Dither {
     public static readonly Dither Stencil = Named(new DitherPattern.Diffusion(ErrorDiffusion.Stencil));
     public static readonly Dither SingleDots = Named(new DitherPattern.Diffusion(ErrorDiffusion.SingleDots));
 
+    public DitherPattern Pattern { get; }
+
+    public static implicit operator DitherPattern(Dither method) => method.Pattern;
+
     private static Dither Named(DitherPattern pattern, [CallerMemberName] string name = "") {
         int digit = name.AsSpan().IndexOfAnyInRange('0', '9');
         return new(JsonNamingPolicy.KebabCaseLower.ConvertName(digit < 0 ? name : name.Insert(digit, "-")), pattern);
     }
-
-    public DitherPattern Pattern { get; }
-
-    public static implicit operator DitherPattern(Dither method) => method.Pattern;
 }
 
 public closed record QuantizationScheme {
@@ -127,11 +127,9 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)][prope
     public static OutputDither Default { get; } = new(Dither.BlueNoise);
 
     public float Evenness { get; init; }
-
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     private bool Refreshed => Amount is not 0f && Method != Dither.Off && Method.Pattern is not DitherPattern.Diffusion;
-
     public EffectNeeds Needs => Refreshed ? Clock.Reseeding : EffectNeeds.None;
 
     public Option<EffectReach> Reach(EffectContext context)

@@ -48,11 +48,8 @@ public sealed record MaterialOverrides(MaterialSeed Usual) {
         "MaterialSeed", static text => MaterialSeed.Named(text), static seed => seed.To().ToString(CultureInfo.InvariantCulture), MaterialSeed.Of);
 
     private static readonly PlacedRecord<HashMap<Guid, Option<string>>> s_states = PlacedRecord.Of(DictionaryCodec.Json<HashMap<Guid, Option<string>>>("MaterialStates", 1), static _ => HashMap<Guid, Option<string>>());
-
     private static readonly PlacedRecord<Seq<LayoutChoice>> s_units = PlacedRecord.Of(DictionaryCodec.Json<Seq<LayoutChoice>>("KeptUnits", 1), static _ => Seq<LayoutChoice>());
-
     private static readonly PlacedRecord<Seq<LayoutLot>> s_lots = PlacedRecord.Of(DictionaryCodec.Json<Seq<LayoutLot>>("WeighedLots", 1), static _ => Seq<LayoutLot>());
-
     private static readonly PlacedRecord<Seq<Placed<PieceDrawing>>> s_drawings = PlacedRecord.Of(DictionaryCodec.Placed<PieceDrawing>("PieceDrawings", 1), static _ => Seq<Placed<PieceDrawing>>());
 
     private static readonly PlacedRecord<Seq<PaintedStroke>> s_strokes = PlacedRecord.Of(DictionaryCodec.Json<Seq<PaintedStroke>>("PaintedStrokes", 1) with {
@@ -61,15 +58,10 @@ public sealed record MaterialOverrides(MaterialSeed Usual) {
     }, static _ => Seq<PaintedStroke>());
 
     public Option<MaterialSeed> Stated { get; init; }
-
     public HashMap<Guid, Option<string>> States { get; init; }
-
     public Seq<LayoutChoice> Units { get; init; }
-
     public Seq<LayoutLot> Lots { get; init; }
-
     public Seq<Placed<PieceDrawing>> Drawings { get; init; }
-
     public Seq<PaintedStroke> Strokes { get; init; }
 
     public MaterialSeed Seed => Stated.IfNone(Usual);
@@ -150,15 +142,10 @@ public sealed record MaterialOverrides(MaterialSeed Usual) {
     // --- [DOCUMENTS]
 
     private Option<HashMap<Guid, Option<string>>> Chosen => Conversions.Present(!States.IsEmpty, States);
-
     private Option<Seq<LayoutChoice>> Held => Conversions.Present(!Units.IsEmpty, Units);
-
     private Option<Seq<LayoutLot>> Weighed => Conversions.Present(!Lots.IsEmpty, Lots);
-
     private Option<Seq<Placed<PieceDrawing>>> Drawn => Conversions.Present(!Drawings.IsEmpty, Drawings);
-
     private Option<Seq<PaintedStroke>> Marked => Conversions.Present(!Strokes.IsEmpty, Strokes);
-
     public Seq<Step<ObjectAttributes>> Attributes => [s_seeds.Store("", Stated), s_states.Store("", Chosen), s_units.Store("", Held), s_lots.Store("", Weighed), s_drawings.Store("", Drawn), s_strokes.Store("", Marked)];
 
     public static IO<Seq<(PlacedObject Placed, MaterialOverrides Overrides)>> Read(Seq<PlacedObject> pieces) {

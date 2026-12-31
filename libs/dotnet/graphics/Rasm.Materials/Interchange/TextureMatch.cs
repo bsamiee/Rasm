@@ -13,31 +13,22 @@ namespace Rasm.Materials.Interchange;
 
 public sealed record TextureMatch(string Source, string Material) {
     public Option<string> Layer { get; init; }
-
     public Option<TextureFile> Format { get; init; }
-
     public bool IsMeasured { get; init; }
-
     internal FileMetadata Metadata { get; init; } = FileMetadata.Empty;
     internal int Resolution { get; init; }
     internal Seq<TextureLane> Assumed { get; init; }
     private Option<ReadOnlyMemory<byte>> Data { get; init; }
     private string Folder { get; init; } = "";
-
-    internal string Label => Layer.Match(Some: layer => $"{Path.GetFileName(Source)}: {layer}", None: () => Path.GetFileName(Source));
-
     internal bool IsStated { get; init; }
-
-    internal Seq<TextureLane> Lanes => Format.ToSeq().Bind(static file => file.Channels);
-
     internal Seq<(TextureLane Lane, int Index)> Channels { get; init; }
 
+    internal string Label => Layer.Match(Some: layer => $"{Path.GetFileName(Source)}: {layer}", None: () => Path.GetFileName(Source));
+    internal Seq<TextureLane> Lanes => Format.ToSeq().Bind(static file => file.Channels);
     internal IO<TexturePicture> Opened => Picture(Format.Exists(static file => file.Color)).Map(values => new TexturePicture(this, values));
 
     private IO<PixelFrame> Picture(bool color)
         => PictureFile.Read(new(Source, Data), Layer, values: !color).Map(pixels => MaterialMaps.Measured(pixels, color, ColorEncoding.Srgb));
-
-    // --- [RECOGNITION]
 
     internal static IO<Seq<TextureMatch>> Of(Seq<string> files, PixelExtent grid)
         => from held in files.Distinct().MapM(static file => TextureSet.Separate.Holds(file) ? Entries(file) : IO.pure(Seq(new TextureMatch(file, "") {
@@ -220,13 +211,12 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
     }
 
     private static string Bare(string text) => Size.Replace(text.Trim(' ', '_', '-', '.'), "").Trim(' ', '_', '-', '.');
-
     private static string Bare(TextureFile file) => file.Suffix.Replace("_", "", StringComparison.Ordinal);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 internal sealed record PictureReading(ImmutableArray<Vector4> Values, int Across, int Down, float Aspect) {
+    private Vector4 this[int x, int y] => Values[y * Across + x];
+
     internal static PictureReading Of(PixelExtent size, PixelExtent grid, Func<int, Vector4> sample) {
         (int across, int down) = (int.Min(grid.Width, size.Width), int.Min(grid.Height, size.Height));
         return new([.. ParallelEnumerable.Range(0, across * down).AsOrdered().Select(index => Mean(index % across, index / across))], across, down, (float)size.Height / size.Width);
@@ -243,8 +233,6 @@ internal sealed record PictureReading(ImmutableArray<Vector4> Values, int Across
 
         static int Edge(int cell, int cells, int length) => (int)((long)cell * length / cells);
     }
-
-    private Vector4 this[int x, int y] => Values[y * Across + x];
 
     private static Vector2 Slope(Vector4 normal) => new Vector2(-normal.X, normal.Y) / float.Max(normal.Z, 0.05f);
 

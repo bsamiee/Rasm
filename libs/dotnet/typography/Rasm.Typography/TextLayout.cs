@@ -26,21 +26,21 @@ public sealed record TextCaret(int Offset, CaretAffinity Affinity) {
 }
 
 public sealed record TextLine {
-    internal TextLine(Seq<(GlyphRun Run, float X)> runs, int start, int end, int contentEnd) => (Runs, Start, End, ContentEnd) = (runs, start, end, contentEnd);
-
     public (int Start, int End) Range { get; internal init; }
     public SKRect Bounds { get; internal init; }
     public float Width { get; internal init; }
     public float Baseline { get; internal init; }
     public bool HardBreak { get; internal init; }
-    public float Top => Bounds.Top;
-    public float Height => Bounds.Height;
-    public float Bottom => Bounds.Bottom;
-
     internal Seq<(GlyphRun Run, float X)> Runs { get; }
     internal int Start { get; }
     internal int End { get; }
     internal int ContentEnd { get; }
+
+    internal TextLine(Seq<(GlyphRun Run, float X)> runs, int start, int end, int contentEnd) => (Runs, Start, End, ContentEnd) = (runs, start, end, contentEnd);
+
+    public float Top => Bounds.Top;
+    public float Height => Bounds.Height;
+    public float Bottom => Bounds.Bottom;
 
     internal (int Offset, CaretAffinity Affinity, bool Trailing, Option<int> Over) Hit(float x, Paragraph paragraph)
         => (Over(x, paragraph) || Beside(x)).Map(hit => {
@@ -81,6 +81,12 @@ public sealed class TextLayout {
     private readonly Lazy<int[]> _lineEnds;
     private readonly Lazy<float[]> _lineBottoms;
 
+    public float Width { get; }
+    public Seq<TextLine> Lines { get; }
+    public bool Truncated { get; }
+    public SKSize Size { get; }
+    internal Paragraph Paragraph { get; }
+
     internal TextLayout(Paragraph paragraph, float width, Seq<TextLine> lines, bool truncated) {
         (Paragraph, Width, Lines, Truncated) = (paragraph, width, lines, truncated);
         Size = new SKSize(lines.Map(static line => line.Width).Max(0f), lines.Last.Map(static line => line.Bottom).IfNone(0f));
@@ -111,23 +117,25 @@ public sealed class TextLayout {
     public CultureInfo Culture => Paragraph.Culture;
     public ParagraphStyle Style => Paragraph.Style;
     public string Text => Paragraph.Text;
-    public float Width { get; }
-    public Seq<TextLine> Lines { get; }
-    public bool Truncated { get; }
-    public SKSize Size { get; }
     public float CapHeight => Paragraph.CapHeight;
     public float MinContentWidth => Paragraph.MinContentWidth;
     public Seq<(GlyphRun Run, SKPoint Origin)> Glyphs => _glyphs.Value;
     public Seq<(int Run, (int Start, int End) Range, SKRect Box)> Boxes => _boxes.Value;
     public Map<int, Seq<((int Start, int End) Range, SKRect Box)>> Groups => _groups.Value;
     public SKRect InkBounds => _ink.Value;
-
     public SKRect Bounds => SKRect.Union(SKRect.Create(Size), InkBounds);
     public float PathOutset => _pathOutset.Value;
-    internal Paragraph Paragraph { get; }
     private int LongestRun => Glyphs.Map(static held => held.Run.Glyphs.Length).Max(0);
 
+    private Seq<(GlyphRun Run, SKPoint Origin)> PathGlyphs {
+        get {
+            SKPoint baseline = new(0f, Lines.Head.Map(static line => line.Baseline).IfNone(0f));
+            return Glyphs.Map(held => (held.Run, held.Origin - baseline));
+        }
+    }
+
     public TextLayout At(float width) => Paragraph.At(width);
+    internal TextDirection DirectionAt(int offset) => Paragraph.DirectionAt(Paragraph.ToDisplay(offset));
 
     internal static Option<TextLayout> Matching(string text, Option<TextLayout> layout) => layout.Filter(set => string.Equals(set.Text, text, StringComparison.Ordinal));
 
@@ -217,13 +225,6 @@ public sealed class TextLayout {
         }
 
         return Optional(builder.Build());
-    }
-
-    private Seq<(GlyphRun Run, SKPoint Origin)> PathGlyphs {
-        get {
-            SKPoint baseline = new(0f, Lines.Head.Map(static line => line.Baseline).IfNone(0f));
-            return Glyphs.Map(held => (held.Run, held.Origin - baseline));
-        }
     }
 
     private float Outset()
@@ -328,6 +329,12 @@ public sealed class TextLayout {
         }
     }
 
+    internal bool Rises(int start, int end)
+        => (Caret(start), Caret(end, CaretAffinity.Trailing)) switch {
+            var (first, last) when first.Line == last.Line => last.Primary.Left > first.Primary.Left,
+            _ => DirectionAt(start) is TextDirection.LeftToRight,
+        };
+
     private List<(int Offset, CaretAffinity Affinity, float X, bool Inked)> VisualStops(int lineIndex) {
         TextLine line = Lines[lineIndex];
         ReadOnlySpan<int> boundaries = Paragraph.DisplayBoundaries;
@@ -360,12 +367,6 @@ public sealed class TextLayout {
             stops.Add((line.Start, CaretAffinity.Leading, CaretAtDisplay(line.Start, CaretAffinity.Leading).Primary.Left, false));
         return stops;
     }
-
-    internal bool Rises(int start, int end)
-        => (Caret(start), Caret(end, CaretAffinity.Trailing)) switch {
-            var (first, last) when first.Line == last.Line => last.Primary.Left > first.Primary.Left,
-            _ => DirectionAt(start) is TextDirection.LeftToRight,
-        };
 
     // --- [POINTS]
 
@@ -415,8 +416,5 @@ public sealed class TextLayout {
         => Lines.IsEmpty ? TextBoundaries.ParagraphAt(Text, offset) : Lines[Caret(offset, affinity).Line].Range;
 
     public (int Start, int End) WordRange(int offset) => TextBoundaries.Around(Paragraph.WordBoundaries, TextSelection.Clamp(Text, offset));
-
     public (int Start, int End) CharacterRange(int offset) => TextBoundaries.Around(Paragraph.GraphemeBoundaries, offset);
-
-    internal TextDirection DirectionAt(int offset) => Paragraph.DirectionAt(Paragraph.ToDisplay(offset));
 }

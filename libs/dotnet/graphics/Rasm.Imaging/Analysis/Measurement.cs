@@ -27,21 +27,13 @@ public closed record Measurement {
         PixelMeasure X = PixelMeasure.Red, PixelMeasure Y = PixelMeasure.Green, PixelMeasure Z = PixelMeasure.Blue, PixelMeasure W = PixelMeasure.Light)
         : Measurement, IMeasurement<PixelStatistics> {
         public bool Stops { get; init; }
-
         public Fraction Darkest { get; init; }
-
         public Fraction Lightest { get; init; }
-
         public Fraction Centered { get; init; }
-
         public float LightPower { get; init; }
-
         public float ChromaPower { get; init; }
-
         public float Gain { get; init; } = 1f;
-
         public float Offset { get; init; }
-
         public Option<SteadyReading> Steady { get; init; }
     }
 
@@ -59,11 +51,8 @@ public closed record Measurement {
 
     public sealed record Difference(Picture Reference) : Measurement, IMeasurement<PictureDifference> {
         public Fraction Quantile { get; init; } = Fraction.MaxValue;
-
         public Option<ShortSideLength> Window { get; init; }
-
         public Option<PixelExtent> Analysis { get; init; }
-
         public UnitRect Interior { get; init; } = UnitRect.Unit;
     }
 
@@ -77,17 +66,11 @@ public closed record Measurement {
 
     public sealed record Lighting : Measurement, IMeasurement<MeasuredLighting> {
         public Option<Picture> Normals { get; init; }
-
         public Option<Picture> Depth { get; init; }
-
         public Option<Camera> Camera { get; init; }
-
         public Option<Picture> Present { get; init; }
-
         public float Likeness { get; init; } = 0.06f;
-
         public UnitsNet.Angle Height { get; init; } = UnitsNet.Angle.FromRadians(0.7m);
-
         public Option<(NodaTime.Duration Interval, NodaTime.Duration Settling)> Clip { get; init; }
 
         public bool Shaped => Within.IsSome || Normals.IsSome || Depth.IsSome;
@@ -95,16 +78,13 @@ public closed record Measurement {
 
     public sealed record Noise(int Levels = 5) : Measurement, IMeasurement<NoiseProfile> {
         public Fraction Smooth { get; init; } = Fraction.Clamped(0.25f);
-
         public float ClippingLevel { get; init; } = float.PositiveInfinity;
     }
 
     public sealed record Patches(ChartPlacement Placement) : Measurement, IMeasurement<ChartSamples>;
 
     public UnitRect Region { get; init; } = UnitRect.Unit;
-
     public Option<Picture> Within { get; init; }
-
     public Option<Gamut> Working { get; init; }
 
     public Picture.Measured Of(Picture picture) => new(picture, this);
@@ -112,19 +92,14 @@ public closed record Measurement {
 
 public sealed record PixelStatistics(Vector4 Mean, Vector4 Deviation, Vector4 Least, Vector4 Greatest) {
     public required int Count { get; init; }
-
     public required Fraction Share { get; init; }
-
     public required UnitPoint Place { get; init; }
-
     public required Vector2 Spread { get; init; }
-
     public required UnitPoint Peak { get; init; }
 }
 
 public sealed record PictureDifference(UnitPoint Place, float Peak, float Quantile, float Mean) {
     public required double Psnr { get; init; }
-
     public required Option<double> Nrmse { get; init; }
 }
 
@@ -152,9 +127,9 @@ public sealed record ScopeCells(PixelExtent Plot, ReadOnlyMemory2D<Vector4> Cell
 public sealed record Reading<T> : K<Reading, T> {
     private readonly Func<Func<KernelResource, Fin<object>>, Fin<T>> _value;
 
-    internal Reading(Seq<KernelResource> reads, Func<Func<KernelResource, Fin<object>>, Fin<T>> value) => (Reads, _value) = (reads, value);
-
     public Seq<KernelResource> Reads { get; }
+
+    internal Reading(Seq<KernelResource> reads, Func<Func<KernelResource, Fin<object>>, Fin<T>> value) => (Reads, _value) = (reads, value);
 
     public Reading<TResult> Map<TResult>(Func<T, TResult> map) => new(Reads, found => _value(found).Map(map));
 
@@ -189,45 +164,25 @@ public enum LightingStyle {
 
 public sealed record MeasuredLighting {
     public required Vector3 Direction { get; init; }
-
     public required UnitsNet.Angle TurnSpread { get; init; }
-
     public required UnitsNet.Angle HeightSpread { get; init; }
-
     public required UnitsNet.Angle AngularRadius { get; init; }
-
     public required UnitsNet.Angle SizeSpread { get; init; }
-
     public required Vector3 Lamp { get; init; }
-
     public required Vector3 Surround { get; init; }
-
     public required Vector3 Key { get; init; }
-
     public required Vector3 Fill { get; init; }
-
     public required Vector3 Ambient { get; init; }
-
     public required Option<Vector3> Rim { get; init; }
-
     public required Option<Wacton.Unicolour.Temperature> Temperature { get; init; }
-
     public required float ColorGap { get; init; }
-
     public required float Ratio { get; init; }
-
     public required float Range { get; init; }
-
     public required float Exposure { get; init; }
-
     public required float Mean { get; init; }
-
     public required float Split { get; init; }
-
     public required float Backlight { get; init; }
-
     public required float Steepest { get; init; }
-
     public required LightingStyle Style { get; init; }
 
     public EffectLamp LampIn(Camera camera, float albedo = 0.18f, Option<Gamut> working = default)

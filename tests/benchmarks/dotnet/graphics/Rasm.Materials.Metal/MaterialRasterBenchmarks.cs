@@ -15,19 +15,20 @@ namespace Rasm.Materials.Metal.Benchmarks;
 public abstract class MaterialBenchmarks : MetalBenchmarks<MaterialRaster> {
     public abstract int Texels { get; init; }
 
-    private protected abstract (MaterialDesign Design, MaterialDomain.Tile Tile) Source(MetalMaterials library, PixelExtent extent);
-
     protected sealed override IO<MaterialRaster> Open
         => from library in MetalMaterials.Default
            let source = Source(library, PixelExtent.Validated(Texels, Texels).ThrowIfFail())
            from program in use(library.Compile(source.Design))
            from raster in program.Raster(source.Tile)
            select raster;
+
+    private protected abstract (MaterialDesign Design, MaterialDomain.Tile Tile) Source(MetalMaterials library, PixelExtent extent);
 }
 
 [BenchmarkCategory("Metal", "MaterialRaster", CpuCounterDiagnoser.ProcessCounters)]
 public class MaterialRasterBenchmarks : MaterialBenchmarks {
     private const float Below = 0.003f;
+
     private MaterialDesign? _design;
     private int _moves;
 
@@ -56,6 +57,14 @@ public class MaterialRasterBenchmarks : MaterialBenchmarks {
         return planes.Textures.Count;
     }
 
+    private MaterialPlanes Moved() {
+        MaterialDesign edited = DigestValidator.Required(_design).Edit(MaterialEdit.Set("cover.height", Height(_moves++))).ThrowIfFail();
+        return Resource.Follow(edited, [MaterialProperty.SpecularRoughness, MaterialProperty.Height]).Run(Scope)
+            .IfNone(static () => throw new InvalidOperationException(nameof(MaterialRaster.Follow)));
+    }
+
+    private static float Height(int move) => 0.001f * (1 + move % 2);
+
     protected override void Verify() {
         for (int move = 0; move < 2; move++) {
             float height = Below + Height(_moves);
@@ -65,12 +74,4 @@ public class MaterialRasterBenchmarks : MaterialBenchmarks {
             DigestValidator.Require(nameof(MaterialProperty.SpecularRoughness), roughness.Least.X is >= 0.25f and < 0.26f && roughness.Most.X is <= 0.75f and > 0.74f);
         }
     }
-
-    private MaterialPlanes Moved() {
-        MaterialDesign edited = DigestValidator.Required(_design).Edit(MaterialEdit.Set("cover.height", Height(_moves++))).ThrowIfFail();
-        return Resource.Follow(edited, [MaterialProperty.SpecularRoughness, MaterialProperty.Height]).Run(Scope)
-            .IfNone(static () => throw new InvalidOperationException(nameof(MaterialRaster.Follow)));
-    }
-
-    private static float Height(int move) => 0.001f * (1 + move % 2);
 }

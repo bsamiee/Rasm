@@ -26,15 +26,12 @@ namespace Rasm.RhinoCommon.Documents.Settings;
 
 public closed record PresetLocation {
     public sealed record Document(Func<RhinoDoc, DictionaryOwner> Open, Func<ArchiveHeader, DictionaryOwner> Saved) : PresetLocation;
-
     public sealed record User : PresetLocation;
-
     public sealed record Shared(FolderPath Folder) : PresetLocation;
 }
 
 public sealed record PresetEntry<T>(Guid Id, string Name, Fin<T> Value) where T : notnull {
     public Option<PresetLocation> Location { get; init; }
-
     internal Option<PresetCopy> Origin { get; init; }
 
     internal Option<(string Key, Revision Revision)> File => Origin.Bind(static origin => origin.File);
@@ -73,8 +70,12 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         Atom((Serial: 0L, Others: Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)>()));
 
     public Seq<PresetEntry<T>> Stock { get; init; }
-
     public Seq<Func<JsonNode, Fin<JsonNode>>> Migrations { get; init; }
+
+    private IO<TOut> Serialized<TOut>(IO<TOut> work)
+        => IO.liftVAsync(scope => _gate.Writer.WriteAsync(unit, scope.Token).ToUnit()).Using(_ => work, _ => IO.lift(() => ignore(_gate.Reader.TryRead(out _))));
+
+    private static IO<Unit> Failed(Error error) => IO.lift(() => Session.Failed(error));
 
     // --- [READS]
 
@@ -407,11 +408,6 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
     }
 
     private IO<Unit> Signalled(Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)> others) => _changes.SwapIO(held => (held.Serial + 1, others)).Map(unit);
-
-    private IO<TOut> Serialized<TOut>(IO<TOut> work)
-        => IO.liftVAsync(scope => _gate.Writer.WriteAsync(unit, scope.Token).ToUnit()).Using(_ => work, _ => IO.lift(() => ignore(_gate.Reader.TryRead(out _))));
-
-    private static IO<Unit> Failed(Error error) => IO.lift(() => Session.Failed(error));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

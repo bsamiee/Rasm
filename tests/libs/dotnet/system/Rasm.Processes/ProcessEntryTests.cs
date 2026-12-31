@@ -15,7 +15,7 @@ namespace Rasm.Processes.Tests;
 
 public sealed class ProcessEntryTests(Fixtures fixtures) {
 
-    // --- [PROCESS]
+    // --- [EXECUTION]
 
     [Fact]
     public async Task AFailedProgramFlushesItsCauseWithTheProcessSpanBeforeReturningFailure() {
@@ -122,7 +122,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         Assert.False(invoked.Value);
     }
 
-    // --- [HOST]
+    // --- [TELEMETRY]
 
     [Fact]
     public async Task TheApplicationOverrideRedirectsTheFinalHostErrorWithoutTouchingTheDefaultDirectory() {

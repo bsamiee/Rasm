@@ -96,7 +96,6 @@ public sealed partial class ArcCorner {
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class ArcChain {
     public Seq<CircularArc> Arcs { get; }
-
     public double Tolerance { get; }
 
     [IgnoreMember]
@@ -106,11 +105,8 @@ public sealed partial class ArcChain {
     private double[] Reached => field ??= [.. Arcs.Scan(0d, static (sum, arc) => sum + arc.Length)];
 
     public Complex Start => Arcs[0].Start;
-
     public Complex End => Arcs[^1].End;
-
     public double Length => Reached[^1];
-
     public bool IsClosed => Complex.Abs(End - Start) <= Tolerance && Length > Tolerance;
 
     public Option<double> SignedArea
@@ -122,8 +118,6 @@ public sealed partial class ArcChain {
 
     public Seq<ArcVertex> Vertices
         => (Arcs.Bind(static arc => arc.Pieces).Map(static arc => new ArcVertex(arc.Start, arc.Bulge)) + (IsClosed ? [] : Seq(new ArcVertex(End)))).Strict();
-
-    // --- [CREATION]
 
     [MethodShape]
     public static Fin<ArcChain> Validated(Seq<CircularArc> arcs, double tolerance)
@@ -166,7 +160,6 @@ public sealed partial class ArcChain {
     }
 
     private double Station(int index, double local) => double.Lerp(Reached[index], Reached[index + 1], local) / Length;
-
     private double Seam(double station) => station is 1d && IsClosed ? 0d : station;
 
     public Seq<double> ParametersAt(Complex point)
@@ -191,16 +184,6 @@ public sealed partial class ArcChain {
     public Seq<double> Crossings(Complex through, Complex direction)
         => Deduplicated(LineHits(through, direction).Map(static hit => hit.Station));
 
-    public Option<(double Station, Complex Point)> NearestCrossing(Complex through, Complex direction, Complex near, Option<ParameterSpan> range = default)
-        => toSeq(LineHits(through, direction).Filter(hit => range.ForAll(span => span.Contains(hit.Station)) && Complex.IsFinite(hit.Point - near))
-            .OrderBy(hit => Complex.Abs(hit.Point - near)).ThenBy(static hit => hit.Station)).Head;
-
-    private Seq<(double Station, Complex Point)> LineHits(Complex through, Complex direction)
-        => Arcs.Map((arc, index) =>
-            from point in arc.Meets(through, direction, Tolerance)
-            from local in arc.ParametersAt(point, Tolerance)
-            select (Station: Station(index, local), Point: point)).Flatten();
-
     public Seq<(double First, double Second, Complex Point)> Crossings(ArcChain other) {
         double tolerance = double.Max(Tolerance, other.Tolerance);
         double firstAllowance = tolerance / Length;
@@ -218,6 +201,16 @@ public sealed partial class ArcChain {
                     : held.Add(row));
     }
 
+    public Option<(double Station, Complex Point)> NearestCrossing(Complex through, Complex direction, Complex near, Option<ParameterSpan> range = default)
+        => toSeq(LineHits(through, direction).Filter(hit => range.ForAll(span => span.Contains(hit.Station)) && Complex.IsFinite(hit.Point - near))
+            .OrderBy(hit => Complex.Abs(hit.Point - near)).ThenBy(static hit => hit.Station)).Head;
+
+    private Seq<(double Station, Complex Point)> LineHits(Complex through, Complex direction)
+        => Arcs.Map((arc, index) =>
+            from point in arc.Meets(through, direction, Tolerance)
+            from local in arc.ParametersAt(point, Tolerance)
+            select (Station: Station(index, local), Point: point)).Flatten();
+
     private static STRtree<(CircularArc Arc, int Index)> Indexed(Seq<CircularArc> arcs) {
         STRtree<(CircularArc Arc, int Index)> tree = new();
         arcs.Map(static (arc, index) => (Item: arc, Index: index)).Iter(row => tree.Insert(EnvelopeOf(row.Item), (row.Item, row.Index)));
@@ -233,9 +226,7 @@ public sealed partial class ArcChain {
     // --- [TRANSFORMS]
 
     public ArcChain Reversed() => new(Arcs.Rev().Map(static arc => arc.Reversed()).Strict(), Tolerance);
-
     public Fin<ArcChain> Joined(ArcChain next) => Validated(Arcs + next.Arcs, double.Max(Tolerance, next.Tolerance));
-
     public Fin<ArcChain> Symmetric(Complex through, Complex direction) => Mirrored(through, direction).Bind(mirror => Joined(mirror.Reversed()));
 
     public Fin<ArcChain> SubChain(double from, double to)

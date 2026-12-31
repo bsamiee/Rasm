@@ -29,13 +29,9 @@ public enum SqliteSynchronous {
 public sealed record SqliteAddress(Option<FilePath> Path = default, Option<StoreSchema> Schema = default, Option<NodaTime.Duration> BusyTimeout = default,
     Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress {
     public Option<SqliteSynchronous> Synchronous { get; init; }
-
     public Option<int> WalAutoCheckpointPages { get; init; }
-
     public bool PoolReaders { get; init; } = true;
-
     public int MaxReaders { get; init; } = Environment.ProcessorCount;
-
     public int ProgressInterval { get; init; } = 1_000;
 
     public static Operation<T> Session<T>(Func<DataConnection, IO<T>> work, SqlAccess access = SqlAccess.Read, Option<IsolationLevel> isolation = default)

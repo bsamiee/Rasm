@@ -16,6 +16,7 @@ namespace Rasm.Metal.Tests;
 
 public sealed class GainMapReader : IDisposable {
     private readonly CIContext _context = CIContext.Create();
+
     private readonly CGColorSpace _linear = CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)
         ?? throw new InvalidOperationException(nameof(CGColorSpaceNames.ExtendedLinearSrgb));
 
@@ -49,6 +50,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     private static readonly ColorEncoding s_linearSrgb = new(Gamut.StandardRgb, new Transfer.Linear());
     private static readonly Vector4 s_shadow = new(0.25f, 0.25f, 0.25f, 1f);
     private static readonly Vector4 s_highlight = new(4f, 4f, 4f, 1f);
+
     private static readonly PixelFrame s_scene = new(default, s_extent, s_extent, new PixelContent.Colors(AlphaConvention.Associated, s_linearSrgb),
         PixelSamples.Fill(s_extent.Width, s_extent.Height, static sample => sample.X < s_extent.Width / 2 ? s_shadow : s_highlight));
 

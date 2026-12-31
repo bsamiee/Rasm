@@ -51,7 +51,6 @@ public sealed partial class Quality {
 
 public sealed record Conditions(Tolerances Tolerances) {
     public Quality Quality { get; init; } = Quality.Final;
-
     public Option<IProgress<double>> Progress { get; init; }
 
     public static implicit operator Conditions(Tolerances tolerances) => new(tolerances);

@@ -23,7 +23,6 @@ public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther) {
 
 public sealed record Closest(params Seq<GeometryBase> To) {
     public Option<double> Within { get; init; }
-
     public bool Threaded { get; init; } = true;
 
     // --- [PAIRS]

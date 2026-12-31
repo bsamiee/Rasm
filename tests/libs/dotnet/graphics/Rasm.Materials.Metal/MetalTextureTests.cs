@@ -19,8 +19,6 @@ public sealed class MetalTextureTests : IDisposable {
 
     private readonly MetalMaterials _library = MetalMaterials.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
 
-    public void Dispose() => _library.Dispose();
-
     [Fact]
     public async Task ARasterKeepsTheHeightsItWasGivenOnceTheirOwnerLetsGoAndLeasesAgain() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -64,4 +62,6 @@ public sealed class MetalTextureTests : IDisposable {
             from submission in Submission.Of(command)
             from completed in submission.Completed
             select completed).Bracket();
+
+    public void Dispose() => _library.Dispose();
 }

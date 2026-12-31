@@ -56,46 +56,39 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     internal const char ScopeSeparator = '/';
 
-    private SettingsNode(SettingsRoot root) => Root = root;
-
-    private SettingsRoot Root { get; }
-
-    public Seq<string> Path { get; private init; }
-
-    public bool Hidden { get; init; }
+    private static readonly ConditionalWeakTable<Skin, Atom<uint>> s_skinChanges = [];
 
     public static SettingsNode Application { get; } = new(root: default);
-
     public static SettingsNode Options { get; } = Application.Child(nameof(Options));
-
     internal static SettingsNode Appearance { get; } = Options.Child(nameof(Appearance));
 
-    public static SettingsNode Of(Guid plugIn) => new(plugIn);
+    private SettingsRoot Root { get; }
+    public Seq<string> Path { get; private init; }
+    public bool Hidden { get; init; }
 
-    public static SettingsNode Of(Command command) => new(command);
-
-    public static SettingsNode Of(Skin skin) => new(skin);
-
-    public static SettingsNode WindowPositions(Guid plugIn) => new(new SettingsRoot.WindowPositions(plugIn));
+    private SettingsNode(SettingsRoot root) => Root = root;
 
     public static Fin<SettingsNode> Current => Session.Current.Bind(For);
-
-    internal static Fin<SettingsNode> For(HostSession owner) => owner.PlugIn.Bind(_ => owner.Product).Map(Of);
-
     public string Scope => string.Join(ScopeSeparator, Path);
-
-    public SettingsNode Child(string key) => this with { Path = Path.Add(key) };
 
     public IO<Option<PersistentSettings>> Existing
         => IO.lift(() => Root.Settings.Map(root => Path.Fold(Some(root), static (held, key) => held.Bind(parent => parent.TryGetChild(key, out PersistentSettings child) ? Some(child) : None)))).OnMainThread;
 
     public IO<PersistentSettings> Created => IO.lift(() => Root.Settings.Map(root => Path.Fold(root, static (parent, key) => parent.AddChild(key)))).OnMainThread;
 
+    private static Atom<uint> Changes(Skin skin) => s_skinChanges.GetValue(skin, static _ => Atom(0u));
+    public static SettingsNode Of(Guid plugIn) => new(plugIn);
+    public static SettingsNode Of(Command command) => new(command);
+    public static SettingsNode Of(Skin skin) => new(skin);
+    public static SettingsNode WindowPositions(Guid plugIn) => new(new SettingsRoot.WindowPositions(plugIn));
+    internal static Fin<SettingsNode> For(HostSession owner) => owner.PlugIn.Bind(_ => owner.Product).Map(Of);
+
+    public SettingsNode Child(string key) => this with { Path = Path.Add(key) };
+    public IConfigurationProvider Build(IConfigurationBuilder builder) => new SettingsConfigurationProvider(this);
+
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(() => Root.Settings.Map<StoreInterpreter>(_ => new SettingsInterpreter(now, this,
             Conversions.Present(Root is null or Skin || Root.Owner.IsSome, Saved)))).OnMainThread;
-
-    public IConfigurationProvider Build(IConfigurationBuilder builder) => new SettingsConfigurationProvider(this);
 
     // --- [READS]
 
@@ -174,12 +167,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     // --- [EVENTS]
 
-    private static readonly ConditionalWeakTable<Skin, Atom<uint>> s_skinChanges = [];
-
-    private static Atom<uint> Changes(Skin skin) => s_skinChanges.GetValue(skin, static _ => Atom(0u));
-
     public HostEvent<Unit> Saved => Root is Skin skin ? HostEvent.Of(Changes(skin)).Signal() : Saves.Signal();
-
     public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino => Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
 
     private HostEvent<PersistentSettingsSavedEventArgs> Saves

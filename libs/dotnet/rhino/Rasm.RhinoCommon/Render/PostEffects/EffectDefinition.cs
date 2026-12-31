@@ -33,6 +33,7 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
         get => field ?? Fault.Of(RhinoReason.Unsupported, typeof(TState));
         init;
     }
+
     public Option<Func<TState, EffectFrame, EffectChannels<Memory2D<float>>, IO<Unit>>> Cpu { get; init; }
     public Option<Preference<TState>> Saved { get; init; }
     public Func<TState, Seq<RenderChannel>> Needs { get; init; } = static _ => [];
@@ -41,6 +42,7 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
     public Func<TState, bool> CanSynchronize { get; init; } = static _ => true;
     public Seq<Func<RhinoDoc, StateSource<TState>, HostView.Section>> Sections { get; init; }
     public Option<string> Help { get; init; }
+
     [field: MaybeNull]
     public JsonTypeInfo<TState> Codec {
         get => field ?? RhinoJson.Info<TState>();
@@ -48,7 +50,6 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
     }
 
     public string Encoded(TState state) => JsonSerializer.Serialize(state, Codec);
-
     public Fin<TState> Decoded(string text) => RhinoJson.Decoded(typeof(TState).Name, () => JsonSerializer.Deserialize(text, Codec));
 
     public IO<TState> Restored(Option<string> text)

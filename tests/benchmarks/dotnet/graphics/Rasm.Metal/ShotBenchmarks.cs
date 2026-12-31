@@ -19,7 +19,6 @@ public class ShotBenchmarks : RendererBenchmarks {
     private const double Rate = 24d;
 
     private static readonly EffectContext s_print = new(PixelExtent.Validated(1280, 720).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb);
-
     private static readonly Clip s_clip = new("dancer.mov");
 
     private readonly EffectChain _chain = EffectCatalog.Standard.Chain(CodedVideo.PacketLoss with { Clip = s_clip }).ThrowIfFail();
@@ -55,6 +54,13 @@ public class ShotBenchmarks : RendererBenchmarks {
         return Drawn(Frames - 1 - _next++ % Frames, rendering: 0);
     }
 
+    private PixelFrame Drawn(int frame, int rendering)
+        => Resource.Rendered(_chain.Graph(_street[frame], s_print with {
+            Time = NodaTime.Duration.FromSeconds(frame / Rate),
+            Shot = new Shot(Rate, number => new UInt128((ulong)rendering, (ulong)number), (number, _) => (_street[number], s_print)),
+            Clips = [(s_clip.Source, DigestValidator.Required(_dancer))],
+        }, _files).Run().Root, s_print.Extent).Run();
+
     protected override void Verify() {
         int fresh = _rendering + _next / Frames + 1;
         (PixelFrame sought, PixelFrame shown, PixelFrame earlier) = (Drawn(Frames / 2, fresh), Drawn(Frames / 2, rendering: 0), Drawn(Frames / 2 - 1, rendering: 0));
@@ -62,11 +68,4 @@ public class ShotBenchmarks : RendererBenchmarks {
         (_rendering, _next) = (fresh + 1, 0);
         DigestValidator.Require(nameof(Back), sought.Digest == shown.Digest && shown.Digest != earlier.Digest);
     }
-
-    private PixelFrame Drawn(int frame, int rendering)
-        => Resource.Rendered(_chain.Graph(_street[frame], s_print with {
-            Time = NodaTime.Duration.FromSeconds(frame / Rate),
-            Shot = new Shot(Rate, number => new UInt128((ulong)rendering, (ulong)number), (number, _) => (_street[number], s_print)),
-            Clips = [(s_clip.Source, DigestValidator.Required(_dancer))],
-        }, _files).Run().Root, s_print.Extent).Run();
 }

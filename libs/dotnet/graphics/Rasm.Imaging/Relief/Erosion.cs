@@ -25,15 +25,11 @@ public sealed record ErosionGround(
     float Strength) {
     public UnitsNet.Length Scale { get; init; }
 
-    // --- [WATER]
-
     public float Gathering { get; init; }
     public UnitsNet.ReciprocalLength Soaking { get; init; }
     public UnitsNet.Length Drying { get; init; }
     public UnitsNet.Length Clinging { get; init; } = UnitsNet.Length.FromMillimeters(0.05d);
     public UnitsNet.ReciprocalLength Shedding { get; init; }
-
-    // --- [WEAR]
 
     public float Selectivity { get; init; }
     public float Beating { get; init; }
@@ -41,8 +37,6 @@ public sealed record ErosionGround(
     public float Capacity { get; init; }
     public UnitsNet.ReciprocalLength Abrasion { get; init; }
     public UnitsNet.ReciprocalLength Settling { get; init; }
-
-    // --- [SUBSTANCES]
 
     public (UnitsNet.Length First, UnitsNet.Length Second) Dissolving { get; init; }
     public (UnitsNet.ReciprocalLength First, UnitsNet.ReciprocalLength Second) Fixing { get; init; }
@@ -71,13 +65,9 @@ public sealed record Erosion(ReliefGrid Grid, ReliefErosion Process) {
     public int Channel { get; init; }
     public Option<ReliefMesh> Mesh { get; init; }
 
-    // --- [WEATHER]
-
     public Option<Picture> Sky { get; init; }
     public Option<Picture> Supply { get; init; }
     public Option<Picture> Facing { get; init; }
-
-    // --- [GROUND]
 
     public Option<Picture> Hardness { get; init; }
     public Option<Picture> Pores { get; init; }

@@ -23,9 +23,7 @@ public sealed record AmbientFluid : INamedValues<AmbientFluid> {
     public static Seq<(string Name, AmbientFluid Value)> NamedValues { get; } = [(nameof(Air), Air), (nameof(Water), Water)];
 
     public UnitsNet.Temperature Temperature { get; init; } = UnitsNet.Temperature.FromKelvins(293.15);
-
     public Density Density { get; init; } = Density.FromKilogramsPerCubicMeter(1.204);
-
     public KinematicViscosity Viscosity { get; init; } = KinematicViscosity.FromSquareMetersPerSecond(1.516e-5);
 
     [Range(0d, 1d)] public float Oxygen { get; init; } = 0.232f;
@@ -37,13 +35,9 @@ public sealed record AmbientFluid : INamedValues<AmbientFluid> {
 
 public sealed record Matter {
     public Followed<UnitsNet.Temperature> Temperature { get; init; }
-
     public Followed<float> Fuel { get; init; }
-
     public Followed<Density> Smoke { get; init; }
-
     public Followed<float> Products { get; init; }
-
     public Followed<Vector3> Color { get; init; } = Vector3.One;
 
     internal (simulation_matter Record, Seq<FieldPart.Following> Follows) Stated(nint within, UnitsNet.Temperature otherwise) {
@@ -62,7 +56,6 @@ public sealed record MatterRates {
     public Followed<Frequency> Fuel { get; init; }
     public Followed<Frequency> Smoke { get; init; }
     public Followed<Frequency> Products { get; init; }
-
     public Followed<Frequency> Color { get; init; }
 
     public static MatterRates Alike(Followed<Frequency> rate) => new() { Temperature = rate, Fuel = rate, Smoke = rate, Products = rate };
@@ -84,7 +77,6 @@ public sealed record MatterRates {
 
 public closed record FluidSupply(Matter Matter) {
     public sealed record Toward(Matter Matter, MatterRates Rates) : FluidSupply(Matter);
-
     public sealed record Added(Matter Matter) : FluidSupply(Matter);
 
     public sealed record Total(MassFlow Fuel = default, MassFlow Smoke = default, MassFlow Products = default)
@@ -112,23 +104,14 @@ public closed record FluidSupply(Matter Matter) {
 
 public sealed record FluidSource(SimulationShape Shape) {
     public Option<FluidSupply> Supply { get; init; }
-
     public Followed<float> Fraction { get; init; }
-
     public Followed<Frequency> Replacement { get; init; }
-
     public Followed<Vector3> Velocity { get; init; }
-
     public Mouth Mouth { get; init; } = Mouth.Default;
-
     public Followed<Frequency> Push { get; init; }
-
     public Followed<Vector3> Force { get; init; }
-
     public Followed<Frequency> Expansion { get; init; }
-
     public NodaTime.Duration Start { get; init; }
-
     public Option<NodaTime.Duration> End { get; init; }
 
     internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(AmbientFluid medium) {
@@ -152,39 +135,24 @@ public sealed record FluidSource(SimulationShape Shape) {
 
 public sealed record FluidScene {
     public Steam Vapor { get; init; } = Steam.Default;
-
     public Mixture Mixture { get; init; } = Mixture.Single;
-
     public AmbientFluid Medium { get; init; } = AmbientFluid.Air;
-
     public Vector3 Wind { get; init; }
-
     public Seq<AirLevel> Levels { get; init; }
-
     public UnitsNet.Length Elevation { get; init; }
-
     public Followed<Frequency> Drag { get; init; }
-
     public Vector3 Gravity { get; init; } = new(0f, 0f, -9.81f);
-
     public float Buoyancy { get; init; } = 1f;
-
     public KinematicViscosity Diffusivity { get; init; }
-
     public Followed<Frequency> Confinement { get; init; }
 
     [Range(0d, 1d)] public float Sharpness { get; init; } = 1f;
 
     public MatterRates Fading { get; init; } = new();
-
     public Option<Fuel> Fuel { get; init; }
-
     public Seq<FluidSource> Sources { get; init; }
-
     public Seq<SimulationBody> Bodies { get; init; }
-
     public NodaTime.Duration Renewal { get; init; }
-
     public Seq<FluidQuantity> Tracked { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
@@ -231,7 +199,6 @@ public sealed record FluidResolution(UnitsNet.Length Cell) {
     [Range(1, SimulationNative.simulation_most_cycles)] public uint Cycles { get; init; } = 4u;
 
     public PressureSolver Solver { get; init; }
-
     public FluidScheme Scheme { get; init; }
 
     [Range(0d, 1d)] public float Sleep { get; init; }

@@ -24,10 +24,13 @@ internal sealed class ScaleTicks(Axis.Continuous axis) {
     private const int ReadoutDigits = 3;
 
     private static readonly Seq<(int Mantissa, int Shift, int Divisions)> s_decade = [(1, 0, 5), (2, 0, 4), (5, 0, 5), (1, 1, 5)];
+
     private static readonly Seq<(double Step, int Divisions)> s_sixtieths = [
         .. s_decade.Map(static row => (row.Mantissa * Math.Pow(10d, row.Shift), row.Divisions)), (15d, 3), (30d, 3),
     ];
+
     private static readonly Seq<(double Step, int Divisions)> s_degrees = [.. s_sixtieths, (45d, 3), (90d, 3), (180d, 4), (360d, 4)];
+
     private static readonly Seq<(double Step, int Divisions)> s_clock = [
         .. s_sixtieths, .. s_sixtieths.Map(static row => (row.Step * NodaConstants.SecondsPerMinute, row.Divisions)),
         .. Seq<(double Hours, int Divisions)>((1d, 4), (2d, 4), (3d, 3), (6d, 6), (12d, 4), (NodaConstants.HoursPerDay, 4))
@@ -39,9 +42,7 @@ internal sealed class ScaleTicks(Axis.Continuous axis) {
     private double Unit { get; } = axis.Scale.Stepped(1d).Step is > 0d and < double.PositiveInfinity and var size ? size : 1d;
 
     private double Pitch => _scale.Step is > 0d and < double.PositiveInfinity and var step ? step : 0d;
-
     private double Origin => double.IsFinite(_scale.Origin) ? _scale.Origin : 0d;
-
     private double Reference => _scale.Origin is > 0d and < double.PositiveInfinity and var origin ? origin : Unit;
 
     // --- [INTERVALS]
@@ -65,6 +66,8 @@ internal sealed class ScaleTicks(Axis.Continuous axis) {
         static bool Reaches(double step, double least) => step >= least || (float)step == (float)least;
     }
 
+    internal float Snapped(float value, int steps, float least) => axis.Rounded(value, steps, Interval(least).Map(static nice => nice.Step), Origin);
+
     private Option<(double Step, int Divisions)> Interval(float least) {
         double needed = double.Max(double.Max(Share(least) * Math.Abs((double)axis.Domain.Span), axis.Quantum), Pitch);
         return (Nice(needed / Unit, _scale.Notation switch {
@@ -78,8 +81,6 @@ internal sealed class ScaleTicks(Axis.Continuous axis) {
         bool Lands(double step)
             => Pitch is 0d || (step / Pitch is var count && double.Round(count, MidpointRounding.ToEven) is >= 1d and var whole && count.AlmostEqualRelative(whole, 1e-6d));
     }
-
-    internal float Snapped(float value, int steps, float least) => axis.Rounded(value, steps, Interval(least).Map(static nice => nice.Step), Origin);
 
     // --- [DOMAINS]
 
@@ -241,6 +242,8 @@ internal sealed class CalendarTicks(Axis.Time axis) {
 
     private readonly CalendarSystem _calendar = axis.Calendar.IfNone(CalendarSystem.Iso);
     private readonly Instant _start = axis.Moment(axis.Domain.Low);
+
+    // --- [TICKS]
 
     internal Seq<Tick> Ticks(float least) {
         ((PeriodUnits Unit, int Count) major, Option<(PeriodUnits Unit, int Count)> minor) = Intervals(least);

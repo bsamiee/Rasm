@@ -26,21 +26,14 @@ public readonly union FrameTexture(IMTLTexture, TextureLease) {
 
 public record FrameOrder {
     public WorkPace Pace { get; init; } = WorkPace.Frame;
-
     public Option<IMTL4CommandQueue> Queue { get; init; }
-
     public Seq<(IMTLSharedEvent Event, ulong Value)> Waits { get; init; }
-
     public Seq<(IMTLSharedEvent Event, ulong Value)> Signals { get; init; }
-
     public Option<TemporalHistory> History { get; init; }
-
     public bool Reset { get; init; }
-
     private Option<(IMTL4CommandQueue Queue, IMTLSharedEvent Event)> Turn { get; init; }
 
     internal Option<FrameTextures> Textures => Optional(this as FrameTextures);
-
     internal FrameOrder Apart => this with { Queue = None, Waits = [], Signals = [], History = None };
 
     internal Fin<FrameOrder> Ordered(IMTLDevice device)
@@ -50,7 +43,6 @@ public record FrameOrder {
         })).As().Map(ordered => ordered.IfNone(this));
 
     internal Unit Followed() => Turn.Iter(static turn => turn.Queue.WaitForEvent(turn.Event, 2));
-
     internal Unit Raised() => Signals.Filter(static signal => signal.Event.SignaledValue < signal.Value).Iter(static signal => signal.Event.SignaledValue = signal.Value);
 
     internal virtual Fin<Unit> Kept(CommandResources resources) => Turn.Iter(turn => resources.Keep(turn.Event));
@@ -58,7 +50,6 @@ public record FrameOrder {
 
 public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<PlaneRole, FrameTexture> Guides) : FrameOrder {
     public Option<Rectangle> Region { get; init; }
-
     public bool Settled { get; init; }
 
     internal bool Writable(IMTLDevice device) {

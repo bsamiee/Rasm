@@ -19,14 +19,27 @@ public closed record EffectLamp {
     public sealed record Face(
         Vector3 Center, Vector3 Across, Vector3 Up, Vector3 Radiance) : EffectLamp {
         public bool Round { get; init; }
+
         [Range(0d, 1024d)][Usual(0d, 16d)] public float Focus { get; init; }
+
         [Range(-1d, 0.5d)] public float Edge { get; init; }
+
         [Range(-1d, 1d)] public float Fade { get; init; }
+
         public Option<Angle> Beam { get; init; }
+
         [Range(0d, 1d)] public float Blend { get; init; } = 0.15f;
     }
 
     public sealed record Tube(Vector3 Start, Vector3 End, UnitsNet.Length Radius, Vector3 Radiance) : EffectLamp;
+
+    internal Vector4 Middle
+        => this switch {
+            Distant { Direction: var direction } => new(direction, 0f),
+            Sphere { Center: var center } => new(center, 1f),
+            Face { Center: var center } => new(center, 1f),
+            Tube { Start: var start, End: var end } => new((start + end) / 2f, 1f),
+        };
 
     public static EffectLamp Facing(Vector4 place, Vector3 irradiance, Angle radius) {
         float half = float.Clamp((float)radius.Radians, 0.00465f, 1.5f);
@@ -53,8 +66,6 @@ public closed record EffectLamp {
         UnitsNet.Length Sized(UnitsNet.Length side) => UnitsNet.Length.FromMeters(Vector3.TransformNormal(Vector3.UnitX, frame).Length() * (float)side.Meters);
     }
 
-    // --- [RECORD]
-
     public static EffectLamp Of(shading_light light)
         => light.shape switch {
             shading_light_shape.distant => new Distant(light.center, light.radiance) { Radius = Angle.FromRadians(light.angular_radius) },
@@ -78,14 +89,6 @@ public closed record EffectLamp {
                 shape = shading_light_shape.tube, center = (start + end) / 2f, across = (end - start) / 2f, radiance = tube.Radiance,
                 up = (float)tube.Radius.Meters * Vector3.Normalize(Vector3.Cross(end - start, float.Abs(end.Y - start.Y) < 0.9f * Vector3.Distance(start, end) ? Vector3.UnitY : Vector3.UnitX)),
             },
-        };
-
-    internal Vector4 Middle
-        => this switch {
-            Distant { Direction: var direction } => new(direction, 0f),
-            Sphere { Center: var center } => new(center, 1f),
-            Face { Center: var center } => new(center, 1f),
-            Tube { Start: var start, End: var end } => new((start + end) / 2f, 1f),
         };
 }
 

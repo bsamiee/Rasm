@@ -41,13 +41,9 @@ public enum OffsetStop {
 
 public sealed record OffsetCurves(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<Curve> Opposite { get; init; }
-
     public Option<(OffsetStop Stop, double SampledDeviation, int SpineControlPoints, uint Refinements)> Report { get; init; }
-
     public Seq<Curve> Rails { get; init; }
-
     public Seq<Curve> Sections { get; init; }
-
     public Seq<Brep> Ribbons { get; init; }
 
     public override Seq<GeometryBase> Geometry => [.. Values, .. Opposite, .. Rails, .. Sections, .. Ribbons];
@@ -86,11 +82,8 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
 
     public sealed record InPlane(Plane Plane, OffsetReach Reach) : CurveOffset {
         public CurveOffsetCornerStyle Corners { get; init; } = CurveOffsetCornerStyle.Sharp;
-
         public CurveOffsetEndStyle Ends { get; init; } = CurveOffsetEndStyle.None;
-
         public bool Loose { get; init; }
-
         public bool BothSides { get; init; }
     }
 
@@ -100,21 +93,15 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
 
     public sealed record OffSurface(Surface Surface, OffsetReach Reach) : CurveOffset {
         public bool Tangent { get; init; }
-
         public Option<int> MaxRefinements { get; init; }
-
         public Option<nuint> MaxControlPoints { get; init; }
     }
 
     public sealed record Ribbon(Vector3d Normal, OffsetReach Reach) : CurveOffset {
         public double BlendRadius { get; init; }
-
         public Option<CurveRebuild> Fit { get; init; }
-
         public bool AlignSections { get; init; }
-
         public RibbonOffsetSurfaceMethod Surfaces { get; init; }
-
         public Option<Seq<Curve>> SweepSections { get; init; }
     }
 

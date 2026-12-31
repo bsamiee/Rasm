@@ -46,6 +46,15 @@ public class BakeBenchmarks {
             cancellationToken: Cancellation);
     }
 
+    [Benchmark]
+    public Seq<Guid> Update() {
+        BakeCase fixture = DigestValidator.Required(_case);
+        Revision revision = ReferenceEquals(_last?.Revision, fixture.Shifted) ? fixture.Initial : fixture.Shifted;
+        Seq<Guid> ids = DigestValidator.Required(_scope).Run(revision.Write);
+        _last = (revision, ids);
+        return ids;
+    }
+
     private (Revision Initial, Revision Shifted) Revisions(RhinoDoc document) {
         const int Bays = 64;
         Random random = new(361);
@@ -57,14 +66,12 @@ public class BakeBenchmarks {
         return (new(anchors, initial.Into(document).Map(static baked => baked.Objects)), new(shifted, moved.Into(document).Map(static baked => baked.Objects)));
     }
 
-    [Benchmark]
-    public Seq<Guid> Update() {
-        BakeCase fixture = DigestValidator.Required(_case);
-        Revision revision = ReferenceEquals(_last?.Revision, fixture.Shifted) ? fixture.Initial : fixture.Shifted;
-        Seq<Guid> ids = DigestValidator.Required(_scope).Run(revision.Write);
-        _last = (revision, ids);
-        return ids;
-    }
+    private static IO<Unit> Validated(BakeCase fixture, Revision revision, Seq<Guid> ids)
+        => IO.lift(() => {
+            DigestValidator.Require("Bake updated the existing anchor identities", ids.Count == revision.Points.Length && ids == fixture.Original);
+            DigestValidator.Require("Rhino contains the revised anchor points", ids.Index().All(row =>
+                fixture.Document.Objects.FindId(row.Item) is PointObject point && point.PointGeometry.Location == revision.Points[row.Index]));
+        }).OnMainThread >> UndoRecords.Purge(fixture.Document, new UndoPurge.Records { PurgeDeletedObjects = true }).Map(unit);
 
     [IterationCleanup]
     public void Cleanup()
@@ -73,11 +80,4 @@ public class BakeBenchmarks {
 
     [GlobalCleanup]
     public void Close() => RhinoBenchHost.CloseSession(ref _scope);
-
-    private static IO<Unit> Validated(BakeCase fixture, Revision revision, Seq<Guid> ids)
-        => IO.lift(() => {
-            DigestValidator.Require("Bake updated the existing anchor identities", ids.Count == revision.Points.Length && ids == fixture.Original);
-            DigestValidator.Require("Rhino contains the revised anchor points", ids.Index().All(row =>
-                fixture.Document.Objects.FindId(row.Item) is PointObject point && point.PointGeometry.Location == revision.Points[row.Index]));
-        }).OnMainThread >> UndoRecords.Purge(fixture.Document, new UndoPurge.Records { PurgeDeletedObjects = true }).Map(unit);
 }

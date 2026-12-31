@@ -6,10 +6,6 @@ namespace Rasm.Geometry.Curves;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlanarCircle(Complex Center, double Radius) {
-    public Complex At(double angle) => Center + Complex.FromPolarCoordinates(Radius, angle);
-
-    public double Distance(Complex point) => Complex.Abs(point - Center) - Radius;
-
     public static Fin<PlanarCircle> Centered(Complex first, Complex second, Complex through, Complex direction) {
         Complex chord = second - first;
         Complex center = through + direction * (chord.Dot(first / 2d + second / 2d - through) / chord.Dot(direction));
@@ -35,6 +31,9 @@ public sealed record PlanarCircle(Complex Center, double Radius) {
             GeometryReason.Degenerate, (first, second, third))
             .Map(_ => new PlanarCircle(center, radius));
     }
+
+    public Complex At(double angle) => Center + Complex.FromPolarCoordinates(Radius, angle);
+    public double Distance(Complex point) => Complex.Abs(point - Center) - Radius;
 
     public Seq<Complex> Crossings(PlanarCircle other, double tolerance) {
         Complex axis = other.Center - Center;
@@ -87,13 +86,9 @@ public sealed record CircularArc {
     private static readonly Seq<Complex> s_cardinals = [Complex.One, Complex.ImaginaryOne, -Complex.One, -Complex.ImaginaryOne];
 
     public Complex Center { get; }
-
     public Complex Start { get; }
-
     public Complex End { get; }
-
     public double Sweep { get; }
-
     public double Bulge { get; }
 
     public CircularArc(Complex center, Complex start, double sweep)
@@ -101,21 +96,11 @@ public sealed record CircularArc {
 
     private CircularArc(Complex center, Complex start, Complex end, double sweep, double bulge) => (Center, Start, End, Sweep, Bulge) = (center, start, end, sweep, bulge);
 
-    public static CircularArc Between(Complex start, Complex end, double bulge = 0d)
-        => double.Abs(bulge) > Flat
-            ? new((start + end) / 2d + Complex.ImaginaryOne * (end - start) * ((1d - bulge) * (1d + bulge) / (4d * bulge)), start, end, 4d * double.Atan(bulge), bulge)
-            : new(Complex.Infinity, start, end, 0d, 0d);
-
     public bool IsLine => Sweep is 0d;
-
     public double Radius => Complex.Abs(Start - Center);
-
     public PlanarCircle Circle => new(Center, Radius);
-
     public double Length => IsLine ? Complex.Abs(End - Start) : Radius * double.Abs(Sweep);
-
     public double Curvature => Radius is > 0d and < double.PositiveInfinity && !IsLine ? double.Sign(Sweep) / Radius : 0d;
-
     public double Sagitta => IsLine ? 0d : 2d * Radius * double.Pow(double.Sin(Sweep / 4d), 2d);
 
     public double SignedSegmentArea
@@ -130,12 +115,22 @@ public sealed record CircularArc {
             .Filter(direction => !IsLine && Euclid.Modulus((direction / (Start - Center)).Phase * double.Sign(Sweep), double.Tau) <= double.Abs(Sweep))
             .Map(direction => Center + direction * Radius)).Map(static at => at.Raised).Strict());
 
+    internal Seq<CircularArc> Pieces {
+        get {
+            double halves = double.Abs(Sweep) / double.Pi;
+            int count = halves <= 1.5d ? 1 : (int)double.Ceiling(halves);
+            return toSeq(Range(0, count)).Map(piece => Part((double)piece / count, (piece + 1d) / count)).Strict();
+        }
+    }
+
+    public static CircularArc Between(Complex start, Complex end, double bulge = 0d)
+        => double.Abs(bulge) > Flat
+            ? new((start + end) / 2d + Complex.ImaginaryOne * (end - start) * ((1d - bulge) * (1d + bulge) / (4d * bulge)), start, end, 4d * double.Atan(bulge), bulge)
+            : new(Complex.Infinity, start, end, 0d, 0d);
+
     public Complex At(double t) => t is 1d ? End : IsLine ? Start + (End - Start) * t : Start + Turned(Start - Center, t * Sweep);
-
     public Complex Velocity(double t) => IsLine ? End - Start : Complex.ImaginaryOne * Sweep * (At(t) - Center);
-
     public Complex Tangent(double t) => Velocity(t) / Length;
-
     public Complex Normal(double t) => Complex.ImaginaryOne * Tangent(t);
 
     public static Seq<CircularArc> Joined(Seq<CircularArc> lines, double tolerance, double angularTolerance = 1e-3d) {
@@ -229,14 +224,6 @@ public sealed record CircularArc {
 
     internal CircularArc Part(double from, double to)
         => (from, to) is (0d, 1d) ? this : new(Center, At(from), At(to), Sweep * (to - from), double.Tan(Sweep * (to - from) / 4d));
-
-    internal Seq<CircularArc> Pieces {
-        get {
-            double halves = double.Abs(Sweep) / double.Pi;
-            int count = halves <= 1.5d ? 1 : (int)double.Ceiling(halves);
-            return toSeq(Range(0, count)).Map(piece => Part((double)piece / count, (piece + 1d) / count)).Strict();
-        }
-    }
 
     public Seq<Complex> Flattened(double tolerance, bool includeEnd = true) {
         int count = IsLine ? 1 : int.Max(1, (int)double.Ceiling(double.Abs(Sweep) / (4d * double.Asin(double.Sqrt(double.Min(1d, tolerance / Radius) / 2d)))));

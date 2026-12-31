@@ -12,18 +12,11 @@ public sealed record GroundPlanting(GroundCover Cover, params Seq<GroundPlant> P
     public static GroundPlanting Wheat { get; } = new(GroundCover.Field, GroundPlant.Wheat);
 
     public WeatherStorm Storm { get; init; } = WeatherStorm.Shower;
-
     public GroundSnow Snow { get; init; } = GroundSnow.Fresh;
-
     public Option<EffectLamp.Distant> Sun { get; init; }
-
     public Vector3 Sky { get; init; } = new(0.8f);
-
     public NodaTime.Duration Time { get; init; }
-
     public Option<KernelResource> Terrain { get; init; }
-
     public Option<KernelResource> Density { get; init; }
-
     public Option<KernelResource> Sunlight { get; init; }
 }

@@ -12,8 +12,6 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record LitRelief {
-    private static readonly ReliefGrid s_texels = new(UnitsNet.Length.FromMeters(1));
-
     public sealed record Raised([property: Range(-1024d, 1024d)][property: Usual(-24d, 24d)] float Height = 8f) : LitRelief {
         [Range(0d, 256d)]
         [Usual(0d, 8d)]
@@ -21,6 +19,8 @@ public closed record LitRelief {
     }
 
     public sealed record Scene : LitRelief;
+
+    private static readonly ReliefGrid s_texels = new(UnitsNet.Length.FromMeters(1));
 
     internal EffectNeeds Needs => this is Scene ? new() { OptionalGuides = [PlaneRole.Normal] } : EffectNeeds.None;
 
@@ -33,15 +33,12 @@ public closed record LitRelief {
         };
 
     private static Picture Even(Picture heights, float deviation) => deviation > 0f ? new Picture.Filtered(heights, new ImageFilter.Gaussian(deviation, WrapMode.Clamp)) : heights;
-
     private static Picture.Transformed Turned(Picture normals, Matrix4x4 turn) => new(normals, new ColorTransform.Affine(turn * Matrix4x4.CreateScale(1f, -1f, 1f)));
 }
 
 public sealed partial record IndirectLight : IEffect<IndirectLight> {
     public Option<Coverage> Sources { get; init; }
-
     public Option<Coverage> Walls { get; init; }
-
     public Option<LitRelief> Relief { get; init; }
 
     public EffectNeeds Needs

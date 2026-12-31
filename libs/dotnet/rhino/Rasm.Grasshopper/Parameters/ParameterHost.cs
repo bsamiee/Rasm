@@ -46,6 +46,8 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         AttachDefinition();
     }
 
+    public Guid CustomIoId => s_definition.Id;
+
     private void Initialize() {
         _ = s_definition.Initial.Iter(tree => LoadNewPersistentData(tree));
         AttachDefinition();
@@ -59,8 +61,6 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         _ = s_definition.Bind(this);
     }
 
-    public Guid CustomIoId => s_definition.Id;
-
     public override void Store(GrasshopperIO.IWriter writer) {
         base.Store(writer);
         _ = _stored.Iter(stored => stored.Restore(writer, PersistentData));
@@ -69,7 +69,6 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     // --- [COLLECTION]
 
     public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = AcceptedValues<T>.Held(value); }
-
     public override IPresets? PresetsWeak => this.LosesPresetsInCluster ? null : base.PresetsWeak;
 
     protected override SolutionData CollectFromSources(Solution solution, CallStack stack, Guid[] inputs)
@@ -80,13 +79,11 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     protected override IIcon IconInternal
         => s_definition.Iconed(typeof(TMarker), () => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
 
-    protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
-
-    public override Control CreateValueControl() => s_definition.Editor(this).IfNone(base.CreateValueControl);
-
     public override bool DisplayCapable => s_definition.Display.IsSome || TypeAssistant is { ZupportsDraw: true };
-
     public bool Shades => s_definition.Display.IsNone && TypeAssistant is IModelParts { Shades: true };
+
+    protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
+    public override Control CreateValueControl() => s_definition.Editor(this).IfNone(base.CreateValueControl);
 
     protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token) => s_definition.Display.IfNone(Drawn)(tree, bag, token);
 
@@ -112,6 +109,9 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [PICKING]
 
+    protected override Nomen? PickRelatedItemsNomen => s_definition.Picking.Bind(static picking => picking.Related)
+        .Match(Some: static related => related.Nomen, None: () => base.PickRelatedItemsNomen);
+
     protected override IPear? PickOneItem()
         => s_definition.Picking.Match(
             Some: static picking => Picked(picking.One),
@@ -124,9 +124,6 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     protected override ITree? PickRelatedItems()
         => s_definition.Picking.Bind(static picking => picking.Related)
             .Match(Some: static related => Picked(related.Pick), None: base.PickRelatedItems);
-
-    protected override Nomen? PickRelatedItemsNomen => s_definition.Picking.Bind(static picking => picking.Related)
-        .Match(Some: static related => related.Nomen, None: () => base.PickRelatedItemsNomen);
 
     private static TResult? Picked<TResult>(IO<Option<TResult>> pick) where TResult : class
         => Session.Run((
@@ -251,23 +248,18 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     }
 
     public Guid CustomIoId => s_definition.Id;
-
     public override Guid PinTypeId => s_definition.Id;
-
     public T Fallback => s_definition.Fallback;
-
     public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = AcceptedValues<T>.Held(value); }
-
     public override IPresets? PresetsWeak => this.LosesPresetsInCluster ? null : base.PresetsWeak;
-
-    protected override SolutionData CollectFromSources(Solution solution, CallStack stack, Guid[] inputs)
-        => AcceptedValues<T>.Collected(this, solution, () => GetAllSourceTrees(solution, stack, inputs), () => base.CollectFromSources(solution, stack, inputs));
 
     protected override IIcon IconInternal
         => s_definition.Iconed(typeof(TMarker), () => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
 
-    protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
+    protected override SolutionData CollectFromSources(Solution solution, CallStack stack, Guid[] inputs)
+        => AcceptedValues<T>.Collected(this, solution, () => GetAllSourceTrees(solution, stack, inputs), () => base.CollectFromSources(solution, stack, inputs));
 
+    protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
     public override Control CreateValueControl() => s_definition.Editor(this).IfNone(base.CreateValueControl);
 
     public override void AppendToInputPanel(InputPanel panel) {

@@ -36,8 +36,6 @@ internal enum TargetKind { Written, Drawn }
 internal readonly union WorkSize(PixelExtent, Picture);
 
 internal closed record Work {
-    internal TargetKind Target => this is FusedChain or Layers ? TargetKind.Drawn : TargetKind.Written;
-
     public sealed record Supplied(Option<PlaneRole> Role = default) : Work;
     public sealed record Data(PixelSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
@@ -51,6 +49,8 @@ internal closed record Work {
         Func<PictureDigest, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,
         Func<CommandScope, Node, IO<Made>> Encode,
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
+
+    internal TargetKind Target => this is FusedChain or Layers ? TargetKind.Drawn : TargetKind.Written;
 
     internal static Work Operation<T>(T state, WorkSize over, Func<T, PixelExtent, Func<Picture, Fin<IMTLTexture>>, Fin<PlannedOperation>> stated, bool stable = true, bool numbers = false)
         => new Render(hash => hash.Appended((new XxHash128(), []), (state, over)), (scope, node) => scope.Operated(node, over, size => stated(state, size, scope.Stands), numbers), stable);
@@ -80,6 +80,8 @@ internal readonly union GraphItem(KernelResource, KernelRun) {
 }
 
 internal sealed class PictureGraph {
+    private sealed record Walk(Seq<(GraphItem Item, bool Expanded)> Stack, ImmutableHashSet<object> Seen);
+
     private readonly Func<PixelSource, Fin<UInt128>> _content;
     private readonly Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> _stitched;
     private readonly GpuSupport _support;
@@ -92,7 +94,6 @@ internal sealed class PictureGraph {
     private Seq<(PixelSource Source, UInt128 Digest)> _sources;
 
     internal Seq<(Picture.Generated Picture, StreamFrame Frame, UInt128 Digest)> Replays { get; private set; }
-
     internal ImmutableHashSet<UInt128> Apart { get; private set; } = [];
 
     private PictureGraph(Func<PixelSource, Fin<UInt128>> content, Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> stitched, GpuSupport support, Option<FramePixels> supplied)
@@ -157,8 +158,6 @@ internal sealed class PictureGraph {
             };
     }
 
-    private sealed record Walk(Seq<(GraphItem Item, bool Expanded)> Stack, ImmutableHashSet<object> Seen);
-
     private static Seq<GraphItem> Inputs(GraphItem item) {
         return item switch {
             KernelRun run => Made(Read(run) + run.Outputs.Bind(static output => output switch {
@@ -183,7 +182,6 @@ internal sealed class PictureGraph {
         => run.Reads + run.Reads.Bind(static read => Rowed(read)) + (run.Work is PixelKernel { Record: var record } ? Handled(record) : []);
 
     private static Seq<KernelResource> Handled(BoundRecord record) => record.Handles.Map(static handle => handle.Source);
-
     private static Seq<KernelResource> Rowed(KernelResource read) => read is KernelRows.Stated rows ? Handled(rows.Record) : [];
 
     private Fin<UInt128> Lower(GraphItem item, Work work)

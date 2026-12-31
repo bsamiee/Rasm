@@ -16,7 +16,6 @@ public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Se
 
     private sealed record Side(Curve Curve, double Parameter, CurveEnd End) {
         internal Point3d Point => Curve.PointAt(Parameter);
-
         internal (Point3d Point, Vector3d Tangent) Outward => End is CurveEnd.Start ? (Curve.PointAtStart, -Curve.TangentAtStart) : (Curve.PointAtEnd, Curve.TangentAtEnd);
 
         internal static Fin<Side> Of(CurvePick pick, int index)
@@ -37,21 +36,17 @@ public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Se
 
     public sealed record Match(BlendContinuity Continuity) : CurveConnection {
         public PreserveEnd OtherEnd { get; init; } = PreserveEnd.None;
-
         public bool Average { get; init; }
     }
 
     public sealed record Fillet(double Radius) : CurveConnection {
         public bool Join { get; init; }
-
         public bool Trim { get; init; } = true;
-
         public bool ArcExtension { get; init; } = true;
     }
 
     public sealed record Chamfer(double First, double Second) : CurveConnection {
         public bool Join { get; init; }
-
         public bool Trim { get; init; } = true;
     }
 

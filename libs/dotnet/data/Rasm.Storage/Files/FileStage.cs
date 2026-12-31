@@ -5,10 +5,10 @@ namespace Rasm.Storage.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class FileStage {
+    internal static FileExtension Temporary { get; } = FileExtension.Create(".tmp");
+
     private readonly Atom<Seq<FilePath>> _files = Atom(Seq<FilePath>());
     private readonly Atom<Seq<(FolderPath Target, FolderPath Folder, bool Shared)>> _folders = Atom(Seq<(FolderPath Target, FolderPath Folder, bool Shared)>());
-
-    internal static FileExtension Temporary { get; } = FileExtension.Create(".tmp");
 
     private FileStage() { }
 

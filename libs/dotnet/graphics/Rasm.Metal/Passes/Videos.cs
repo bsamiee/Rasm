@@ -55,8 +55,6 @@ internal static class Videos {
             (imaging_codec_role.drag, coded.Drag.Map(static held => held.Vectors)), (imaging_codec_role.older, new PictureCopies(coded.Older) { Layered = true }),
         ]).Asking(beside: [imaging_codec_role.motion, imaging_codec_role.drag, imaging_codec_role.older]);
 
-    // --- [JPEG]
-
     internal static unsafe PlannedOperation Saved(QuantizationScheme.Jpeg history, Picture input)
         => PlannedOperation.Of(nameof(Planners.imaging_jpeg_plan), pins => new imaging_jpeg_history {
             copies = pins.Of<imaging_jpeg_copy>(history.Saves.Map(static save => new imaging_jpeg_copy {

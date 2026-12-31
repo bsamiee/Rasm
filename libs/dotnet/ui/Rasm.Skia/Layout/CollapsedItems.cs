@@ -37,7 +37,6 @@ internal static class CollapsedItems {
         };
 
         Seq<LayoutNode> Banded(Seq<LayoutNode> items) => FlexLines.Across(available, items, None, available.Along.Of(view.Align), available.Band);
-
         LayoutNode Every(Seq<LayoutNode> placed) => layout with { Members = placed, Children = placed.Take(view.Views.Count).Strict() };
     }
 

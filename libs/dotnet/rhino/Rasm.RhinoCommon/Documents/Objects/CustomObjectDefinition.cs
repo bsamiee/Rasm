@@ -32,18 +32,14 @@ public sealed record ObjectPart(Key Key, Seq<double> Measures, IO<GeometryBase> 
 public sealed class CustomObjectDefinition<T>(
     DictionaryCodec<T> codec, Func<Conditions, T, IO<GeometryBase>> build, Func<T, Transform, Fin<T>> transformed) where T : notnull {
     private sealed record CachedState(uint SerialNumber, uint UserDictSerial, uint StoredSerial, int GeometryStamp, T Value);
-
     private sealed record Assembly(Group Group, Seq<RhinoObject> Members);
-
     private sealed record Copy(Guid Source, Guid Root, Guid Turn);
-
     private sealed record CopyTransform(uint Serial, Guid Id, FrozenDictionary<Guid, Guid> Owners);
+    private sealed record Lineage(Guid Family, Transform Movement, Option<Guid[]> Copies);
 
     private sealed record CopyTurn(Option<CopyTransform> Transform, Set<uint> Copies, Set<uint> Deleted) {
         internal bool IsIdle => Copies.IsEmpty && Deleted.IsEmpty;
     }
-
-    private sealed record Lineage(Guid Family, Transform Movement, Option<Guid[]> Copies);
 
     private const string GeometryStamp = nameof(GeometryStamp);
     private const string PartCount = nameof(PartCount);
@@ -60,35 +56,124 @@ public sealed class CustomObjectDefinition<T>(
     private readonly Atom<(uint Document, Seq<Guid> Roots)> _copiedGroups = Atom((0u, Seq<Guid>()));
 
     public DictionaryCodec<T> Codec { get; } = codec;
-
     public Func<T, Transform, Fin<T>> Transformed { get; } = transformed;
 
     public required Func<GeometryBase, Fin<RhinoObject>> Shell { get; init; }
-
     public Option<Func<Conditions, T, Fin<T>>> Accept { get; init; }
-
     public Option<Func<Conditions, T, Fin<Seq<ObjectPart>>>> Parts { get; init; }
-
     public Option<Func<T, SpaceMorph, Fin<T>>> Morphed { get; init; }
-
     public required (string Singular, string Plural) Description { get; init; }
-
     public Option<Func<T, DrawEventArgs, IO<Unit>>> Drawn { get; init; }
-
     public Option<Func<T, PickContext, IO<Seq<ObjRef>>>> Picked { get; init; }
-
     public Option<Func<RhinoObject, RhinoDoc, IO<Unit>>> Added { get; init; }
-
     public Option<Func<RhinoObject, RhinoDoc, IO<Unit>>> Deleted { get; init; }
-
     public Option<Func<RhinoObject, IO<Unit>>> SelectionChanged { get; init; }
 
     private LocalText.Speech Words => field ??= LocalText.For(Shell.Method.Module.Assembly);
 
+    private ReadModel<HashMap<Guid, T>> Index
+        => field ??= new ReadModel<HashMap<Guid, T>>(HostEvent.Empty<uint>(),
+            doc => FindAll(doc).Map(static rows => toHashMap(rows.Map(static row => (row.Owner.Id, row.State))))) {
+            Updates = IndexUpdates,
+        };
+
+    private Option<(ArchivableDictionary UserDict, ArchivableDictionary Stored)> StoredEntry(GeometryBase geometry)
+        => geometry.SharedDictionary.Map(static shared => shared.Dictionary).Bind(dictionary =>
+            dictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held) ? Some((dictionary, held)) : None);
+
+    private Option<ArchivableDictionary> Stored(GeometryBase geometry) => StoredEntry(geometry).Map(static entry => entry.Stored);
+
+    internal void Invalidate(RhinoObject owner) => _ = _cache.Remove(owner);
+
+    private static int Count(ArchivableDictionary stored) => stored.GetInteger(PartCount, 1);
+    private static string KeyOf(ArchivableDictionary stored) => stored.GetString(PartKey, "");
+    private static Guid FamilyOf(ArchivableDictionary stored) => stored.GetGuid(Family, Guid.Empty);
+
+    private static Option<Guid[]> Copies(ArchivableDictionary stored)
+        => stored.TryGetValue(Duplication, out object trace) && trace is Guid[] birth ? Some(birth) : None;
+
+    private static Transform Track(ArchivableDictionary stored)
+        => stored.TryGetValue(Movement, out object value) && value is Transform motion ? motion : Transform.Identity;
+
+    private static int Stamp(GeometryBase geometry)
+        => geometry is Point point
+            ? unchecked((int)ContentKeys.Of(nameof(Point), hash => hash.Number(point.Location.X).Number(point.Location.Y).Number(point.Location.Z)))
+            : unchecked((int)geometry.DataCRC(0));
+
+    private static bool Current(int stamp, ArchivableDictionary stored)
+        => !stored.ContainsKey(TransformRefusal) && stored.GetInteger(GeometryStamp, stamp) == stamp;
+
+    private static bool Follows(GeometryBase geometry, ArchivableDictionary stored, Transform motion)
+        => !stored.ContainsKey(TransformRefusal) && stored.TryGetValue(Corners, out object held) && held is IEnumerable<double> places
+            && geometry.KeepsCorners(toSeq(places.Chunk(3)).Map(static at => new Point3d(at[0], at[1], at[2])).Strict(), motion);
+
+    private static Option<Transform> Motion(GeometryBase geometry, ArchivableDictionary stored)
+        => geometry.SharedDictionary.Bind(shared => stored.TryGetValue(Placed, out object value) && value is Transform placed && placed.TryGetInverse(out Transform back)
+            ? Some(shared.Transform * back) : None).Filter(motion => Follows(geometry, stored, motion));
+
+    private static Option<Transform> Since(GeometryBase geometry, int stamp, ArchivableDictionary stored)
+        => Current(stamp, stored) ? Some(Transform.Identity) : Motion(geometry, stored).Filter(static motion => !motion.IsIdentity);
+
+    private string GroupName(Guid owner) => $"{Codec.Name} {owner:N}";
+
+    private static Seq<Group> Groups(RhinoDoc doc, RhinoObject member)
+        => Conversions.Rows(member.GetGroupList()).Choose(index => Optional(doc.Groups.FindIndex(index)).Filter(static group => !group.IsDeleted));
+
+    private static Seq<RhinoObject> GroupMembers(RhinoDoc doc, int index)
+        => Conversions.Rows(doc.Groups.GroupMembers(index)).Filter(static member => !member.IsDeleted && !member.IsInstanceDefinitionGeometry);
+
+    private static Option<RhinoObject> UniqueRoot(Seq<RhinoObject> roots)
+        => roots.Take(2).Strict() is { Count: 1 } only ? only.Head : None;
+
+    private Option<Assembly> Multipart(RhinoObject owner, ArchivableDictionary stored) {
+        return Count(stored) > 1 && owner.Document is { } doc ? Resolved(doc) : None;
+
+        Option<Assembly> Resolved(RhinoDoc doc) {
+            Seq<Assembly> groups = Groups(doc, owner).Choose(Located).Strict();
+            return groups.Find(assembly => string.Equals(assembly.Group.Name, GroupName(owner.Id), StringComparison.Ordinal))
+                || groups.Head.Filter(first => groups.ForAll(candidate => candidate.Members.Map(static member => member.Id).AsEnumerable()
+                    .SequenceEqual(first.Members.Map(static member => member.Id))));
+
+            Option<Assembly> Located(Group group) {
+                Seq<RhinoObject> members = GroupMembers(doc, group.Index).Strict();
+                FrozenSet<Guid> ids = members.Map(static member => member.Id).ToFrozenSet();
+                return Complete(owner, stored, members.Filter(member => !Copied(member).Exists(copy => copy.Root == owner.Id || ids.Contains(copy.Source))))
+                    .Map(complete => new Assembly(group, complete));
+            }
+        }
+    }
+
+    private Option<Seq<RhinoObject>> Complete(RhinoObject root, ArchivableDictionary stored, Seq<RhinoObject> members) {
+        int count = Count(stored);
+        Transform movement = Track(stored);
+        Option<Transform> since = Since(root.Geometry, Stamp(root.Geometry), stored);
+        Guid family = FamilyOf(stored);
+        Option<(Guid Root, Guid Turn)> origin = Copied(root).Map(static copy => (copy.Root, copy.Turn));
+        Seq<(RhinoObject Member, string Key)> parts = members.Choose(member => Stored(member.Geometry).Filter(part =>
+                (member.Id == root.Id ? Count(part) == count : Count(part) is 0)
+                && FamilyOf(part) == family && Track(part) == movement
+                && since.Exists(motion => motion.IsIdentity ? Current(Stamp(member.Geometry), part) : Follows(member.Geometry, part, motion))
+                && Copied(member).Map(static copy => (copy.Root, copy.Turn)) == origin)
+                .Map(part => (Member: member, Key: KeyOf(part)))).Strict();
+        return Conversions.Present(count > 1 && members.Count == count && parts.Count == count && parts.Exists(part => part.Member.Id == root.Id)
+            && parts.Map(static part => part.Key).Distinct().Count == count,
+            root.Cons(parts.Map(static part => part.Member).Filter(member => member.Id != root.Id)).Strict());
+    }
+
+    private Fin<T> Decoded(ArchivableDictionary stored) => Codec.FromDictionary(stored).Bind(record => record.Present.ToFin(Codec.Refusal(stored)));
+
+    private Fin<Unit> Write(GeometryBase geometry, ArchivableDictionary encoded, int parts, string key, Lineage lineage) {
+        double[] corners = [.. geometry.Corners.Bind(static at => Seq(at.X, at.Y, at.Z))];
+        return Fault.Unless(encoded.Set(GeometryStamp, Stamp(geometry)) && encoded.Set(PartCount, parts) && encoded.Set(PartKey, key)
+            && encoded.Set(Placed, geometry.SharedDictionary.Map(static shared => shared.Transform).IfNone(Transform.Identity)) && encoded.Set(Corners, corners)
+            && encoded.Set(Movement, lineage.Movement) && encoded.Set(Family, lineage.Family)
+            && lineage.Copies.ForAll(birth => encoded.Set(Duplication, birth))
+            && geometry.UserDictionary.Set(Codec.Name, encoded), RhinoReason.Unwritable, Codec.Name);
+    }
+
     // --- [READS]
 
     public bool HasState(RhinoObject owner) => Stored(owner.Geometry).Exists(static stored => Count(stored) > 0);
-
     public bool IsDetached(RhinoObject owner) => Stored(owner.Geometry).Exists(static stored => stored.ContainsKey(TransformRefusal));
 
     public Fin<T> State(RhinoObject owner) {
@@ -125,12 +210,6 @@ public sealed class CustomObjectDefinition<T>(
         return new(indexed.Read.Map(rows => toSeq(rows.AsIterable()).Choose(row =>
             CurrentOwner(doc, row.Key).Map(owner => (Owner: owner, State: row.Value))).Strict()).OnMainThread, indexed.Changed);
     }
-
-    private ReadModel<HashMap<Guid, T>> Index
-        => field ??= new ReadModel<HashMap<Guid, T>>(HostEvent.Empty<uint>(),
-            doc => FindAll(doc).Map(static rows => toHashMap(rows.Map(static row => (row.Owner.Id, row.State))))) {
-            Updates = IndexUpdates,
-        };
 
     private HostEvent<Func<HashMap<Guid, T>, IO<HashMap<Guid, T>>>> IndexUpdates(RhinoDoc doc) {
         HostEvent<Seq<Guid>> changed = (DocumentEvents.ObjectChanges(doc) + DocumentEvents.ObjectPurged.In(doc))
@@ -221,104 +300,6 @@ public sealed class CustomObjectDefinition<T>(
                  from written in writes.IterM(identity)
                  select written).Bracket(),
                 new Redraw.AllViews(Deferred: true), echo: true)) { Atomic = true };
-    }
-
-    // --- [STORAGE]
-
-    private Option<(ArchivableDictionary UserDict, ArchivableDictionary Stored)> StoredEntry(GeometryBase geometry)
-        => geometry.SharedDictionary.Map(static shared => shared.Dictionary).Bind(dictionary =>
-            dictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held) ? Some((dictionary, held)) : None);
-
-    private Option<ArchivableDictionary> Stored(GeometryBase geometry) => StoredEntry(geometry).Map(static entry => entry.Stored);
-
-    internal void Invalidate(RhinoObject owner) => _ = _cache.Remove(owner);
-
-    private static int Count(ArchivableDictionary stored) => stored.GetInteger(PartCount, 1);
-
-    private static string KeyOf(ArchivableDictionary stored) => stored.GetString(PartKey, "");
-
-    private static Option<Guid[]> Copies(ArchivableDictionary stored)
-        => stored.TryGetValue(Duplication, out object trace) && trace is Guid[] birth ? Some(birth) : None;
-
-    private static Guid FamilyOf(ArchivableDictionary stored) => stored.GetGuid(Family, Guid.Empty);
-
-    private static Transform Track(ArchivableDictionary stored)
-        => stored.TryGetValue(Movement, out object value) && value is Transform motion ? motion : Transform.Identity;
-
-    private static int Stamp(GeometryBase geometry)
-        => geometry is Point point
-            ? unchecked((int)ContentKeys.Of(nameof(Point), hash => hash.Number(point.Location.X).Number(point.Location.Y).Number(point.Location.Z)))
-            : unchecked((int)geometry.DataCRC(0));
-
-    private static bool Current(int stamp, ArchivableDictionary stored)
-        => !stored.ContainsKey(TransformRefusal) && stored.GetInteger(GeometryStamp, stamp) == stamp;
-
-    private static bool Follows(GeometryBase geometry, ArchivableDictionary stored, Transform motion)
-        => !stored.ContainsKey(TransformRefusal) && stored.TryGetValue(Corners, out object held) && held is IEnumerable<double> places
-            && geometry.KeepsCorners(toSeq(places.Chunk(3)).Map(static at => new Point3d(at[0], at[1], at[2])).Strict(), motion);
-
-    private static Option<Transform> Motion(GeometryBase geometry, ArchivableDictionary stored)
-        => geometry.SharedDictionary.Bind(shared => stored.TryGetValue(Placed, out object value) && value is Transform placed && placed.TryGetInverse(out Transform back)
-            ? Some(shared.Transform * back) : None).Filter(motion => Follows(geometry, stored, motion));
-
-    private static Option<Transform> Since(GeometryBase geometry, int stamp, ArchivableDictionary stored)
-        => Current(stamp, stored) ? Some(Transform.Identity) : Motion(geometry, stored).Filter(static motion => !motion.IsIdentity);
-
-    private string GroupName(Guid owner) => $"{Codec.Name} {owner:N}";
-
-    private static Seq<Group> Groups(RhinoDoc doc, RhinoObject member)
-        => Conversions.Rows(member.GetGroupList()).Choose(index => Optional(doc.Groups.FindIndex(index)).Filter(static group => !group.IsDeleted));
-
-    private static Seq<RhinoObject> GroupMembers(RhinoDoc doc, int index)
-        => Conversions.Rows(doc.Groups.GroupMembers(index)).Filter(static member => !member.IsDeleted && !member.IsInstanceDefinitionGeometry);
-
-    private static Option<RhinoObject> UniqueRoot(Seq<RhinoObject> roots)
-        => roots.Take(2).Strict() is { Count: 1 } only ? only.Head : None;
-
-    private Option<Assembly> Multipart(RhinoObject owner, ArchivableDictionary stored) {
-        return Count(stored) > 1 && owner.Document is { } doc ? Resolved(doc) : None;
-
-        Option<Assembly> Resolved(RhinoDoc doc) {
-            Seq<Assembly> groups = Groups(doc, owner).Choose(Located).Strict();
-            return groups.Find(assembly => string.Equals(assembly.Group.Name, GroupName(owner.Id), StringComparison.Ordinal))
-                || groups.Head.Filter(first => groups.ForAll(candidate => candidate.Members.Map(static member => member.Id).AsEnumerable()
-                    .SequenceEqual(first.Members.Map(static member => member.Id))));
-
-            Option<Assembly> Located(Group group) {
-                Seq<RhinoObject> members = GroupMembers(doc, group.Index).Strict();
-                FrozenSet<Guid> ids = members.Map(static member => member.Id).ToFrozenSet();
-                return Complete(owner, stored, members.Filter(member => !Copied(member).Exists(copy => copy.Root == owner.Id || ids.Contains(copy.Source))))
-                    .Map(complete => new Assembly(group, complete));
-            }
-        }
-    }
-
-    private Option<Seq<RhinoObject>> Complete(RhinoObject root, ArchivableDictionary stored, Seq<RhinoObject> members) {
-        int count = Count(stored);
-        Transform movement = Track(stored);
-        Option<Transform> since = Since(root.Geometry, Stamp(root.Geometry), stored);
-        Guid family = FamilyOf(stored);
-        Option<(Guid Root, Guid Turn)> origin = Copied(root).Map(static copy => (copy.Root, copy.Turn));
-        Seq<(RhinoObject Member, string Key)> parts = members.Choose(member => Stored(member.Geometry).Filter(part =>
-                (member.Id == root.Id ? Count(part) == count : Count(part) is 0)
-                && FamilyOf(part) == family && Track(part) == movement
-                && since.Exists(motion => motion.IsIdentity ? Current(Stamp(member.Geometry), part) : Follows(member.Geometry, part, motion))
-                && Copied(member).Map(static copy => (copy.Root, copy.Turn)) == origin)
-                .Map(part => (Member: member, Key: KeyOf(part)))).Strict();
-        return Conversions.Present(count > 1 && members.Count == count && parts.Count == count && parts.Exists(part => part.Member.Id == root.Id)
-            && parts.Map(static part => part.Key).Distinct().Count == count,
-            root.Cons(parts.Map(static part => part.Member).Filter(member => member.Id != root.Id)).Strict());
-    }
-
-    private Fin<T> Decoded(ArchivableDictionary stored) => Codec.FromDictionary(stored).Bind(record => record.Present.ToFin(Codec.Refusal(stored)));
-
-    private Fin<Unit> Write(GeometryBase geometry, ArchivableDictionary encoded, int parts, string key, Lineage lineage) {
-        double[] corners = [.. geometry.Corners.Bind(static at => Seq(at.X, at.Y, at.Z))];
-        return Fault.Unless(encoded.Set(GeometryStamp, Stamp(geometry)) && encoded.Set(PartCount, parts) && encoded.Set(PartKey, key)
-            && encoded.Set(Placed, geometry.SharedDictionary.Map(static shared => shared.Transform).IfNone(Transform.Identity)) && encoded.Set(Corners, corners)
-            && encoded.Set(Movement, lineage.Movement) && encoded.Set(Family, lineage.Family)
-            && lineage.Copies.ForAll(birth => encoded.Set(Duplication, birth))
-            && geometry.UserDictionary.Set(Codec.Name, encoded), RhinoReason.Unwritable, Codec.Name);
     }
 
     // --- [DOCUMENTS]
@@ -420,7 +401,7 @@ public sealed class CustomObjectDefinition<T>(
                 _ => [Step.Write<ObjectAttributes>(row => IO.lift(() => dress(row)), nameof(ObjectPart.Dress))], Some(ObjectModes.Ignored)).Map(unit)).IfNone(unitIO);
     }
 
-    // --- [CONSTRUCTION]
+    // --- [BUILDING]
 
     public IO<GeometryBase> Build(Conditions conditions, T state)
         => Accepted(conditions, state).Bind(accepted => build(conditions, accepted));

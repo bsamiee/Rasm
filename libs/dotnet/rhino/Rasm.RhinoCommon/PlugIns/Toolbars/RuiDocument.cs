@@ -22,9 +22,7 @@ internal sealed record RuiElement(XElement Element, HostPlatforms Scope, Seq<Rui
     internal static Seq<HostPlatforms> Hosts { get; } = toSeq(HostPlatforms.Items).Filter(static platform => platform != HostPlatforms.All).Strict();
 
     internal static HostPlatforms Coverage(IEnumerable<HostPlatforms> platforms) => platforms.Distinct().Take(2).ToArray() is [var only] ? only : HostPlatforms.All;
-
     internal static XElement Node(string name, Guid id, params object?[] content) => new(name, new XAttribute("guid", id), content);
-
     internal static Seq<XAttribute> Platforms(HostPlatforms scope) => scope == HostPlatforms.All ? [] : [new XAttribute("platforms", scope.Key)];
 
     internal static Seq<RuiElement> Separated(Seq<(Guid Gap, Seq<RuiElement> Rows)> sections, Func<Guid, HostPlatforms, XElement> separator) {
@@ -47,11 +45,11 @@ public sealed class RuiDocument {
     private static readonly XmlWriterSettings s_settings =
         new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true, Async = true };
 
-    internal Guid Id { get; }
-    internal Option<IconResource> DefaultIcon { get; }
-
     private readonly Func<string, Seq<(XName Locale, string Text)>> _localized;
     private readonly HostPlatforms _target;
+
+    internal Guid Id { get; }
+    internal Option<IconResource> DefaultIcon { get; }
 
     private RuiDocument(Guid plugInId, Assembly source) {
         Id = plugInId;

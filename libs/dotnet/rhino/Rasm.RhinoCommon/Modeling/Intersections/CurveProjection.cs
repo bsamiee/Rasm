@@ -14,7 +14,6 @@ public sealed record ProjectedCurves(params Seq<Curve> Values) : Shapes<Curve>(V
 
 public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, ProjectedCurves> {
     public Option<Vector3d> Along { get; init; }
-
     public bool Loose { get; init; }
 
     private IO<T> Laid<T>(Func<Plane, IO<T>> flat, Func<Seq<GeometryBase>, IO<T>> onto)

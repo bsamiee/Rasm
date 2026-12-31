@@ -14,10 +14,9 @@ namespace Rasm.Grasshopper.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union ObjectQuery(IDocumentObject, Seq<IDocumentObject>, Seq<Guid>, Func<Document, Seq<IDocumentObject>>) {
+    public static ObjectQuery Everything { get; } = Of(static document => toSeq(document.Objects.Forwards));
 
     // --- [SEARCHES]
-
-    public static ObjectQuery Everything { get; } = Of(static document => toSeq(document.Objects.Forwards));
 
     public static ObjectQuery Of(Func<Document, Seq<IDocumentObject>> search) => new(search);
 
@@ -121,23 +120,31 @@ public sealed partial class Relationship {
     public static readonly Relationship Inputs = new("Sources", static (document, graph, ids) =>
         toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateInputs).Select(static node => node.Id))
             + Found(document, ids).Choose(Heard));
+
     public static readonly Relationship Outputs = new("Recipients", static (document, graph, ids) =>
         toSeq(graph.Value.FindNodes(ids).SelectMany(graph.Value.FindImmediateOutputs).Select(static node => node.Id))
             + toSeq(Found(document, ids).OfType<Shout>().Join(document.Objects.Forwards.OfType<Listen>(),
                 static shout => Some(shout.InstanceId), Heard, static (_, listen) => listen.InstanceId)));
+
     public static readonly Relationship Neighbours = new("Neighbours", static (document, graph, ids) => Inputs.Next(document, graph, ids) + Outputs.Next(document, graph, ids));
+
     public static readonly Relationship Content = new("Group Content", static (_, graph, ids) =>
         toSeq(graph.Value.FindNodes(ids).OfType<ConnectiveGroup>().SelectMany(static group => group.Contents)));
+
     public static readonly Relationship Groups = new("Containing Groups", static (document, _, ids) =>
         ids.Bind(id => toSeq(document.Objects.ContainingGroups(id))).Map(static group => group.InstanceId));
+
     public static readonly Relationship Type = new("Objects Of Same Type", static (document, _, ids) => Kin(document, ids, static type => Some(type)));
+
     public static readonly Relationship Plugin = new("Objects Of Same Plug-in", static (document, _, ids) => Kin(document, ids, static type =>
         (Optional(ObjectProxies.FindByType(type)).Bind(static proxy => Optional(proxy.Plugin)) || Optional(PluginServer.FindPluginForObject(type))).Map(static owner => owner.Id)));
+
     public static readonly Relationship Pinning = new("Pins", static (document, _, ids) => Found(document, ids).Bind(member => member switch {
         IPinCushion cushion => toSeq(cushion.Pins.AboveAndBelow).Map(static pin => pin.InstanceId),
         IPin pin => Optional(Pins.FindObject(pin, document)).Map(static cushion => cushion.InstanceId).ToSeq(),
         _ => [],
     }));
+
     public static readonly Relationship Jumps = new("Jump Partners", static (document, _, ids) => Found(document, ids).Bind(member => member switch {
         JumpObject jump => toSeq(jump.Loop()).Filter(partner => partner != jump).Map(static partner => partner.InstanceId),
         _ => [],

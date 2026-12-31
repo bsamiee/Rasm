@@ -49,15 +49,19 @@ file sealed record CatalogSpec(string Catalog, string From, string TableCol, str
         "pg_class", "pg_class JOIN pg_index ON indexrelid = pg_class.oid", "indrelid", "relname", "indisvalid",
         "format('DROP INDEX %s%s', CASE relkind WHEN 'i' THEN 'CONCURRENTLY ' ELSE '' END, indexrelid::regclass)",
         static (table, name) => $"INDEX {PostgresSources.Quote(table.Schema)}.{name}");
+
     internal static CatalogSpec Constraint { get; } = new(
         "pg_constraint", "pg_constraint", "conrelid", "conname", "convalidated",
         "format('ALTER TABLE %s DROP CONSTRAINT %I', conrelid::regclass, conname)", static (table, name) => $"CONSTRAINT {name} ON {table}");
+
     internal static CatalogSpec Trigger { get; } = new(
         "pg_trigger", "pg_trigger", "tgrelid", "tgname", "true",
         "format('DROP TRIGGER %I ON %s', tgname, tgrelid::regclass)", static (table, name) => $"TRIGGER {name} ON {table}");
+
     internal static CatalogSpec Statistics { get; } = new(
         "pg_statistic_ext", "pg_statistic_ext", "stxrelid", "stxname", "true",
         "format('DROP STATISTICS %s.%I', stxnamespace::regnamespace, stxname)", static (table, name) => $"STATISTICS {PostgresSources.Quote(table.Schema)}.{name}");
+
     internal static Seq<CatalogSpec> All { get; } = [Index, Constraint, Trigger, Statistics];
 
     internal string Marker => $"{Catalog}\n";
@@ -87,6 +91,7 @@ file sealed record CatalogSpec(string Catalog, string From, string TableCol, str
 
 file sealed record TimeWindow(string Column) : IPartitionStrategy {
     public string[] Columns => [Column];
+
     public void WritePartitionBy(TextWriter writer) => writer.WriteLine($") PARTITION BY RANGE ({PostgresSources.Quote(Column)});");
     public void WriteCreateStatement(TextWriter writer, Table parent) => writer.WriteDefaultPartition(parent);
     public IEnumerable<string> PartitionTableNames(Table parent) => [$"{parent.Identifier.Name}_default"];
@@ -149,23 +154,30 @@ internal sealed class TableReader(PostgresSources sources) : EntityReader<Fin<Ta
 
 file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity, Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements) where T : class {
     private readonly PostgresqlObjectName _name = PostgresSources.Named(entity);
+
     private readonly Seq<Retirement<T>> _retirements = toSeq(retirements.OrderBy(static retirement => retirement switch {
         Retirement<T>.RenamedTable => 0,
         Retirement<T>.RenamedColumn => 1,
         Retirement<T>.DroppedColumn or Retirement<T>.RetypedColumn => 2,
     })).Strict();
+
     private readonly Set<string> _virtual = toSet(specs.Choose(static spec => spec is SchemaSpec<T>.Computed { Column.MemberName: var member } ? Some(member) : None));
     private readonly Seq<SchemaSpec<T>.Partitioned> _partitions = toSeq(specs.OfType<SchemaSpec<T>.Partitioned>()).Strict();
     private readonly Seq<ColumnDescriptor> _keys = entity.PrimaryKey;
     private readonly ISqlBuilder _sql = PostgresSources.Provider.CreateSqlBuilder(sources.Mapping, sources.Options);
+
     private readonly ILookup<string, int> _dimensions = specs.OfType<SchemaSpec<T>.Vector>()
         .ToLookup(static spec => spec.Column.MemberName, static spec => spec.Dimensions, StringComparer.Ordinal);
+
     private readonly ILookup<string, string> _defaults =
         specs.OfType<SchemaSpec<T>.Default>().ToLookup(static spec => spec.Column.MemberName, static spec => spec.Expression, StringComparer.Ordinal);
+
     private readonly ILookup<string, string> _stored =
         specs.OfType<SchemaSpec<T>.Stored>().ToLookup(static spec => spec.Column.MemberName, static spec => spec.Expression, StringComparer.Ordinal);
+
     private readonly ILookup<string, string> _previous =
         retirements.OfType<Retirement<T>.RenamedColumn>().ToLookup(static retired => retired.To.MemberName, static retired => retired.From, StringComparer.Ordinal);
+
     private readonly string _oid = $"COALESCE({string.Join(", ", entity.TableName
         .Cons(toSeq(retirements.OfType<Retirement<T>.RenamedTable>()).Map(static old => old.From))
         .Map(name => SqlCheck.Regclass(PostgresSources.Qualified(entity, name))))})";
@@ -349,8 +361,6 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                     Expressed(column, expression, $"SET EXPRESSION AS ({expression})")),
         };
 
-    private string Former(string column) => $"{_name}.{PostgresSources.Quote(column)}";
-
     private Fin<SqlCheck> Retired(Retirement<T> retirement)
         => retirement switch {
             Retirement<T>.RenamedTable { From: var from } => SqlCheck.Unless(CheckPhase.Retire, Sibling(from), $"{Located(from)} IS NULL",
@@ -423,11 +433,9 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
     // --- [CHECKS]
 
     private PostgresqlObjectName Sibling(string name) => new(_name.Schema, name, SchemaUtils.IdentifierUsage.General);
-
     private string Located(string table) => SqlCheck.Regclass(PostgresSources.Qualified(entity, table));
-
     private static string Quoted(ColumnDescriptor column) => PostgresSources.Quote(column.ColumnName);
-
+    private string Former(string column) => $"{_name}.{PostgresSources.Quote(column)}";
     private Seq<string> Aliases(ColumnDescriptor column) => column.ColumnName.Cons(toSeq(_previous[column.MemberName]));
 
     private string Has(Seq<string> columns, string condition = "true")

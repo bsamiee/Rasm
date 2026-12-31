@@ -225,8 +225,6 @@ internal sealed record FieldControls {
                                 : bound.Write(EditPhase.Commit, accepted));
     }
 
-    // --- [CHOICE]
-
     private View Chosen<T>(Bound<T> bound, Option<ControlKind> kind, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face,
         Option<Numbers<T>> numeric, Option<ValueSamples<T>> samples, Option<Func<Option<View>>> nested) where T : notnull
         => bound switch {

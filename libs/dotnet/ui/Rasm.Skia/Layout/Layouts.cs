@@ -59,7 +59,7 @@ internal static class Layouts {
     private static Option<LayoutNode> Reused(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior)
         => prior.Find(layout.Path).Filter(layout.SameStructure);
 
-    // --- [CONSTRUCTION]
+    // --- [BUILDING]
 
     internal static LayoutNode Built(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior, Option<SKSize> allocated = default) {
         HashSet<StyleState> live = pass.Live.Find(path).IfNone(HashSet<StyleState>());
@@ -164,6 +164,9 @@ internal static class Layouts {
         }
     }
 
+    internal static Seq<(Key Segment, View View, int Ordinal)> Segments(Seq<View> nodes)
+        => nodes.Map(static (node, index) => (Segment: node.Key.IfNone(() => new Key.Position((uint)index)), View: node, Ordinal: index));
+
     private static Seq<(Key Segment, View View, int Ordinal)> FixedMembers(View node)
         => node switch {
             View.Flex { Views: var views } => Segments(views),
@@ -194,9 +197,6 @@ internal static class Layouts {
             return members == node.Members && widths == node.Columns ? node : Measured(node.WithMembers(members) with { Columns = widths });
         }
     }
-
-    internal static Seq<(Key Segment, View View, int Ordinal)> Segments(Seq<View> nodes)
-        => nodes.Map(static (node, index) => (Segment: node.Key.IfNone(() => new Key.Position((uint)index)), View: node, Ordinal: index));
 
     // --- [MEASUREMENT]
 
@@ -245,6 +245,13 @@ internal static class Layouts {
             LayoutNode fitted = built.HasSharedColumns ? Shared(built, pass.SharedColumns) : built;
             return PlacedAxis(pass, along == PhysicalAxis.Vertical ? PlacedAxis(pass, fitted, PhysicalAxis.Horizontal) : fitted, along);
         }
+    }
+
+    internal static LayoutNode Filled(AvailableSpace available, LayoutNode child) => Placed(available.Pass, child, available.Along, available.Start, available.Space);
+
+    internal static LayoutNode Aligned(AvailableSpace available, LayoutNode child, float start, float space, float align) {
+        float extent = child.Occupied(available.Along, space);
+        return Placed(available.Pass, child, available.Along, available.Flowed(start + (space - extent) * align, extent), extent);
     }
 
     private static LayoutNode PlacedAxis(LayoutPass pass, LayoutNode framed, PhysicalAxis along) {
@@ -309,13 +316,6 @@ internal static class Layouts {
             (false, true) => available.Layout.Shown(available.Layout.Members.Map(member => Filled(available, member)).Strict()),
             (false, false) => available.Layout with { Children = available.Layout.Children.Map(child => Filled(available, child)).Strict() },
         };
-
-    internal static LayoutNode Filled(AvailableSpace available, LayoutNode child) => Placed(available.Pass, child, available.Along, available.Start, available.Space);
-
-    internal static LayoutNode Aligned(AvailableSpace available, LayoutNode child, float start, float space, float align) {
-        float extent = child.Occupied(available.Along, space);
-        return Placed(available.Pass, child, available.Along, available.Flowed(start + (space - extent) * align, extent), extent);
-    }
 
     // --- [PINS]
 

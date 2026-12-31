@@ -14,8 +14,6 @@ namespace Rasm.RhinoCommon.Tests.Documents.Objects;
 public sealed class ResolvedStyleTests {
     private static readonly Guid s_detail = Guid.NewGuid();
 
-    // --- [MODELS]
-
     private static (int Joinery, int Site, int Dashed, int Paint, int Pattern) Rows(RhinoDoc doc) {
         using Linetype dashed = new() { Name = "Joinery line" };
         dashed.AppendSegment(4, isSolid: true);
@@ -61,15 +59,6 @@ public sealed class ResolvedStyleTests {
            select (house, Assert.Single(pieces));
 
     private static Brep Wall() => new BoundingBox(0, 0, 0, 4, 0.3, 3).ToBrep();
-
-    private static LineCurve Edge() => new(new Point3d(0, 0, 0), new Point3d(4, 0, 0));
-
-    private static Linetype Lined(string name) {
-        Linetype line = new() { Name = name };
-        line.AppendSegment(9, isSolid: true);
-        line.AppendSegment(1, isSolid: false);
-        return line;
-    }
 
     // --- [NESTING]
 
@@ -132,6 +121,15 @@ public sealed class ResolvedStyleTests {
                 Assert.Equal(rows.Dashed, wall.Linetype.Index);
             })
             select unit));
+
+    private static LineCurve Edge() => new(new Point3d(0, 0, 0), new Point3d(4, 0, 0));
+
+    private static Linetype Lined(string name) {
+        Linetype line = new() { Name = name };
+        line.AppendSegment(9, isSolid: true);
+        line.AppendSegment(1, isSolid: false);
+        return line;
+    }
 
     // --- [FILLS]
 

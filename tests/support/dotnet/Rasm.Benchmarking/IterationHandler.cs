@@ -19,9 +19,7 @@ public abstract class IterationHandler<TMark> : EventListener, IInProcessDiagnos
     // --- [MEASURING]
 
     private protected virtual ValueTask OpenAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
-
     private protected abstract TMark Mark();
-
     private protected abstract ValueTask<CaseReading> ReadAsync(ImmutableArray<(TMark Start, TMark Stop, long Operations)> iterations, CancellationToken cancellationToken);
 
     // --- [SIGNALS]

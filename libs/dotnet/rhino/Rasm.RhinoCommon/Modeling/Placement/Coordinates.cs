@@ -10,21 +10,17 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 public static class Coordinates {
     extension(Point3d point) {
         public Vector3D<double> ToVector3D() => new(point.X, point.Y, point.Z);
-
         public System.Numerics.Complex ToComplex(Plane frame) => (point - frame.Origin).ToComplex(frame);
     }
 
     extension(Vector3d vector) {
         public Vector3D<double> ToVector3D() => new(vector.X, vector.Y, vector.Z);
-
         public System.Numerics.Complex ToComplex(Plane frame) => new(vector * frame.XAxis, vector * frame.YAxis);
     }
 
     extension(Vector3D<double> point) {
         public Point3d ToPoint3d() => new(point.X, point.Y, point.Z);
-
         public Point3d ToPoint3d(Plane frame) => frame.PointAt(point.X, point.Y, point.Z);
-
         public Vector3d ToDirection() => new(point.X, point.Y, point.Z);
     }
 

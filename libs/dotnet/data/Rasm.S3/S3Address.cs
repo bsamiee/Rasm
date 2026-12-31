@@ -34,25 +34,15 @@ public enum S3Profile {
 
 public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Option<AWSCredentials> Credentials = default) : StoreAddress {
     public Option<string> Prefix { get; init; }
-
     public Option<IAmazonS3> Client { get; init; }
-
     public S3Profile Profile { get; init; } = S3Profile.Compatible;
-
     public Option<S3Conditions> Conditions { get; init; }
-
     public bool OrderedListing { get; init; } = true;
-
     public Option<long> PartSizeBytes { get; init; }
-
     public Option<int> ConcurrentServiceRequests { get; init; }
-
     public int WriterSpillBytes { get; init; } = 1 << 20;
-
     public bool ParallelDownloads { get; init; }
-
     public Option<Action<AmazonS3Config>> ConfigureClient { get; init; }
-
     public TimeSpan StageLeaseDuration { get; init; } = TimeSpan.FromMinutes(1);
 
     public static S3Address Borrow(IAmazonS3 client, string bucket, Option<string> prefix = default, S3Profile profile = S3Profile.Compatible) {

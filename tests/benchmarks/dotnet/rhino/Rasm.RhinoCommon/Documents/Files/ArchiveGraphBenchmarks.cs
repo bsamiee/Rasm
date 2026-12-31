@@ -33,15 +33,6 @@ public class ArchiveGraphBenchmarks : IDisposable {
     [Benchmark]
     public ArchiveGraph Of() => RhinoBenchHost.Run(DigestValidator.Required(_index), CancellationToken.None);
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Of), _expected, Digest());
-        } finally {
-            Dispose();
-        }
-    }
-
     private ulong Digest() {
         ArchiveGraph graph = Of();
         DigestValidator.Require(nameof(Of), graph.Coverage.Find(RelationKind.InGroup).IfNone(0) == Objects
@@ -53,6 +44,15 @@ public class ArchiveGraphBenchmarks : IDisposable {
         ulong coverageDigest = DigestValidator.HashSpan(coverage);
         ulong danglingDigest = DigestValidator.HashSpan(dangling);
         return DigestValidator.HashSpan([coverageDigest, danglingDigest]);
+    }
+
+    [GlobalCleanup]
+    public void Verify() {
+        try {
+            DigestValidator.RequireEqual(nameof(Of), _expected, Digest());
+        } finally {
+            Dispose();
+        }
     }
 
     public void Dispose() {

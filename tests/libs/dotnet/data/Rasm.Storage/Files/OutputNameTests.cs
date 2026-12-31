@@ -9,6 +9,7 @@ namespace Rasm.Storage.Tests.Files;
 
 public sealed class OutputNameTests(Fixtures fixtures) {
     private static readonly NamePart s_stem = NamePart.From("scene").ThrowIfFail();
+
     private static readonly OutputName s_frame = new([NamePart.From("cam").ThrowIfFail()], new OutputVersioning.Next(),
         [NamePart.From("beauty").ThrowIfFail()], SequenceNumber.MinValue, FileExtension.Named("exr").ThrowIfFail());
 

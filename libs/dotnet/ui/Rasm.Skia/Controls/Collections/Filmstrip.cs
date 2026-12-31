@@ -59,6 +59,9 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         }
     }
 
+    private static Seq<(Option<T> Item, float Length)> Physical(Seq<(Option<T> Item, float Length)> tiles, BuildContext context, PhysicalAxis along)
+        => context.RightToLeft && along == PhysicalAxis.Horizontal ? tiles.Rev() : tiles;
+
     // --- [STRIP]
 
     private View Strip(Arrangement.Frames film, Frame frame, SKSize size) {
@@ -200,9 +203,6 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             .IfNone((target, None));
 
     // --- [TRACK]
-
-    private static Seq<(Option<T> Item, float Length)> Physical(Seq<(Option<T> Item, float Length)> tiles, BuildContext context, PhysicalAxis along)
-        => context.RightToLeft && along == PhysicalAxis.Horizontal ? tiles.Rev() : tiles;
 
     private Option<View> Tracked(Seq<(Option<T> Item, float Length)> tiles, float spacing, PhysicalAxis along)
         => Collection.Track.Filter(_ => tiles.Exists(static tile => tile.Item.IsSome)).Map(draw => {

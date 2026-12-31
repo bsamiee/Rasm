@@ -21,13 +21,13 @@ namespace Rasm.Grasshopper.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EmbeddedAsset(string Path, ContentDigest Digest, int ByteCount);
-
 public sealed record ReferencedFile(Guid Object, string Recorded, Option<FilePath> Found);
 
 public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Guid Object, string Text)> Scribbles, Seq<ReferencedFile> Files) {
     private sealed record StoredObject(Guid Id, Guid Type, Node Blob, Node Content);
 
     private static readonly Guid s_scribble = GrasshopperIO.IO.GetIoId(typeof(ScribbleObject));
+
     private static readonly HashMap<Guid, Seq<string>> s_pathKeys = HashMap(
         (GrasshopperIO.IO.GetIoId(typeof(ImageSamplerObject)), Seq(nameof(ImageSamplerObject.ImageUri))),
         (GrasshopperIO.IO.GetIoId(typeof(DataFromFile)), toSeq(Enum.GetNames<FileSlot>()).Map(static slot => $"Slot{slot}").Strict()));

@@ -22,6 +22,28 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
     private Option<IParameter> Store { get; init; }
     internal Option<MetaData> Meta { get; init; }
 
+    private ITree Shown => Stored ? Persistent : Solved.IfNone(Persistent);
+    internal bool Local => Site.IsSome && (Parameter.IsNone || Stored);
+    private bool Stored => Parameter.Exists(own => Store.Exists(held => ReferenceEquals(held, own)));
+    internal bool Locked => Parameter.IsSome && Store.IsNone;
+
+    internal object? Data
+        => Site.ToSeq() is [var at] ? Access switch {
+            Access.Item => Shown.IsCoincidentWith(at) ? Shown.Pears[at] : null,
+            Access.Twig => Shown.Paths.Exists(at.Path) ? Shown.Twigs[at.Path] : Garden.ITwigEmpty(),
+            Access.Tree => Shown,
+        } : null;
+
+    private bool IsReferenced
+        => Data switch {
+            IPear pear => pear.Meta.HasReferenceId(),
+            ITwig twig => twig.NonNullPears.Any(static pear => pear.Meta.HasReferenceId()),
+            ITree tree => tree.NonNullPears.Any(static pear => pear.Meta.HasReferenceId()),
+            _ => false,
+        };
+
+    internal bool Missing => Data is null && Site.Exists(at => at.Item is not 0 && !Shown.IsCoincidentWith(at));
+
     // --- [READING]
 
     internal static ParameterBinding Of(IParameter parameter, Access access, Option<Site> site, bool locked = false) {
@@ -65,15 +87,6 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
             _ => ReferenceEquals(actual, held),
         };
 
-    private ITree Shown => Stored ? Persistent : Solved.IfNone(Persistent);
-
-    internal object? Data
-        => Site.ToSeq() is [var at] ? Access switch {
-            Access.Item => Shown.IsCoincidentWith(at) ? Shown.Pears[at] : null,
-            Access.Twig => Shown.Paths.Exists(at.Path) ? Shown.Twigs[at.Path] : Garden.ITwigEmpty(),
-            Access.Tree => Shown,
-        } : null;
-
     internal Option<Color> Colour(HashMap<Guid, Color> overrides) => Parameter.Bind(held => overrides.Find(held.InstanceId));
 
     // --- [STORAGE]
@@ -86,22 +99,6 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
                 ? Some(source) : None;
 
     private static bool IsNumber(Type type) => !type.IsEnum && Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Decimal;
-
-    internal bool Local => Site.IsSome && (Parameter.IsNone || Stored);
-
-    private bool Stored => Parameter.Exists(own => Store.Exists(held => ReferenceEquals(held, own)));
-
-    internal bool Locked => Parameter.IsSome && Store.IsNone;
-
-    private bool IsReferenced
-        => Data switch {
-            IPear pear => pear.Meta.HasReferenceId(),
-            ITwig twig => twig.NonNullPears.Any(static pear => pear.Meta.HasReferenceId()),
-            ITree tree => tree.NonNullPears.Any(static pear => pear.Meta.HasReferenceId()),
-            _ => false,
-        };
-
-    internal bool Missing => Data is null && Site.Exists(at => at.Item is not 0 && !Shown.IsCoincidentWith(at));
 
     internal Fin<DocumentEdit> Written(Seq<(Site Site, ITree Data, int Leaf, bool Preserve)> edits, bool compact, Guid gesture = default, CancellationToken cancellationToken = default)
         => from store in Store.ToFin(Fault.Of(RhinoReason.Unwritable, Parameter.Map(static held => held.InstanceId)))

@@ -16,12 +16,12 @@ public sealed class WidgetPresentation {
     private readonly IO<bool> _interrupt;
     private readonly Func<bool>? _held;
 
+    public Func<Guid, IO<Option<bool>>> PresentationIn { get; }
+
     internal WidgetPresentation(Func<Guid, IO<Option<bool>>> inViewport, IO<bool>? interrupt = null, Func<bool>? held = null)
         => (PresentationIn, _interrupt, _held) = (inViewport, interrupt ?? IO.pure(value: false), held);
 
     public bool IsHeld => _held?.Invoke() is true;
-
-    public Func<Guid, IO<Option<bool>>> PresentationIn { get; }
 
     public IO<bool> Interrupt() => _interrupt;
 }
@@ -30,27 +30,26 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     private static readonly WidgetPresentation s_absent = new(static _ => IO.pure(Option<bool>.None));
 
     public Ref<HashMap<uint, CameraSample>> Pictures { get; init; } = Ref(HashMap<uint, CameraSample>());
-    private Func<rhino_handle> LiveHandle { get; init; } = static () => default;
-    internal rhino_handle Handle => LiveHandle();
-    public Graphic Content
-        => new Graphic.Custom(() => Session.Run(Bounds).IfFail(BoundingBox.Empty), pipeline => Session.Run(Draw(pipeline))) { List = LiveHandle };
     public StateReading<Option<Key>> Pointed { get; init; } = new(IO.pure(Option<Key>.None), HostEvent.Empty<Unit>().Feed);
     public IO<HashMap<Key, Point3d>> Targets { get; init; } = IO.pure(HashMap<Key, Point3d>());
+    public Func<Guid, IO<Option<BoundingBox>>> BoundsIn { get; internal init; } = static _ => IO.pure(Option<BoundingBox>.None);
+    public Func<Guid, IO<bool>> AcceptsInputIn { get; internal init; } = static _ => IO.pure(value: false);
+    public IO<WidgetPresentation> Presentation { get; internal init; } = IO.pure(s_absent);
+    public IO<WidgetPresentation> Refreshed { get; internal init; } = IO.pure(s_absent);
+    public IO<WidgetNeeds> UnservedNow { get => field ?? IO.pure(Unserved); internal init; }
+    private Func<rhino_handle> LiveHandle { get; init; } = static () => default;
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
     internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;
     internal IO<Widget> Defined { get; init; } = IO.pure(Widget.Empty);
     internal Func<bool> IsAdopting { get; init; } = static () => false;
     internal EditSamples Edits { get; init; } = new(static edits => edits);
 
-    // --- [PRESENTATION]
-
     public bool IsPresented => !IsAdopting();
 
-    public Func<Guid, IO<Option<BoundingBox>>> BoundsIn { get; internal init; } = static _ => IO.pure(Option<BoundingBox>.None);
-    public Func<Guid, IO<bool>> AcceptsInputIn { get; internal init; } = static _ => IO.pure(value: false);
-    public IO<WidgetPresentation> Presentation { get; internal init; } = IO.pure(s_absent);
-    public IO<WidgetPresentation> Refreshed { get; internal init; } = IO.pure(s_absent);
-    public IO<WidgetNeeds> UnservedNow { get => field ?? IO.pure(Unserved); internal init; }
+    public Graphic Content
+        => new Graphic.Custom(() => Session.Run(Bounds).IfFail(BoundingBox.Empty), pipeline => Session.Run(Draw(pipeline))) { List = LiveHandle };
+
+    internal rhino_handle Handle => LiveHandle();
 
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline)
         => OnList<Unit>(pipeline, LiveHandle, list => (session, _) => {
@@ -58,8 +57,6 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
             GC.KeepAlive(pipeline);
             return status;
         }).Bind(drawn => drawn.IsSome ? unitIO : Painted(pipeline));
-
-    // --- [SESSIONS]
 
     public static HostEvent<bool> Holding(RhinoDoc doc) => Holds.In(doc);
 

@@ -5,7 +5,7 @@ using Rasm.Grasshopper.Tests.Widgets;
 
 namespace Rasm.Grasshopper.Tests;
 
-// --- [DEFINITIONS] ---------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class GrasshopperDefinitions {
     internal static Seq<Hosted> Hosted => [

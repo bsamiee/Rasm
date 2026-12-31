@@ -17,9 +17,6 @@ public sealed partial class TriangulationPart {
     public static readonly TriangulationPart Edges = new(static mesh => mesh.GetEdges(GeometryFactory.Default));
     public static readonly TriangulationPart Hull = new(static mesh => new ConvexHull(mesh.GetEdges(GeometryFactory.Default)).GetConvexHull());
 
-    [UseDelegateFromConstructor]
-    private partial NetTopologySuite.Geometries.Geometry Of(DelaunayTriangulationBuilder mesh);
-
     internal Seq<Observation> Placed(PlotFrame frame, Seq<Vector2> sites) {
         Coordinate[] placed = [.. Meshes.Sited(frame, sites).Map(static site => site.At)];
         DelaunayTriangulationBuilder mesh = new();
@@ -29,6 +26,9 @@ public sealed partial class TriangulationPart {
             var hull => Meshes.Celled(frame, 0u, hull).ToSeq(),
         };
     }
+
+    [UseDelegateFromConstructor]
+    private partial NetTopologySuite.Geometries.Geometry Of(DelaunayTriangulationBuilder mesh);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

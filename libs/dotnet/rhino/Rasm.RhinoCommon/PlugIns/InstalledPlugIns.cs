@@ -16,13 +16,10 @@ public readonly union PlugInReference(Guid, Assembly, FilePath, NamePart, string
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class InstalledPlugIns {
+    public static HostEvent<PlugIn.UnknownUserDataEventArgs> UnknownUserData { get; } =
+        HostEvent.Of<PlugIn.UnknownUserDataEventArgs>(static h => PlugIn.UnknownUserData += h, static h => PlugIn.UnknownUserData -= h);
 
-    // --- [READS]
-
-    public static IO<Seq<PlugInInfo>> Find(PlugInType kinds = PlugInType.Any, Option<bool> loaded = default, bool localized = false)
-        => Calls.Many(() => PlugIn.GetInstalledPlugIns(localized).Keys.Select(PlugIn.GetPlugInInfo), minimum: 0)
-            .Map(rows => rows.Filter(info => (kinds & info.PlugInType) is not PlugInType.None && loaded.ForAll(wanted => wanted == info.IsLoaded)).Strict())
-            .OnMainThread;
+    private static Fin<PlugInInfo> Info(Guid id) => Conversions.Present(id).Bind(static valid => Optional(PlugIn.GetPlugInInfo(valid))).ToFin(Fault.Of(RhinoReason.Missing, id));
 
     internal static Fin<Guid> Identity(PlugInReference plugIn)
         => (plugIn switch {
@@ -32,6 +29,13 @@ public static class InstalledPlugIns {
             NamePart file => PlugIn.IdFromFileName(file.To()),
             string name => PlugIn.IdFromName(name),
         }).Bind(id => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Missing, plugIn)));
+
+    // --- [READS]
+
+    public static IO<Seq<PlugInInfo>> Find(PlugInType kinds = PlugInType.Any, Option<bool> loaded = default, bool localized = false)
+        => Calls.Many(() => PlugIn.GetInstalledPlugIns(localized).Keys.Select(PlugIn.GetPlugInInfo), minimum: 0)
+            .Map(rows => rows.Filter(info => (kinds & info.PlugInType) is not PlugInType.None && loaded.ForAll(wanted => wanted == info.IsLoaded)).Strict())
+            .OnMainThread;
 
     public static IO<Option<PlugInInfo>> Find(PlugInReference plugIn) => IO.lift(() => Identity(plugIn).Bind(Info).ToOption()).OnMainThread;
 
@@ -48,9 +52,6 @@ public static class InstalledPlugIns {
                 .As())
             .OnMainThread;
 
-    public static HostEvent<PlugIn.UnknownUserDataEventArgs> UnknownUserData { get; } =
-        HostEvent.Of<PlugIn.UnknownUserDataEventArgs>(static h => PlugIn.UnknownUserData += h, static h => PlugIn.UnknownUserData -= h);
-
     // --- [LOADS]
 
     internal static IO<Unit> Load(Seq<PlugInReference> dependencies)
@@ -61,8 +62,6 @@ public static class InstalledPlugIns {
             FilePath path => Installed(path, quiet, forced),
             Guid or Assembly or NamePart or string => Identity(plugIn).Bind(Info).Bind(info => Loaded(info, quiet, forced)),
         }).OnMainThread;
-
-    private static Fin<PlugInInfo> Info(Guid id) => Conversions.Present(id).Bind(static valid => Optional(PlugIn.GetPlugInInfo(valid))).ToFin(Fault.Of(RhinoReason.Missing, id));
 
     private static Fin<Guid> Loaded(PlugInInfo info, bool quiet, bool forced)
         => info.IsLoaded || PlugIn.LoadPlugIn(info.Id, quiet, forced)

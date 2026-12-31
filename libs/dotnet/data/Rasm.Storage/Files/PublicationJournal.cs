@@ -25,7 +25,6 @@ public sealed class PublicationRun {
         => (_store, _file, _folder, _condition, _journal) = (store, file, folder, Precondition.Of(mode), Atom(journal));
 
     public PublicationJournal Journal => _journal.Value;
-
     private string Stage => Path.GetFileNameWithoutExtension(_file.To());
 
     public static IO<T> Open<T>(FilePath file, FolderPath folder, FileWriteMode mode, IO<Instant> now, IO<PublicationJournal> first, Func<PublicationRun, IO<T>> body) {
